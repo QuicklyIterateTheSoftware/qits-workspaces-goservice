@@ -6,11 +6,10 @@
 # qits_workspaces_goservice_eventstream, idp client <env>-qits-workspaces-goservice). Nothing of the
 # Java service's databases is reused (owner ruling 2026-12-04).
 
-# ITS OWN HOST WHILE BOTH SERVICES RUN (epic qits-3328): workspaces-go.qits.<domain>. The Java
-# service keeps workspaces.qits.<domain> until the cutover (qits-3352). The edge picks the
-# application by host name alone, so the same route prefix as the Java service never reaches this
-# service on the Java service's name.
-host: workspaces-go
+# THE FRONT WHILE BOTH SERVICES RUN (epic qits-3328, qits-3335): this service holds
+# workspaces.qits.<domain>. It forwards what the Java service still owns to
+# workspaces-java.qits.<domain> (QITS_WORKSPACES_JAVA_URL, a deployment setting).
+host: workspaces
 
 # The Java service's prefix: /workspaces/api (REST), /workspaces/q (health, OpenAPI), and the
 # daemon's sockets and the proxies under /workspaces/daemon, /workspaces/container and
