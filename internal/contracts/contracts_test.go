@@ -189,7 +189,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
 		"internal/daemonhost.Client.Do": "the calls into a workspace daemon (the lifecycle's cleanup check, qits-3341; " +
-			"the agent calls of qits-3344, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
+			"the agent calls of qits-3344; the session restore's POST agent-worktrees/{agentId}/session-files, " +
+			"transcripthost.DaemonUpload, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
 			"only, so no Go pact can be built from them; qits-3341 reports the gap: qits-workspace-daemon adds go to golden-masters.packages",
 		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
 			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",

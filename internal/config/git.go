@@ -13,8 +13,8 @@ type Git struct {
 	// HostURL is the git host's origin (QITS_GITHOST_URL, default
 	// https://githost.qits.<domain>).
 	HostURL string
-	// DataDir holds the mirrors and their worktrees (QITS_WORKSPACES_DATA_DIR,
-	// default data/workspaces, as in Java).
+	// DataDir holds the mirrors and their worktrees, under mirrors/ and
+	// worktrees/ (QITS_WORKSPACES_DATA_DIR, default DefaultDataDir).
 	DataDir string
 	// AuthorName and AuthorEmail are who merge commits are by
 	// (QITS_GIT_AUTHOR_NAME, _EMAIL, default qits <qits@local>).
@@ -29,7 +29,7 @@ type Git struct {
 
 func loadGit(domain string) (Git, error) {
 	g := Git{
-		DataDir:     get("QITS_WORKSPACES_DATA_DIR", "data/workspaces"),
+		DataDir:     get("QITS_WORKSPACES_DATA_DIR", DefaultDataDir),
 		AuthorName:  get("QITS_GIT_AUTHOR_NAME", "qits"),
 		AuthorEmail: get("QITS_GIT_AUTHOR_EMAIL", "qits@local"),
 	}

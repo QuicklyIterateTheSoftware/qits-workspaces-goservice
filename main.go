@@ -131,6 +131,12 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
 		return err
 	}
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, bus, life.Repositories, d.Daemons)
+	if err != nil {
+		return err
+	}
+	defer stopIngest()
+	d.Transcripts = transcripts
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

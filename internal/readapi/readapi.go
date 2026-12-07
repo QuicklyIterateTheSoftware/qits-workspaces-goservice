@@ -112,6 +112,10 @@ type entry struct {
 func (s *Reads) listHistory(w http.ResponseWriter, r *http.Request) {
 	repoID := r.URL.Query().Get("repositoryId")
 	entries := []entry{}
+	if repoID != "" && !desk.MayUse(r, s.Repositories, repoID) {
+		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+		return
+	}
 	if repoID != "" && len(repoID) <= maxRef {
 		rows, err := s.q().ListWorkspacesByRepository(r.Context(), repoID)
 		if err != nil {
@@ -148,6 +152,13 @@ type detailBody struct {
 }
 
 func (s *Reads) getHistory(w http.ResponseWriter, r *http.Request, row store.Workspace) {
+	if !s.deskOnRow(w, r, row) {
+		return
+	}
+	s.answerDetail(w, r, row)
+}
+
+func (s *Reads) answerDetail(w http.ResponseWriter, r *http.Request, row store.Workspace) {
 	d, err := s.detail(r.Context(), row)
 	if err != nil {
 		s.fail(w, err)
@@ -173,22 +184,18 @@ func (s *Reads) updateHistory(w http.ResponseWriter, r *http.Request, row store.
 		s.fail(w, err)
 		return
 	}
-	s.getHistory(w, r, updated)
+	s.answerDetail(w, r, updated)
 }
 
-// deskOnRow is DeskBinding.requireWorkspace: a bound desk only on a row of a
-// repository of its project. A row whose project cannot be resolved counts as
-// another's.
+// deskOnRow is DeskBinding.requireWorkspace, for reads too: a bound desk
+// only on a row of a repository of its project. A row whose project cannot
+// be resolved counts as another's.
 func (s *Reads) deskOnRow(w http.ResponseWriter, r *http.Request, row store.Workspace) bool {
-	if !desk.Bound(r) {
+	if desk.MayUse(r, s.Repositories, row.RepositoryID) {
 		return true
 	}
-	repo, found, err := s.Repositories.Find(r.Context(), row.RepositoryID)
-	if err != nil || !found || !desk.InProject(r, repo.ProjectID) {
-		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
-		return false
-	}
-	return true
+	apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+	return false
 }
 
 type rowHandler func(w http.ResponseWriter, r *http.Request, row store.Workspace)
@@ -270,6 +277,7 @@ func (s *Reads) workItemWorkspaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Reads) answerViews(w http.ResponseWriter, r *http.Request, agents []store.AgentWorktree) {
+	agents = s.deskAgents(r, agents)
 	views, err := s.views(r.Context(), agents)
 	if err != nil {
 		s.fail(w, err)
@@ -282,6 +290,27 @@ func (s *Reads) answerViews(w http.ResponseWriter, r *http.Request, agents []sto
 	apijson.Write(w, http.StatusOK, struct {
 		Entries []workEntry `json:"entries"`
 	}{entries})
+}
+
+// deskAgents keeps, for a bound desk, only the agents of repositories in its
+// project; everyone else sees all. Each repository is looked up once.
+func (s *Reads) deskAgents(r *http.Request, agents []store.AgentWorktree) []store.AgentWorktree {
+	if !desk.Bound(r) {
+		return agents
+	}
+	allowed := map[string]bool{}
+	kept := []store.AgentWorktree{}
+	for _, a := range agents {
+		ok, seen := allowed[a.RepositoryID]
+		if !seen {
+			ok = desk.MayUse(r, s.Repositories, a.RepositoryID)
+			allowed[a.RepositoryID] = ok
+		}
+		if ok {
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // views is Java AgentService.workItemViews: an agent whose workspace row is

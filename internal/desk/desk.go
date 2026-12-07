@@ -7,12 +7,14 @@
 package desk
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
 
 // The desk roles, and the roles that are never bound.
@@ -69,4 +71,26 @@ func claimMatches(raw, name, value string) bool {
 func HasAnyRole(r *http.Request, roles ...string) bool {
 	c := auth.ClaimsFrom(r.Context())
 	return c != nil && slices.ContainsFunc(roles, c.HasRole)
+}
+
+// Finder looks a repository up at qits-projects. lifecycle.Repositories is
+// one.
+type Finder interface {
+	Find(ctx context.Context, id string) (lifecycle.Repository, bool, error)
+}
+
+// MayUse tells whether the caller may read or change something of the
+// repository: anyone who is not a bound desk, and a bound desk only when the
+// registry answers, knows the repository, and puts it in the desk's
+// project. Every other case fails closed. Check the repository of the row
+// actually read or changed, never one a request names beside it.
+func MayUse(r *http.Request, repos Finder, repoID string) bool {
+	if !Bound(r) {
+		return true
+	}
+	if strings.TrimSpace(repoID) == "" || repos == nil {
+		return false
+	}
+	repo, found, err := repos.Find(r.Context(), repoID)
+	return err == nil && found && InProject(r, repo.ProjectID)
 }

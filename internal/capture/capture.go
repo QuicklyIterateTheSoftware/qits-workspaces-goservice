@@ -172,10 +172,10 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, *refusa
 	if len(repoID) > maxRepositoryID || strings.ContainsAny(repoID, "/\\") {
 		return Filed{}, &refusal{http.StatusNotFound, "Repository not found: " + echo(repoID)}
 	}
-	repo, found, err := i.Repositories.Find(r.Context(), repoID)
-	if desk.Bound(r) && (err != nil || found && !desk.InProject(r, repo.ProjectID)) {
+	if !desk.MayUse(r, i.Repositories, repoID) {
 		return Filed{}, &refusal{http.StatusForbidden, desk.OwnProject}
 	}
+	repo, found, err := i.Repositories.Find(r.Context(), repoID)
 	if err != nil {
 		return Filed{}, &refusal{http.StatusInternalServerError, err.Error()}
 	}

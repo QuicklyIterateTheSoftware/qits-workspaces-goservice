@@ -68,6 +68,15 @@ func TestPromptAttachmentQueries(t *testing.T) {
 	if err != nil || len(list) != 2 || list[0].ID != "a1" || list[1].ID != "a2" || string(list[0].Bytes) != "\x01\x02\x03" {
 		t.Fatalf("list, oldest first: %+v %v", list, err)
 	}
+	if ids, err := q.ListPromptAttachmentIDs(ctx, a.ID); err != nil || len(ids) != 2 || ids[0] != "a1" || ids[1] != "a2" {
+		t.Fatalf("ids, oldest first: %v %v", ids, err)
+	}
+	if has, err := q.HasPromptAttachments(ctx, a.ID); err != nil || !has {
+		t.Fatalf("a has attachments: %v %v", has, err)
+	}
+	if has, err := q.HasPromptAttachments(ctx, uuid.New()); err != nil || has {
+		t.Fatalf("an unknown agent has attachments: %v %v", has, err)
+	}
 	if _, err := q.GetPromptAttachment(ctx, store.GetPromptAttachmentParams{AgentID: a.ID, ID: "b1"}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("another agent's attachment: %v", err)
 	}

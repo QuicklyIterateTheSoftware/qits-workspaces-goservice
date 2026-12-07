@@ -96,6 +96,18 @@ func (q *Queries) GetPromptDraft(ctx context.Context, agentID uuid.UUID) (AgentP
 	return i, err
 }
 
+const hasPromptAttachments = `-- name: HasPromptAttachments :one
+select exists(select 1 from agent_prompt_attachment where agent_id = $1)
+`
+
+// Whether the agent has an attachment: half of "has a deliverable prompt".
+func (q *Queries) HasPromptAttachments(ctx context.Context, agentID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPromptAttachments, agentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertPromptAttachment = `-- name: InsertPromptAttachment :one
 insert into agent_prompt_attachment (id, agent_id, mime_type, label, source, bytes, created_at)
 values ($1, $2, $3, $4, $5, $6, $7)
@@ -133,6 +145,32 @@ func (q *Queries) InsertPromptAttachment(ctx context.Context, arg InsertPromptAt
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listPromptAttachmentIDs = `-- name: ListPromptAttachmentIDs :many
+select id from agent_prompt_attachment where agent_id = $1 order by created_at, id
+`
+
+// An agent's attachment ids in the order they were attached, without their bytes: the list answer
+// reads the bytes one row at a time, so a long list never sits in memory whole.
+func (q *Queries) ListPromptAttachmentIDs(ctx context.Context, agentID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPromptAttachmentIDs, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPromptAttachments = `-- name: ListPromptAttachments :many

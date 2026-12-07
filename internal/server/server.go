@@ -18,7 +18,9 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
@@ -67,7 +69,12 @@ func handlers(d *app.Deps) map[string]http.Handler {
 		maps.Copy(h, capture.Handlers(d.Capture))
 	}
 	if d.Hints != nil && d.Lifecycle != nil {
-		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Log))
+		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Lifecycle.Repositories, d.Log))
+	}
+	if d.Lifecycle != nil && d.Transcripts != nil {
+		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
+			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB,
+				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
 	}
 	return h
 }

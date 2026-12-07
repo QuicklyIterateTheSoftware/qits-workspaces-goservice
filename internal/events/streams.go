@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -23,6 +24,7 @@ const prefix = "/workspaces/api"
 // one.
 type Workspaces interface {
 	FindActiveWorkspace(ctx context.Context, id int64) (store.Workspace, error)
+	GetWorkspace(ctx context.Context, id int64) (store.Workspace, error)
 }
 
 // Processes finds a technical process. *lifecycle.Processes is one.
@@ -32,11 +34,15 @@ type Processes interface {
 
 // Handlers are the three stream routes, by their ServeMux pattern. The role
 // checks are the route table's (internal/api).
-func Handlers(h *Hub, workspaces Workspaces, processes Processes, log *slog.Logger) map[string]http.Handler {
+//
+// A bound desk streams only a workspace, or a process of a workspace, of a
+// repository in its project (repos answers that); the global stream carries
+// topic names only.
+func Handlers(h *Hub, workspaces Workspaces, processes Processes, repos desk.Finder, log *slog.Logger) map[string]http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &streams{hub: h, workspaces: workspaces, processes: processes, log: log}
+	s := &streams{hub: h, workspaces: workspaces, processes: processes, repos: repos, log: log}
 	return map[string]http.Handler{
 		"GET " + prefix + "/events":                          http.HandlerFunc(s.global),
 		"GET " + prefix + "/workspaces/{id}/events":          http.HandlerFunc(s.workspace),
@@ -48,6 +54,7 @@ type streams struct {
 	hub        *Hub
 	workspaces Workspaces
 	processes  Processes
+	repos      desk.Finder
 	log        *slog.Logger
 }
 
@@ -64,13 +71,18 @@ func (s *streams) workspace(w http.ResponseWriter, r *http.Request) {
 		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + cut(raw, 64)})
 		return
 	}
-	if _, err := s.workspaces.FindActiveWorkspace(r.Context(), id); err != nil {
+	row, err := s.workspaces.FindActiveWorkspace(r.Context(), id)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + raw})
 			return
 		}
 		s.log.Error("could not read a workspace for its event stream", "workspace", id, "error", err)
 		apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
+		return
+	}
+	if !desk.MayUse(r, s.repos, row.RepositoryID) {
+		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
 		return
 	}
 	key, _ := channelKey("", id)
@@ -133,6 +145,13 @@ func (s *streams) process(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Unknown technical process"})
 		return
+	}
+	if desk.Bound(r) {
+		row, err := s.workspaces.GetWorkspace(r.Context(), p.RowID)
+		if err != nil || !desk.MayUse(r, s.repos, row.RepositoryID) {
+			apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+			return
+		}
 	}
 	if !s.hub.admit() {
 		apijson.Write(w, http.StatusServiceUnavailable, apijson.Problem{Message: "Too many event streams are open; try again later."})
