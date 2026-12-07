@@ -141,6 +141,11 @@ var leaseCalls = []leasepact.Call{
 	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.ListTargets,
 }
 
+// endReads is what Stop and Delete read of an ended lease: its id and state.
+// Not the detail: qits-system writes the ?reason= into it, while the recorded
+// answer was taken without one.
+var endReads = []string{"id", "state"}
+
 // systemPact is the lifecycle's calls to qits-system, by what makes them.
 func systemPact(t *testing.T) contracts.ConsumerPact {
 	var (
@@ -157,9 +162,9 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: reconcile, State: leasepact.QueuedWorkspaceLease, Call: leasepact.ListLeases},
 		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
 		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
-		leasepact.Row{Trigger: stop, State: leasepact.QueuedWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice"},
-		leasepact.Row{Trigger: stop, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice"},
-		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "delete-container by alice"},
+		leasepact.Row{Trigger: stop, State: leasepact.QueuedWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice", Reads: endReads},
+		leasepact.Row{Trigger: stop, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice", Reads: endReads},
+		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "delete-container by alice", Reads: endReads},
 		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
 		leasepact.Row{Trigger: remove, State: leasepact.UnusedWorkspaceWorkVolume, Call: leasepact.PurgeWorkVolume},
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},

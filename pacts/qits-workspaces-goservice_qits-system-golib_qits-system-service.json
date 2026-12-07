@@ -1107,17 +1107,8 @@
       "response": {
         "body": {
           "content": {
-            "detail": null,
-            "exitCode": null,
-            "generation": 0,
             "id": "00000000-0000-4000-8000-000000000002",
-            "oomKills": null,
-            "oomScope": null,
-            "ownerRef": "17",
-            "requestedAt": "2026-01-01T00:00:00Z",
-            "resolversStale": false,
-            "state": "ENDING",
-            "targetId": "00000000-0000-4000-8000-000000000001"
+            "state": "ENDING"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1129,14 +1120,6 @@
         },
         "matchingRules": {
           "body": {
-            "$.generation": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "number"
-                }
-              ]
-            },
             "$.id": {
               "combine": "AND",
               "matchers": [
@@ -1146,45 +1129,11 @@
                 }
               ]
             },
-            "$.ownerRef": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.requestedAt": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
-                }
-              ]
-            },
-            "$.resolversStale": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
             "$.state": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.targetId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             }
@@ -1894,17 +1843,8 @@
       "response": {
         "body": {
           "content": {
-            "detail": "target lab is not signed in: qits targets sign-in --target lab",
-            "exitCode": null,
-            "generation": 0,
             "id": "00000000-0000-4000-8000-000000000002",
-            "oomKills": null,
-            "oomScope": null,
-            "ownerRef": "17",
-            "requestedAt": "2026-01-01T00:00:00Z",
-            "resolversStale": false,
-            "state": "ENDED",
-            "targetId": null
+            "state": "ENDED"
           },
           "contentType": "application/json",
           "encoded": false
@@ -1916,53 +1856,12 @@
         },
         "matchingRules": {
           "body": {
-            "$.detail": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.generation": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "number"
-                }
-              ]
-            },
             "$.id": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
-            "$.ownerRef": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.requestedAt": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
-                }
-              ]
-            },
-            "$.resolversStale": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
                 }
               ]
             },
@@ -2074,17 +1973,8 @@
       "response": {
         "body": {
           "content": {
-            "detail": null,
-            "exitCode": null,
-            "generation": 0,
             "id": "00000000-0000-4000-8000-000000000002",
-            "oomKills": null,
-            "oomScope": null,
-            "ownerRef": "17",
-            "requestedAt": "2026-01-01T00:00:00Z",
-            "resolversStale": false,
-            "state": "ENDING",
-            "targetId": "00000000-0000-4000-8000-000000000001"
+            "state": "ENDING"
           },
           "contentType": "application/json",
           "encoded": false
@@ -2096,14 +1986,6 @@
         },
         "matchingRules": {
           "body": {
-            "$.generation": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "number"
-                }
-              ]
-            },
             "$.id": {
               "combine": "AND",
               "matchers": [
@@ -2113,45 +1995,11 @@
                 }
               ]
             },
-            "$.ownerRef": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.requestedAt": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
-                }
-              ]
-            },
-            "$.resolversStale": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
             "$.state": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.targetId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             }
