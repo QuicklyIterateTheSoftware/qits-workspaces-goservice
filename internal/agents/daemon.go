@@ -36,8 +36,8 @@ const (
 	noInterrupt    = "This workspace's daemon cannot interrupt; recreate the container."
 )
 
-// startRequest is the body of POST agent-worktrees.
-type startRequest struct {
+// StartRequest is the body of POST agent-worktrees (Java DaemonAgentClient.startBody).
+type StartRequest struct {
 	AgentID       string            `json:"agentId"`
 	WorkID        string            `json:"workId"`
 	EntityID      *string           `json:"entityId"`
@@ -49,14 +49,29 @@ type startRequest struct {
 	SessionID     *string           `json:"sessionId,omitempty"`
 	Restorable    bool              `json:"restorable,omitempty"`
 	Instruction   *string           `json:"instruction,omitempty"`
-	EntityTitle   *string           `json:"entityTitle"`
-	EntityStatus  *string           `json:"entityStatus"`
-	EntityBlocked bool              `json:"entityBlocked"`
-	BlockSource   *string           `json:"blockSource,omitempty"`
-	AgentConfig   *agentConfig      `json:"agentConfig,omitempty"`
+	// EntityFacts are sent only when the agent knows any of its item's facts, as Java sends them.
+	*EntityFacts
+	BlockSource *string      `json:"blockSource,omitempty"`
+	AgentConfig *AgentConfig `json:"agentConfig,omitempty"`
 }
 
-type agentConfig struct {
+// EntityFacts are an agent's item's title, status and block (Java EntityFacts).
+type EntityFacts struct {
+	EntityTitle   *string `json:"entityTitle"`
+	EntityStatus  *string `json:"entityStatus"`
+	EntityBlocked bool    `json:"entityBlocked"`
+}
+
+// FactsOf is Java factsOf: nil when none of the facts is known.
+func FactsOf(title, status *string, blocked *bool) *EntityFacts {
+	if title == nil && status == nil && blocked == nil {
+		return nil
+	}
+	return &EntityFacts{EntityTitle: title, EntityStatus: status, EntityBlocked: blocked != nil && *blocked}
+}
+
+// AgentConfig is the agent-config repository a start names.
+type AgentConfig struct {
 	RepositoryID   string `json:"repositoryId"`
 	RepositoryPath string `json:"repositoryPath"`
 }
@@ -79,7 +94,7 @@ func (s *Service) call(ctx context.Context, rowID int64, method, path string, qu
 }
 
 // startOnDaemon starts (or attaches to) the agent's harness.
-func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req startRequest) started {
+func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartRequest) started {
 	id, _ := uuid.Parse(req.AgentID)
 	restorable := req.Harness == "CLAUDE" && req.SessionID != nil && s.Sessions != nil &&
 		s.Sessions.Holds(ctx, id, *req.SessionID)

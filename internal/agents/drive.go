@@ -296,13 +296,12 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if withTurn {
 		instruction = fresh.PendingText
 	}
-	req := startRequest{AgentID: fresh.ID.String(), WorkID: fresh.WorkID, EntityID: fresh.EntityID,
+	req := StartRequest{AgentID: fresh.ID.String(), WorkID: fresh.WorkID, EntityID: fresh.EntityID,
 		WrapperBranch: fresh.WrapperBranch, Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: startSurface,
-		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, EntityTitle: fresh.EntityTitle,
-		EntityStatus: fresh.EntityStatus, EntityBlocked: fresh.EntityBlocked != nil && *fresh.EntityBlocked,
-		BlockSource: fresh.BlockSource}
+		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction,
+		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
 	if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
-		req.AgentConfig = &agentConfig{RepositoryID: id, RepositoryPath: path}
+		req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
 	}
 	answer := s.startOnDaemon(ctx, w.ID, req)
 	if answer.outcome != outcomeOK {

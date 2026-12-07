@@ -104,6 +104,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		tokensPact(t),
 		lookbackPact(t),
 		projectsPact(t),
+		daemonPact(t),
+		togglesPact(t),
 	}
 }
 
@@ -303,10 +305,6 @@ func TestOwnPacts(t *testing.T) {
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
-		"internal/daemonhost.Client.Do": "the calls into a workspace daemon (the lifecycle's cleanup check, qits-3341; " +
-			"the agent calls of qits-3344: start, turn, yield, entity, interrupt, cleanup check and remove; the session restore's POST agent-worktrees/{agentId}/session-files, " +
-			"transcripthost.DaemonUpload, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
-			"only. qits-workspace-daemon-rr-337 (qits-3348) adds the Go module; the pact replaces this exclusion once it is released",
 		// The drain (qits-3350): temporary, goes with the Java service at the cutover, qits-3336.
 		"internal/drain.Drain.ask": "the drain's merged lists: the caller's own request, sent to the Java " +
 			"qits-workspaces-service unchanged (as are its forwards). No pact: the Java service is being retired, and " +
@@ -316,9 +314,6 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/drain.Drain.javaAgentState": "the drain asks the Java service whether a work item has a live agent " +
 			"(GET agent-dispatches/references) before a dispatch. No pact: the Java service is being retired, and the " +
 			"drain goes with it (qits-3336)",
-		"internal/drain.Toggle.ask": "the toggle workspaces-go at qits-toggles (GET /toggles/api/toggle/{slug}/boolean): " +
-			"qits-toggles publishes no Go golden masters yet: qits-toggles-service-rr-24 (qits-3348) adds them. The toggle " +
-			"and its reader go at the cutover, qits-3336",
 		"internal/waits.getRun": "a wait's CI run at qits-ci (GET /ci/api/runs/{id}, qits-3346): qits-ci publishes " +
 			"its golden masters for maven and npm only. qits-ci-service-rr-512 (qits-3348) adds the Go module; the " +
 			"pact row replaces this exclusion once it is released",

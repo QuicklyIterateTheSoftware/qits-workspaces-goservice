@@ -60,4 +60,6 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	qits.wohlben.eu/qits-projects-golden-masters v0.20261207.154400 // indirect
+	qits.wohlben.eu/qits-toggles-golden-masters v0.20261207.163315 // indirect
+	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261207.162334 // indirect
 )

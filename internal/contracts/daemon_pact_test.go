@@ -1,0 +1,205 @@
+package contracts_test
+
+import (
+	"context"
+	"fmt"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"testing"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	daemongoldenmasters "qits.wohlben.eu/qits-workspace-daemon-golden-masters"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
+)
+
+// The daemon states of the golden masters.
+const (
+	signedIn         = "a workspace daemon with a signed-in harness"
+	nobodySignedIn   = "a workspace daemon with a harness nobody signed in"
+	agentRunning     = "a workspace daemon with an agent running"
+	agentBusy        = "a workspace daemon with an agent busy in the background"
+	uncommittedWork  = "a workspace daemon with an agent whose worktree holds uncommitted work"
+	worktreeFiles    = "a workspace daemon with an agent whose worktree holds files"
+	sessionFilesGone = "a workspace daemon with an agent whose session files are gone"
+	daemonClient     = "internal/daemonhost.Client.Do"
+)
+
+// The session the session-files rows name (the recordings' request body).
+const lostSession = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+
+// daemonPact is this service's calls into a workspace daemon, built from its golden masters
+// (qits.<domain>/qits-workspace-daemon-golden-masters), the rows of the Java service's pact
+// (pacts/qits-workspaces-service_qits-workspace-daemon.json). Each call goes the way the service
+// sends it: through a daemon's tunnel (a fake daemon that hands its API to the mock).
+func daemonPact(t *testing.T) contracts.ConsumerPact {
+	daemon := contracts.MustReadGoldenMasters(t, daemongoldenmasters.FS, "qits-workspace-daemon")
+	reconcile := contracts.OnSchedule("AgentService.reconcile")
+	cleanupCheck := []string{"clean", "delivered", "dirty", "unpushed", "inRelease", "busy"}
+	unknown := []string{"message"}
+	start := func(sessionID *string) agents.StartRequest {
+		return agents.StartRequest{AgentID: "00000000-0000-4000-8000-0000000000a1", WorkID: "00000000-0000-4000-8000-000000000001",
+			EntityID: ptr("contract-00000001-10"), WrapperBranch: "ticket/contract-00000001-10", Harness: "CLAUDE",
+			Env: map[string]string{}, SessionID: sessionID, Instruction: ptr("Work the ticket.")}
+	}
+	// call is a row whose call is made through the agent machinery's daemon client.
+	call := func(trigger contracts.Trigger, state, op, variant string, consumes []string,
+		do func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: op, Variant: variant, Client: daemonClient,
+			Consumes: consumes,
+			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
+				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
+				return do(ctx, agents.NewDaemonClient(agents.DaemonHost{Host: host}), row, uuid.MustParse(rec.Params["agentId"]))
+			}}
+	}
+	want := func(got, want daemonhost.Outcome) error {
+		if got != want {
+			return fmt.Errorf("the call came to %s, want %s", got, want)
+		}
+		return nil
+	}
+	cleanup := func(state string, found, unknownAgent, clean, busy bool) contracts.GoldenRow {
+		consumes := cleanupCheck
+		if unknownAgent {
+			consumes = unknown
+		}
+		return call(reconcile, state, "agentCleanupCheck", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				f, u, cl, b := c.CleanupCheck(ctx, row, agent)
+				if f != found || u != unknownAgent || (found && (cl != clean || b != busy)) {
+					return fmt.Errorf("the cleanup check read found %v, unknown %v, clean %v, busy %v", f, u, cl, b)
+				}
+				return nil
+			})
+	}
+	remove := func(trigger contracts.Trigger, state, variant string, force bool, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
+		return call(trigger, state, "removeAgentWorktree", variant, consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				return want(c.Remove(ctx, row, agent, force), outcome)
+			})
+	}
+	turn := func(state string, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
+		return call(reconcile, state, "deliverAgentTurn", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				return want(c.Turn(ctx, row, agent, "Carry on."), outcome)
+			})
+	}
+	entity := func(state string, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
+		return call(reconcile, state, "setAgentEntity", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				return want(c.Entity(ctx, row, agent, ptr("Fix the login"), ptr("IMPLEMENTING"), false), outcome)
+			})
+	}
+	yield := func(trigger contracts.Trigger) contracts.GoldenRow {
+		return call(trigger, agentRunning, "yieldAgent", "", nil,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				return want(c.Yield(ctx, row, agent), daemonhost.OutcomeOK)
+			})
+	}
+	return daemon.Pact(t, "qits-workspaces-goservice", nil,
+		// The agent machinery's start (qits-3344).
+		call(reconcile, signedIn, "startAgentWorktree", "", []string{"commandId", "sessionId", "resumed", "launched"},
+			func(ctx context.Context, c agents.DaemonClient, row int64, _ uuid.UUID) error {
+				o, detail := c.Start(ctx, row, start(nil))
+				if o != daemonhost.OutcomeOK {
+					return fmt.Errorf("the start came to %s: %s", o, detail)
+				}
+				return nil
+			}),
+		call(reconcile, nobodySignedIn, "startAgentWorktree", "", nil,
+			func(ctx context.Context, c agents.DaemonClient, row int64, _ uuid.UUID) error {
+				o, _ := c.Start(ctx, row, start(nil))
+				return want(o, daemonhost.OutcomeRefused)
+			}),
+		call(reconcile, sessionFilesGone, "startAgentWorktree", "", []string{"error"},
+			func(ctx context.Context, c agents.DaemonClient, row int64, _ uuid.UUID) error {
+				req := start(ptr(lostSession))
+				req.Restorable = true
+				status, err := c.StartOnce(ctx, row, req)
+				if err == nil && status != 409 {
+					err = fmt.Errorf("the restorable start answered %d", status)
+				}
+				return err
+			}),
+
+		// The cleanup checks: the agent machinery's, and the lifecycle's (qits-3341).
+		cleanup(signedIn, false, true, false, false),
+		cleanup(agentBusy, true, false, true, true),
+		cleanup(agentRunning, true, false, true, false),
+		cleanup(uncommittedWork, true, false, false, false),
+		contracts.GoldenRow{Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: uncommittedWork,
+			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Consumes: cleanupCheck,
+			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
+				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
+				a := lifecycle.DaemonWire{Host: host}.CleanupCheck(ctx, row, rec.Params["agentId"])
+				if !a.Found || a.Check.Clean {
+					return fmt.Errorf("the cleanup check read %+v", a)
+				}
+				return nil
+			}},
+
+		// The agent verbs.
+		turn(agentRunning, daemonhost.OutcomeOK, nil),
+		turn(signedIn, daemonhost.OutcomeUnknownAgent, nil),
+		entity(agentRunning, daemonhost.OutcomeOK, nil),
+		entity(signedIn, daemonhost.OutcomeUnknownAgent, nil),
+		call(contracts.OnOperation("interruptAgent"), agentRunning, "interruptAgent", "", nil,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				o, detail := c.Interrupt(ctx, row, agent)
+				if o != daemonhost.OutcomeOK {
+					return fmt.Errorf("the interrupt came to %s: %s", o, detail)
+				}
+				return nil
+			}),
+		yield(contracts.OnOperation("stopAgent")),
+		yield(contracts.OnOperation("restartAgent")),
+		remove(reconcile, agentRunning, "", false, daemonhost.OutcomeOK, nil),
+		remove(reconcile, signedIn, "", false, daemonhost.OutcomeUnknownAgent, nil),
+		remove(reconcile, agentBusy, "", false, daemonhost.OutcomeBusy, cleanupCheck),
+		remove(reconcile, uncommittedWork, "", false, daemonhost.OutcomeRefused, cleanupCheck),
+		remove(contracts.OnOperation("discardAgent"), worktreeFiles, "(forced)", true, daemonhost.OutcomeOK, nil),
+
+		// The session restore (qits-3345).
+		contracts.GoldenRow{Trigger: reconcile, State: sessionFilesGone, OperationID: "restoreAgentSessionFile",
+			Client: daemonClient,
+			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
+				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
+				status := transcripthost.DaemonUpload(host.Client, row, uuid.MustParse(rec.Params["agentId"]))(ctx,
+					transcripthost.SessionFilesChunk{SessionID: lostSession, File: "main", Offset: 0, Data: "{\"type\":\"user\"}\n", Last: true})
+				if status != 200 {
+					return fmt.Errorf("the upload answered %d", status)
+				}
+				return nil
+			}},
+	)
+}
+
+// daemonAt runs the service's daemon wire for one workspace row (the recording's workspaceRowId),
+// with a fake daemon connected whose API is the mock at base. It answers the wire and the row.
+func daemonAt(t *testing.T, base, rowID string) (*daemonhost.Host, int64) {
+	t.Helper()
+	env := testkit.Start(t)
+	w, err := store.New(env.Deps.DB).InsertSlot(context.Background(), store.InsertSlotParams{RepositoryID: "repo-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strconv.FormatInt(w.ID, 10) != rowID {
+		t.Fatalf("the workspace row is %d, the recording names %s", w.ID, rowID)
+	}
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemontest.Daemon{Base: env.URL, WorkspaceID: rowID, Bearer: env.Idp.Mint(t, "qits:system"),
+		API: httputil.NewSingleHostReverseProxy(target)}
+	d.Connect(t)
+	d.Next(t)
+	return env.Deps.Daemons, w.ID
+}

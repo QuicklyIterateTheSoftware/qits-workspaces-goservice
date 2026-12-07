@@ -40,3 +40,5 @@ contracts:
     qits-events-service: { packages: [maven] }
     qits-system-service: { packages: [maven] }
     qits-projects-service: { packages: [maven] }
+    qits-workspace-daemon: { packages: [maven] }
+    qits-toggles-service: { packages: [maven] }
