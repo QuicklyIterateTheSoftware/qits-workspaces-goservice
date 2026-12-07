@@ -201,11 +201,14 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		contracts.GoldenRow{Trigger: waitCreated, State: "branch ticket/qits-9001 is RELEASED in qits-demo-service", OperationID: "getBranchDeliveries",
-			Client: waitsProjects, Query: map[string]string{"branch": "ticket/qits-9001", "project": "00000000-0000-4000-8000-000000000001"},
+			// The recorded query, the branch alone: the state's project id is a fresh row on every run,
+			// so a literal project= binds an id the state never promised (the frozen example 404s at
+			// the provider, qits-3422). The resolver leaves project out when it has none.
+			Client: waitsProjects,
 			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].step", "deliveries[].qualifiedId",
 				"deliveries[].runId", "deliveries[].changedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindBranch, "ticket/qits-9001", op.Params["projectId"])
+				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindBranch, "ticket/qits-9001", "")
 				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
 					err = fmt.Errorf("the branch resolves to %+v", r)
 				}
