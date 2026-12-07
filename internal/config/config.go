@@ -41,6 +41,8 @@ type Config struct {
 	Git Git
 	// Sessions is the prompt drafts' and the transcript store's settings (qits-3345).
 	Sessions Sessions
+	// Waits is the declared waits' settings (qits-3346).
+	Waits Waits
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -71,6 +73,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.Sessions, err = loadSessions(); err != nil {
+		return Config{}, err
+	}
+	if c.Waits, err = loadWaits(c.Lifecycle.Domain); err != nil {
 		return Config{}, err
 	}
 	return c, nil

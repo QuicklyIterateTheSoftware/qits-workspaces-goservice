@@ -1,0 +1,568 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-workspaces",
+  "states": [
+    {
+      "name": "a project agent declaring a wait for a work item",
+      "slug": "a-project-agent-declaring-a-wait-for-a-work-item",
+      "params": {
+        "authorization": "Bearer contract-project-agent-token",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "work": "qits-123",
+        "workId": "00000000-0000-4000-8000-0000000000d2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createProjectAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/project-agent/waits",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "label": "release request 00000000 to end",
+            "selection": {
+              "event": "ReleaseRequestStateChanged",
+              "when": [
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "FINALIZED"
+                  }
+                ]
+              ]
+            },
+            "timeout": "PT2H",
+            "work": "qits-123"
+          },
+          "status": 201,
+          "file": "a-project-agent-declaring-a-wait-for-a-work-item/createProjectAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value",
+              "$.subjectRef",
+              "$.workId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project agent with an open wait",
+      "slug": "a-project-agent-with-an-open-wait",
+      "params": {
+        "authorization": "Bearer contract-project-agent-token",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "waitId": "00000000-0000-4000-8000-0000000000bb",
+        "work": "qits-123",
+        "workId": "00000000-0000-4000-8000-0000000000d2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "cancelProjectAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/project-agent/waits/{waitId}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/project-agent/waits",
+          "query": {
+            "work": "{work}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-project-agent-with-an-open-wait/listProjectAgentWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].selection.when[*][*].value",
+              "$.waits[*].subjectRef",
+              "$.waits[*].workId"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project desk with an open wait",
+      "slug": "a-project-desk-with-an-open-wait",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "waitId": "00000000-0000-4000-8000-0000000000b6"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "cancelDeskWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
+          "status": 200,
+          "file": "a-project-desk-with-an-open-wait/cancelDeskWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createDeskWait",
+          "method": "POST",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "body": {
+            "label": "work contract-00000001-9 VERIFIED",
+            "selection": {
+              "event": "EntityTransitioned",
+              "when": [
+                [
+                  {
+                    "path": "entities[].entityId",
+                    "op": "exact",
+                    "value": "00000000-0000-4000-8000-000000000001"
+                  },
+                  {
+                    "path": "entities[].status",
+                    "op": "exact",
+                    "value": "VERIFIED"
+                  }
+                ]
+              ]
+            },
+            "timeout": "PT2H"
+          },
+          "status": 201,
+          "file": "a-project-desk-with-an-open-wait/createDeskWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value",
+              "$.subjectRef"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listDeskWaits",
+          "method": "GET",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "query": {
+            "state": "OPEN"
+          },
+          "status": 200,
+          "file": "a-project-desk-with-an-open-wait/listDeskWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a timer",
+      "slug": "an-agent-declaring-a-timer",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "label": "look at the deploy again",
+            "timeout": "PT30M"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-timer/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a wait on a CI run",
+      "slug": "an-agent-declaring-a-wait-on-a-ci-run",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "runId": "00000000-0000-4000-8000-0000000000c2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "label": "CI run 00000000 to end",
+            "selection": {
+              "event": "BuildStatusChanged",
+              "when": [
+                [
+                  {
+                    "path": "runId",
+                    "op": "exact",
+                    "value": "{runId}"
+                  },
+                  {
+                    "path": "status",
+                    "op": "exact",
+                    "value": "SUCCESS"
+                  }
+                ],
+                [
+                  {
+                    "path": "runId",
+                    "op": "exact",
+                    "value": "{runId}"
+                  },
+                  {
+                    "path": "status",
+                    "op": "exact",
+                    "value": "FAILED"
+                  }
+                ],
+                [
+                  {
+                    "path": "runId",
+                    "op": "exact",
+                    "value": "{runId}"
+                  },
+                  {
+                    "path": "status",
+                    "op": "exact",
+                    "value": "CANCELLED"
+                  }
+                ],
+                [
+                  {
+                    "path": "runId",
+                    "op": "exact",
+                    "value": "{runId}"
+                  },
+                  {
+                    "path": "status",
+                    "op": "exact",
+                    "value": "CONFIG_ERROR"
+                  }
+                ],
+                [
+                  {
+                    "path": "runId",
+                    "op": "exact",
+                    "value": "{runId}"
+                  },
+                  {
+                    "path": "status",
+                    "op": "exact",
+                    "value": "TIMED_OUT"
+                  }
+                ]
+              ]
+            }
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-ci-run/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.selection.when[*][*].value",
+              "$.subjectRef"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a wait on a release request",
+      "slug": "an-agent-declaring-a-wait-on-a-release-request",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "label": "release request 00000000 to end",
+            "selection": {
+              "event": "ReleaseRequestStateChanged",
+              "when": [
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "FINALIZED"
+                  }
+                ],
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "REJECTED"
+                  }
+                ],
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "FAILED"
+                  }
+                ],
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "WITHDRAWN"
+                  }
+                ],
+                [
+                  {
+                    "path": "releaseRequestId",
+                    "op": "exact",
+                    "value": "{releaseRequestId}"
+                  },
+                  {
+                    "path": "state",
+                    "op": "exact",
+                    "value": "OBSOLETE"
+                  }
+                ]
+              ]
+            }
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-release-request/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.selection.when[*][*].value",
+              "$.subjectRef"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with an open wait",
+      "slug": "an-agent-with-an-open-wait",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "waitId": "00000000-0000-4000-8000-0000000000b1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "cancelAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait/cancelAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "label": "work contract-00000001-9 VERIFIED",
+            "selection": {
+              "event": "EntityTransitioned",
+              "when": [
+                [
+                  {
+                    "path": "entities[].entityId",
+                    "op": "exact",
+                    "value": "00000000-0000-4000-8000-000000000001"
+                  },
+                  {
+                    "path": "entities[].status",
+                    "op": "exact",
+                    "value": "VERIFIED"
+                  }
+                ]
+              ]
+            },
+            "timeout": "PT2H"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-with-an-open-wait/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.selection.when[*][*].value",
+              "$.subjectRef"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "query": {
+            "state": "OPEN"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait/listAgentWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].agentId",
+              "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,657 @@
+package waits
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The wait APIs (Java AgentWaitController, DeskWaitController and
+// ProjectAgentWaitController). The role checks are the route table's; this
+// adds who may act on which holder, and the bodies.
+
+const (
+	agentWaits        = "/workspaces/api/agents/{agentId}/waits"
+	deskWaits         = "/workspaces/api/desks/{projectId}/waits"
+	projectAgentWaits = "/workspaces/api/project-agent/waits"
+	maxBody           = 1 << 20
+	maxEcho           = 200
+)
+
+// The roles a check reads.
+const (
+	roleAdmin     = "qits:admin"
+	roleSystem    = "qits:system"
+	roleDeskAdmin = "qits:desk-admin"
+	roleAgent     = "qits:agent"
+)
+
+// The 403s.
+const (
+	ownAgentOnly      = "An agent may declare, list and cancel only its own waits; this credential is not agent "
+	ownDeskOnly       = "A desk may declare, list and cancel only its own project's waits; this credential's project is not "
+	onlyProjectAgents = "only a project's long-running agent holds these waits"
+)
+
+// Handlers are the nine built routes, by their ServeMux pattern.
+func (s *Service) Handlers() map[string]http.Handler {
+	return map[string]http.Handler{
+		"POST " + agentWaits:                        http.HandlerFunc(s.createAgentWait),
+		"GET " + agentWaits:                         http.HandlerFunc(s.listAgentWaits),
+		"DELETE " + agentWaits + "/{waitId}":        http.HandlerFunc(s.cancelAgentWait),
+		"POST " + deskWaits:                         http.HandlerFunc(s.createDeskWait),
+		"GET " + deskWaits:                          http.HandlerFunc(s.listDeskWaits),
+		"DELETE " + deskWaits + "/{waitId}":         http.HandlerFunc(s.cancelDeskWait),
+		"POST " + projectAgentWaits:                 http.HandlerFunc(s.createProjectAgentWait),
+		"GET " + projectAgentWaits:                  http.HandlerFunc(s.listProjectAgentWaits),
+		"DELETE " + projectAgentWaits + "/{waitId}": http.HandlerFunc(s.cancelProjectAgentWait),
+	}
+}
+
+// --- views ----------------------------------------------------------------------------------
+
+// View is Java WaitView.
+type View struct {
+	ID                 string          `json:"id"`
+	AgentID            *string         `json:"agentId"`
+	Label              string          `json:"label"`
+	Selection          json.RawMessage `json:"selection"`
+	State              string          `json:"state"`
+	CreatedAt          *string         `json:"createdAt"`
+	ExpiresAt          *string         `json:"expiresAt"`
+	MatchedEventID     *string         `json:"matchedEventId"`
+	ClosedAt           *string         `json:"closedAt"`
+	SubjectKind        *string         `json:"subjectKind"`
+	SubjectRef         *string         `json:"subjectRef"`
+	SubjectID          *string         `json:"subjectId"`
+	SubjectQualifiedID *string         `json:"subjectQualifiedId"`
+	TargetStates       []string        `json:"targetStates"`
+	SubjectState       *string         `json:"subjectState"`
+	SubjectStateAt     *string         `json:"subjectStateAt"`
+	SubjectExpectedBy  *string         `json:"subjectExpectedBy"`
+	SubjectError       *string         `json:"subjectError"`
+	BrokenReason       *string         `json:"brokenReason"`
+}
+
+// ProjectAgentView is Java ProjectAgentWaitView: a View with its work item.
+type ProjectAgentView struct {
+	View
+	Work   *string `json:"work"`
+	WorkID *string `json:"workId"`
+}
+
+func instantOf(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	return ptr(javaInstant(*t))
+}
+
+// ViewOf is a wait's view: its selection as JSON, or as text when the stored
+// one is not JSON.
+func ViewOf(w store.AgentWait) View {
+	v := View{ID: w.ID.String(), Label: w.Label, State: w.State, CreatedAt: instantOf(&w.CreatedAt),
+		ExpiresAt: instantOf(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: instantOf(w.ClosedAt),
+		SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef, SubjectID: w.SubjectID,
+		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
+		SubjectState: w.SubjectState, SubjectStateAt: instantOf(w.SubjectStateAt),
+		SubjectExpectedBy: instantOf(w.SubjectExpectedBy), SubjectError: w.SubjectError, BrokenReason: w.BrokenReason,
+		Selection: json.RawMessage("null")}
+	if w.AgentID != nil {
+		v.AgentID = ptr(w.AgentID.String())
+	}
+	if w.Selection != nil {
+		if json.Valid([]byte(*w.Selection)) {
+			var b bytes.Buffer
+			_ = json.Compact(&b, []byte(*w.Selection))
+			v.Selection = b.Bytes()
+		} else {
+			raw, _ := json.Marshal(*w.Selection)
+			v.Selection = raw
+		}
+	}
+	return v
+}
+
+func projectAgentViewOf(w store.AgentWait) ProjectAgentView {
+	v := ProjectAgentView{View: ViewOf(w), Work: w.WorkQualifiedID}
+	if w.WorkID != nil {
+		v.WorkID = ptr(w.WorkID.String())
+	}
+	return v
+}
+
+type waitList[T any] struct {
+	Waits []T `json:"waits"`
+}
+
+// --- the request body -----------------------------------------------------------------------
+
+type createBody struct {
+	Label     json.RawMessage `json:"label"`
+	Selection json.RawMessage `json:"selection"`
+	Timeout   json.RawMessage `json:"timeout"`
+	Work      json.RawMessage `json:"work"`
+}
+
+// scalar is a JSON scalar as Jackson binds it to a String; nil for null or
+// absent; ok = false for an object or a list.
+func scalar(raw json.RawMessage) (*string, bool) {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || string(t) == "null" {
+		return nil, true
+	}
+	switch t[0] {
+	case '{', '[':
+		return nil, false
+	case '"':
+		var s string
+		if json.Unmarshal(t, &s) != nil {
+			return nil, false
+		}
+		return &s, true
+	}
+	s := string(t)
+	return &s, true
+}
+
+// readBody reads the create body; it answers 400 itself.
+func readBody(w http.ResponseWriter, r *http.Request) (createBody, bool) {
+	var b createBody
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			apijson.Write(w, http.StatusRequestEntityTooLarge, apijson.Problem{Message: "The request body is too large."})
+		} else {
+			apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body could not be read."})
+		}
+		return b, false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return b, true
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
+		return b, false
+	}
+	for _, f := range []json.RawMessage{b.Label, b.Timeout, b.Work} {
+		if _, ok := scalar(f); !ok {
+			apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
+			return b, false
+		}
+	}
+	return b, true
+}
+
+// declaration is the body's selection, timeout and label, checked as Java's
+// selectionOf and timeoutOf: the matcher's reason, the catalogue, and the
+// branches the ledger never follows.
+func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, error) {
+	var d Declaration
+	d.Label, _ = scalar(b.Label)
+	if sel := bytes.TrimSpace(b.Selection); len(sel) > 0 && string(sel) != "null" {
+		parsed, err := selection.Parse(sel)
+		if err != nil {
+			return d, badRequest("Invalid selection: " + err.Error())
+		}
+		if r := FieldRefusal(ctx, ShippedCatalog(), s.witnessLog(), s.Settings.FieldWitnessWindow, parsed, s.now(), s.log()); r != "" {
+			return d, badRequest("Invalid selection: " + r)
+		}
+		if r := UnfollowedRefusal(parsed); r != "" {
+			return d, badRequest("Invalid selection: " + r)
+		}
+		d.Selection = &parsed
+	}
+	if t, _ := scalar(b.Timeout); t != nil && !javaBlank(*t) {
+		parsed, ok := parseISODuration(javaTrim(*t))
+		if !ok {
+			return d, badRequest("'" + bounded(*t, maxEcho) + "' is not an ISO-8601 duration such as PT2H or P1D.")
+		}
+		d.Timeout = &parsed
+	}
+	return d, nil
+}
+
+func (s *Service) witnessLog() RecentEvents {
+	if s.Recent == nil {
+		return nil
+	}
+	return s.Recent
+}
+
+// --- answering ------------------------------------------------------------------------------
+
+func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var e *Error
+	if errors.As(err, &e) {
+		apijson.Write(w, e.Status, apijson.Problem{Message: e.Message, Code: e.Code})
+		return
+	}
+	s.log().Error("a wait request failed", "path", r.URL.Path, "error", err)
+	apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
+}
+
+func uuidOf(raw string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(raw)
+	return id, err == nil && len(raw) == 36
+}
+
+func hasRole(r *http.Request, roles ...string) bool {
+	c := auth.ClaimsFrom(r.Context())
+	if c == nil {
+		return false
+	}
+	for _, role := range roles {
+		if c.HasRole(role) {
+			return true
+		}
+	}
+	return false
+}
+
+// principal is the caller's name as Quarkus gives it: upn, then
+// preferred_username, then sub.
+func principal(r *http.Request) string {
+	c := auth.ClaimsFrom(r.Context())
+	if c == nil {
+		return ""
+	}
+	if v := claim(r, "upn"); v != "" {
+		return v
+	}
+	if v := claim(r, "preferred_username"); v != "" {
+		return v
+	}
+	return c.Subject
+}
+
+// claim is a string claim of the validated token, "" when absent or blank.
+func claim(r *http.Request, name string) string {
+	c := auth.ClaimsFrom(r.Context())
+	if c == nil {
+		return ""
+	}
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(c.Raw, claims); err != nil {
+		return ""
+	}
+	switch v := claims[name].(type) {
+	case string:
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	case float64, bool:
+		return selection.AsString(v)
+	}
+	return ""
+}
+
+// claimMatches is Java MachineIdentity.claimMatches: the claim is the value,
+// or "*".
+func claimMatches(r *http.Request, name, value string) bool {
+	v := claim(r, name)
+	return v != "" && (v == "*" || v == value)
+}
+
+// --- an agent's waits -----------------------------------------------------------------------
+
+// authorizedAgent is Java AgentWaitController.authorized: admin and system act
+// on any agent; a bound desk-admin on an agent of its project; everyone else
+// on its own agent only.
+func (s *Service) authorizedAgent(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	raw := r.PathValue("agentId")
+	id, ok := uuidOf(raw)
+	if !ok {
+		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Agent not found: " + bounded(raw, maxEcho)})
+		return id, false
+	}
+	if hasRole(r, roleAdmin, roleSystem) {
+		return id, true
+	}
+	var err error
+	if hasRole(r, roleDeskAdmin) && desk.Bound(r) {
+		err = s.requireDeskAgent(r, id)
+	} else {
+		err = s.RequireOwnAgent(r.Context(), id, principal(r))
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return id, false
+	}
+	return id, true
+}
+
+// requireDeskAgent is Java DeskBinding.requireAgent: an unknown agent is left
+// to the call; a known one's repository must be of the token's project.
+func (s *Service) requireDeskAgent(r *http.Request, id uuid.UUID) error {
+	a, err := s.q.GetAgent(r.Context(), id)
+	if isNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	project := ""
+	if s.Repositories != nil && strings.TrimSpace(a.RepositoryID) != "" {
+		if repo, found, err := s.Repositories.Find(r.Context(), a.RepositoryID); err == nil && found {
+			project = repo.ProjectID
+		}
+	}
+	if strings.TrimSpace(project) == "" || !claimMatches(r, "project", project) {
+		return forbidden(desk.OwnProject)
+	}
+	return nil
+}
+
+func (s *Service) createAgentWait(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authorizedAgent(w, r)
+	if !ok {
+		return
+	}
+	b, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.declaration(r.Context(), b)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	created, err := s.Create(r.Context(), id, d)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	apijson.Write(w, http.StatusCreated, ViewOf(created))
+}
+
+// stateOf is a ?state of every state: OPEN, MATCHED, BROKEN, TIMED_OUT or
+// CANCELLED, any case; none is every state.
+func stateOf(raw string) (*string, error) {
+	if javaBlank(raw) {
+		return nil, nil
+	}
+	v := strings.ToUpper(javaTrim(raw))
+	switch v {
+	case store.WaitOpen, store.WaitMatched, store.WaitBroken, store.WaitTimedOut, store.WaitCancelled:
+		return &v, nil
+	}
+	return nil, badRequest("Unknown wait state '" + bounded(raw, maxEcho) +
+		"'; use OPEN, MATCHED, BROKEN, TIMED_OUT or CANCELLED.")
+}
+
+func (s *Service) listAgentWaits(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authorizedAgent(w, r)
+	if !ok {
+		return
+	}
+	state, err := stateOf(r.URL.Query().Get("state"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	rows, err := s.List(r.Context(), id, state)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := waitList[View]{Waits: make([]View, 0, len(rows))}
+	for _, row := range rows {
+		out.Waits = append(out.Waits, ViewOf(row))
+	}
+	apijson.Write(w, http.StatusOK, out)
+}
+
+func waitIDOf(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	raw := r.PathValue("waitId")
+	id, ok := uuidOf(raw)
+	if !ok {
+		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Wait not found: " + bounded(raw, maxEcho)})
+	}
+	return id, ok
+}
+
+func (s *Service) cancelAgentWait(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.authorizedAgent(w, r)
+	if !ok {
+		return
+	}
+	wait, ok := waitIDOf(w, r)
+	if !ok {
+		return
+	}
+	cancelled, err := s.Cancel(r.Context(), id, wait)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	apijson.Write(w, http.StatusOK, ViewOf(cancelled))
+}
+
+// --- a desk's waits -------------------------------------------------------------------------
+
+// authorizedDesk is Java DeskWaitController.authorized: admin and system act
+// on any project; a desk-admin on the one its token's project claim names.
+func (s *Service) authorizedDesk(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	raw := r.PathValue("projectId")
+	if !hasRole(r, roleAdmin, roleSystem) && (javaBlank(raw) || !claimMatches(r, "project", raw)) {
+		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: ownDeskOnly + bounded(raw, maxEcho) + "."})
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "'" + bounded(raw, maxEcho) + "' is not a project id."})
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func (s *Service) createDeskWait(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.authorizedDesk(w, r)
+	if !ok {
+		return
+	}
+	b, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.declaration(r.Context(), b)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	created, err := s.CreateForDesk(r.Context(), project, d, principal(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	apijson.Write(w, http.StatusCreated, ViewOf(created))
+}
+
+func (s *Service) listDeskWaits(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.authorizedDesk(w, r)
+	if !ok {
+		return
+	}
+	state, err := stateOf(r.URL.Query().Get("state"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	rows, err := s.ListForDesk(r.Context(), project, state)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := waitList[View]{Waits: make([]View, 0, len(rows))}
+	for _, row := range rows {
+		out.Waits = append(out.Waits, ViewOf(row))
+	}
+	apijson.Write(w, http.StatusOK, out)
+}
+
+func (s *Service) cancelDeskWait(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.authorizedDesk(w, r)
+	if !ok {
+		return
+	}
+	wait, ok := waitIDOf(w, r)
+	if !ok {
+		return
+	}
+	cancelled, err := s.CancelForDesk(r.Context(), project, wait)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	apijson.Write(w, http.StatusOK, ViewOf(cancelled))
+}
+
+// --- a project agent's waits ----------------------------------------------------------------
+
+// projectAgent is Java ProjectAgentCaller: qits:agent, a principal,
+// context_kind project-agent and a project claim that is a uuid.
+func projectAgent(r *http.Request) (string, uuid.UUID, bool) {
+	if !hasRole(r, roleAgent) {
+		return "", uuid.Nil, false
+	}
+	subject := principal(r)
+	if javaBlank(subject) || claim(r, "context_kind") != "project-agent" {
+		return "", uuid.Nil, false
+	}
+	project, err := uuid.Parse(strings.TrimSpace(claim(r, "project")))
+	if err != nil {
+		return "", uuid.Nil, false
+	}
+	return subject, project, true
+}
+
+func (s *Service) requireProjectAgent(w http.ResponseWriter, r *http.Request) (string, uuid.UUID, bool) {
+	subject, project, ok := projectAgent(r)
+	if !ok {
+		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: onlyProjectAgents})
+	}
+	return subject, project, ok
+}
+
+func (s *Service) createProjectAgentWait(w http.ResponseWriter, r *http.Request) {
+	subject, project, ok := s.requireProjectAgent(w, r)
+	if !ok {
+		return
+	}
+	b, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	work, _ := scalar(b.Work)
+	if work == nil || javaBlank(*work) {
+		s.fail(w, r, badRequest("a project agent's wait names its work item: work"))
+		return
+	}
+	// The body's own checks first: they cost no call to qits-projects.
+	d, err := s.declaration(r.Context(), b)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	item, err := s.RequireProjectAgentWork(r.Context(), project, *work)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	workID, err := uuid.Parse(item.ID)
+	if err != nil {
+		s.fail(w, r, errors.New("qits-projects named work item "+*work+" by '"+item.ID+"'."))
+		return
+	}
+	created, err := s.CreateForProjectAgent(r.Context(), subject, project, workID, item.QualifiedID, d)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	apijson.Write(w, http.StatusCreated, projectAgentViewOf(created))
+}
+
+// projectAgentState is a ?state of open (the default) or all.
+func projectAgentState(raw string) (*string, error) {
+	if javaBlank(raw) {
+		return ptr(store.WaitOpen), nil
+	}
+	switch strings.ToLower(javaTrim(raw)) {
+	case "open":
+		return ptr(store.WaitOpen), nil
+	case "all":
+		return nil, nil
+	}
+	return nil, badRequest("Unknown wait state '" + bounded(raw, maxEcho) + "'; use open or all.")
+}
+
+func (s *Service) listProjectAgentWaits(w http.ResponseWriter, r *http.Request) {
+	subject, project, ok := s.requireProjectAgent(w, r)
+	if !ok {
+		return
+	}
+	state, err := projectAgentState(r.URL.Query().Get("state"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var workID *uuid.UUID
+	if work := r.URL.Query().Get("work"); !javaBlank(work) {
+		if id, ok := uuidOf(javaTrim(work)); ok {
+			workID = &id
+		} else {
+			item, err := s.RequireProjectAgentWork(r.Context(), project, work)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			id, err := uuid.Parse(item.ID)
+			if err != nil {
+				s.fail(w, r, errors.New("qits-projects named work item "+work+" by '"+item.ID+"'."))
+				return
+			}
+			workID = &id
+		}
+	}
+	rows, err := s.ListForProjectAgent(r.Context(), subject, project, workID, state)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := waitList[ProjectAgentView]{Waits: make([]ProjectAgentView, 0, len(rows))}
+	for _, row := range rows {
+		out.Waits = append(out.Waits, projectAgentViewOf(row))
+	}
+	apijson.Write(w, http.StatusOK, out)
+}
+
+func (s *Service) cancelProjectAgentWait(w http.ResponseWriter, r *http.Request) {
+	subject, project, ok := s.requireProjectAgent(w, r)
+	if !ok {
+		return
+	}
+	wait, ok := waitIDOf(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.CancelForProjectAgent(r.Context(), subject, project, wait); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

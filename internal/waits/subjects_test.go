@@ -1,0 +1,254 @@
+package waits
+
+import (
+	"reflect"
+	"testing"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
+)
+
+// Ported from Java WaitSubjectsTest.
+
+func pEx(p, v string) selection.Condition {
+	return selection.Condition{Path: p, Op: selection.Exact, Value: v}
+}
+
+func pSel(t testing.TB, event string, groups ...[]selection.Condition) *selection.Selection {
+	t.Helper()
+	s, err := selection.New(event, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &s
+}
+
+// perState is one group per state, the shape the CLI's presets write.
+func pPerState(t testing.TB, event, refPath, ref, statePath string, states ...string) *selection.Selection {
+	var groups [][]selection.Condition
+	for _, s := range states {
+		groups = append(groups, []selection.Condition{pEx(refPath, ref), pEx(statePath, s)})
+	}
+	return pSel(t, event, groups...)
+}
+
+func pPayload(raw string) any { return selection.ParsePayload(raw) }
+
+func pState(t *testing.T, subject *Subject, name, raw string, refs ...string) string {
+	t.Helper()
+	s, ok := StateIn(subject, name, pPayload(raw), refs)
+	if !ok {
+		return "<none>"
+	}
+	return s
+}
+
+func pEq(t *testing.T, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestTheReleaseRequestPresetNamesTheRequestAndItsEndStates(t *testing.T) {
+	s := ParseSubject(pPerState(t, ReleaseRequestStateChanged, "releaseRequestQualifiedId", "qits-qits-rr-12", "state",
+		"FINALIZED", "REJECTED", "FAILED", "WITHDRAWN", "OBSOLETE"))
+	pEq(t, s, Subject{Kind: KindReleaseRequest, Ref: "qits-qits-rr-12",
+		TargetStates: []string{"FINALIZED", "REJECTED", "FAILED", "WITHDRAWN", "OBSOLETE"}})
+}
+
+func TestARequestNamedByItsUUIDIsARequestToo(t *testing.T) {
+	s := ParseSubject(pPerState(t, ReleaseRequestStateChanged, "releaseRequestId", "u-1", "state", "FINALIZED"))
+	pEq(t, []string{s.Kind, s.Ref}, []string{KindReleaseRequest, "u-1"})
+}
+
+func TestTheCIRunPresetNamesTheRun(t *testing.T) {
+	pEq(t, ParseSubject(pPerState(t, BuildStatusChanged, "runId", "r-1", "status", "SUCCESS", "FAILED")),
+		Subject{Kind: KindCIRun, Ref: "r-1", TargetStates: []string{"SUCCESS", "FAILED"}})
+}
+
+func TestABuildOutcomeEventNamesTheRunWithNoTargetState(t *testing.T) {
+	for _, e := range []string{BuildFailed, BuildSuccessful} {
+		pEq(t, ParseSubject(pSel(t, e, []selection.Condition{pEx("runId", "r-1")})),
+			Subject{Kind: KindCIRun, Ref: "r-1", TargetStates: []string{}})
+	}
+}
+
+func TestTheWorkPresetNamesTheItemAndItsStatus(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, EntityTransitioned, []selection.Condition{pEx("entities[].entityId", "e-1"), pEx("entities[].status", "VERIFIED")})),
+		Subject{Kind: KindWorkItem, Ref: "e-1", TargetStates: []string{"VERIFIED"}})
+}
+
+func TestACommentWaitNamesItsItemsThread(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, EntityCommented, []selection.Condition{pEx("entityId", "e-1")})),
+		Subject{Kind: KindComments, Ref: "e-1", TargetStates: []string{}})
+}
+
+func TestGroupsNamingDifferentSubjectsAreOther(t *testing.T) {
+	s := ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{pEx("runId", "r-1"), pEx("status", "SUCCESS")},
+		[]selection.Condition{pEx("runId", "r-2"), pEx("status", "SUCCESS")}))
+	pEq(t, []string{s.Kind, s.Ref}, []string{KindOther, ""})
+}
+
+func TestAGroupWithoutTheRefIsOther(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{pEx("runId", "r-1")}, []selection.Condition{pEx("status", "SUCCESS")})).Kind, KindOther)
+}
+
+func TestAPrefixOnTheRefIsOther(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{{Path: "runId", Op: selection.Prefix, Value: "r-"}})).Kind, KindOther)
+}
+
+func TestAnUnknownEventIsOther(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, "SCMRelease", []selection.Condition{pEx("repositoryName", "x")})).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, BuildStatusChanged)).Kind, KindOther)
+	pEq(t, ParseSubject(nil).Kind, KindOther)
+}
+
+func TestAnEmptyRefIsStillTheRef(t *testing.T) {
+	pEq(t, ParseSubject(pSel(t, BuildFailed, []selection.Condition{pEx("runId", "")})).Kind, KindCIRun)
+}
+
+func TestARequestEventSaysItsStateWhenItNamesTheSubjectByEitherID(t *testing.T) {
+	ev := `{"releaseRequestId":"u-1","releaseRequestQualifiedId":"x-rr-1","state":"RELEASED"}`
+	pEq(t, pState(t, nil, ReleaseRequestStateChanged, ev, "x-rr-1"), "RELEASED")
+	pEq(t, pState(t, nil, ReleaseRequestStateChanged, ev, "x", "u-1", ""), "RELEASED")
+	pEq(t, pState(t, nil, ReleaseRequestStateChanged, ev, "other"), "<none>")
+}
+
+func TestRunEventsSayTheRunsStatus(t *testing.T) {
+	pEq(t, pState(t, nil, BuildStatusChanged, `{"runId":"r-1","status":"RUNNING"}`, "r-1"), "RUNNING")
+	pEq(t, pState(t, nil, BuildSuccessful, `{"runId":"r-1"}`, "r-1"), "SUCCESS")
+	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-1"}`, "r-1"), "FAILED")
+	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-2"}`, "r-1"), "<none>")
+}
+
+func TestAnEntityTransitionSaysTheNamedEntitysStatus(t *testing.T) {
+	ev := `{"entities":[{"entityId":"e-2","status":"DONE"},{"entityId":"e-1","status":"VERIFIED"}]}`
+	pEq(t, pState(t, nil, EntityTransitioned, ev, "e-1"), "VERIFIED")
+	pEq(t, pState(t, nil, EntityTransitioned, ev, "e-3"), "<none>")
+}
+
+func TestACommentCarriesNoState(t *testing.T) {
+	pEq(t, pState(t, nil, EntityCommented, `{"entityId":"e-1"}`, "e-1"), "<none>")
+}
+
+func TestAPayloadThatIsNoObjectCarriesNoState(t *testing.T) {
+	pEq(t, pState(t, nil, BuildFailed, `["r-1"]`, "r-1"), "<none>")
+	pEq(t, pState(t, nil, BuildFailed, `garbage`, "r-1"), "<none>")
+	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-1"}`), "<none>")
+}
+
+func TestFinalStatesPerKind(t *testing.T) {
+	for _, c := range []struct {
+		kind, state string
+		final       bool
+	}{
+		{KindReleaseRequest, "FINALIZED", true}, {KindReleaseRequest, "OBSOLETE", true},
+		{KindReleaseRequest, "REJECTED", false}, {KindReleaseRequest, "RELEASED", false},
+		{KindCIRun, "CANCELLED", true}, {KindCIRun, "QUEUED", false}, {KindCIRun, "RUNNING", false},
+		{KindWorkItem, "DROPPED", true}, {KindWorkItem, "VERIFIED", false},
+		{KindComments, "DONE", false}, {KindOther, "DONE", false}, {KindReleaseRequest, "", false},
+		{KindBranch, "LIVE", true}, {KindBranch, "WITHDRAWN", true}, {KindBranch, "JOINED", false},
+		{KindBranch, "RELEASED", false},
+	} {
+		if IsFinal(c.kind, c.state) != c.final {
+			t.Errorf("%s %s", c.kind, c.state)
+		}
+	}
+}
+
+func TestTheBranchPresetNamesTheBranchAndItsSteps(t *testing.T) {
+	s := ParseSubject(pPerState(t, BranchDeliveryChanged, "branch", "ticket/qits-1615", "step", "LIVE", "WITHDRAWN"))
+	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE", "WITHDRAWN"}, StatePath: "step"})
+}
+
+func TestABranchWaitMayAlsoNameTheRepository(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"),
+		pEx("repository", "qits-workspaces-service"), pEx("step", "LIVE")}))
+	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "step",
+		Repository: "qits-workspaces-service"})
+}
+
+func TestABranchWaitMayNameEverywhereInsteadOfStep(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("everywhere", "LIVE")}))
+	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "everywhere"})
+}
+
+func TestAnEarlyFireBranchWaitUsesStepInEveryGroup(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "JOINED")},
+		[]selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "CONFLICTED")}))
+	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "CONFLICTED"}, StatePath: "step"})
+}
+
+func TestABranchWaitMixingStepAndEverywhereIsStillBranch(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "JOINED")},
+		[]selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("everywhere", "LIVE")}))
+	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "LIVE"}, StatePath: "everywhere"})
+}
+
+func TestAGroupNamingAnotherBranchIsOther(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "LIVE")},
+		[]selection.Condition{pEx("branch", "ticket/qits-1616"), pEx("step", "LIVE")}))
+	pEq(t, []string{s.Kind, s.Ref}, []string{KindOther, ""})
+}
+
+func TestABranchEventSaysItsStepWhenItNamesTheBranch(t *testing.T) {
+	ev := `{"branch":"ticket/qits-1615","repository":"qits-workspaces-service","step":"LIVE"}`
+	pEq(t, pState(t, nil, BranchDeliveryChanged, ev, "ticket/qits-1615"), "LIVE")
+	pEq(t, pState(t, nil, BranchDeliveryChanged, ev, "ticket/other"), "<none>")
+}
+
+func pLiveEverywhere(t *testing.T, b string) *selection.Selection {
+	return pSel(t, BranchDeliveryChanged,
+		[]selection.Condition{pEx("branch", b), pEx("everywhere", "LIVE")},
+		[]selection.Condition{pEx("branch", b), pEx("step", "FAILED")},
+		[]selection.Condition{pEx("branch", b), pEx("step", "CONFLICTED")},
+		[]selection.Condition{pEx("branch", b), pEx("step", "WITHDRAWN")})
+}
+
+func pLiveIn(t *testing.T, b, repo string) *selection.Selection {
+	var groups [][]selection.Condition
+	for _, step := range []string{"LIVE", "FAILED", "CONFLICTED", "WITHDRAWN"} {
+		groups = append(groups, []selection.Condition{pEx("branch", b), pEx("repository", repo), pEx("projectId", "p-1"), pEx("step", step)})
+	}
+	return pSel(t, BranchDeliveryChanged, groups...)
+}
+
+func TestAnEverywhereWaitReadsEverywhereNotOneRepositorysStep(t *testing.T) {
+	s := ParseSubject(pLiveEverywhere(t, "ticket/qits-1736"))
+	pEq(t, []string{s.StatePath, s.Repository}, []string{"everywhere", ""})
+	pEq(t, s.TargetStates, []string{"LIVE", "FAILED", "CONFLICTED", "WITHDRAWN"})
+	ref := "ticket/qits-1736"
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"a","step":"LIVE","everywhere":"PUSHED"}`, ref), "PUSHED")
+	allLive := `{"branch":"ticket/qits-1736","repository":"b","step":"LIVE","everywhere":"LIVE"}`
+	pEq(t, pState(t, &s, BranchDeliveryChanged, allLive, ref), "LIVE")
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"a","step":"FAILED","everywhere":null}`, ref), "<none>")
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"a","step":"LIVE"}`, ref), "<none>")
+	pEq(t, pState(t, &s, BranchDeliveryChanged, allLive, "ticket/other"), "<none>")
+}
+
+func TestARepositoryScopedWaitReadsOnlyItsRepositorysStep(t *testing.T) {
+	s := ParseSubject(pLiveIn(t, "ticket/qits-1736", "a"))
+	pEq(t, []string{s.StatePath, s.Repository}, []string{"step", "a"})
+	ref := "ticket/qits-1736"
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"b","step":"LIVE","everywhere":"PUSHED"}`, ref), "<none>")
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"a","step":"JOINED","everywhere":"PUSHED"}`, ref), "JOINED")
+}
+
+func TestGroupsDisagreeingOnTheRepositoryLeaveNoRepositoryFilter(t *testing.T) {
+	s := ParseSubject(pSel(t, BranchDeliveryChanged,
+		[]selection.Condition{pEx("branch", "ticket/qits-1736"), pEx("repository", "a"), pEx("step", "LIVE")},
+		[]selection.Condition{pEx("branch", "ticket/qits-1736"), pEx("repository", "b"), pEx("step", "LIVE")}))
+	pEq(t, []string{s.StatePath, s.Repository}, []string{"step", ""})
+	pEq(t, pState(t, &s, BranchDeliveryChanged, `{"branch":"ticket/qits-1736","repository":"b","step":"LIVE"}`, "ticket/qits-1736"), "LIVE")
+}
+
+func TestOtherKindsCarryNoBranchReading(t *testing.T) {
+	s := ParseSubject(pPerState(t, BuildStatusChanged, "runId", "r-1", "status", "SUCCESS"))
+	pEq(t, []string{s.StatePath, s.Repository}, []string{"", ""})
+}
+
+func TestAStoredKindReadsBack(t *testing.T) {
+	pEq(t, KindOf(nil), "")
+	pEq(t, KindOf(ptr("CI_RUN")), KindCIRun)
+	pEq(t, KindOf(ptr("SOMETHING_NEW")), KindOther)
+}

@@ -184,6 +184,57 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
 
+## Waits (qits-3346)
+
+An agent, a project's desk or a project's long-running agent says which event it waits on. The
+service tells it when the event arrives, when the subject can no longer get there (BROKEN), or when
+the wait times out. A wait with no selection is a timer. Every wait ends: one with no timeout gets
+the platform's ceiling.
+
+The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DELETE .../{waitId}`):
+
+- `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
+  (`qits:admin`), the platform (`qits:system`), or a desk bound to the agent's project. At most 8
+  open waits per agent; only an ACTIVE agent waits.
+- `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
+  `project` claim), a person or the platform. At most 8 open waits per desk.
+- `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
+  `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
+  ticket of that project); at most 8 open waits per agent and item. Cancel answers 204.
+
+How a closed wait reaches its waiter:
+
+- **An agent**: the closing transaction adds the turn to the agent's `pending_text`. After the
+  commit, the service kicks the agent scheduler, which says the turn to the agent (qits-3344).
+- **A desk**: `DeskWaitClosed`, with the turn. qits-projects gives the turn to the desk.
+- **A project agent**: `ProjectAgentWaitClosed`, with the turn. qits-agents-service writes it.
+
+The two announcements are an outbox: the event id is fixed on the row when the wait closes, and
+every sweep publishes again, under the same id, what the bus did not take. A durable listener
+(`qits-workspaces-goservice.AgentWaits`) reads every event and matches it to the open waits. A new
+wait also looks back in the event log, and its subject (a release request, a work item, a CI run, a
+branch) is looked up at qits-projects or qits-ci.
+
+Settings:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `QITS_WORKSPACES_WAITS_LOOKBACK` | 15m | How far back a new wait looks for a matching event; `0` turns it off. |
+| `QITS_WORKSPACES_WAITS_SUBJECT_RETRY_EVERY` | 1m | How long a failed subject lookup waits before the next try. |
+| `QITS_WORKSPACES_WAITS_FIELD_WITNESS_WINDOW` | 7d | How far back a refused condition looks for an event that has its field; `0` turns it off. |
+| `QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR` | 2 | A CI run is late after this many times its predicted time ... |
+| `QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_GRACE` | 15m | ... plus this. |
+| `QITS_WORKSPACES_ATTENTION_RUN_UNPREDICTED_AFTER` | 2h | A run with no prediction is late after this. |
+| `QITS_CI_URL` | `https://ci.qits.<domain>` | qits-ci. |
+| `QITS_EVENTS_URL` | `https://events.qits.<domain>` | qits-events, for the look-back. |
+
+Durations take `15m`, `PT15M` or `P7D`.
+
+**What waits for qits-3344**: the agent scheduler. Until it is wired, `Agents` is not set: a closed
+agent wait stores its turn in `pending_text`, and nothing says it to the agent. Wire the
+scheduler's kick and the attention re-evaluation to `waits.Agents` (`Kick()`,
+`Reevaluate(ctx, agentIDs)`) in `waits.go`. The agent read's `waitingOn` also comes with qits-3344.
+
 ## Database
 
 The Java service's schema as it stands after its V44, as one fresh schema
@@ -234,11 +285,12 @@ from `internal/contracts`. Until qits-3348 only this is declared:
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), and the lifecycle's token calls to
   qits-idp. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers.
-  Three are excluded, because their providers publish no Go golden masters to build a pact from:
-  the repository reads from qits-projects, the capture's ticket at qits-projects
-  (`capture.WorkFiler.File`; qits-3362 adds qits-projects' Go golden masters), and the calls into a
-  workspace daemon (`daemonhost.Client.Do`: the lifecycle's cleanup check, and the session
-  restore's `session-files` upload).
+  A wait's look-back (`GET /events/api/events?since=`) has its own pact. Four are excluded,
+  because their providers publish no Go golden masters to build a pact from: the repository reads
+  from qits-projects, the capture's ticket at qits-projects (`capture.WorkFiler.File`), the waits'
+  calls to qits-projects and qits-ci (`waits.doJSON`; qits-3362 adds qits-projects' Go golden
+  masters), and the calls into a workspace daemon (`daemonhost.Client.Do`: the lifecycle's cleanup
+  check, and the session restore's `session-files` upload).
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
   hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
   `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's

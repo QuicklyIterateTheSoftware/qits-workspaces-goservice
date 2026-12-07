@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -64,6 +65,8 @@ type Deps struct {
 	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
 	// transcript and prompt routes are served when it and Lifecycle are set.
 	Transcripts *transcripthost.Store
+	// Waits is the declared waits (qits-3346): the wait routes are served when it is set.
+	Waits *waits.Service
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

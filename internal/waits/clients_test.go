@@ -1,0 +1,460 @@
+package waits
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The HTTP clients against httptest peers: Java HttpAgentWaitingReporterTest,
+// HttpWaitSubjectResolverTest and ProjectSlugsTest, plus the events log's
+// paging and the work item lookup.
+
+type call struct{ method, path, query, bearer, body string }
+
+type peer struct {
+	*httptest.Server
+	mu    sync.Mutex
+	calls []call
+}
+
+func (p *peer) all() []call { p.mu.Lock(); defer p.mu.Unlock(); return append([]call(nil), p.calls...) }
+
+// servePeer records every call and answers with handle (status, body).
+func servePeer(t *testing.T, handle func(r *http.Request) (int, string)) *peer {
+	p := &peer{}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		p.mu.Lock()
+		p.calls = append(p.calls, call{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), string(body)})
+		p.mu.Unlock()
+		status, answer := handle(r)
+		if answer != "" {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+// bearerClient sends the service's bearer, as httpx.NewClient does.
+type bearerClient struct{ next http.RoundTripper }
+
+func (b bearerClient) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer machine")
+	return b.next.RoundTrip(r)
+}
+
+func machine() *http.Client { return &http.Client{Transport: bearerClient{http.DefaultTransport}} }
+
+// --- HttpAgentWaitingReporterTest ---
+
+func TestTheReportIsPostedToTheWorkItemsAPIWithTheServiceBearer(t *testing.T) {
+	p := servePeer(t, func(*http.Request) (int, string) { return 204, "" })
+	c := &ProjectsClient{URL: p.URL, HTTP: machine()}
+	if err := c.ReportWaiting(t.Context(), "8d1c-work", Waiting{Waiting: true, Cause: "Stop", SessionID: ptr("s-1"), At: 1234}); err != nil {
+		t.Fatal(err)
+	}
+	got := p.all()
+	pEq(t, []string{got[0].method + " " + got[0].path, got[0].bearer}, []string{"POST /projects/api/work/8d1c-work/agent-waiting", "Bearer machine"})
+	var body map[string]any
+	_ = json.Unmarshal([]byte(got[0].body), &body)
+	pEq(t, body, map[string]any{"waiting": true, "cause": "Stop", "sessionId": "s-1", "at": float64(1234)})
+}
+
+func TestADeclaredWaitIsNamedInWaitingOn(t *testing.T) {
+	p := servePeer(t, func(*http.Request) (int, string) { return 204, "" })
+	c := &ProjectsClient{URL: p.URL}
+	_ = c.ReportWaiting(t.Context(), "8d1c-work", Waiting{Waiting: true, Cause: "Wait", WaitingOn: ptr("release-request 42"), SessionID: ptr("s-1"), At: 1234})
+	has(t, p.all()[0].body, `"cause":"Wait"`)
+	has(t, p.all()[0].body, `"waitingOn":"release-request 42"`)
+	// Java sends a null session as null; only waitingOn is left out.
+	_ = c.ReportWaiting(t.Context(), "w", Waiting{Cause: "Stop", At: 1})
+	pEq(t, p.all()[1].body, `{"waiting":false,"cause":"Stop","sessionId":null,"at":1}`)
+}
+
+func TestAQitsProjectsWithoutTheAPIIsTolerated(t *testing.T) {
+	for _, status := range []int{404, 405, 200} {
+		p := servePeer(t, func(*http.Request) (int, string) { return status, "" })
+		if err := (&ProjectsClient{URL: p.URL}).ReportWaiting(t.Context(), "w", Waiting{Cause: "Stop"}); err != nil {
+			t.Fatal(status, err)
+		}
+	}
+}
+
+func TestAnyOtherRefusalFailsForTheRelayToLog(t *testing.T) {
+	for _, status := range []int{500, 403, 400} {
+		p := servePeer(t, func(*http.Request) (int, string) { return status, "" })
+		if err := (&ProjectsClient{URL: p.URL}).ReportWaiting(t.Context(), "w", Waiting{Cause: "Stop"}); err == nil {
+			t.Fatal(status)
+		}
+	}
+	if err := (&ProjectsClient{URL: "http://127.0.0.1:1"}).ReportWaiting(t.Context(), "w", Waiting{}); err == nil {
+		t.Fatal("no answer is no error")
+	}
+}
+
+// --- HttpWaitSubjectResolverTest ---
+
+var rT0 = time.Date(2026, 10, 28, 9, 0, 0, 0, time.UTC)
+
+func rAt(d time.Duration) *time.Time { t := rT0.Add(d); return &t }
+
+// resolverOn answers every path in routes; any other path fails the test.
+func resolverOn(t *testing.T, routes map[string]func(*http.Request) (int, string)) (*HTTPResolver, *peer) {
+	p := servePeer(t, func(r *http.Request) (int, string) {
+		h, ok := routes[r.URL.Path]
+		if !ok {
+			t.Errorf("not this client: %s", r.URL)
+			return 500, ""
+		}
+		return h(r)
+	})
+	return &HTTPResolver{ProjectsURL: p.URL, CIURL: p.URL + "/", HTTP: machine(), OverdueFactor: 2,
+		OverdueGrace: 15 * time.Minute, UnpredictedAfter: 2 * time.Hour, Now: func() time.Time { return rT0.Add(time.Hour) }}, p
+}
+
+func answer(status int, body string) func(*http.Request) (int, string) {
+	return func(*http.Request) (int, string) { return status, body }
+}
+
+func TestAReleaseRequestIsReadUnderTheAgentsProject(t *testing.T) {
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/projects/api/projects/p-1/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
+			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
+	})
+	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pEq(t, *got, Resolved{SubjectID: "u-1", SubjectQualifiedID: "qits-x-rr-3", State: "REJECTED", StateAt: &rT0,
+		Detail: "Automation golden-recordings failed"})
+	pEq(t, p.all()[0].bearer, "Bearer machine")
+}
+
+func TestAReleaseRequestWithNoKnownProjectIsNotAsked(t *testing.T) {
+	r, p := resolverOn(t, nil)
+	for _, project := range []string{"", "  "} {
+		_, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", project)
+		if err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+		has(t, err.Error(), "project")
+	}
+	pEq(t, len(p.all()), 0)
+}
+
+func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
+	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/projects/api/projects/p-1/release-requests/a": answer(200, `{"request":null}`),
+		"/projects/api/projects/p-1/release-requests/b": answer(204, ``),
+		"/projects/api/work/c":                          answer(200, `{"qualifiedId":"x"}`),
+		"/ci/api/runs/d":                                answer(200, `{}`),
+		"/projects/api/branch-deliveries":               answer(200, `null`),
+	})
+	for _, c := range []struct{ kind, ref, want string }{
+		{KindReleaseRequest, "a", "qits-projects answered no release request for a."},
+		{KindReleaseRequest, "b", "qits-projects answered no release request for b."},
+		{KindWorkItem, "c", "qits-projects answered no work item for c."},
+		{KindCIRun, "d", "qits-ci answered no run for d."},
+		{KindBranch, "e", "qits-projects answered no deliveries for branch e."},
+	} {
+		_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
+		if err == nil || err.Error() != c.want || errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", c.ref, err)
+		}
+	}
+}
+
+func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
+	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/projects/api/work/qits-1702": answer(200, `{"id":"u-7","qualifiedId":"qits-1702","status":"IMPLEMENTING",`+
+			`"updatedAt":"2026-10-28T09:00:00Z","archetype":"TICKET","projectId":null}`),
+	})
+	got, _ := r.Resolve(t.Context(), KindWorkItem, "qits-1702", "")
+	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", State: "IMPLEMENTING", StateAt: &rT0})
+	got, _ = r.Resolve(t.Context(), KindComments, "qits-1702", "")
+	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702"})
+}
+
+func TestARunHasItsStatusSinceItsLatestInstantAndAnExpectedFinish(t *testing.T) {
+	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/ci/api/runs/r-1": answer(200, `{"id":"r-1","status":"RUNNING","createdAt":"2026-10-28T09:00:00Z",`+
+			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":null,"expectedStepDurationsMillis":[60000,120000]}`),
+		"/ci/api/runs/r-2": answer(200, `{"id":"r-2","status":"SUCCESS","createdAt":"2026-10-28T09:00:00Z",`+
+			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z"}`),
+		"/ci/api/runs/r-3": answer(200, `{"id":"r-3","status":"QUEUED","createdAt":1793178000,"expectedStepDurationsMillis":[]}`),
+	})
+	r1, _ := r.Resolve(t.Context(), KindCIRun, "r-1", "")
+	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.State, *r1.StateAt, *r1.ExpectedBy},
+		[]any{"r-1", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
+	r2, _ := r.Resolve(t.Context(), KindCIRun, "r-2", "")
+	pEq(t, []time.Time{*r2.StateAt, *r2.ExpectedBy}, []time.Time{*rAt(10 * time.Minute), *rAt(2 * time.Hour)})
+	r3, _ := r.Resolve(t.Context(), KindCIRun, "r-3", "")
+	// Jackson reads a number as epoch seconds.
+	pEq(t, []time.Time{r3.StateAt.UTC(), r3.ExpectedBy.UTC()}, []time.Time{rT0, *rAt(2 * time.Hour)})
+}
+
+func TestExpectedByCountsFromNowForAPredictedRunNotStartedYet(t *testing.T) {
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	ms := func(v int64) *int64 { return &v }
+	queued := ciRun{ID: "r", Status: "QUEUED", CreatedAt: javaTime{&rT0}, ExpectedStepDurationsMillis: []*int64{ms(30_000)}}
+	pEq(t, expectedBy(queued, now, 2, 15*time.Minute, 2*time.Hour), now.Add(time.Minute+15*time.Minute))
+	pEq(t, expectedBy(queued, now, 3, 5*time.Minute, 2*time.Hour), now.Add(90*time.Second+5*time.Minute))
+	queued.ExpectedStepDurationsMillis = []*int64{ms(1000), nil}
+	pEq(t, expectedBy(queued, now, 1.5, 0, 0), now.Add(1500*time.Millisecond))
+	unpredicted := ciRun{ID: "r", CreatedAt: javaTime{&rT0}}
+	pEq(t, expectedBy(unpredicted, now, 2, 15*time.Minute, 4*time.Hour), rT0.Add(4*time.Hour))
+	pEq(t, expectedBy(ciRun{}, now, 2, 0, time.Hour), now.Add(time.Hour))
+}
+
+func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/projects/api/branch-deliveries": func(q *http.Request) (int, string) {
+			b := q.URL.Query().Get("branch")
+			if strings.HasPrefix(b, "maintenance/") {
+				return 200, `{"branch":"` + b + `","everywhere":null,"deliveries":[]}`
+			}
+			return 200, `{"branch":"` + b + `","everywhere":"JOINED","deliveries":[` +
+				`{"repository":"qits-ci-service","step":"FAILED","qualifiedId":"qits-ci-service-rr-4","runId":"run-9","changedAt":"2026-10-28T09:00:00Z"},` +
+				`null,` +
+				`{"repository":"qits-ci-frontend","step":"JOINED","qualifiedId":"qits-ci-frontend-rr-2","runId":null,"changedAt":"2026-10-28T09:00:05Z"}]}`
+		},
+	})
+	got, err := r.Resolve(t.Context(), KindBranch, "ticket/qits-1961", "p-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pEq(t, []string{got.SubjectID, got.SubjectQualifiedID, got.State}, []string{"", "", ""})
+	pEq(t, *got.Branch, Branch{Everywhere: "JOINED", Deliveries: []Delivery{
+		{Repository: "qits-ci-service", Step: "FAILED", QualifiedID: "qits-ci-service-rr-4", RunID: "run-9", ChangedAt: &rT0},
+		{Repository: "qits-ci-frontend", Step: "JOINED", QualifiedID: "qits-ci-frontend-rr-2", ChangedAt: rAt(5 * time.Second)}}})
+	unfollowed, err := r.Resolve(t.Context(), KindBranch, "maintenance/x", "")
+	if err != nil || unfollowed.Branch.Everywhere != "" || len(unfollowed.Branch.Deliveries) != 0 {
+		t.Fatal(unfollowed, err)
+	}
+	calls := p.all()
+	pEq(t, []string{calls[0].query, calls[1].query}, []string{"branch=ticket%2Fqits-1961&project=p-1", "branch=maintenance%2Fx"})
+}
+
+func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
+	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/projects/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
+		"/ci/api/runs/r-9":           answer(404, `{"message":"no"}`),
+		"/projects/api/work/garbled": answer(200, `{"id":`),
+	})
+	_, missing := r.Resolve(t.Context(), KindCIRun, "r-9", "")
+	if missing == nil || missing.Error() != "qits-ci knows no run r-9." || !errors.Is(missing, ErrNotFound) {
+		t.Fatal(missing)
+	}
+	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
+	if refused == nil || refused.Error() != "qits-projects answered 503 for the release request qits-x-rr-3." || errors.Is(refused, ErrNotFound) {
+		t.Fatal(refused)
+	}
+	_, garbled := r.Resolve(t.Context(), KindWorkItem, "garbled", "")
+	if garbled == nil || !strings.HasPrefix(garbled.Error(), "qits-projects did not answer for the work item garbled: ") || errors.Is(garbled, ErrNotFound) {
+		t.Fatal(garbled)
+	}
+	slow := servePeer(t, func(q *http.Request) (int, string) { <-q.Context().Done(); return 200, "" })
+	timed := &HTTPResolver{ProjectsURL: slow.URL, HTTP: &http.Client{Timeout: 50 * time.Millisecond}}
+	_, timeout := timed.Resolve(t.Context(), KindWorkItem, "qits-1702", "")
+	if timeout == nil || !strings.HasPrefix(timeout.Error(), "qits-projects did not answer for the work item qits-1702: ") || errors.Is(timeout, ErrNotFound) {
+		t.Fatal(timeout)
+	}
+}
+
+func TestAnOtherWaitResolvesNothing(t *testing.T) {
+	r, p := resolverOn(t, nil)
+	for _, k := range []string{KindOther, KindTimer, ""} {
+		if got, err := r.Resolve(t.Context(), k, "", ""); got != nil || err != nil {
+			t.Fatal(got, err)
+		}
+	}
+	pEq(t, len(p.all()), 0)
+}
+
+// --- the work item lookup (Java HttpWorkItemLookup) ---
+
+func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
+	p := servePeer(t, func(q *http.Request) (int, string) {
+		switch q.URL.Path {
+		case "/projects/api/work/qits-1":
+			return 200, `{"id":"u-1","qualifiedId":"qits-1","archetype":"TICKET","projectId":"p-1","status":"DONE"}`
+		case "/projects/api/work/no-id":
+			return 200, `{"qualifiedId":"x"}`
+		case "/projects/api/work/broken":
+			return 502, ""
+		}
+		return 404, ""
+	})
+	c := &ProjectsClient{URL: p.URL + "/"}
+	item, ok, err := c.FindWorkItem(t.Context(), "qits-1")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	pEq(t, item, WorkItem{ID: "u-1", QualifiedID: "qits-1", Archetype: "TICKET", ProjectID: "p-1"})
+	for _, ref := range []string{"qits-404", "no-id"} {
+		if _, ok, err := c.FindWorkItem(t.Context(), ref); ok || err != nil {
+			t.Fatal(ref, err)
+		}
+	}
+	_, _, err = c.FindWorkItem(t.Context(), "broken")
+	if err == nil || err.Error() != "qits-projects answered 502 for the work item broken." {
+		t.Fatal(err)
+	}
+	// The ref is one path segment.
+	_, _, _ = c.FindWorkItem(t.Context(), "a/b")
+	pEq(t, p.all()[len(p.all())-1].path, "/projects/api/work/a/b")
+}
+
+// --- ProjectSlugsTest ---
+
+const (
+	slugQits  = "8273c743-e0bb-4d93-90d4-391aa10d9151"
+	slugOther = "33333333-3333-7333-8333-333333333333"
+)
+
+var slugT0 = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+
+type slugPeer struct {
+	*peer
+	mu      sync.Mutex
+	listed  map[string]string
+	failing bool
+}
+
+func newSlugs(t *testing.T) (*ProjectsClient, *slugPeer, *time.Time) {
+	s := &slugPeer{listed: map[string]string{slugQits: "qits"}}
+	s.peer = servePeer(t, func(*http.Request) (int, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.failing {
+			return 503, ""
+		}
+		var entries []string
+		for id, slug := range s.listed {
+			entries = append(entries, fmt.Sprintf(`{"project":{"id":%q,"slug":%q}}`, id, slug))
+		}
+		return 200, `{"entries":[null,{"project":null},{"project":{"id":"x","slug":" "}},` + strings.Join(entries, ",") + `]}`
+	})
+	now := slugT0
+	return &ProjectsClient{URL: s.URL, Now: func() time.Time { return now }}, s, &now
+}
+
+func (s *slugPeer) set(id, slug string) { s.mu.Lock(); s.listed[id] = slug; s.mu.Unlock() }
+func (s *slugPeer) fail(f bool)         { s.mu.Lock(); s.failing = f; s.mu.Unlock() }
+
+func TestAProjectIDIsNamedByItsSlugAndTheListIsKept(t *testing.T) {
+	c, s, _ := newSlugs(t)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+	pEq(t, c.ProjectSlug(t.Context(), strings.ToUpper(slugQits)), "qits")
+	pEq(t, len(s.all()), 1)
+	pEq(t, s.all()[0].path, "/projects/api/projects")
+}
+
+func TestAValueThatIsNotAUUIDGoesOutUnchangedAndUnasked(t *testing.T) {
+	c, s, _ := newSlugs(t)
+	pEq(t, c.ProjectSlug(t.Context(), "qits"), "qits")
+	pEq(t, c.ProjectSlug(t.Context(), ""), "")
+	pEq(t, len(s.all()), 0)
+}
+
+func TestAnUnknownIDIsAskedAgainAtMostOnceAMinute(t *testing.T) {
+	c, s, now := newSlugs(t)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+	s.set(slugOther, "telemetry")
+	pEq(t, c.ProjectSlug(t.Context(), slugOther), slugOther)
+	pEq(t, len(s.all()), 1)
+	*now = slugT0.Add(time.Minute + time.Second)
+	pEq(t, c.ProjectSlug(t.Context(), slugOther), "telemetry")
+	pEq(t, len(s.all()), 2)
+}
+
+func TestARenamedSlugShowsOnceTheListIsOld(t *testing.T) {
+	c, s, now := newSlugs(t)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+	s.set(slugQits, "qits-renamed")
+	*now = slugT0.Add(15*time.Minute - time.Second)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+	*now = slugT0.Add(15*time.Minute + time.Second)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits-renamed")
+}
+
+func TestAnOutageKeepsTheIDAndTheLastListWhileItLasts(t *testing.T) {
+	c, s, now := newSlugs(t)
+	s.fail(true)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), slugQits)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), slugQits)
+	pEq(t, len(s.all()), 1)
+	s.fail(false)
+	*now = slugT0.Add(time.Minute + time.Second)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+	s.fail(true)
+	*now = slugT0.Add(16*time.Minute + 2*time.Second)
+	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+}
+
+// --- the events log (Java HttpRecentEvents) ---
+
+func TestTheLogIsReadInPagesOf200AtMostFive(t *testing.T) {
+	since := time.Date(2026, 12, 5, 19, 0, 0, 500_000_000, time.UTC)
+	p := servePeer(t, func(q *http.Request) (int, string) {
+		page := 0
+		if c := q.URL.Query().Get("cursor"); c != "" {
+			page, _ = strconv.Atoi(strings.TrimPrefix(c, "c"))
+		}
+		return 200, fmt.Sprintf(`{"events":[{"id":"e%d","name":"BuildFailed","occurredAt":"2026-12-05T19:00:01Z",`+
+			`"payload":"{\"runId\":\"r\"}"},{"id":"o%d","name":"BuildFailed","occurredAt":null,"payload":{"runId":"x"}}],`+
+			`"nextCursor":"c%d"}`, page, page, page+1)
+	})
+	frames, err := (&EventsLog{URL: p.URL + "/", HTTP: machine()}).Since(t.Context(), "BuildFailed", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := p.all()
+	pEq(t, len(calls), 5)
+	pEq(t, len(frames), 10)
+	pEq(t, calls[0].path, "/events/api/events")
+	pEq(t, calls[0].bearer, "Bearer machine")
+	pEq(t, calls[0].query, "limit=200&name=BuildFailed&order=asc&since=2026-12-05T19%3A00%3A00.500Z")
+	has(t, calls[1].query, "cursor=c1")
+	has(t, calls[4].query, "cursor=c4")
+	at := time.Date(2026, 12, 5, 19, 0, 1, 0, time.UTC)
+	pEq(t, frames[0], Frame{ID: "e0", Name: "BuildFailed", OccurredAt: &at, Payload: `{"runId":"r"}`})
+	pEq(t, frames[1], Frame{ID: "o0", Name: "BuildFailed", Payload: `{"runId":"x"}`})
+}
+
+func TestTheLogStopsAtTheLastPage(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"events":[{"id":"a"}],"nextCursor":null}`: 1,
+		`{"events":[],"nextCursor":"c1"}`:           0,
+		`{"events":null}`:                           0,
+		`null`:                                      0,
+	} {
+		p := servePeer(t, func(*http.Request) (int, string) { return 200, body })
+		frames, err := (&EventsLog{URL: p.URL}).Since(t.Context(), "E", slugT0)
+		if err != nil || len(frames) != want || len(p.all()) != 1 {
+			t.Fatalf("%s: %d frames, %d calls, %v", body, len(frames), len(p.all()), err)
+		}
+	}
+}
+
+func TestAnUnreadableLogIsAnError(t *testing.T) {
+	for status, body := range map[int]string{503: "", 200: "not json"} {
+		p := servePeer(t, func(*http.Request) (int, string) { return status, body })
+		if _, err := (&EventsLog{URL: p.URL}).Since(t.Context(), "E", slugT0); err == nil {
+			t.Fatal(status)
+		}
+	}
+}

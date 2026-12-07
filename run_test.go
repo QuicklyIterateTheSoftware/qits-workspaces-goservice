@@ -102,6 +102,8 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_PROJECTS_URL":               projects.URL,
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:1",
 		"QITS_GITHOST_URL":                "http://127.0.0.1:1",
+		"QITS_CI_URL":                     "http://127.0.0.1:1",
+		"QITS_EVENTS_URL":                 "http://127.0.0.1:1",
 		"QITS_WORKSPACES_DATA_DIR":        t.TempDir(),
 	} {
 		t.Setenv(k, v)
@@ -231,8 +233,9 @@ func TestRunRefusesToStart(t *testing.T) {
 			return map[string]string{"QITS_RESOURCE_DB_URL": schema(t, "create table schema_migrations (x int)")}
 		}, want: "read history"},
 		{name: "no qits-events address", set: func(*testing.T) map[string]string {
+			// The waits' look-back (qits-3346) asks for the address before the eventstream does.
 			return map[string]string{"QITS_EVENTSTREAM_ENABLED": "", "QITS_EVENTS_URL": ""}
-		}, want: "no qits-events address"},
+		}, want: "QITS_EVENTS_URL: no address"},
 		{name: "an eventstream database that is not there", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": strings.Replace(pgtest.DSN(t), "/postgres?", "/no_such_db?", 1)}
 		}, want: "no_such_db"},
