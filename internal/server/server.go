@@ -13,8 +13,13 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
 
@@ -22,7 +27,8 @@ import (
 func New(d *app.Deps, probes *health.Registry, tables ...api.Table) http.Handler {
 	mux := http.NewServeMux()
 	Register(mux, d, probes, tables...)
-	return httpx.Middleware(mux)
+	// The capture path alone answers any origin (qits-3347, Java CaptureCorsRoute).
+	return httpx.Middleware(capture.CORS(mux))
 }
 
 // Register registers every route of the service on mux: health and the
@@ -50,6 +56,18 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	}
 	if d.Lifecycle != nil {
 		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
+	}
+	if d.Branches != nil {
+		maps.Copy(h, branches.Handlers(d.Branches))
+	}
+	if d.Reads != nil {
+		maps.Copy(h, readapi.Handlers(d.Reads))
+	}
+	if d.Capture != nil {
+		maps.Copy(h, capture.Handlers(d.Capture))
+	}
+	if d.Hints != nil && d.Lifecycle != nil {
+		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Log))
 	}
 	return h
 }

@@ -1,4 +1,4 @@
-# qits-workspaces-goservice: one static Go binary on UBI minimal.
+# qits-workspaces-goservice: one static Go binary and git, on UBI minimal.
 #
 # Build from the repository root:
 #
@@ -46,8 +46,16 @@ RUN GOPROXY=off go build -trimpath -ldflags '-s -w' -o /out/qits-workspaces-gose
 FROM mirror.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
 WORKDIR /work
 
+# git-core: branch merge, cleanup and the sweep run git against the service's own mirrors (qits-3347).
 # curl-minimal is already there, for the deployer's health check.
-RUN curl --version >/dev/null
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 git-core \
+ && microdnf clean all \
+ && git --version && curl --version >/dev/null
+
+# The mirrors and their worktrees: a cache, refilled from the git host, so no volume. The process
+# owns the directory.
+RUN mkdir -p /data/workspaces && chown -R 1001:root /data && chmod -R 0770 /data
+ENV QITS_WORKSPACES_DATA_DIR=/data/workspaces
 
 COPY --from=build --chown=1001:root /out/qits-workspaces-goservice /work/qits-workspaces-goservice
 
