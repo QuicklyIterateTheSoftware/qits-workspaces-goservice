@@ -577,3 +577,48 @@ func TestResolutionBindsTheDesk(t *testing.T) {
 		t.Fatalf("an agent: %d", code)
 	}
 }
+
+// A desk's dry run is a read of branch facts: it names only repositories of
+// its own project, and their main branch comes from the registry, never from
+// the request.
+func TestTheDeskSweepsOnlyItsOwnProjectsRepositories(t *testing.T) {
+	f := sweepOrigin(t)
+	other := "00000000-0000-4000-8000-0000000000ee"
+	f.repos.Byid[other] = lifecycle.Repository{ID: other, Name: "elsewhere", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"}
+	f.bares.Register(other, bt.Origin(t, "elsewhere"))
+	desk := f.idp.MintWith(t, map[string]any{"project": projectID}, api.DeskAdmin)
+	for name, repos := range map[string][]map[string]any{
+		"another project's":  {{"id": other, "name": "x", "mainBranch": "master"}},
+		"one beside its own": {{"id": repoID}, {"id": other}},
+		"an unknown one":     {{"id": "00000000-0000-4000-8000-000000000099"}},
+		"a blank id":         {{"id": ""}},
+	} {
+		if code, body := f.sweep(t, desk, true, nil, repos...); code != http.StatusForbidden ||
+			errorText(body) != "The delivery desk may act only within its own project." {
+			t.Fatalf("%s: %d %v", name, code, body)
+		}
+	}
+	// A forged main branch is ignored: master stays protected, the registry's name is answered.
+	code, body := f.sweep(t, desk, true, nil, map[string]any{"id": repoID, "name": "forged", "mainBranch": "merged-work"})
+	got := removed(body)
+	if code != 200 || slices.Contains(got, "master") || !slices.Contains(got, "merged-work") ||
+		body["removed"].([]any)[0].(map[string]any)["repositoryName"] != "invoices" {
+		t.Fatalf("%d %v", code, body)
+	}
+	f.repos.Down = true
+	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusForbidden {
+		t.Fatalf("a registry that does not answer: %d", code)
+	}
+}
+
+// A desk resolves no repository the registry does not know.
+func TestResolutionRefusesTheDeskAnUnknownRepository(t *testing.T) {
+	f := start(t)
+	own := f.idp.MintWith(t, map[string]any{"project": projectID}, api.Desk)
+	for _, id := range []string{"00000000-0000-4000-8000-000000000099", ""} {
+		code, _ := f.post(t, "/branches/resolution?repositoryId="+id, own, map[string]any{"branch": "feature"})
+		if code != http.StatusForbidden {
+			t.Fatalf("%q: %d", id, code)
+		}
+	}
+}

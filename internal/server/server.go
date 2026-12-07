@@ -59,11 +59,6 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	if d.Lifecycle != nil {
 		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
 	}
-	if d.Lifecycle != nil && d.Transcripts != nil {
-		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
-			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
-				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
-	}
 	if d.Branches != nil {
 		maps.Copy(h, branches.Handlers(d.Branches))
 	}
@@ -74,7 +69,12 @@ func handlers(d *app.Deps) map[string]http.Handler {
 		maps.Copy(h, capture.Handlers(d.Capture))
 	}
 	if d.Hints != nil && d.Lifecycle != nil {
-		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Log))
+		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Lifecycle.Repositories, d.Log))
+	}
+	if d.Lifecycle != nil && d.Transcripts != nil {
+		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
+			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
+				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
 	}
 	return h
 }

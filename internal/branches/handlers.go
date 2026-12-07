@@ -116,25 +116,36 @@ func (h *handlers) resolve(w http.ResponseWriter, r *http.Request) {
 	apijson.Write(w, http.StatusOK, res)
 }
 
-// deskInRepository is DeskBinding.requireRepository: a bound desk only for a
-// repository of its project. An unknown repository and a blank id are left
-// to the route; a registry that does not answer is 403.
+// deskInRepository is DeskBinding.requireRepository, closed: a bound desk
+// acts only on a repository the registry knows in its own project. Java lets
+// an unknown repository through; here it is 403 too.
 func (h *handlers) deskInRepository(w http.ResponseWriter, r *http.Request, repoID string) bool {
-	if !desk.Bound(r) || repoID == "" {
+	if desk.MayUse(r, h.s.Repositories, repoID) {
 		return true
 	}
-	if !ValidRepositoryID(repoID) {
-		return true
+	apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+	return false
+}
+
+// deskRows is the sweep's repositories as a bound desk may name them: each
+// one in its own project, with its name and main branch read from the
+// registry, never from the request. Any other repository is 403, the dry run
+// too: a dry run discloses the branches.
+func (h *handlers) deskRows(w http.ResponseWriter, r *http.Request, rows []SweepRepository) ([]SweepRepository, bool) {
+	out := make([]SweepRepository, 0, len(rows))
+	for _, row := range rows {
+		if !ValidRepositoryID(row.ID) {
+			apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+			return nil, false
+		}
+		repo, found, err := h.s.Repositories.Find(r.Context(), row.ID)
+		if err != nil || !found || !desk.InProject(r, repo.ProjectID) {
+			apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+			return nil, false
+		}
+		out = append(out, SweepRepository{ID: row.ID, Name: repo.Name, MainBranch: repo.MainBranch})
 	}
-	repo, found, err := h.s.Repositories.Find(r.Context(), repoID)
-	if err == nil && !found {
-		return true
-	}
-	if err != nil || !desk.InProject(r, repo.ProjectID) {
-		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
-		return false
-	}
-	return true
+	return out, true
 }
 
 func (h *handlers) sweep(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +176,14 @@ func (h *handlers) sweep(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	apijson.Write(w, http.StatusOK, h.s.Sweep(r.Context(), *body.Repositories, body.KeepPrefixes, body.DryRun))
+	rows := *body.Repositories
+	if desk.Bound(r) {
+		var ok bool
+		if rows, ok = h.deskRows(w, r, rows); !ok {
+			return
+		}
+	}
+	apijson.Write(w, http.StatusOK, h.s.Sweep(r.Context(), rows, body.KeepPrefixes, body.DryRun))
 }
 
 // refusalBody is the Java error envelope: message, then code and reason

@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -29,11 +30,27 @@ func testHub() *events.Hub {
 
 // --- the streams ---
 
-type workspaces map[int64]bool
+// workspaces are the rows: 1 is ACTIVE in the fixture repository, 2 is
+// ACTIVE in a repository of another project, 3 is resolved.
+type workspaces struct{}
 
-func (w workspaces) FindActiveWorkspace(_ context.Context, id int64) (store.Workspace, error) {
-	if w[id] {
-		return store.Workspace{ID: id, Status: store.WorkspaceActive}, nil
+const otherRepo = "00000000-0000-4000-8000-0000000000ee"
+
+func (workspaces) GetWorkspace(_ context.Context, id int64) (store.Workspace, error) {
+	switch id {
+	case 1:
+		return store.Workspace{ID: 1, RepositoryID: lt.RepoID, Status: store.WorkspaceActive}, nil
+	case 2:
+		return store.Workspace{ID: 2, RepositoryID: otherRepo, Status: store.WorkspaceActive}, nil
+	case 3:
+		return store.Workspace{ID: 3, RepositoryID: lt.RepoID, Status: store.WorkspaceIntegrated}, nil
+	}
+	return store.Workspace{}, pgx.ErrNoRows
+}
+
+func (w workspaces) FindActiveWorkspace(ctx context.Context, id int64) (store.Workspace, error) {
+	if row, err := w.GetWorkspace(ctx, id); err == nil && row.Status == store.WorkspaceActive {
+		return row, nil
 	}
 	return store.Workspace{}, pgx.ErrNoRows
 }
@@ -42,17 +59,21 @@ type env struct {
 	url   string
 	hub   *events.Hub
 	procs *lifecycle.Processes
+	repos *lt.Repos
 	idp   *testkit.Idp
 	admin string
 }
 
 func serve(t *testing.T) *env {
 	t.Helper()
-	e := &env{hub: testHub(), procs: lifecycle.NewProcesses(), idp: testkit.NewIdp(t)}
+	e := &env{hub: testHub(), procs: lifecycle.NewProcesses(), idp: testkit.NewIdp(t), repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+		lt.RepoID: {ID: lt.RepoID, Name: "invoices", ProjectID: lt.ProjectID, MainBranch: "master"},
+		otherRepo: {ID: otherRepo, Name: "elsewhere", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
+	}}}
 	e.hub.Heartbeat = 200 * time.Millisecond
 	mux := http.NewServeMux()
 	api.Register(mux, e.idp.Validator(),
-		events.Handlers(e.hub, workspaces{1: true}, e.procs, slog.New(slog.NewTextHandler(io.Discard, nil))), api.Tables...)
+		events.Handlers(e.hub, workspaces{}, e.procs, e.repos, slog.New(slog.NewTextHandler(io.Discard, nil))), api.Tables...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
@@ -69,9 +90,14 @@ type stream struct {
 // open opens a stream and reads its data lines; "<eof>" marks its end.
 func (e *env) open(t *testing.T, path string) *stream {
 	t.Helper()
+	return e.openAs(t, path, e.admin)
+}
+
+func (e *env) openAs(t *testing.T, path, bearer string) *stream {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.url+"/workspaces/api"+path, nil)
-	req.Header.Set("Authorization", "Bearer "+e.admin)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "text/event-stream")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -142,7 +168,7 @@ func TestTheGlobalStreamCarriesTheGlobalHints(t *testing.T) {
 
 func TestAWorkspaceStreamOfNoActiveWorkspaceIsNotFound(t *testing.T) {
 	e := serve(t)
-	for _, id := range []string{"2", "abc", "0", "-1", strings.Repeat("9", 30)} {
+	for _, id := range []string{"3", "7", "abc", "0", "-1", strings.Repeat("9", 30)} {
 		if s := e.open(t, "/workspaces/"+id+"/events"); s.res.StatusCode != 404 {
 			t.Fatalf("%s: %d", id, s.res.StatusCode)
 		}
@@ -307,5 +333,36 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("the condition did not hold in time")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A bound desk streams only its own project's workspaces and processes.
+func TestTheStreamsBindTheDesk(t *testing.T) {
+	e := serve(t)
+	own := e.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
+	other := e.idp.MintWith(t, map[string]any{"project": "00000000-0000-4000-8000-0000000000ff"}, api.DeskAdmin)
+	mine, theirs := e.procs.Begin(1), e.procs.Begin(2)
+	for _, c := range []struct {
+		path, bearer string
+		code         int
+	}{
+		{"/workspaces/1/events", own, 200},
+		{"/workspaces/2/events", own, 403},
+		{"/workspaces/1/events", other, 403},
+		{"/technical-processes/" + mine.ID + "/events", own, 200},
+		{"/technical-processes/" + theirs.ID + "/events", own, 403},
+		{"/technical-processes/" + mine.ID + "/events", other, 403},
+		{"/workspaces/2/events", e.admin, 200},
+		{"/events", other, 200},
+	} {
+		s := e.openAs(t, c.path, c.bearer)
+		if s.res.StatusCode != c.code {
+			t.Fatalf("%s: %d, want %d", c.path, s.res.StatusCode, c.code)
+		}
+		s.close()
+	}
+	e.repos.Down = true
+	if s := e.openAs(t, "/workspaces/1/events", own); s.res.StatusCode != 403 {
+		t.Fatalf("a registry that does not answer: %d", s.res.StatusCode)
 	}
 }

@@ -40,17 +40,17 @@ func TestGitDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Git{HostURL: "https://githost.qits.example.test", DataDir: "data/workspaces", AuthorName: "qits",
+	want := Git{HostURL: "https://githost.qits.example.test", DataDir: DefaultDataDir, AuthorName: "qits",
 		AuthorEmail: "qits@local", NetworkTimeout: 120 * time.Second, Freshness: 5 * time.Second}
 	if c.Git != want {
 		t.Fatalf("defaults: %+v", c.Git)
 	}
 	t.Setenv("QITS_GITHOST_URL", "http://githost.internal:8080/")
-	t.Setenv("QITS_WORKSPACES_DATA_DIR", "/data/workspaces")
+	t.Setenv("QITS_WORKSPACES_DATA_DIR", "/srv/workspaces")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Git.HostURL != "http://githost.internal:8080" || c.Git.DataDir != "/data/workspaces" {
+	if c.Git.HostURL != "http://githost.internal:8080" || c.Git.DataDir != "/srv/workspaces" {
 		t.Fatalf("settings: %+v", c.Git)
 	}
 }

@@ -703,3 +703,40 @@ func TestTheReadRoutesCheckTheirRoles(t *testing.T) {
 		t.Fatalf("%d routes checked, %d built", n, len(built))
 	}
 }
+
+// A desk reads the history and the work-item workspaces of its own project
+// only.
+func TestTheReadsBindTheDesk(t *testing.T) {
+	s := start(t)
+	other := "00000000-0000-4000-8000-0000000000ee"
+	s.repos.Byid[other] = lifecycle.Repository{ID: other, Name: "elsewhere", ProjectID: otherProj, MainBranch: "main"}
+	s.row(t, row{repo: historyRepo, label: "mine", status: store.WorkspaceActive})
+	theirs := s.row(t, row{repo: other, label: "theirs", status: store.WorkspaceActive})
+	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: store.AgentActive, workspace: theirs})
+	if _, err := s.pool.Exec(context.Background(), "update agent_worktree set repository_id = $1", other); err != nil {
+		t.Fatal(err)
+	}
+	desk := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
+	for _, c := range []struct {
+		path string
+		code int
+	}{
+		{"/workspaces/api/history?repositoryId=" + historyRepo, 200},
+		{"/workspaces/api/history?repositoryId=" + other, 403},
+		{"/workspaces/api/history?repositoryId=00000000-0000-4000-8000-000000000099", 403},
+		{"/workspaces/api/history/1", 200},
+		{"/workspaces/api/history/2", 403},
+	} {
+		if code, raw := s.do(t, "GET", c.path, desk, nil); code != c.code {
+			t.Fatalf("%s: %d %s", c.path, code, raw)
+		}
+	}
+	for _, path := range []string{"/workspaces/api/work/workspaces", "/workspaces/api/work/" + bugID + "/workspaces"} {
+		if code, raw := s.do(t, "GET", path, desk, nil); code != 200 || len(views(t, raw)) != 0 {
+			t.Fatalf("a desk sees another project's agent on %s: %s", path, raw)
+		}
+		if code, raw := s.do(t, "GET", path, s.admin, nil); code != 200 || len(views(t, raw)) != 1 {
+			t.Fatalf("a person on %s: %s", path, raw)
+		}
+	}
+}

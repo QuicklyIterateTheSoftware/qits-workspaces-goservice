@@ -37,10 +37,10 @@ type Config struct {
 	DaemonAPIToken string
 	// Lifecycle is the workspace lifecycle's settings (qits-3341).
 	Lifecycle Lifecycle
-	// Sessions is the prompt drafts' and the transcript store's settings (qits-3345).
-	Sessions Sessions
 	// Git is the git host and the mirrors (qits-3347).
 	Git Git
+	// Sessions is the prompt drafts' and the transcript store's settings (qits-3345).
+	Sessions Sessions
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -67,10 +67,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.Lifecycle.DaemonAPIToken = c.DaemonAPIToken
-	if c.Sessions, err = loadSessions(); err != nil {
+	if c.Git, err = loadGit(c.Lifecycle.Domain); err != nil {
 		return Config{}, err
 	}
-	if c.Git, err = loadGit(c.Lifecycle.Domain); err != nil {
+	if c.Sessions, err = loadSessions(); err != nil {
 		return Config{}, err
 	}
 	return c, nil

@@ -282,6 +282,9 @@ func TestCaptureBindsTheDesk(t *testing.T) {
 		t.Fatalf("another project's desk: %d", res.StatusCode)
 	}
 	own := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Desk)
+	if res := s.post(t, own, payload("00000000-0000-4000-8000-0000000000bb"), nil); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("an unknown repository, for a desk: %d", res.StatusCode)
+	}
 	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusCreated {
 		t.Fatalf("its own desk: %d", res.StatusCode)
 	}

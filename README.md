@@ -62,12 +62,11 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the pinned daemon protocol version), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
 | `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
-| `QITS_WORKSPACES_DATA_DIR` | Where the git mirrors live: a cache, refilled from the git host. Default `data/workspaces`; the image sets `/data/workspaces`. |
 | `QITS_GIT_AUTHOR_NAME`, `QITS_GIT_AUTHOR_EMAIL` | Who merge commits are by. Default `qits`, `qits@local`. |
 | `QITS_WORKSPACES_GIT_NETWORK_TIMEOUT`, `_GIT_MIRROR_FRESHNESS` | One call to the git host, and how long a fetched mirror counts as fresh. Default `120s`, `5s`. |
 | `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `15m`. |
 
-| `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume. Default `/data/workspaces`. |
+| `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
 | `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
 
@@ -125,6 +124,37 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
   yet.
 
+## Branches, reads and event streams
+
+qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
+
+- **Branches** (`internal/branches`): merge, cleanup, the release's resolution of a branch and the
+  sweep, through the service's own git mirrors (`internal/gitmirror`). A workspace has no branch
+  since qits-1152, so every branch is a plain branch: the one thing that protects it is an ACTIVE
+  agent whose wrapper branch it is. Merging into the default branch is 409 `RELEASE_REQUIRED`. A
+  branch is deleted only when nothing on it is missing from the main branch. The resolution marks the agents of a
+  closed item OBSOLETE and publishes `AgentObsolete`.
+- **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
+  of work items (from the agents, as Java's live path), and the launch pins.
+- **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10
+  MiB inflated); the service files an IMPROVEMENT ticket in qits-projects with it. `OPTIONS` and
+  every answer on the capture path carry `Access-Control-Allow-Origin: *`; no other path does.
+- **Event streams** (`internal/events`): server-sent events. A hint carries no data, only its topic
+  (`git-status`, `process`, `agents`, `agent-activity`, …), debounced per channel and topic to the
+  first and at most one more per second. A `ping` every 25s. A browser that reads too slowly is
+  dropped (32 hints buffered, 15s per write); EventSource reconnects. At most 1024 streams at once.
+  Producers call the `events.Hub` in `app.Deps.Hints`: the lifecycle (runtime changes, technical
+  processes), the daemons' `WorkspaceChanged` nudges, and the agent machinery (qits-3344:
+  `AgentsChanged`, `AgentActivityChanged`). A technical process streams its frames as JSON, then
+  `done`, then ends.
+- **The desk binding** (`desk.MayUse`): a caller with `qits:desk` or `qits:desk-admin` and none of
+  admin, admin-agent and system reads and changes only what belongs to a repository the registry
+  places in its token's `project`, checked on the row or repository actually used. A registry that
+  does not answer, or a repository it does not know, is 403. This covers the history, the work-item
+  lists (filtered), the workspace and process streams, capture, the resolution and the sweep. The
+  sweep takes a desk's repository names and main branches from the registry, and allows it a dry
+  run only. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+
 ## Prompts and transcripts
 
 qits-3345: `internal/prompts` (drafts and images), `internal/transcripthost` (the store, the
@@ -153,31 +183,6 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   as a path. A line over 32 MiB is skipped.
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
-
-## Branches, reads and event streams
-
-qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
-
-- **Branches** (`internal/branches`): merge, cleanup, the release's resolution of a branch and the
-  sweep, through the service's own git mirrors (`internal/gitmirror`). A workspace has no branch
-  since qits-1152, so every branch is a plain branch: the one thing that protects it is an ACTIVE
-  agent whose wrapper branch it is. Merging into the default branch is 409 `RELEASE_REQUIRED`. A
-  branch is deleted only when nothing on it is missing from the main branch. A desk may only
-  dry-run the sweep, and resolves only in its own project. The resolution marks the agents of a
-  closed item OBSOLETE and publishes `AgentObsolete`.
-- **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
-  of work items (from the agents, as Java's live path), and the launch pins.
-- **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10
-  MiB inflated); the service files an IMPROVEMENT ticket in qits-projects with it. `OPTIONS` and
-  every answer on the capture path carry `Access-Control-Allow-Origin: *`; no other path does.
-- **Event streams** (`internal/events`): server-sent events. A hint carries no data, only its topic
-  (`git-status`, `process`, `agents`, `agent-activity`, …), debounced per channel and topic to the
-  first and at most one more per second. A `ping` every 25s. A browser that reads too slowly is
-  dropped (32 hints buffered, 15s per write); EventSource reconnects. At most 1024 streams at once.
-  Producers call the `events.Hub` in `app.Deps.Hints`: the lifecycle (runtime changes, technical
-  processes), the daemons' `WorkspaceChanged` nudges, and the agent machinery (qits-3344:
-  `AgentsChanged`, `AgentActivityChanged`). A technical process streams its frames as JSON, then
-  `done`, then ends.
 
 ## Database
 
@@ -213,7 +218,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
   `qits:system` 501, or the handler for a route that has one. `internal/workspaceapi` tests the
   built routes' roles, and answers the Java golden masters of its routes (`testdata/golden-masters`,
-  copied from qits-workspaces-service); so do `internal/readapi` for the routes of qits-3347 and
+  copied from qits-workspaces-service); so does `internal/readapi` for the routes of qits-3347, and
   `internal/sessionapi` for its 12 routes.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
@@ -232,8 +237,8 @@ from `internal/contracts`. Until qits-3348 only this is declared:
   Three are excluded, because their providers publish no Go golden masters to build a pact from:
   the repository reads from qits-projects, the capture's ticket at qits-projects
   (`capture.WorkFiler.File`; qits-3362 adds qits-projects' Go golden masters), and the calls into a
-  workspace daemon (`daemonhost.Client.Do`: the lifecycle's cleanup check, and the session restore's
-  `session-files` upload).
+  workspace daemon (`daemonhost.Client.Do`: the lifecycle's cleanup check, and the session
+  restore's `session-files` upload).
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
   hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
   `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's

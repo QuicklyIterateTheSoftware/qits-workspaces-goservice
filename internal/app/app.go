@@ -53,9 +53,6 @@ type Deps struct {
 	// Lifecycle is the workspace lifecycle (qits-3341): the workspace routes
 	// are served when it is set.
 	Lifecycle *lifecycle.Service
-	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
-	// transcript and prompt routes are served when it and Lifecycle are set.
-	Transcripts *transcripthost.Store
 	// The routes of qits-3347, each served when it is set: branch merge,
 	// cleanup, resolution and the sweep; the history, work-item and pin reads;
 	// the capture ingest; and the event streams' hub (Hints), which every
@@ -64,6 +61,9 @@ type Deps struct {
 	Reads    *readapi.Reads
 	Capture  *capture.Ingest
 	Hints    *events.Hub
+	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
+	// transcript and prompt routes are served when it and Lifecycle are set.
+	Transcripts *transcripthost.Store
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

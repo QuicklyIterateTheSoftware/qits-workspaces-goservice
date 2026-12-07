@@ -52,14 +52,10 @@ RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 git-core \
  && microdnf clean all \
  && git --version && curl --version >/dev/null
 
-# The mirrors and their worktrees: a cache, refilled from the git host, so no volume. The process
-# owns the directory.
-RUN mkdir -p /data/workspaces && chown -R 1001:root /data && chmod -R 0770 /data
-ENV QITS_WORKSPACES_DATA_DIR=/data/workspaces
-
 COPY --from=build --chown=1001:root /out/qits-workspaces-goservice /work/qits-workspaces-goservice
 
-# The transcript store's volume (qits-3345): writable by the service's user, as in the Java image.
+# The service's volume: the transcript store (qits-3345) and the git mirrors (qits-3347). Writable by
+# the service's user, as in the Java image.
 RUN mkdir -p /data && chown -R 1001:root /data && chmod -R 775 /data
 
 ENV HOME=/tmp QITS_WORKSPACES_DATA_DIR=/data/workspaces
