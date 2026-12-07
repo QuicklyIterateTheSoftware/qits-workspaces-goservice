@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
@@ -95,6 +96,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if err != nil {
 		return err
 	}
+	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -104,18 +106,19 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
-		Listeners:     life.Listeners(),
+		Listeners:     append(life.Listeners(), agentsSvc.Listeners()...),
 	})
 	if err != nil {
 		return err
 	}
 	life.Bus = bus
+	agentsSvc.Bus = bus
 	go bus.Run(ctx)
 	// The sweeps stop with the service, and before the databases close.
 	sweepCtx, stopSweeps := context.WithCancel(ctx)
 	sweeps := make(chan struct{})
 	go func() { life.Run(sweepCtx); close(sweeps) }()
-	defer func() { stopSweeps(); <-sweeps }()
+	defer func() { stopSweeps(); <-sweeps; agentsSvc.Wait() }()
 
 	d := &app.Deps{
 		Config: cfg,
@@ -127,6 +130,10 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
+	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
+	d.Daemons.Registry.Listen(agentsSvc.Listener())
+	d.Agents = agentsSvc
+	agentsSvc.Run(sweepCtx)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

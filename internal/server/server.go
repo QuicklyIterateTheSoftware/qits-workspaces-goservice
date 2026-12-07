@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -50,6 +51,9 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	}
 	if d.Lifecycle != nil {
 		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
+	}
+	if d.Agents != nil {
+		maps.Copy(h, agentapi.Handlers(d.Agents, d.Log))
 	}
 	return h
 }

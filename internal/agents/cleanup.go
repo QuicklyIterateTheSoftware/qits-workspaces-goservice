@@ -1,0 +1,513 @@
+package agents
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// CleanupPrompt is said to a released item's agent whose worktree holds
+// work that never reached the git host.
+const CleanupPrompt = "Your work item is released, so this worktree is about to be removed, but the cleanup check" +
+	" found work in it that never reached the git host. Either release these changes if" +
+	" they were meant to be part of your work, or discard them. Only in special and rare" +
+	" cases, if they are blocked somehow, create a new ticket and push them under that" +
+	" workId. Say explicitly what you committed, why, and why it has not been released yet."
+
+// DroppedCleanupPrompt is CleanupPrompt for a dropped item (qits-1276).
+const DroppedCleanupPrompt = "Your work item was dropped, so this worktree is about to be removed, but the cleanup check" +
+	" found work in it that never reached the git host. Release nothing for the dropped" +
+	" item. If the work is still wanted, create a new ticket and push it under that" +
+	" workId; otherwise discard it. Say explicitly which you did, and why."
+
+const busyInBackground = "busy: its harness has background work running"
+
+// removedNoAgentLeft is the result a slot with no agent left is discarded with.
+const removedNoAgentLeft = "Removed: its last agent was removed (qits-1152, D2)."
+
+// obsoleteDropped: an ACTIVE agent whose item is DROPPED is OBSOLETE (qits-1276).
+func (s *Service) obsoleteDropped(ctx context.Context) {
+	now := s.now()
+	var out []*Obsolete
+	err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListActiveAgentsByEntityStatus(ctx, dropped)
+		if err != nil {
+			return err
+		}
+		for _, a := range rows {
+			a.State, a.ObsoleteAt = store.AgentObsolete, &now
+			if err := update(ctx, q, a); err != nil {
+				return err
+			}
+			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch})
+		}
+		return nil
+	})
+	if err != nil {
+		s.warn("obsolete dropped", err)
+		return
+	}
+	for _, e := range out {
+		s.log().Info("a work item is dropped: its agent is obsolete", "work", e.WorkID, "agent", e.AgentID)
+		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+	}
+}
+
+// obsoleteReleasedClosed: an ACTIVE agent whose item is VERIFIED or DONE is
+// OBSOLETE once its branch's work was released (qits-1605).
+func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
+	now := s.now()
+	var out []*Obsolete
+	err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListActiveConsumedAgentsByEntityStatuses(ctx, releasedClosingStatuses)
+		if err != nil {
+			return err
+		}
+		for _, a := range rows {
+			a.State, a.ObsoleteAt = store.AgentObsolete, &now
+			if err := update(ctx, q, a); err != nil {
+				return err
+			}
+			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch, Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit})
+		}
+		return nil
+	})
+	if err != nil {
+		s.warn("obsolete released", err)
+		return
+	}
+	for _, e := range out {
+		s.log().Info("a work item is closed and a release consumed its branch: its agent is obsolete",
+			"work", e.WorkID, "version", deref(e.Version), "branch", e.Branch, "agent", e.AgentID)
+		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+	}
+	s.obsoleteMergedClosed(ctx)
+}
+
+// obsoleteMergedClosed: the unconsumed half: a closed item's branch that
+// holds nothing its main branch lacks. Fails closed.
+func (s *Service) obsoleteMergedClosed(ctx context.Context) {
+	if s.Branches == nil {
+		return
+	}
+	candidates, err := s.q.ListActiveUnconsumedAgentsByEntityStatuses(ctx, releasedClosingStatuses)
+	if err != nil {
+		s.warn("obsolete merged", err)
+		return
+	}
+	every := s.Settings.ClosedBranchCheckEvery
+	s.mu.Lock()
+	keep := map[uuid.UUID]bool{}
+	for _, c := range candidates {
+		keep[c.ID] = true
+	}
+	for id := range s.closedBranchCheckedAt {
+		if !keep[id] {
+			delete(s.closedBranchCheckedAt, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range candidates {
+		now := s.now()
+		s.mu.Lock()
+		last, ok := s.closedBranchCheckedAt[c.ID]
+		if ok && every > 0 && last.Add(every).After(now) {
+			s.mu.Unlock()
+			continue
+		}
+		s.closedBranchCheckedAt[c.ID] = now
+		s.mu.Unlock()
+		repo, found, err := s.Repositories.Find(ctx, c.RepositoryID)
+		if err != nil || !found {
+			continue
+		}
+		nothing, known := s.Branches.HoldsNothingBeyond(ctx, c.RepositoryID, c.WrapperBranch, defaultBranchOf(repo))
+		if !known || !nothing {
+			continue
+		}
+		var event *Obsolete
+		err = s.tx(ctx, func(q *store.Queries) error {
+			a, found, err := lockAgent(ctx, q, c.ID)
+			if err != nil || !found || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
+				!isReleasedClosing(a.EntityStatus) || a.WrapperBranch != c.WrapperBranch {
+				return err
+			}
+			a.State, a.ObsoleteAt = store.AgentObsolete, ptr(s.now())
+			event = &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch}
+			return update(ctx, q, a)
+		})
+		if err != nil || event == nil {
+			s.warn("obsolete merged", err)
+			continue
+		}
+		s.mu.Lock()
+		delete(s.closedBranchCheckedAt, c.ID)
+		s.mu.Unlock()
+		s.log().Info("a work item is closed and its wrapper branch holds nothing main lacks: its agent is obsolete",
+			"work", event.WorkID, "branch", event.Branch, "agent", event.AgentID)
+		s.announce(ctx, EventObsolete, s.now(), event.RepositoryID, event.WorkID, event)
+	}
+}
+
+// cleanUp: OBSOLETE agents of closed items, idle long enough, are removed or
+// prompted (D4-D7).
+func (s *Service) cleanUp(ctx context.Context) {
+	obsolete, err := s.q.ListObsoleteAgents(ctx)
+	if err != nil {
+		s.warn("cleanup", err)
+		return
+	}
+	current := map[string]*string{}
+	for _, a := range obsolete {
+		if _, ok := current[a.WorkID]; ok || a.WorkID == "" {
+			continue
+		}
+		live, err := s.q.ListLiveAgentsByWork(ctx, a.WorkID)
+		if err == nil && len(live) > 0 {
+			current[a.WorkID] = live[0].EntityStatus
+		} else {
+			current[a.WorkID] = nil
+		}
+	}
+	s.mu.Lock()
+	keep := map[uuid.UUID]bool{}
+	for _, a := range obsolete {
+		keep[a.ID] = true
+	}
+	for id := range s.lastSkip {
+		if !keep[id] {
+			delete(s.lastSkip, id)
+		}
+	}
+	s.mu.Unlock()
+	idleBefore := s.now().Add(-s.Settings.CleanupIdle)
+	for _, a := range obsolete {
+		status := current[a.WorkID]
+		if status == nil {
+			status = a.EntityStatus
+		}
+		s.cleanUpOne(ctx, a, idleBefore, status)
+	}
+}
+
+func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBefore time.Time, status *string) {
+	if !isClosed(status) {
+		detail := "its item has no status"
+		if status != nil {
+			detail = "its item is " + *status + ", not closed"
+		}
+		s.skip(ctx, a, DeferredItemNotClosed, detail, false)
+		return
+	}
+	if a.WorkspaceID == nil {
+		s.markRemoved(ctx, a.ID, RemovedObsoleteNeverPlaced, false, "obsolete, and never placed", "")
+		return
+	}
+	w, err := s.workspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		s.warn("cleanup", err)
+		return
+	}
+	if w == nil || w.Status != store.WorkspaceActive {
+		s.markRemoved(ctx, a.ID, RemovedObsoleteWorkspaceGone, false, "obsolete, and its workspace is gone", "")
+		return
+	}
+	if !mayHoldWorktree(a, w.ID) {
+		stopped := false
+		if s.daemonLive(w.ID) {
+			stopped = s.removeOn(ctx, w.ID, a.ID, false) == outcomeOK
+		}
+		s.markRemoved(ctx, a.ID, RemovedObsoleteNeverStarted, stopped,
+			"obsolete, and never started on workspace "+itoa(w.ID)+" ("+w.RuntimeStatus+")", "")
+		return
+	}
+	if a.LastActivityAt != nil && a.LastActivityAt.After(idleBefore) {
+		s.skip(ctx, a, DeferredRecentlyActive, "it was active within "+javaDuration(s.Settings.CleanupIdle), false)
+		return
+	}
+	if a.PendingText != nil && a.RunState != store.RunStopped {
+		s.skip(ctx, a, DeferredTurnPending, "a turn is still to be said to it", false)
+		return
+	}
+	if st, ok := s.activity.stateOf(a.ID.String()); ok && st == ActivityBusy {
+		s.skip(ctx, a, DeferredHarnessBusy, "its harness is busy with a turn", false)
+		return
+	}
+	if !s.daemonLive(w.ID) {
+		if w.RuntimeStatus == store.RuntimeFailed {
+			s.cleanUpOnFailedSlot(ctx, a, *w)
+			return
+		}
+		if w.RuntimeStatus == store.RuntimeStopped {
+			s.submitSlotStart(w.ID)
+		}
+		s.skip(ctx, a, DeferredDaemonNotConnected, "workspace "+itoa(w.ID)+"'s daemon is not connected ("+w.RuntimeStatus+")", false)
+		return
+	}
+	answer := s.checkCleanup(ctx, w.ID, a.ID)
+	if answer.unknownAgent {
+		s.markRemoved(ctx, a.ID, RemovedUnknownToDaemon, false, "its daemon no longer knows it", "")
+		return
+	}
+	if !answer.found {
+		s.skip(ctx, a, DeferredCheckUnanswered, "its cleanup check went unanswered: "+answer.detail, true)
+		return
+	}
+	check := answer.check
+	if check.busy {
+		s.skip(ctx, a, DeferredBusyInBackground, busyInBackground, false)
+		return
+	}
+	if check.clean && !check.delivered && !isDropped(status) {
+		s.skip(ctx, a, DeferredInRelease, "its work is in a release that has not reached the default branch: "+
+			describeInRelease(check), false)
+		return
+	}
+	if check.clean {
+		removed := s.removeOn(ctx, w.ID, a.ID, false)
+		switch removed {
+		case outcomeOK, outcomeUnknownAgent:
+			reason, detail := RemovedReleasedIdleClean, "released, idle and clean"
+			if isDropped(status) {
+				reason, detail = RemovedDroppedIdleClean, "dropped, idle and clean"
+			}
+			s.markRemoved(ctx, a.ID, reason, removed == outcomeOK, detail, "")
+			return
+		case outcomeBusy:
+			s.skip(ctx, a, DeferredBusyInBackground, busyInBackground, false)
+			return
+		case outcomeRefused:
+		default:
+			s.skip(ctx, a, DeferredRemovalUnanswered, "its removal was answered "+string(removed), removed == outcomeUnreachable)
+			return
+		}
+	}
+	if a.RunState == store.RunStopped {
+		s.skip(ctx, a, DeferredLeftoverWorkStopped, "it holds leftover work and is stopped, so it cannot be prompted: "+
+			describe(check)+" ("+whereItsWorkIs(a, w.ID)+")", false)
+		return
+	}
+	promptAgain := a.CleanupPromptedAt == nil || (a.LastActivityAt != nil && a.LastActivityAt.After(*a.CleanupPromptedAt))
+	if !promptAgain {
+		s.skip(ctx, a, DeferredLeftoverWorkPrompted, "it holds leftover work, was prompted to clean up and has not worked since", false)
+		return
+	}
+	prompt := CleanupPrompt
+	if isDropped(status) {
+		prompt = DroppedCleanupPrompt
+	}
+	prompt += "\n\nWhat the check found: " + describe(check) + "."
+	s.warn("cleanup", s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found {
+			return err
+		}
+		row.PendingText, row.CleanupPromptedAt = &prompt, ptr(s.now())
+		return update(ctx, q, row)
+	}))
+	s.log().Info("an agent has leftover work; it is prompted to clean up", "agent", a.ID)
+}
+
+// skip says why the sweep left an OBSOLETE agent alone, once per agent and
+// reason word (qits-1233, qits-1236).
+func (s *Service) skip(ctx context.Context, a store.AgentWorktree, reason, detail string, warn bool) {
+	s.mu.Lock()
+	last, seen := s.lastSkip[a.ID]
+	s.lastSkip[a.ID] = reason
+	s.mu.Unlock()
+	if seen && last == reason {
+		return
+	}
+	if warn {
+		s.log().Warn("cleanup leaves an agent for now: "+detail, "agent", a.ID)
+	} else {
+		s.log().Info("cleanup leaves an agent for now: "+detail, "agent", a.ID)
+	}
+	s.announce(ctx, EventCleanupDeferred, s.now(), a.RepositoryID, a.WorkID, &CleanupDeferred{AgentID: a.ID.String(),
+		WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: reason, Detail: detail})
+}
+
+// cleanUpOnFailedSlot: the agent started on a slot that is FAILED with no
+// daemon; the slot is started for the check, and after
+// FailedSlotCleanupAfter the agent is removed unchecked (qits-2735).
+func (s *Service) cleanUpOnFailedSlot(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	since := a.CreatedAt
+	if a.ObsoleteAt != nil {
+		since = *a.ObsoleteAt
+	}
+	giveUpAt := since.Add(s.Settings.FailedSlotCleanupAfter)
+	where := whereItsWorkIs(a, w.ID)
+	if !s.now().Before(giveUpAt) {
+		detail := "obsolete, and workspace " + itoa(w.ID) + " stayed FAILED (" + nullText(w.RuntimeError) + ") for " +
+			javaDuration(s.Settings.FailedSlotCleanupAfter) + ": removed without its cleanup check, so anything it never " +
+			"pushed is lost with the slot's volume (" + where + ")"
+		s.log().Warn("an agent was removed unchecked: "+detail, "agent", a.ID)
+		s.markRemoved(ctx, a.ID, RemovedFailedSlotUnchecked, false, detail, "")
+		return
+	}
+	if s.askSlotStart(w.ID) {
+		s.submitSlotStart(w.ID)
+	}
+	s.skip(ctx, a, DeferredSlotFailed, "workspace "+itoa(w.ID)+" is FAILED ("+nullText(w.RuntimeError)+"): it is started "+
+		"for the cleanup check, and the agent is removed unchecked at "+instant(giveUpAt)+" if it is still FAILED ("+where+")", true)
+}
+
+func nullText(s *string) string {
+	if s == nil {
+		return "null"
+	}
+	return *s
+}
+
+func whereItsWorkIs(a store.AgentWorktree, slot int64) string {
+	item := a.WorkID
+	if a.EntityID != nil && strings.TrimSpace(*a.EntityID) != "" {
+		item = *a.EntityID
+	}
+	return "slot " + itoa(slot) + ", agent " + a.ID.String() + ", item " + item + ", branch " + a.WrapperBranch
+}
+
+// releaseStoppedSlots: a live slot whose every agent is STOPPED gives its
+// lease back after StoppedSlotReleaseAfter (qits-3174).
+func (s *Service) releaseStoppedSlots(ctx context.Context) {
+	after := s.Settings.StoppedSlotReleaseAfter
+	if after < 0 {
+		s.mu.Lock()
+		clear(s.stoppedSlotSince)
+		s.mu.Unlock()
+		return
+	}
+	now := s.now()
+	slots, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		s.warn("release stopped", err)
+		return
+	}
+	var candidates []store.Workspace
+	for _, w := range slots {
+		if s.onlyStoppedAgents(ctx, w) {
+			candidates = append(candidates, w)
+		}
+	}
+	s.mu.Lock()
+	keep := map[int64]bool{}
+	for _, w := range candidates {
+		keep[w.ID] = true
+	}
+	for id := range s.stoppedSlotSince {
+		if !keep[id] {
+			delete(s.stoppedSlotSince, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range candidates {
+		s.mu.Lock()
+		since, ok := s.stoppedSlotSince[w.ID]
+		if !ok {
+			since = now
+			s.stoppedSlotSince[w.ID] = now
+		}
+		s.mu.Unlock()
+		if since.Add(after).After(now) {
+			continue
+		}
+		again, err := s.activeWorkspace(ctx, w.ID)
+		if err != nil || again == nil || !s.onlyStoppedAgents(ctx, *again) {
+			s.mu.Lock()
+			delete(s.stoppedSlotSince, w.ID)
+			s.mu.Unlock()
+			continue
+		}
+		if err := s.Lifecycle.Stop(ctx, w.ID, provisionFailedBy); err != nil {
+			s.mu.Lock()
+			s.stoppedSlotSince[w.ID] = now
+			s.mu.Unlock()
+			s.log().Warn("could not give back the lease of a workspace whose agents are all STOPPED; tried again later",
+				"workspace", w.ID, "error", err)
+			continue
+		}
+		s.mu.Lock()
+		delete(s.stoppedSlotSince, w.ID)
+		s.mu.Unlock()
+		s.log().Info("a workspace was stopped and its lease given back: every agent in it is STOPPED", "workspace", w.ID)
+	}
+}
+
+func (s *Service) onlyStoppedAgents(ctx context.Context, w store.Workspace) bool {
+	if w.RuntimeStatus != store.RuntimeQueued && w.RuntimeStatus != store.RuntimeProvisioning && w.RuntimeStatus != store.RuntimeRunning {
+		return false
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+	if err != nil || len(live) == 0 {
+		return false
+	}
+	for _, a := range live {
+		if a.State != store.AgentActive || a.RunState != store.RunStopped {
+			return false
+		}
+	}
+	return true
+}
+
+// removeEmptyWorkspaces: a slot with no live agent goes (D2), unless a queued
+// agent is to start over again in it (qits-3002).
+func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
+	orphanBefore := s.now().Add(-orphanSlotGrace)
+	queued, err := s.q.ListQueuedAgents(ctx)
+	if err != nil {
+		s.warn("remove empty", err)
+		return
+	}
+	kept := map[int64]bool{}
+	for _, a := range queued {
+		if own := s.ownFailedSlot(ctx, a); own != nil {
+			kept[own.ID] = true
+		}
+	}
+	slots, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		s.warn("remove empty", err)
+		return
+	}
+	for _, w := range slots {
+		if kept[w.ID] {
+			continue
+		}
+		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)
+		if err != nil {
+			continue
+		}
+		live := false
+		for _, a := range all {
+			if a.State != store.AgentRemoved {
+				live = true
+			}
+		}
+		if live || (len(all) == 0 && w.CreatedAt.After(orphanBefore)) {
+			continue
+		}
+		if err := s.Lifecycle.Discard(ctx, w.ID, removedNoAgentLeft); err != nil {
+			why := err.Error()
+			s.mu.Lock()
+			last, seen := s.lastSlotRemovalFailure[w.ID]
+			s.lastSlotRemovalFailure[w.ID] = why
+			s.mu.Unlock()
+			if !seen || last != why {
+				s.log().Warn("could not remove an empty workspace", "workspace", w.ID, "error", err)
+			}
+			continue
+		}
+		s.mu.Lock()
+		delete(s.lastSlotRemovalFailure, w.ID)
+		s.mu.Unlock()
+		s.log().Info("a workspace was removed: no agent left in it", "workspace", w.ID)
+		s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.RepositoryID, lifecycle.RemovedNoAgentLeft)
+	}
+}

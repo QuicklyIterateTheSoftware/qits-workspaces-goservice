@@ -1,0 +1,955 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// branchPattern is a branch git and the daemon both take.
+var branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
+// The launches a dispatch answers (Java AgentLaunch).
+const (
+	LaunchScheduled      = "SCHEDULED"
+	LaunchSkippedRunning = "SKIPPED_RUNNING"
+	LaunchQueued         = "QUEUED"
+)
+
+// Facts are a work item's title, status and block, as a dispatch or a mark
+// states them (Java EntityFacts).
+type Facts struct {
+	Title, Status *string
+	Blocked       bool
+}
+
+func (f Facts) normalized() Facts {
+	return Facts{Title: trimmed(f.Title), Status: trimmed(f.Status), Blocked: f.Blocked}
+}
+
+// Request is a dispatch (Java AgentRequest, admin left out).
+type Request struct {
+	RepositoryID, WrapperBranch, WorkID string
+	EntityID, TicketID, EpicID          *string
+	// Harness is CLAUDE or KIMI; CLAUDE when empty.
+	Harness     string
+	Instruction *string
+	Facts       *Facts
+}
+
+// Dispatch is a dispatch's answer.
+type Dispatch struct {
+	Agent         Agent   `json:"agent"`
+	Fresh         bool    `json:"fresh"`
+	AgentLaunch   string  `json:"agentLaunch"`
+	AgentIdentity *string `json:"agentIdentity"`
+}
+
+// Delivery is a turn's answer.
+type Delivery struct {
+	AgentID   *string `json:"agentId"`
+	Delivered bool    `json:"delivered"`
+	Launched  bool    `json:"launched"`
+	Resumed   bool    `json:"resumed"`
+	Detail    string  `json:"detail"`
+}
+
+// Interrupt is an interrupt's answer.
+type Interrupt struct {
+	AgentID     string  `json:"agentId"`
+	Interrupted bool    `json:"interrupted"`
+	Detail      *string `json:"detail"`
+}
+
+// EntityMark is a mark's answer.
+type EntityMark struct {
+	AgentID *string `json:"agentId"`
+	Applied bool    `json:"applied"`
+}
+
+// Resolution is resolveReleasedBranch's answer.
+type Resolution struct {
+	Resolved bool     `json:"resolved"`
+	AgentIDs []string `json:"agentIds"`
+}
+
+// Dispatch creates the work item's agent, or finds it, and has it placed:
+// Java AgentService.dispatch.
+func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
+	workID := trimSpace(r.WorkID)
+	if workID == "" {
+		return Dispatch{}, badRequest("A work item is required: every agent works on one (D24).")
+	}
+	branch := trimSpace(r.WrapperBranch)
+	if !branchPattern.MatchString(branch) {
+		return Dispatch{}, badRequest("Invalid wrapper branch: " + cut(r.WrapperBranch, 200))
+	}
+	if r.Harness != "" && r.Harness != store.HarnessClaude && r.Harness != store.HarnessKimi {
+		return Dispatch{}, badRequest("Unknown harness: " + cut(r.Harness, 40))
+	}
+	repo, err := s.requireRepository(ctx, r.RepositoryID)
+	if err != nil {
+		return Dispatch{}, err
+	}
+	main := defaultBranchOf(repo)
+	if branch == main {
+		return Dispatch{}, badRequest("'" + branch + "' is the repository's default branch; an agent never works on it.")
+	}
+	if found, ok, err := s.activeOrRevived(ctx, workID, branch); err != nil || ok {
+		if err != nil {
+			return Dispatch{}, err
+		}
+		return s.found(ctx, found, r)
+	}
+	id := uuid.Must(uuid.NewV7())
+	harness := r.Harness
+	if harness == "" {
+		harness = store.HarnessClaude
+	}
+	refs, _ := json.Marshal(gitRefsFor(branch, main))
+	now := s.now()
+	a := store.AgentWorktree{}
+	s.applyFacts(&a, r.Facts, nil, nil)
+	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID, WorkID: workID,
+		EntityID: trimmed(r.EntityID), TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
+		WrapperBranch: branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
+		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
+		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx)})
+	if err != nil {
+		found, ok, again := s.activeOrRevived(ctx, workID, branch)
+		if again != nil || !ok {
+			return Dispatch{}, err
+		}
+		return s.found(ctx, found, r)
+	}
+	s.log().Info("an agent was created", "agent", id, "work", workID, "branch", branch)
+	s.relayActivity(ctx, workID, id, false, causeDispatched, nil, s.now())
+	s.mintToken(ctx, id)
+	s.placeQueued(ctx)
+	s.Kick()
+	placed, err := s.require(ctx, id)
+	if err != nil {
+		return Dispatch{}, err
+	}
+	v, err := s.view(ctx, placed)
+	if err != nil {
+		return Dispatch{}, err
+	}
+	launch := LaunchScheduled
+	if placed.RunState == store.RunQueued {
+		launch = LaunchQueued
+	}
+	return Dispatch{Agent: v, Fresh: true, AgentLaunch: launch, AgentIdentity: placed.CommissionedTokenSubject}, nil
+}
+
+func causation(ctx context.Context) *uuid.UUID { return nil }
+
+func (s *Service) requireRepository(ctx context.Context, id string) (lifecycle.Repository, error) {
+	if s.Repositories == nil || strings.TrimSpace(id) == "" {
+		return lifecycle.Repository{}, notFound("Repository not found: " + cut(id, 64))
+	}
+	r, found, err := s.Repositories.Find(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if !found {
+		return r, notFound("Repository not found: " + cut(id, 64))
+	}
+	return r, nil
+}
+
+func defaultBranchOf(r lifecycle.Repository) string {
+	if strings.TrimSpace(r.MainBranch) == "" {
+		return "master"
+	}
+	return r.MainBranch
+}
+
+// gitRefsFor are an agent's Git refs: its branch and the branches under it,
+// never the default branch.
+func gitRefsFor(branch, main string) []string {
+	refs := []string{"refs/heads/" + branch, "refs/heads/" + branch + "-*"}
+	if main == "" {
+		return refs
+	}
+	ref := "refs/heads/" + main
+	out := []string{}
+	for _, e := range refs {
+		if !covers(e, ref) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// covers tells whether a ref entry lets a push to ref through.
+func covers(entry, ref string) bool {
+	if p, ok := strings.CutSuffix(entry, "*"); ok {
+		return strings.HasPrefix(ref, p)
+	}
+	return entry == ref
+}
+
+type foundAgent struct {
+	id      uuid.UUID
+	revived bool
+}
+
+// activeOrRevived is the work item's ACTIVE agent, or its OBSOLETE one on the
+// same branch made ACTIVE again.
+func (s *Service) activeOrRevived(ctx context.Context, workID, branch string) (foundAgent, bool, error) {
+	active, err := s.q.FindActiveAgentByWork(ctx, workID)
+	if err == nil {
+		return foundAgent{id: active.ID}, true, nil
+	}
+	if !isNoRows(err) {
+		return foundAgent{}, false, err
+	}
+	var revived *uuid.UUID
+	err = s.tx(ctx, func(q *store.Queries) error {
+		live, err := q.ListLiveAgentsByWork(ctx, workID)
+		if err != nil || len(live) == 0 {
+			return err
+		}
+		a, found, err := lockAgent(ctx, q, live[0].ID)
+		if err != nil || !found || a.State != store.AgentObsolete || a.WrapperBranch != branch {
+			return err
+		}
+		a.State = store.AgentActive
+		a.ObsoleteAt, a.CleanupPromptedAt = nil, nil
+		clearConsumed(&a)
+		if isDropped(a.EntityStatus) {
+			a.EntityStatus = nil
+		}
+		revived = &a.ID
+		return update(ctx, q, a)
+	})
+	if err != nil {
+		winner, again := s.q.FindActiveAgentByWork(ctx, workID)
+		if again != nil {
+			return foundAgent{}, false, err
+		}
+		return foundAgent{id: winner.ID}, true, nil
+	}
+	if revived == nil {
+		return foundAgent{}, false, nil
+	}
+	s.log().Info("an agent is ACTIVE again: dispatched again after its item closed", "agent", *revived, "work", workID, "branch", branch)
+	return foundAgent{id: *revived, revived: true}, true, nil
+}
+
+// found is a dispatch's answer for an agent that already works on the item.
+func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch, error) {
+	instruction := trimmed(r.Instruction)
+	wasStopped := false
+	launch := LaunchScheduled
+	err := s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, f.id)
+		if err != nil || !found {
+			return err
+		}
+		s.applyFacts(&a, r.Facts, nil, nil)
+		if b := trimSpace(r.WrapperBranch); b != "" && b == a.WrapperBranch {
+			clearConsumed(&a)
+		}
+		if isDropped(a.EntityStatus) {
+			a.EntityStatus = nil
+		}
+		switch {
+		case a.RunState == store.RunStopped:
+			wasStopped = true
+			if instruction != nil {
+				s.appendTurn(&a, *instruction, false)
+			}
+			a.RunState = resumeState(a)
+			s.queuedIfSo(&a)
+		case f.revived:
+			if instruction != nil {
+				s.appendTurn(&a, *instruction, false)
+			}
+		case a.RunState == store.RunRunning && s.isStarted(f.id):
+			launch = LaunchSkippedRunning
+			return nil
+		case instruction != nil && a.PendingText == nil:
+			a.PendingText = instruction
+			a.NudgeCount = 0
+		}
+		if a.RunState == store.RunQueued {
+			launch = LaunchQueued
+		}
+		return update(ctx, q, a)
+	})
+	if err != nil {
+		return Dispatch{}, err
+	}
+	a, err := s.require(ctx, f.id)
+	if err != nil {
+		return Dispatch{}, err
+	}
+	if wasStopped {
+		s.audit(a, "dispatched", "the dispatch API", store.RunStopped, a.RunState)
+		if a.RunState == store.RunQueued {
+			s.placeQueued(ctx)
+			if a, err = s.require(ctx, f.id); err != nil {
+				return Dispatch{}, err
+			}
+			launch = LaunchScheduled
+			if a.RunState == store.RunQueued {
+				launch = LaunchQueued
+			}
+		}
+		s.bringUp(ctx, a)
+		s.settled(ctx, a)
+	} else if launch != LaunchSkippedRunning {
+		s.bringUp(ctx, a)
+	}
+	s.Kick()
+	v, err := s.view(ctx, a)
+	if err != nil {
+		return Dispatch{}, err
+	}
+	return Dispatch{Agent: v, Fresh: false, AgentLaunch: launch, AgentIdentity: a.CommissionedTokenSubject}, nil
+}
+
+// resumeState is where a stopped agent goes back to: YIELDED in its slot,
+// else QUEUED.
+func resumeState(a store.AgentWorktree) string {
+	if a.WorkspaceID == nil {
+		return store.RunQueued
+	}
+	return store.RunYielded
+}
+
+func (s *Service) appendTurn(a *store.AgentWorktree, said string, compactFirst bool) {
+	if a.PendingText == nil {
+		a.PendingText = &said
+	} else {
+		a.PendingText = ptr(*a.PendingText + "\n\n" + said)
+	}
+	a.PendingCompact = a.PendingCompact || (compactFirst && s.Settings.CompactBeforeTurn)
+	a.NudgeCount = 0
+}
+
+// turnWindowPhrase is the launch window as Deliver's detail says it.
+func (s *Service) turnWindowPhrase() string {
+	ms := s.Settings.LaunchWindow.Milliseconds()
+	if ms < 60_000 {
+		sec := (ms + 999) / 1000
+		if sec == 1 {
+			return "1 second"
+		}
+		return itoa(sec) + " seconds"
+	}
+	min := (ms + 59_999) / 60_000
+	if min == 1 {
+		return "1 minute"
+	}
+	return itoa(min) + " minutes"
+}
+
+// DeliverToWork says a turn to the work item's live agent.
+func (s *Service) DeliverToWork(ctx context.Context, workID, text string, compactFirst bool) (Delivery, error) {
+	if trimSpace(text) == "" {
+		return Delivery{}, badRequest("A turn needs text.")
+	}
+	live, err := s.q.ListLiveAgentsByWork(ctx, workID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if len(live) == 0 {
+		return Delivery{Detail: "No agent works on work item " + workID + "; nothing was said."}, nil
+	}
+	return s.Deliver(ctx, live[0].ID, text, compactFirst, "")
+}
+
+// Deliver says a turn to an agent. by is the person who prompts it; "" for
+// the platform, which never wakes a STOPPED agent.
+func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compactFirst bool, by string) (Delivery, error) {
+	said := trimSpace(text)
+	if said == "" {
+		return Delivery{}, badRequest("A turn needs text.")
+	}
+	var before string
+	var a store.AgentWorktree
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return notFound("Agent not found: " + id.String())
+		}
+		if row.State == store.AgentRemoved {
+			return conflict(CodeRemoved, "The agent was removed; nothing was said.")
+		}
+		before = row.RunState
+		s.appendTurn(&row, said, compactFirst)
+		if row.RunState == store.RunStopped && by != "" {
+			row.RunState = resumeState(row)
+			s.queuedIfSo(&row)
+		}
+		a = row
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		return Delivery{}, err
+	}
+	agentID := ptr(id.String())
+	if a.RunState == store.RunStopped {
+		return Delivery{AgentID: agentID, Delivered: true, Detail: "The agent is STOPPED; this turn waits on it until a person " +
+			"prompts or restarts it, or its item is dispatched again."}, nil
+	}
+	if by != "" {
+		s.audit(a, "prompted", by, before, a.RunState)
+	}
+	s.bringUp(ctx, a)
+	s.Kick()
+	if before == store.RunStopped {
+		return Delivery{AgentID: agentID, Launched: a.RunState == store.RunQueued, Resumed: a.RunState == store.RunYielded,
+			Detail: "The agent was stopped; it starts again with this turn."}, nil
+	}
+	switch a.RunState {
+	case store.RunRunning:
+		if s.isStarted(id) {
+			return Delivery{AgentID: agentID, Delivered: true, Detail: "Queued: said at once if the agent is idle, else when its " +
+				"current turn ends, and after " + s.turnWindowPhrase() + " regardless."}, nil
+		}
+		return Delivery{AgentID: agentID, Launched: true,
+			Detail: "The agent starts with this as its turn once its workspace's daemon answers."}, nil
+	case store.RunYielded:
+		return Delivery{AgentID: agentID, Resumed: true, Detail: "The agent had yielded its workspace slot while it waited " +
+			"for input; it runs again and hears this now."}, nil
+	case store.RunQueued:
+		return Delivery{AgentID: agentID, Launched: true,
+			Detail: "The agent waits for a workspace slot; this is part of its first turn."}, nil
+	}
+	return Delivery{AgentID: agentID, Detail: "The agent was stopped; it starts again with this turn."}, nil
+}
+
+// Stop stops the agent: its harness stops, its worktree and slot stay.
+func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
+	var before string
+	var a store.AgentWorktree
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := lockedLive(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		before = row.RunState
+		row.RunState = store.RunStopped
+		unplaced(&row)
+		a = row
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		return Agent{}, err
+	}
+	s.forget(id)
+	if before != store.RunStopped && before != store.RunQueued && a.WorkspaceID != nil {
+		if s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
+			s.log().Warn("an agent is STOPPED, but its daemon did not stop its harness: no daemon answered", "agent", id, "workspace", *a.WorkspaceID)
+		}
+	}
+	s.audit(a, "stopped", by, before, store.RunStopped)
+	if before != store.RunStopped {
+		s.announce(ctx, EventStopped, s.now(), a.RepositoryID, a.WorkID, &Stopped{AgentID: id.String(), WorkID: a.WorkID,
+			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: by, Previous: before})
+		s.settled(ctx, a)
+	}
+	return s.Get(ctx, id)
+}
+
+// Restart starts the agent's harness again.
+func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return Agent{}, err
+	}
+	if a.State == store.AgentRemoved {
+		return Agent{}, conflict(CodeRemoved, "The agent was removed.")
+	}
+	switch a.RunState {
+	case store.RunQueued:
+		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
+	case store.RunRunning:
+		if a.WorkspaceID == nil || s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
+			return Agent{}, unreachable(a)
+		}
+		s.mu.Lock()
+		delete(s.started, id)
+		s.mu.Unlock()
+		if err := s.tx(ctx, func(q *store.Queries) error {
+			row, found, err := lockAgent(ctx, q, id)
+			if err != nil || !found {
+				return err
+			}
+			row.StartedAt = nil
+			return update(ctx, q, row)
+		}); err != nil {
+			return Agent{}, err
+		}
+		s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+	default:
+		var before string
+		var row store.AgentWorktree
+		if err := s.tx(ctx, func(q *store.Queries) error {
+			locked, err := lockedLive(ctx, q, id)
+			if err != nil {
+				return err
+			}
+			before = locked.RunState
+			if locked.RunState == store.RunStopped || locked.RunState == store.RunYielded {
+				locked.RunState = resumeState(locked)
+				s.queuedIfSo(&locked)
+			}
+			row = locked
+			return update(ctx, q, locked)
+		}); err != nil {
+			return Agent{}, err
+		}
+		s.audit(row, "restarted", by, before, row.RunState)
+		s.bringUp(ctx, row)
+		s.settled(ctx, row)
+	}
+	s.Kick()
+	return s.Get(ctx, id)
+}
+
+// Yield gives up the agent's slot: its harness stops until a turn brings it
+// back.
+func (s *Service) Yield(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return Agent{}, err
+	}
+	if a.State == store.AgentRemoved || a.RunState != store.RunRunning || !s.writeYield(ctx, id) {
+		now, err := s.require(ctx, id)
+		if err != nil {
+			return Agent{}, err
+		}
+		state := now.RunState
+		if now.State == store.AgentRemoved {
+			state = store.AgentRemoved
+		}
+		return Agent{}, conflict(CodeNotRunning, "Only a running agent yields; this one is "+state+".")
+	}
+	s.audit(a, "yielded", by, store.RunRunning, store.RunYielded)
+	s.announce(ctx, EventYielded, s.now(), a.RepositoryID, a.WorkID, &Placed{AgentID: id.String(), WorkID: a.WorkID,
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID})
+	s.settled(ctx, a)
+	s.Kick()
+	return s.Get(ctx, id)
+}
+
+// Interrupt sends ESC to the agent's harness.
+func (s *Service) Interrupt(ctx context.Context, id uuid.UUID, by string) (Interrupt, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return Interrupt{}, err
+	}
+	if a.State == store.AgentRemoved || a.RunState != store.RunRunning || a.CommandID == nil || a.WorkspaceID == nil {
+		state := a.RunState
+		if a.State == store.AgentRemoved {
+			state = store.AgentRemoved
+		}
+		return Interrupt{}, conflict(CodeNotRunning, "The agent has no running session (runState "+state+").")
+	}
+	if s.Daemon == nil {
+		return Interrupt{}, unreachable(a)
+	}
+	o, detail := s.interruptOn(ctx, *a.WorkspaceID, id)
+	switch o {
+	case outcomeOK:
+	case outcomeRefused:
+		return Interrupt{}, conflict(CodeNotInterruptible, detail)
+	case outcomeUnknownAgent:
+		return Interrupt{}, conflict(CodeNotInterruptible, "The agent's workspace daemon does not know it: it has no running harness.")
+	default:
+		return Interrupt{}, unreachable(a)
+	}
+	s.audit(a, "interrupted", by, a.RunState, a.RunState)
+	return Interrupt{AgentID: id.String(), Interrupted: true, Detail: ptr("ESC was sent to the agent's harness.")}, nil
+}
+
+// RequireOwnAgent refuses a caller whose token is not the agent's own.
+func (s *Service) RequireOwnAgent(ctx context.Context, id uuid.UUID, subject string) error {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return err
+	}
+	if subject == "" || a.CommissionedTokenSubject == nil || subject != *a.CommissionedTokenSubject {
+		return forbidden("An agent may yield only its own slot; this credential is not agent " + id.String() + "'s.")
+	}
+	return nil
+}
+
+func lockedLive(ctx context.Context, q *store.Queries, id uuid.UUID) (store.AgentWorktree, error) {
+	a, found, err := lockAgent(ctx, q, id)
+	if err != nil {
+		return a, err
+	}
+	if !found {
+		return a, notFound("Agent not found: " + id.String())
+	}
+	if a.State == store.AgentRemoved {
+		return a, conflict(CodeRemoved, "The agent was removed.")
+	}
+	return a, nil
+}
+
+func unreachable(a store.AgentWorktree) error {
+	where := ""
+	if a.WorkspaceID != nil {
+		where = " (workspace " + itoa(*a.WorkspaceID) + ")"
+	}
+	return &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Code: CodeUnreachable,
+		Message: "The agent's workspace daemon does not answer" + where + "; try again once it is connected."}
+}
+
+// settled: an agent's run state moved; the hint goes out and its attention
+// is evaluated again.
+func (s *Service) settled(ctx context.Context, a store.AgentWorktree) {
+	if a.WorkspaceID != nil {
+		s.changed(a.RepositoryID, a.WorkspaceID, TopicAgents)
+	}
+	s.reevaluate(ctx, a.ID)
+}
+
+func (s *Service) audit(a store.AgentWorktree, verb, by, before, after string) {
+	if by == "" {
+		by = "an unnamed caller"
+	}
+	s.log().Info("Agent "+a.ID.String()+" "+verb+" by "+by, "agent", a.ID, "workspace", a.WorkspaceID, "before", before, "after", after)
+}
+
+// writeYield moves a RUNNING agent to YIELDED.
+func (s *Service) writeYield(ctx context.Context, id uuid.UUID) bool {
+	yielded := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || a.RunState != store.RunRunning {
+			return err
+		}
+		a.RunState = store.RunYielded
+		yielded = true
+		return update(ctx, q, a)
+	})
+	return err == nil && yielded
+}
+
+// --- the entity marks ------------------------------------------------------------------------
+
+// MarkEntity records the item's facts on its agents and tells the running one.
+func (s *Service) MarkEntity(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string) (EntityMark, error) {
+	return s.mark(ctx, workID, f, blockSource, blockedBy, false)
+}
+
+// MarkBlocked records only whether the item is blocked.
+func (s *Service) MarkBlocked(ctx context.Context, workID string, blocked bool, blockSource, blockedBy *string) (EntityMark, error) {
+	return s.mark(ctx, workID, Facts{Blocked: blocked}, blockSource, blockedBy, true)
+}
+
+func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string, blockedOnly bool) (EntityMark, error) {
+	var live []store.AgentWorktree
+	err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListLiveAgentsByWork(ctx, workID)
+		if err != nil {
+			return err
+		}
+		removed, err := q.ListRemovedAgentsByWork(ctx, workID)
+		if err != nil {
+			return err
+		}
+		for i, r := range append(append([]store.AgentWorktree{}, rows...), removed...) {
+			a, found, err := lockAgent(ctx, q, r.ID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			if blockedOnly {
+				a.EntityBlocked = ptr(f.Blocked)
+				a.BlockSource, a.BlockAuthor = trimmed(blockSource), trimmed(blockedBy)
+				s.stampBlockTime(&a)
+			} else {
+				s.applyFacts(&a, &f, blockSource, blockedBy)
+			}
+			if err := update(ctx, q, a); err != nil {
+				return err
+			}
+			if i < len(rows) {
+				live = append(live, a)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return EntityMark{}, err
+	}
+	if len(live) == 0 {
+		return EntityMark{}, nil
+	}
+	for _, a := range live {
+		s.reevaluate(ctx, a.ID)
+	}
+	a := live[0]
+	applied := false
+	if a.WorkspaceID != nil && s.isStarted(a.ID) && s.Daemon != nil {
+		applied = s.entity(ctx, *a.WorkspaceID, a.ID, a.EntityTitle, a.EntityStatus,
+			a.EntityBlocked != nil && *a.EntityBlocked, a.BlockSource) == outcomeOK
+	}
+	s.Kick()
+	return EntityMark{AgentID: ptr(a.ID.String()), Applied: applied}, nil
+}
+
+func (s *Service) applyFacts(a *store.AgentWorktree, f *Facts, blockSource, blockedBy *string) {
+	if f == nil {
+		return
+	}
+	n := f.normalized()
+	if n.Title != nil {
+		a.EntityTitle = n.Title
+	}
+	if n.Status != nil {
+		a.EntityStatus = n.Status
+	}
+	a.EntityBlocked = ptr(n.Blocked)
+	a.BlockSource, a.BlockAuthor = trimmed(blockSource), trimmed(blockedBy)
+	s.stampBlockTime(a)
+}
+
+// stampBlockTime keeps when an explicit block began.
+func (s *Service) stampBlockTime(a *store.AgentWorktree) {
+	if explicitlyBlockedForAttention(*a) {
+		if a.BlockedAt == nil {
+			a.BlockedAt = ptr(s.now().Truncate(time.Microsecond))
+		}
+	} else {
+		a.BlockedAt = nil
+	}
+}
+
+// ResolveReleasedBranch records that a release consumed a wrapper branch:
+// its agents whose items are closed are OBSOLETE (qits-3347's API).
+func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branch string, target, commit *string) (Resolution, error) {
+	if trimSpace(branch) == "" {
+		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
+	}
+	version, sha := trimmed(target), trimmed(commit)
+	var obsolete []*Obsolete
+	var open []string
+	now := s.now()
+	err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repositoryID, WrapperBranch: branch})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			a, found, err := lockAgent(ctx, q, r.ID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			a.BranchConsumedAt, a.ConsumedVersion, a.ConsumedCommit = &now, version, sha
+			if !isClosed(a.EntityStatus) {
+				open = append(open, a.ID.String())
+			} else {
+				a.State, a.ObsoleteAt = store.AgentObsolete, &now
+				obsolete = append(obsolete, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+					RepositoryID: a.RepositoryID, Branch: branch, Version: version, CommitSha: sha})
+			}
+			if err := update(ctx, q, a); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Resolution{}, err
+	}
+	marked := []string{}
+	for _, e := range obsolete {
+		marked = append(marked, e.AgentID)
+		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+	}
+	if len(open) > 0 {
+		s.log().Info("a release consumed a branch: its agents stay active, their items are open", "branch", branch, "agents", open)
+	}
+	if len(marked) > 0 || len(open) > 0 {
+		s.Kick()
+		return Resolution{Resolved: true, AgentIDs: marked}, nil
+	}
+	return Resolution{Resolved: false, AgentIDs: []string{}}, nil
+}
+
+// Discard removes the agent; without force only when its worktrees hold no
+// work that never reached the git host.
+func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by string) (Agent, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return Agent{}, err
+	}
+	if a.State == store.AgentRemoved {
+		return s.view(ctx, a)
+	}
+	harnessStopped := false
+	if a.WorkspaceID != nil && s.Daemon != nil {
+		answer := s.checkCleanup(ctx, *a.WorkspaceID, id)
+		if !force {
+			switch {
+			case !answer.found && !answer.unknownAgent:
+				return Agent{}, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
+					"checked; discard with force to remove the agent anyway.")
+			case answer.found && answer.check.busy:
+				return Agent{}, conflict(CodeBusy, "The agent's harness is still working in the background (a subagent, a monitor "+
+					"or a background shell); discard with force to stop it anyway.")
+			case answer.found && !answer.check.clean:
+				return Agent{}, conflict(CodeLeftoverWork, "The agent's worktrees hold work that never reached the git host: "+
+					describe(answer.check)+". Discard with force to throw it away.")
+			}
+		}
+		if answer.found {
+			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true) == outcomeOK
+		}
+	}
+	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
+	s.Kick()
+	return s.Get(ctx, id)
+}
+
+// markRemoved makes the agent REMOVED: its token, drafts and attachments go.
+func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, harnessStopped bool, detail, by string) {
+	var event *Removed
+	var token string
+	var relay bool
+	var sessionID *string
+	now := s.now()
+	err := s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || a.State == store.AgentRemoved {
+			return err
+		}
+		token = deref(a.CommissionedTokenID)
+		if a.WaitingSince != nil {
+			others, err := q.ListLiveAgentsByWork(ctx, a.WorkID)
+			if err != nil {
+				return err
+			}
+			relay = true
+			for _, o := range others {
+				if o.ID != id && o.WaitingSince != nil {
+					relay = false
+				}
+			}
+		}
+		a.WaitingSince = nil
+		a.State, a.RemovedAt = store.AgentRemoved, &now
+		if a.RunState == store.RunRunning {
+			a.RunState = store.RunYielded
+		}
+		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken, a.PendingText = nil, nil, nil, nil
+		if err := q.DeletePromptAttachmentsOfAgent(ctx, id); err != nil {
+			return err
+		}
+		if err := q.DeletePromptDraft(ctx, id); err != nil {
+			return err
+		}
+		sessionID = a.SessionID
+		event = &Removed{AgentID: id.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID,
+			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by}
+		return update(ctx, q, a)
+	})
+	s.mu.Lock()
+	delete(s.started, id)
+	delete(s.pendingSince, id)
+	delete(s.requeued, id)
+	delete(s.lastSkip, id)
+	s.mu.Unlock()
+	if err != nil {
+		s.log().Warn("could not remove an agent", "agent", id, "error", err)
+		return
+	}
+	if event == nil {
+		return
+	}
+	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
+	s.announce(ctx, EventRemoved, now, event.RepositoryID, event.WorkID, event)
+	if token != "" && s.Tokens != nil {
+		s.Tokens.Delete(context.WithoutCancel(ctx), token)
+	}
+	if relay {
+		s.relayEnded(ctx, event.WorkID, causeRemoved, sessionID, s.now())
+	}
+}
+
+// mintToken commissions the agent's own token at qits-idp: its project, its
+// Git refs, agent-<id> as its context.
+func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
+	if s.Tokens == nil || !edgeConfigured(s.Domain) {
+		return
+	}
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved {
+		return
+	}
+	var refs []string
+	if a.GitRefs != nil {
+		if err := json.Unmarshal([]byte(*a.GitRefs), &refs); err != nil {
+			refs = []string{}
+		}
+	}
+	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), refs)
+	if err != nil {
+		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
+		return
+	}
+	stored := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+			return err
+		}
+		row.CommissionedTokenID, row.CommissionedTokenSubject, row.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
+		stored = true
+		return update(ctx, q, row)
+	})
+	if err != nil || !stored {
+		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
+	}
+}
+
+// edgeConfigured: a blank or local domain has no edge, so no agent can use a
+// token (Java EdgePlaneUnconfigured).
+func edgeConfigured(domain string) bool {
+	d := strings.ToLower(trimSpace(domain))
+	return d != "" && d != "local" && d != "localhost" && !strings.HasSuffix(d, ".local")
+}
+
+// agentEnv is the agent's environment: its token and its Git identity.
+func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
+	env := map[string]string{}
+	if holdsToken(a) && a.CommissionedToken != nil {
+		env["QITS_TOKEN"] = *a.CommissionedToken
+		if a.CommissionedTokenSubject != nil {
+			env["QITS_TOKEN_SUBJECT"] = *a.CommissionedTokenSubject
+		}
+	}
+	domain := "local"
+	if d := trimSpace(s.Domain); edgeConfigured(d) {
+		domain = "qits." + d
+	}
+	user := "agent-" + a.ID.String()
+	env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = user, user
+	env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = user+"@"+domain, user+"@"+domain
+	return env
+}

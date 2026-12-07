@@ -18,13 +18,22 @@ import (
 // frames and disconnect reach the lifecycle. Call it before the server
 // serves.
 func (s *Service) UseDaemons(h *daemonhost.Host) {
-	w := DaemonWire{Host: h}
+	w := DaemonWire{Host: h, Activity: func(rowID int64) *string {
+		if s.AgentActivity == nil {
+			return nil
+		}
+		return s.AgentActivity(rowID)
+	}}
 	s.Registry, s.AgentDaemons = w, w
 	h.Registry.Listen(daemonListener{s})
 }
 
-// DaemonWire is Registry and AgentDaemons over daemonhost.
-type DaemonWire struct{ Host *daemonhost.Host }
+// DaemonWire is Registry and AgentDaemons over daemonhost. Activity, when
+// set, is a row's agents' activity (the agent machinery's, qits-3344).
+type DaemonWire struct {
+	Host     *daemonhost.Host
+	Activity func(rowID int64) *string
+}
 
 func (w DaemonWire) Connected(rowID int64) bool { return w.Host.Registry.Live(rowID) }
 
@@ -33,20 +42,28 @@ func (w DaemonWire) Info(rowID int64) (DaemonInfo, bool) {
 	if !ok {
 		return DaemonInfo{}, false
 	}
-	return daemonInfo(i), true
+	return w.info(i), true
 }
 
 func (w DaemonWire) All() []DaemonInfo {
 	all := w.Host.Registry.All()
 	out := make([]DaemonInfo, len(all))
 	for k, i := range all {
-		out[k] = daemonInfo(i)
+		out[k] = w.info(i)
 	}
 	return out
 }
 
-// daemonInfo is what the lifecycle reads of a connected daemon. Its agents'
+// info is what the lifecycle reads of a connected daemon. Its agents'
 // activity comes from AgentActivity frames, the agent machinery's (qits-3344).
+func (w DaemonWire) info(i daemonhost.Info) DaemonInfo {
+	d := daemonInfo(i)
+	if w.Activity != nil {
+		d.Activity = w.Activity(i.WorkspaceID)
+	}
+	return d
+}
+
 func daemonInfo(i daemonhost.Info) DaemonInfo {
 	return DaemonInfo{RowID: i.WorkspaceID, ConnectedAt: i.ConnectedAt, Version: i.DaemonVersion, BuildTime: i.DaemonBuildTime}
 }

@@ -37,6 +37,8 @@ type Config struct {
 	DaemonAPIToken string
 	// Lifecycle is the workspace lifecycle's settings (qits-3341).
 	Lifecycle Lifecycle
+	// Agents is the agent machinery's settings (qits-3344).
+	Agents Agents
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -63,6 +65,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.Lifecycle.DaemonAPIToken = c.DaemonAPIToken
+	if c.Agents, err = loadAgents(); err != nil {
+		return Config{}, err
+	}
 	return c, nil
 }
 

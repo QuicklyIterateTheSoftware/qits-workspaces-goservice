@@ -179,8 +179,8 @@ func TestRunServesAndStops(t *testing.T) {
 	if code != http.StatusOK || body != `{"entries":[]}`+"\n" {
 		t.Fatalf("a list: %d %q", code, body)
 	}
-	if code, body := call(t, "GET", url+"/workspaces/api/agents", idp.Mint(t, auth.RoleSystem)); code != http.StatusNotImplemented {
-		t.Fatalf("a route of a later task: %d %s", code, body)
+	if code, body := call(t, "GET", url+"/workspaces/api/agents", idp.Mint(t, auth.RoleSystem)); code != http.StatusOK || body != `{"agents":[]}`+"\n" {
+		t.Fatalf("the agent list (qits-3344): %d %s", code, body)
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("stop: %v", err)

@@ -1,0 +1,467 @@
+package agents
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The causes relayed to qits-projects with an agent-waiting report.
+const (
+	causeRemoved     = "AgentRemoved"
+	causeDispatched  = "AgentDispatched"
+	causeStaleIdle   = "StaleIdle"
+	causeHarnessDied = "HarnessDied"
+	causeWait        = "Wait"
+	harnessEndCauses = "SessionEnd Killed OomKilled KILLED OOM_KILLED"
+	agentKilledCode  = "AGENT_KILLED"
+	agentOomKilled   = "AGENT_OOM_KILLED"
+	sigkillExitCode  = 137
+	maxFrameText     = 500
+)
+
+// Listener is the daemonhost.Listener of the agent machinery: what the
+// daemons report of their agents. It runs on the socket's read goroutine:
+// it keeps the activity in memory and hands the rest to the sink.
+func (s *Service) Listener() daemonhost.Listener { return frames{s} }
+
+type frames struct{ s *Service }
+
+func (f frames) DaemonConnected(i daemonhost.Info) {
+	f.s.sink.submit(func(ctx context.Context) { f.s.onDaemonConnection(i.WorkspaceID) })
+}
+
+func (f frames) DaemonDisconnected(rowID int64) {
+	f.s.activity.drop(rowID)
+	f.s.sink.submit(func(ctx context.Context) { f.s.onDaemonConnection(rowID) })
+}
+
+func (f frames) DaemonFrame(rowID int64, m daemonproto.Message) {
+	switch m := m.(type) {
+	case daemonproto.AgentActivity:
+		f.s.onActivityFrame(rowID, m)
+	case daemonproto.AgentBranchPushed:
+		agentID, repo, branch := daemonproto.V(m.AgentID), daemonproto.V(m.Repository), daemonproto.V(m.Branch)
+		sha := nonBlank(m.SHA)
+		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, agentID, repo, branch, sha) })
+	case daemonproto.AgentHarnessExit:
+		if m.AgentID == nil {
+			return
+		}
+		f.s.sink.submit(func(ctx context.Context) { f.s.onHarnessExited(ctx, rowID, m) })
+	}
+}
+
+// onActivityFrame is Java's onAgentActivity: the agent's frame goes to the
+// sink, a kill is recorded on the row, and the rollup is kept.
+func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
+	agentID := strings.TrimSpace(daemonproto.V(m.AgentID))
+	if agentID != "" {
+		s.sink.submit(func(ctx context.Context) {
+			s.onActivity(ctx, rowID, agentID, m.AwaitingInput, nonBlank(m.SessionID), daemonproto.V(m.HookEvent), m.At)
+		})
+	}
+	state := daemonproto.V(m.State)
+	if !knownState(state) {
+		return
+	}
+	hook := daemonproto.V(m.HookEvent)
+	oom := hook == daemonproto.EventOomKilled
+	killed := state == ActivityEnded && (oom || hook == daemonproto.EventKilled)
+	if killed || state == ActivityBusy {
+		command := cut(daemonproto.V(m.CommandID), 200)
+		s.sink.submit(func(ctx context.Context) { s.recordKill(ctx, rowID, killed, oom, command) })
+	}
+	command := daemonproto.V(m.CommandID)
+	if command == "" {
+		return
+	}
+	var awaiting *bool
+	if m.AwaitingInput != nil {
+		awaiting = ptr(*m.AwaitingInput)
+	}
+	if s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, m.BackgroundWork != nil && *m.BackgroundWork, awaiting) {
+		s.activityFlipped(rowID)
+	}
+}
+
+func (s *Service) activityFlipped(rowID int64) {
+	if s.OnChange == nil {
+		return
+	}
+	repo := ""
+	if w, err := s.workspace(s.background(), rowID); err == nil && w != nil {
+		repo = w.RepositoryID
+	}
+	s.OnChange(repo, rowID, TopicAgentActivity)
+	s.OnChange(repo, 0, TopicAgentActivity)
+	s.OnChange("", 0, TopicAgentActivity)
+}
+
+// killDescription is Java AgentKills.describe.
+func killDescription(oom bool, commandID string) string {
+	code, how := agentKilledCode, "SIGKILL"
+	if oom {
+		code, how = agentOomKilled, "the out-of-memory killer"
+	}
+	return code + ": the coding agent (command " + commandID + ") was killed by " + how +
+		" (exit code " + itoa(sigkillExitCode) + ") before its turn finished"
+}
+
+func isAgentKill(err *string) bool {
+	return err != nil && (strings.HasPrefix(*err, agentOomKilled+": ") || strings.HasPrefix(*err, agentKilledCode+": "))
+}
+
+// recordKill is Java AgentKills.record and clear: a killed agent is said on
+// its ACTIVE row's runtimeError; a busy one clears only a kill.
+func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool, commandID string) {
+	var written *store.Workspace
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, rowID)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil || w.Status != store.WorkspaceActive {
+			return err
+		}
+		if killed {
+			w.RuntimeError = ptr(cut(killDescription(oom, commandID), 2000))
+		} else if isAgentKill(w.RuntimeError) {
+			w.RuntimeError = nil
+		} else {
+			return nil
+		}
+		written = &w
+		_, err = q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status,
+			RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result,
+			ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
+			CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
+			OomScope: w.OomScope, QueuedAt: w.QueuedAt})
+		return err
+	})
+	if err != nil {
+		s.log().Warn("could not update a workspace's row for its agent's activity", "workspace", rowID, "error", err)
+		return
+	}
+	if written != nil {
+		if killed {
+			s.log().Warn("an agent was killed", "workspace", rowID, "error", deref(written.RuntimeError))
+		}
+		s.changed(written.RepositoryID, &written.ID, TopicRuntime)
+	}
+}
+
+// onActivity is Java AgentService.onActivity: an agent's frame moves its row.
+func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, awaitingInput *bool, sessionID *string, hookEvent string, at int64) {
+	id, err := uuid.Parse(agentID)
+	if err != nil {
+		return
+	}
+	when := s.now()
+	if at > 0 {
+		when = time.UnixMilli(at)
+	}
+	var woke *Resumed
+	var relay *store.AgentWorktree
+	busyAgain := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || a.State == store.AgentRemoved || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
+			return err
+		}
+		a.LastActivityAt = &when
+		if awaitingInput != nil && !*awaitingInput && a.RunState == store.RunYielded {
+			a.RunState = store.RunRunning
+			placedIfNot(&a, when)
+			busyAgain = true
+			woke = &Resumed{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Reason: ResumedWorksAgain}
+			s.log().Info("an agent works again", "agent", a.ID, "workspace", rowID)
+		}
+		if sessionID != nil {
+			a.SessionID = sessionID
+		}
+		if awaitingInput != nil && !(*awaitingInput && endedByThePlatform(a, hookEvent)) {
+			was := a.WaitingSince != nil
+			if *awaitingInput != was {
+				if *awaitingInput {
+					a.WaitingSince = &when
+				} else {
+					a.WaitingSince = nil
+				}
+				relay = &a
+			}
+		}
+		return update(ctx, q, a)
+	})
+	if err != nil {
+		s.log().Warn("could not record an agent's activity", "agent", id, "workspace", rowID, "error", err)
+		return
+	}
+	if woke != nil {
+		s.announce(ctx, EventResumed, when, woke.RepositoryID, woke.WorkID, woke)
+	}
+	if relay != nil {
+		waiting := *awaitingInput
+		s.relayActivity(ctx, relay.WorkID, id, waiting, hookEvent, sessionID, when)
+		e := &ActivityChanged{AgentID: id.String(), WorkID: relay.WorkID, WorkspaceID: idOf(relay.WorkspaceID),
+			RepositoryID: relay.RepositoryID, Activity: s.activityWord(id, waiting), At: instant(when)}
+		if p := s.projectOf(ctx, relay.RepositoryID); p != "" {
+			e.ProjectID = &p
+		}
+		if waiting {
+			e.WaitingSince = ptr(instant(when))
+		}
+		s.announce(ctx, EventActivityChanged, when, relay.RepositoryID, relay.WorkID, e)
+		s.reevaluate(ctx, id)
+	}
+	if (awaitingInput != nil && *awaitingInput) || busyAgain {
+		s.Kick()
+	}
+}
+
+// endedByThePlatform: a harness the platform stopped reports the end of its
+// session, which is no wait (qits-1716).
+func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
+	if hookEvent == "" || !strings.Contains(" "+harnessEndCauses+" ", " "+hookEvent+" ") {
+		return false
+	}
+	return a.RunState == store.RunStopped || a.RunState == store.RunYielded
+}
+
+// activityWord is what AgentActivityChanged says the agent does.
+func (s *Service) activityWord(id uuid.UUID, awaitingInput bool) string {
+	if st, ok := s.activity.reportedOf(id.String()); ok {
+		return st
+	}
+	if awaitingInput {
+		return ActivityIdle
+	}
+	return ActivityBusy
+}
+
+// onHarnessExited is Java onHarnessExited: the exit is announced, and a
+// harness that died unasked is put back on its session.
+func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonproto.AgentHarnessExit) {
+	id, err := uuid.Parse(daemonproto.V(m.AgentID))
+	if err != nil {
+		return
+	}
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found {
+		return
+	}
+	at := s.now()
+	if m.At != nil {
+		at = *m.At
+	}
+	stoppedBy := nonBlank(m.StoppedBy)
+	s.announce(ctx, EventHarnessExited, at, a.RepositoryID, a.WorkID, &HarnessExited{
+		AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID,
+		CommandID: nonBlank(m.CommandID), Status: nonBlank(m.Status), ExitCode: m.ExitCode, StoppedBy: stoppedBy,
+		RemoteSession: nonBlank(m.RemoteSession), RemoteArchive: nonBlank(m.RemoteArchive)})
+	if a.RunState == store.RunRunning && a.State != store.AgentRemoved && a.WorkspaceID != nil &&
+		*a.WorkspaceID == rowID && unasked(deref(stoppedBy), m.ExitCode) {
+		s.diedUnasked(ctx, id, rowID, deref(stoppedBy), m.ExitCode)
+	}
+}
+
+func unasked(stoppedBy string, exitCode *int) bool {
+	return stoppedBy == StoppedByKilled || (stoppedBy == StoppedBySelf && exitCode != nil && *exitCode != 0)
+}
+
+func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, stoppedBy string, exitCode *int) {
+	now := s.now()
+	var row *store.AgentWorktree
+	wasWaiting := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || a.State == store.AgentRemoved || a.RunState != store.RunRunning ||
+			a.WorkspaceID == nil || *a.WorkspaceID != rowID {
+			return err
+		}
+		s.mu.Lock()
+		last, ok := s.unaskedExits[id]
+		if ok && sameString(ptr(last.sessionID), a.SessionID) && last.at.Add(s.Settings.UnaskedExitWindow).After(now) {
+			s.mu.Unlock()
+			s.log().Warn("an agent's harness died unasked again within the window: left RUNNING, not put back again",
+				"agent", id, "stoppedBy", stoppedBy, "session", deref(a.SessionID))
+			return nil
+		}
+		s.unaskedExits[id] = unaskedExit{sessionID: deref(a.SessionID), at: now}
+		s.mu.Unlock()
+		a.RunState = store.RunYielded
+		if a.WaitingSince != nil {
+			a.WaitingSince = nil
+			wasWaiting = true
+		}
+		row = &a
+		return update(ctx, q, a)
+	})
+	if err != nil || row == nil {
+		return
+	}
+	s.forget(id)
+	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", store.RunRunning, store.RunYielded)
+	if wasWaiting {
+		s.relayActivity(ctx, row.WorkID, id, false, causeHarnessDied, row.SessionID, now)
+		e := &ActivityChanged{AgentID: id.String(), WorkID: row.WorkID, WorkspaceID: idOf(row.WorkspaceID),
+			RepositoryID: row.RepositoryID, Activity: s.activityWord(id, false), At: instant(now)}
+		if p := s.projectOf(ctx, row.RepositoryID); p != "" {
+			e.ProjectID = &p
+		}
+		s.announce(ctx, EventActivityChanged, now, row.RepositoryID, row.WorkID, e)
+	}
+	s.settled(ctx, *row)
+	s.Kick()
+}
+
+// onBranchPushed records a branch an agent pushed, by the repository's name;
+// a name qits-projects cannot map yet is tried again for an hour.
+func (s *Service) onBranchPushed(ctx context.Context, agentID, repositoryName, branch string, sha *string) {
+	id, err := uuid.Parse(agentID)
+	if err != nil || repositoryName == "" || strings.TrimSpace(branch) == "" {
+		return
+	}
+	p := pendingPush{agentID: id, repositoryName: cut(repositoryName, 200), branch: cut(branch, 255), sha: sha, pushedAt: s.now()}
+	if !s.recordPush(ctx, p) {
+		s.mu.Lock()
+		if len(s.unresolvedPushes) < maxQueued {
+			s.unresolvedPushes = append(s.unresolvedPushes, p)
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) recordPush(ctx context.Context, p pendingPush) bool {
+	a, found, err := s.getAgent(ctx, p.agentID)
+	if err != nil {
+		return false
+	}
+	if !found {
+		return true
+	}
+	repositoryID, err := s.repositoryIDOf(ctx, a.RepositoryID, p.repositoryName)
+	if err != nil {
+		s.log().Info("could not map a pushed repository yet; trying again", "agent", p.agentID, "repository", p.repositoryName, "error", err)
+		return false
+	}
+	if repositoryID == "" {
+		s.log().Warn("an agent pushed a branch of a repository its project does not list; not recorded",
+			"agent", p.agentID, "repository", p.repositoryName, "branch", p.branch)
+		return true
+	}
+	if err := s.q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{AgentID: p.agentID, RepositoryID: repositoryID,
+		Branch: p.branch, Sha: p.sha, PushedAt: p.pushedAt}); err != nil {
+		return false
+	}
+	s.changed(a.RepositoryID, a.WorkspaceID, TopicAgents)
+	return true
+}
+
+// retryPushes tries the pushes not mapped yet again.
+func (s *Service) retryPushes(ctx context.Context) {
+	s.mu.Lock()
+	pending := s.unresolvedPushes
+	s.unresolvedPushes = nil
+	s.mu.Unlock()
+	giveUp := s.now().Add(-pushRetryLimit)
+	var kept []pendingPush
+	for _, p := range pending {
+		if s.recordPush(ctx, p) {
+			continue
+		}
+		if p.pushedAt.Before(giveUp) {
+			s.log().Warn("gave up mapping a pushed repository; not recorded", "agent", p.agentID, "repository", p.repositoryName)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	s.mu.Lock()
+	s.unresolvedPushes = append(kept, s.unresolvedPushes...)
+	s.mu.Unlock()
+}
+
+// repositoryIDOf maps a pushed repository's name: the agent's own
+// repository, else one of its project's.
+func (s *Service) repositoryIDOf(ctx context.Context, wrapperID, name string) (string, error) {
+	if s.Repositories == nil {
+		return "", nil
+	}
+	w, found, err := s.Repositories.Find(ctx, wrapperID)
+	if err != nil || !found {
+		return "", err
+	}
+	if name == w.Name {
+		return w.ID, nil
+	}
+	if w.ProjectID == "" || s.Projects == nil {
+		return "", nil
+	}
+	all, err := s.Projects.Repositories(ctx, w.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range all {
+		if r.Name == name {
+			return r.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// onDaemonConnection: a row's daemon connected or went; what was started on
+// it is forgotten, and a pass runs.
+func (s *Service) onDaemonConnection(rowID int64) {
+	s.mu.Lock()
+	for id, row := range s.started {
+		if row == rowID {
+			delete(s.started, id)
+		}
+	}
+	delete(s.slotStarts, rowID)
+	s.mu.Unlock()
+	s.Kick()
+}
+
+// --- the agent-waiting relay to qits-projects ------------------------------------------------
+
+// relayActivity is Java AgentWaits.relayActivity.
+func (s *Service) relayActivity(ctx context.Context, workID string, id uuid.UUID, waiting bool, cause string, sessionID *string, at time.Time) {
+	on := s.waitingOnLabels(ctx, id)
+	if waiting && on != nil {
+		cause = causeWait
+	}
+	s.relay(ctx, workID, waiting, cause, on, sessionID, at)
+}
+
+// relayEnded is Java AgentWaits.relayEnded.
+func (s *Service) relayEnded(ctx context.Context, workID, cause string, sessionID *string, at time.Time) {
+	s.relay(ctx, workID, false, cause, nil, sessionID, at)
+}
+
+func (s *Service) relay(ctx context.Context, workID string, waiting bool, cause string, on, sessionID *string, at time.Time) {
+	if s.Projects == nil {
+		return
+	}
+	if err := s.Projects.ReportWaiting(ctx, workID, Waiting{Waiting: waiting, Cause: cause, SessionID: sessionID,
+		At: at.UnixMilli(), WaitingOn: on}); err != nil {
+		s.log().Warn("could not relay a work item's waiting to qits-projects", "work", workID, "waiting", waiting, "cause", cause, "error", err)
+	}
+}
+
+func (s *Service) waitingOnLabels(ctx context.Context, id uuid.UUID) *string {
+	open, err := s.q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{id})
+	if err != nil {
+		return nil
+	}
+	if w, ok := waitingOnOf(open)[id]; ok {
+		return &w.labels
+	}
+	return nil
+}

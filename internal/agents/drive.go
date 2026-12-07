@@ -1,0 +1,487 @@
+package agents
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// driveRunning starts the RUNNING agents and says what they have still to
+// hear; it starts the placed YIELDED agents not started on their daemon's
+// current connection (qits-1212).
+func (s *Service) driveRunning(ctx context.Context) {
+	placed, err := s.q.ListPlacedLiveAgents(ctx)
+	if err != nil {
+		s.warn("drive", err)
+		return
+	}
+	for _, a := range placed {
+		switch {
+		case a.RunState == store.RunRunning:
+			s.drive(ctx, a)
+		case a.RunState == store.RunYielded && !s.isStarted(a.ID):
+			s.ensureStarted(ctx, a)
+		}
+	}
+}
+
+func (s *Service) ensureStarted(ctx context.Context, a store.AgentWorktree) {
+	w, err := s.workspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || w.Status != store.WorkspaceActive {
+		return
+	}
+	if !s.daemonLive(w.ID) {
+		if fresh, found, err := s.getAgent(ctx, a.ID); err == nil && found && fresh.PendingText != nil {
+			s.startSlotForTurn(ctx, a, *w)
+		}
+		return
+	}
+	s.start(ctx, a, *w, false)
+}
+
+func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
+	w, err := s.workspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		s.warn("drive", err)
+		return
+	}
+	if w == nil || w.Status != store.WorkspaceActive {
+		s.requeueGone(ctx, a)
+		return
+	}
+	if w.RuntimeStatus == store.RuntimeFailed {
+		if !mayHoldWorktree(a, w.ID) {
+			s.requeueFromFailed(ctx, a, *w)
+			return
+		}
+		if !s.daemonLive(w.ID) {
+			s.recordRefusal(ctx, w.ID, a, "Workspace "+itoa(w.ID)+" failed to start again; the agent's worktree is there, so "+
+				"it waits for that workspace, which is started again while the agent has a turn to hear.")
+			s.startSlotForTurn(ctx, a, *w)
+			return
+		}
+	}
+	if !s.daemonLive(w.ID) {
+		s.startSlotForTurn(ctx, a, *w)
+		return
+	}
+	if !s.isStarted(a.ID) {
+		s.start(ctx, a, *w, true)
+		return
+	}
+	fresh, found, err := s.getAgent(ctx, a.ID)
+	if err != nil || !found {
+		return
+	}
+	if fresh.PendingText == nil {
+		s.mu.Lock()
+		delete(s.pendingSince, a.ID)
+		s.mu.Unlock()
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	since, ok := s.pendingSince[a.ID]
+	if !ok {
+		since = now
+		s.pendingSince[a.ID] = since
+	}
+	s.mu.Unlock()
+	if st, ok := s.activity.stateOf(a.ID.String()); ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now) {
+		return
+	}
+	text := *fresh.PendingText
+	if fresh.PendingCompact {
+		s.turn(ctx, w.ID, a.ID, "/compact")
+	}
+	switch s.turn(ctx, w.ID, a.ID, text) {
+	case outcomeUnknownAgent:
+		// A daemon restart the socket did not show: it is started again, with the text as its turn.
+		s.mu.Lock()
+		delete(s.started, a.ID)
+		s.mu.Unlock()
+		return
+	case outcomeOK:
+	default:
+		return
+	}
+	s.mu.Lock()
+	delete(s.pendingSince, a.ID)
+	s.mu.Unlock()
+	said := s.now()
+	s.warn("drive", s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found {
+			return err
+		}
+		if row.PendingText != nil && *row.PendingText == text {
+			row.PendingText = nil
+		}
+		row.PendingCompact = false
+		row.LastActivityAt = &said
+		return update(ctx, q, row)
+	}))
+}
+
+// requeueGone: the agent's slot is gone, and its worktree with it.
+func (s *Service) requeueGone(ctx context.Context, a store.AgentWorktree) {
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found {
+			return err
+		}
+		row.WorkspaceID = nil
+		row.RunState = store.RunQueued
+		unplaced(&row)
+		row.QueuedAt = ptr(s.now())
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.warn("requeue", err)
+		return
+	}
+	s.mu.Lock()
+	delete(s.started, a.ID)
+	s.mu.Unlock()
+	s.announce(ctx, EventRequeued, s.now(), a.RepositoryID, a.WorkID, &Requeued{AgentID: a.ID.String(), WorkID: a.WorkID,
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: RequeuedWorkspaceGone,
+		Detail: "Workspace " + itoa(*a.WorkspaceID) + " is gone; the agent is queued for another workspace."})
+}
+
+// requeueFromFailed: the agent's slot never came up and holds none of its
+// work (qits-1233); it is queued for another, or, at the limit of failures
+// of one cause in a row, STOPPED with its item blocked (qits-3007).
+func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	why := "it failed to start"
+	if w.RuntimeError != nil && strings.TrimSpace(*w.RuntimeError) != "" {
+		why = *w.RuntimeError
+	}
+	cause := failureCause(w.RuntimeError)
+	limit := int32(s.Settings.ProvisionFailureLimit)
+	var times int32
+	var slots string
+	taken, inPlace := false, false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || !sameInt(row.WorkspaceID, &w.ID) {
+			return err
+		}
+		times = nextFailure(row.ProvisionFailures, row.ProvisionFailureCause, cause)
+		slots = failureSlots(row.ProvisionFailureSlots, times > 1, w.ID)
+		row.WorkspaceID = nil
+		unplaced(&row)
+		if limit > 0 && times >= limit {
+			row.RunState = store.RunStopped
+			row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
+		} else {
+			row.RunState = store.RunQueued
+			row.QueuedAt = ptr(s.now())
+			row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = times, &cause, &slots
+		}
+		inPlace = row.RunState == store.RunQueued && s.keptFor(row, w)
+		taken = true
+		return update(ctx, q, row)
+	})
+	s.mu.Lock()
+	delete(s.started, a.ID)
+	s.mu.Unlock()
+	if err != nil || !taken {
+		s.warn("requeue", err)
+		return
+	}
+	now := s.now()
+	s.noteProvisionFailure(a.RepositoryID, cause, now)
+	if limit > 0 && times >= limit {
+		s.stopForProvisionFailures(ctx, a, w, why, times, slots, now)
+		return
+	}
+	s.mu.Lock()
+	next := backoff{times: 1, notBefore: now}
+	if before, ok := s.requeued[a.ID]; ok {
+		next = again(before, now)
+	}
+	s.requeued[a.ID] = next
+	s.mu.Unlock()
+	detail := "Workspace " + itoa(w.ID) + " did not come up (" + why
+	if inPlace {
+		detail += "); the agent is queued to start it again in place, keeping its partial clone"
+	} else {
+		detail += "); the agent is queued for another workspace"
+	}
+	if next.times > 1 {
+		detail += ", not before " + instant(next.notBefore) + " (failure " + itoa(int64(next.times)) + " in a row)"
+	}
+	detail += "."
+	s.announce(ctx, EventRequeued, now, a.RepositoryID, a.WorkID, &Requeued{AgentID: a.ID.String(), WorkID: a.WorkID,
+		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: a.RepositoryID, Reason: RequeuedWorkspaceFailed, Detail: detail})
+	s.recordRefusal(ctx, w.ID, a, detail)
+}
+
+func (s *Service) stopForProvisionFailures(ctx context.Context, a store.AgentWorktree, w store.Workspace, why string, times int32, slots string, now time.Time) {
+	s.mu.Lock()
+	delete(s.requeued, a.ID)
+	delete(s.pendingSince, a.ID)
+	s.mu.Unlock()
+	reason := "Its workspace did not come up " + itoa(int64(times)) + " times in a row with the same cause (" + why +
+		"); slots tried: " + describeSlots(slots) + ". The agent is stopped rather than queued for another workspace: " +
+		"fix the cause, then restart the agent or dispatch the item again."
+	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.WorkID, "failures", times, "reason", reason)
+	s.audit(a, "stopped", provisionFailedBy, a.RunState, store.RunStopped)
+	s.announce(ctx, EventStopped, now, a.RepositoryID, a.WorkID, &Stopped{AgentID: a.ID.String(), WorkID: a.WorkID,
+		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: a.RepositoryID, By: provisionFailedBy, Previous: a.RunState})
+	s.recordRefusal(ctx, w.ID, a, reason)
+	if s.Projects != nil {
+		outcome, err := s.Projects.Block(ctx, a.WorkID, reason)
+		if err != nil {
+			s.log().Warn("an agent is STOPPED after provision failures, but its work item could not be blocked",
+				"agent", a.ID, "work", a.WorkID, "error", err)
+		} else {
+			s.log().Info("a stopped agent's work item", "work", a.WorkID, "agent", a.ID, "outcome", outcome)
+		}
+	}
+	if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
+		s.settled(ctx, row)
+	}
+}
+
+// noteProvisionFailure logs one ERROR when a repository's workspaces failed
+// the same way ProvisionAlarmCount times within ProvisionAlarmWindow.
+func (s *Service) noteProvisionFailure(repositoryID, cause string, now time.Time) bool {
+	count := s.Settings.ProvisionAlarmCount
+	if count <= 0 {
+		return false
+	}
+	key := repositoryID + " | " + cause
+	since := now.Add(-s.Settings.ProvisionAlarmWindow)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := append(s.provisionFailures[key], now)
+	for len(seen) > 0 && seen[0].Before(since) {
+		seen = seen[1:]
+	}
+	if len(seen) > 1000 {
+		seen = seen[len(seen)-1000:]
+	}
+	s.provisionFailures[key] = seen
+	if len(seen) < count {
+		return false
+	}
+	if last, ok := s.provisionAlarmedAt[key]; ok && last.After(since) {
+		return false
+	}
+	s.provisionAlarmedAt[key] = now
+	s.log().Error("workspaces of a repository failed to provision again and again, each time the same way",
+		"repository", repositoryID, "count", len(seen), "window", s.Settings.ProvisionAlarmWindow, "cause", cause)
+	return true
+}
+
+// start starts the agent on the slot's daemon and records it as started.
+// withTurn: a RUNNING agent's pending text is its instruction. A stop wins
+// over a start (qits-1970).
+func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Workspace, withTurn bool) {
+	fresh, found, err := s.getAgent(ctx, a.ID)
+	if err != nil || !found || halted(fresh) {
+		return
+	}
+	if !holdsToken(fresh) {
+		s.mintToken(ctx, a.ID)
+		if fresh, found, err = s.getAgent(ctx, a.ID); err != nil || !found {
+			return
+		}
+	}
+	var instruction *string
+	if withTurn {
+		instruction = fresh.PendingText
+	}
+	req := startRequest{AgentID: fresh.ID.String(), WorkID: fresh.WorkID, EntityID: fresh.EntityID,
+		WrapperBranch: fresh.WrapperBranch, Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: startSurface,
+		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, EntityTitle: fresh.EntityTitle,
+		EntityStatus: fresh.EntityStatus, EntityBlocked: fresh.EntityBlocked != nil && *fresh.EntityBlocked,
+		BlockSource: fresh.BlockSource}
+	if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
+		req.AgentConfig = &agentConfig{RepositoryID: id, RepositoryPath: path}
+	}
+	answer := s.startOnDaemon(ctx, w.ID, req)
+	if answer.outcome != outcomeOK {
+		if answer.outcome == outcomeRefused {
+			s.recordRefusal(ctx, w.ID, a, answer.detail)
+		}
+		return
+	}
+	s.mu.Lock()
+	delete(s.lastRefusal, a.ID)
+	delete(s.requeued, a.ID)
+	delete(s.slotStarts, w.ID)
+	s.mu.Unlock()
+	told := withTurn && answer.launched
+	live := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || halted(row) {
+			return err
+		}
+		s.mu.Lock()
+		s.started[a.ID] = w.ID
+		s.mu.Unlock()
+		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
+		if answer.commandID != nil {
+			row.CommandID = answer.commandID
+		}
+		if answer.sessionID != nil {
+			row.SessionID = answer.sessionID
+		}
+		row.StartedWorkspaceID = &w.ID
+		if row.StartedAt == nil || answer.launched {
+			row.StartedAt = ptr(s.now())
+		}
+		row.StartRefusal, row.StartRefusedAt = nil, nil
+		if told {
+			row.LastActivityAt = ptr(s.now())
+			if sameString(row.PendingText, instruction) {
+				row.PendingText = nil
+			}
+		}
+		live = true
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.warn("start", err)
+		return
+	}
+	if !live {
+		s.log().Info("an agent was stopped while its workspace launched it; its harness is stopped again", "agent", a.ID, "workspace", w.ID)
+		if s.yieldOn(ctx, w.ID, a.ID) == outcomeUnreachable {
+			s.log().Warn("an agent is stopped, but its daemon did not stop the harness it just launched", "agent", a.ID, "workspace", w.ID)
+		}
+		return
+	}
+	verb := "started"
+	if !answer.launched {
+		verb = "attached"
+	} else if answer.resumed {
+		verb = "resumed"
+	}
+	s.log().Info("an agent "+verb, "agent", a.ID, "workspace", w.ID, "withTurn", withTurn)
+	commandID := answer.commandID
+	if commandID == nil {
+		commandID = fresh.CommandID
+	}
+	s.announce(ctx, EventStarted, s.now(), fresh.RepositoryID, fresh.WorkID, &Started{AgentID: fresh.ID.String(),
+		WorkID: fresh.WorkID, WorkspaceID: ptr(itoa(w.ID)), RepositoryID: fresh.RepositoryID, CommandID: commandID,
+		Launched: answer.launched, Resumed: answer.resumed})
+	s.changed(a.RepositoryID, &w.ID, TopicAgents)
+}
+
+// recordRefusal stores why a start was refused, once per distinct text.
+func (s *Service) recordRefusal(ctx context.Context, rowID int64, a store.AgentWorktree, detail string) {
+	said := detail
+	if strings.TrimSpace(said) == "" {
+		said = "The workspace daemon refused to start the agent and gave no reason."
+	}
+	said = cut(said, 4000)
+	s.mu.Lock()
+	last, seen := s.lastRefusal[a.ID]
+	s.lastRefusal[a.ID] = said
+	s.mu.Unlock()
+	if seen && last == said {
+		return
+	}
+	s.log().Warn("a workspace refused to start an agent", "workspace", rowID, "agent", a.ID, "detail", said)
+	s.warn("refusal", s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || sameString(row.StartRefusal, &said) {
+			return err
+		}
+		row.StartRefusal, row.StartRefusedAt = &said, ptr(s.now())
+		return update(ctx, q, row)
+	}))
+	s.announce(ctx, EventStartRefused, s.now(), a.RepositoryID, a.WorkID, &StartRefused{AgentID: a.ID.String(),
+		WorkID: a.WorkID, WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID, Detail: said})
+	s.changed(a.RepositoryID, &rowID, TopicAgents)
+}
+
+// bringUp: a dispatch or a delivery wants the agent's slot up; a stopped or
+// failed one is started.
+func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
+	if a.WorkspaceID == nil {
+		return
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || s.daemonLive(w.ID) {
+		return
+	}
+	if w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed {
+		s.submitSlotStart(w.ID)
+	}
+}
+
+// startSlotForTurn: a slot with no daemon, whose RUNNING agent (or YIELDED
+// one with a turn) is to be started there, is started under the per-slot
+// backoff (qits-2265).
+func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	stopped := w.RuntimeStatus == store.RuntimeStopped && w.LeaseID == nil
+	if !stopped && w.RuntimeStatus != store.RuntimeFailed {
+		return
+	}
+	fresh, found, err := s.getAgent(ctx, a.ID)
+	if err != nil || !found || halted(fresh) || !sameInt(fresh.WorkspaceID, &w.ID) ||
+		!(fresh.RunState == store.RunRunning || (fresh.RunState == store.RunYielded && fresh.PendingText != nil)) {
+		return
+	}
+	if !s.askSlotStart(w.ID) {
+		return
+	}
+	s.log().Info("an agent has a turn to hear or a start to make in a workspace with no daemon: starting it",
+		"agent", a.ID, "workspace", w.ID, "runtime", w.RuntimeStatus)
+	s.submitSlotStart(w.ID)
+}
+
+// askSlotStart counts an ask to start a slot under its backoff; false while
+// the backoff holds.
+func (s *Service) askSlotStart(rowID int64) bool {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	asked, ok := s.slotStarts[rowID]
+	if ok && asked.notBefore.After(now) {
+		return false
+	}
+	next := backoff{times: 1, notBefore: now.Add(requeueBackoff)}
+	if ok {
+		next = again(asked, now)
+	}
+	s.slotStarts[rowID] = next
+	return true
+}
+
+// containerStopped: a live slot's container stopped; its RUNNING agents
+// yield, and are forgotten as started (qits-2265).
+func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, reason string) {
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil {
+		s.log().Warn("could not yield the agents of a stopped workspace", "workspace", rowID, "error", err)
+		return
+	}
+	yielded := false
+	for _, a := range live {
+		if a.RunState != store.RunRunning || !s.writeYield(ctx, a.ID) {
+			continue
+		}
+		yielded = true
+		s.forget(a.ID)
+		s.log().Info("an agent yielded: its workspace was stopped", "agent", a.ID, "workspace", rowID, "reason", reason)
+		s.announce(ctx, EventYielded, s.now(), a.RepositoryID, a.WorkID, &Placed{AgentID: a.ID.String(), WorkID: a.WorkID,
+			WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID})
+	}
+	s.mu.Lock()
+	delete(s.slotStarts, rowID)
+	s.mu.Unlock()
+	if yielded {
+		s.changed(repositoryID, &rowID, TopicAgents)
+	}
+}
+
+var _ = uuid.Nil

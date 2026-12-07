@@ -1,0 +1,274 @@
+package agents
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+)
+
+// The activity states a daemon reports (Java AgentActivityState).
+const (
+	ActivityBusy    = daemonproto.StateBusy
+	ActivityWaiting = daemonproto.StateWaiting
+	ActivityIdle    = daemonproto.StateIdle
+	ActivityEnded   = daemonproto.StateEnded
+)
+
+// maxTracked bounds the commands and agents held in memory, so a daemon
+// cannot grow them without end.
+const maxTracked = 10000
+
+// activity is the agent half of Java's WorkspaceDaemonRegistry: each harness
+// command's last state, for a workspace's rollup, and each agent's, for its
+// own reading. ENDED expires after its TTL.
+type activity struct {
+	ttl time.Duration
+	now func() time.Time
+
+	mu        sync.Mutex
+	byCommand map[string]activityEntry
+	byAgent   map[string]agentEntry
+}
+
+type activityEntry struct {
+	rowID int64
+	state string
+	at    time.Time
+}
+
+type agentEntry struct {
+	activityEntry
+	backgroundWork bool
+	awaitingInput  *bool
+}
+
+func newActivity(ttl time.Duration) *activity {
+	if ttl <= 0 {
+		ttl = 30 * time.Minute
+	}
+	return &activity{ttl: ttl, now: time.Now, byCommand: map[string]activityEntry{}, byAgent: map[string]agentEntry{}}
+}
+
+func knownState(s string) bool {
+	switch s {
+	case ActivityBusy, ActivityWaiting, ActivityIdle, ActivityEnded:
+		return true
+	}
+	return false
+}
+
+func (a *activity) expired(e activityEntry, now time.Time) bool {
+	return e.state == ActivityEnded && !now.Before(e.at.Add(a.ttl))
+}
+
+// record keeps a frame's state and tells whether the row's rollup flipped.
+func (a *activity) record(rowID int64, commandID, agentID, state string, backgroundWork bool, awaitingInput *bool) bool {
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	before := a.rollupLocked(rowID, now)
+	e := activityEntry{rowID: rowID, state: state, at: now}
+	if _, ok := a.byCommand[commandID]; ok || len(a.byCommand) < maxTracked {
+		a.byCommand[commandID] = e
+	}
+	if agentID != "" {
+		if _, ok := a.byAgent[agentID]; ok || len(a.byAgent) < maxTracked {
+			a.byAgent[agentID] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput}
+		}
+	}
+	return before != a.rollupLocked(rowID, now)
+}
+
+// drop forgets a row's entries: its daemon went.
+func (a *activity) drop(rowID int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, e := range a.byCommand {
+		if e.rowID == rowID {
+			delete(a.byCommand, k)
+		}
+	}
+	for k, e := range a.byAgent {
+		if e.rowID == rowID {
+			delete(a.byAgent, k)
+		}
+	}
+}
+
+// Rollup is a workspace's activity: BUSY over WAITING over IDLE over ENDED
+// across its commands, "" when none is known.
+func (a *activity) Rollup(rowID int64) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.rollupLocked(rowID, a.now())
+}
+
+func (a *activity) rollupLocked(rowID int64, now time.Time) string {
+	waiting, idle, ended := false, false, false
+	for _, e := range a.byCommand {
+		if e.rowID != rowID || a.expired(e, now) {
+			continue
+		}
+		switch e.state {
+		case ActivityBusy:
+			return ActivityBusy
+		case ActivityWaiting:
+			waiting = true
+		case ActivityIdle:
+			idle = true
+		case ActivityEnded:
+			ended = true
+		}
+	}
+	switch {
+	case waiting:
+		return ActivityWaiting
+	case idle:
+		return ActivityIdle
+	case ended:
+		return ActivityEnded
+	}
+	return ""
+}
+
+// stateOf is the agent's raw last state.
+func (a *activity) stateOf(agentID string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[agentID]
+	if !ok || a.expired(e.activityEntry, a.now()) {
+		return "", false
+	}
+	return e.state, true
+}
+
+// reportedOf is the state as people read it (qits-1601): an idle agent whose
+// own background work still runs, and that waits for no input, is BUSY.
+func (a *activity) reportedOf(agentID string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[agentID]
+	if !ok || a.expired(e.activityEntry, a.now()) {
+		return "", false
+	}
+	idle := e.state == ActivityIdle || e.state == ActivityWaiting
+	if idle && e.backgroundWork && !(e.awaitingInput != nil && *e.awaitingInput) {
+		return ActivityBusy, true
+	}
+	return e.state, true
+}
+
+// expire drops the expired ENDED entries and answers the rows whose rollup
+// flipped.
+func (a *activity) expire() []int64 {
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	before := map[int64]string{}
+	for _, e := range a.byCommand {
+		if a.expired(e, now) {
+			if _, ok := before[e.rowID]; !ok {
+				before[e.rowID] = a.rollupLocked(e.rowID, now)
+			}
+		}
+	}
+	for k, e := range a.byCommand {
+		if a.expired(e, now) {
+			delete(a.byCommand, k)
+		}
+	}
+	for k, e := range a.byAgent {
+		if a.expired(e.activityEntry, now) {
+			delete(a.byAgent, k)
+		}
+	}
+	var flipped []int64
+	for row, was := range before {
+		if was != a.rollupLocked(row, now) {
+			flipped = append(flipped, row)
+		}
+	}
+	return flipped
+}
+
+// AgentActivity is the rollup of a workspace's agents' activity, nil when
+// none is known: the lifecycle's DaemonInfo.Activity.
+func (s *Service) AgentActivity(rowID int64) *string {
+	if r := s.activity.Rollup(rowID); r != "" {
+		return &r
+	}
+	return nil
+}
+
+// ActivityOf is an agent's reported activity, "" when unknown: what the waits
+// (qits-3346) read to tell a busy agent from an idle one.
+func (s *Service) ActivityOf(agentID string) string {
+	st, _ := s.activity.reportedOf(agentID)
+	return st
+}
+
+// sink runs the work the daemon frames call for in their order, off the
+// socket's read goroutine (Java's sinkDispatch).
+type sink struct {
+	mu      sync.Mutex
+	queue   []func(context.Context)
+	wake    chan struct{}
+	pending sync.WaitGroup
+}
+
+func newSink() *sink { return &sink{wake: make(chan struct{}, 1)} }
+
+// maxQueued bounds the frames' work waiting; past it a frame's work is
+// dropped (the sweep repairs what it would have done).
+const maxQueued = 10000
+
+func (k *sink) submit(fn func(context.Context)) bool {
+	k.mu.Lock()
+	if len(k.queue) >= maxQueued {
+		k.mu.Unlock()
+		return false
+	}
+	k.pending.Add(1)
+	k.queue = append(k.queue, fn)
+	k.mu.Unlock()
+	select {
+	case k.wake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func (k *sink) run(ctx context.Context) {
+	for {
+		k.mu.Lock()
+		if len(k.queue) == 0 {
+			k.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				k.drain()
+				return
+			case <-k.wake:
+				continue
+			}
+		}
+		fn := k.queue[0]
+		k.queue = k.queue[1:]
+		k.mu.Unlock()
+		func() {
+			defer k.pending.Done()
+			fn(ctx)
+		}()
+	}
+}
+
+func (k *sink) drain() {
+	k.mu.Lock()
+	n := len(k.queue)
+	k.queue = nil
+	k.mu.Unlock()
+	for range n {
+		k.pending.Done()
+	}
+}

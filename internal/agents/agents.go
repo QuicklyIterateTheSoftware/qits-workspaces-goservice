@@ -1,0 +1,466 @@
+// Package agents is the agent machinery (qits-3344): the agents that work on
+// work items in workspace slots. It is the Java service's AgentService,
+// AgentSlots, AgentPhases, AgentAttention(s), AgentKills, the agent half of
+// the daemon registry and DaemonAgentClient, without their class layout:
+//
+//   - dispatch.go: dispatch, deliver and the person's controls (stop,
+//     restart, yield, interrupt, discard, the entity marks);
+//   - scheduler.go, placement.go, drive.go, cleanup.go: the scheduler pass
+//     and its steps;
+//   - frames.go, activity.go: what the daemons report;
+//   - attention.go: why an agent needs a person;
+//   - events.go: the Agent* events; views.go: the API's AgentDto;
+//   - daemon.go, projects.go, tokens.go: the calls to the daemon,
+//     qits-projects and qits-idp.
+//
+// The DIRECT placement and admin agents are not ported (owner ruling
+// 2026-12-07): every agent is a non-admin agent in a TARGET slot.
+package agents
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// DB is the database the agents use. *db.Pool and pgxpool.Pool are one.
+type DB interface {
+	store.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Lifecycle is what the agents ask of the workspace lifecycle.
+// *lifecycle.Service is one.
+type Lifecycle interface {
+	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
+	Start(ctx context.Context, id int64) (string, error)
+	Stop(ctx context.Context, id int64, by string) error
+	Discard(ctx context.Context, id int64, result string) error
+	AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string)
+	Logins() *lifecycle.Logins
+}
+
+// Daemon is the workspace daemons as the agents reach them: whether a
+// row's daemon is connected, and a call into it. DaemonHost is one over
+// daemonhost.
+type Daemon interface {
+	Live(rowID int64) bool
+	Do(ctx context.Context, rowID int64, req daemonhost.Request) (*daemonhost.Answer, error)
+}
+
+// DaemonHost is Daemon over the daemon wire.
+type DaemonHost struct{ Host *daemonhost.Host }
+
+func (d DaemonHost) Live(rowID int64) bool { return d.Host.Registry.Live(rowID) }
+
+func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request) (*daemonhost.Answer, error) {
+	return d.Host.Client.Do(ctx, rowID, req)
+}
+
+// Tokens mints and deletes agents' tokens at qits-idp. *lifecycle.TokenClient
+// is one.
+type Tokens interface {
+	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string) (lifecycle.Token, error)
+	Delete(ctx context.Context, tokenID string)
+}
+
+// Waits is the declared waits' part of a scheduler pass (qits-3346). Until it
+// is wired, nothing happens there.
+type Waits interface {
+	// Sweep closes the waits that timed out or whose agent went.
+	Sweep(ctx context.Context)
+	// ResolveUnresolved looks up the subjects of waits not looked up yet.
+	ResolveUnresolved(ctx context.Context)
+}
+
+// Sessions restores a session a daemon lost from the transcript store
+// (qits-3345). Until it is wired, a lost session starts anew.
+type Sessions interface {
+	// Holds tells whether the store holds the agent's session.
+	Holds(ctx context.Context, agentID uuid.UUID, sessionID string) bool
+	// Restore uploads the session to row rowID's daemon (its session-files
+	// API) and says whether it did, and how.
+	Restore(ctx context.Context, rowID int64, agentID uuid.UUID, sessionID string) (bool, string)
+}
+
+// Branches answers whether a branch holds anything its repository's main
+// branch lacks, from the Git mirror. ok = false when it cannot be told.
+type Branches interface {
+	HoldsNothingBeyond(ctx context.Context, repositoryID, branch, main string) (nothing, ok bool)
+}
+
+// The change hint topics (Java WorkspaceChangeHint.Topic).
+const (
+	TopicAgents        = "AGENTS"
+	TopicAgentActivity = "AGENT_ACTIVITY"
+	TopicRuntime       = "RUNTIME"
+)
+
+// Service is the agent machinery.
+type Service struct {
+	Settings config.Agents
+	// Domain is QITS_DOMAIN: the agents' Git identity is agent-<id>@qits.<domain>.
+	// A blank or local one mints no agent token, as there is no edge.
+	Domain       string
+	DB           DB
+	Lifecycle    Lifecycle
+	Repositories lifecycle.Repositories
+	Projects     Projects
+	Daemon       Daemon
+	Tokens       Tokens
+	Bus          lifecycle.Publisher
+	Waits        Waits
+	Sessions     Sessions
+	Branches     Branches
+	// ActiveProcess is the technical process narrating row id now, "" when none.
+	ActiveProcess func(rowID int64) string
+	// OnChange, when set, hears a change hint for the workspace event stream
+	// (qits-3347): rowID 0 is none.
+	OnChange func(repositoryID string, rowID int64, topic string)
+	Log      *slog.Logger
+
+	q     *store.Queries
+	clock atomic.Pointer[func() time.Time]
+	base  context.Context
+	wg    sync.WaitGroup
+
+	kicks     chan struct{}
+	passLock  sync.Mutex
+	placeLock sync.Mutex
+	startQ    chan int64
+	pass      passState
+
+	activity *activity
+	sink     *sink
+	twins    *twins
+
+	mu                     sync.Mutex
+	started                map[uuid.UUID]int64
+	pendingSince           map[uuid.UUID]time.Time
+	lastRefusal            map[uuid.UUID]string
+	lastSkip               map[uuid.UUID]string
+	requeued               map[uuid.UUID]backoff
+	slotStarts             map[int64]backoff
+	stoppedSlotSince       map[int64]time.Time
+	waitingForCapacity     map[uuid.UUID]bool
+	unaskedExits           map[uuid.UUID]unaskedExit
+	closedBranchCheckedAt  map[uuid.UUID]time.Time
+	lastSlotRemovalFailure map[int64]string
+	unresolvedPushes       []pendingPush
+	provisionFailures      map[string][]time.Time
+	provisionAlarmedAt     map[string]time.Time
+}
+
+type backoff struct {
+	times     int
+	notBefore time.Time
+}
+
+type unaskedExit struct {
+	sessionID string
+	at        time.Time
+}
+
+type pendingPush struct {
+	agentID                uuid.UUID
+	repositoryName, branch string
+	sha                    *string
+	pushedAt               time.Time
+}
+
+// The backoffs, as in Java.
+const (
+	requeueBackoff    = time.Minute
+	requeueBackoffMax = 30 * time.Minute
+	reuseFailuresMax  = 3
+	reuseAsksMax      = 3
+	orphanSlotGrace   = 2 * time.Minute
+	pushRetryLimit    = time.Hour
+	provisionFailedBy = "qits-workspaces"
+)
+
+// New is a Service over its parts.
+func New(s *Service) *Service {
+	if s.Waits == nil {
+		s.Waits = noWaits{}
+	}
+	if s.clock.Load() == nil {
+		now := time.Now
+		s.clock.Store(&now)
+	}
+	if s.ActiveProcess == nil {
+		s.ActiveProcess = func(int64) string { return "" }
+	}
+	s.q = store.New(s.DB)
+	s.base = context.Background()
+	s.kicks = make(chan struct{}, 1)
+	s.startQ = make(chan int64, 256)
+	s.activity = newActivity(s.Settings.ActivityEndedTTL)
+	s.sink = newSink()
+	s.twins = &twins{s: s, held: map[string]heldTwin{}}
+	s.started = map[uuid.UUID]int64{}
+	s.pendingSince = map[uuid.UUID]time.Time{}
+	s.lastRefusal = map[uuid.UUID]string{}
+	s.lastSkip = map[uuid.UUID]string{}
+	s.requeued = map[uuid.UUID]backoff{}
+	s.slotStarts = map[int64]backoff{}
+	s.stoppedSlotSince = map[int64]time.Time{}
+	s.waitingForCapacity = map[uuid.UUID]bool{}
+	s.unaskedExits = map[uuid.UUID]unaskedExit{}
+	s.closedBranchCheckedAt = map[uuid.UUID]time.Time{}
+	s.lastSlotRemovalFailure = map[int64]string{}
+	s.provisionFailures = map[string][]time.Time{}
+	s.provisionAlarmedAt = map[string]time.Time{}
+	return s
+}
+
+type noWaits struct{}
+
+func (noWaits) Sweep(context.Context)             {}
+func (noWaits) ResolveUnresolved(context.Context) {}
+
+func (s *Service) now() time.Time { return (*s.clock.Load())() }
+
+// SetClock replaces the clock, for tests.
+func (s *Service) SetClock(now func() time.Time) { s.clock.Store(&now) }
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+// background is the context work outliving a request runs under.
+func (s *Service) background() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.base
+}
+
+func (s *Service) tx(ctx context.Context, fn func(q *store.Queries) error) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Service) changed(repositoryID string, rowID *int64, topic string) {
+	if s.OnChange == nil {
+		return
+	}
+	var id int64
+	if rowID != nil {
+		id = *rowID
+	}
+	s.OnChange(repositoryID, id, topic)
+}
+
+// daemonLive tells whether row rowID's daemon holds a live socket.
+func (s *Service) daemonLive(rowID int64) bool {
+	return s.Daemon != nil && s.Daemon.Live(rowID)
+}
+
+func (s *Service) isStarted(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.started[id]
+	return ok
+}
+
+// forget drops what the scheduler holds in memory of an agent that left its
+// slot.
+func (s *Service) forget(id uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.started, id)
+	delete(s.pendingSince, id)
+}
+
+// uniqueViolation tells whether err is a unique-constraint failure (23505).
+func uniqueViolation(err error) bool {
+	var pg *pgconn.PgError
+	return asPg(err, &pg) && pg.Code == "23505"
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// trimmed is the value without surrounding space, nil when nothing is left.
+func trimmed(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	t := trimSpace(*s)
+	if t == "" {
+		return nil
+	}
+	return &t
+}
+
+func idOf(id *int64) *string {
+	if id == nil {
+		return nil
+	}
+	return ptr(itoa(*id))
+}
+
+func sameInt(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func sameString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func holdsToken(a store.AgentWorktree) bool {
+	return a.CommissionedTokenID != nil && trimSpace(*a.CommissionedTokenID) != ""
+}
+
+func halted(a store.AgentWorktree) bool {
+	return a.RunState == store.RunStopped || a.State == store.AgentRemoved
+}
+
+// mayHoldWorktree is Java AgentWorktreeGuard.mayHoldWorktree: whether the
+// agent may hold a worktree in the row.
+func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
+	if a.StartedWorkspaceID == nil {
+		return a.CommandID != nil
+	}
+	return *a.StartedWorkspaceID == rowID
+}
+
+func unplaced(a *store.AgentWorktree) {
+	a.PlacedAt = nil
+	a.StartedAt = nil
+}
+
+func (s *Service) queuedIfSo(a *store.AgentWorktree) {
+	if a.RunState == store.RunQueued {
+		a.QueuedAt = ptr(s.now())
+	}
+}
+
+func placedIfNot(a *store.AgentWorktree, when time.Time) {
+	if a.PlacedAt == nil {
+		a.PlacedAt = &when
+	}
+}
+
+func clearConsumed(a *store.AgentWorktree) {
+	a.BranchConsumedAt = nil
+	a.ConsumedVersion = nil
+	a.ConsumedCommit = nil
+}
+
+// update writes the whole row, as a Hibernate flush of a loaded row does.
+func update(ctx context.Context, q *store.Queries, a store.AgentWorktree) error {
+	_, err := q.UpdateAgent(ctx, Params(a))
+	return err
+}
+
+// Params is the UpdateAgent of the whole row a.
+func Params(a store.AgentWorktree) store.UpdateAgentParams {
+	return store.UpdateAgentParams{
+		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
+		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
+		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
+		EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact,
+		CommissionedTokenID: a.CommissionedTokenID, CommissionedTokenSubject: a.CommissionedTokenSubject,
+		CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs, WaitingSince: a.WaitingSince,
+		LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
+		ObsoleteAt: a.ObsoleteAt, BranchConsumedAt: a.BranchConsumedAt,
+		ConsumedVersion: a.ConsumedVersion, ConsumedCommit: a.ConsumedCommit,
+		StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt,
+		StartedWorkspaceID: a.StartedWorkspaceID, NudgedAt: a.NudgedAt, NudgeCount: a.NudgeCount,
+		BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt, AttentionCode: a.AttentionCode,
+		AttentionReason: a.AttentionReason, AttentionSince: a.AttentionSince,
+		AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
+		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures,
+		ProvisionFailureCause: a.ProvisionFailureCause, ProvisionFailureSlots: a.ProvisionFailureSlots,
+		RemovedAt: a.RemovedAt,
+	}
+}
+
+// lockAgent reads the agent locked, found = false when there is none.
+func lockAgent(ctx context.Context, q *store.Queries, id uuid.UUID) (store.AgentWorktree, bool, error) {
+	a, err := q.LockAgent(ctx, id)
+	if isNoRows(err) {
+		return a, false, nil
+	}
+	return a, err == nil, err
+}
+
+// getAgent reads the agent, found = false when there is none.
+func (s *Service) getAgent(ctx context.Context, id uuid.UUID) (store.AgentWorktree, bool, error) {
+	a, err := s.q.GetAgent(ctx, id)
+	if isNoRows(err) {
+		return a, false, nil
+	}
+	return a, err == nil, err
+}
+
+// require reads the agent, or refuses with Java's 404.
+func (s *Service) require(ctx context.Context, id uuid.UUID) (store.AgentWorktree, error) {
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil {
+		return a, err
+	}
+	if !found {
+		return a, notFound("Agent not found: " + id.String())
+	}
+	return a, nil
+}
+
+// activeWorkspace reads the ACTIVE row, nil when it is not ACTIVE or gone.
+func (s *Service) activeWorkspace(ctx context.Context, id int64) (*store.Workspace, error) {
+	w, err := s.q.FindActiveWorkspace(ctx, id)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+// workspace reads a row of any status, nil when there is none.
+func (s *Service) workspace(ctx context.Context, id int64) (*store.Workspace, error) {
+	w, err := s.q.GetWorkspace(ctx, id)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &w, nil
+}

@@ -10,6 +10,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -48,6 +49,9 @@ type Deps struct {
 	// Lifecycle is the workspace lifecycle (qits-3341): the workspace routes
 	// are served when it is set.
 	Lifecycle *lifecycle.Service
+	// Agents is the agent machinery (qits-3344): the agent routes are served
+	// when it is set.
+	Agents *agents.Service
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a
