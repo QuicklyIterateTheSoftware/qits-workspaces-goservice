@@ -7,12 +7,16 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/pact-foundation/pact-go/v2 v2.9.1
 	qits.wohlben.eu/qits-events-golden-masters v0.20261205.183202
-	qits.wohlben.eu/qits-eventstream-golib v0.20261207.115706
+	qits.wohlben.eu/qits-eventstream-golib v0.20261207.155929
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261205.183906
-	qits.wohlben.eu/qits-integrations-golib v0.20261207.115625
+	qits.wohlben.eu/qits-integrations-golib v0.20261207.155944
+	qits.wohlben.eu/qits-projects-golden-masters v0.20261207.154400
 	qits.wohlben.eu/qits-system-golden-masters v0.20261207.143814
-	qits.wohlben.eu/qits-system-golib v0.20261207.125146
+	qits.wohlben.eu/qits-system-golib v0.20261207.162821
+	qits.wohlben.eu/qits-toggles-golden-masters v0.20261207.163315
+	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261207.162334
 )
 
 require (
@@ -29,7 +33,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/lib/pq v1.10.9 // indirect
-	github.com/pact-foundation/pact-go/v2 v2.9.1 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
@@ -59,7 +62,4 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	qits.wohlben.eu/qits-projects-golden-masters v0.20261207.154400 // indirect
-	qits.wohlben.eu/qits-toggles-golden-masters v0.20261207.163315 // indirect
-	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261207.162334 // indirect
 )
