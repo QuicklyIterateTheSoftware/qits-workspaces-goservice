@@ -72,6 +72,8 @@ Events name the publisher `qits-workspaces-goservice`, fixed.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 - The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
+- `internal/gitmirror` (the git mirror, qits-3343) tests against real local bares and a local
+  `git http-backend`; it needs `git` 2.38 or newer with `git-http-backend`.
 
 ## Contracts
 
