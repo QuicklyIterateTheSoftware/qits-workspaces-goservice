@@ -1,0 +1,209 @@
+package daemonproto
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixtures(t *testing.T, dir, ext string) map[string][]byte {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", dir, "*"+ext))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no fixtures in testdata/%s: %v", dir, err)
+	}
+	out := map[string][]byte{}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[strings.TrimSuffix(filepath.Base(p), ext)] = b
+	}
+	return out
+}
+
+// Every frame the Java codec encodes decodes here and encodes back to the same bytes.
+func TestEveryJavaFrameRoundTrips(t *testing.T) {
+	frames := fixtures(t, "encode", ".json")
+	if len(frames) != 32 {
+		t.Errorf("%d encode fixtures, want 32", len(frames))
+	}
+	types := map[string]bool{}
+	for name, frame := range frames {
+		t.Run(name, func(t *testing.T) {
+			m, err := Decode(frame)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			types[m.Type()] = true
+			again, err := Encode(m)
+			if err != nil {
+				t.Fatalf("encode: %v", err)
+			}
+			if !bytes.Equal(again, frame) {
+				t.Errorf("re-encoded\n got %s\nwant %s", again, frame)
+			}
+		})
+	}
+	// Every type but workspaceChanged, which TestWorkspaceChanged covers, has a fixture.
+	for _, typ := range []string{TypeHello, TypeHeartbeat, TypeClientLog, TypeCommandChunk,
+		TypeCommandExit, TypeWorkspaceInfo, TypeProvisioned, TypeProvisionFailed, TypeConfigView,
+		TypeGitStatus, TypeAgentActivity, TypeAgentBranch, TypeAgentHarnessExit,
+		TypeTranscriptChunk, TypeAck, TypeRunCommand, TypeDescribe, TypeDescribeConfig,
+		TypePullBranch, TypeOpenStream, TypeTranscriptResync} {
+		if !types[typ] {
+			t.Errorf("no fixture of type %s", typ)
+		}
+	}
+}
+
+// Each input decodes to what the Java codec decodes it to, or fails where it fails.
+func TestDecodeAsJava(t *testing.T) {
+	inputs := fixtures(t, "decode", ".json")
+	wants := fixtures(t, "decode", ".want")
+	if len(inputs) != len(wants) || len(inputs) < 30 {
+		t.Fatalf("%d inputs, %d wants", len(inputs), len(wants))
+	}
+	for name, input := range inputs {
+		t.Run(name, func(t *testing.T) {
+			want := string(wants[name])
+			m, err := Decode(input)
+			if want == "error" {
+				if err == nil {
+					t.Fatalf("decoded %#v, want an error", m)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			got, err := Encode(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != want {
+				t.Errorf("\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+// The values a Go caller builds encode as the fixtures say.
+func TestBuiltFramesMatchJava(t *testing.T) {
+	frames := fixtures(t, "encode", ".json")
+	at := time.UnixMilli(1765100000999)
+	code := 137
+	awaiting, background := false, true
+	cases := map[string]Message{
+		"ack":       Ack{},
+		"heartbeat": Heartbeat{WorkspaceID: S("ws-1")},
+		"openStream": OpenStream{Nonce: S("n0nce_-AZaz09"),
+			Path: S("/workspaces/daemon/stream/n0nce_-AZaz09")},
+		"describe":         Describe{CorrelationID: S("d-1")},
+		"describeConfig":   DescribeConfig{CorrelationID: S("cfg-1")},
+		"pullBranch":       PullBranch{CorrelationID: S("p-1"), Branch: S("main")},
+		"transcriptResync": TranscriptResync{SessionID: S("sess-1"), File: S("main"), Size: 4096},
+		"runCommand-empty": RunCommand{CorrelationID: S("c-2")},
+		"agentHarnessExit": AgentHarnessExit{AgentID: S("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
+			CommandID: S("cmd-1"), AgentType: S("CLAUDE"), Status: S("SUCCEEDED"), ExitCode: new(int),
+			StoppedBy: S(StoppedBySelf), At: &at, RemoteSession: S("session_01abc"),
+			RemoteArchive: S("ARCHIVED")},
+		"agentActivity-full": AgentActivity{CommandID: S("cmd-1"), SessionID: S("sess-1"),
+			State: S(StateEnded), HookEvent: S(EventOomKilled), Source: S("daemon"),
+			TranscriptPath: S("/claude-home/projects/x/sess-1.jsonl"), At: 1765100000123,
+			ExitCode: &code, Message: S("killed by the OOM killer"), AwaitingInput: &awaiting,
+			AgentID: S("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"), BackgroundWork: &background},
+	}
+	for name, m := range cases {
+		got, err := Encode(m)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.Equal(got, frames[name]) {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, frames[name])
+		}
+	}
+}
+
+func TestWorkspaceChanged(t *testing.T) {
+	m := WorkspaceChanged{WorkspaceID: S("ws-1"), Topic: S("COMMANDS")}
+	b, err := Encode(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"type":"workspaceChanged","workspaceId":"ws-1","topic":"COMMANDS"}` {
+		t.Errorf("%s", b)
+	}
+	back, err := Decode(b)
+	if err != nil || V(back.(WorkspaceChanged).Topic) != "COMMANDS" {
+		t.Fatalf("%v %v", back, err)
+	}
+}
+
+func jsonNumber(s string) json.Number { return json.Number(s) }
+
+// What the Java constructors refuse cannot be encoded either.
+func TestEncodeRefusesWhatJavaCannotBuild(t *testing.T) {
+	for name, m := range map[string]Message{
+		"bad stream":       CommandChunk{Stream: "stdout"},
+		"bad target":       OpenStream{Target: "EDITOR"},
+		"bad chunk file":   TranscriptChunk{SessionID: S("s"), File: S("../x")},
+		"bad chunk sess":   TranscriptChunk{SessionID: S("a..b"), File: S("main")},
+		"no chunk session": TranscriptChunk{File: S("main")},
+		"negative offset":  TranscriptChunk{SessionID: S("s"), File: S("main"), Offset: -1},
+		"negative size":    TranscriptResync{SessionID: S("s"), File: S("main"), Size: -1},
+		"bad resync file":  TranscriptResync{SessionID: S("s"), File: S("subagents/x")},
+	} {
+		if b, err := Encode(m); err == nil {
+			t.Errorf("%s: encoded %s", name, b)
+		}
+	}
+}
+
+func TestDecodeRefusesWhatIsNoFrame(t *testing.T) {
+	for _, in := range []string{``, `null`, `[]`, `"hello"`, `{`, `{"type":7}`} {
+		if m, err := Decode([]byte(in)); err == nil && in != `{"type":7}` {
+			t.Errorf("%q decoded %#v", in, m)
+		}
+	}
+	// A number type is its text, as toString makes it: not a known type.
+	if _, err := Decode([]byte(`{"type":7}`)); err == nil {
+		t.Error("type 7 decoded")
+	}
+}
+
+func TestStringEscapesAreJacksons(t *testing.T) {
+	got := string(appendString(nil, "a\"\\/\b\f\n\r\t\x00\x1f\x7f<>&\u2028é\xff"))
+	want := "\"a\\\"\\\\/\\b\\f\\n\\r\\t\\u0000\\u001F\x7f<>&\u2028é\uFFFD\""
+	if got != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestNumbersReadAsJava(t *testing.T) {
+	for in, want := range map[string]int{"5": 5, "4294967301": 5, "13.9": 13, "-2.5": -2,
+		"1e3": 1000, "1e20": 2147483647, "-1e20": -2147483648} {
+		if got := intOf(jsonNumber(in)); got != want {
+			t.Errorf("intOf(%s) = %d, want %d", in, got, want)
+		}
+	}
+	for in, want := range map[string]int64{"9007199254740993": 9007199254740993, "2.9": 2,
+		"1e30": 9223372036854775807, "-1e30": -9223372036854775808} {
+		if got := longOf(jsonNumber(in)); got != want {
+			t.Errorf("longOf(%s) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestJavaBlank(t *testing.T) {
+	for s, want := range map[string]bool{"": true, " \t\n": true, "\u2003": true, "\u00a0": false, "x": false} {
+		if isBlank(s) != want {
+			t.Errorf("isBlank(%q) != %v", s, want)
+		}
+	}
+}

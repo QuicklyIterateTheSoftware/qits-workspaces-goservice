@@ -1,0 +1,158 @@
+package daemonhost
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// DefaultRequestTimeout bounds one call into a daemon (qits.workspace.agent-dispatch.
+// request-timeout-ms).
+const DefaultRequestTimeout = 30 * time.Second
+
+// maxAnswer bounds the body of a daemon's answer this client reads.
+const maxAnswer = 16 << 20
+
+// Client calls a workspace daemon's own API through its tunnel (DaemonAgentClient's transport).
+// The agent tasks (qits-3344, qits-3345) build their per-worktree calls on Do.
+type Client struct {
+	Tunnels *Tunnels
+	// Token is the bearer the daemon requires of this service.
+	Token string
+	// Timeout bounds one call; DefaultRequestTimeout when zero.
+	Timeout time.Duration
+}
+
+// Request is one call into a daemon.
+type Request struct {
+	Method string
+	// Path is relative to the workspace's daemon base (ContainerBase), such as
+	// "agent-worktrees/<agent id>/turn". AgentPath builds the agent ones.
+	Path  string
+	Query url.Values
+	// Body is sent as JSON when not nil.
+	Body any
+}
+
+// Answer is a daemon's answer.
+type Answer struct {
+	Status int
+	Body   []byte
+}
+
+// JSON decodes the answer's body into v.
+func (a *Answer) JSON(v any) error { return json.Unmarshal(a.Body, v) }
+
+// Reachable reports whether the workspace's daemon can be called now.
+func (c *Client) Reachable(workspaceID int64) bool {
+	_, ok := c.Tunnels.capable(workspaceID)
+	return ok
+}
+
+// segment is one path segment the client may send: never empty, "." or "..", never a "/" or a
+// query.
+var segment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+// Do calls the workspace's daemon. ErrNoTunnel means it is not connected; any other error that
+// it did not answer.
+func (c *Client) Do(ctx context.Context, workspaceID int64, req Request) (*Answer, error) {
+	for _, s := range strings.Split(req.Path, "/") {
+		if !segment.MatchString(s) {
+			return nil, fmt.Errorf("daemonhost: not a daemon path: %q", req.Path)
+		}
+	}
+	transport, err := c.Tunnels.Transport(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultRequestTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var body io.Reader
+	if req.Body != nil {
+		b, err := json.Marshal(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(b)
+	}
+	u := url.URL{Scheme: "http", Host: DaemonAPIAuthority,
+		Path: ContainerBase(workspaceID) + req.Path, RawQuery: req.Query.Encode()}
+	hreq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	hreq.Header.Set("Authorization", "Bearer "+c.Token)
+	if body != nil {
+		hreq.Header.Set("Content-Type", "application/json")
+	}
+	res, err := transport.RoundTrip(hreq)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if err != nil {
+		return nil, err
+	}
+	return &Answer{Status: res.StatusCode, Body: b}, nil
+}
+
+// The daemon's per-agent verbs under agent-worktrees/<agent id>/.
+const (
+	VerbCleanupCheck = "cleanup-check"
+	VerbEntity       = "entity"
+	VerbInterrupt    = "interrupt"
+	VerbSessionFiles = "session-files"
+	VerbTurn         = "turn"
+	VerbYield        = "yield"
+)
+
+// AgentWorktrees is the daemon's collection of agent worktrees (POST starts one).
+const AgentWorktrees = "agent-worktrees"
+
+// AgentPath is the daemon path of an agent's worktree, or of one of its verbs when verb is set.
+func AgentPath(agentID uuid.UUID, verb string) string {
+	p := AgentWorktrees + "/" + agentID.String()
+	if verb != "" {
+		p += "/" + verb
+	}
+	return p
+}
+
+// Outcome is what a call to a daemon came to (AgentDaemon.Outcome).
+type Outcome string
+
+const (
+	OutcomeOK           Outcome = "OK"
+	OutcomeUnreachable  Outcome = "UNREACHABLE"
+	OutcomeUnknownAgent Outcome = "UNKNOWN_AGENT"
+	OutcomeRefused      Outcome = "REFUSED"
+	OutcomeBusy         Outcome = "BUSY"
+)
+
+// OutcomeOf reads an answer as DaemonAgentClient.outcomeOf does: no answer or a 5xx is
+// unreachable, 2xx OK, 404 an unknown agent, anything else a refusal.
+func OutcomeOf(a *Answer, err error) Outcome {
+	switch {
+	case err != nil || a == nil || a.Status >= 500:
+		return OutcomeUnreachable
+	case a.Status >= 200 && a.Status < 300:
+		return OutcomeOK
+	case a.Status == http.StatusNotFound:
+		return OutcomeUnknownAgent
+	}
+	return OutcomeRefused
+}

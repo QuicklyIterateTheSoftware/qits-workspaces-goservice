@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -40,6 +41,9 @@ type Deps struct {
 	Auth   Guard
 	Bus    Bus
 	Log    *slog.Logger
+	// Daemons is the workspace daemons' wire: their control sockets, the
+	// tunnel into them and a client for their API.
+	Daemons *daemonhost.Host
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

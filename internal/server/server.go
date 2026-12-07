@@ -4,6 +4,7 @@
 package server
 
 import (
+	"maps"
 	"net/http"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -12,6 +13,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 )
 
 // New builds the whole handler.
@@ -33,5 +36,16 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	api.Register(mux, d.Auth, tables...)
+	api.Register(mux, d.Auth, handlers(d), tables...)
+}
+
+// handlers are the routes implemented so far, by their patterns in api.
+func handlers(d *app.Deps) map[string]http.Handler {
+	h := map[string]http.Handler{}
+	if d.Daemons != nil {
+		h[daemonhost.ControlSocketPath] = d.Daemons.ControlSocket()
+		h[daemonhost.StreamPathPrefix] = d.Daemons.StreamRoute(d.Auth.Middleware())
+		maps.Copy(h, daemonproxy.New(d.Daemons, d.DB, d.Log).Routes())
+	}
+	return h
 }

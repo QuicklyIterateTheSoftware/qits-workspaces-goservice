@@ -50,5 +50,8 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
+		"internal/daemonhost.Client.Do": "the transport of the calls into a workspace daemon, which nothing " +
+			"makes yet; the agent tasks that make them (qits-3344, qits-3345) add their pact with qits-workspace-daemon",
+	}})
 }

@@ -19,7 +19,7 @@ Java controller, each route with the roles of its `@RolesAllowed` and the task t
 | Routes | Count | Task |
 |---|---|---|
 | `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
-| `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 |
+| `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 (done; see "Workspace daemons") |
 | `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
@@ -41,8 +41,8 @@ roles 403, and the idp out of reach 503. Then it answers 501 with the Java servi
 - **`qits:system` may use every API** (owner ruling, qits-3092).
 - **The daemon's stream tunnel** (`/workspaces/daemon/stream/<nonce>`) checks no bearer: the nonce
   is its authentication, as in Java.
-- What a role alone cannot say (an agent reaches only its own workspace, the desk only its own
-  project) comes with each route's task.
+- What a role alone cannot say comes with each route's task. For the daemon routes, see
+  "Workspace daemons".
 
 ## Configuration
 
@@ -52,12 +52,39 @@ roles 403, and the idp out of reach 503. Then it answers 501 with the Java servi
 | `QITS_RESOURCE_EVENTSTREAM_*` | Required. The eventstream outbox's database. |
 | `QITS_RESOURCE_IDP_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` | Required (the URL, or `QITS_DOMAIN`). The service's idp client. |
 | `QITS_HTTP_ADDR` | Where it listens. Default `:8080`. |
+| `QITS_WORKSPACE_DAEMON_API_TOKEN` | The bearer the service sends to a workspace daemon's API. Default `qits-workspace-daemon`, the daemon's own default. |
 | `QITS_WORKSPACES_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
 lets the service start without them.
 
 Events name the publisher `qits-workspaces-goservice`, fixed.
+
+## Workspace daemons
+
+Each workspace container runs qits-workspace-daemon (Java, unchanged). It dials the control socket;
+the service reaches the daemon's API through a reverse tunnel.
+
+- **`internal/daemonproto`**: the daemon protocol's frames and codec, byte for byte the Java
+  `qits-workspace-daemon-protocol` jar. `testdata/` holds frames the jar wrote (`Gen.java` made
+  them); the tests decode and re-encode every one.
+- **`internal/daemonhost`**: the control socket (`/workspaces/daemon/{id}`), the registry of
+  connected daemons, the tunnel (`/workspaces/daemon/stream/<nonce>`) and `Client`, the typed
+  calls into a daemon's API. Other packages use `Registry.Live`, `Registry.Listen` (connect, each
+  frame, disconnect) and `Client.Do`. `daemontest` is a fake daemon for tests.
+- **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
+  HTTP and WebSocket, forwarded through the tunnel with the service's bearer.
+
+Who reaches what, beyond the roles:
+
+- **Control socket**: `qits:system` any workspace; a `qits:agent` caller only the workspace whose
+  token has its subject, else 403.
+- **Tunnel**: the nonce is single use and lives 10 s. A workspace that holds a token needs that
+  token's bearer on the dial-back; anything else is 404.
+- **Container proxy**: `qits:system`, `qits:admin` and `qits:admin-agent` any workspace; an agent
+  the workspace bound to its subject, or the one its live agent runs in.
+- **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
+  WebSocket.
 
 ## Database
 
@@ -91,7 +118,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
   go's credential for qits-mirror (`GOAUTH`, unset means netrc); see `pgtest` in
   qits-integrations-golib's README.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
-  `qits:system` 501.
+  `qits:system` 501, or the handler for a route that has one.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 - The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
@@ -105,7 +132,8 @@ from `internal/contracts`. While every route answers 501 only this is declared:
 
 - **This service's own pacts.** Every outbound call is a library's: the idp calls of `auth` and the
   publish of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a
-  call no pact covers.
+  call no pact covers. `daemonhost.Client.Do` is excluded until its first caller (qits-3344,
+  qits-3345) adds the pact with qits-workspace-daemon.
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
   hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
   `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's

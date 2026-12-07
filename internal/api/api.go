@@ -57,11 +57,15 @@ type Table struct {
 }
 
 // Register registers every route of tables on mux, each behind its role
-// check.
-func Register(mux app.Mux, guard app.Guard, tables ...Table) {
+// check. A route whose pattern is in handlers is served by it; the others
+// answer 501.
+func Register(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, tables ...Table) {
 	for _, t := range tables {
 		for _, r := range t.Routes {
-			var h http.Handler = notImplemented(r.Task)
+			h, ok := handlers[r.Pattern()]
+			if !ok {
+				h = notImplemented(r.Task)
+			}
 			if !r.Anonymous {
 				h = guard.Middleware(r.Roles...)(h)
 			}
@@ -264,7 +268,7 @@ var technicalProcessEventsController = Table{"TechnicalProcessEventsController",
 // The daemon's sockets and the two proxies: raw routes in Java, outside
 // /workspaces/api.
 //   - DaemonControlSocket: the daemon's WebSocket, @RolesAllowed system and
-//     agent (an agent only for its own workspace, checked later).
+//     agent (an agent only for its own workspace, checked by the handler).
 //   - DaemonStreamRoute: the daemon's dial-back. The nonce is the
 //     authentication; a runner's dial-back also carries its token.
 //   - ContainerProxyRoute: any workspace for system, admin and admin-agent;

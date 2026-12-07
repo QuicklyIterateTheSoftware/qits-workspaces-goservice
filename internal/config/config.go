@@ -18,6 +18,9 @@ var Required = []string{
 	"QITS_RESOURCE_IDP_CLIENT_SECRET",
 }
 
+// DefaultDaemonAPIToken is the daemon's bearer when none is configured.
+const DefaultDaemonAPIToken = "qits-workspace-daemon"
+
 // Config is every setting the service reads. Load fills it from the
 // environment; tests build it directly.
 type Config struct {
@@ -27,6 +30,11 @@ type Config struct {
 	// is not there yet (QITS_WORKSPACES_DB_RETRY_DEADLINE, default 15s;
 	// "15S" and "PT15S" too).
 	DBRetryDeadline time.Duration
+	// DaemonAPIToken is the bearer every call into a workspace daemon
+	// presents, the value the daemon's container is given
+	// (QITS_WORKSPACE_DAEMON_API_TOKEN, default qits-workspace-daemon, as
+	// qits.workspace.daemon-api-token in Java).
+	DaemonAPIToken string
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -41,7 +49,10 @@ func Load() (Config, error) {
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
-	c := Config{Addr: get("QITS_HTTP_ADDR", ":8080")}
+	c := Config{
+		Addr:           get("QITS_HTTP_ADDR", ":8080"),
+		DaemonAPIToken: get("QITS_WORKSPACE_DAEMON_API_TOKEN", DefaultDaemonAPIToken),
+	}
 	var err error
 	if c.DBRetryDeadline, err = duration("QITS_WORKSPACES_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
 		return Config{}, err

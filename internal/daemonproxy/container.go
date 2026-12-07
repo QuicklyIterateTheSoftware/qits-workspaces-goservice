@@ -1,0 +1,71 @@
+package daemonproxy
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Container serves /workspaces/container/<workspace id>/… (ContainerProxyRoute), behind the
+// route's role check. It forwards verbatim: the daemon receives the whole path and query, and
+// knows the prefix is its own address.
+//
+// qits:system, qits:admin and qits:admin-agent reach any workspace. A qits:agent caller reaches
+// a workspace it is bound to: its subject is the ACTIVE row's bound subject, or the token
+// subject of a live agent placed in it. Anyone else is 403; the desk never gets here.
+func (p *Proxies) Container() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.EscapedPath(), daemonhost.ContainerPrefix)
+		first, _, _ := strings.Cut(rest, "/")
+		id, err := strconv.ParseInt(first, 10, 64)
+		if first == "" || err != nil {
+			// Not a workspace at all: the same 404 an unknown one gets, with no row read.
+			respond(w, http.StatusNotFound, msgNoWorkspace)
+			return
+		}
+		claims := auth.ClaimsFrom(r.Context())
+		if claims == nil {
+			respond(w, http.StatusUnauthorized, msgAuthRequired)
+			return
+		}
+		if !hasAny(claims, anyRoles) {
+			if !claims.HasRole(auth.RoleAgent) || strings.TrimSpace(claims.Subject) == "" {
+				p.refuse(w, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				return
+			}
+			switch bound, err := p.bound(r, id, claims.Subject); {
+			case errors.Is(err, pgx.ErrNoRows):
+				respond(w, http.StatusNotFound, msgNoWorkspace)
+				return
+			case err != nil:
+				p.log.Warn("workspace daemon proxy binding failed", "workspace", id, "error", err)
+				respond(w, http.StatusBadGateway, msgLookupFailed)
+				return
+			case !bound:
+				p.refuse(w, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				return
+			}
+		}
+		p.forward(w, r, id)
+	})
+}
+
+// bound reports whether subject is bound to the workspace; pgx.ErrNoRows when there is no
+// ACTIVE workspace.
+func (p *Proxies) bound(r *http.Request, workspaceID int64, subject string) (bool, error) {
+	row, err := p.queries.FindActiveWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		return false, err
+	}
+	if b := daemonhost.BoundSubjectOf(row); b != "" && b == subject {
+		return true, nil
+	}
+	return p.queries.ExistsLiveAgentWithTokenSubject(r.Context(),
+		store.ExistsLiveAgentWithTokenSubjectParams{WorkspaceID: workspaceID, Subject: subject})
+}

@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
@@ -75,8 +76,14 @@ func (i *Idp) Validator() *auth.Validator { return &auth.Validator{IdpURL: i.URL
 // Mint returns a bearer with roles.
 func (i *Idp) Mint(t testing.TB, roles ...string) string {
 	t.Helper()
+	return i.MintSubject(t, "test-subject", roles...)
+}
+
+// MintSubject returns a bearer for subject with roles.
+func (i *Idp) MintSubject(t testing.TB, subject string, roles ...string) string {
+	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": i.URL, "aud": auth.Audience, "sub": "test-subject",
+		"iss": i.URL, "aud": auth.Audience, "sub": subject,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 		"groups": roles,
 	})
@@ -160,12 +167,14 @@ func Start(t testing.TB) *Env {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	d := &app.Deps{
-		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second},
-		DB:     Database(t),
-		Auth:   idp.Validator(),
-		Bus:    bus,
-		Log:    log,
+		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second,
+			DaemonAPIToken: config.DefaultDaemonAPIToken},
+		DB:   Database(t),
+		Auth: idp.Validator(),
+		Bus:  bus,
+		Log:  log,
 	}
+	d.Daemons = daemonhost.New(d.DB, d.Config.DaemonAPIToken, log)
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)
 	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))

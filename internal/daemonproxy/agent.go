@@ -1,0 +1,174 @@
+package daemonproxy
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// AgentPrefix is the agent proxy's path: /workspaces/agent/<agent id>/….
+const AgentPrefix = "/workspaces/agent/"
+
+// kind is what a sub-path of the agent proxy asks for.
+type kind int
+
+const (
+	kindTerminal kind = iota // WS terminal: the running command's terminal
+	kindChat                 // WS chat: the running command's chat
+	kindLog                  // log: any command's log, on a live workspace
+	kindWorktree             // files[/…], detection, component-map: the agent's worktree
+	kindRefine               // prompt-refinements: the container's harness rewrites a draft
+)
+
+func (k kind) webSocket() bool    { return k == kindTerminal || k == kindChat }
+func (k kind) needsRunning() bool { return k == kindTerminal || k == kindChat }
+
+// targetOf is the route a sub-path names, or false. The WebSocket routes are upgrades only, the
+// others never.
+func targetOf(rest string, upgrade bool) (kind, bool) {
+	switch rest {
+	case "terminal":
+		return kindTerminal, upgrade
+	case "chat":
+		return kindChat, upgrade
+	case "log":
+		return kindLog, !upgrade
+	case "files", "detection", "component-map":
+		return kindWorktree, !upgrade
+	case "prompt-refinements":
+		return kindRefine, !upgrade
+	}
+	if !upgrade && strings.HasPrefix(rest, "files/") && cleanSegments(rest) {
+		return kindWorktree, true
+	}
+	return 0, false
+}
+
+// cleanSegments reports whether no segment of an escaped path is ".", ".." or empty once
+// unescaped, so a worktree path cannot climb out of the agent's own worktree.
+func cleanSegments(escaped string) bool {
+	for _, s := range strings.Split(escaped, "/") {
+		u, err := url.PathUnescape(s)
+		if err != nil || u == "" || u == "." || u == ".." || strings.ContainsAny(u, "/\\") {
+			return false
+		}
+	}
+	return true
+}
+
+// Agent serves /workspaces/agent/<agent id>/… (AgentProxyRoute), behind the route's role check.
+//
+// The sub-paths map onto the daemon of the workspace the agent is placed in now:
+//   - WS terminal, WS chat: terminal/commands/<command>, chat/commands/<command>; RUNNING only
+//   - log: commands/<command>/log, any command of the agent
+//   - files[/…], detection, component-map: agent-worktrees/<agent>/…
+//   - prompt-refinements: prompt-refinements
+//
+// qits:system, qits:admin and qits:admin-agent reach every agent. A qits:agent caller reaches its
+// own agent (its subject is the agent's token subject). qits:desk and qits:desk-admin read the
+// GET routes of every agent, and open no WebSocket.
+func (p *Proxies) Agent() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.EscapedPath(), AgentPrefix)
+		first, sub, _ := strings.Cut(rest, "/")
+		agentID, err := uuid.Parse(first)
+		if err != nil || len(first) != 36 {
+			respond(w, http.StatusNotFound, msgNoAgent)
+			return
+		}
+		upgrade := isUpgrade(r)
+		k, ok := targetOf(sub, upgrade)
+		if !ok {
+			respond(w, http.StatusNotFound, msgNoRoute)
+			return
+		}
+		claims := auth.ClaimsFrom(r.Context())
+		if claims == nil {
+			respond(w, http.StatusUnauthorized, msgAuthRequired)
+			return
+		}
+		anyAgent := hasAny(claims, anyRoles)
+		if !anyAgent && !claims.HasRole(auth.RoleAgent) && !hasAny(claims, deskRoles) {
+			p.refuse(w, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
+			return
+		}
+		deskMayRead := hasAny(claims, deskRoles) && !k.webSocket() && r.Method == http.MethodGet
+		subject := ""
+		if claims.HasRole(auth.RoleAgent) {
+			subject = claims.Subject
+		}
+		agent, err := p.queries.GetAgent(r.Context(), agentID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.State == store.AgentRemoved):
+			respond(w, http.StatusNotFound, msgNoAgent)
+			return
+		case err != nil:
+			p.log.Warn("agent proxy lookup failed", "agent", agentID, "error", err)
+			respond(w, http.StatusBadGateway, msgAgentLookup)
+			return
+		}
+		if !anyAgent {
+			own := strings.TrimSpace(subject) != "" && agent.CommissionedTokenSubject != nil &&
+				subject == *agent.CommissionedTokenSubject
+			if !own && !deskMayRead {
+				p.refuse(w, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
+				return
+			}
+		}
+		p.place(w, r, agent, k, sub)
+	})
+}
+
+// place answers 409 for an agent that is not placed or not running as the route needs, else
+// forwards to the daemon path the route maps to.
+func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.AgentWorktree, k kind, sub string) {
+	running := agent.RunState == store.RunRunning
+	if k.needsRunning() && !running && agent.RunState != store.RunQueued {
+		notRunning(w, agent)
+		return
+	}
+	if agent.WorkspaceID == nil {
+		respond(w, http.StatusConflict, msgWaiting)
+		return
+	}
+	if (k.needsRunning() && !running) ||
+		(k != kindWorktree && k != kindRefine && agent.CommandID == nil) {
+		notRunning(w, agent)
+		return
+	}
+	base := daemonhost.ContainerBase(*agent.WorkspaceID)
+	command := ""
+	if agent.CommandID != nil {
+		command = url.PathEscape(*agent.CommandID)
+	}
+	var path string
+	switch k {
+	case kindTerminal:
+		path = base + "terminal/commands/" + command
+	case kindChat:
+		path = base + "chat/commands/" + command
+	case kindLog:
+		path = base + "commands/" + command + "/log"
+	case kindWorktree:
+		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+	case kindRefine:
+		path = base + "prompt-refinements"
+	}
+	unescaped, err := url.PathUnescape(path)
+	if err != nil {
+		respond(w, http.StatusNotFound, msgNoRoute)
+		return
+	}
+	p.forwardMapped(w, r, *agent.WorkspaceID, unescaped, path)
+}
+
+func notRunning(w http.ResponseWriter, agent store.AgentWorktree) {
+	respond(w, http.StatusConflict, "The agent has no running session (runState "+agent.RunState+")")
+}

@@ -45,6 +45,17 @@ var (
 	other = "qits:ci-run"
 )
 
+// The daemon task's routes are the implemented ones.
+func TestImplementedRoutesAreTheDaemonTasks(t *testing.T) {
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			if slices.Contains(implementedRoutes, r.Pattern()) != (r.Task == "qits-3342") {
+				t.Errorf("%s: task %s", r.Pattern(), r.Task)
+			}
+		}
+	}
+}
+
 func TestTablesHoldEveryJavaRoute(t *testing.T) {
 	total := 0
 	for _, table := range api.Tables {
@@ -108,13 +119,34 @@ func method(r api.Route) string {
 	return r.Method
 }
 
+// The routes implemented so far, by pattern. Their handlers have tests of
+// their own (internal/daemonproxy); here a stub stands in, to show the role
+// check lets the caller through to it.
+var implementedRoutes = []string{
+	"/workspaces/daemon/{id}", "/workspaces/daemon/stream/",
+	"/workspaces/container/", "/workspaces/agent/",
+}
+
+const reached = "reached the handler"
+
+func stubs() map[string]http.Handler {
+	h := map[string]http.Handler{}
+	for _, p := range implementedRoutes {
+		h[p] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, reached)
+		})
+	}
+	return h
+}
+
 // Every route checks the caller as its Java controller does: no bearer 401,
-// a role it does not name 403, each role it names and qits:system 501 with
-// a body naming its task. The anonymous stream tunnel answers 501 to anyone.
+// a role it does not name 403, each role it names and qits:system reach the
+// route: its handler, or 501 with a body naming its task. The anonymous
+// stream tunnel is reached by anyone.
 func TestEveryRouteChecksItsRoles(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), api.Tables...)
+	api.Register(mux, idp.Validator(), stubs(), api.Tables...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -138,6 +170,12 @@ func TestEveryRouteChecksItsRoles(t *testing.T) {
 	}
 	implemented := func(t *testing.T, r api.Route, who string, code int, body []byte) {
 		t.Helper()
+		if slices.Contains(implementedRoutes, r.Pattern()) {
+			if code != http.StatusOK || string(body) != reached {
+				t.Errorf("%s as %s: %d %s", r.Pattern(), who, code, body)
+			}
+			return
+		}
 		var p app.Problem
 		if code != http.StatusNotImplemented || json.Unmarshal(body, &p) != nil ||
 			p.Code != "NOT_IMPLEMENTED" || !strings.Contains(p.Message, r.Task) {
@@ -177,7 +215,7 @@ func TestEveryRouteChecksItsRoles(t *testing.T) {
 func TestOtherMethodsAreRefused(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), api.Tables...)
+	api.Register(mux, idp.Validator(), nil, api.Tables...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/workspaces/api/pins", nil)

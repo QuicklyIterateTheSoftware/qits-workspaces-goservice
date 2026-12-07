@@ -1,0 +1,169 @@
+package daemonhost
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// ControlSocketPath is the control socket's route: a contract with the daemon, whose container
+// is given ws://…/workspaces/daemon/<id> to dial.
+const ControlSocketPath = "/workspaces/daemon/{id}"
+
+// ContainerPrefix is the daemon proxy's path, and the address the daemon is told is its own:
+// /workspaces/container/<workspace id>/….
+const ContainerPrefix = "/workspaces/container/"
+
+// DaemonAPIAuthority is the authority every call into a daemon presents (ContainerProxyPath.
+// DAEMON_API_PORT): constant, whichever tunnel carries it.
+const DaemonAPIAuthority = "localhost:13338"
+
+// controlReadLimit bounds one control frame. A transcript chunk is up to 128 KiB of text before
+// JSON escaping.
+const controlReadLimit = 16 << 20
+
+// ContainerBase is the daemon's own address for a workspace: /workspaces/container/<id>/.
+func ContainerBase(workspaceID int64) string {
+	return ContainerPrefix + strconv.FormatInt(workspaceID, 10) + "/"
+}
+
+// Host is the service's end of the daemon wire.
+type Host struct {
+	Registry *Registry
+	Tunnels  *Tunnels
+	Client   *Client
+
+	queries *store.Queries
+	log     *slog.Logger
+}
+
+// New builds the host on the service's database. token is the bearer every call into a daemon
+// presents (QITS_WORKSPACE_DAEMON_API_TOKEN).
+func New(db store.DBTX, token string, log *slog.Logger) *Host {
+	if log == nil {
+		log = slog.Default()
+	}
+	h := &Host{queries: store.New(db), log: log}
+	h.Registry = NewRegistry(log)
+	h.Tunnels = NewTunnels(h.Registry, h.dialBack, log)
+	h.Client = &Client{Tunnels: h.Tunnels, Token: token}
+	return h
+}
+
+// BoundSubject is the subject a workspace's own container presents (Workspace.boundSubject):
+// its token's subject when the ACTIVE row holds a token, else "", which matches no caller.
+func (h *Host) BoundSubject(ctx context.Context, workspaceID int64) (string, error) {
+	w, err := h.queries.FindActiveWorkspace(ctx, workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return BoundSubjectOf(w), nil
+}
+
+// BoundSubjectOf is a row's bound subject: its token subject when it holds a token.
+func BoundSubjectOf(w store.Workspace) string {
+	if w.CommissionedTokenID == nil || strings.TrimSpace(*w.CommissionedTokenID) == "" ||
+		w.CommissionedTokenSubject == nil {
+		return ""
+	}
+	return *w.CommissionedTokenSubject
+}
+
+// dialBack reads who may dial back for a workspace's streams. A row that cannot be read is
+// nonce-only, as in Java.
+func (h *Host) dialBack(ctx context.Context, workspaceID int64) DialBack {
+	w, err := h.queries.FindActiveWorkspace(ctx, workspaceID)
+	if err != nil || w.CommissionedTokenID == nil || strings.TrimSpace(*w.CommissionedTokenID) == "" {
+		return DialBack{}
+	}
+	return DialBack{TokenBound: true, BoundSubject: daemonproto.V(w.CommissionedTokenSubject)}
+}
+
+// agentOnly reports whether the caller is judged as an agent: qits:agent without qits:system.
+func agentOnly(c *auth.Claims) bool {
+	return c != nil && c.HasRole(auth.RoleAgent) && !c.HasRole(auth.RoleSystem)
+}
+
+// ControlSocket serves /workspaces/daemon/{id} (DaemonControlSocket and DaemonAgentBindingCheck)
+// behind the route's role check (qits:system, qits:agent). An agent opens only the socket of the
+// workspace its token is bound to; anything else is 403 before the upgrade.
+func (h *Host) ControlSocket() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		segment := r.PathValue("id")
+		if segment == "stream" {
+			// The tunnel's prefix without a nonce, as DaemonStreamRoute answers it.
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		id, parseErr := strconv.ParseInt(segment, 10, 64)
+		claims := auth.ClaimsFrom(r.Context())
+		if agentOnly(claims) {
+			bound := ""
+			if parseErr == nil {
+				var err error
+				if bound, err = h.BoundSubject(r.Context(), id); err != nil {
+					h.log.Warn("could not read a workspace for its control socket", "workspace", id, "error", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			if bound == "" || claims.Subject != bound {
+				h.log.Warn("refused an agent control socket: not the identity bound to the workspace",
+					"subject", claims.Subject, "workspace", segment)
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+		if err != nil {
+			return
+		}
+		ws.SetReadLimit(controlReadLimit)
+		ctx := r.Context()
+		if parseErr != nil {
+			// Not a workspace: the socket stays open and unregistered, as in Java.
+			h.log.Warn("ignoring a workspace daemon connection on a non-numeric workspace id", "id", segment)
+			for {
+				if _, _, err := ws.Read(ctx); err != nil {
+					return
+				}
+			}
+		}
+		c := h.Registry.register(id, ws)
+		defer h.Registry.unregister(c)
+		defer ws.CloseNow()
+		for {
+			typ, data, err := ws.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ != websocket.MessageText {
+				continue
+			}
+			m, err := daemonproto.Decode(data)
+			if err != nil {
+				h.log.Debug("dropped an undecodable workspace daemon frame", "workspace", id, "error", err)
+				continue
+			}
+			h.Registry.onFrame(ctx, c, m)
+		}
+	})
+}
+
+// StreamRoute serves the dial-back, /workspaces/daemon/stream/<nonce>. validate checks a bearer
+// when one is sent: the role guard's Middleware with no roles.
+func (h *Host) StreamRoute(validate func(http.Handler) http.Handler) http.Handler {
+	return h.Tunnels.StreamHandler(validate)
+}

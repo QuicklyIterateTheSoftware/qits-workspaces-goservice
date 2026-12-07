@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
@@ -112,6 +113,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Bus:    bus,
 		Log:    log,
 	}
+	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

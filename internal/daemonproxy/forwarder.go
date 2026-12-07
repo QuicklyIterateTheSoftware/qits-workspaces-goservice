@@ -1,0 +1,159 @@
+// Package daemonproxy is the two proxies into a workspace daemon (the Java ContainerProxyRoute,
+// AgentProxyRoute and DaemonForwarder): /workspaces/container/<workspace id>/… forwards verbatim
+// to that workspace's daemon, /workspaces/agent/<agent id>/… to the daemon of the workspace the
+// agent is placed in, mapped onto the daemon's own paths. Both reach the daemon only through
+// its reverse tunnel, present the service's own bearer, and carry WebSocket upgrades as a raw
+// byte pipe.
+package daemonproxy
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Messages the Java routes answer.
+const (
+	msgNoWorkspace   = "No workspace here."
+	msgNotConnected  = "workspace daemon not connected"
+	msgUnreachable   = "The workspace container is not reachable — try restarting the workspace container."
+	msgLookupFailed  = "Workspace lookup failed."
+	msgAuthRequired  = "Authentication required."
+	msgNotYours      = "Not permitted to reach this workspace."
+	msgAgentNotYours = "Not permitted to reach this agent."
+	msgNoRoute       = "No such agent route"
+	msgNoAgent       = "No agent here."
+	msgWaiting       = "The agent is waiting for a workspace"
+	msgAgentLookup   = "Agent lookup failed."
+)
+
+// Roles that reach any workspace and any agent, whatever else they hold. Never the desk.
+var anyRoles = []string{"qits:system", "qits:admin", "qits:admin-agent"}
+
+// deskRoles read the GET routes of every agent.
+var deskRoles = []string{"qits:desk", "qits:desk-admin"}
+
+func hasAny(c *auth.Claims, roles []string) bool {
+	for _, r := range roles {
+		if c.HasRole(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// Proxies serves both routes.
+type Proxies struct {
+	host    *daemonhost.Host
+	queries *store.Queries
+	log     *slog.Logger
+}
+
+// New returns the proxies of host's daemons, reading rows from db.
+func New(host *daemonhost.Host, db store.DBTX, log *slog.Logger) *Proxies {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Proxies{host: host, queries: store.New(db), log: log}
+}
+
+// Routes are the proxies by their route patterns in internal/api.
+func (p *Proxies) Routes() map[string]http.Handler {
+	return map[string]http.Handler{
+		daemonhost.ContainerPrefix: p.Container(),
+		AgentPrefix:                p.Agent(),
+	}
+}
+
+func respond(w http.ResponseWriter, status int, msg string) {
+	app.JSON(w, status, app.Problem{Message: msg})
+}
+
+// forward carries r verbatim to the workspace's daemon.
+func (p *Proxies) forward(w http.ResponseWriter, r *http.Request, workspaceID int64) {
+	p.forwardTo(w, r, workspaceID, nil)
+}
+
+// forwardMapped carries r to the daemon path a route mapped it to (path unescaped and escaped),
+// with the inbound query.
+func (p *Proxies) forwardMapped(w http.ResponseWriter, r *http.Request, workspaceID int64, path, rawPath string) {
+	p.forwardTo(w, r, workspaceID, &url.URL{Path: path, RawPath: rawPath, RawQuery: r.URL.RawQuery})
+}
+
+// forwardTo carries r to the workspace's daemon, at target's path and query when set, or
+// answers why it cannot (DaemonForwarder.resolve and route). With no tunnel the row says which
+// absence it is: no ACTIVE workspace is 404, otherwise 503.
+func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID int64, target *url.URL) {
+	transport, err := p.host.Tunnels.Transport(r.Context(), workspaceID)
+	if err != nil {
+		_, err := p.queries.FindActiveWorkspace(r.Context(), workspaceID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			respond(w, http.StatusNotFound, msgNoWorkspace)
+		case err != nil:
+			p.log.Warn("workspace daemon proxy lookup failed", "workspace", workspaceID, "error", err)
+			respond(w, http.StatusBadGateway, msgLookupFailed)
+		default:
+			respond(w, http.StatusServiceUnavailable, msgNotConnected)
+		}
+		return
+	}
+	token := p.host.Client.Token
+	proxy := &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = daemonhost.DaemonAPIAuthority
+			pr.Out.Host = daemonhost.DaemonAPIAuthority
+			if target != nil {
+				pr.Out.URL.Path = target.Path
+				pr.Out.URL.RawPath = target.RawPath
+				pr.Out.URL.RawQuery = target.RawQuery
+			}
+			// The daemon's bearer is this service's: set, never the caller's.
+			pr.Out.Header.Set("Authorization", "Bearer "+token)
+		},
+		// Streams (a command's log, a terminal) are written as they come.
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			p.log.Debug("workspace daemon proxy failed", "workspace", workspaceID, "error", err)
+			respond(w, http.StatusBadGateway, msgUnreachable)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+// isUpgrade reports whether r asks for a WebSocket.
+func isUpgrade(r *http.Request) bool {
+	for _, v := range r.Header.Values("Upgrade") {
+		for _, token := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "websocket") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// refuse answers a refusal and logs who was refused: subject and roles, never a credential.
+func (p *Proxies) refuse(w http.ResponseWriter, status int, msg string, c *auth.Claims, what string, id any) {
+	subject, roles := "", []string(nil)
+	if c != nil {
+		subject, roles = c.Subject, c.Groups
+	}
+	p.log.Info("refused the "+what+" proxy", "status", status, "subject", subject, "roles", roles, what, id)
+	respond(w, status, msg)
+}
