@@ -9,8 +9,9 @@ roles as the Java service does, and answers each route with 501 until the task t
 route lands. The schema and its queries are in place (qits-3340); see "Database". The workspace
 lifecycle is in place (qits-3341); see "Workspace lifecycle".
 
-It serves `workspaces-go.qits.<domain>` while the Java service keeps `workspaces.qits.<domain>`
-(qits-3352 moves the name at the cutover).
+It serves `workspaces.qits.<domain>` and, while the Java service still runs on
+`workspaces-java.qits.<domain>`, forwards to it what it still owns (see "The drain"). The deployment
+sets `QITS_WORKSPACES_DAEMON_HOST=workspaces` and `QITS_WORKSPACES_JAVA_URL`.
 
 ## Routes
 
