@@ -20,9 +20,11 @@ package drain
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,8 +63,7 @@ type Options struct {
 	Log    *slog.Logger
 	// ToggleCache is how long the toggle's answer is kept; ToggleCache when zero.
 	ToggleCache time.Duration
-	// Forward carries forwarded requests; a plain HTTP/1.1 transport when nil (WebSocket
-	// upgrades need HTTP/1.1).
+	// Forward carries forwarded requests; javaTransport(nil) when nil.
 	Forward http.RoundTripper
 }
 
@@ -120,11 +121,7 @@ func New(o Options) (*Drain, error) {
 	}
 	forward := o.Forward
 	if forward == nil {
-		t := http.DefaultTransport.(*http.Transport).Clone()
-		t.ForceAttemptHTTP2 = false
-		t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
-		t.ResponseHeaderTimeout = 5 * time.Minute
-		forward = t
+		forward = javaTransport(nil)
 	}
 	javaOrigin := java.Scheme + "://" + java.Host
 	return &Drain{
@@ -139,6 +136,53 @@ func New(o Options) (*Drain, error) {
 		transport: forward,
 		log:       log,
 	}, nil
+}
+
+// javaTransport carries requests to the Java service through the edge, with the platform's trust
+// (the system roots, or roots when not nil, for tests). A plain request offers h2 and http/1.1 in
+// its TLS handshake, as httpx's clients do. A WebSocket upgrade needs HTTP/1.1, so it goes on a
+// transport that offers http/1.1 by name: a handshake that offers no protocol at all makes the edge
+// answer in h2, which an HTTP/1.1 client cannot read. net/http offers none for an upgrade (it
+// clears NextProtos), so that transport makes its own TLS handshake.
+func javaTransport(roots *x509.CertPool) http.RoundTripper {
+	plain := http.DefaultTransport.(*http.Transport).Clone()
+	plain.ResponseHeaderTimeout = 5 * time.Minute
+	plain.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	plain.ForceAttemptHTTP2 = true
+
+	upgrade := http.DefaultTransport.(*http.Transport).Clone()
+	upgrade.ResponseHeaderTimeout = 5 * time.Minute
+	upgrade.ForceAttemptHTTP2 = false
+	upgrade.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	upgrade.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := dialer.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		conn := tls.Client(raw, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12, ServerName: host,
+			NextProtos: []string{"http/1.1"}})
+		if err := conn.HandshakeContext(ctx); err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+	return byUpgrade{plain: plain, upgrade: upgrade}
+}
+
+// byUpgrade sends a request that asks for a protocol upgrade on upgrade, any other on plain.
+type byUpgrade struct{ plain, upgrade http.RoundTripper }
+
+func (b byUpgrade) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("Upgrade") != "" {
+		return b.upgrade.RoundTrip(r)
+	}
+	return b.plain.RoundTrip(r)
 }
 
 // origin checks that raw is an http(s) origin with no path, and answers it without a trailing
