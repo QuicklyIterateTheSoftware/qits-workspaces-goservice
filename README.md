@@ -1,20 +1,93 @@
-# This repository
+# qits-workspaces-goservice
 
-> Replace this file with a description of what this component is and does.
+qits-workspaces, rewritten in Go (epic qits-3328): the Java service's (`qits-workspaces-service`)
+API, with every workspace container started by a runner through a qits-system lease. It has no
+Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07).
 
-This is a **component repository** of a qits project. It was created blank and attached to its
-project's wrapper repository as a submodule, at `components/<component>/<repository>` — the
-directory says which component it belongs to, and its name tells a reader the role it plays
-(`-service`, `-daemon`, `-frontend`, `-app`, `-cli`, `-oci`, `-javalib`/`-jslib`). The name decides
-nothing: what kind of component it is is stated in `.config/qits/repository.yml`
-(`repository: { archetype: DAEMON }`) or when it is created.
+**This is the skeleton (qits-3339).** The service starts, migrates its databases, checks every
+caller's roles as the Java service does, and answers each route with 501 until the task that
+implements the route lands. Its database is still empty (qits-3340 adds the schema).
 
-The wrapper is the project: a repository that is not one of its `.gitmodules` entries is not part of
-the project, and reconciling the wrapper is what puts a stray one back.
+It serves `workspaces-go.qits.<domain>` while the Java service keeps `workspaces.qits.<domain>`
+(qits-3352 moves the name at the cutover).
 
-## Files
+## Routes
 
-- `.config/qits/repository.yml` — this repository's qits configuration: its actions and bootstrap
-  chain. It is read in-container per workspace from your branch's checkout, so editing it is an
-  ordinary commit.
-- `.gitignore` — build output and local state, per language. Add yours as the component grows.
+Every route of the Java service, under the same path. `internal/api` holds them as one table per
+Java controller, each route with the roles of its `@RolesAllowed` and the task that implements it.
+
+| Routes | Count | Task |
+|---|---|---|
+| `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
+| `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 |
+| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
+| sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 |
+| `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
+| branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 |
+| `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
+
+A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
+roles 403, and the idp out of reach 503. Then it answers 501 with the Java service's error body,
+`{"message": "Not implemented yet: qits-3344 brings this route.", "code": "NOT_IMPLEMENTED"}`.
+
+## Who may do what
+
+- **A caller proves itself with an idp bearer** (`Authorization: Bearer`), checked by
+  qits-integrations-golib `auth`.
+- **Each route admits the roles its Java controller names**: the method's `@RolesAllowed`, else the
+  class's. The raw routes admit what their Java classes check by hand: the control socket
+  `qits:system` and `qits:agent`; the container proxy `qits:admin`, `qits:admin-agent` and
+  `qits:agent`; the agent proxy those and `qits:desk`, `qits:desk-admin`.
+- **`qits:system` may use every API** (owner ruling, qits-3092).
+- **The daemon's stream tunnel** (`/workspaces/daemon/stream/<nonce>`) checks no bearer: the nonce
+  is its authentication, as in Java.
+- What a role alone cannot say (an agent reaches only its own workspace, the desk only its own
+  project) comes with each route's task.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `QITS_RESOURCE_DB_*` | Required. The service's own database. |
+| `QITS_RESOURCE_EVENTSTREAM_*` | Required. The eventstream outbox's database. |
+| `QITS_RESOURCE_IDP_URL`, `_CLIENT_ID`, `_CLIENT_SECRET` | Required (the URL, or `QITS_DOMAIN`). The service's idp client. |
+| `QITS_HTTP_ADDR` | Where it listens. Default `:8080`. |
+| `QITS_WORKSPACES_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
+
+A missing required setting stops the start, with an error that names it. There is no flag that
+lets the service start without them.
+
+Events name the publisher `qits-workspaces-goservice`, fixed.
+
+## Building and tests
+
+    go vet ./... && go test ./...
+
+- No test skips (owner ruling): a test runs or fails. The tests that need Postgres start an
+  embedded one per package with qits-integrations-golib's `pgtest`. They need `QITS_DOMAIN` and
+  go's credential for qits-mirror (`GOAUTH`, unset means netrc); see `pgtest` in
+  qits-integrations-golib's README.
+- `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
+  `qits:system` 501.
+- The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
+  migration.
+- The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
+
+## Contracts
+
+Declared in `.config/qits/release.yml` and checked by qits-integrations-golib's `contracts` package
+from `internal/contracts`. While every route answers 501 only this is declared:
+
+- **This service's own pacts.** Every outbound call is a library's: the idp calls of `auth` and the
+  publish of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a
+  call no pact covers.
+- **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
+  hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
+  `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's
+  golden-master coverage gate (qits-1940) refuses a release whose `docs/openapi.yml` has an
+  operation with no golden master.
+
+qits-3348 adds the rest: the consumers' pacts (`provider: qits-workspaces-service`), the Java
+golden masters, `docs/openapi.yml` and its `@apidocs` artifact.
+
+Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.

@@ -1,0 +1,36 @@
+# How qits-deployments deploys this repository. It reads this file from the git host at the built
+# sha, so the answer travels with the commit.
+#
+# The application name is derived from the repository: qits-workspaces-goservice (image
+# qits/qits-workspaces-goservice, databases qits_workspaces_goservice and
+# qits_workspaces_goservice_eventstream, idp client <env>-qits-workspaces-goservice). Nothing of the
+# Java service's databases is reused (owner ruling 2026-12-04).
+
+# ITS OWN HOST WHILE BOTH SERVICES RUN (epic qits-3328): workspaces-go.qits.<domain>. The Java
+# service keeps workspaces.qits.<domain> until the cutover (qits-3352). The edge picks the
+# application by host name alone, so the same route prefix as the Java service never reaches this
+# service on the Java service's name.
+host: workspaces-go
+
+# The Java service's prefix: /workspaces/api (REST), /workspaces/q (health, OpenAPI), and the
+# daemon's sockets and the proxies under /workspaces/daemon, /workspaces/container and
+# /workspaces/agent.
+routes: /workspaces
+
+# PRIVATE, as the Java service: served by the private edges only.
+exposure: private
+
+health_path: /workspaces/q/health/ready
+
+# START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
+# so two processes during a deploy are safe.
+update_order: start-first
+
+# THE MEMORY CEILING. One Go process that serves 501s: the githost goservice's first cap. Raise it
+# as the tasks of epic qits-3328 add work, from measured use (container.memory.anon).
+memory: 256m
+
+# The service's own database (empty until qits-3340), the eventstream outbox's database, and its own
+# idp service client. No Docker socket and no qits-containers client: every workspace is placed
+# through a qits-system lease (owner ruling 2026-12-07).
+resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_eventstream, idp:client

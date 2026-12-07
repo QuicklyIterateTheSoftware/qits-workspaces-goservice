@@ -1,0 +1,3625 @@
+# The API of qits-workspaces-goservice: the Java qits-workspaces-service's document, every route
+# included. Its schemas are Java's. contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+openapi: 3.1.0
+components:
+  schemas:
+    AddAttachmentRequest:
+      type: object
+      properties:
+        mimeType:
+          type: string
+        label:
+          type: string
+          pattern: \S
+        source:
+          type: string
+          pattern: \S
+        dataBase64:
+          type: string
+          pattern: \S
+      required:
+      - label
+      - source
+      - dataBase64
+    AgentActivityState:
+      type: string
+      enum:
+      - IDLE
+      - BUSY
+      - WAITING
+      - ENDED
+    AgentDto:
+      type: object
+      properties:
+        agentId:
+          type: string
+        workspaceRowId:
+          type: integer
+          format: int64
+        repositoryId:
+          type: string
+        workId:
+          type: string
+        entityId:
+          type: string
+        ticketId:
+          type: string
+        epicId:
+          type: string
+        wrapperBranch:
+          type: string
+        branches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Branch"
+        state:
+          $ref: "#/components/schemas/AgentState"
+        runState:
+          $ref: "#/components/schemas/AgentRunState"
+        admin:
+          type: boolean
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
+        sessionId:
+          type: string
+        entityTitle:
+          type: string
+        entityStatus:
+          type: string
+        entityBlocked:
+          type: boolean
+        activity:
+          $ref: "#/components/schemas/AgentActivityState"
+        waitingSince:
+          $ref: "#/components/schemas/Instant"
+        waitingOn:
+          type: string
+        waitingOnSince:
+          $ref: "#/components/schemas/Instant"
+        lastActivityAt:
+          $ref: "#/components/schemas/Instant"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        obsoleteAt:
+          $ref: "#/components/schemas/Instant"
+        removedAt:
+          $ref: "#/components/schemas/Instant"
+        startRefusal:
+          type: string
+        startRefusedAt:
+          $ref: "#/components/schemas/Instant"
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/WaitView"
+        attention:
+          $ref: "#/components/schemas/Attention"
+        blockedAt:
+          $ref: "#/components/schemas/Instant"
+        deskAskedAt:
+          $ref: "#/components/schemas/Instant"
+        phase:
+          $ref: "#/components/schemas/AgentPhase"
+        phaseSince:
+          $ref: "#/components/schemas/Instant"
+        phaseDetail:
+          type: string
+        slot:
+          $ref: "#/components/schemas/AgentSlot"
+    AgentHarness:
+      type: string
+      enum:
+      - CLAUDE
+      - KIMI
+    AgentLaunch:
+      type: string
+      enum:
+      - SCHEDULED
+      - SKIPPED_RUNNING
+      - QUEUED
+    AgentPhase:
+      type: string
+      enum:
+      - QUEUED
+      - PROVISIONING
+      - STARTING
+      - READY
+    AgentRunState:
+      type: string
+      enum:
+      - QUEUED
+      - RUNNING
+      - YIELDED
+      - STOPPED
+    AgentSlot:
+      type: string
+      enum:
+      - HELD
+      - QUEUED
+      - NONE
+    AgentState:
+      type: string
+      enum:
+      - ACTIVE
+      - OBSOLETE
+      - REMOVED
+    AgentWaitState:
+      type: string
+      enum:
+      - OPEN
+      - MATCHED
+      - TIMED_OUT
+      - BROKEN
+      - CANCELLED
+    ApiError:
+      description: "The error envelope: a message, plus a reason or a code on a 409."
+      type: object
+      properties:
+        message:
+          type: string
+          description: "What went wrong, in words. Always present."
+        reason:
+          $ref: "#/components/schemas/Reason"
+          description: "Which refusal this is. Present on the 409s the release and\
+            \ integrate flows raise, absent on every other error. A value a client\
+            \ does not recognise is shown as the message verbatim."
+          type: string
+        conflicts:
+          type: array
+          items:
+            type: string
+          description: The conflicted paths. Present only for CONFLICT and MERGE_CONFLICT.
+        code:
+          type: string
+          description: "The refusal's own name, where it has one (e.g. TARGET_UNAVAILABLE).\
+            \ Absent otherwise."
+    ArchivedSessionDto:
+      type: object
+      properties:
+        sessionId:
+          type: string
+        startedAt:
+          $ref: "#/components/schemas/Instant"
+        endedAt:
+          $ref: "#/components/schemas/Instant"
+        messageCount:
+          type: integer
+          format: int32
+        subagents:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArchivedSubagentDto"
+    ArchivedSubagentDto:
+      type: object
+      properties:
+        agentId:
+          type: string
+        agentType:
+          type: string
+        description:
+          type: string
+        messageCount:
+          type: integer
+          format: int32
+    Attention:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+          - WAIT_SUBJECT_PASSED
+          - BLOCKED_NO_DESK
+          - IDLE_NO_WAIT
+          - WAIT_OVERDUE
+          - TARGET_LOGIN_ABSENT
+        reason:
+          type: string
+        since:
+          $ref: "#/components/schemas/Instant"
+        waitId:
+          type: string
+    Branch:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        branch:
+          type: string
+        sha:
+          type: string
+        pushedAt:
+          $ref: "#/components/schemas/Instant"
+    BranchSweepReport:
+      type: object
+      properties:
+        dryRun:
+          type: boolean
+        repositoriesExamined:
+          type: integer
+          format: int32
+        branchesExamined:
+          type: integer
+          format: int32
+        removed:
+          type: array
+          items:
+            $ref: "#/components/schemas/SweptBranch"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/SweepError"
+    CleanupBranchRequest:
+      type: object
+      required:
+      - branch
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        result:
+          type: string
+    CreateAgentRequest:
+      type: object
+      required:
+      - repositoryId
+      - workId
+      properties:
+        repositoryId:
+          type: string
+          pattern: \S
+        workId:
+          type: string
+          pattern: \S
+        entityId:
+          type: string
+        kind:
+          type: string
+        wrapperBranch:
+          type: string
+        admin:
+          type: boolean
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
+        instruction:
+          type: string
+    CreateProjectAgentWaitRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          description: "What the agent calls the wait; default: the selection in one\
+            \ line, or `timer until <expiresAt>` for a timer"
+        selection:
+          $ref: "#/components/schemas/EventSelection"
+          type: object
+        timeout:
+          type: string
+          description: "ISO-8601; none = the platform's ceiling of 8 hours; at most\
+            \ 24 hours (PT24H). With no selection (left out, or null) it declares\
+            \ a timer, which closes TIMED_OUT when the timeout passes. A timer needs\
+            \ a timeout."
+          examples:
+          - PT2H
+        work:
+          type: string
+          description: "The work item the wait is held for, by qualified id or uuid:\
+            \ an EPIC or a TICKET of the caller's project. The item reads `waiting\
+            \ on <label>` while the wait is open."
+          examples:
+          - qits-123
+      required:
+      - work
+    CreateWaitRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          description: "What the agent calls the wait; default: the selection in one\
+            \ line, or `timer until <expiresAt>` for a timer"
+        selection:
+          $ref: "#/components/schemas/EventSelection"
+          type: object
+        timeout:
+          type: string
+          description: "ISO-8601; none = the platform's ceiling of 8 hours; at most\
+            \ 24 hours (PT24H). With no selection (left out, or null) it declares\
+            \ a timer (qits-2309): it never matches an event, and closes TIMED_OUT,\
+            \ waking its holder, when the timeout passes. A timer needs a timeout."
+          examples:
+          - PT2H
+    DeliverTurnRequest:
+      type: object
+      required:
+      - workId
+      - text
+      properties:
+        workId:
+          type: string
+          pattern: \S
+        text:
+          type: string
+          pattern: \S
+        compactFirst:
+          type: boolean
+    Delivery:
+      type: object
+      properties:
+        agentId:
+          type: string
+        delivered:
+          type: boolean
+        launched:
+          type: boolean
+        resumed:
+          type: boolean
+        detail:
+          type: string
+    DiscardAgentRequest:
+      type: object
+      properties:
+        force:
+          type: boolean
+    DiscardWorkspaceRequest:
+      type: object
+      properties:
+        result:
+          type: string
+    Dispatch:
+      type: object
+      properties:
+        agent:
+          $ref: "#/components/schemas/AgentDto"
+        fresh:
+          type: boolean
+        agentLaunch:
+          $ref: "#/components/schemas/AgentLaunch"
+        agentIdentity:
+          type: string
+    DispatchAgentRequest:
+      type: object
+      required:
+      - repositoryId
+      - wrapperBranch
+      - workId
+      properties:
+        repositoryId:
+          type: string
+          pattern: \S
+        wrapperBranch:
+          type: string
+          pattern: \S
+        workId:
+          type: string
+          pattern: \S
+        entityId:
+          type: string
+        entityTitle:
+          type: string
+        entityStatus:
+          type: string
+        entityBlocked:
+          type: boolean
+        ticketId:
+          type: string
+        epicId:
+          type: string
+        admin:
+          type: boolean
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
+        instruction:
+          type: string
+    EntityMark:
+      type: object
+      properties:
+        agentId:
+          type: string
+        applied:
+          type: boolean
+    Entry:
+      type: object
+      properties:
+        agent:
+          $ref: "#/components/schemas/AgentDto"
+    Entry1:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceDto"
+    Entry2:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceHistoryDto"
+    EventSelection:
+      description: "qits-eventstream's EventSelection: the event name, matched exactly,\
+        \ and `when` groups (ORed) of conditions (ANDed). Empty `when` = every event\
+        \ of that name."
+      type: object
+      required:
+      - event
+      properties:
+        event:
+          type: string
+          examples:
+          - ReleaseRequestStateChanged
+          - BranchDeliveryChanged
+        when:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: "#/components/schemas/EventSelectionCondition"
+    EventSelectionCondition:
+      type: object
+      required:
+      - path
+      - op
+      properties:
+        path:
+          type: string
+          description: "Dot path; `name[]` = some element of the array"
+        op:
+          type: string
+          enum:
+          - exact
+          - prefix
+          - exists
+        value:
+          description: A string for exact and prefix; true or false for exists (false
+            = absent)
+          type: string
+    Instant:
+      type: string
+      format: date-time
+      examples:
+      - 2022-03-10T16:15:50Z
+    Interrupt:
+      type: object
+      properties:
+        agentId:
+          type: string
+        interrupted:
+          type: boolean
+        detail:
+          type: string
+    LaunchPin:
+      type: object
+      properties:
+        image:
+          type: string
+        version:
+          type: string
+        launches:
+          type: string
+    LaunchPins:
+      type: object
+      properties:
+        generatedAt:
+          $ref: "#/components/schemas/Instant"
+        pins:
+          type: array
+          items:
+            $ref: "#/components/schemas/LaunchPin"
+    MarkBlockedRequest:
+      type: object
+      required:
+      - workId
+      properties:
+        workId:
+          type: string
+          pattern: \S
+        blocked:
+          type: boolean
+        blockSource:
+          type: string
+        blockedBy:
+          type: string
+    MarkEntityRequest:
+      type: object
+      required:
+      - workId
+      - blocked
+      properties:
+        workId:
+          type: string
+          pattern: \S
+        title:
+          type: string
+        status:
+          type: string
+        blocked:
+          type: boolean
+        blockSource:
+          type: string
+        blockedBy:
+          type: string
+    MergeBranchRequest:
+      type: object
+      required:
+      - source
+      properties:
+        source:
+          type: string
+          pattern: \S
+        target:
+          type: string
+        result:
+          type: string
+    ProjectAgentWaitList:
+      type: object
+      properties:
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectAgentWaitView"
+    ProjectAgentWaitView:
+      type: object
+      properties:
+        id:
+          type: string
+        agentId:
+          type: string
+        label:
+          type: string
+        selection:
+          $ref: "#/components/schemas/EventSelection"
+          type: object
+        state:
+          $ref: "#/components/schemas/AgentWaitState"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        expiresAt:
+          $ref: "#/components/schemas/Instant"
+          description: "When it times out: the timeout it asked for, else the platform's\
+            \ ceiling of 8 h"
+          type: string
+        matchedEventId:
+          type: string
+        closedAt:
+          $ref: "#/components/schemas/Instant"
+        subjectKind:
+          type: string
+          description: "What the selection waits on; TIMER for a timer, whose selection\
+            \ is null"
+          enum:
+          - RELEASE_REQUEST
+          - CI_RUN
+          - WORK_ITEM
+          - COMMENTS
+          - BRANCH
+          - OTHER
+          - TIMER
+        subjectRef:
+          type: string
+          description: The subject's id as the selection names it; null for OTHER
+            and TIMER
+        subjectId:
+          type: string
+          description: "The subject's uuid, once resolved"
+        subjectQualifiedId:
+          type: string
+          description: "The subject's qualified id, once resolved; null for a run"
+        targetStates:
+          type: array
+          items:
+            type: string
+          description: The states the selection waits for; empty when it names none
+        subjectState:
+          type: string
+          description: The subject's last known state
+        subjectStateAt:
+          $ref: "#/components/schemas/Instant"
+          description: When that state was seen to begin
+          type: string
+        subjectExpectedBy:
+          $ref: "#/components/schemas/Instant"
+          description: "Runs only: when the run should have finished"
+          type: string
+        subjectError:
+          type: string
+          description: The last failure to look the subject up
+        brokenReason:
+          type: string
+          description: Why the wait is BROKEN; null in every other state
+        work:
+          type: string
+          description: "The work item the wait is held for, by its qualified id"
+          examples:
+          - qits-123
+        workId:
+          type: string
+          description: That work item's uuid
+    PromptAgentRequest:
+      type: object
+      required:
+      - text
+      properties:
+        text:
+          type: string
+          pattern: \S
+        compactFirst:
+          type: boolean
+    PromptAttachmentSource:
+      type: string
+      enum:
+      - SKETCH
+      - PASTE
+    Reason:
+      type: string
+      enum:
+      - CONFLICT
+      - MERGE_CONFLICT
+      - NOT_FAST_FORWARD
+      - ALREADY_INTEGRATED
+      - PUSH_REJECTED
+      - RELEASE_REQUIRED
+    Resolution:
+      type: object
+      properties:
+        resolved:
+          type: boolean
+        agentIds:
+          type: array
+          items:
+            type: string
+    ResolveReleasedBranchRequest:
+      type: object
+      required:
+      - branch
+      properties:
+        branch:
+          type: string
+          pattern: \S
+        target:
+          type: string
+        commit:
+          type: string
+        result:
+          type: string
+    Response:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: string
+    Response1:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArchivedSessionDto"
+    Response10:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceDto"
+        technicalProcessId:
+          type: string
+    Response11:
+      type: object
+      properties:
+        success:
+          type: boolean
+    Response12:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentDto"
+    Response13:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceHistoryDetailDto"
+    Response14:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry2"
+    Response15:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceHistoryDetailDto"
+    Response16:
+      type: object
+      properties:
+        id:
+          type: string
+        mimeType:
+          type: string
+        label:
+          type: string
+        source:
+          $ref: "#/components/schemas/PromptAttachmentSource"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+    Response17:
+      type: object
+      properties:
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspacePromptAttachmentDataDto"
+    Response18:
+      type: object
+      properties:
+        draft:
+          $ref: "#/components/schemas/WorkspacePromptDraftDto"
+    Response19:
+      type: object
+      properties:
+        draft:
+          $ref: "#/components/schemas/WorkspacePromptDraftDto"
+    Response2:
+      type: object
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentDto"
+    Response3:
+      type: object
+      properties:
+        technicalProcessId:
+          type: string
+    Response4:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry"
+    Response5:
+      type: object
+      properties:
+        commitHash:
+          type: string
+        hasConflicts:
+          type: boolean
+        output:
+          type: string
+        cleanedUp:
+          type: boolean
+    Response6:
+      type: object
+      properties:
+        success:
+          type: boolean
+    Response7:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceDto"
+        technicalProcessId:
+          type: string
+        affectedAgentIds:
+          type: array
+          items:
+            type: string
+    Response8:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry1"
+    Response9:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkspaceDto"
+    SavePromptDraftRequest:
+      type: object
+      required:
+      - content
+      properties:
+        content:
+          type: string
+        serializedPrompt:
+          type: string
+    SweepBranchesRequest:
+      type: object
+      properties:
+        dryRun:
+          type: boolean
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/SweepRepository"
+        keepPrefixes:
+          type: array
+          items:
+            type: string
+      required:
+      - repositories
+    SweepError:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        branch:
+          type: string
+        error:
+          type: string
+    SweepRepository:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        mainBranch:
+          type: string
+    SweptBranch:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        repositoryName:
+          type: string
+        branch:
+          type: string
+    UUID:
+      type: string
+      format: uuid
+      pattern: "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
+    UpdateHistoryRequest:
+      type: object
+      properties:
+        preamble:
+          type: string
+        result:
+          type: string
+    WaitList:
+      type: object
+      properties:
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/WaitView"
+    WaitView:
+      type: object
+      properties:
+        id:
+          type: string
+        agentId:
+          type: string
+        label:
+          type: string
+        selection:
+          $ref: "#/components/schemas/EventSelection"
+          type: object
+        state:
+          $ref: "#/components/schemas/AgentWaitState"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        expiresAt:
+          $ref: "#/components/schemas/Instant"
+          description: "When it times out: the timeout it asked for, else the platform's\
+            \ ceiling of 8 h; never null on a wait declared since qits-1961"
+          type: string
+        matchedEventId:
+          type: string
+        closedAt:
+          $ref: "#/components/schemas/Instant"
+        subjectKind:
+          type: string
+          description: "What the selection waits on; TIMER for a timer (qits-2309),\
+            \ whose selection is null"
+          enum:
+          - RELEASE_REQUEST
+          - CI_RUN
+          - WORK_ITEM
+          - COMMENTS
+          - BRANCH
+          - OTHER
+          - TIMER
+        subjectRef:
+          type: string
+          description: The subject's id as the selection names it; null for OTHER
+            and TIMER
+        subjectId:
+          type: string
+          description: "The subject's uuid, once resolved"
+        subjectQualifiedId:
+          type: string
+          description: "The subject's qualified id, once resolved; null for a run"
+        targetStates:
+          type: array
+          items:
+            type: string
+          description: The states the selection waits for; empty when it names none
+        subjectState:
+          type: string
+          description: The subject's last known state
+        subjectStateAt:
+          $ref: "#/components/schemas/Instant"
+          description: When that state was seen to begin
+          type: string
+        subjectExpectedBy:
+          $ref: "#/components/schemas/Instant"
+          description: "Runs only: when the run should have finished"
+          type: string
+        subjectError:
+          type: string
+          description: The last failure to look the subject up
+        brokenReason:
+          type: string
+          description: "Why the wait is BROKEN: its subject, looked up, can no longer\
+            \ reach what it waits for; null in every other state"
+    WorkItemWorkspaceDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        workId:
+          type: string
+        qualifiedId:
+          type: string
+        repositoryId:
+          type: string
+        workspaceId:
+          type: string
+        branch:
+          type: string
+        status:
+          type: string
+        runtimeStatus:
+          type: string
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        resolvedAt:
+          $ref: "#/components/schemas/Instant"
+    WorkItemWorkspaceEntry:
+      type: object
+      properties:
+        workspace:
+          $ref: "#/components/schemas/WorkItemWorkspaceDto"
+    WorkItemWorkspaces:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkItemWorkspaceEntry"
+    WorkspaceDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        workspaceId:
+          type: string
+        parent:
+          type: string
+        branch:
+          type: string
+        repositoryMainBranch:
+          type: string
+        ahead:
+          type: integer
+          format: int32
+        behind:
+          type: integer
+          format: int32
+        conflictsWithParent:
+          type: boolean
+        status:
+          $ref: "#/components/schemas/WorkspaceStatus"
+        runtimeStatus:
+          $ref: "#/components/schemas/WorkspaceRuntimeStatus"
+        runtimeError:
+          type: string
+        clean:
+          type: boolean
+        agentActivity:
+          $ref: "#/components/schemas/AgentActivityState"
+        preamble:
+          type: string
+        ticketId:
+          type: string
+        epicId:
+          type: string
+        result:
+          type: string
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        resolvedAt:
+          $ref: "#/components/schemas/Instant"
+        daemonConnectedAt:
+          $ref: "#/components/schemas/Instant"
+        daemonVersion:
+          type: string
+        daemonBuildTime:
+          $ref: "#/components/schemas/Instant"
+        daemonOutdated:
+          type: boolean
+        admin:
+          type: boolean
+        placement:
+          $ref: "#/components/schemas/WorkspacePlacement"
+        leaseId:
+          $ref: "#/components/schemas/UUID"
+        targetId:
+          $ref: "#/components/schemas/UUID"
+        oomKills:
+          type: integer
+          format: int64
+        oomScope:
+          type: string
+        queuedAt:
+          $ref: "#/components/schemas/Instant"
+        affectedAgentIds:
+          type: array
+          items:
+            type: string
+    WorkspaceEventDto:
+      type: object
+      properties:
+        type:
+          $ref: "#/components/schemas/WorkspaceEventType"
+        branch:
+          type: string
+        parent:
+          type: string
+        target:
+          type: string
+        commit:
+          type: string
+        note:
+          type: string
+        at:
+          $ref: "#/components/schemas/Instant"
+    WorkspaceEventType:
+      type: string
+      enum:
+      - CREATED
+      - MERGED
+      - UPDATED_FROM_PARENT
+      - INTEGRATED
+      - ABANDONED
+    WorkspaceHistoryDetailDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        workspaceId:
+          type: string
+        parent:
+          type: string
+        status:
+          $ref: "#/components/schemas/WorkspaceStatus"
+        preamble:
+          type: string
+        result:
+          type: string
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        resolvedAt:
+          $ref: "#/components/schemas/Instant"
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceEventDto"
+        placement:
+          $ref: "#/components/schemas/WorkspacePlacement"
+    WorkspaceHistoryDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        workspaceId:
+          type: string
+        parent:
+          type: string
+        status:
+          $ref: "#/components/schemas/WorkspaceStatus"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        resolvedAt:
+          $ref: "#/components/schemas/Instant"
+    WorkspacePlacement:
+      type: string
+      enum:
+      - DIRECT
+      - TARGET
+    WorkspacePromptAttachmentDataDto:
+      type: object
+      properties:
+        id:
+          type: string
+        mimeType:
+          type: string
+        label:
+          type: string
+        source:
+          $ref: "#/components/schemas/PromptAttachmentSource"
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        dataBase64:
+          type: string
+    WorkspacePromptDraftDto:
+      type: object
+      properties:
+        content:
+          type: string
+        serializedPrompt:
+          type: string
+        promptVersion:
+          type: integer
+          format: int64
+        lastRunAt:
+          $ref: "#/components/schemas/Instant"
+        lastRunPromptVersion:
+          type: integer
+          format: int64
+        lastRunCommandId:
+          type: string
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
+    WorkspaceRuntimeStatus:
+      type: string
+      enum:
+      - RUNNING
+      - STOPPED
+      - PROVISIONING
+      - FAILED
+      - QUEUED
+      - UNAVAILABLE
+    WorkspaceStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - INTEGRATED
+      - ABANDONED
+  securitySchemes:
+    SecurityScheme:
+      type: openIdConnect
+      openIdConnectUrl: http://dev-qits-idp:8080/idp/.well-known/openid-configuration
+      description: Authentication
+paths:
+  /workspaces/api/agent-dispatches:
+    post:
+      operationId: dispatchAgent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DispatchAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: "Dispatched. `fresh:false` means the work item already had\
+            \ an ACTIVE agent and it was answered — a re-press, not an error. `agentLaunch`\
+            \ is SCHEDULED (the agent has a workspace and starts, or hears the instruction,\
+            \ once its daemon answers), SKIPPED_RUNNING (it was already running; the\
+            \ instruction was not sent) or QUEUED (no workspace slot is free; `agent.workspaceRowId`\
+            \ is null until one is). `agentIdentity` is the subject of the agent's\
+            \ own credential; null while it holds none."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dispatch"
+        "400":
+          description: "A blank repository, wrapper branch or work item, a branch\
+            \ git will not take, or `admin: true` (admin agents come only from `POST\
+            \ /workspaces/api/agents`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such repository. Nothing was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            repository's project. Nothing was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Dispatch
+      tags:
+      - Agent Dispatch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agent-dispatches/blocked:
+    post:
+      operationId: markAgentDispatchBlocked
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkBlockedRequest"
+        required: true
+      responses:
+        "200":
+          description: "Answered. `agentId: null` means no agent works on the item;\
+            \ `applied` says whether the running harness took the marker live. Never\
+            \ creates or starts anything."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityMark"
+        "400":
+          description: A blank work item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            item's ACTIVE agent's project. Nothing was marked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Blocked
+      tags:
+      - Agent Dispatch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agent-dispatches/delivery:
+    post:
+      operationId: deliverAgentTurn
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeliverTurnRequest"
+        required: true
+      responses:
+        "200":
+          description: "Answered. `agentId: null` means no agent works on the item:\
+            \ nothing was said and nothing created — a normal outcome. Otherwise one\
+            \ of `delivered` (queued for the running agent: said once it is not busy,\
+            \ or after the launch window), `launched` (its first turn, once it starts)\
+            \ or `resumed` (a yielded agent resumes to hear it). A STOPPED agent is\
+            \ not started by this door (qits-1970): the turn waits on it until a person\
+            \ prompts or restarts it or the item is dispatched again (qits-1973),\
+            \ answered `delivered` and neither `launched` nor `resumed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "400":
+          description: A blank work item or text.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            item's ACTIVE agent's project. Nothing was said.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Deliver
+      tags:
+      - Agent Dispatch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agent-dispatches/entity:
+    post:
+      operationId: markAgentDispatchEntity
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkEntityRequest"
+        required: true
+      responses:
+        "200":
+          description: "Answered. `agentId: null` means no agent works on the item\
+            \ and nothing was stored; otherwise the facts are stored on the agent\
+            \ (the cleanup sweep reads the status), and `applied` says whether its\
+            \ running harness took them live."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityMark"
+        "400":
+          description: "A blank work item, or a missing or non-boolean `blocked`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            item's ACTIVE agent's project. Nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Entity
+      tags:
+      - Agent Dispatch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agent-dispatches/references:
+    get:
+      operationId: listAgentDispatchReferences
+      parameters:
+      - name: epicId
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+      - name: ticketId
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+      - name: workId
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response4"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: References
+      tags:
+      - Agent Dispatch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/agents:
+    get:
+      summary: "Agents, newest first, each filter optional"
+      description: "Each agent carries its OPEN waits (`waits`, oldest first, with\
+        \ what each waits on) and what it needs a person for (`attention`, null when\
+        \ nothing)."
+      operationId: listAgents
+      parameters:
+      - description: "A project's uuid: only the agents whose repository is that project's.\
+          \ A repository whose project cannot be named is in none."
+        name: projectId
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          $ref: "#/components/schemas/AgentState"
+      - name: workId
+        in: query
+        schema:
+          type: string
+      - name: workspaceId
+        in: query
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response2"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+    post:
+      operationId: createAgent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: "The agent: created, or the item's ACTIVE agent (`fresh:false`).\
+            \ Same answer as the dispatch door."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dispatch"
+        "400":
+          description: "No work item, or a wrapper branch git will not take."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "A `qits:desk` caller asking for an ADMIN agent, or whose token's\
+            \ `project` claim is not the repository's project. Nothing was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Create
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{agentId}/waits:
+    get:
+      summary: "The agent's waits, optionally of one state"
+      operationId: listAgentWaits
+      parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent's waits, newest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitList"
+        "403":
+          description: An agent's credential reading another agent's waits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+    post:
+      summary: Declare what the agent waits on
+      description: "A selection waits for an event; no selection and a timeout is\
+        \ a timer (qits-2309), which wakes the agent when its time passes."
+      operationId: createAgentWait
+      parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWaitRequest"
+        required: true
+      responses:
+        "201":
+          description: "The wait, OPEN; a timer when the body named no selection."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitView"
+        "400":
+          description: "Neither a selection nor a timeout, an invalid selection (the\
+            \ matcher's reason), or a bad timeout: not positive, or longer than the\
+            \ 24-hour cap."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: An agent's credential acting on another agent's waits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: AGENT_NOT_ACTIVE (the agent is OBSOLETE or REMOVED) or TOO_MANY_WAITS
+            (8 are OPEN).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/agents/{agentId}/waits/{waitId}:
+    delete:
+      summary: Cancel one of the agent's waits
+      operationId: cancelAgentWait
+      parameters:
+      - name: agentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: waitId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The wait: CANCELLED, or as it was when already closed. No\
+            \ turn is given."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitView"
+        "403":
+          description: An agent's credential cancelling another agent's wait.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such agent, or no such wait of it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/agents/{id}:
+    get:
+      operationId: getAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent, in any state."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/agents/{id}/active-process:
+    get:
+      operationId: getAgentActiveProcess
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The technical process running against the agent's workspace,\
+            \ or null: none, or the agent has no workspace (QUEUED)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response3"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Active Process
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/agents/{id}/discard:
+    post:
+      operationId: discardAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiscardAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: "Removed: worktrees, credential and draft gone."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "409":
+          description: "AGENT_BUSY (harness still working in the background), AGENT_HAS_LEFTOVER_WORK\
+            \ (uncommitted or unpushed work, named) or AGENT_DAEMON_UNREACHABLE; nothing\
+            \ was removed. Send `force: true` to remove anyway."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            agent's project. Nothing was removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "400":
+          description: Bad Request
+      summary: Discard
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{id}/interrupt:
+    post:
+      summary: Interrupt the agent's current turn
+      description: "ESC into its running TERMINAL harness, as a person at the terminal\
+        \ would press it. Never changes its run state."
+      operationId: interruptAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: ESC was written into the agent's harness.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Interrupt"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_NOT_RUNNING (no running session) or AGENT_NOT_INTERRUPTIBLE\
+            \ (the daemon's own refusal: no harness, not a terminal, not started yet\
+            \ — or a daemon too old to interrupt). Nothing was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "AGENT_DAEMON_UNREACHABLE: the agent's workspace daemon does\
+            \ not answer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agents/{id}/prompt:
+    post:
+      summary: Say a turn to this agent
+      description: "The agent hears it once it is not busy, or after the launch window\
+        \ regardless. A STOPPED agent starts again with this turn."
+      operationId: promptAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PromptAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: "Answered, as the work-item delivery door answers: `delivered`\
+            \ (queued for the running agent), `launched` (its first turn, once it\
+            \ starts) or `resumed` (a yielded or stopped agent runs again to hear\
+            \ it)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "400":
+          description: A blank text.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_REMOVED: the agent was removed; nothing was said."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agents/{id}/prompt-attachments:
+    get:
+      operationId: listAgentPromptAttachments
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The attachments, oldest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response17"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: List
+      tags:
+      - Workspace Prompt Attachment Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+    post:
+      operationId: addAgentPromptAttachment
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddAttachmentRequest"
+        required: true
+      responses:
+        "201":
+          description: Attached; the row without its bytes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response16"
+        "400":
+          description: "Not valid base64, not a PNG or JPEG, or an unknown source."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The image exceeds the configured per-image byte cap.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Add
+      tags:
+      - Workspace Prompt Attachment Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{id}/prompt-attachments/{attachmentId}:
+    put:
+      operationId: updateAgentPromptAttachment
+      parameters:
+      - name: attachmentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddAttachmentRequest"
+        required: true
+      responses:
+        "200":
+          description: Updated; the same row id is preserved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response16"
+        "400":
+          description: "Not valid base64, not a PNG or JPEG, or an unknown source."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such ACTIVE workspace, or no such attachment on it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The image exceeds the configured limit.
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Update
+      tags:
+      - Workspace Prompt Attachment Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    delete:
+      operationId: deleteAgentPromptAttachment
+      parameters:
+      - name: attachmentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: Removed.
+        "404":
+          description: "No such ACTIVE workspace, or no such attachment on it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Delete
+      tags:
+      - Workspace Prompt Attachment Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{id}/prompt-attachments/{attachmentId}/content:
+    get:
+      operationId: getAgentPromptAttachmentContent
+      parameters:
+      - name: attachmentId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The stored PNG or JPEG bytes.
+          content:
+            image/png: {}
+            image/jpeg: {}
+        "404":
+          description: "No such ACTIVE workspace, or no such attachment on it."
+          content:
+            image/png:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+            image/jpeg:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Content
+      tags:
+      - Workspace Prompt Attachment Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/agents/{id}/prompt-draft:
+    put:
+      operationId: saveAgentPromptDraft
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavePromptDraftRequest"
+        required: true
+      responses:
+        "200":
+          description: "The persisted draft, with its fresh updatedAt."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response18"
+        "400":
+          description: The content is not a well-formed JSON document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The draft exceeds the configured byte cap.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Save
+      tags:
+      - Workspace Prompt Draft Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    get:
+      operationId: getAgentPromptDraft
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The saved draft.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response19"
+        "404":
+          description: "No such ACTIVE workspace, or it has no saved draft."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Workspace Prompt Draft Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+    delete:
+      operationId: deleteAgentPromptDraft
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: There is no draft for this workspace.
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Delete
+      tags:
+      - Workspace Prompt Draft Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{id}/restart:
+    post:
+      summary: Restart the agent's harness
+      operationId: restartAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: A RUNNING agent's harness is stopped and started again on its
+            session; a STOPPED or YIELDED one is handed back to the scheduler as YIELDED
+            (QUEUED without a workspace).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_REMOVED, or AGENT_NOT_STARTED: a QUEUED agent has nothing\
+            \ to restart."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "AGENT_DAEMON_UNREACHABLE: a RUNNING agent's workspace daemon\
+            \ does not answer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agents/{id}/sessions:
+    get:
+      summary: The agent's harness sessions
+      operationId: listAgentSessions
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent's sessions, oldest first: those its workspace-daemon\
+            \ shipped to this service, one entry per session. They answer for a REMOVED\
+            \ agent too. An empty list is a valid answer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response1"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/agents/{id}/sessions/{sessionId}/transcript:
+    get:
+      summary: "One of the agent's sessions, raw"
+      operationId: getAgentTranscript
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The session's raw JSONL lines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response"
+        "404":
+          description: "No such agent, or a session that is not this agent's: answered\
+            \ exactly as one that never existed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/agents/{id}/stop:
+    post:
+      summary: Stop the agent
+      description: "The scheduler never places, resumes, nudges or drives a STOPPED\
+        \ agent. A wait that fires for it appends its turn, heard once it is restarted\
+        \ or prompted."
+      operationId: stopAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "STOPPED (already STOPPED: unchanged). A placed agent's harness\
+            \ is stopped on its daemon and its worktree and workspace stay; a QUEUED\
+            \ one gives up its place. A daemon that does not answer still leaves it\
+            \ STOPPED."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_REMOVED: the agent was removed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/agents/{id}/yield:
+    post:
+      summary: Give up the agent's workspace slot
+      description: An agent may yield its own slot.
+      operationId: yieldAgent
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "YIELDED: the slot is free at once and the harness keeps running.\
+            \ Anything the agent should hear brings it back."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_NOT_RUNNING: only a running agent yields."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "A `qits:agent` caller that is not this agent, or a desk caller\
+            \ of another project."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/branches/cleanup:
+    post:
+      operationId: cleanupBranch
+      parameters:
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanupBranchRequest"
+        required: true
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response6"
+        "400":
+          description: "The branch is not eligible: uncommitted changes, unmerged\
+            \ commits, or dependents."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Cleanup Branch
+      tags:
+      - Branch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+  /workspaces/api/branches/merge:
+    post:
+      operationId: mergeBranch
+      parameters:
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MergeBranchRequest"
+        required: true
+      responses:
+        "200":
+          description: Merged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response5"
+        "400":
+          description: "A blank, dash-leading or self-referential branch name."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The target is the repository's default branch. `reason` is
+            RELEASE_REQUIRED and the message names the release flow that does write
+            it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Merge Branch
+      tags:
+      - Branch Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+  /workspaces/api/branches/resolution:
+    post:
+      operationId: resolveReleasedBranch
+      parameters:
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveReleasedBranchRequest"
+        required: true
+      responses:
+        "200":
+          description: "Resolved, or `resolved:false` when nothing owned the branch\
+            \ — the ordinary case, and what a repeated call answers. `resolved` is\
+            \ true whenever an ACTIVE agent owned the branch; `agentIds` are the agents\
+            \ marked OBSOLETE by this call, the ones whose item is already closed.\
+            \ An open item's agent stays ACTIVE until the item closes."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resolution"
+        "400":
+          description: "A blank branch, or an old-model main workspace (refused on\
+            \ both belts: no parent, or the repository's default branch)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` caller whose token's `project` claim is not the
+            repository's project. Nothing was resolved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Resolve Released Branch
+      tags:
+      - Branch Resolution Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/desks/{projectId}/waits:
+    get:
+      summary: "The project desk's waits, optionally of one state"
+      operationId: listDeskWaits
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The desk's waits, newest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitList"
+        "403":
+          description: A `qits:desk-admin` caller whose token's `project` claim is
+            not this project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Desk Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:system
+        - qits:desk-admin
+    post:
+      summary: Declare what the project's desk waits on
+      description: "A selection waits for an event; no selection and a timeout is\
+        \ a timer (qits-2309), announced as DeskWaitClosed TIMED_OUT when its time\
+        \ passes."
+      operationId: createDeskWait
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWaitRequest"
+        required: true
+      responses:
+        "201":
+          description: "The wait, OPEN; a timer when the body named no selection."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitView"
+        "400":
+          description: "Neither a selection nor a timeout, an invalid selection (the\
+            \ matcher's reason), a bad timeout, or a project id that is not a UUID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk-admin` caller whose token's `project` claim is
+            not this project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: TOO_MANY_WAITS (8 are OPEN for this project's desk).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Desk Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:system
+        - qits:desk-admin
+  /workspaces/api/desks/{projectId}/waits/{waitId}:
+    delete:
+      summary: Cancel one of the project desk's waits
+      operationId: cancelDeskWait
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: waitId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The wait: CANCELLED, or as it was when already closed. Nothing\
+            \ is announced."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WaitView"
+        "403":
+          description: A `qits:desk-admin` caller whose token's `project` claim is
+            not this project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such wait of this project's desk.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Desk Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:system
+        - qits:desk-admin
+  /workspaces/api/gc/branches:
+    post:
+      operationId: sweepBranches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SweepBranchesRequest"
+        required: true
+      responses:
+        "200":
+          description: The sweep's report; a dry run deleted nothing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BranchSweepReport"
+        "403":
+          description: "A `qits:desk` caller asking for a real sweep: deleting a branch\
+            \ is a push, and the delivery desk may only dry-run. Nothing was deleted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "400":
+          description: Bad Request
+      summary: Sweep Branches
+      tags:
+      - Gc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+  /workspaces/api/history:
+    get:
+      operationId: listWorkspaceHistory
+      parameters:
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response14"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: List
+      tags:
+      - Workspace History Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/history/{id}:
+    patch:
+      operationId: updateWorkspaceHistory
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateHistoryRequest"
+        required: true
+      responses:
+        "200":
+          description: The updated record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response13"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Update
+      tags:
+      - Workspace History Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    get:
+      operationId: getWorkspaceHistory
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response15"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Workspace History Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/history/{id}/agent-sessions:
+    get:
+      operationId: listWorkspaceAgentSessions
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response1"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Agent Sessions
+      tags:
+      - Workspace History Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript:
+    get:
+      operationId: getWorkspaceAgentTranscript
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Agent Transcript
+      tags:
+      - Workspace History Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/pins:
+    get:
+      summary: The container images a launch by this service would pull right now
+      operationId: listLaunchPins
+      responses:
+        "200":
+          description: "The effective launch pins, image order"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LaunchPins"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Pins Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/project-agent/waits:
+    get:
+      summary: "The project agent's waits, on one work item or all, open or all"
+      operationId: listProjectAgentWaits
+      parameters:
+      - name: state
+        in: query
+        schema:
+          type: string
+      - name: work
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The caller's waits, newest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectAgentWaitList"
+        "400":
+          description: A `state` that is neither open nor all.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
+            \ and a `project` claim."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: qits-projects knows no such work item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Project Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:agent
+    post:
+      summary: "Declare what the project agent waits on, for one work item"
+      description: A selection waits for an event; no selection and a timeout is a
+        timer. The close is announced as ProjectAgentWaitClosed.
+      operationId: createProjectAgentWait
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectAgentWaitRequest"
+        required: true
+      responses:
+        "201":
+          description: "The wait, OPEN (or already closed by its lookup); a timer\
+            \ when the body named no selection."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectAgentWaitView"
+        "400":
+          description: "No `work`; a work item of another project, or one that is\
+            \ not an EPIC or a TICKET; neither a selection nor a timeout; an invalid\
+            \ selection; or a bad timeout."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
+            \ and a `project` claim."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: qits-projects knows no such work item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: TOO_MANY_WAITS (8 are OPEN for this agent on this work item).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Project Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:agent
+  /workspaces/api/project-agent/waits/{waitId}:
+    delete:
+      summary: Cancel one of the project agent's waits
+      operationId: cancelProjectAgentWait
+      parameters:
+      - name: waitId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: The wait is CANCELLED (or was closed already); ProjectAgentWaitClosed
+            CANCELLED is announced.
+        "403":
+          description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
+            \ and a `project` claim."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such wait of this project agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Project Agent Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:agent
+  /workspaces/api/work/workspaces:
+    get:
+      operationId: listOpenWorkspaces
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItemWorkspaces"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Open
+      tags:
+      - Work Item Workspaces Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/work/{workRef}/workspaces:
+    get:
+      operationId: listWorkItemWorkspaces
+      parameters:
+      - name: workRef
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkItemWorkspaces"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Of Work Item
+      tags:
+      - Work Item Workspaces Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/workspaces:
+    get:
+      summary: A repository's ACTIVE workspaces
+      operationId: listWorkspaces
+      parameters:
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response8"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/workspaces/{id}:
+    get:
+      operationId: getWorkspace
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: The workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response9"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/workspaces/{id}/active-process:
+    get:
+      operationId: getWorkspaceActiveProcess
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response3"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Active Process
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /workspaces/api/workspaces/{id}/agents:
+    get:
+      summary: "The live agents placed in a workspace, oldest first"
+      operationId: listWorkspaceAgents
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: The live agents on the workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response12"
+        "404":
+          description: No such workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/workspaces/{id}/delete-container:
+    post:
+      operationId: deleteWorkspaceContainer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: Deleted; the refreshed workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceDto"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Delete Container
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/workspaces/{id}/discard:
+    post:
+      operationId: discardWorkspace
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: ignore-changes
+        in: query
+        schema:
+          type: boolean
+          default: false
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiscardWorkspaceRequest"
+        required: true
+      responses:
+        "200":
+          description: Discarded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response11"
+        "403":
+          description: "A `qits:desk` caller whose token's `project` claim is not\
+            \ the workspace's project, or a workspace that stands on a branch: discarding\
+            \ it deletes that branch on the git host, a push the delivery desk may\
+            \ not make. Nothing was changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "400":
+          description: Bad Request
+      summary: Discard
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/workspaces/{id}/ensure-container:
+    post:
+      operationId: ensureWorkspaceContainer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: "The start this call made, or the start under way that it joined."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response10"
+        "409":
+          description: The workspace was stopped while it was starting and that start's
+            process is still open. `code` is WORKSPACE_STOPPED_DURING_START and the
+            message names the process; retry once it has ended.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Ensure Container
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/workspaces/{id}/recreate-container:
+    post:
+      operationId: recreateWorkspaceContainer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: The recreate this call started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Response7"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Recreate Container
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/workspaces/{id}/stop-container:
+    post:
+      operationId: stopWorkspaceContainer
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: Stopped; the refreshed workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceDto"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      summary: Stop Container
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/capture:
+    post:
+      operationId: captureWork
+      summary: File a work item from a page capture
+      description: "The capture library's wire endpoint, not a page's API. The body is JSON, gzip allowed\
+        \ (Content-Encoding: gzip). Java hides it from its document; it is here because every route is."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          description: The work item was filed.
+        "413":
+          description: The decompressed payload is too large.
+  /workspaces/api/events:
+    get:
+      operationId: streamWorkspacesEvents
+      summary: Server-sent events of every workspace
+      description: Java hides it from its document; it is here because every route is.
+      responses:
+        "200":
+          description: An event stream (text/event-stream), with heartbeats.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /workspaces/api/technical-processes/{id}/events:
+    get:
+      operationId: streamTechnicalProcessEvents
+      summary: Server-sent events of one technical process
+      description: Java hides it from its document; it is here because every route is.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: An event stream (text/event-stream) of JSON frames.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Unknown technical process.
+  /workspaces/api/workspaces/{id}/events:
+    get:
+      operationId: streamWorkspaceEvents
+      summary: Server-sent events of one workspace
+      description: Java hides it from its document; it is here because every route is.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: An event stream (text/event-stream), with heartbeats.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+info:
+  title: qits-workspaces API (Go)
+  version: "0"
+  description: "The Java qits-workspaces-service API, served by qits-workspaces-goservice.\
+    \ Until a route's task lands, the route checks the caller's roles and then answers\
+    \ 501 with an ApiError naming that task."
