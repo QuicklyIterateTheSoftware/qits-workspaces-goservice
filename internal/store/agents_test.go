@@ -1,0 +1,280 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+)
+
+// newAgent inserts an ACTIVE, QUEUED agent of work item work, created at minute.
+func newAgent(t *testing.T, q *store.Queries, work string, minute int) store.AgentWorktree {
+	t.Helper()
+	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{
+		ID: uuid.New(), RepositoryID: "wrapper", WorkID: work, EntityID: ptr("qits-" + work),
+		WrapperBranch: "ticket/" + work, Harness: store.HarnessClaude, PendingText: ptr("go"),
+		CreatedAt: at(minute), QueuedAt: ptr(at(minute)),
+	})
+	must(t, "insert agent "+work, err)
+	return a
+}
+
+// agentUpdate is the update that writes a back as it is.
+func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
+	return store.UpdateAgentParams{
+		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
+		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
+		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
+		EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact,
+		CommissionedTokenID: a.CommissionedTokenID, CommissionedTokenSubject: a.CommissionedTokenSubject,
+		CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs, WaitingSince: a.WaitingSince,
+		LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
+		ObsoleteAt: a.ObsoleteAt, BranchConsumedAt: a.BranchConsumedAt,
+		ConsumedVersion: a.ConsumedVersion, ConsumedCommit: a.ConsumedCommit,
+		StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt,
+		StartedWorkspaceID: a.StartedWorkspaceID, NudgedAt: a.NudgedAt, NudgeCount: a.NudgeCount,
+		BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt, AttentionCode: a.AttentionCode,
+		AttentionReason: a.AttentionReason, AttentionSince: a.AttentionSince,
+		AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
+		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures,
+		ProvisionFailureCause: a.ProvisionFailureCause, ProvisionFailureSlots: a.ProvisionFailureSlots,
+		RemovedAt: a.RemovedAt,
+	}
+}
+
+func save(t *testing.T, q *store.Queries, a store.AgentWorktree) {
+	t.Helper()
+	if n, err := q.UpdateAgent(context.Background(), agentUpdate(a)); err != nil || n != 1 {
+		t.Fatalf("update agent %s: %d %v", a.WorkID, n, err)
+	}
+}
+
+func agentIDs(as []store.AgentWorktree) []uuid.UUID {
+	out := make([]uuid.UUID, len(as))
+	for i, a := range as {
+		out[i] = a.ID
+	}
+	return out
+}
+
+func sameAgents(t *testing.T, what string, got []store.AgentWorktree, want ...store.AgentWorktree) {
+	t.Helper()
+	if fmt.Sprint(agentIDs(got)) != fmt.Sprint(agentIDs(want)) {
+		t.Fatalf("%s: %v, want %v", what, agentIDs(got), agentIDs(want))
+	}
+}
+
+// An agent row reads back as written, and every finder answers the rows Java's would.
+func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	slot, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "wrapper"})
+	must(t, "slot", err)
+
+	queued := newAgent(t, q, "w1", 1)
+	if queued.State != store.AgentActive || queued.RunState != store.RunQueued || queued.NudgeCount != 0 ||
+		queued.PendingCompact || queued.ProvisionFailures != 0 || *queued.PendingText != "go" {
+		t.Fatalf("a new agent: %+v", queued)
+	}
+	running := newAgent(t, q, "w2", 2)
+	running.WorkspaceID, running.RunState = &slot.ID, store.RunRunning
+	running.CommandID, running.SessionID = ptr("cmd-2"), ptr("session-2")
+	running.CommissionedTokenID, running.CommissionedTokenSubject = ptr("tok-2"), ptr("tok-agent-2")
+	running.EntityStatus = ptr("Implementing")
+	running.AttentionCode, running.AttentionReason = ptr("IDLE"), ptr("quiet")
+	running.ProvisionFailures, running.ProvisionFailureSlots = 2, ptr("1,2")
+	save(t, q, running)
+	obsolete := newAgent(t, q, "w2-old", 0)
+	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = "w2", store.AgentObsolete, ptr(at(9))
+	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, store.RunYielded
+	obsolete.StartedWorkspaceID = &slot.ID
+	obsolete.CommandID = ptr("cmd-old")
+	obsolete.EntityStatus = ptr("VERIFIED")
+	obsolete.BranchConsumedAt = ptr(at(8))
+	save(t, q, obsolete)
+	removed := newAgent(t, q, "w2-gone", 3)
+	removed.WorkID, removed.State, removed.RemovedAt = "w2", store.AgentRemoved, ptr(at(10))
+	removed.WorkspaceID, removed.RunState = &slot.ID, store.RunStopped
+	removed.CommissionedTokenID, removed.CommissionedTokenSubject = ptr("tok-gone"), ptr("tok-agent-gone")
+	save(t, q, removed)
+
+	got, err := q.GetAgent(ctx, running.ID)
+	must(t, "get", err)
+	if *got.WorkspaceID != slot.ID || got.RunState != store.RunRunning || *got.CommandID != "cmd-2" ||
+		got.ProvisionFailures != 2 || *got.ProvisionFailureSlots != "1,2" || *got.AttentionCode != "IDLE" {
+		t.Fatalf("after the update: %+v", got)
+	}
+	tx, err := pool.Begin(ctx)
+	must(t, "begin", err)
+	if locked, err := q.WithTx(tx).LockAgent(ctx, running.ID); err != nil || locked.ID != running.ID {
+		t.Fatalf("lock: %v %v", locked.ID, err)
+	}
+	must(t, "rollback", tx.Rollback(ctx))
+	if _, err := q.GetAgent(ctx, uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("an unknown agent: %v", err)
+	}
+
+	if a, err := q.FindActiveAgentByWork(ctx, "w2"); err != nil || a.ID != running.ID {
+		t.Fatalf("active by work: %v %v", a.ID, err)
+	}
+	live, err := q.ListLiveAgentsByWork(ctx, "w2")
+	must(t, "live by work", err)
+	sameAgents(t, "live by work, ACTIVE first", live, running, obsolete)
+	gone, err := q.ListRemovedAgentsByWork(ctx, "w2")
+	must(t, "removed by work", err)
+	sameAgents(t, "removed by work", gone, removed)
+	byWorks, err := q.ListAgentsByWorks(ctx, []string{"w1", "w2"})
+	must(t, "by works", err)
+	sameAgents(t, "by works, newest first", byWorks, removed, running, queued, obsolete)
+	inSlot, err := q.ListAgentsByWorkspace(ctx, slot.ID)
+	must(t, "by workspace", err)
+	sameAgents(t, "by workspace", inSlot, obsolete, running, removed)
+	liveInSlot, err := q.ListLiveAgentsByWorkspace(ctx, slot.ID)
+	must(t, "live by workspace", err)
+	sameAgents(t, "live by workspace", liveInSlot, obsolete, running)
+	if a, err := q.FindAgentByCommandInWorkspace(ctx, store.FindAgentByCommandInWorkspaceParams{CommandID: "cmd-old", WorkspaceID: slot.ID}); err != nil || a.ID != obsolete.ID {
+		t.Fatalf("by command: %v %v", a.ID, err)
+	}
+	if _, err := q.FindAgentByCommandInWorkspace(ctx, store.FindAgentByCommandInWorkspaceParams{CommandID: "cmd-2", WorkspaceID: slot.ID + 1}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a command in another workspace: %v", err)
+	}
+	for subject, want := range map[string]bool{"tok-agent-2": true, "tok-agent-gone": false, "nobody": false} {
+		if on, err := q.ExistsLiveAgentWithTokenSubject(ctx, store.ExistsLiveAgentWithTokenSubjectParams{WorkspaceID: slot.ID, Subject: subject}); err != nil || on != want {
+			t.Fatalf("token subject %s: %v %v", subject, on, err)
+		}
+	}
+	queuedList, err := q.ListQueuedAgents(ctx)
+	must(t, "queued", err)
+	sameAgents(t, "queued", queuedList, queued)
+	placed, err := q.ListPlacedLiveAgents(ctx)
+	must(t, "placed live", err)
+	sameAgents(t, "placed live", placed, obsolete, running)
+	obsoleteList, err := q.ListObsoleteAgents(ctx)
+	must(t, "obsolete", err)
+	sameAgents(t, "obsolete", obsoleteList, obsolete)
+	onBranch, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: "wrapper", WrapperBranch: "ticket/w2"})
+	must(t, "by wrapper branch", err)
+	sameAgents(t, "by wrapper branch", onBranch, running)
+	byStatus, err := q.ListActiveAgentsByEntityStatus(ctx, "implementing")
+	must(t, "by status", err)
+	sameAgents(t, "by status, any case", byStatus, running)
+	unconsumed, err := q.ListActiveUnconsumedAgentsByEntityStatuses(ctx, []string{"IMPLEMENTING", "VERIFIED"})
+	must(t, "unconsumed", err)
+	sameAgents(t, "unconsumed", unconsumed, running)
+	running.BranchConsumedAt = ptr(at(11))
+	save(t, q, running)
+	consumed, err := q.ListActiveConsumedAgentsByEntityStatuses(ctx, []string{"IMPLEMENTING"})
+	must(t, "consumed", err)
+	sameAgents(t, "consumed", consumed, running)
+	attention, err := q.ListAttentionCandidates(ctx)
+	must(t, "attention", err)
+	sameAgents(t, "attention", attention, queued, running)
+
+	search, err := q.SearchAgents(ctx, store.SearchAgentsParams{})
+	must(t, "search all", err)
+	sameAgents(t, "search all", search, removed, running, queued, obsolete)
+	search, err = q.SearchAgents(ctx, store.SearchAgentsParams{WorkID: ptr("w2"), WorkspaceID: &slot.ID, State: ptr(store.AgentActive)})
+	must(t, "search", err)
+	sameAgents(t, "search", search, running)
+	byRef, err := q.ListPlacedAgentsByWorkRef(ctx, "qits-w1")
+	must(t, "by ref", err)
+	sameAgents(t, "an unplaced agent by ref", byRef)
+	byRef, err = q.ListPlacedAgentsByWorkRef(ctx, "w2")
+	must(t, "by ref", err)
+	sameAgents(t, "by ref", byRef, removed, running, obsolete)
+	tokens, err := q.LiveAgentTokenIDs(ctx)
+	if err != nil || fmt.Sprint(tokens) != "[tok-2]" {
+		t.Fatalf("live tokens: %v %v", tokens, err)
+	}
+}
+
+// The agent checks and keys refuse what the Java ones refuse.
+func TestAgentChecks(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	a := newAgent(t, q, "w1", 1)
+
+	_, err := q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
+		WorkID: "w1", WrapperBranch: "b", Harness: store.HarnessKimi, CreatedAt: at(2)})
+	refused(t, "a second ACTIVE agent of a work item", err, uniqueViolation, "uq_agent_worktree_active_work")
+	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
+		WorkID: "w9", WrapperBranch: "b", Harness: "CODEX", CreatedAt: at(2)})
+	refused(t, "an unknown harness", err, checkViolation, "ck_agent_worktree_harness")
+
+	bad := a
+	bad.State = "LOST"
+	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+	refused(t, "an unknown state", err, checkViolation, "ck_agent_worktree_state")
+	slot, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "wrapper"})
+	must(t, "slot", err)
+	bad = a
+	bad.RunState, bad.WorkspaceID = "PAUSED", &slot.ID
+	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+	refused(t, "an unknown run state", err, checkViolation, "ck_agent_worktree_run_state")
+	for _, run := range []string{store.RunRunning, store.RunYielded} {
+		bad = a
+		bad.RunState = run
+		_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+		refused(t, run+" with no slot", err, checkViolation, "ck_agent_worktree_placed")
+	}
+	bad = a
+	bad.RunState = store.RunStopped
+	if _, err := q.UpdateAgent(ctx, agentUpdate(bad)); err != nil {
+		t.Fatalf("a STOPPED agent needs no slot: %v", err)
+	}
+	bad.WorkspaceID = ptr(int64(424242))
+	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+	refused(t, "a missing slot", err, fkViolation, "fk_agent_worktree_workspace")
+
+	// An OBSOLETE agent frees its work item for a new ACTIVE one.
+	a.State = store.AgentObsolete
+	save(t, q, a)
+	newAgent(t, q, "w1", 3)
+}
+
+// A push is recorded once per branch; a later push moves its sha.
+func TestAgentBranches(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	a, b := newAgent(t, q, "w1", 1), newAgent(t, q, "w2", 2)
+	push := func(agent store.AgentWorktree, repo, branch, sha string, minute int) {
+		t.Helper()
+		must(t, "push", q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{
+			AgentID: agent.ID, RepositoryID: repo, Branch: branch, Sha: ptr(sha), PushedAt: at(minute)}))
+	}
+	push(a, "r1", "ticket/w1", "s1", 1)
+	push(a, "r2", "ticket/w1", "s2", 2)
+	push(b, "r1", "ticket/w1", "s3", 3)
+	push(a, "r1", "ticket/w1", "s4", 4)
+
+	branches, err := q.ListAgentBranches(ctx, a.ID)
+	must(t, "branches", err)
+	if len(branches) != 2 || branches[0].RepositoryID != "r2" || *branches[1].Sha != "s4" || !branches[1].PushedAt.Equal(at(4)) {
+		t.Fatalf("branches of a, oldest push first: %+v", branches)
+	}
+	both, err := q.ListAgentBranchesOfAgents(ctx, []uuid.UUID{a.ID, b.ID})
+	if err != nil || len(both) != 3 {
+		t.Fatalf("branches of both: %+v %v", both, err)
+	}
+	on, err := q.AgentsOnBranch(ctx, store.AgentsOnBranchParams{RepositoryID: "r1", Branch: "ticket/w1"})
+	if err != nil || fmt.Sprint(on) != fmt.Sprint([]uuid.UUID{b.ID, a.ID}) {
+		t.Fatalf("agents on the branch: %v %v", on, err)
+	}
+	err = q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{AgentID: uuid.New(), RepositoryID: "r1", Branch: "x", PushedAt: at(5)})
+	refused(t, "a push of a missing agent", err, fkViolation, "fk_agent_branch_agent")
+	if _, err := pool.Exec(ctx, "delete from agent_worktree where id = $1", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if branches, err := q.ListAgentBranches(ctx, a.ID); err != nil || len(branches) != 0 {
+		t.Fatalf("the branches outlived their agent: %v %v", branches, err)
+	}
+}

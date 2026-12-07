@@ -1,0 +1,118 @@
+-- The workspace rows: WorkspaceRepository of the Java service, and the row reads and writes its
+-- services make through Hibernate. A workspace is soft-deleted: a resolved row stays.
+
+-- name: InsertSlot :one
+-- WorkspaceService.createSlot: a new ACTIVE, STOPPED slot named after its own id (`ws-<id>`).
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, causation_id)
+select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED',
+       sqlc.narg(causation_id)::uuid
+from next
+returning *;
+
+-- name: GetWorkspace :one
+select * from workspace where id = $1;
+
+-- name: LockWorkspace :one
+-- GetWorkspace, locked for the rest of the transaction.
+select * from workspace where id = $1 for update;
+
+-- name: UpdateWorkspace :execrows
+-- Writes every column that changes after the insert, as a Hibernate flush of a loaded row does.
+-- Read the row with LockWorkspace first.
+update workspace set
+  status = @status,
+  runtime_status = @runtime_status,
+  runtime_error = @runtime_error,
+  preamble = @preamble,
+  result = @result,
+  resolved_at = @resolved_at,
+  commissioned_token_id = @commissioned_token_id,
+  commissioned_token_subject = @commissioned_token_subject,
+  commissioned_token = @commissioned_token,
+  lease_id = @lease_id,
+  target_id = @target_id,
+  oom_kills = @oom_kills,
+  oom_scope = @oom_scope,
+  queued_at = @queued_at
+where id = @id;
+
+-- name: ListWorkspacesByIDs :many
+-- Every row among the ids, whatever its status.
+select * from workspace where id = any(@ids::bigint[]) order by id;
+
+-- name: FindActiveWorkspace :one
+select * from workspace where id = $1 and status = 'ACTIVE';
+
+-- name: ListActiveWorkspacesByIDs :many
+select * from workspace where id = any(@ids::bigint[]) and status = 'ACTIVE' order by id;
+
+-- name: ListActiveWorkspacesByRepository :many
+select * from workspace where repository_id = $1 and status = 'ACTIVE' order by id;
+
+-- name: FindActiveWorkspaceByLabel :one
+-- The ACTIVE row with this label in the repository. The label is not the identity: prefer the id.
+select * from workspace
+where repository_id = $1 and workspace_id = $2 and status = 'ACTIVE'
+order by id
+limit 1;
+
+-- name: ListActiveSlots :many
+-- Every ACTIVE workspace: each is a slot.
+select * from workspace where status = 'ACTIVE' order by id;
+
+-- name: ListWorkspacesByRepository :many
+-- Every row of a repository, ACTIVE and resolved, newest first: the history.
+select * from workspace where repository_id = $1 order by id desc;
+
+-- name: LiveWorkspaceTokenIDs :many
+-- The token ids an ACTIVE row holds for a container, which the commission reconcile keeps: a row
+-- with a lease, or one that reads neither STOPPED nor FAILED.
+select commissioned_token_id::varchar from workspace
+where status = 'ACTIVE' and commissioned_token_id is not null
+  and (lease_id is not null or runtime_status not in ('STOPPED', 'FAILED'))
+order by id;
+
+-- name: CountWaitingForTarget :one
+-- ACTIVE rows whose lease waits QUEUED for a slot.
+select count(*) from workspace
+where status = 'ACTIVE' and runtime_status = 'QUEUED' and lease_id is not null;
+
+-- name: FindWorkspaceByLease :one
+select * from workspace where lease_id = @lease_id::uuid order by id limit 1;
+
+-- name: LockWorkspaceByLease :one
+select * from workspace where lease_id = @lease_id::uuid order by id limit 1 for update;
+
+-- name: ListWorkspacesWithLease :many
+-- Every row that names a lease, whatever its status: what the lease reconcile compares.
+select * from workspace where lease_id is not null order by id;
+
+-- name: ListLeaselessLive :many
+-- ACTIVE rows that read RUNNING or PROVISIONING and name no lease (qits-1592).
+select * from workspace
+where status = 'ACTIVE' and lease_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
+order by id;
+
+-- name: StopLeaseless :execrows
+-- A ListLeaselessLive row written STOPPED with a detail, on the same condition, so a start that
+-- recorded a lease in between changes nothing. Answers 0 or 1.
+update workspace set runtime_status = 'STOPPED', runtime_error = @detail, queued_at = null
+where id = @id and status = 'ACTIVE' and lease_id is null
+  and runtime_status in ('RUNNING', 'PROVISIONING');
+
+-- name: RecordLease :execrows
+-- A start's write once qits-system answered the lease: the row names the lease and its target and
+-- waits QUEUED. The OOM reading starts again. Only on an ACTIVE row with no lease that still holds
+-- the token the lease was asked with (qits-2979). Answers 0 or 1.
+update workspace set
+  lease_id = @lease_id::uuid,
+  target_id = @target_id,
+  runtime_status = 'QUEUED',
+  runtime_error = @detail,
+  queued_at = @queued_at,
+  oom_kills = null,
+  oom_scope = null
+where id = @id and status = 'ACTIVE' and lease_id is null
+  and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
+  and commissioned_token_id = @token_id::varchar;

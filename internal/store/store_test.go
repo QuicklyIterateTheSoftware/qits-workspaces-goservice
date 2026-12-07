@@ -1,0 +1,134 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+func ptr[T any](v T) *T { return &v }
+
+// at is a fixed instant, at microsecond precision as Postgres stores it.
+func at(minute int) time.Time {
+	return time.Date(2026, 12, 7, 12, minute, 0, 0, time.UTC)
+}
+
+func must(t *testing.T, what string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+// refused fails unless err is the database refusing with code on the named constraint.
+func refused(t *testing.T, what string, err error, code, constraint string) {
+	t.Helper()
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		t.Fatalf("%s: want %s on %s, got %v", what, code, constraint, err)
+	}
+	if pg.Code != code || pg.ConstraintName != constraint {
+		t.Fatalf("%s: want %s on %s, got %s on %s", what, code, constraint, pg.Code, pg.ConstraintName)
+	}
+}
+
+const (
+	checkViolation  = "23514"
+	uniqueViolation = "23505"
+	fkViolation     = "23503"
+)
+
+// The migrations apply to an empty schema, a second run applies nothing, and the schema has the
+// tables in use and none of the columns left out on purpose.
+func TestMigrationsApplyOnAnEmptyDatabase(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	if n, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil || n != 0 {
+		t.Fatalf("a second run applied %d: %v", n, err)
+	}
+	rows, err := pool.Query(ctx, `select table_name from information_schema.tables
+		where table_schema = current_schema() and table_type = 'BASE TABLE' and table_name <> $1
+		order by table_name`, db.DefaultTable)
+	must(t, "tables", err)
+	var tables []string
+	for rows.Next() {
+		var name string
+		must(t, "scan", rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	must(t, "rows", rows.Err())
+	want := []string{"agent_branch", "agent_prompt_attachment", "agent_prompt_draft", "agent_wait",
+		"agent_worktree", "transcript_usage_message", "workspace", "workspace_event"}
+	if len(tables) != len(want) {
+		t.Fatalf("tables %v, want %v", tables, want)
+	}
+	for i := range want {
+		if tables[i] != want[i] {
+			t.Fatalf("tables %v, want %v", tables, want)
+		}
+	}
+	dropped := map[string][]string{
+		"workspace": {"admin", "placement", "editor", "container_trust_anchors", "adopted_volume",
+			"parent_id", "branch", "ticket_id", "epic_id", "entity_id", "work_id", "entity_title",
+			"entity_status", "entity_blocked", "dispatch_command_id", "runner_id"},
+		"agent_worktree": {"admin"},
+	}
+	for table, columns := range dropped {
+		for _, column := range columns {
+			var n int
+			must(t, "column", pool.QueryRow(ctx, `select count(*) from information_schema.columns
+				where table_schema = current_schema() and table_name = $1 and column_name = $2`,
+				table, column).Scan(&n))
+			if n != 0 {
+				t.Errorf("%s.%s is there", table, column)
+			}
+		}
+	}
+}
+
+// WithTx runs the queries in the transaction: a rollback undoes them.
+func TestWithTxRunsInTheTransaction(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	tx, err := pool.Begin(ctx)
+	must(t, "begin", err)
+	q := store.New(pool).WithTx(tx)
+	w, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
+	must(t, "insert", err)
+	if _, err := q.LockWorkspace(ctx, w.ID); err != nil {
+		t.Fatalf("the transaction does not see its own row: %v", err)
+	}
+	must(t, "rollback", tx.Rollback(ctx))
+	if _, err := store.New(pool).GetWorkspace(ctx, w.ID); err == nil {
+		t.Fatal("the row outlived the rollback")
+	}
+}
+
+// The usage claim counts a session's message once.
+func TestUsageMessageIsClaimedOnce(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	agent := uuid.New()
+	claim := store.ClaimUsageMessageParams{SessionID: "s1", MessageID: "m1", AgentID: agent, RecordedAt: at(0)}
+	if n, err := q.ClaimUsageMessage(ctx, claim); err != nil || n != 1 {
+		t.Fatalf("first claim: %d %v", n, err)
+	}
+	claim.AgentID = uuid.New()
+	if n, err := q.ClaimUsageMessage(ctx, claim); err != nil || n != 0 {
+		t.Fatalf("second claim: %d %v", n, err)
+	}
+	claim.SessionID = "s2"
+	if n, err := q.ClaimUsageMessage(ctx, claim); err != nil || n != 1 {
+		t.Fatalf("the same message in another session: %d %v", n, err)
+	}
+}

@@ -13,6 +13,8 @@ artifacts:
 # - no OpenAPI artifact and no docs/openapi.yml: qits-ci's golden-master coverage gate (qits-1940)
 #   needs a golden master for every operation there. The document is docs/planned/openapi.yml.
 # qits-3348 (contract parity) adds all three, with provider qits-workspaces-service.
+# It also declares the entity docs (entities: docs/entities.json, database: docs/database/), which
+# TestEntityDiagram and TestEntityExposure already keep current (qits-3340).
 #
 # - application: this service's own while both services run; the Java service owns qits-workspaces.
 # - pacts: this service's own calls, all made by the platform libraries, packed as

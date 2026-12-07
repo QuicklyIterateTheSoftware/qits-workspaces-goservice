@@ -25,8 +25,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   qits-integrations-golib `contracts` from `internal/contracts`; keep no contract logic here. A new
   outbound call needs a pact row or a library kit (`TestEveryCallHasAPact`); a new route needs its
   operation in the OpenAPI document (`TestOpenAPI`).
-- A Postgres query is SQL compiled by sqlc on pgx (qits-3340 adds `sqlc.yaml`); commit the
-  generated code.
+- A Postgres query is SQL in `internal/store/queries`, compiled by sqlc on pgx (`sqlc.yaml`); run
+  `sqlc generate` and commit the generated code. Every query has a test on the embedded Postgres.
 - Never edit an applied migration; add `V<next>__<name>.sql`.
 - The module path is `qits.<QITS_DOMAIN>/qits-workspaces-goservice`; the domain is never built into
   addresses, which come from the environment.

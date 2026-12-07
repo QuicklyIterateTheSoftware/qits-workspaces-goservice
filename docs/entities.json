@@ -1,0 +1,1005 @@
+{
+  "formatVersion": 2,
+  "application": "qits-workspaces-goservice",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentBranch",
+      "table": "agent_branch",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "cancelAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelDeskWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createDeskWait",
+          "method": "POST",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/discard",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspaceActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "dto": "Response4",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDeskWaits",
+          "method": "GET",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/stop",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "yieldAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/yield",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment",
+      "table": "agent_prompt_attachment",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "addAgentPromptAttachment",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/prompt-attachments",
+          "dto": "Response16",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentPromptAttachments",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/prompt-attachments",
+          "dto": "Response17",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "updateAgentPromptAttachment",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/prompt-attachments/{attachmentId}",
+          "dto": "Response16",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptDraft",
+      "table": "agent_prompt_draft",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAgentPromptDraft",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/prompt-draft",
+          "dto": "Response19",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "saveAgentPromptDraft",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/prompt-draft",
+          "dto": "Response18",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWait",
+      "table": "agent_wait",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "cancelAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelDeskWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelProjectAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/project-agent/waits/{waitId}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createDeskWait",
+          "method": "POST",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createProjectAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/project-agent/waits",
+          "dto": "ProjectAgentWaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/discard",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspaceActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "dto": "Response4",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDeskWaits",
+          "method": "GET",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/project-agent/waits",
+          "dto": "ProjectAgentWaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/stop",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "yieldAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/yield",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWorktree",
+      "table": "agent_worktree",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "cancelAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelDeskWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelProjectAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/project-agent/waits/{waitId}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createDeskWait",
+          "method": "POST",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createProjectAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/project-agent/waits",
+          "dto": "ProjectAgentWaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "deliverAgentTurn",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/delivery",
+          "dto": "Delivery",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/discard",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspaceActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "interruptAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/interrupt",
+          "dto": "Interrupt",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "dto": "Response4",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentPromptAttachments",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/prompt-attachments",
+          "dto": "Response17",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/sessions",
+          "dto": "Response1",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDeskWaits",
+          "method": "GET",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listOpenWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/work/workspaces",
+          "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listProjectAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/project-agent/waits",
+          "dto": "ProjectAgentWaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkItemWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/work/{workRef}/workspaces",
+          "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/history/{id}/agent-sessions",
+          "dto": "Response1",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "markAgentDispatchBlocked",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/blocked",
+          "dto": "EntityMark",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "markAgentDispatchEntity",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/entity",
+          "dto": "EntityMark",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "promptAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/prompt",
+          "dto": "Delivery",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "resolveReleasedBranch",
+          "method": "POST",
+          "path": "/workspaces/api/branches/resolution",
+          "dto": "Resolution",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/stop",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "yieldAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/yield",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.TranscriptUsageMessage",
+      "table": "transcript_usage_message",
+      "marking": "technical",
+      "reason": "The assistant messages already counted as usage, so each counts once per session; bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace",
+      "table": "workspace",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "cancelAgentWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "cancelDeskWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createDeskWait",
+          "method": "POST",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitView",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "deleteWorkspaceContainer",
+          "method": "POST",
+          "path": "/workspaces/api/workspaces/{id}/delete-container",
+          "dto": "WorkspaceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/discard",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "ensureWorkspaceContainer",
+          "method": "POST",
+          "path": "/workspaces/api/workspaces/{id}/ensure-container",
+          "dto": "Response10",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgentActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspace",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}",
+          "dto": "Response9",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspaceActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/active-process",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getWorkspaceHistory",
+          "method": "GET",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response15",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "dto": "Response4",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/sessions",
+          "dto": "Response1",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDeskWaits",
+          "method": "GET",
+          "path": "/workspaces/api/desks/{projectId}/waits",
+          "dto": "WaitList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listOpenWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/work/workspaces",
+          "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkItemWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/work/{workRef}/workspaces",
+          "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/history/{id}/agent-sessions",
+          "dto": "Response1",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceHistory",
+          "method": "GET",
+          "path": "/workspaces/api/history",
+          "dto": "Response14",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces",
+          "dto": "Response8",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "markAgentDispatchBlocked",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/blocked",
+          "dto": "EntityMark",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "markAgentDispatchEntity",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/entity",
+          "dto": "EntityMark",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "mergeBranch",
+          "method": "POST",
+          "path": "/workspaces/api/branches/merge",
+          "dto": "Response5",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "recreateWorkspaceContainer",
+          "method": "POST",
+          "path": "/workspaces/api/workspaces/{id}/recreate-container",
+          "dto": "Response7",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "resolveReleasedBranch",
+          "method": "POST",
+          "path": "/workspaces/api/branches/resolution",
+          "dto": "Resolution",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/stop",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopWorkspaceContainer",
+          "method": "POST",
+          "path": "/workspaces/api/workspaces/{id}/stop-container",
+          "dto": "WorkspaceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "sweepBranches",
+          "method": "POST",
+          "path": "/workspaces/api/gc/branches",
+          "dto": "BranchSweepReport",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "updateWorkspaceHistory",
+          "method": "PATCH",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response13",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "yieldAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/yield",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceEvent",
+      "table": "workspace_event",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getWorkspaceHistory",
+          "method": "GET",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response15",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "updateWorkspaceHistory",
+          "method": "PATCH",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response13",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

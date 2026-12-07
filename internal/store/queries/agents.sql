@@ -1,0 +1,183 @@
+-- The agent rows: AgentWorktreeRepository of the Java service, and the row reads and writes its
+-- services make through Hibernate. "Live" means not REMOVED: ACTIVE or OBSOLETE.
+
+-- name: InsertAgent :one
+-- AgentService.create: a new ACTIVE, QUEUED agent. uq_agent_worktree_active_work refuses a second
+-- ACTIVE agent of the work item (23505).
+insert into agent_worktree (
+  id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness,
+  pending_text, git_refs, entity_title, entity_status, entity_blocked, block_source, block_author,
+  blocked_at, created_at, queued_at, causation_id
+) values (
+  @id, @repository_id, @work_id, @entity_id, @ticket_id, @epic_id, @wrapper_branch, @harness,
+  @pending_text, @git_refs, @entity_title, @entity_status, @entity_blocked, @block_source,
+  @block_author, @blocked_at, @created_at, @queued_at, @causation_id
+)
+returning *;
+
+-- name: GetAgent :one
+select * from agent_worktree where id = $1;
+
+-- name: LockAgent :one
+-- GetAgent, locked for the rest of the transaction.
+select * from agent_worktree where id = $1 for update;
+
+-- name: UpdateAgent :execrows
+-- Writes every column but the id, created_at and causation_id, as a Hibernate flush of a loaded row
+-- does. Read the row with LockAgent first.
+update agent_worktree set
+  workspace_id = @workspace_id,
+  repository_id = @repository_id,
+  work_id = @work_id,
+  entity_id = @entity_id,
+  ticket_id = @ticket_id,
+  epic_id = @epic_id,
+  wrapper_branch = @wrapper_branch,
+  harness = @harness,
+  state = @state,
+  run_state = @run_state,
+  session_id = @session_id,
+  command_id = @command_id,
+  entity_title = @entity_title,
+  entity_status = @entity_status,
+  entity_blocked = @entity_blocked,
+  block_source = @block_source,
+  block_author = @block_author,
+  pending_text = @pending_text,
+  pending_compact = @pending_compact,
+  commissioned_token_id = @commissioned_token_id,
+  commissioned_token_subject = @commissioned_token_subject,
+  commissioned_token = @commissioned_token,
+  git_refs = @git_refs,
+  waiting_since = @waiting_since,
+  last_activity_at = @last_activity_at,
+  cleanup_prompted_at = @cleanup_prompted_at,
+  obsolete_at = @obsolete_at,
+  branch_consumed_at = @branch_consumed_at,
+  consumed_version = @consumed_version,
+  consumed_commit = @consumed_commit,
+  start_refusal = @start_refusal,
+  start_refused_at = @start_refused_at,
+  started_workspace_id = @started_workspace_id,
+  nudged_at = @nudged_at,
+  nudge_count = @nudge_count,
+  blocked_at = @blocked_at,
+  desk_asked_at = @desk_asked_at,
+  attention_code = @attention_code,
+  attention_reason = @attention_reason,
+  attention_since = @attention_since,
+  attention_wait_id = @attention_wait_id,
+  placed_at = @placed_at,
+  started_at = @started_at,
+  queued_at = @queued_at,
+  provision_failures = @provision_failures,
+  provision_failure_cause = @provision_failure_cause,
+  provision_failure_slots = @provision_failure_slots,
+  removed_at = @removed_at
+where id = @id;
+
+-- name: FindActiveAgentByWork :one
+-- The ACTIVE agent of a work item (at most one).
+select * from agent_worktree where work_id = $1 and state = 'ACTIVE';
+
+-- name: ListLiveAgentsByWork :many
+-- Every live agent of a work item: the ACTIVE one first, then the OBSOLETE ones newest first. The
+-- first row is Java's findLiveByWorkId.
+select * from agent_worktree
+where work_id = $1 and state in ('ACTIVE', 'OBSOLETE')
+order by (state = 'ACTIVE') desc, created_at desc;
+
+-- name: ListRemovedAgentsByWork :many
+-- Every REMOVED agent of a work item, newest first (qits-1779).
+select * from agent_worktree where work_id = $1 and state = 'REMOVED' order by created_at desc;
+
+-- name: ListAgentsByWorks :many
+-- Every agent of these work items, whatever its state, newest first.
+select * from agent_worktree where work_id = any(@work_ids::text[]) order by created_at desc;
+
+-- name: ListAgentsByWorkspace :many
+select * from agent_worktree where workspace_id = @workspace_id::bigint order by created_at;
+
+-- name: ListLiveAgentsByWorkspace :many
+select * from agent_worktree
+where workspace_id = @workspace_id::bigint and state <> 'REMOVED'
+order by created_at;
+
+-- name: FindAgentByCommandInWorkspace :one
+-- The agent whose harness command this is, placed in or last started in the workspace (qits-1752).
+select * from agent_worktree
+where command_id = @command_id::text
+  and (workspace_id = @workspace_id::bigint or started_workspace_id = @workspace_id::bigint)
+order by created_at desc
+limit 1;
+
+-- name: ExistsLiveAgentWithTokenSubject :one
+-- Whether a live agent placed in the workspace holds a token with this subject (qits-1386).
+select exists (
+  select 1 from agent_worktree
+  where workspace_id = @workspace_id::bigint and commissioned_token_subject = @subject::text
+    and state <> 'REMOVED'
+);
+
+-- name: ListQueuedAgents :many
+-- ACTIVE agents waiting for a slot, oldest first.
+select * from agent_worktree where state = 'ACTIVE' and run_state = 'QUEUED' order by created_at;
+
+-- name: ListPlacedLiveAgents :many
+select * from agent_worktree
+where workspace_id is not null and state <> 'REMOVED'
+order by created_at;
+
+-- name: ListObsoleteAgents :many
+-- The cleanup sweep's work list, oldest first.
+select * from agent_worktree where state = 'OBSOLETE' order by obsolete_at;
+
+-- name: ListActiveAgentsByWrapperBranch :many
+select * from agent_worktree
+where repository_id = $1 and wrapper_branch = $2 and state = 'ACTIVE'
+order by created_at;
+
+-- name: ListActiveAgentsByEntityStatus :many
+-- ACTIVE agents whose item has this status, any case, oldest first (qits-1276).
+select * from agent_worktree
+where state = 'ACTIVE' and upper(entity_status) = upper(@status::text)
+order by created_at;
+
+-- name: ListActiveConsumedAgentsByEntityStatuses :many
+-- ACTIVE agents whose wrapper branch a release consumed and whose item has one of the statuses (in
+-- upper case), oldest first (qits-1605).
+select * from agent_worktree
+where state = 'ACTIVE' and branch_consumed_at is not null
+  and upper(entity_status) = any(@statuses::text[])
+order by created_at;
+
+-- name: ListActiveUnconsumedAgentsByEntityStatuses :many
+-- As ListActiveConsumedAgentsByEntityStatuses, for branches no release consumed.
+select * from agent_worktree
+where state = 'ACTIVE' and branch_consumed_at is null
+  and upper(entity_status) = any(@statuses::text[])
+order by created_at;
+
+-- name: ListAttentionCandidates :many
+-- Every ACTIVE agent, and every other that still stores an attention (epic qits-1681).
+select * from agent_worktree where state = 'ACTIVE' or attention_code is not null order by created_at;
+
+-- name: SearchAgents :many
+-- The agent list API's query. Each filter is optional (null); newest first.
+select * from agent_worktree
+where (sqlc.narg(work_id)::text is null or work_id = sqlc.narg(work_id)::text)
+  and (sqlc.narg(workspace_id)::bigint is null or workspace_id = sqlc.narg(workspace_id)::bigint)
+  and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
+order by created_at desc;
+
+-- name: ListPlacedAgentsByWorkRef :many
+-- Every placed agent of a work item, by its id or its qualified id, newest first.
+select * from agent_worktree
+where workspace_id is not null and (work_id = @ref::text or entity_id = @ref::text)
+order by created_at desc;
+
+-- name: LiveAgentTokenIDs :many
+-- The token ids live agents hold, which the commission reconcile keeps.
+select commissioned_token_id::varchar from agent_worktree
+where state <> 'REMOVED' and commissioned_token_id is not null
+order by created_at;
