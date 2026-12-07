@@ -238,7 +238,9 @@ func TestAnObsoleteAgentNeverPlacedOrWhoseWorkspaceIsGoneIsRemoved(t *testing.T)
 	e := newEnv(t)
 	e.leaseWaits()
 	never := e.dispatch("w-never", "go").Agent.AgentID
-	e.setAgent(never, func(a *store.AgentWorktree) { a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped })
+	e.setAgent(never, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped
+	})
 	gone, slot := e.placedOn(t, "w-gone")
 	e.setAgent(gone, func(a *store.AgentWorktree) {
 		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped

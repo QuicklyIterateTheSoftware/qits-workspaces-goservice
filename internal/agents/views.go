@@ -1,9 +1,9 @@
 package agents
 
 import (
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"

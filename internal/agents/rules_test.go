@@ -41,12 +41,12 @@ func TestProvisionFailures(t *testing.T) {
 		t.Error("describeSlots")
 	}
 	for e, want := range map[string]bool{
-		"Workspace ws-1abc did not finish provisioning within 600s":                            false,
-		"git clone exited 128 (http://h/git/p/w)":                                              false,
+		"Workspace ws-1abc did not finish provisioning within 600s":                           false,
+		"git clone exited 128 (http://h/git/p/w)":                                             false,
 		"the existing checkout at /workspace is not a usable checkout: it has no HEAD commit": true,
-		"could not align the existing checkout with its project-scoped origin":                 true,
-		"fatal: loose object abc is CORRUPT":                                                   true,
-		"fatal: not a git repository: /workspace/.git":                                         true,
+		"could not align the existing checkout with its project-scoped origin":                true,
+		"fatal: loose object abc is CORRUPT":                                                  true,
+		"fatal: not a git repository: /workspace/.git":                                        true,
 	} {
 		if discardsVolume(ptr(e)) != want {
 			t.Errorf("discardsVolume(%q) != %v", e, want)
