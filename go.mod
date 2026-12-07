@@ -59,4 +59,5 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	qits.wohlben.eu/qits-projects-golden-masters v0.20261207.154400 // indirect
 )

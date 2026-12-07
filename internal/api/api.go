@@ -40,6 +40,10 @@ type Route struct {
 	Anonymous bool
 	// Task is the work item that implements the route.
 	Task string
+	// Hidden routes are left out of the OpenAPI document, as Java hides them
+	// (@Operation(hidden = true)): the capture library's endpoint and the
+	// event streams.
+	Hidden bool
 }
 
 // Pattern is the route's ServeMux pattern.
@@ -67,7 +71,11 @@ func Register(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, ta
 				h = notImplemented(r.Task)
 			}
 			if !r.Anonymous {
-				h = guard.Middleware(r.Roles...)(h)
+				g := guard.Middleware(r.Roles...)
+				if r.Method != "" {
+					g = javaRefusal(g)
+				}
+				h = g(h)
 			}
 			mux.Handle(r.Pattern(), h)
 		}
@@ -144,7 +152,7 @@ var workspaceController = Table{"WorkspaceController", []Route{
 
 // WorkspaceEventsController: the server-sent events of one workspace.
 var workspaceEventsController = Table{"WorkspaceEventsController", []Route{
-	{Method: "GET", Path: prefix + "/workspaces/{id}/events", Roles: readers, Task: taskReads},
+	{Method: "GET", Path: prefix + "/workspaces/{id}/events", Roles: readers, Task: taskReads, Hidden: true},
 }}
 
 // AgentController: /agents. Class: people.
@@ -251,18 +259,18 @@ var pinsController = Table{"PinsController", []Route{
 // CaptureResource: /capture. Java answers its CORS preflight in a raw route
 // (CaptureCorsRoute); that comes with the route itself.
 var captureResource = Table{"CaptureResource", []Route{
-	{Method: "POST", Path: prefix + "/capture", Roles: people, Task: taskReads},
+	{Method: "POST", Path: prefix + "/capture", Roles: people, Task: taskReads, Hidden: true},
 }}
 
 // GlobalEventsController: the server-sent events of every workspace.
 var globalEventsController = Table{"GlobalEventsController", []Route{
-	{Method: "GET", Path: prefix + "/events", Roles: readers, Task: taskReads},
+	{Method: "GET", Path: prefix + "/events", Roles: readers, Task: taskReads, Hidden: true},
 }}
 
 // TechnicalProcessEventsController: the server-sent events of one
 // technical process.
 var technicalProcessEventsController = Table{"TechnicalProcessEventsController", []Route{
-	{Method: "GET", Path: prefix + "/technical-processes/{id}/events", Roles: readers, Task: taskReads},
+	{Method: "GET", Path: prefix + "/technical-processes/{id}/events", Roles: readers, Task: taskReads, Hidden: true},
 }}
 
 // The daemon's sockets and the two proxies: raw routes in Java, outside

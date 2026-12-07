@@ -1,5 +1,7 @@
-# The API of qits-workspaces-goservice: the Java qits-workspaces-service's document, every route
-# included. Its schemas are Java's. contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+# The API of qits-workspaces: the Java qits-workspaces-service's document, unchanged. The routes Java
+# hides from it (the capture library's endpoint and the three event streams) are left out here too
+# (api.Route.Hidden). contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+---
 openapi: 3.1.0
 components:
   schemas:
@@ -3549,77 +3551,6 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
-  /workspaces/api/capture:
-    post:
-      operationId: captureWork
-      summary: File a work item from a page capture
-      description: "The capture library's wire endpoint, not a page's API. The body is JSON, gzip allowed\
-        \ (Content-Encoding: gzip). Java hides it from its document; it is here because every route is."
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-        required: true
-      responses:
-        "201":
-          description: The work item was filed.
-        "413":
-          description: The decompressed payload is too large.
-  /workspaces/api/events:
-    get:
-      operationId: streamWorkspacesEvents
-      summary: Server-sent events of every workspace
-      description: Java hides it from its document; it is here because every route is.
-      responses:
-        "200":
-          description: An event stream (text/event-stream), with heartbeats.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-  /workspaces/api/technical-processes/{id}/events:
-    get:
-      operationId: streamTechnicalProcessEvents
-      summary: Server-sent events of one technical process
-      description: Java hides it from its document; it is here because every route is.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          description: An event stream (text/event-stream) of JSON frames.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-        "404":
-          description: Unknown technical process.
-  /workspaces/api/workspaces/{id}/events:
-    get:
-      operationId: streamWorkspaceEvents
-      summary: Server-sent events of one workspace
-      description: Java hides it from its document; it is here because every route is.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      responses:
-        "200":
-          description: An event stream (text/event-stream), with heartbeats.
-          content:
-            text/event-stream:
-              schema:
-                type: string
 info:
-  title: qits-workspaces API (Go)
+  title: qits-workspaces API
   version: "0"
-  description: "The Java qits-workspaces-service API, served by qits-workspaces-goservice.\
-    \ Until a route's task lands, the route checks the caller's roles and then answers\
-    \ 501 with an ApiError naming that task."

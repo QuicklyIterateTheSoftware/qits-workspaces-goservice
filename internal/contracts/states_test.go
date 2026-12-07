@@ -1,0 +1,625 @@
+package contracts_test
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
+)
+
+// The provider states of the Java service (ProviderStates), each seeded as the Java fixture
+// seeds it, with the Java fixtures' ids. The golden masters (golden-masters/index.json) and the
+// consumers' pacts name them.
+
+// The Java fixtures' ids.
+const (
+	projectID        = lt.ProjectID                           // ...000e
+	otherProjectID   = "00000000-0000-4000-8000-0000000000ef" // a project of no fixture repository
+	wrapperRepo      = lt.RepoID                              // ...0013, invoices
+	dispatchRepo     = "00000000-0000-4000-8000-000000000014"
+	releasedRepo     = "00000000-0000-4000-8000-000000000015"
+	sweptRepo        = "00000000-0000-4000-8000-000000000016" // contract-service
+	waitingRepo      = "00000000-0000-4000-8000-000000000017"
+	attentionRepo    = "00000000-0000-4000-8000-000000000018"
+	historyRepo      = "00000000-0000-4000-8000-000000000019"
+	startupRepo      = "00000000-0000-4000-8000-00000000001a"
+	otherRepo        = "00000000-0000-4000-8000-0000000000e1"
+	targetID         = "00000000-0000-4000-8000-000000000020"
+	leaseID          = "00000000-0000-4000-8000-000000000023"
+	agentActive      = "00000000-0000-4000-8000-0000000000a1"
+	agentObsolete    = "00000000-0000-4000-8000-0000000000a2"
+	agentRemoved     = "00000000-0000-4000-8000-0000000000a3"
+	agentEpic        = "00000000-0000-4000-8000-0000000000a4"
+	agentQueued      = "00000000-0000-4000-8000-0000000000a5"
+	openWaitID       = "00000000-0000-4000-8000-0000000000b1"
+	deskWaitID       = "00000000-0000-4000-8000-0000000000b6"
+	projectWaitID    = "00000000-0000-4000-8000-0000000000bb"
+	releaseRequestID = "00000000-0000-4000-8000-0000000000c1"
+	ciRunID          = "00000000-0000-4000-8000-0000000000c2"
+	sessionID        = "00000000-0000-4000-8000-0000000000d1"
+	attachmentID     = "00000000-0000-4000-8000-0000000000f1"
+	contractCaller   = "contract-caller"
+	// A project agent's credential: its subject, its token's project and the work item it waits on.
+	projectAgentSubject = "tok-project-agent-qits-developer"
+	projectAgentProject = "00000000-0000-4000-8000-000000000001"
+	projectWorkID       = "00000000-0000-4000-8000-0000000000d2"
+	projectWork         = "qits-123"
+	imageVersion        = "2026.101.120000"
+	entity              = "contract-00000001-9"
+	onePixelPNG         = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+// item is a work item of the Java fixtures.
+type item struct {
+	id, qualified string
+	epic          bool
+	title         string
+}
+
+var (
+	bugTicket   = item{"00000000-0000-4000-8000-000000000001", "contract-00000001-9", false, "Invoice totals are off by one cent"}
+	epic        = item{"00000000-0000-4000-8000-000000000005", "contract-00000001-1", true, "Export invoices for the accountants"}
+	feature     = item{"00000000-0000-4000-8000-000000000006", "contract-00000001-5", false, "PDF export"}
+	task        = item{"00000000-0000-4000-8000-000000000010", "contract-00000001-4", false, "Download button on the invoice list"}
+	improvement = item{"00000000-0000-4000-8000-00000000000a", "contract-00000001-10", false, "Remember the last export format"}
+	maintenance = item{"00000000-0000-4000-8000-00000000000b", "contract-00000001-11", false, "Release request for billing-service is stuck"}
+)
+
+// stateSetup seeds one state on a fresh backend; systemDown starts it with a qits-system that
+// is not there.
+type stateSetup struct {
+	systemDown bool
+	seed       func(t testing.TB, b *backend)
+}
+
+func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed: fn} }
+
+// stateSetups are the states by their slug.
+var stateSetups = map[string]stateSetup{
+	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
+	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
+	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
+	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),
+
+	"a-wrapper-repository-and-a-ticket-to-dispatch": seed(func(t testing.TB, b *backend) {
+		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
+	}),
+	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+		b.byState(t, agentRemoved, &slot, store.AgentRemoved, store.RunYielded)
+		b.byState(t, agentObsolete, &slot, store.AgentObsolete, store.RunYielded)
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		sha := "0123456789abcdef0123456789abcdef01234567"
+		if err := b.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentActive),
+			RepositoryID: releasedRepo, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}),
+	"an-agent-working-on-a-ticket": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	}),
+	"a-project-with-workspace-slots-hosting-agents": seed(slotsHostingAgents),
+	"a-workspace-slot-hosting-agents":               seed(slotsHostingAgents),
+	"an-agent-whose-workspace-is-starting": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeProvisioning, leased: true})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		b.openWait(t)
+		b.life.Service.Processes.Begin(slot)
+	}),
+	"an-agent-with-a-saved-prompt-draft": seed(func(t testing.TB, b *backend) {
+		agentInARunningSlot(t, b)
+		prompt := "Check the rounding in the invoice totals."
+		if _, err := b.q.UpsertPromptDraft(context.Background(), store.UpsertPromptDraftParams{AgentID: uuid.MustParse(agentActive),
+			Content: `{"text":"Check the rounding in the invoice totals.","picked":[]}`, SerializedPrompt: &prompt}); err != nil {
+			t.Fatal(err)
+		}
+	}),
+	"an-agent-with-no-prompt-draft": seed(func(t testing.TB, b *backend) { agentInARunningSlot(t, b) }),
+	"an-agent-with-a-prompt-attachment": seed(func(t testing.TB, b *backend) {
+		agentInARunningSlot(t, b)
+		raw, _ := base64.StdEncoding.DecodeString(onePixelPNG)
+		if _, err := b.q.InsertPromptAttachment(context.Background(), store.InsertPromptAttachmentParams{ID: attachmentID,
+			AgentID: uuid.MustParse(agentActive), MimeType: "image/png", Label: "Pasted image 1", Source: store.AttachmentPaste,
+			Bytes: raw, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}),
+	"an-agent-whose-workspace-daemon-is-not-connected": seed(func(t testing.TB, b *backend) { agentInARunningSlot(t, b) }),
+	"an-agent-with-leftover-work": seed(func(t testing.TB, b *backend) {
+		b.daemon.serve(agentInARunningSlot(t, b))
+	}),
+	"an-agent-in-the-middle-of-a-turn": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		b.change(t, agentActive, func(a *store.AgentWorktree) { a.CommandID = ptr("contract-command-1") })
+		b.daemon.serve(slot)
+	}),
+	"an-agent-waiting-for-a-workspace-slot": seed(func(t testing.TB, b *backend) {
+		b.agent(t, agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
+	}),
+	"a-stopped-workspace-slot": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+	}),
+	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped, lease: leaseID})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+	}},
+	"a-workspace-slot-running-on-a-target": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotWorkspace, OwnerApp: lifecycle.OwnerApp,
+			OwnerRef: fmt.Sprint(slot), State: leases.StateRunning, TargetID: targetID, RequestedAt: time.Now()})
+		b.system.Ending = -1
+	}),
+	"a-project-with-agents-needing-attention":              seed(agentsNeedingAttention),
+	"a-project-with-an-agent-overdue-on-a-release-request": seed(agentOverdueOnARequest),
+	"a-project-with-agents-starting-up":                    seed(agentsStartingUp),
+
+	// The reads (qits-3347).
+	"a-project-with-workspaces-bound-to-work-items": seed(boundToWorkItems),
+	"a-repository-with-workspace-history": seed(func(t testing.TB, b *backend) {
+		b.row(t, row{repo: historyRepo, label: "ticket-invoice-totals-are-off-by-one-cent", status: store.WorkspaceIntegrated,
+			preamble: ptr("Fix the rounding in the invoice totals."), result: ptr("Rounded each line before summing; integrated."),
+			resolved: true})
+	}),
+	"a-resolved-workspace-slot-with-an-archived-agent-session": seed(func(t testing.TB, b *backend) {
+		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: store.WorkspaceAbandoned,
+			result: ptr("Removed: its last agent was removed (qits-1152, D2)."), resolved: true})
+		b.life.Agent(t, uuid.MustParse(agentActive), slot, entity, false)
+		b.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
+			agentActive, store.AgentRemoved, store.RunYielded)
+		branch := "ticket/" + entity
+		turn := func(typ, text, at string) string {
+			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`
+		}
+		lines := turn("user", "Fix the rounding in the invoice totals.", "2026-01-01T00:05:00Z") + "\n" +
+			turn("assistant", "Rounded each line before summing; the totals match now.", "2026-01-01T00:06:00Z") + "\n"
+		if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, lines); err != nil || !a.Appended {
+			t.Fatalf("%+v %v", a, err)
+		}
+	}),
+	"an-agent-owning-a-released-branch": seed(func(t testing.TB, b *backend) {
+		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: store.WorkspaceActive, runtime: store.RuntimeQueued})
+		b.readAgent(t, readAgent{id: agentActive, workID: bugTicket.id, entity: entity, branch: "ticket/" + entity,
+			state: store.AgentActive, entityStatus: "VERIFIED", workspace: slot})
+	}),
+	"repositories-with-merged-branches": seed(func(t testing.TB, b *backend) {
+		b.bares.Register(sweptRepo, bt.Origin(t, "contract-service"))
+	}),
+
+	// The waits (qits-3346).
+	"an-agent-with-an-open-wait": seed(func(t testing.TB, b *backend) {
+		b.waitingAgent(t)
+		sel := releaseRequestSelection(t, releaseRequestID)
+		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(openWaitID), AgentID: ptr(uuid.MustParse(agentActive)),
+			Label: "release-request " + releaseRequestID, Selection: &sel, EventName: ptr("ReleaseRequestStateChanged")})
+	}),
+	"an-agent-declaring-a-wait-on-a-release-request": seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
+	"an-agent-declaring-a-wait-on-a-ci-run":          seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
+	"an-agent-declaring-a-timer":                     seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
+	"a-project-desk-with-an-open-wait": seed(func(t testing.TB, b *backend) {
+		sel := releaseRequestSelection(t, releaseRequestID)
+		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(deskWaitID), DeskProjectID: ptr(uuid.MustParse(projectID)),
+			WaiterSubject: ptr(contractCaller), Label: "release-request " + releaseRequestID, Selection: &sel,
+			EventName: ptr("ReleaseRequestStateChanged")})
+	}),
+	"a-project-agent-declaring-a-wait-for-a-work-item": seed(func(t testing.TB, b *backend) { projectAgentWait(t, b, false) }),
+	"a-project-agent-with-an-open-wait":                seed(func(t testing.TB, b *backend) { projectAgentWait(t, b, true) }),
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// --- the slots and agents ------------------------------------------------------------------------
+
+// slotOf is a slot row: its repository, workspace id and runtime status; leased puts it under the
+// fixture's lease on its target with the fixture's workspace token, lease alone under that lease.
+type slotOf struct {
+	repo, label, runtime string
+	leased               bool
+	lease                string
+	// unlisted leaves the row out of the state's write order, as Java leaves it out of
+	// Setup.rowIds: the golden masters number it where it first appears.
+	unlisted bool
+}
+
+func (b *backend) slot(t testing.TB, s slotOf) int64 {
+	t.Helper()
+	w, err := b.q.InsertSlot(context.Background(), store.InsertSlotParams{RepositoryID: s.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.exec(t, "update workspace set workspace_id = $1, runtime_status = $2 where id = $3", s.label, s.runtime, w.ID)
+	switch {
+	case s.leased:
+		b.exec(t, `update workspace set lease_id = $1, target_id = $2, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
+			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace' where id = $3`,
+			leaseID, targetID, w.ID)
+	case s.lease != "":
+		b.exec(t, "update workspace set lease_id = $1 where id = $2", s.lease, w.ID)
+	case s.runtime == store.RuntimeQueued && s.repo == waitingRepo:
+		b.exec(t, "update workspace set lease_id = $1 where id = $2", uuid.New(), w.ID)
+	}
+	if !s.unlisted {
+		b.rowIDs = append(b.rowIDs, w.ID)
+	}
+	return w.ID
+}
+
+// agent is Java ProviderStates.agent: an agent of the item in the slot.
+func (b *backend) agent(t testing.TB, id string, slot *int64, state, run string, it item, repository string, created time.Time) {
+	t.Helper()
+	prefix := "ticket/"
+	if it.epic {
+		prefix = "epic/"
+	}
+	branch := prefix + it.qualified
+	var ticket, epicID *string
+	if it.epic {
+		epicID = &it.id
+	} else {
+		ticket = &it.id
+	}
+	status := "VERIFIED"
+	if state == store.AgentActive {
+		status = "IMPLEMENTING"
+	}
+	refs := `["refs/heads/` + branch + `","refs/heads/` + branch + `-*"]`
+	a, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(id), RepositoryID: repository,
+		WorkID: it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: branch, Harness: store.HarnessClaude,
+		EntityTitle: &it.title, EntityStatus: &status, EntityBlocked: ptr(false), GitRefs: &refs, CreatedAt: created})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a.WorkspaceID, a.State, a.RunState, a.CommissionedTokenSubject, a.LastActivityAt = slot, state, run, ptr(contractCaller), &now
+	if state != store.AgentActive {
+		a.ObsoleteAt = &now
+	}
+	if state == store.AgentRemoved {
+		a.RemovedAt = &now
+	}
+	if run == store.RunQueued {
+		a.QueuedAt = &created
+	}
+	b.update(t, a)
+}
+
+func (b *backend) update(t testing.TB, a store.AgentWorktree) {
+	t.Helper()
+	if _, err := b.q.UpdateAgent(context.Background(), agents.Params(a)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *backend) change(t testing.TB, id string, fn func(a *store.AgentWorktree)) {
+	t.Helper()
+	a, err := b.q.GetAgent(context.Background(), uuid.MustParse(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn(&a)
+	b.update(t, a)
+}
+
+// byState is an agent of the bug ticket, created a minute earlier per state ordinal.
+func (b *backend) byState(t testing.TB, id string, slot *int64, state, run string) {
+	ordinal := map[string]int{store.AgentActive: 0, store.AgentObsolete: 1, store.AgentRemoved: 2}[state]
+	b.agent(t, id, slot, state, run, bugTicket, wrapperRepo, time.Now().Add(-time.Duration(ordinal)*time.Minute))
+}
+
+func (b *backend) exec(t testing.TB, sql string, args ...any) {
+	t.Helper()
+	if _, err := b.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// agentWait is an OPEN wait of an agent; subject fields when kind is set.
+type agentWait struct {
+	id, agent, label, event, path, ref string
+	kind, targets                      string
+	state                              *string
+	stateAt                            *time.Time
+	created                            time.Time
+	expires, expectedBy                *time.Time
+	subjectID, qualified               *string
+}
+
+func (b *backend) wait(t testing.TB, w agentWait) {
+	t.Helper()
+	sel := fmt.Sprintf(`{"event":%q,"when":[[{"path":%q,"op":"exact","value":%q}]]}`, w.event, w.path, w.ref)
+	var kind, ref, targets *string
+	var resolved *time.Time
+	if w.kind != "" {
+		kind, ref, targets, resolved = &w.kind, &w.ref, &w.targets, &w.created
+	}
+	b.exec(t, `insert into agent_wait (id, agent_id, label, selection, event_name, created_at, expires_at, subject_kind, subject_ref,
+		target_states, subject_state, subject_state_at, subject_resolved_at, subject_expected_by, subject_id, subject_qualified_id)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		w.id, w.agent, w.label, sel, w.event, w.created, w.expires, kind, ref, targets, w.state, w.stateAt, resolved, w.expectedBy,
+		w.subjectID, w.qualified)
+}
+
+// openWait: the bug ticket's agent waits on a release request, two hours to run.
+func (b *backend) openWait(t testing.TB) {
+	now := time.Now()
+	b.wait(t, agentWait{id: openWaitID, agent: agentActive, label: "release-request " + releaseRequestID,
+		event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: releaseRequestID, created: now,
+		expires: ptr(now.Add(2 * time.Hour))})
+	// Java's selection has a second condition (state FINALIZED).
+	b.exec(t, `update agent_wait set selection = $1 where id = $2`,
+		`{"event":"ReleaseRequestStateChanged","when":[[{"path":"releaseRequestId","op":"exact","value":"`+releaseRequestID+
+			`"},{"path":"state","op":"exact","value":"FINALIZED"}]]}`, openWaitID)
+}
+
+func slotsHostingAgents(t testing.TB, b *backend) {
+	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+	// Each created as it is written, so newest first is the reverse order.
+	b.agent(t, agentEpic, &slot, store.AgentActive, store.RunYielded, epic, wrapperRepo, time.Now())
+	b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	b.openWait(t)
+	b.agent(t, agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
+}
+
+func agentInARunningSlot(t testing.TB, b *backend) int64 {
+	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+	b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	b.change(t, agentActive, func(a *store.AgentWorktree) { a.StartedWorkspaceID = &slot })
+	return slot
+}
+
+var subjectStateAt = time.Date(2026, 10, 20, 10, 42, 0, 0, time.UTC)
+
+const rrTargets = `["FINALIZED","REJECTED","FAILED","WITHDRAWN","OBSOLETE"]`
+
+func agentsNeedingAttention(t testing.TB, b *backend) {
+	now := time.Now()
+	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+	at := func(id string, it item, age int) {
+		b.agent(t, id, &slot, store.AgentActive, store.RunRunning, it, attentionRepo, now.Add(-time.Duration(age)*time.Minute))
+	}
+	at("00000000-0000-4000-8000-0000000000a6", bugTicket, 1)
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b2", agent: "00000000-0000-4000-8000-0000000000a6",
+		label: "release request contract-qits-rr-368 to end", event: "ReleaseRequestStateChanged", path: "releaseRequestId",
+		ref: releaseRequestID, kind: "RELEASE_REQUEST", targets: rrTargets, state: ptr("FINALIZED"), stateAt: &subjectStateAt,
+		created: now.Add(-2 * time.Hour), subjectID: ptr(releaseRequestID), qualified: ptr("contract-qits-rr-368")})
+
+	at("00000000-0000-4000-8000-0000000000a7", epic, 2)
+	b.change(t, "00000000-0000-4000-8000-0000000000a7", func(a *store.AgentWorktree) {
+		blockedAt := now.Add(-(50*time.Minute + 5*time.Second))
+		a.EntityBlocked, a.BlockSource, a.BlockAuthor = ptr(true), ptr("EXPLICIT"), ptr("contract-person")
+		a.BlockedAt, a.DeskAskedAt = &blockedAt, ptr(blockedAt.Add(-2*time.Hour))
+	})
+
+	at("00000000-0000-4000-8000-0000000000a8", feature, 3)
+	b.change(t, "00000000-0000-4000-8000-0000000000a8", func(a *store.AgentWorktree) {
+		a.WaitingSince = ptr(now.Add(-(42*time.Minute + 5*time.Second)))
+		a.NudgeCount, a.NudgedAt = 3, ptr(now.Add(-time.Hour))
+	})
+
+	at("00000000-0000-4000-8000-0000000000a9", task, 4)
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b3", agent: "00000000-0000-4000-8000-0000000000a9",
+		label: "CI run 00000000 to end", event: "BuildStatusChanged", path: "runId", ref: ciRunID, kind: "CI_RUN",
+		targets: `["SUCCESS","FAILED","CANCELLED","CONFIG_ERROR","TIMED_OUT"]`, state: ptr("RUNNING"),
+		stateAt: ptr(now.Add(-(100*time.Minute + 5*time.Second))), created: now.Add(-110 * time.Minute),
+		subjectID: ptr(ciRunID), expectedBy: ptr(now.Add(-(65*time.Minute + 5*time.Second)))})
+
+	at("00000000-0000-4000-8000-0000000000aa", improvement, 5)
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b4", agent: "00000000-0000-4000-8000-0000000000aa",
+		label: "work " + task.qualified + " VERIFIED", event: "EntityTransitioned", path: "entities[].entityId", ref: task.id,
+		kind: "WORK_ITEM", targets: `["VERIFIED"]`, state: ptr("IMPLEMENTING"), stateAt: &subjectStateAt,
+		created: now.Add(-30 * time.Minute), subjectID: ptr(task.id), qualified: ptr(task.qualified)})
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b5", agent: "00000000-0000-4000-8000-0000000000aa",
+		label: "a comment on " + task.qualified, event: "EntityCommented", path: "entityId", ref: task.id, kind: "COMMENTS",
+		targets: `[]`, created: now.Add(-1700 * time.Second)})
+	b.agents.ReevaluateAll(context.Background())
+}
+
+func agentOverdueOnARequest(t testing.TB, b *backend) {
+	now := time.Now()
+	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+	id := "00000000-0000-4000-8000-0000000000b7"
+	overdueRR := "00000000-0000-4000-8000-0000000000ba"
+	b.agent(t, id, &slot, store.AgentActive, store.RunRunning, maintenance, attentionRepo, now.Add(-time.Minute))
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b8", agent: id, label: "release request contract-qits-rr-369 to end",
+		event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: overdueRR, kind: "RELEASE_REQUEST", targets: rrTargets,
+		state: ptr("RELEASED"), stateAt: ptr(now.Add(-(3*time.Hour + 5*time.Minute + 5*time.Second))), created: now.Add(-4 * time.Hour),
+		subjectID: ptr(overdueRR), qualified: ptr("contract-qits-rr-369")})
+	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b9", agent: id, label: "a comment on " + maintenance.qualified,
+		event: "EntityCommented", path: "entityId", ref: maintenance.id, kind: "COMMENTS", targets: `[]`, created: now.Add(-3 * time.Hour),
+		subjectID: ptr(maintenance.id), qualified: ptr(maintenance.qualified)})
+	b.agents.ReevaluateAll(context.Background())
+}
+
+func agentsStartingUp(t testing.TB, b *backend) {
+	now := time.Now()
+	// A lease of this service waits, so the queued agent is offered no new slot. Java leaves it out
+	// of the state's write order.
+	b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued, unlisted: true})
+	provisioning := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-1", runtime: store.RuntimeProvisioning})
+	b.exec(t, "update workspace set runtime_error = 'pulling the workspace image' where id = $1", provisioning)
+	running := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-2", runtime: store.RuntimeRunning})
+	up := func(id string, slot *int64, run string, it item, age int) {
+		b.agent(t, id, slot, store.AgentActive, run, it, startupRepo, now.Add(-time.Duration(age)*time.Minute))
+	}
+	up("00000000-0000-4000-8000-0000000000ab", nil, store.RunQueued, improvement, 1)
+	b.change(t, "00000000-0000-4000-8000-0000000000ab", func(a *store.AgentWorktree) { a.QueuedAt = ptr(now.Add(-time.Minute)) })
+	up("00000000-0000-4000-8000-0000000000ac", &provisioning, store.RunRunning, epic, 2)
+	b.change(t, "00000000-0000-4000-8000-0000000000ac", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-110 * time.Second)) })
+	up("00000000-0000-4000-8000-0000000000ad", &running, store.RunRunning, bugTicket, 3)
+	b.change(t, "00000000-0000-4000-8000-0000000000ad", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-170 * time.Second)) })
+	for i, id := range []string{"00000000-0000-4000-8000-0000000000ae", "00000000-0000-4000-8000-0000000000af"} {
+		age := 4 + i
+		it := feature
+		if i == 1 {
+			it = task
+		}
+		up(id, &running, store.RunRunning, it, age)
+		b.change(t, id, func(a *store.AgentWorktree) {
+			placed := now.Add(-(time.Duration(age)*time.Minute - 10*time.Second))
+			a.PlacedAt, a.StartedAt, a.StartedWorkspaceID = &placed, ptr(placed.Add(5*time.Second)), &running
+		})
+	}
+	// The daemon is connected; its two reports are frames through it.
+	b.daemon.connect(running)
+	frames := b.agents.Listener()
+	for id, st := range map[string][2]string{"00000000-0000-4000-8000-0000000000ae": {"IDLE", "Stop"},
+		"00000000-0000-4000-8000-0000000000af": {"BUSY", "UserPromptSubmit"}} {
+		frames.DaemonFrame(running, daemonproto.AgentActivity{CommandID: ptr("contract-command-" + id[len(id)-2:]),
+			State: ptr(st[0]), HookEvent: ptr(st[1]), At: time.Now().UnixMilli(), AgentID: ptr(id), BackgroundWork: ptr(false)})
+	}
+}
+
+// --- the reads -----------------------------------------------------------------------------------
+
+// row is a workspace row with the given columns.
+type row struct {
+	repo, label, status, runtime string
+	preamble, result             *string
+	resolved                     bool
+}
+
+func (b *backend) row(t testing.TB, r row) int64 {
+	t.Helper()
+	w, err := b.q.InsertSlot(context.Background(), store.InsertSlotParams{RepositoryID: r.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resolved *time.Time
+	if r.resolved {
+		resolved = ptr(time.Now())
+	}
+	if r.runtime == "" {
+		r.runtime = store.RuntimeStopped
+	}
+	b.exec(t, `update workspace set workspace_id = $1, status = $2, runtime_status = $3, preamble = $4, result = $5,
+		resolved_at = $6 where id = $7`, r.label, r.status, r.runtime, r.preamble, r.result, resolved, w.ID)
+	b.rowIDs = append(b.rowIDs, w.ID)
+	return w.ID
+}
+
+// readAgent is an agent of a work item placed in a workspace row, in a state: ACTIVE, OBSOLETE
+// (obsolete_at set) or REMOVED (removed_at set).
+type readAgent struct {
+	id, workID, entity, branch, state, entityStatus string
+	workspace                                       int64
+	created                                         time.Time
+}
+
+func (b *backend) readAgent(t testing.TB, a readAgent) {
+	t.Helper()
+	if a.id == "" {
+		a.id = uuid.NewString()
+	}
+	if a.created.IsZero() {
+		a.created = time.Now()
+	}
+	var status *string
+	if a.entityStatus != "" {
+		status = &a.entityStatus
+	}
+	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(a.id), RepositoryID: wrapperRepo,
+		WorkID: a.workID, EntityID: &a.entity, WrapperBranch: a.branch, Harness: store.HarnessClaude, EntityStatus: status,
+		CreatedAt: a.created}); err != nil {
+		t.Fatal(err)
+	}
+	var ws *int64
+	if a.workspace != 0 {
+		ws = &a.workspace
+	}
+	b.exec(t, `update agent_worktree set workspace_id = $1, state = $2::varchar,
+		obsolete_at = case when $2::varchar = 'OBSOLETE' then now() end,
+		removed_at = case when $2::varchar = 'REMOVED' then now() end where id = $3`, ws, a.state, a.id)
+}
+
+// boundToWorkItems is the Java state as agents: the bug ticket abandoned, integrated and open,
+// and an open epic, feature and task.
+func boundToWorkItems(t testing.TB, b *backend) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	bugBranch := "ticket/invoice-totals-are-off-by-one-cent"
+	for i, w := range []struct{ workID, entity, branch, state, runtime string }{
+		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentRemoved, store.RuntimeStopped},
+		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentObsolete, store.RuntimeStopped},
+		{epic.id, epic.qualified, "epic/export-invoices-for-the-accountants", store.AgentActive, store.RuntimeRunning},
+		{feature.id, feature.qualified, "feature/pdf-export", store.AgentActive, store.RuntimeStopped},
+		{task.id, task.qualified, "task/download-button-on-the-invoice-list", store.AgentActive, store.RuntimeRunning},
+		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentActive, store.RuntimeRunning},
+	} {
+		label := regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(w.branch, "-")
+		id := b.row(t, row{repo: wrapperRepo, label: label, status: store.WorkspaceActive, runtime: w.runtime})
+		b.readAgent(t, readAgent{workID: w.workID, entity: w.entity, branch: w.branch, state: w.state, workspace: id,
+			created: base.Add(time.Duration(i) * time.Minute)})
+	}
+	// A hand-made workspace bound to nothing: in no list.
+	b.row(t, row{repo: wrapperRepo, label: "hand-made", status: store.WorkspaceActive})
+}
+
+// --- the waits -----------------------------------------------------------------------------------
+
+// waitingAgent is the agent of the wait states: ACTIVE, its credential's subject the contract
+// caller.
+func (b *backend) waitingAgent(t testing.TB) {
+	t.Helper()
+	id := uuid.MustParse(agentActive)
+	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: wrapperRepo,
+		WorkID: "w-wait-access-" + id.String(), WrapperBranch: "ticket/w-wait-access", Harness: store.HarnessClaude,
+		CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	b.exec(t, "update agent_worktree set commissioned_token_subject = $2 where id = $1", id, contractCaller)
+}
+
+// releaseRequestSelection is the JSON form of a wait on release request rr reaching FINALIZED.
+func releaseRequestSelection(t testing.TB, rr string) string {
+	t.Helper()
+	id, _ := selection.NewCondition("releaseRequestId", selection.Exact, rr)
+	st, _ := selection.NewCondition("state", selection.Exact, "FINALIZED")
+	sel, err := selection.New("ReleaseRequestStateChanged", [][]selection.Condition{{id, st}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sel.JSON()
+}
+
+// seedWait inserts an OPEN wait as the Java provider states do: two hours to run.
+func (b *backend) seedWait(t testing.TB, p store.InsertWaitParams) {
+	t.Helper()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now()
+	}
+	if p.ExpiresAt == nil {
+		p.ExpiresAt = ptr(p.CreatedAt.Add(2 * time.Hour))
+	}
+	if _, err := b.q.InsertWait(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// projectAgentWait: the project agent's work item, and with open its wait on a release request.
+func projectAgentWait(t testing.TB, b *backend, open bool) {
+	b.work.add(waits.WorkItem{ID: projectWorkID, QualifiedID: projectWork, Archetype: "TICKET", ProjectID: projectAgentProject})
+	if !open {
+		return
+	}
+	sel := releaseRequestSelection(t, releaseRequestID)
+	b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(projectWaitID), ProjectAgentSubject: ptr(projectAgentSubject),
+		ProjectAgentProjectID: ptr(uuid.MustParse(projectAgentProject)), WorkID: ptr(uuid.MustParse(projectWorkID)),
+		WorkQualifiedID: ptr(projectWork), WaiterSubject: ptr(projectAgentSubject), Label: "release-request " + releaseRequestID,
+		Selection: &sel, EventName: ptr("ReleaseRequestStateChanged"), SubjectKind: ptr(waits.KindReleaseRequest),
+		SubjectRef: ptr(releaseRequestID), TargetStates: ptr(`["FINALIZED"]`)})
+}

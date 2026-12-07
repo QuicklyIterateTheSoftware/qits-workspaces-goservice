@@ -1,11 +1,8 @@
 // Package contracts_test holds this service to the platform's contract
-// tooling (qits-integrations-golib contracts): the OpenAPI document, this
-// service's own consumer pacts and the call guard. The service declares;
-// the library does the work.
-//
-// Not here yet, because every route answers 501 (qits-3348 adds them): the
-// verification of the consumers' pacts (provider qits-workspaces-service)
-// and the replay of the Java service's golden masters.
+// tooling (qits-integrations-golib contracts), as the Java service holds its
+// own: the consumers' published pacts, the golden masters, the OpenAPI
+// document, this service's own consumer pacts and the call guard. The
+// service declares; the library does the work.
 package contracts_test
 
 import (
@@ -19,30 +16,70 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pact-foundation/pact-go/v2/models"
+	"github.com/pact-foundation/pact-go/v2/provider"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	"qits.wohlben.eu/qits-integrations-golib/health"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	"qits.wohlben.eu/qits-system-golib/leasepact"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
-	"qits.wohlben.eu/qits-workspaces-goservice/docs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	bt.IsolateGit()
+	testkit.Main(m)
+}
 
-// TestOpenAPI keeps the OpenAPI document in step with the routes.
+// TestConsumerPacts verifies the pacts the consumers PUBLISHED for the
+// provider .config/qits/release.yml names (qits-workspaces-service, the Java
+// service's repository, whose place this service takes): every deployed and
+// rollback version.
+func TestConsumerPacts(t *testing.T) {
+	p := newFront(t)
+	// The verifier waits 10 s at most for a state; the first one starts the embedded Postgres,
+	// which can take longer, so it starts here.
+	if _, err := p.setUp(t, "a configured workspace image"); err != nil {
+		t.Fatal(err)
+	}
+	handlers := models.StateHandlers{}
+	for name := range goldenIndex(t).slugs {
+		handlers[name] = func(setUp bool, _ models.ProviderState) (models.ProviderStateResponse, error) {
+			if !setUp {
+				return nil, nil
+			}
+			params, err := p.setUp(t, name)
+			return models.ProviderStateResponse(params), err
+		}
+	}
+	contracts.Verify(t, contracts.Options{Request: provider.VerifyRequest{
+		ProviderBaseURL: p.url,
+		StateHandlers:   handlers,
+		RequestFilter: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				p.prepare(r)
+				next.ServeHTTP(w, r)
+			})
+		},
+	}})
+}
+
+// TestOpenAPI keeps docs/openapi.yml in step with the routes. The routes Java
+// hides from its document (api.Route.Hidden) are left out of it here too.
 func TestOpenAPI(t *testing.T) {
-	env := testkit.Start(t)
+	b := newBackend(t, testkit.NewIdp(t), false)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
-		File:     docs.OpenAPIFile,
-		Register: func(m contracts.Mux) { env.Register(app.Mux(m)) },
+		Register: func(m contracts.Mux) { server.Register(api.Documented(m), b.deps, &health.Registry{}, api.Tables...) },
 	})
 }
 
@@ -66,6 +103,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		systemPact(t),
 		tokensPact(t),
 		lookbackPact(t),
+		projectsPact(t),
 	}
 }
 
@@ -268,16 +306,7 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/daemonhost.Client.Do": "the calls into a workspace daemon (the lifecycle's cleanup check, qits-3341; " +
 			"the agent calls of qits-3344: start, turn, yield, entity, interrupt, cleanup check and remove; the session restore's POST agent-worktrees/{agentId}/session-files, " +
 			"transcripthost.DaemonUpload, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
-			"only, so no Go pact can be built from them; qits-3341 reports the gap: qits-workspace-daemon adds go to golden-masters.packages",
-		"internal/agents.ProjectsClient.do": "the agent machinery's calls to qits-projects (qits-3344: a work item's " +
-			"qualified id, the agent-waiting report, the block and its comment, a project's repositories, the project " +
-			"list): qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters is not " +
-			"in the registry on 2026-12-07); qits-3362 adds them, and the pact replaces this exclusion then",
-		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
-			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",
-		"internal/capture.WorkFiler.File": "the capture's ticket at qits-projects (POST /projects/api/work, qits-3347): " +
-			"qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters has no version); " +
-			"qits-3362 adds them, and this becomes a pact row built from the createWork golden master",
+			"only. qits-workspace-daemon-rr-337 (qits-3348) adds the Go module; the pact replaces this exclusion once it is released",
 		// The drain (qits-3350): temporary, goes with the Java service at the cutover, qits-3336.
 		"internal/drain.Drain.ask": "the drain's merged lists: the caller's own request, sent to the Java " +
 			"qits-workspaces-service unchanged (as are its forwards). No pact: the Java service is being retired, and " +
@@ -288,13 +317,10 @@ func TestEveryCallHasAPact(t *testing.T) {
 			"(GET agent-dispatches/references) before a dispatch. No pact: the Java service is being retired, and the " +
 			"drain goes with it (qits-3336)",
 		"internal/drain.Toggle.ask": "the toggle workspaces-go at qits-toggles (GET /toggles/api/toggle/{slug}/boolean): " +
-			"qits-toggles publishes no Go golden masters (qits.wohlben.eu/qits-toggles-golden-masters has no version on " +
-			"2026-12-07); the toggle and its reader go at the cutover, qits-3336",
-		"internal/waits.doJSON": "the waits' calls to qits-projects (qits-3346) " +
-			"(ProjectsClient.FindWorkItem and WorkQualifiedID: GET /projects/api/work/{ref}; ReportWaiting: " +
-			"POST /projects/api/work/{id}/agent-waiting; ProjectSlug: GET /projects/api/projects; HTTPResolver " +
-			"releaseRequest, workItem and branch: GET /projects/api/projects/{id}/release-requests/{ref}, GET /projects/api/work/{ref}, GET /projects/api/branch-deliveries) and to qits-ci (HTTPResolver.run: GET /ci/api/runs/{id}). " +
-			"qits-projects and qits-ci publish no Go golden masters yet (neither golden-masters module has a version); " +
-			"qits-3362 adds qits-projects', and these become pact rows",
+			"qits-toggles publishes no Go golden masters yet: qits-toggles-service-rr-24 (qits-3348) adds them. The toggle " +
+			"and its reader go at the cutover, qits-3336",
+		"internal/waits.getRun": "a wait's CI run at qits-ci (GET /ci/api/runs/{id}, qits-3346): qits-ci publishes " +
+			"its golden masters for maven and npm only. qits-ci-service-rr-512 (qits-3348) adds the Go module; the " +
+			"pact row replaces this exclusion once it is released",
 	}})
 }

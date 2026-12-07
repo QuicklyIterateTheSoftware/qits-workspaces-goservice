@@ -3,19 +3,24 @@ package contracts_test
 import (
 	"testing"
 
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/entitydocs"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
-	"qits.wohlben.eu/qits-workspaces-goservice/docs"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 // entityDocs are this service's entity docs: the ER diagram of its database and the entity
 // exposure map, from the migrations and the sqlc models. The operations are those the Java
-// service's docs/entities.json names for each table. The tasks that implement the routes add the
-// DTOs (Marking.Through). The release does not publish the files yet: qits-3348 declares them in
-// .config/qits/release.yml with the rest of the contracts.
+// service's docs/entities.json names for each table, and the DTOs (Marking.Through) are the Go
+// types that stand where Java's do. .config/qits/release.yml declares the files (contracts.entities,
+// contracts.database), so the release publishes them.
 var entityDocs = entitydocs.Options{
 	Units:   []entitydocs.Unit{{Name: "workspaces", Schema: "migrations"}},
-	OpenAPI: docs.OpenAPIFile,
+	OpenAPI: contracts.OpenAPIFile,
 	Tables: map[string]entitydocs.Marking{
 		"workspace": entitydocs.Domain("cancelAgentWait", "cancelDeskWait", "createAgent",
 			"createAgentWait", "createDeskWait", "deleteWorkspaceContainer", "discardAgent",
@@ -26,8 +31,9 @@ var entityDocs = entitydocs.Options{
 			"listWorkspaceAgentSessions", "listWorkspaceAgents", "listWorkspaceHistory",
 			"listWorkspaces", "markAgentDispatchBlocked", "markAgentDispatchEntity", "mergeBranch",
 			"recreateWorkspaceContainer", "resolveReleasedBranch", "restartAgent", "stopAgent",
-			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory", "yieldAgent"),
-		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory"),
+			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory", "yieldAgent").Through(agents.Agent{}, agents.Attention{}, agents.Branch{}, lifecycle.Workspace{},
+			readapi.HistoryEntry{}, readapi.HistoryDetail{}, readapi.WorkItemWorkspace{}),
+		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgent", "createAgentWait", "createDeskWait",
 			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "dispatchAgent", "getAgent",
@@ -36,21 +42,23 @@ var entityDocs = entitydocs.Options{
 			"listAgentWaits", "listAgents", "listDeskWaits", "listOpenWorkspaces",
 			"listProjectAgentWaits", "listWorkItemWorkspaces", "listWorkspaceAgentSessions",
 			"listWorkspaceAgents", "markAgentDispatchBlocked", "markAgentDispatchEntity",
-			"promptAgent", "resolveReleasedBranch", "restartAgent", "stopAgent", "yieldAgent"),
+			"promptAgent", "resolveReleasedBranch", "restartAgent", "stopAgent", "yieldAgent").Through(agents.Agent{}, agents.Delivery{}, agents.Dispatch{}, agents.EntityMark{},
+			agents.Interrupt{}, agents.Resolution{}, agents.WaitView{}, waits.View{}, waits.ProjectAgentView{}),
 		"agent_branch": entitydocs.Domain("cancelAgentWait", "cancelDeskWait", "createAgent",
 			"createAgentWait", "createDeskWait", "discardAgent", "dispatchAgent", "getAgent",
 			"getAgentActiveProcess", "getWorkspaceActiveProcess", "listAgentDispatchReferences",
 			"listAgentWaits", "listAgents", "listDeskWaits", "listWorkspaceAgents", "restartAgent",
-			"stopAgent", "yieldAgent"),
+			"stopAgent", "yieldAgent").Through(agents.Agent{}, agents.Branch{}),
 		"agent_wait": entitydocs.Domain("cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgent", "createAgentWait", "createDeskWait",
 			"createProjectAgentWait", "discardAgent", "dispatchAgent", "getAgent",
 			"getAgentActiveProcess", "getWorkspaceActiveProcess", "listAgentDispatchReferences",
 			"listAgentWaits", "listAgents", "listDeskWaits", "listProjectAgentWaits",
-			"listWorkspaceAgents", "restartAgent", "stopAgent", "yieldAgent"),
-		"agent_prompt_draft": entitydocs.Domain("getAgentPromptDraft", "saveAgentPromptDraft"),
+			"listWorkspaceAgents", "restartAgent", "stopAgent", "yieldAgent").Through(agents.Agent{}, agents.Attention{}, agents.WaitView{}, waits.View{},
+			waits.ProjectAgentView{}),
+		"agent_prompt_draft": entitydocs.Domain("getAgentPromptDraft", "saveAgentPromptDraft").Through(sessionapi.DraftView{}),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
-			"listAgentPromptAttachments", "updateAgentPromptAttachment"),
+			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
 		"transcript_usage_message": entitydocs.Technical("The assistant messages already counted " +
 			"as usage, so each counts once per session; bookkeeping no API hands out"),
 	},

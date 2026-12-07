@@ -216,8 +216,8 @@ func utcp(t *time.Time) *time.Time {
 
 // --- drafts ----------------------------------------------------------------------------------
 
-// draftView is WorkspacePromptDraftDto.
-type draftView struct {
+// DraftView is WorkspacePromptDraftDto: an agent's prompt draft as the APIs answer it.
+type DraftView struct {
 	Content              string     `json:"content"`
 	SerializedPrompt     *string    `json:"serializedPrompt"`
 	PromptVersion        int64      `json:"promptVersion"`
@@ -228,11 +228,11 @@ type draftView struct {
 }
 
 type draftAnswer struct {
-	Draft draftView `json:"draft"`
+	Draft DraftView `json:"draft"`
 }
 
 func viewOf(d store.AgentPromptDraft) draftAnswer {
-	return draftAnswer{Draft: draftView{Content: d.Content, SerializedPrompt: d.SerializedPrompt, PromptVersion: d.PromptVersion,
+	return draftAnswer{Draft: DraftView{Content: d.Content, SerializedPrompt: d.SerializedPrompt, PromptVersion: d.PromptVersion,
 		LastRunAt: utcp(d.LastRunAt), LastRunPromptVersion: d.LastRunPromptVersion, LastRunCommandID: d.LastRunCommandID,
 		UpdatedAt: d.UpdatedAt.UTC()}}
 }
@@ -290,8 +290,8 @@ func (h *handlers) deleteDraft(w http.ResponseWriter, r *http.Request) {
 
 // --- images ----------------------------------------------------------------------------------
 
-// imageView is AddAttachmentRequest.Response: the row without its bytes.
-type imageView struct {
+// ImageView is AddAttachmentRequest.Response: the row without its bytes.
+type ImageView struct {
 	ID        string    `json:"id"`
 	MimeType  string    `json:"mimeType"`
 	Label     string    `json:"label"`
@@ -299,14 +299,14 @@ type imageView struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// imageData is WorkspacePromptAttachmentDataDto: the row with its bytes.
-type imageData struct {
-	imageView
+// ImageData is WorkspacePromptAttachmentDataDto: the row with its bytes.
+type ImageData struct {
+	ImageView
 	DataBase64 string `json:"dataBase64"`
 }
 
-func imageOf(a store.AgentPromptAttachment) imageView {
-	return imageView{ID: a.ID, MimeType: a.MimeType, Label: a.Label, Source: a.Source, CreatedAt: a.CreatedAt.UTC()}
+func imageOf(a store.AgentPromptAttachment) ImageView {
+	return ImageView{ID: a.ID, MimeType: a.MimeType, Label: a.Label, Source: a.Source, CreatedAt: a.CreatedAt.UTC()}
 }
 
 // listImages answers {"attachments": [...]}, oldest first, each with its bytes, read and written
@@ -339,7 +339,7 @@ func (h *handlers) listImages(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, ",")
 		}
 		first = false
-		if err := enc.Encode(imageData{imageView: imageOf(a), DataBase64: base64.StdEncoding.EncodeToString(a.Bytes)}); err != nil {
+		if err := enc.Encode(ImageData{ImageView: imageOf(a), DataBase64: base64.StdEncoding.EncodeToString(a.Bytes)}); err != nil {
 			return
 		}
 	}

@@ -52,6 +52,27 @@ func doJSON(ctx context.Context, hc *http.Client, method, u string, body any) (i
 	return res.StatusCode, raw, err
 }
 
+// getRun is the one call to qits-ci, a run (GET /ci/api/runs/{id}). It is apart from doJSON, which
+// calls qits-projects, so the call guard (internal/contracts) holds each provider's calls to its own
+// pact.
+func getRun(ctx context.Context, hc *http.Client, u string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	return res.StatusCode, raw, err
+}
+
 // javaTime reads an Instant as Jackson does; nil when absent or unreadable.
 type javaTime struct{ t *time.Time }
 
@@ -274,7 +295,16 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string)
 // get is one call with every failure as one sentence naming the provider
 // and the subject.
 func (r *HTTPResolver) get(ctx context.Context, provider, subject, u string, into any) error {
-	status, raw, err := doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
+	var (
+		status int
+		raw    []byte
+		err    error
+	)
+	if provider == "qits-ci" {
+		status, raw, err = getRun(ctx, r.HTTP, u)
+	} else {
+		status, raw, err = doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
+	}
 	if err != nil {
 		return fmt.Errorf("%s did not answer for the %s: %s", provider, subject, describe(err))
 	}

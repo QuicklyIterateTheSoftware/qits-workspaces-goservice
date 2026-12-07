@@ -5,25 +5,38 @@ archetype: go-service
 
 artifacts:
   - { type: docker, name: qits/qits-workspaces-goservice, sbom: .sbom/sbom.json }
+  # The OpenAPI document, under this service's own name while the Java service runs and owns
+  # @apidocs/qits-workspaces (the cutover, qits-3352, moves it). contracts.CheckOpenAPI
+  # (internal/contracts) keeps it in step with the routes.
+  - { type: docs, name: "@apidocs/qits-workspaces-goservice", path: docs/openapi.yml }
 
-# THE CONTRACTS, only what the skeleton keeps (qits-3339). Every route answers 501 until its task
-# lands, so the Java service's contracts are not claimed yet:
-# - no provider: the consumers' pacts for qits-workspaces-service would fail against 501s;
-# - no golden masters: the Java set would not replay;
-# - no OpenAPI artifact and no docs/openapi.yml: qits-ci's golden-master coverage gate (qits-1940)
-#   needs a golden master for every operation there. The document is docs/planned/openapi.yml.
-# qits-3348 (contract parity) adds all three, with provider qits-workspaces-service.
-# It also declares the entity docs (entities: docs/entities.json, database: docs/database/), which
-# TestEntityDiagram and TestEntityExposure already keep current (qits-3340).
-#
-# - application: this service's own while both services run; the Java service owns qits-workspaces.
-# - pacts: this service's own calls (the platform libraries' and the lifecycle's, qits-3341), packed
-#   as eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>: TestOwnPacts and the call guard
-#   TestEveryCallHasAPact (internal/contracts). The calls to qits-projects have none yet: it publishes
-#   no Go golden masters.
+# THE CONTRACTS, as the Java qits-workspaces-service declares them, because this service takes its
+# place (qits-3348).
+# - application: this service's own while both services run: the Java service owns qits-workspaces,
+#   and two deployed applications cannot share one. At the cutover (qits-3352) this service takes
+#   qits-workspaces (application, golden-master and apidocs names), so the consumers keep getting
+#   them.
+# - provider: the consumers publish their pacts for qits-workspaces-service, so this service
+#   verifies those, as published (deployed and rollback versions): TestConsumerPacts.
+# - golden-masters: the Java service's set, replayed against this service (TestGoldenMasters) and
+#   packaged for now as eu.wohlben.qits:qits-workspaces-goservice-golden-masters,
+#   @qits/workspaces-goservice-golden-masters and the Go module
+#   qits.<QITS_DOMAIN>/qits-workspaces-goservice-golden-masters, each published only when its
+#   content changed. The consumers read the Java service's qits-workspaces-golden-masters until the
+#   cutover.
+# - entities, database: the entity docs, written from the migrations and the sqlc models by
+#   TestEntityExposure and TestEntityDiagram (internal/contracts) and bundled in
+#   @contracts/<application> by contract-docs.
+# - pacts: this service's own calls, packed as eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>:
+#   TestOwnPacts and the call guard TestEveryCallHasAPact (internal/contracts).
 contracts:
   application: qits-workspaces-goservice
+  provider: qits-workspaces-service
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
+  entities: docs/entities.json
+  database: docs/database/
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-system-service: { packages: [maven] }
+    qits-projects-service: { packages: [maven] }

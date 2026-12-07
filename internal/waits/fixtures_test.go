@@ -26,7 +26,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"qits.wohlben.eu/qits-eventstream-golib"
+	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -500,10 +500,6 @@ func sel(t *testing.T, event string, groups ...[]selection.Condition) *selection
 
 func exact(path, value string) selection.Condition {
 	return selection.Condition{Path: path, Op: selection.Exact, Value: value}
-}
-
-func prefix(path, value string) selection.Condition {
-	return selection.Condition{Path: path, Op: selection.Prefix, Value: value}
 }
 
 func group(cs ...selection.Condition) []selection.Condition { return cs }

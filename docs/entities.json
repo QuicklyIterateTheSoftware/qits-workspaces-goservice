@@ -9,7 +9,20 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Branch",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "cancelAgentWait",
@@ -164,7 +177,20 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.ImageData",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.ImageView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "addAgentPromptAttachment",
@@ -199,7 +225,14 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.DraftView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "getAgentPromptDraft",
@@ -226,7 +259,38 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Attention",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.WaitView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.ProjectAgentView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.View",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "cancelAgentWait",
@@ -405,7 +469,62 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Delivery",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Dispatch",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.EntityMark",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Interrupt",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Resolution",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.WaitView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.ProjectAgentView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.View",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "cancelAgentWait",
@@ -682,7 +801,50 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Attention",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Branch",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle.Workspace",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryDetail",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryEntry",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.WorkItemWorkspace",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "cancelAgentWait",
@@ -981,7 +1143,20 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryDetail",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryEvent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
       "operations": [
         {
           "operationId": "getWorkspaceHistory",

@@ -3,17 +3,12 @@ package agentapi_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +21,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -37,26 +31,21 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 
 // The Java fixtures' ids (ProviderStates).
 const (
-	projectID        = "00000000-0000-4000-8000-00000000000e"
-	otherProjectID   = "00000000-0000-4000-8000-0000000000ef"
-	wrapperRepo      = "00000000-0000-4000-8000-000000000013"
-	dispatchRepo     = "00000000-0000-4000-8000-000000000014"
-	waitingRepo      = "00000000-0000-4000-8000-000000000017"
-	attentionRepo    = "00000000-0000-4000-8000-000000000018"
-	startupRepo      = "00000000-0000-4000-8000-00000000001a"
-	otherRepo        = "00000000-0000-4000-8000-0000000000e1"
-	releasedRepo     = "00000000-0000-4000-8000-000000000015"
-	targetID         = "00000000-0000-4000-8000-000000000020"
-	leaseID          = "00000000-0000-4000-8000-000000000023"
-	agentActive      = "00000000-0000-4000-8000-0000000000a1"
-	agentObsolete    = "00000000-0000-4000-8000-0000000000a2"
-	agentRemoved     = "00000000-0000-4000-8000-0000000000a3"
-	agentEpic        = "00000000-0000-4000-8000-0000000000a4"
-	agentQueued      = "00000000-0000-4000-8000-0000000000a5"
-	openWaitID       = "00000000-0000-4000-8000-0000000000b1"
-	releaseRequestID = "00000000-0000-4000-8000-0000000000c1"
-	ciRunID          = "00000000-0000-4000-8000-0000000000c2"
-	contractCaller   = "contract-caller"
+	projectID      = "00000000-0000-4000-8000-00000000000e"
+	otherProjectID = "00000000-0000-4000-8000-0000000000ef"
+	wrapperRepo    = "00000000-0000-4000-8000-000000000013"
+	dispatchRepo   = "00000000-0000-4000-8000-000000000014"
+	waitingRepo    = "00000000-0000-4000-8000-000000000017"
+	attentionRepo  = "00000000-0000-4000-8000-000000000018"
+	startupRepo    = "00000000-0000-4000-8000-00000000001a"
+	otherRepo      = "00000000-0000-4000-8000-0000000000e1"
+	releasedRepo   = "00000000-0000-4000-8000-000000000015"
+	targetID       = "00000000-0000-4000-8000-000000000020"
+	leaseID        = "00000000-0000-4000-8000-000000000023"
+	agentActive    = "00000000-0000-4000-8000-0000000000a1"
+	agentObsolete  = "00000000-0000-4000-8000-0000000000a2"
+	agentQueued    = "00000000-0000-4000-8000-0000000000a5"
+	contractCaller = "contract-caller"
 )
 
 type item struct {
@@ -66,12 +55,8 @@ type item struct {
 }
 
 var (
-	bugTicket   = item{"00000000-0000-4000-8000-000000000001", "contract-00000001-9", false, "Invoice totals are off by one cent"}
-	epic        = item{"00000000-0000-4000-8000-000000000005", "contract-00000001-1", true, "Export invoices for the accountants"}
-	feature     = item{"00000000-0000-4000-8000-000000000006", "contract-00000001-5", false, "PDF export"}
-	task        = item{"00000000-0000-4000-8000-000000000010", "contract-00000001-4", false, "Download button on the invoice list"}
-	improvement = item{"00000000-0000-4000-8000-00000000000a", "contract-00000001-10", false, "Remember the last export format"}
-	maintenance = item{"00000000-0000-4000-8000-00000000000b", "contract-00000001-11", false, "Release request for billing-service is stuck"}
+	bugTicket = item{"00000000-0000-4000-8000-000000000001", "contract-00000001-9", false, "Invoice totals are off by one cent"}
+	epic      = item{"00000000-0000-4000-8000-000000000005", "contract-00000001-1", true, "Export invoices for the accountants"}
 )
 
 type server struct {
@@ -245,411 +230,7 @@ func (s *server) wait(w wait) {
 		w.subjectID, w.qualified)
 }
 
-// openWait: the bug ticket's agent waits on a release request, two hours to run.
-func (s *server) openWait() {
-	now := time.Now()
-	s.wait(wait{id: openWaitID, agent: agentActive, label: "release-request " + releaseRequestID, event: "ReleaseRequestStateChanged",
-		path: "releaseRequestId", ref: releaseRequestID, created: now, expires: ptr(now.Add(2 * time.Hour))})
-	// Java's selection has a second condition (state FINALIZED).
-	s.exec(`update agent_wait set selection = $1 where id = $2`,
-		`{"event":"ReleaseRequestStateChanged","when":[[{"path":"releaseRequestId","op":"exact","value":"`+releaseRequestID+
-			`"},{"path":"state","op":"exact","value":"FINALIZED"}]]}`, openWaitID)
-}
-
 func ptr[T any](v T) *T { return &v }
-
-// The provider states of the golden masters this package answers (Java
-// ProviderStates, the agent ones).
-var states = map[string]func(s *server){
-	"a-wrapper-repository-and-a-ticket-to-dispatch": func(s *server) {
-		s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
-	},
-	"a-project-with-agents-bound-to-work-items": func(s *server) {
-		slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeRunning, true)
-		s.byState(agentRemoved, &slot, store.AgentRemoved, store.RunYielded)
-		s.byState(agentObsolete, &slot, store.AgentObsolete, store.RunYielded)
-		s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-		sha := "0123456789abcdef0123456789abcdef01234567"
-		if err := s.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentActive),
-			RepositoryID: releasedRepo, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: time.Now()}); err != nil {
-			s.t.Fatal(err)
-		}
-	},
-	"an-agent-working-on-a-ticket": func(s *server) {
-		slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
-		s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-	},
-	"a-work-item-with-no-workspaces":                func(*server) {},
-	"no-agent-with-that-id":                         func(*server) {},
-	"a-project-with-workspace-slots-hosting-agents": func(s *server) { slotsHostingAgents(s) },
-	"a-workspace-slot-hosting-agents":               func(s *server) { slotsHostingAgents(s) },
-	"an-agent-whose-workspace-is-starting": func(s *server) {
-		slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeProvisioning, true)
-		s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-		s.openWait()
-	},
-	"an-agent-with-a-saved-prompt-draft":               func(s *server) { agentInARunningSlot(s) },
-	"an-agent-whose-workspace-daemon-is-not-connected": func(s *server) { agentInARunningSlot(s) },
-	"an-agent-with-leftover-work": func(s *server) {
-		slot := agentInARunningSlot(s)
-		s.daemon.serve(slot)
-	},
-	"an-agent-in-the-middle-of-a-turn": func(s *server) {
-		slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeRunning, true)
-		s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-		s.change(agentActive, func(a *store.AgentWorktree) { a.CommandID = ptr("contract-command-1") })
-		s.daemon.serve(slot)
-	},
-	"an-agent-waiting-for-a-workspace-slot": func(s *server) {
-		s.agent(agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
-	},
-	"a-stopped-workspace-slot": func(s *server) {
-		slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeStopped, false)
-		s.byState(agentActive, &slot, store.AgentActive, store.RunYielded)
-	},
-	"a-project-with-agents-needing-attention":              agentsNeedingAttention,
-	"a-project-with-an-agent-overdue-on-a-release-request": agentOverdueOnARequest,
-	"a-project-with-agents-starting-up":                    agentsStartingUp,
-}
-
-func slotsHostingAgents(s *server) {
-	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeRunning, true)
-	// Each created as it is written, so newest first is the reverse order.
-	s.agent(agentEpic, &slot, store.AgentActive, store.RunYielded, epic, wrapperRepo, time.Now())
-	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-	s.openWait()
-	s.agent(agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
-}
-
-func agentInARunningSlot(s *server) int64 {
-	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeRunning, true)
-	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
-	s.change(agentActive, func(a *store.AgentWorktree) { a.StartedWorkspaceID = &slot })
-	return slot
-}
-
-var subjectStateAt = time.Date(2026, 10, 20, 10, 42, 0, 0, time.UTC)
-
-const rrTargets = `["FINALIZED","REJECTED","FAILED","WITHDRAWN","OBSOLETE"]`
-
-func agentsNeedingAttention(s *server) {
-	now := time.Now()
-	slot := s.slot(attentionRepo, "ws-contract", store.RuntimeQueued, false)
-	at := func(id string, it item, age int) {
-		s.agent(id, &slot, store.AgentActive, store.RunRunning, it, attentionRepo, now.Add(-time.Duration(age)*time.Minute))
-	}
-	at("00000000-0000-4000-8000-0000000000a6", bugTicket, 1)
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b2", agent: "00000000-0000-4000-8000-0000000000a6",
-		label: "release request contract-qits-rr-368 to end", event: "ReleaseRequestStateChanged", path: "releaseRequestId",
-		ref: releaseRequestID, kind: "RELEASE_REQUEST", targets: rrTargets, state: ptr("FINALIZED"), stateAt: &subjectStateAt,
-		created: now.Add(-2 * time.Hour), subjectID: ptr(releaseRequestID), qualified: ptr("contract-qits-rr-368")})
-
-	at("00000000-0000-4000-8000-0000000000a7", epic, 2)
-	s.change("00000000-0000-4000-8000-0000000000a7", func(a *store.AgentWorktree) {
-		blockedAt := now.Add(-(50*time.Minute + 5*time.Second))
-		a.EntityBlocked, a.BlockSource, a.BlockAuthor = ptr(true), ptr("EXPLICIT"), ptr("contract-person")
-		a.BlockedAt, a.DeskAskedAt = &blockedAt, ptr(blockedAt.Add(-2*time.Hour))
-	})
-
-	at("00000000-0000-4000-8000-0000000000a8", feature, 3)
-	s.change("00000000-0000-4000-8000-0000000000a8", func(a *store.AgentWorktree) {
-		a.WaitingSince = ptr(now.Add(-(42*time.Minute + 5*time.Second)))
-		a.NudgeCount, a.NudgedAt = 3, ptr(now.Add(-time.Hour))
-	})
-
-	at("00000000-0000-4000-8000-0000000000a9", task, 4)
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b3", agent: "00000000-0000-4000-8000-0000000000a9",
-		label: "CI run 00000000 to end", event: "BuildStatusChanged", path: "runId", ref: ciRunID, kind: "CI_RUN",
-		targets: `["SUCCESS","FAILED","CANCELLED","CONFIG_ERROR","TIMED_OUT"]`, state: ptr("RUNNING"),
-		stateAt: ptr(now.Add(-(100*time.Minute + 5*time.Second))), created: now.Add(-110 * time.Minute),
-		subjectID: ptr(ciRunID), expectedBy: ptr(now.Add(-(65*time.Minute + 5*time.Second)))})
-
-	at("00000000-0000-4000-8000-0000000000aa", improvement, 5)
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b4", agent: "00000000-0000-4000-8000-0000000000aa",
-		label: "work " + task.qualified + " VERIFIED", event: "EntityTransitioned", path: "entities[].entityId", ref: task.id,
-		kind: "WORK_ITEM", targets: `["VERIFIED"]`, state: ptr("IMPLEMENTING"), stateAt: &subjectStateAt,
-		created: now.Add(-30 * time.Minute), subjectID: ptr(task.id), qualified: ptr(task.qualified)})
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b5", agent: "00000000-0000-4000-8000-0000000000aa",
-		label: "a comment on " + task.qualified, event: "EntityCommented", path: "entityId", ref: task.id, kind: "COMMENTS",
-		targets: `[]`, created: now.Add(-1700 * time.Second)})
-	s.svc.ReevaluateAll(context.Background())
-}
-
-func agentOverdueOnARequest(s *server) {
-	now := time.Now()
-	slot := s.slot(attentionRepo, "ws-contract", store.RuntimeQueued, false)
-	id := "00000000-0000-4000-8000-0000000000b7"
-	overdueRR := "00000000-0000-4000-8000-0000000000ba"
-	s.agent(id, &slot, store.AgentActive, store.RunRunning, maintenance, attentionRepo, now.Add(-time.Minute))
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b8", agent: id, label: "release request contract-qits-rr-369 to end",
-		event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: overdueRR, kind: "RELEASE_REQUEST", targets: rrTargets,
-		state: ptr("RELEASED"), stateAt: ptr(now.Add(-(3*time.Hour + 5*time.Minute + 5*time.Second))), created: now.Add(-4 * time.Hour),
-		subjectID: ptr(overdueRR), qualified: ptr("contract-qits-rr-369")})
-	s.wait(wait{id: "00000000-0000-4000-8000-0000000000b9", agent: id, label: "a comment on " + maintenance.qualified,
-		event: "EntityCommented", path: "entityId", ref: maintenance.id, kind: "COMMENTS", targets: `[]`, created: now.Add(-3 * time.Hour),
-		subjectID: ptr(maintenance.id), qualified: ptr(maintenance.qualified)})
-	s.svc.ReevaluateAll(context.Background())
-}
-
-func agentsStartingUp(s *server) {
-	now := time.Now()
-	s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
-	provisioning := s.slot(startupRepo, "ws-contract-1", store.RuntimeProvisioning, false)
-	s.exec("update workspace set runtime_error = 'pulling the workspace image' where id = $1", provisioning)
-	running := s.slot(startupRepo, "ws-contract-2", store.RuntimeRunning, false)
-	up := func(id string, slot *int64, run string, it item, age int) {
-		s.agent(id, slot, store.AgentActive, run, it, startupRepo, now.Add(-time.Duration(age)*time.Minute))
-	}
-	up("00000000-0000-4000-8000-0000000000ab", nil, store.RunQueued, improvement, 1)
-	s.change("00000000-0000-4000-8000-0000000000ab", func(a *store.AgentWorktree) { a.QueuedAt = ptr(now.Add(-time.Minute)) })
-	up("00000000-0000-4000-8000-0000000000ac", &provisioning, store.RunRunning, epic, 2)
-	s.change("00000000-0000-4000-8000-0000000000ac", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-110 * time.Second)) })
-	up("00000000-0000-4000-8000-0000000000ad", &running, store.RunRunning, bugTicket, 3)
-	s.change("00000000-0000-4000-8000-0000000000ad", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-170 * time.Second)) })
-	for i, id := range []string{"00000000-0000-4000-8000-0000000000ae", "00000000-0000-4000-8000-0000000000af"} {
-		age := 4 + i
-		it := feature
-		if i == 1 {
-			it = task
-		}
-		up(id, &running, store.RunRunning, it, age)
-		s.change(id, func(a *store.AgentWorktree) {
-			placed := now.Add(-(time.Duration(age)*time.Minute - 10*time.Second))
-			a.PlacedAt, a.StartedAt, a.StartedWorkspaceID = &placed, ptr(placed.Add(5*time.Second)), &running
-		})
-	}
-	// The daemon is connected; its two reports are frames through it.
-	s.daemon.mu.Lock()
-	s.daemon.live[running] = true
-	s.daemon.mu.Unlock()
-	frames := s.svc.Listener()
-	for id, st := range map[string][2]string{"00000000-0000-4000-8000-0000000000ae": {"IDLE", "Stop"},
-		"00000000-0000-4000-8000-0000000000af": {"BUSY", "UserPromptSubmit"}} {
-		frames.DaemonFrame(running, daemonproto.AgentActivity{CommandID: ptr("contract-command-" + id[len(id)-2:]),
-			State: ptr(st[0]), HookEvent: ptr(st[1]), At: time.Now().UnixMilli(), AgentID: ptr(id), BackgroundWork: ptr(false)})
-	}
-}
-
-type golden struct {
-	States []struct {
-		Slug       string            `json:"slug"`
-		Params     map[string]string `json:"params"`
-		Operations []struct {
-			OperationID string            `json:"operationId"`
-			Method      string            `json:"method"`
-			Path        string            `json:"path"`
-			Query       map[string]string `json:"query"`
-			Body        json.RawMessage   `json:"body"`
-			Status      int               `json:"status"`
-			File        string            `json:"file"`
-			Frozen      struct {
-				IDs, Numbers, Strings []string
-				ListFilteredTo        *string `json:"listFilteredTo"`
-			} `json:"frozen"`
-		} `json:"operations"`
-	} `json:"states"`
-}
-
-var param = regexp.MustCompile(`\{([A-Za-z]+)\}`)
-
-// TestGoldenMasters answers every recorded agent request of the Java
-// service's golden masters (testdata/golden-masters, copied from
-// qits-workspaces-service) with the same status and body: ids the Java
-// recorder froze and instants compare as present or null.
-func TestGoldenMasters(t *testing.T) {
-	dir := filepath.Join("testdata", "golden-masters")
-	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var index golden
-	if err := json.Unmarshal(raw, &index); err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, state := range index.States {
-		setup, ok := states[state.Slug]
-		if !ok {
-			t.Errorf("no setup for the state %s", state.Slug)
-			continue
-		}
-		for _, op := range state.Operations {
-			n++
-			t.Run(state.Slug+"/"+op.OperationID, func(t *testing.T) {
-				s := start(t)
-				setup(s)
-				expand := func(v string) string {
-					return param.ReplaceAllStringFunc(v, func(m string) string { return state.Params[m[1:len(m)-1]] })
-				}
-				path := expand(op.Path)
-				if len(op.Query) > 0 {
-					var q []string
-					for k, v := range op.Query {
-						q = append(q, k+"="+expand(v))
-					}
-					path += "?" + strings.Join(q, "&")
-				}
-				var body []byte
-				if len(op.Body) > 0 && string(op.Body) != "null" {
-					body = []byte(expand(string(op.Body)))
-				}
-				code, got := s.do(op.Method, path, s.bearer, body)
-				if code != op.Status {
-					t.Fatalf("%d, want %d: %s", code, op.Status, got)
-				}
-				want, err := os.ReadFile(filepath.Join(dir, op.File))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if op.Frozen.ListFilteredTo != nil {
-					got = filtered(t, got, *op.Frozen.ListFilteredTo, state.Params)
-				}
-				frozen := slices.Concat(op.Frozen.IDs, op.Frozen.Numbers, op.Frozen.Strings)
-				g, w := normalise(t, got, frozen), normalise(t, want, frozen)
-				if g != w {
-					t.Fatalf("body\n%s\nwant\n%s", g, w)
-				}
-			})
-		}
-	}
-	if n != 30 {
-		t.Fatalf("%d recorded requests, want 30", n)
-	}
-}
-
-// filtered keeps the entries of the list at path whose JSON holds one of
-// the state's parameter values, as the Java recorder filtered them.
-func filtered(t *testing.T, raw []byte, path string, params map[string]string) []byte {
-	t.Helper()
-	key := strings.TrimPrefix(path, "$.")
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &body); err != nil {
-		t.Fatal(err)
-	}
-	var list []json.RawMessage
-	_ = json.Unmarshal(body[key], &list)
-	kept := []json.RawMessage{}
-	for _, e := range list {
-		for _, v := range params {
-			if strings.Contains(string(e), v) {
-				kept = append(kept, e)
-				break
-			}
-		}
-	}
-	b, _ := json.Marshal(kept)
-	body[key] = b
-	// The key order of the answer is kept: only the one member changes.
-	out := bytes.Replace(raw, raw[bytes.Index(raw, []byte(`"`+key+`":`)):], append([]byte(`"`+key+`":`), append(b, '}')...), 1)
-	return out
-}
-
-var instant = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$`)
-
-func normalise(t *testing.T, raw []byte, frozen []string) string {
-	t.Helper()
-	var v any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&v); err != nil {
-		t.Fatalf("no JSON: %s", raw)
-	}
-	for _, p := range frozen {
-		v = freeze(v, splitPath(strings.TrimPrefix(p, "$.")))
-	}
-	v = instants(v)
-	out, _ := json.MarshalIndent(v, "", "  ")
-	return keyOrder(raw) + "\n" + string(out)
-}
-
-// splitPath splits a.b[*].c into a, b[*], c; [*][*] stays with its key.
-func splitPath(p string) []string { return strings.Split(p, ".") }
-
-func freeze(v any, path []string) any {
-	if len(path) == 0 {
-		if v == nil {
-			return nil
-		}
-		return "<frozen>"
-	}
-	key := path[0]
-	stars := strings.Count(key, "[*]")
-	key = strings.ReplaceAll(key, "[*]", "")
-	m, ok := v.(map[string]any)
-	if !ok {
-		return v
-	}
-	child, ok := m[key]
-	if !ok {
-		return v
-	}
-	m[key] = freezeAll(child, stars, path[1:])
-	return v
-}
-
-func freezeAll(v any, stars int, rest []string) any {
-	if stars == 0 {
-		return freeze(v, rest)
-	}
-	list, ok := v.([]any)
-	if !ok {
-		return v
-	}
-	for i := range list {
-		list[i] = freezeAll(list[i], stars-1, rest)
-	}
-	return list
-}
-
-func instants(v any) any {
-	switch t := v.(type) {
-	case string:
-		if instant.MatchString(t) {
-			return "<instant>"
-		}
-	case []any:
-		for i := range t {
-			t[i] = instants(t[i])
-		}
-	case map[string]any:
-		for k := range t {
-			t[k] = instants(t[k])
-		}
-	}
-	return v
-}
-
-func keyOrder(raw []byte) string {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	var keys []string
-	var walk func() bool
-	walk = func() bool {
-		tok, err := dec.Token()
-		if err != nil {
-			return false
-		}
-		d, ok := tok.(json.Delim)
-		if !ok {
-			return true
-		}
-		for dec.More() {
-			if d == '{' {
-				k, err := dec.Token()
-				if err != nil {
-					return false
-				}
-				keys = append(keys, k.(string))
-			}
-			if !walk() {
-				return false
-			}
-		}
-		_, err = dec.Token()
-		return err == nil
-	}
-	walk()
-	return strings.Join(keys, ",")
-}
 
 // --- fakes ---------------------------------------------------------------------------------------
 
@@ -682,16 +263,6 @@ type fakeDaemon struct {
 	mu     sync.Mutex
 	live   map[int64]bool
 	served map[int64]bool
-}
-
-func (d *fakeDaemon) serve(row int64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.live[row] = true
-	if d.served == nil {
-		d.served = map[int64]bool{}
-	}
-	d.served[row] = true
 }
 
 func (d *fakeDaemon) Live(row int64) bool {

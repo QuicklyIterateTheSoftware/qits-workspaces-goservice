@@ -1,19 +1,11 @@
 // Package docs holds the service's OpenAPI document. The service serves it
 // at /workspaces/q/openapi, and contracts.CheckOpenAPI (internal/contracts)
 // keeps it in step with the routes.
-//
-// It is in docs/planned/, not docs/openapi.yml, while the routes answer 501:
-// qits-ci's golden-master coverage gate (qits-1940) refuses a release whose
-// docs/openapi.yml has an operation without a golden master. It moves to
-// docs/openapi.yml with the golden masters (qits-3348).
 package docs
 
 import _ "embed"
 
-// OpenAPIFile is the document, relative to the repository root.
-const OpenAPIFile = "docs/planned/openapi.yml"
-
-// OpenAPI is the document.
+// OpenAPI is the document, docs/openapi.yml.
 //
-//go:embed planned/openapi.yml
+//go:embed openapi.yml
 var OpenAPI []byte

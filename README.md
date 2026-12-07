@@ -275,7 +275,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
 - **Entity docs**: `docs/database/workspaces.md` and `docs/entities.json`, written by
   `TestEntityDiagram` and `TestEntityExposure` (`internal/contracts`). Rewrite them with
   `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/ -run TestEntity`. The release publishes
-  them once qits-3348 declares them.
+  them (`contracts.entities`, `contracts.database`).
 
 ## Building and tests
 
@@ -285,11 +285,9 @@ The Java service's schema as it stands after its V44, as one fresh schema
   embedded one per package with qits-integrations-golib's `pgtest`. They need `QITS_DOMAIN` and
   go's credential for qits-mirror (`GOAUTH`, unset means netrc); see `pgtest` in
   qits-integrations-golib's README.
-- `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
-  `qits:system` 501, or the handler for a route that has one. `internal/workspaceapi` tests the
-  built routes' roles, and answers the Java golden masters of its routes (`testdata/golden-masters`,
-  copied from qits-workspaces-service); so does `internal/readapi` for the routes of qits-3347, and
-  `internal/sessionapi` for its 12 routes.
+- `internal/api` tests every route: no bearer 401, a wrong role 403 with an empty body (as Java
+  answers it), each named role and `qits:system` 501, or the handler for a route that has one. The
+  Java golden masters replay in `internal/contracts` (see Contracts).
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 - The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
@@ -298,27 +296,30 @@ The Java service's schema as it stands after its V44, as one fresh schema
 
 ## Contracts
 
-Declared in `.config/qits/release.yml` and checked by qits-integrations-golib's `contracts` package
-from `internal/contracts`. Until qits-3348 only this is declared:
+Full parity with the Java service (qits-3348). Declared in `.config/qits/release.yml` and checked by
+qits-integrations-golib's `contracts` package from `internal/contracts`:
 
+- **The consumers' pacts**: `provider: qits-workspaces-service`, the Java service's name, so
+  `TestConsumerPacts` verifies the pacts the consumers published for it (landing app,
+  qits-projects, qits-artifacts, qits-orchestrator, qits-platform-access). The provider states are
+  Go (`states_test.go`, `provider_test.go`): each seeds a fresh database and fakes the peers.
+- **The golden masters**: `golden-masters/`, the Java set, replayed whole by `TestGoldenMasters`
+  with the Java recorder's freezing rules (`golden_test.go`), and published for maven, npm and go.
+- **The OpenAPI document**, `docs/openapi.yml`: the Java document. The four routes Java hides
+  (`captureWork` and the three event streams) are left out (`api.Route.Hidden`). Served at
+  `/workspaces/q/openapi` and published as `@apidocs/qits-workspaces-goservice`. `TestOpenAPI`
+  holds it to the routes.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
-  `eventstream`, the lease calls to qits-system (`leasepact`), and the lifecycle's token calls to
-  qits-idp. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers.
-  A wait's look-back (`GET /events/api/events?since=`) has its own pact. Four are excluded,
-  because their providers publish no Go golden masters to build a pact from: the repository reads
-  from qits-projects, the capture's ticket at qits-projects (`capture.WorkFiler.File`), the waits'
-  calls to qits-projects and qits-ci (`waits.doJSON`; qits-3362 adds qits-projects' Go golden
-  masters), and the calls into a workspace daemon (`daemonhost.Client.Do`: the lifecycle's cleanup
-  check, and the session restore's `session-files` upload). The drain's calls are excluded too:
-  the Java service goes, and the drain with it (qits-3336), and qits-toggles publishes no Go golden
-  masters.
-- **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
-  hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
-  `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's
-  golden-master coverage gate (qits-1940) refuses a release whose `docs/openapi.yml` has an
-  operation with no golden master.
+  `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
+  qits-idp, a wait's look-back at qits-events, and every call to qits-projects. `TestOwnPacts`
+  writes `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers. Excluded: the calls into
+  a workspace daemon (`daemonhost.Client.Do`), a wait's CI run (`waits.getRun`) and the toggle
+  (`drain.Toggle.ask`), until qits-workspace-daemon, qits-ci and qits-toggles publish Go golden
+  masters (qits-3348 asked for them); and the drain's calls to the Java service, which go with it
+  (qits-3336).
+- **Entity docs**: see Database.
 
-qits-3348 adds the rest: the consumers' pacts (`provider: qits-workspaces-service`), the Java
-golden masters, `docs/openapi.yml` and its `@apidocs` artifact.
+Until the cutover (qits-3352) the application, the apidocs and the golden-master packages carry this
+service's own name, because the Java service still owns `qits-workspaces`.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.
