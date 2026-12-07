@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -137,7 +138,8 @@ func (s *Service) Reconcile(ctx context.Context) {
 }
 
 func (s *Service) warn(step string, err error) {
-	if err != nil {
+	// A step cut short by the shutdown is no failure.
+	if err != nil && !errors.Is(err, context.Canceled) {
 		s.log().Warn("an agent scheduler step failed", "step", step, "error", err)
 	}
 }

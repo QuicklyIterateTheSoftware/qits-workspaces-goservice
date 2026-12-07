@@ -643,7 +643,7 @@ func (s *Service) audit(a store.AgentWorktree, verb, by, before, after string) {
 	if by == "" {
 		by = "an unnamed caller"
 	}
-	s.log().Info("Agent "+a.ID.String()+" "+verb+" by "+by, "agent", a.ID, "workspace", a.WorkspaceID, "before", before, "after", after)
+	s.log().Info("Agent "+a.ID.String()+" "+verb+" by "+by, "agent", a.ID, "workspace", deref(idOf(a.WorkspaceID)), "before", before, "after", after)
 }
 
 // writeYield moves a RUNNING agent to YIELDED.
