@@ -39,6 +39,10 @@ type Config struct {
 	Lifecycle Lifecycle
 	// Agents is the agent machinery's settings (qits-3344).
 	Agents Agents
+	// Git is the git host and the mirrors (qits-3347).
+	Git Git
+	// Sessions is the prompt drafts' and the transcript store's settings (qits-3345).
+	Sessions Sessions
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -66,6 +70,12 @@ func Load() (Config, error) {
 	}
 	c.Lifecycle.DaemonAPIToken = c.DaemonAPIToken
 	if c.Agents, err = loadAgents(); err != nil {
+		return Config{}, err
+	}
+	if c.Git, err = loadGit(c.Lifecycle.Domain); err != nil {
+		return Config{}, err
+	}
+	if c.Sessions, err = loadSessions(); err != nil {
 		return Config{}, err
 	}
 	return c, nil

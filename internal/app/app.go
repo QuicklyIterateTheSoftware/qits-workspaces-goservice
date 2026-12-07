@@ -11,9 +11,14 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -52,6 +57,17 @@ type Deps struct {
 	// Agents is the agent machinery (qits-3344): the agent routes are served
 	// when it is set.
 	Agents *agents.Service
+	// The routes of qits-3347, each served when it is set: branch merge,
+	// cleanup, resolution and the sweep; the history, work-item and pin reads;
+	// the capture ingest; and the event streams' hub (Hints), which every
+	// producer of a change hint calls (the agent machinery too, qits-3344).
+	Branches *branches.Service
+	Reads    *readapi.Reads
+	Capture  *capture.Ingest
+	Hints    *events.Hub
+	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
+	// transcript and prompt routes are served when it and Lifecycle are set.
+	Transcripts *transcripthost.Store
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

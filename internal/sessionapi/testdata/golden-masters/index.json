@@ -1,0 +1,296 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-workspaces",
+  "states": [
+    {
+      "name": "a resolved workspace slot with an archived agent session",
+      "slug": "a-resolved-workspace-slot-with-an-archived-agent-session",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "sessionId": "00000000-0000-4000-8000-0000000000d1",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentTranscript",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/sessions/{sessionId}/transcript",
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getAgentTranscript.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getWorkspaceAgentTranscript",
+          "method": "GET",
+          "path": "/workspaces/api/history/{workspaceId}/agent-sessions/{sessionId}/transcript",
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getWorkspaceAgentTranscript.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/sessions",
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/listAgentSessions.json",
+          "frozen": {
+            "ids": [
+              "$.sessions[*].sessionId"
+            ],
+            "instants": [
+              "$.sessions[*].startedAt",
+              "$.sessions[*].endedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWorkspaceAgentSessions",
+          "method": "GET",
+          "path": "/workspaces/api/history/{workspaceId}/agent-sessions",
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/listWorkspaceAgentSessions.json",
+          "frozen": {
+            "ids": [
+              "$.sessions[*].sessionId"
+            ],
+            "instants": [
+              "$.sessions[*].startedAt",
+              "$.sessions[*].endedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with a prompt attachment",
+      "slug": "an-agent-with-a-prompt-attachment",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "attachmentId": "00000000-0000-4000-8000-0000000000f1",
+        "missingAttachmentId": "00000000-0000-4000-8000-0000000000f2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "addAgentPromptAttachment",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/prompt-attachments",
+          "body": {
+            "mimeType": "image/png",
+            "label": "Pasted image 2",
+            "source": "PASTE",
+            "dataBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+          },
+          "status": 201,
+          "file": "an-agent-with-a-prompt-attachment/addAgentPromptAttachment.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "deleteAgentPromptAttachment",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/prompt-attachments/{attachmentId}",
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentPromptAttachmentContent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/prompt-attachments/{missingAttachmentId}/content",
+          "status": 404,
+          "file": "an-agent-with-a-prompt-attachment/getAgentPromptAttachmentContent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentPromptAttachments",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/prompt-attachments",
+          "status": 200,
+          "file": "an-agent-with-a-prompt-attachment/listAgentPromptAttachments.json",
+          "frozen": {
+            "ids": [
+              "$.attachments[*].id"
+            ],
+            "instants": [
+              "$.attachments[*].createdAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "updateAgentPromptAttachment",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{agentId}/prompt-attachments/{attachmentId}",
+          "body": {
+            "mimeType": "image/png",
+            "label": "Pasted image 1, cropped",
+            "source": "PASTE",
+            "dataBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+          },
+          "status": 200,
+          "file": "an-agent-with-a-prompt-attachment/updateAgentPromptAttachment.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with a saved prompt draft",
+      "slug": "an-agent-with-a-saved-prompt-draft",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deleteAgentPromptDraft",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/prompt-draft",
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentPromptDraft",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/prompt-draft",
+          "status": 200,
+          "file": "an-agent-with-a-saved-prompt-draft/getAgentPromptDraft.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.draft.updatedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "saveAgentPromptDraft",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{agentId}/prompt-draft",
+          "body": {
+            "content": "{\"text\":\"Check the rounding, then the totals.\",\"picked\":[]}",
+            "serializedPrompt": "Check the rounding, then the totals."
+          },
+          "status": 200,
+          "file": "an-agent-with-a-saved-prompt-draft/saveAgentPromptDraft.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.draft.updatedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with no prompt draft",
+      "slug": "an-agent-with-no-prompt-draft",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgentPromptDraft",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/prompt-draft",
+          "status": 404,
+          "file": "an-agent-with-no-prompt-draft/getAgentPromptDraft.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "saveAgentPromptDraft",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{agentId}/prompt-draft",
+          "body": {
+            "content": "Check the rounding",
+            "serializedPrompt": "Check the rounding"
+          },
+          "status": 400,
+          "file": "an-agent-with-no-prompt-draft/saveAgentPromptDraft.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

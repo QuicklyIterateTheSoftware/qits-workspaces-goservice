@@ -53,3 +53,12 @@ delete from agent_prompt_attachment where agent_id = $1 and id = $2;
 
 -- name: DeletePromptAttachmentsOfAgent :exec
 delete from agent_prompt_attachment where agent_id = $1;
+
+-- name: ListPromptAttachmentIDs :many
+-- An agent's attachment ids in the order they were attached, without their bytes: the list answer
+-- reads the bytes one row at a time, so a long list never sits in memory whole.
+select id from agent_prompt_attachment where agent_id = $1 order by created_at, id;
+
+-- name: HasPromptAttachments :one
+-- Whether the agent has an attachment: half of "has a deliverable prompt".
+select exists(select 1 from agent_prompt_attachment where agent_id = $1);

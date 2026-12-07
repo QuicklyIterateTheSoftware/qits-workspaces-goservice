@@ -24,10 +24,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
@@ -96,7 +96,9 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if err != nil {
 		return err
 	}
+	hints := hintsFor(life)
 	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
+	agentsSvc.OnChange = agentHints(hints)
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -133,6 +135,18 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
 	d.Daemons.Registry.Listen(agentsSvc.Listener())
 	d.Agents = agentsSvc
+	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
+		return err
+	}
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, bus, life.Repositories, d.Daemons)
+	if err != nil {
+		return err
+	}
+	defer stopIngest()
+	d.Transcripts = transcripts
+	d.Branches.Kick = agentsSvc.Kick
+	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
+	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Run(sweepCtx)
 
 	var probes health.Registry

@@ -236,8 +236,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
 		"internal/daemonhost.Client.Do": "the calls into a workspace daemon (the lifecycle's cleanup check, qits-3341; " +
-			"the agent calls of qits-3344: start, turn, yield, entity, interrupt, cleanup check and remove; " +
-			"qits-3345's session restore): qits-workspace-daemon publishes its golden masters for maven and npm " +
+			"the agent calls of qits-3344: start, turn, yield, entity, interrupt, cleanup check and remove; the session restore's POST agent-worktrees/{agentId}/session-files, " +
+			"transcripthost.DaemonUpload, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
 			"only, so no Go pact can be built from them; qits-3341 reports the gap: qits-workspace-daemon adds go to golden-masters.packages",
 		"internal/agents.ProjectsClient.do": "the agent machinery's calls to qits-projects (qits-3344: a work item's " +
 			"qualified id, the agent-waiting report, the block and its comment, a project's repositories, the project " +
@@ -245,5 +245,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 			"in the registry on 2026-12-07); qits-3362 adds them, and the pact replaces this exclusion then",
 		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
 			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",
+		"internal/capture.WorkFiler.File": "the capture's ticket at qits-projects (POST /projects/api/work, qits-3347): " +
+			"qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters has no version); " +
+			"qits-3362 adds them, and this becomes a pact row built from the createWork golden master",
 	}})
 }
