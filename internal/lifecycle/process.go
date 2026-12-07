@@ -55,6 +55,18 @@ func (p *Process) Frames() ([]Frame, bool) {
 	return append([]Frame(nil), p.frames...), p.done
 }
 
+// FramesAfter are the frames whose seq is above seq, and whether the
+// process is done: what a stream subscriber has not sent yet (qits-3347).
+func (p *Process) FramesAfter(seq int64) ([]Frame, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	i := len(p.frames)
+	for i > 0 && p.frames[i-1].Seq > seq {
+		i--
+	}
+	return append([]Frame(nil), p.frames[i:]...), p.done
+}
+
 // Changed is closed at the next frame.
 func (p *Process) Changed() <-chan struct{} {
 	p.mu.Lock()
@@ -236,6 +248,10 @@ func status(ok bool) string {
 // it; one idle for MaxIdle is ended.
 type Processes struct {
 	DoneTTL, MaxIdle time.Duration
+	// OnChange, when set, hears that row rowID's process began or ended: the
+	// workspace stream's process hint (qits-3347). Set it before the first
+	// Begin.
+	OnChange func(rowID int64)
 
 	mu     sync.Mutex
 	byID   map[string]*Process
@@ -258,6 +274,9 @@ func (r *Processes) Begin(rowID int64) *Process {
 	r.active[rowID] = p.ID
 	r.mu.Unlock()
 	time.AfterFunc(r.MaxIdle, func() { r.reap(p) })
+	if r.OnChange != nil {
+		r.OnChange(rowID)
+	}
 	return p
 }
 
@@ -282,6 +301,9 @@ func (r *Processes) ended(p *Process) {
 		delete(r.active, p.RowID)
 	}
 	r.mu.Unlock()
+	if r.OnChange != nil {
+		r.OnChange(p.RowID)
+	}
 	time.AfterFunc(r.DoneTTL, func() {
 		r.mu.Lock()
 		delete(r.byID, p.ID)

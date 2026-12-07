@@ -27,6 +27,56 @@ var lifecycleSettings = []string{
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
 	"QITS_WORKSPACES_PIDS_LIMIT", "QITS_WORKSPACES_OOM_SCORE_ADJ", "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL",
 	"QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT",
+	// The git host and the mirrors (qits-3347).
+	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
+	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
+}
+
+// The git settings' defaults are the Java service's; the git host's address
+// comes from QITS_DOMAIN when not set.
+func TestGitDefaults(t *testing.T) {
+	set(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Git{HostURL: "https://githost.qits.example.test", DataDir: "data/workspaces", AuthorName: "qits",
+		AuthorEmail: "qits@local", NetworkTimeout: 120 * time.Second, Freshness: 5 * time.Second}
+	if c.Git != want {
+		t.Fatalf("defaults: %+v", c.Git)
+	}
+	t.Setenv("QITS_GITHOST_URL", "http://githost.internal:8080/")
+	t.Setenv("QITS_WORKSPACES_DATA_DIR", "/data/workspaces")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Git.HostURL != "http://githost.internal:8080" || c.Git.DataDir != "/data/workspaces" {
+		t.Fatalf("settings: %+v", c.Git)
+	}
+}
+
+// A git setting that cannot be read stops the start, named.
+func TestGitRefusesBadSettings(t *testing.T) {
+	for name, value := range map[string]string{
+		"QITS_GITHOST_URL":                     "ftp://githost",
+		"QITS_GIT_AUTHOR_NAME":                 "qits\nInjected: yes",
+		"QITS_GIT_AUTHOR_EMAIL":                "<qits@local>",
+		"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT":  "soon",
+		"QITS_WORKSPACES_GIT_MIRROR_FRESHNESS": "fresh",
+	} {
+		t.Run(name, func(t *testing.T) {
+			set(t)
+			t.Setenv(name, value)
+			_, err := Load()
+			key := name
+			if strings.HasPrefix(name, "QITS_GIT_AUTHOR") {
+				key = "QITS_GIT_AUTHOR_NAME"
+			}
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("%s=%s: %v", name, value, err)
+			}
+		})
+	}
 }
 
 // The lifecycle's defaults are the Java service's; the addresses come from

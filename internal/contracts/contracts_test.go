@@ -194,5 +194,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 			"only, so no Go pact can be built from them; qits-3341 reports the gap: qits-workspace-daemon adds go to golden-masters.packages",
 		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
 			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",
+		"internal/capture.WorkFiler.File": "the capture's ticket at qits-projects (POST /projects/api/work, qits-3347): " +
+			"qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters has no version); " +
+			"qits-3362 adds them, and this becomes a pact row built from the createWork golden master",
 	}})
 }

@@ -1,0 +1,10 @@
+{
+  "generatedAt": "2026-01-01T00:00:00Z",
+  "pins": [
+    {
+      "image": "qits/workspace",
+      "version": "2026.101.120000",
+      "launches": "workspace"
+    }
+  ]
+}
