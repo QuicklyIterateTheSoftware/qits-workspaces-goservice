@@ -15,6 +15,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
 
@@ -50,6 +52,11 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	}
 	if d.Lifecycle != nil {
 		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
+	}
+	if d.Lifecycle != nil && d.Transcripts != nil {
+		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
+			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB,
+				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
 	}
 	return h
 }

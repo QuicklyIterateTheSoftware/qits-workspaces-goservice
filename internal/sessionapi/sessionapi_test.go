@@ -1,0 +1,852 @@
+package sessionapi_test
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+// The ids and fixtures the Java tests use.
+var (
+	agentID      = uuid.MustParse("00000000-0000-4000-8000-0000000000a1")
+	attachmentID = "00000000-0000-4000-8000-0000000000f1"
+	sessionID    = "00000000-0000-4000-8000-0000000000d1"
+)
+
+const (
+	entity       = "contract-00000001-9"
+	onePixelPNG  = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	onePixelJPEG = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="
+	onePixelGIF  = "R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="
+)
+
+type server struct {
+	env    *lt.Env
+	url    string
+	idp    *testkit.Idp
+	bearer string
+	store  *transcripthost.Store
+	hints  *hints
+}
+
+type hints struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (h *hints) hint(repo string, row *int64, topic string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = append(h.seen, topic)
+}
+
+func (h *hints) topics() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.seen...)
+}
+
+func options(env *lt.Env, st *transcripthost.Store, h *hints) sessionapi.Options {
+	return sessionapi.Options{DB: env.Service.DB, Transcripts: st, Repositories: env.Repos,
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Prompts: &prompts.Service{DB: env.Service.DB, Hint: h.hint}}
+}
+
+func start(t *testing.T) *server {
+	t.Helper()
+	env := lt.New(t, "")
+	idp := testkit.NewIdp(t)
+	st, err := transcripthost.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &hints{}
+	mux := http.NewServeMux()
+	api.Register(mux, idp.Validator(), sessionapi.Handlers(options(env, st, h)), api.Tables...)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &server{env: env, url: srv.URL, idp: idp, store: st, hints: h,
+		bearer: idp.MintWith(t, map[string]any{"preferred_username": "alice"}, api.Admin)}
+}
+
+func (s *server) do(t *testing.T, method, path, bearer string, body []byte) (int, []byte, http.Header) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		r = bytes.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, s.url+path, r)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, out, res.Header
+}
+
+// as answers status and body for the admin.
+func (s *server) as(t *testing.T, method, path string, body any) (int, string) {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, _ := s.do(t, method, path, s.bearer, raw)
+	return code, string(out)
+}
+
+// slot is row 1 of the fixture's repository; agent is placed on it.
+func (s *server) slot(t *testing.T) store.Workspace {
+	t.Helper()
+	w, err := store.New(s.env.Service.DB).InsertSlot(t.Context(), store.InsertSlotParams{RepositoryID: lt.RepoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WorkspaceID, w.RuntimeStatus = fmt.Sprintf("ws-%d", w.ID), store.RuntimeRunning
+	s.env.Row(t, w)
+	return w
+}
+
+func (s *server) agent(t *testing.T, id uuid.UUID) uuid.UUID {
+	t.Helper()
+	w := s.slot(t)
+	return s.env.Agent(t, id, w.ID, entity, true)
+}
+
+func (s *server) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := s.env.Service.DB.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func draftPath(id uuid.UUID) string { return "/workspaces/api/agents/" + id.String() + "/prompt-draft" }
+func imagesPath(id uuid.UUID) string {
+	return "/workspaces/api/agents/" + id.String() + "/prompt-attachments"
+}
+
+func paste(label, data string) map[string]any {
+	return map[string]any{"mimeType": "image/png", "label": label, "source": "PASTE", "dataBase64": data}
+}
+
+// The provider states of the golden masters this package answers (Java ProviderStates).
+var states = map[string]func(t *testing.T, s *server){
+	"an-agent-with-a-saved-prompt-draft": func(t *testing.T, s *server) {
+		s.agent(t, agentID)
+		prompt := "Check the rounding in the invoice totals."
+		if _, err := store.New(s.env.Service.DB).UpsertPromptDraft(t.Context(), store.UpsertPromptDraftParams{AgentID: agentID,
+			Content: `{"text":"Check the rounding in the invoice totals.","picked":[]}`, SerializedPrompt: &prompt}); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"an-agent-with-no-prompt-draft": func(t *testing.T, s *server) { s.agent(t, agentID) },
+	"an-agent-with-a-prompt-attachment": func(t *testing.T, s *server) {
+		s.agent(t, agentID)
+		b, _ := base64.StdEncoding.DecodeString(onePixelPNG)
+		if _, err := store.New(s.env.Service.DB).InsertPromptAttachment(t.Context(), store.InsertPromptAttachmentParams{ID: attachmentID,
+			AgentID: agentID, MimeType: "image/png", Label: "Pasted image 1", Source: store.AttachmentPaste, Bytes: b, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	},
+	"a-resolved-workspace-slot-with-an-archived-agent-session": func(t *testing.T, s *server) {
+		w := s.slot(t)
+		s.env.Agent(t, agentID, w.ID, entity, false)
+		s.exec(t, `update workspace set status = $2, resolved_at = now(), runtime_status = $3 where id = $1`,
+			w.ID, store.WorkspaceAbandoned, store.RuntimeStopped)
+		s.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
+			agentID, store.AgentRemoved, store.RunYielded)
+		branch := "ticket/" + entity
+		turn := func(typ, text, at string) string {
+			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`
+		}
+		lines := turn("user", "Fix the rounding in the invoice totals.", "2026-01-01T00:05:00Z") + "\n" +
+			turn("assistant", "Rounded each line before summing; the totals match now.", "2026-01-01T00:06:00Z") + "\n"
+		if a, err := s.store.Append(agentID, sessionID, "main", 0, lines); err != nil || !a.Appended {
+			t.Fatalf("%+v %v", a, err)
+		}
+	},
+}
+
+type golden struct {
+	States []struct {
+		Slug       string            `json:"slug"`
+		Params     map[string]string `json:"params"`
+		Operations []struct {
+			OperationID string          `json:"operationId"`
+			Method      string          `json:"method"`
+			Path        string          `json:"path"`
+			Body        json.RawMessage `json:"body"`
+			Status      int             `json:"status"`
+			File        string          `json:"file"`
+			Frozen      struct {
+				IDs     []string `json:"ids"`
+				Numbers []string `json:"numbers"`
+			} `json:"frozen"`
+		} `json:"operations"`
+	} `json:"states"`
+}
+
+var param = regexp.MustCompile(`\{([A-Za-z]+)\}`)
+
+// TestGoldenMasters answers every recorded request of the Java service's golden masters for
+// these routes (testdata/golden-masters, copied from qits-workspaces-service) with the same
+// status and body: ids the Java recorder froze and instants compare as present or null.
+func TestGoldenMasters(t *testing.T) {
+	dir := filepath.Join("testdata", "golden-masters")
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index golden
+	if err := json.Unmarshal(raw, &index); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, state := range index.States {
+		setup, ok := states[state.Slug]
+		if !ok {
+			t.Errorf("no setup for the state %s", state.Slug)
+			continue
+		}
+		for _, op := range state.Operations {
+			n++
+			t.Run(state.Slug+"/"+op.OperationID, func(t *testing.T) {
+				s := start(t)
+				setup(t, s)
+				path := param.ReplaceAllStringFunc(op.Path, func(m string) string { return state.Params[m[1:len(m)-1]] })
+				var body []byte
+				if len(op.Body) > 0 && string(op.Body) != "null" {
+					body = op.Body
+				}
+				code, got, _ := s.do(t, op.Method, path, s.bearer, body)
+				if code != op.Status {
+					t.Fatalf("%d, want %d: %s", code, op.Status, got)
+				}
+				if op.File == "" {
+					if len(got) != 0 {
+						t.Fatalf("a body: %s", got)
+					}
+					return
+				}
+				want, err := os.ReadFile(filepath.Join(dir, op.File))
+				if err != nil {
+					t.Fatal(err)
+				}
+				frozen := append(op.Frozen.IDs, op.Frozen.Numbers...)
+				if g, w := normalise(t, got, frozen), normalise(t, want, frozen); g != w {
+					t.Fatalf("body\n%s\nwant\n%s", g, w)
+				}
+			})
+		}
+	}
+	if n != 14 {
+		t.Fatalf("%d recorded requests, want 14", n)
+	}
+}
+
+var instant = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$`)
+
+// normalise is the body as indented JSON with its key order, instants and the values at the
+// frozen paths replaced by a marker (null stays null).
+func normalise(t *testing.T, raw []byte, frozen []string) string {
+	t.Helper()
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("no JSON: %s", raw)
+	}
+	for _, p := range frozen {
+		v = freeze(v, strings.Split(strings.TrimPrefix(p, "$."), "."))
+	}
+	v = instants(v)
+	out, _ := json.MarshalIndent(v, "", "  ")
+	return keyOrder(raw) + "\n" + string(out)
+}
+
+func freeze(v any, path []string) any {
+	if len(path) == 0 {
+		if v == nil {
+			return nil
+		}
+		return "<frozen>"
+	}
+	key, all := strings.CutSuffix(path[0], "[*]")
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	child, ok := m[key]
+	if !ok {
+		return v
+	}
+	if all {
+		if list, ok := child.([]any); ok {
+			for i := range list {
+				list[i] = freeze(list[i], path[1:])
+			}
+		}
+		return v
+	}
+	m[key] = freeze(child, path[1:])
+	return v
+}
+
+func instants(v any) any {
+	switch t := v.(type) {
+	case string:
+		if instant.MatchString(t) {
+			return "<instant>"
+		}
+	case []any:
+		for i := range t {
+			t[i] = instants(t[i])
+		}
+	case map[string]any:
+		for k := range t {
+			t[k] = instants(t[k])
+		}
+	}
+	return v
+}
+
+// keyOrder is every object key of the body in the order it appears.
+func keyOrder(raw []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var keys []string
+	var walk func() bool
+	walk = func() bool {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return true
+		}
+		for dec.More() {
+			if d == '{' {
+				k, err := dec.Token()
+				if err != nil {
+					return false
+				}
+				keys = append(keys, k.(string))
+			}
+			if !walk() {
+				return false
+			}
+		}
+		_, err = dec.Token()
+		return err == nil
+	}
+	walk()
+	return strings.Join(keys, ",")
+}
+
+// The built routes check roles as the table says: no bearer 401, a role the route does not name
+// 403, and an admitted role reaches the handler.
+func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
+	s := start(t)
+	s.agent(t, agentID)
+	stranger := s.idp.Mint(t, "qits:ci-run")
+	agent := s.idp.Mint(t, api.Agent)
+	built := sessionapi.Handlers(options(s.env, s.store, &hints{}))
+	n := 0
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			if _, ok := built[r.Pattern()]; !ok {
+				continue
+			}
+			n++
+			path := strings.NewReplacer("{id}", agentID.String(), "{sessionId}", sessionID, "{attachmentId}", attachmentID).Replace(r.Path)
+			if strings.HasPrefix(r.Path, "/workspaces/api/history/") {
+				path = strings.Replace(r.Path, "{id}", "1", 1)
+				path = strings.Replace(path, "{sessionId}", sessionID, 1)
+			}
+			if code, _, _ := s.do(t, r.Method, path, "", nil); code != http.StatusUnauthorized {
+				t.Errorf("%s with no bearer: %d", r.Pattern(), code)
+			}
+			if code, _, _ := s.do(t, r.Method, path, stranger, nil); code != http.StatusForbidden {
+				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
+			}
+			code, body, _ := s.do(t, r.Method, path, agent, nil)
+			admitted := false
+			for _, role := range r.Roles {
+				admitted = admitted || role == api.Agent
+			}
+			if admitted == (code == http.StatusForbidden) || code == http.StatusNotImplemented {
+				t.Errorf("%s as an agent (admitted %v): %d %s", r.Pattern(), admitted, code, body)
+			}
+		}
+	}
+	if n != 12 {
+		t.Fatalf("%d built routes, want 12", n)
+	}
+}
+
+// A delivery desk writes a draft or an image only of an agent of its own project; it reads any.
+func TestTheDeskIsBoundToItsProject(t *testing.T) {
+	s := start(t)
+	s.agent(t, agentID)
+	other := s.idp.MintWith(t, map[string]any{"project": uuid.NewString()}, api.Desk)
+	own := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Desk)
+	body, _ := json.Marshal(map[string]any{"content": `{"a":1}`})
+	image, _ := json.Marshal(paste("Pasted image 1", onePixelPNG))
+	for _, w := range []struct {
+		method, path string
+		body         []byte
+	}{
+		{http.MethodPut, draftPath(agentID), body}, {http.MethodDelete, draftPath(agentID), nil},
+		{http.MethodPost, imagesPath(agentID), image}, {http.MethodPut, imagesPath(agentID) + "/" + attachmentID, image},
+		{http.MethodDelete, imagesPath(agentID) + "/" + attachmentID, nil},
+	} {
+		code, out, _ := s.do(t, w.method, w.path, other, w.body)
+		if code != http.StatusForbidden || !strings.Contains(string(out), "The delivery desk may act only within its own project.") {
+			t.Errorf("%s %s by another project's desk: %d %s", w.method, w.path, code, out)
+		}
+	}
+	if code, out, _ := s.do(t, http.MethodPut, draftPath(agentID), own, body); code != http.StatusOK {
+		t.Fatalf("its own project's desk: %d %s", code, out)
+	}
+	if code, out, _ := s.do(t, http.MethodPost, imagesPath(agentID), own, image); code != http.StatusCreated {
+		t.Fatalf("its own project's desk: %d %s", code, out)
+	}
+	desk := s.idp.MintWith(t, map[string]any{"project": uuid.NewString()}, api.DeskAdmin)
+	if code, out, _ := s.do(t, http.MethodGet, draftPath(agentID), desk, nil); code != http.StatusOK {
+		t.Fatalf("another project's desk reads: %d %s", code, out)
+	}
+	if code, _, _ := s.do(t, http.MethodPut, draftPath(uuid.New()), other, body); code != http.StatusNotFound {
+		t.Fatalf("an unknown agent: %d", code)
+	}
+	s.env.Repos.Down = true
+	if code, _, _ := s.do(t, http.MethodPut, draftPath(agentID), own, body); code != http.StatusForbidden {
+		t.Fatalf("a project that cannot be read: %d", code)
+	}
+}
+
+// --- drafts (WorkspacePromptDraftControllerTest) ---------------------------------------------
+
+func TestAnUnsavedDraftIs404AndASavedOneComesBackWithItsVersion(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	if code, _ := s.as(t, http.MethodGet, draftPath(id), nil); code != http.StatusNotFound {
+		t.Fatalf("no draft: %d", code)
+	}
+	code, out := s.as(t, http.MethodPut, draftPath(id), map[string]any{
+		"content": `{"blocks":[{"text":"add a health check"}]}`, "serializedPrompt": "add a health check"})
+	var d struct {
+		Draft map[string]any `json:"draft"`
+	}
+	_ = json.Unmarshal([]byte(out), &d)
+	if code != http.StatusOK || d.Draft["serializedPrompt"] != "add a health check" || d.Draft["promptVersion"] != 1.0 ||
+		d.Draft["updatedAt"] == nil || d.Draft["lastRunAt"] != nil || d.Draft["lastRunPromptVersion"] != nil {
+		t.Fatalf("%d %s", code, out)
+	}
+	if !strings.Contains(out, `"lastRunAt":null`) {
+		t.Fatalf("an absent field: %s", out)
+	}
+	code, out = s.as(t, http.MethodGet, draftPath(id), nil)
+	if code != http.StatusOK || !strings.Contains(out, `"content":"{\"blocks\":[{\"text\":\"add a health check\"}]}"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	if got := s.hints.topics(); len(got) != 1 || got[0] != prompts.TopicDraft {
+		t.Fatalf("hints %v", got)
+	}
+}
+
+func TestTheReturnedUpdatedAtIsTheOneALaterReadServes(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	_, written := s.as(t, http.MethodPut, draftPath(id), map[string]any{"content": `{"a":1}`})
+	_, read := s.as(t, http.MethodGet, draftPath(id), nil)
+	at := regexp.MustCompile(`"updatedAt":"[^"]+"`)
+	if w, r := at.FindString(written), at.FindString(read); w == "" || w != r {
+		t.Fatalf("%s != %s", w, r)
+	}
+}
+
+func TestMalformedContentIs400AndNothingIsWritten(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	for _, bad := range []string{"", "   ", "{", `{"a":1} trailing`, "not json at all"} {
+		code, out := s.as(t, http.MethodPut, draftPath(id), map[string]any{"content": bad})
+		if code != http.StatusBadRequest || out != `{"message":"Prompt draft content is not valid JSON"}`+"\n" && out != `{"message":"Prompt draft content is not valid JSON"}` {
+			t.Errorf("%q: %d %s", bad, code, out)
+		}
+	}
+	for _, bad := range []string{`{}`, `{"content":null}`, `null`, `[`, ``} {
+		if code, out, _ := s.do(t, http.MethodPut, draftPath(id), s.bearer, []byte(bad)); code != http.StatusBadRequest {
+			t.Errorf("body %q: %d %s", bad, code, out)
+		}
+	}
+	if code, _ := s.as(t, http.MethodGet, draftPath(id), nil); code != http.StatusNotFound {
+		t.Fatalf("a refused save wrote: %d", code)
+	}
+}
+
+func TestAnOversizedDraftIs413(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	huge := `"` + strings.Repeat("x", 2<<20) + `"`
+	if code, _ := s.as(t, http.MethodPut, draftPath(id), map[string]any{"content": huge, "serializedPrompt": "and some markdown"}); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("%d", code)
+	}
+	// A body past the wire limit is refused before it is read whole.
+	if code, _, _ := s.do(t, http.MethodPut, draftPath(id), s.bearer, bytes.Repeat([]byte(" "), 13<<20)); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a huge body: %d", code)
+	}
+	if code, _ := s.as(t, http.MethodGet, draftPath(id), nil); code != http.StatusNotFound {
+		t.Fatalf("an oversized save wrote: %d", code)
+	}
+}
+
+func TestDeleteIsIdempotentAndTakesTheAttachmentsWithIt(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	if code, out := s.as(t, http.MethodPut, draftPath(id), map[string]any{"content": `{"a":1}`, "serializedPrompt": "go"}); code != http.StatusOK {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, out := s.as(t, http.MethodPost, imagesPath(id), paste("Pasted image 1", onePixelPNG)); code != http.StatusCreated {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, _ := s.as(t, http.MethodDelete, draftPath(id), nil); code != http.StatusNoContent {
+		t.Fatalf("%d", code)
+	}
+	if code, out := s.as(t, http.MethodGet, imagesPath(id), nil); code != http.StatusOK || out != `{"attachments":[]}` {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, _ := s.as(t, http.MethodDelete, draftPath(id), nil); code != http.StatusNoContent {
+		t.Fatalf("again: %d", code)
+	}
+	if code, _ := s.as(t, http.MethodGet, draftPath(id), nil); code != http.StatusNotFound {
+		t.Fatalf("%d", code)
+	}
+}
+
+func TestAnUnknownOrRemovedAgentIs404OnEveryVerb(t *testing.T) {
+	s := start(t)
+	removed := s.agent(t, uuid.New())
+	s.exec(t, `update agent_worktree set state = $2 where id = $1`, removed, store.AgentRemoved)
+	for _, id := range []string{"00000000-0000-4000-8000-00000000dead", removed.String()} {
+		for _, r := range []struct {
+			method, path string
+			body         any
+		}{
+			{http.MethodGet, "/prompt-draft", nil}, {http.MethodPut, "/prompt-draft", map[string]any{"content": "{}"}},
+			{http.MethodDelete, "/prompt-draft", nil}, {http.MethodGet, "/prompt-attachments", nil},
+			{http.MethodPost, "/prompt-attachments", paste("Pasted image 1", onePixelPNG)},
+			{http.MethodDelete, "/prompt-attachments/whatever", nil},
+		} {
+			code, out := s.as(t, r.method, "/workspaces/api/agents/"+id+r.path, r.body)
+			if code != http.StatusNotFound || !strings.Contains(out, "Agent not found: "+id) {
+				t.Errorf("%s %s of %s: %d %s", r.method, r.path, id, code, out)
+			}
+		}
+	}
+	if code, out := s.as(t, http.MethodGet, "/workspaces/api/agents/nope/prompt-draft", nil); code != http.StatusNotFound ||
+		!strings.Contains(out, "Agent not found: nope") {
+		t.Fatalf("a bad id: %d %s", code, out)
+	}
+}
+
+// Concurrent first saves all upsert; none collides on the shared key.
+func TestConcurrentFirstSavesAllSucceed(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	const writers = 8
+	codes := make(chan int, writers)
+	var start sync.WaitGroup
+	start.Add(1)
+	for i := range writers {
+		go func() {
+			start.Wait()
+			body, _ := json.Marshal(map[string]any{"content": fmt.Sprintf(`{"writer":%d}`, i), "serializedPrompt": fmt.Sprintf("writer %d", i)})
+			req, _ := http.NewRequest(http.MethodPut, s.url+draftPath(id), bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+s.bearer)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				codes <- 0
+				return
+			}
+			res.Body.Close()
+			codes <- res.StatusCode
+		}()
+	}
+	start.Done()
+	for range writers {
+		if c := <-codes; c != http.StatusOK {
+			t.Fatalf("a concurrent first save answered %d", c)
+		}
+	}
+	_, out := s.as(t, http.MethodGet, draftPath(id), nil)
+	if !strings.Contains(out, `"promptVersion":`) {
+		t.Fatal(out)
+	}
+}
+
+// --- images (WorkspacePromptAttachmentControllerTest) ----------------------------------------
+
+type imageList struct {
+	Attachments []struct {
+		ID, MimeType, Label, Source, DataBase64 string
+	} `json:"attachments"`
+}
+
+func list(t *testing.T, s *server, id uuid.UUID) imageList {
+	t.Helper()
+	code, out := s.as(t, http.MethodGet, imagesPath(id), nil)
+	var l imageList
+	if code != http.StatusOK || json.Unmarshal([]byte(out), &l) != nil {
+		t.Fatalf("%d %s", code, out)
+	}
+	return l
+}
+
+func TestAnAttachedImageComesBackWithItsBytesOldestFirst(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	if l := list(t, s, id); l.Attachments == nil || len(l.Attachments) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	code, out := s.as(t, http.MethodPost, imagesPath(id), paste("Pasted image 1", onePixelPNG))
+	var first map[string]any
+	_ = json.Unmarshal([]byte(out), &first)
+	if code != http.StatusCreated || first["id"] == nil || first["mimeType"] != "image/png" || first["label"] != "Pasted image 1" ||
+		first["source"] != "PASTE" || first["createdAt"] == nil || first["dataBase64"] != nil {
+		t.Fatalf("%d %s", code, out)
+	}
+	// The bytes decide, not the claim: posted as image/png, this is a JPEG.
+	code, out = s.as(t, http.MethodPost, imagesPath(id), map[string]any{"mimeType": "image/png", "label": "Sketch 1", "source": "sketch", "dataBase64": onePixelJPEG})
+	if code != http.StatusCreated || !strings.Contains(out, `"mimeType":"image/jpeg"`) || !strings.Contains(out, `"source":"SKETCH"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	l := list(t, s, id)
+	if len(l.Attachments) != 2 || l.Attachments[0].ID != first["id"] || l.Attachments[0].DataBase64 != onePixelPNG ||
+		l.Attachments[1].Label != "Sketch 1" {
+		t.Fatalf("%+v", l)
+	}
+	if got := s.hints.topics(); len(got) != 2 || got[0] != prompts.TopicAttachments {
+		t.Fatalf("hints %v", got)
+	}
+}
+
+func TestContentHasAStableBrowserURLWhenTheSketchIsUpdated(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	_, out := s.as(t, http.MethodPost, imagesPath(id), paste("Sketch 1", onePixelPNG))
+	var added map[string]any
+	_ = json.Unmarshal([]byte(out), &added)
+	aid := added["id"].(string)
+	if v, err := uuid.Parse(aid); err != nil || v.Version() != 7 {
+		t.Fatalf("the id %q", aid)
+	}
+	content := imagesPath(id) + "/" + aid + "/content"
+	code, got, h := s.do(t, http.MethodGet, content, s.bearer, nil)
+	png, _ := base64.StdEncoding.DecodeString(onePixelPNG)
+	if code != http.StatusOK || h.Get("Content-Type") != "image/png" || h.Get("Cache-Control") != "no-cache" ||
+		h.Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(got, png) {
+		t.Fatalf("%d %v", code, h)
+	}
+	code, out = s.as(t, http.MethodPut, imagesPath(id)+"/"+aid, map[string]any{"mimeType": "image/png", "label": "Sketch 1", "source": "SKETCH", "dataBase64": onePixelJPEG})
+	if code != http.StatusOK || !strings.Contains(out, `"id":"`+aid+`"`) || !strings.Contains(out, `"mimeType":"image/jpeg"`) ||
+		!strings.Contains(out, `"createdAt":"`+added["createdAt"].(string)+`"`) {
+		t.Fatalf("%d %s", code, out)
+	}
+	jpeg, _ := base64.StdEncoding.DecodeString(onePixelJPEG)
+	if code, got, h := s.do(t, http.MethodGet, content, s.bearer, nil); code != http.StatusOK || h.Get("Content-Type") != "image/jpeg" || !bytes.Equal(got, jpeg) {
+		t.Fatalf("%d %v", code, h)
+	}
+	if code, out := s.as(t, http.MethodPut, imagesPath(id)+"/"+uuid.NewString(), paste("x", onePixelPNG)); code != http.StatusNotFound ||
+		!strings.Contains(out, "Attachment not found") {
+		t.Fatalf("an unknown image: %d %s", code, out)
+	}
+}
+
+func TestAnythingThatIsNotAPNGOrJPEGIs400(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	for _, c := range []struct {
+		body any
+		want string
+	}{
+		{paste("A gif", onePixelGIF), "Attachment is not a PNG or JPEG image"},
+		{paste("Not base64", "!!!! not base64 !!!!"), "Attachment data is not valid base64"},
+		{paste("Broken lines", onePixelPNG[:20]+"\n"+onePixelPNG[20:]), "Attachment data is not valid base64"},
+		{map[string]any{"mimeType": "image/png", "label": "Whence", "source": "TELEPATHY", "dataBase64": onePixelPNG}, "Unknown attachment source: TELEPATHY"},
+		{map[string]any{"label": " ", "source": "PASTE", "dataBase64": onePixelPNG}, "label must not be blank"},
+		{map[string]any{"label": "x", "source": "PASTE"}, "dataBase64 must not be blank"},
+		{paste(strings.Repeat("l", 256), onePixelPNG), "Attachment label is longer than 255 characters"},
+	} {
+		code, out := s.as(t, http.MethodPost, imagesPath(id), c.body)
+		if code != http.StatusBadRequest || !strings.Contains(out, c.want) {
+			t.Errorf("%s: %d %s", c.want, code, out)
+		}
+	}
+	// Unpadded base64 decodes, as Java's decoder reads it.
+	if code, out := s.as(t, http.MethodPost, imagesPath(id), paste("Unpadded", strings.TrimRight(onePixelPNG, "="))); code != http.StatusCreated {
+		t.Fatalf("unpadded: %d %s", code, out)
+	}
+	if l := list(t, s, id); len(l.Attachments) != 1 {
+		t.Fatalf("%+v", l)
+	}
+}
+
+func TestAnOversizedImageIs413(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	oversized := make([]byte, 3<<20)
+	copy(oversized, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A})
+	if code, out := s.as(t, http.MethodPost, imagesPath(id), paste("Enormous", base64.StdEncoding.EncodeToString(oversized))); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("%d %s", code, out)
+	}
+	// Past the wire limit: refused before it is read whole.
+	if code, _, _ := s.do(t, http.MethodPost, imagesPath(id), s.bearer, bytes.Repeat([]byte(" "), 7<<20)); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a huge body: %d", code)
+	}
+	if l := list(t, s, id); len(l.Attachments) != 0 {
+		t.Fatalf("%+v", l)
+	}
+}
+
+func TestDeleteIsScopedToItsAgent(t *testing.T) {
+	s := start(t)
+	mine, theirs := s.agent(t, uuid.New()), s.agent(t, uuid.New())
+	_, out := s.as(t, http.MethodPost, imagesPath(mine), paste("Pasted image 1", onePixelPNG))
+	var added map[string]any
+	_ = json.Unmarshal([]byte(out), &added)
+	aid := added["id"].(string)
+	if code, _ := s.as(t, http.MethodDelete, imagesPath(theirs)+"/"+aid, nil); code != http.StatusNotFound {
+		t.Fatalf("another agent's image: %d", code)
+	}
+	if code, _, _ := s.do(t, http.MethodGet, imagesPath(theirs)+"/"+aid+"/content", s.bearer, nil); code != http.StatusNotFound {
+		t.Fatalf("another agent's image content: %d", code)
+	}
+	if l := list(t, s, mine); len(l.Attachments) != 1 {
+		t.Fatalf("%+v", l)
+	}
+	if code, _ := s.as(t, http.MethodDelete, imagesPath(mine)+"/"+aid, nil); code != http.StatusNoContent {
+		t.Fatalf("%d", code)
+	}
+	if l := list(t, s, mine); len(l.Attachments) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	if code, _ := s.as(t, http.MethodDelete, imagesPath(mine)+"/"+aid, nil); code != http.StatusNotFound {
+		t.Fatalf("again: %d", code)
+	}
+}
+
+// --- sessions and transcripts (WorkspaceHistoryControllerTest, AgentController) -------------
+
+func TestAWorkspaceWithNoSessionsAnswersAnEmptyList(t *testing.T) {
+	s := start(t)
+	w := s.slot(t)
+	s.env.Agent(t, agentID, w.ID, entity, false)
+	if code, out := s.as(t, http.MethodGet, fmt.Sprintf("/workspaces/api/history/%d/agent-sessions", w.ID), nil); code != http.StatusOK ||
+		strings.TrimSpace(out) != `{"sessions":[]}` {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, out := s.as(t, http.MethodGet, "/workspaces/api/agents/"+agentID.String()+"/sessions", nil); code != http.StatusOK ||
+		strings.TrimSpace(out) != `{"sessions":[]}` {
+		t.Fatalf("%d %s", code, out)
+	}
+	if code, out := s.as(t, http.MethodGet, fmt.Sprintf("/workspaces/api/history/%d/agent-sessions/%s/transcript", w.ID, sessionID), nil); code != http.StatusNotFound ||
+		!strings.Contains(out, "Agent session not found: "+sessionID) {
+		t.Fatalf("%d %s", code, out)
+	}
+}
+
+func TestTheTranscriptAPIAnswersTheRawLines(t *testing.T) {
+	s := start(t)
+	states["a-resolved-workspace-slot-with-an-archived-agent-session"](t, s)
+	// A sidechain rides behind its marker; a blank line is left out.
+	if _, err := s.store.Append(agentID, sessionID, "subagents/agent-a1.jsonl", 0, "\n{\"type\":\"assistant\",\"x\":\"</script>\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	code, out := s.as(t, http.MethodGet, "/workspaces/api/history/1/agent-sessions/"+sessionID+"/transcript", nil)
+	var got struct{ Lines []string }
+	if code != http.StatusOK || json.Unmarshal([]byte(out), &got) != nil || len(got.Lines) != 4 ||
+		got.Lines[2] != `{"type":"qits_agent_meta","agentId":"a1"}` || got.Lines[3] != `{"type":"assistant","x":"</script>"}` {
+		t.Fatalf("%d %s", code, out)
+	}
+	code, list := s.as(t, http.MethodGet, "/workspaces/api/agents/"+agentID.String()+"/sessions", nil)
+	if code != http.StatusOK || !strings.Contains(list, `"subagents":[{"agentId":"a1","agentType":null,"description":null,"messageCount":0}]`) {
+		t.Fatalf("%d %s", code, list)
+	}
+}
+
+func TestASessionThisWorkspaceOrAgentDoesNotOwnIsNotFound(t *testing.T) {
+	s := start(t)
+	states["a-resolved-workspace-slot-with-an-archived-agent-session"](t, s)
+	other := s.agent(t, uuid.New())
+	for _, path := range []string{
+		"/workspaces/api/agents/" + other.String() + "/sessions/" + sessionID + "/transcript",
+		"/workspaces/api/history/2/agent-sessions/" + sessionID + "/transcript",
+		"/workspaces/api/history/1/agent-sessions/never-shipped/transcript",
+		"/workspaces/api/history/1/agent-sessions/..%2F..%2Fetc/transcript",
+		"/workspaces/api/agents/" + agentID.String() + "/sessions/" + strings.Repeat("a", 200) + "/transcript",
+	} {
+		if code, out := s.as(t, http.MethodGet, path, nil); code != http.StatusNotFound || !strings.Contains(out, "Agent session not found") {
+			t.Errorf("%s: %d %s", path, code, out)
+		}
+	}
+}
+
+func TestAnUnknownWorkspaceOrAgentIsNotFound(t *testing.T) {
+	s := start(t)
+	for path, want := range map[string]string{
+		"/workspaces/api/history/77/agent-sessions":                              "Workspace not found: 77",
+		"/workspaces/api/history/abc/agent-sessions":                             "Workspace not found: abc",
+		"/workspaces/api/history/77/agent-sessions/" + sessionID + "/transcript": "Workspace not found: 77",
+		"/workspaces/api/agents/" + agentID.String() + "/sessions":               "Agent not found: " + agentID.String(),
+		"/workspaces/api/agents/nope/sessions":                                   "Agent not found: nope",
+		"/workspaces/api/agents/" + agentID.String() + "/sessions/x/transcript":  "Agent not found: " + agentID.String(),
+	} {
+		if code, out := s.as(t, http.MethodGet, path, nil); code != http.StatusNotFound || !strings.Contains(out, want) {
+			t.Errorf("%s: %d %s", path, code, out)
+		}
+	}
+}
+
+// A failure the caller did not cause answers 500 and says nothing of its detail.
+func TestAFailureSaysNothingOfItsDetail(t *testing.T) {
+	s := start(t)
+	id := s.agent(t, uuid.New())
+	s.exec(t, `alter table agent_prompt_draft rename to agent_prompt_draft_gone`)
+	code, out := s.as(t, http.MethodGet, draftPath(id), nil)
+	if code != http.StatusInternalServerError || strings.Contains(out, "agent_prompt_draft") {
+		t.Fatalf("%d %s", code, out)
+	}
+}

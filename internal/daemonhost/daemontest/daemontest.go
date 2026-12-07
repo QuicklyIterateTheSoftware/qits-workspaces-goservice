@@ -116,6 +116,16 @@ func (d *Daemon) Next(t testing.TB) daemonproto.Message {
 	}
 }
 
+// NextWithin returns the next frame the service sent within wait, or nil.
+func (d *Daemon) NextWithin(wait time.Duration) daemonproto.Message {
+	select {
+	case m := <-d.frames:
+		return m
+	case <-time.After(wait):
+		return nil
+	}
+}
+
 // Streams is the number of streams the daemon dialled back for.
 func (d *Daemon) Streams() int {
 	d.mu.Lock()

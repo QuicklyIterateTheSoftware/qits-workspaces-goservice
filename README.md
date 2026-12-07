@@ -22,7 +22,7 @@ Java controller, each route with the roles of its `@RolesAllowed` and the task t
 | `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
 | `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 (done; see "Workspace daemons") |
 | `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
-| sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 |
+| sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
@@ -62,6 +62,10 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the pinned daemon protocol version), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
 | `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
 | `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `15m`. |
+
+| `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume. Default `/data/workspaces`. |
+| `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
+| `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
 lets the service start without them.
@@ -117,6 +121,34 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
   yet.
 
+## Prompts and transcripts
+
+qits-3345: `internal/prompts` (drafts and images), `internal/transcripthost` (the store, the
+ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes).
+
+- **A draft** is opaque JSON the compose UI owns. A save is refused 413 when its content and
+  serialized prompt pass the limit, and 400 when the content is not one JSON document, before the
+  database is asked. An agent that is unknown or removed is 404.
+- **An image** is kept only when its bytes are a PNG or a JPEG; the type stored is the sniffed one,
+  never the caller's. 413 over the limit. The base64 is read as Java reads it: padding optional, no
+  line breaks. A label is at most 255 characters (400). The list streams one image at a time; the
+  content answers `nosniff` and `no-cache`.
+- **The desk binding**: a caller with `qits:desk` or `qits:desk-admin` and none of admin,
+  admin-agent and system writes only for an agent of its token's `project` (403). Every reader
+  reads any agent's draft, images and sessions (owner ruling on qits-1575).
+- **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
+  `<root>/<agentId>/<sessionId>/subagents/agent-<id>.jsonl`. A daemon's `TranscriptChunk` is
+  written only for an agent of the workspace whose socket it came on, only when its offset is the
+  size held (else a `TranscriptResync`), and only at an address in the grammar. No link is
+  followed. Writes run on one goroutine in arrival order, behind a bounded queue.
+- **Usage**: each assistant message is claimed once in `transcript_usage_message`; the newly
+  claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
+  twins (`workQualifiedId`, the project slug) come through `transcripthost.Twins`, not wired yet.
+- **Sessions** list what the store holds; a session id is matched against the listing, never used
+  as a path. A line over 32 MiB is skipped.
+- **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
+  through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
+
 ## Database
 
 The Java service's schema as it stands after its V44, as one fresh schema
@@ -151,7 +183,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
   `qits:system` 501, or the handler for a route that has one. `internal/workspaceapi` tests the
   built routes' roles, and answers the Java golden masters of its routes (`testdata/golden-masters`,
-  copied from qits-workspaces-service).
+  copied from qits-workspaces-service). `internal/sessionapi` does the same for its 12 routes.
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 - The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
@@ -168,7 +200,8 @@ from `internal/contracts`. Until qits-3348 only this is declared:
   qits-idp. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers.
   Two are excluded, because their providers publish no Go golden masters to build a pact from:
   the repository reads from qits-projects, and the calls into a workspace daemon
-  (`daemonhost.Client.Do`, first used by the lifecycle's cleanup check).
+  (`daemonhost.Client.Do`: the lifecycle's cleanup check, and the session restore's
+  `session-files` upload).
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
   hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
   `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's

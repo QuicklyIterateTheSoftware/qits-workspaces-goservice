@@ -51,7 +51,10 @@ RUN curl --version >/dev/null
 
 COPY --from=build --chown=1001:root /out/qits-workspaces-goservice /work/qits-workspaces-goservice
 
-ENV HOME=/tmp
+# The transcript store's volume (qits-3345): writable by the service's user, as in the Java image.
+RUN mkdir -p /data && chown -R 1001:root /data && chmod -R 775 /data
+
+ENV HOME=/tmp QITS_WORKSPACES_DATA_DIR=/data/workspaces
 EXPOSE 8080
 USER 1001
 ENTRYPOINT ["/work/qits-workspaces-goservice"]

@@ -22,8 +22,9 @@ exposure: private
 
 health_path: /workspaces/q/health/ready
 
-# START-FIRST: the service keeps nothing on disk, and the migrations take a postgres advisory lock,
-# so two processes during a deploy are safe.
+# START-FIRST: the migrations take a postgres advisory lock, and the transcript store on the
+# volume below is safe with two writers: each append takes a file lock and checks the size held
+# (qits-3345). So two processes during a deploy are safe.
 update_order: start-first
 
 # THE MEMORY CEILING. One Go process that serves 501s: the githost goservice's first cap. Raise it
@@ -34,3 +35,9 @@ memory: 256m
 # idp service client. No Docker socket and no qits-containers client: every workspace is placed
 # through a qits-system lease (owner ruling 2026-12-07).
 resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_eventstream, idp:client
+
+# THIS SERVICE'S OWN VOLUME (qits-3345), as the Java service declares it: the deployer names it
+# qits-workspaces-goservice-data. It holds the transcript store the workspace daemons ship agent
+# sessions into (/data/workspaces/transcripts). Not the Java service's volume: nothing of the
+# Java service's storage is reused (owner ruling 2026-12-04).
+volumes: private:data:/data

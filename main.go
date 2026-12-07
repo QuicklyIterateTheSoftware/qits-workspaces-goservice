@@ -127,6 +127,12 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, bus, life.Repositories, d.Daemons)
+	if err != nil {
+		return err
+	}
+	defer stopIngest()
+	d.Transcripts = transcripts
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
