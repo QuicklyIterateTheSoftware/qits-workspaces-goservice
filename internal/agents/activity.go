@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
@@ -212,10 +213,11 @@ func (s *Service) ActivityOf(agentID string) string {
 // sink runs the work the daemon frames call for in their order, off the
 // socket's read goroutine (Java's sinkDispatch).
 type sink struct {
-	mu      sync.Mutex
-	queue   []func(context.Context)
-	wake    chan struct{}
-	pending sync.WaitGroup
+	mu    sync.Mutex
+	queue []func(context.Context)
+	wake  chan struct{}
+	// pending counts the work submitted and not yet done.
+	pending atomic.Int64
 }
 
 func newSink() *sink { return &sink{wake: make(chan struct{}, 1)} }
@@ -257,7 +259,7 @@ func (k *sink) run(ctx context.Context) {
 		k.queue = k.queue[1:]
 		k.mu.Unlock()
 		func() {
-			defer k.pending.Done()
+			defer k.pending.Add(-1)
 			fn(ctx)
 		}()
 	}
@@ -269,6 +271,6 @@ func (k *sink) drain() {
 	k.queue = nil
 	k.mu.Unlock()
 	for range n {
-		k.pending.Done()
+		k.pending.Add(-1)
 	}
 }

@@ -84,16 +84,7 @@ func (s *Service) Idle() bool {
 	return !st.kicked.Load() && st.running.Load() == 0 && st.starts.Load() == 0 && queued == 0 && !s.sinkBusy()
 }
 
-func (s *Service) sinkBusy() bool {
-	done := make(chan struct{})
-	go func() { s.sink.pending.Wait(); close(done) }()
-	select {
-	case <-done:
-		return false
-	case <-time.After(time.Millisecond):
-		return true
-	}
-}
+func (s *Service) sinkBusy() bool { return s.sink.pending.Load() > 0 }
 
 // AwaitIdle waits up to timeout for Idle, twice in a row; false when it did
 // not come.
