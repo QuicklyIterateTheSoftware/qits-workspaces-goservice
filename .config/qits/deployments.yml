@@ -30,7 +30,7 @@ update_order: start-first
 # as the tasks of epic qits-3328 add work, from measured use (container.memory.anon).
 memory: 256m
 
-# The service's own database (empty until qits-3340), the eventstream outbox's database, and its own
+# The service's own database (schema: migrations/), the eventstream outbox's database, and its own
 # idp service client. No Docker socket and no qits-containers client: every workspace is placed
 # through a qits-system lease (owner ruling 2026-12-07).
 resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_eventstream, idp:client

@@ -6,7 +6,7 @@ Docker socket, no qits-containers client and no admin workspaces (owner rulings 
 
 **This is the skeleton (qits-3339).** The service starts, migrates its databases, checks every
 caller's roles as the Java service does, and answers each route with 501 until the task that
-implements the route lands. Its database is still empty (qits-3340 adds the schema).
+implements the route lands. The schema and its queries are in place (qits-3340); see "Database".
 
 It serves `workspaces-go.qits.<domain>` while the Java service keeps `workspaces.qits.<domain>`
 (qits-3352 moves the name at the cutover).
@@ -58,6 +58,29 @@ A missing required setting stops the start, with an error that names it. There i
 lets the service start without them.
 
 Events name the publisher `qits-workspaces-goservice`, fixed.
+
+## Database
+
+The Java service's schema as it stands after its V44, as one fresh schema
+(`migrations/V0002__workspaces.sql`): `workspace`, `workspace_event`, `agent_worktree`,
+`agent_branch`, `agent_wait`, `agent_prompt_draft`, `agent_prompt_attachment` and
+`transcript_usage_message`. Nothing of the Java database is imported (owner ruling 2026-12-04).
+
+- **Left out**: `legacy_placement`, and the workspace columns only dropped features wrote (admin,
+  DIRECT placement, editor, the branch and work item of a workspace from before qits-1152). The
+  migration's header names each one and why. The API answers them as constants: `admin: false`,
+  `placement: "TARGET"`, null for the rest (`store.Placement`).
+- **Queries** are SQL in `internal/store/queries`, one file per Java repository, compiled by sqlc
+  (`sqlc.yaml`) into `internal/store`. Run `sqlc generate` after changing a query or a migration,
+  and commit the result; CI runs `sqlc diff` and `sqlc vet`.
+- **A row changes as a Hibernate flush changed it**: read it locked (`LockWorkspace`, `LockAgent`,
+  `LockWait`), change the struct, write it back whole (`UpdateWorkspace`, `UpdateAgent`,
+  `UpdateWait`), in one transaction (`Queries.WithTx`). The compare-and-set writes of the Java
+  repositories (`RecordLease`, `StopLeaseless`, `MarkWaitAnnounced`) are queries of their own.
+- **Entity docs**: `docs/database/workspaces.md` and `docs/entities.json`, written by
+  `TestEntityDiagram` and `TestEntityExposure` (`internal/contracts`). Rewrite them with
+  `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/ -run TestEntity`. The release publishes
+  them once qits-3348 declares them.
 
 ## Building and tests
 
