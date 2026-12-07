@@ -70,6 +70,7 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
 | `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
+| `QITS_TRUST_ANCHORS_URL` | Where the platform CA bundle is polled, for a new lease's `QITS_TRUST_ANCHORS` (as Java). Default `https://certificates.qits.<domain>/certificates/api/anchors`; with neither the setting nor `QITS_DOMAIN`, leases go without it. |
 | `QITS_WORKSPACES_JAVA_URL` | The Java service's origin, for the drain (below). Unset: no drain. |
 | `QITS_TOGGLES_URL` | qits-toggles' origin, read only with the drain. Default `https://toggles.qits.<domain>`; with the drain and neither the setting nor `QITS_DOMAIN` the start stops. |
 

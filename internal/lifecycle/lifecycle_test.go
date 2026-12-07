@@ -168,6 +168,30 @@ func TestStartAsksForALease(t *testing.T) {
 	}
 }
 
+// A new lease carries the platform CA bundle held at its start, as Java's RunnerWorkspaceSpecs
+// does (qits-2634); with none held the variable is left out.
+func TestALeaseCarriesTheTrustAnchors(t *testing.T) {
+	e := lt.New(t, "")
+	bundle := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	held := ""
+	e.Service.TrustAnchors = func() string { return held }
+	w := slot(t, e)
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.System.Last().Spec.Env["QITS_TRUST_ANCHORS"]; ok {
+		t.Fatal("sent with no bundle held")
+	}
+	held = bundle
+	other := slot(t, e)
+	if _, err := e.Service.Start(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.System.Last().Spec.Env["QITS_TRUST_ANCHORS"]; got != bundle {
+		t.Fatalf("QITS_TRUST_ANCHORS = %q", got)
+	}
+}
+
 // A lease granted and then RUNNING moves the row through PROVISIONING; the
 // daemon's report makes it RUNNING and announces WorkspaceStarted.
 func TestALeaseRunsTheWorkspace(t *testing.T) {
@@ -832,9 +856,12 @@ func TestPlaneAndDurations(t *testing.T) {
 			t.Errorf("%v: %s", d, got)
 		}
 	}
-	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{})
+	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, " ")
 	if _, ok := spec.Env["QITS_TOKEN"]; ok {
 		t.Fatal("a row without a token sends one")
+	}
+	if _, ok := spec.Env["QITS_TRUST_ANCHORS"]; ok {
+		t.Fatal("a blank bundle is sent")
 	}
 }
 

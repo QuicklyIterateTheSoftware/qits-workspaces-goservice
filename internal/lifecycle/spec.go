@@ -33,7 +33,13 @@ func workKey(rowID int64) string { return "ws-" + strconv.FormatInt(rowID, 10) }
 // with, its identity, its token, the git identity and the cache homes, and
 // the limits. HOME, CLAUDE_CONFIG_DIR and BUILDKIT_HOST are qits-system's
 // policy and never sent.
-func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository) leases.LeaseSpec {
+//
+// anchors is the platform CA bundle held now (QITS_TRUST_ANCHORS), left out
+// when blank. The container's qits-trust-init installs it in every trust
+// store; without it the egress proxy stays off, and hosts that qits-egress
+// fronts with a platform-CA certificate fail TLS (qits-2525). It is read only
+// for a new lease, so a CA rotation never changes a held lease's spec.
+func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository, anchors string) leases.LeaseSpec {
 	id := strconv.FormatInt(row.ID, 10)
 	env := map[string]string{
 		"TZ":                                      s.Timezone,
@@ -61,6 +67,9 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository)
 		env["QITS_TOKEN_SUBJECT"] = row.TokenSubject
 		env["GIT_CONFIG_GLOBAL"] = "/etc/qits-gitconfig"
 		env["QITS_GIT_AUTH_HOST"] = p.host("githost")
+	}
+	if strings.TrimSpace(anchors) != "" {
+		env["QITS_TRUST_ANCHORS"] = anchors
 	}
 	limits := &leases.Limits{Memory: s.MemoryLimit, MemorySwap: s.MemorySwapLimit, CPUs: s.CPUs, PidsLimit: s.PidsLimit}
 	adj := s.OOMScoreAdj

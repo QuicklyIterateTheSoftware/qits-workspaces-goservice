@@ -64,6 +64,9 @@ type Service struct {
 	// AgentActivity, when set, is a row's agents' activity rollup
 	// (qits-3344): the workspace's agentActivity.
 	AgentActivity func(rowID int64) *string
+	// TrustAnchors, when set, is today's platform CA bundle (PEM), or "" while none is held: a new
+	// lease's QITS_TRUST_ANCHORS (Java RunnerWorkspaceSpecs, qits-2634).
+	TrustAnchors func() string
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
@@ -420,7 +423,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
-		TokenSubject: deref(current.CommissionedTokenSubject)}, repo)
+		TokenSubject: deref(current.CommissionedTokenSubject)}, repo, s.trustAnchors())
 	var process *Process
 	if narrate {
 		process = s.Processes.Begin(row.ID)
@@ -1030,4 +1033,12 @@ func describe(c CleanupCheck) string {
 func sortedIDs(ids []int64) []int64 {
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids
+}
+
+// trustAnchors is today's bundle, read once for a new lease; "" when there is none.
+func (s *Service) trustAnchors() string {
+	if s.TrustAnchors == nil {
+		return ""
+	}
+	return s.TrustAnchors()
 }

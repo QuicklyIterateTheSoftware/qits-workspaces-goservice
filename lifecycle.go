@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-integrations-golib/trust"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -14,7 +16,7 @@ import (
 // lifecycleService builds the workspace lifecycle (qits-3341) over
 // qits-system, qits-idp and qits-projects. run wires the daemons in
 // (UseDaemons); agentService plugs the agent machinery (qits-3344) in.
-func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, log *slog.Logger) (*lifecycle.Service, error) {
+func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, anchors func() string, log *slog.Logger) (*lifecycle.Service, error) {
 	l, err := leases.New(leases.Options{URL: cfg.Lifecycle.SystemURL, Tokens: tokens})
 	if err != nil {
 		return nil, err
@@ -26,6 +28,20 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		Repositories: &lifecycle.RepositoryClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)},
+		TrustAnchors: anchors,
 		Log:          log,
 	}), nil
+}
+
+// trustAnchors polls the platform CA bundle from qits-certificates until ctx
+// ends, as the Java service's qits-trust-core does, and answers the bundle
+// held now. Without an anchors address (QITS_TRUST_ANCHORS_URL or QITS_DOMAIN)
+// it answers "", and leases go without QITS_TRUST_ANCHORS.
+func trustAnchors(ctx context.Context, tokens trust.TokenSource) func() string {
+	if trust.AnchorsURL() == "" {
+		return func() string { return "" }
+	}
+	a := trust.NewAnchors("", tokens)
+	go a.Run(ctx, 0, 0)
+	return func() string { return string(a.PEM()) }
 }

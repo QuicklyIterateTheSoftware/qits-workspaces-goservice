@@ -94,7 +94,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
-	life, err := lifecycleService(cfg, pool, tokens, log)
+	life, err := lifecycleService(cfg, pool, tokens, trustAnchors(ctx, tokens), log)
 	if err != nil {
 		return err
 	}
