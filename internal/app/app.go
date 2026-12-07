@@ -10,6 +10,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
@@ -54,6 +55,9 @@ type Deps struct {
 	// Lifecycle is the workspace lifecycle (qits-3341): the workspace routes
 	// are served when it is set.
 	Lifecycle *lifecycle.Service
+	// Agents is the agent machinery (qits-3344): the agent routes are served
+	// when it is set.
+	Agents *agents.Service
 	// The routes of qits-3347, each served when it is set: branch merge,
 	// cleanup, resolution and the sweep; the history, work-item and pin reads;
 	// the capture ingest; and the event streams' hub (Hints), which every

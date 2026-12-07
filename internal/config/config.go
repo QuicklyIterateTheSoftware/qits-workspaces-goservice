@@ -37,6 +37,8 @@ type Config struct {
 	DaemonAPIToken string
 	// Lifecycle is the workspace lifecycle's settings (qits-3341).
 	Lifecycle Lifecycle
+	// Agents is the agent machinery's settings (qits-3344).
+	Agents Agents
 	// Git is the git host and the mirrors (qits-3347).
 	Git Git
 	// Sessions is the prompt drafts' and the transcript store's settings (qits-3345).
@@ -69,6 +71,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.Lifecycle.DaemonAPIToken = c.DaemonAPIToken
+	if c.Agents, err = loadAgents(); err != nil {
+		return Config{}, err
+	}
 	if c.Git, err = loadGit(c.Lifecycle.Domain); err != nil {
 		return Config{}, err
 	}

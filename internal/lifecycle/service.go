@@ -61,6 +61,9 @@ type Service struct {
 	// OnResolved, when set, hears that a row was resolved: what other
 	// contexts drop with it (prompt drafts, qits-3344).
 	OnResolved func(ctx context.Context, rowID int64)
+	// AgentActivity, when set, is a row's agents' activity rollup
+	// (qits-3344): the workspace's agentActivity.
+	AgentActivity func(rowID int64) *string
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration

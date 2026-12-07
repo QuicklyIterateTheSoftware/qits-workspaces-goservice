@@ -313,9 +313,11 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 	if err == nil || err.Error() != "qits-projects answered 502 for the work item broken." {
 		t.Fatal(err)
 	}
-	// The ref is one path segment.
-	_, _, _ = c.FindWorkItem(t.Context(), "a/b")
-	pEq(t, p.all()[len(p.all())-1].path, "/projects/api/work/a/b")
+	// A ref that is not an id is never asked for (clients_paths_test.go).
+	asked := len(p.all())
+	if _, ok, err := c.FindWorkItem(t.Context(), "a/b"); ok || err != nil || len(p.all()) != asked {
+		t.Fatal("a/b reached the peer", err)
+	}
 }
 
 // --- ProjectSlugsTest ---

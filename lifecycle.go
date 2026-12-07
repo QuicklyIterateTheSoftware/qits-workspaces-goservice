@@ -13,8 +13,7 @@ import (
 
 // lifecycleService builds the workspace lifecycle (qits-3341) over
 // qits-system, qits-idp and qits-projects. run wires the daemons in
-// (UseDaemons); the agent machinery (qits-3344) is not wired yet, so no agent
-// is told anything.
+// (UseDaemons); agentService plugs the agent machinery (qits-3344) in.
 func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, log *slog.Logger) (*lifecycle.Service, error) {
 	l, err := leases.New(leases.Options{URL: cfg.Lifecycle.SystemURL, Tokens: tokens})
 	if err != nil {

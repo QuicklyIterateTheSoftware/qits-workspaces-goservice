@@ -1,0 +1,1023 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-workspaces",
+  "states": [
+    {
+      "name": "a project with agents bound to work items",
+      "slug": "a-project-with-agents-bound-to-work-items",
+      "params": {
+        "bugTicketId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "query": {
+            "workId": "{bugTicketId}"
+          },
+          "status": 200,
+          "file": "a-project-with-agents-bound-to-work-items/listAgentDispatchReferences.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].agent.agentId",
+              "$.entries[*].agent.repositoryId",
+              "$.entries[*].agent.workId",
+              "$.entries[*].agent.ticketId",
+              "$.entries[*].agent.branches[*].repositoryId"
+            ],
+            "instants": [
+              "$.entries[*].agent.branches[*].pushedAt",
+              "$.entries[*].agent.lastActivityAt",
+              "$.entries[*].agent.createdAt",
+              "$.entries[*].agent.obsoleteAt",
+              "$.entries[*].agent.removedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "a-project-with-agents-bound-to-work-items/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].branches[*].repositoryId"
+            ],
+            "instants": [
+              "$.agents[*].branches[*].pushedAt",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with agents needing attention",
+      "slug": "a-project-with-agents-needing-attention",
+      "params": {
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "epicId": "00000000-0000-4000-8000-000000000005",
+        "featureId": "00000000-0000-4000-8000-000000000006",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a",
+        "improvementTicketQualifiedId": "contract-00000001-10",
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "taskId": "00000000-0000-4000-8000-000000000010"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "projectId": "{projectId}",
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "a-project-with-agents-needing-attention/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].waits[*].subjectRef",
+              "$.agents[*].waits[*].subjectId",
+              "$.agents[*].attention.waitId",
+              "$.agents[*].epicId"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].subjectStateAt",
+              "$.agents[*].attention.since",
+              "$.agents[*].blockedAt",
+              "$.agents[*].deskAskedAt",
+              "$.agents[*].waitingSince",
+              "$.agents[*].waits[*].subjectExpectedBy"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with agents starting up",
+      "slug": "a-project-with-agents-starting-up",
+      "params": {
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "epicId": "00000000-0000-4000-8000-000000000005",
+        "featureId": "00000000-0000-4000-8000-000000000006",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a",
+        "improvementTicketQualifiedId": "contract-00000001-10",
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-00000000001a",
+        "taskId": "00000000-0000-4000-8000-000000000010"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "projectId": "{projectId}",
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "a-project-with-agents-starting-up/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].epicId"
+            ],
+            "instants": [
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with an agent overdue on a release request",
+      "slug": "a-project-with-an-agent-overdue-on-a-release-request",
+      "params": {
+        "maintenanceTicketId": "00000000-0000-4000-8000-00000000000b",
+        "maintenanceTicketQualifiedId": "contract-00000001-11",
+        "projectId": "00000000-0000-4000-8000-00000000000e"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "projectId": "{projectId}",
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "a-project-with-an-agent-overdue-on-a-release-request/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].waits[*].subjectRef",
+              "$.agents[*].waits[*].subjectId",
+              "$.agents[*].attention.waitId"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].subjectStateAt",
+              "$.agents[*].attention.since"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with workspace slots hosting agents",
+      "slug": "a-project-with-workspace-slots-hosting-agents",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "epicId": "00000000-0000-4000-8000-000000000005",
+        "featureId": "00000000-0000-4000-8000-000000000006",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a",
+        "improvementTicketQualifiedId": "contract-00000001-10",
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "targetId": "00000000-0000-4000-8000-000000000020",
+        "taskId": "00000000-0000-4000-8000-000000000010"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "status": 200,
+          "file": "a-project-with-workspace-slots-hosting-agents/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].epicId"
+            ],
+            "instants": [
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].phaseSince",
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped workspace slot",
+      "slug": "a-stopped-workspace-slot",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/restart",
+          "status": 200,
+          "file": "a-stopped-workspace-slot/restartAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a work item with no workspaces",
+      "slug": "a-work-item-with-no-workspaces",
+      "params": {
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "epicId": "00000000-0000-4000-8000-000000000005",
+        "featureId": "00000000-0000-4000-8000-000000000006",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a",
+        "improvementTicketQualifiedId": "contract-00000001-10",
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "taskId": "00000000-0000-4000-8000-000000000010"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deliverAgentTurn",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/delivery",
+          "body": {
+            "workId": "{improvementTicketId}",
+            "text": "Remember the CSV format too.",
+            "compactFirst": false
+          },
+          "status": 200,
+          "file": "a-work-item-with-no-workspaces/deliverAgentTurn.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "workId": "{improvementTicketId}"
+          },
+          "status": 200,
+          "file": "a-work-item-with-no-workspaces/listAgents.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a workspace slot hosting agents",
+      "slug": "a-workspace-slot-hosting-agents",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "epicId": "00000000-0000-4000-8000-000000000005",
+        "featureId": "00000000-0000-4000-8000-000000000006",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a",
+        "improvementTicketQualifiedId": "contract-00000001-10",
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "targetId": "00000000-0000-4000-8000-000000000020",
+        "taskId": "00000000-0000-4000-8000-000000000010",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "body": {
+            "repositoryId": "{repositoryId}",
+            "workId": "{bugTicketId}",
+            "entityId": "{bugTicketQualifiedId}",
+            "kind": "TICKET",
+            "admin": false
+          },
+          "status": 200,
+          "file": "a-workspace-slot-hosting-agents/createAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agent.agentId",
+              "$.agent.repositoryId",
+              "$.agent.workId",
+              "$.agent.ticketId",
+              "$.agent.waits[*].id",
+              "$.agent.waits[*].agentId",
+              "$.agent.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.agent.waitingOnSince",
+              "$.agent.lastActivityAt",
+              "$.agent.createdAt",
+              "$.agent.waits[*].createdAt",
+              "$.agent.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentActiveProcess",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/active-process",
+          "status": 200,
+          "file": "a-workspace-slot-hosting-agents/getAgentActiveProcess.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "workspaceId": "{workspaceId}"
+          },
+          "status": 200,
+          "file": "a-workspace-slot-hosting-agents/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].epicId"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{workspaceId}/agents",
+          "status": 200,
+          "file": "a-workspace-slot-hosting-agents/listWorkspaceAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].epicId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a wrapper repository and a ticket to dispatch",
+      "slug": "a-wrapper-repository-and-a-ticket-to-dispatch",
+      "params": {
+        "repositoryId": "00000000-0000-4000-8000-000000000014",
+        "ticketId": "00000000-0000-4000-8000-000000000001",
+        "ticketQualifiedId": "contract-00000001-9",
+        "wrapperBranch": "ticket/contract-00000001-9"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "body": {
+            "repositoryId": "{repositoryId}",
+            "workId": "{ticketId}",
+            "entityId": "{ticketQualifiedId}",
+            "kind": "TICKET",
+            "admin": false,
+            "harness": "CLAUDE",
+            "instruction": "Fix contract-00000001-9."
+          },
+          "status": 200,
+          "file": "a-wrapper-repository-and-a-ticket-to-dispatch/createAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agent.agentId",
+              "$.agent.repositoryId",
+              "$.agent.workId",
+              "$.agent.ticketId"
+            ],
+            "instants": [
+              "$.agent.createdAt",
+              "$.agent.phaseSince"
+            ],
+            "strings": [
+              "$.agentIdentity"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "body": {
+            "repositoryId": "{repositoryId}",
+            "wrapperBranch": "{wrapperBranch}",
+            "workId": "{ticketId}",
+            "entityId": "{ticketQualifiedId}",
+            "entityTitle": "Fix it",
+            "entityStatus": "REFINED",
+            "entityBlocked": false,
+            "ticketId": "{ticketId}",
+            "instruction": "Fix contract-00000001-9."
+          },
+          "status": 200,
+          "file": "a-wrapper-repository-and-a-ticket-to-dispatch/dispatchAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agent.agentId",
+              "$.agent.repositoryId",
+              "$.agent.workId",
+              "$.agent.ticketId"
+            ],
+            "instants": [
+              "$.agent.createdAt",
+              "$.agent.phaseSince"
+            ],
+            "strings": [
+              "$.agentIdentity"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent in the middle of a turn",
+      "slug": "an-agent-in-the-middle-of-a-turn",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "interruptAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/interrupt",
+          "status": 200,
+          "file": "an-agent-in-the-middle-of-a-turn/interruptAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent waiting for a workspace slot",
+      "slug": "an-agent-waiting-for-a-workspace-slot",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a5",
+        "improvementTicketId": "00000000-0000-4000-8000-00000000000a"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/discard",
+          "body": {
+            "force": false
+          },
+          "status": 200,
+          "file": "an-agent-waiting-for-a-workspace-slot/discardAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt",
+              "$.removedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent whose workspace daemon is not connected",
+      "slug": "an-agent-whose-workspace-daemon-is-not-connected",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/discard",
+          "body": {
+            "force": false
+          },
+          "status": 409,
+          "file": "an-agent-whose-workspace-daemon-is-not-connected/discardAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent whose workspace is starting",
+      "slug": "an-agent-whose-workspace-is-starting",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "bugTicketQualifiedId": "contract-00000001-9",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "targetId": "00000000-0000-4000-8000-000000000020",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "workId": "{bugTicketId}"
+          },
+          "status": 200,
+          "file": "an-agent-whose-workspace-is-starting/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with a saved prompt draft",
+      "slug": "an-agent-with-a-saved-prompt-draft",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}",
+          "status": 200,
+          "file": "an-agent-with-a-saved-prompt-draft/getAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent with leftover work",
+      "slug": "an-agent-with-leftover-work",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "bugTicketId": "00000000-0000-4000-8000-000000000001",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/discard",
+          "body": {
+            "force": false
+          },
+          "status": 409,
+          "file": "an-agent-with-leftover-work/discardAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent working on a ticket",
+      "slug": "an-agent-working-on-a-ticket",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "ticketId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deliverAgentTurn",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/delivery",
+          "body": {
+            "workId": "{ticketId}",
+            "text": "The ticket moved to REVIEW.",
+            "compactFirst": false
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/deliverAgentTurn.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "query": {
+            "workId": "{ticketId}"
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/listAgentDispatchReferences.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].agent.agentId",
+              "$.entries[*].agent.repositoryId",
+              "$.entries[*].agent.workId",
+              "$.entries[*].agent.ticketId"
+            ],
+            "instants": [
+              "$.entries[*].agent.lastActivityAt",
+              "$.entries[*].agent.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "workId": "{ticketId}",
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId"
+            ],
+            "instants": [
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        },
+        {
+          "operationId": "markAgentDispatchBlocked",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/blocked",
+          "body": {
+            "workId": "{ticketId}",
+            "blocked": true
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/markAgentDispatchBlocked.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "markAgentDispatchEntity",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches/entity",
+          "body": {
+            "workId": "{ticketId}",
+            "title": "Invoice totals are off by one cent",
+            "status": "IMPLEMENTING",
+            "blocked": false
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/markAgentDispatchEntity.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "promptAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/prompt",
+          "body": {
+            "text": "Check the rounding first.",
+            "compactFirst": false
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/promptAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/stop",
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/stopAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "yieldAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/yield",
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/yieldAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no agent with that id",
+      "slug": "no-agent-with-that-id",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a9"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}",
+          "status": 404,
+          "file": "no-agent-with-that-id/getAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

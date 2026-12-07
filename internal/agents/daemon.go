@@ -1,0 +1,359 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+)
+
+// The per-agent calls into a workspace daemon, as Java's DaemonAgentClient
+// makes them, over daemonhost.Client (the tunnel). Every answer is read as
+// untrusted: bounded by the client, decoded into fixed shapes.
+
+type outcome = daemonhost.Outcome
+
+const (
+	outcomeOK           = daemonhost.OutcomeOK
+	outcomeUnreachable  = daemonhost.OutcomeUnreachable
+	outcomeUnknownAgent = daemonhost.OutcomeUnknownAgent
+	outcomeRefused      = daemonhost.OutcomeRefused
+	outcomeBusy         = daemonhost.OutcomeBusy
+)
+
+// The start's fixed fields (DaemonAgentClient.SURFACE and MODE).
+const (
+	startSurface = "ticket.dispatch"
+	startMode    = "INTERACTIVE"
+	// sessionMissing is a restorable start's 409 error: the daemon lost the
+	// session.
+	sessionMissing = "session-missing"
+	noSuchEndpoint = "No such endpoint"
+	noInterrupt    = "This workspace's daemon cannot interrupt; recreate the container."
+)
+
+// startRequest is the body of POST agent-worktrees.
+type startRequest struct {
+	AgentID       string            `json:"agentId"`
+	WorkID        string            `json:"workId"`
+	EntityID      *string           `json:"entityId"`
+	WrapperBranch string            `json:"wrapperBranch"`
+	Harness       string            `json:"harness"`
+	Env           map[string]string `json:"env"`
+	Surface       string            `json:"surface"`
+	Mode          string            `json:"mode"`
+	SessionID     *string           `json:"sessionId,omitempty"`
+	Restorable    bool              `json:"restorable,omitempty"`
+	Instruction   *string           `json:"instruction,omitempty"`
+	EntityTitle   *string           `json:"entityTitle"`
+	EntityStatus  *string           `json:"entityStatus"`
+	EntityBlocked bool              `json:"entityBlocked"`
+	BlockSource   *string           `json:"blockSource,omitempty"`
+	AgentConfig   *agentConfig      `json:"agentConfig,omitempty"`
+}
+
+type agentConfig struct {
+	RepositoryID   string `json:"repositoryId"`
+	RepositoryPath string `json:"repositoryPath"`
+}
+
+// started is the daemon's answer to a start.
+type started struct {
+	outcome   outcome
+	detail    string
+	commandID *string
+	sessionID *string
+	resumed   bool
+	launched  bool
+}
+
+func (s *Service) call(ctx context.Context, rowID int64, method, path string, query url.Values, body any) (*daemonhost.Answer, error) {
+	if s.Daemon == nil {
+		return nil, daemonhost.ErrNoTunnel
+	}
+	return s.Daemon.Do(ctx, rowID, daemonhost.Request{Method: method, Path: path, Query: query, Body: body})
+}
+
+// startOnDaemon starts (or attaches to) the agent's harness.
+func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req startRequest) started {
+	id, _ := uuid.Parse(req.AgentID)
+	restorable := req.Harness == "CLAUDE" && req.SessionID != nil && s.Sessions != nil &&
+		s.Sessions.Holds(ctx, id, *req.SessionID)
+	req.Restorable = restorable
+	a, err := s.call(ctx, rowID, http.MethodPost, daemonhost.AgentWorktrees, nil, req)
+	if restorable && err == nil && a.Status == http.StatusConflict && errorOf(a.Body) == sessionMissing {
+		ok, detail := s.Sessions.Restore(ctx, rowID, id, *req.SessionID)
+		if ok {
+			s.log().Info("a daemon had lost an agent's session; restored it from the transcript store",
+				"workspace", rowID, "agent", req.AgentID, "detail", detail)
+		} else {
+			s.log().Warn("a daemon has lost an agent's session and it could not be restored; the agent starts a new session",
+				"workspace", rowID, "agent", req.AgentID, "detail", detail)
+		}
+		req.Restorable = false
+		a, err = s.call(ctx, rowID, http.MethodPost, daemonhost.AgentWorktrees, nil, req)
+	}
+	if err != nil || a == nil {
+		if err == daemonhost.ErrNoTunnel {
+			return started{outcome: outcomeUnreachable, detail: "the daemon is not connected"}
+		}
+		return started{outcome: outcomeUnreachable, detail: "the daemon did not answer"}
+	}
+	body := cut(string(a.Body), 2000)
+	if a.Status == http.StatusConflict {
+		return started{outcome: outcomeRefused, detail: body}
+	}
+	if a.Status < 200 || a.Status >= 300 {
+		s.log().Warn("a daemon refused to start an agent", "workspace", rowID, "agent", req.AgentID, "status", a.Status)
+		if a.Status >= 500 {
+			return started{outcome: outcomeUnreachable, detail: body}
+		}
+		return started{outcome: outcomeRefused, detail: body}
+	}
+	var out struct {
+		CommandID *string `json:"commandId"`
+		SessionID *string `json:"sessionId"`
+		Resumed   *bool   `json:"resumed"`
+		Launched  *bool   `json:"launched"`
+	}
+	_ = json.Unmarshal(a.Body, &out)
+	return started{outcome: outcomeOK, commandID: nonBlank(out.CommandID), sessionID: nonBlank(out.SessionID),
+		resumed: out.Resumed != nil && *out.Resumed, launched: out.Launched == nil || *out.Launched}
+}
+
+func nonBlank(s *string) *string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return nil
+	}
+	v := cut(*s, 200)
+	return &v
+}
+
+// errorOf is the "error" member of a JSON answer.
+func errorOf(body []byte) string {
+	var e struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &e)
+	return e.Error
+}
+
+func messageOf(body []byte) string {
+	var e struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &e)
+	return e.Message
+}
+
+func (s *Service) simple(ctx context.Context, rowID int64, method string, id uuid.UUID, verb string, body any) outcome {
+	a, err := s.call(ctx, rowID, method, daemonhost.AgentPath(id, verb), nil, body)
+	o := daemonhost.OutcomeOf(a, err)
+	if o == outcomeUnreachable && a != nil {
+		s.log().Warn("a daemon failed an agent call", "workspace", rowID, "agent", id, "verb", verb, "status", a.Status)
+	}
+	return o
+}
+
+// turn says text to the agent's harness.
+func (s *Service) turn(ctx context.Context, rowID int64, id uuid.UUID, text string) outcome {
+	if strings.TrimSpace(text) == "" {
+		return outcomeRefused
+	}
+	return s.simple(ctx, rowID, http.MethodPost, id, daemonhost.VerbTurn, map[string]string{"text": text})
+}
+
+// yieldOn stops the agent's harness and keeps its worktree.
+func (s *Service) yieldOn(ctx context.Context, rowID int64, id uuid.UUID) outcome {
+	return s.simple(ctx, rowID, http.MethodPost, id, daemonhost.VerbYield, map[string]any{})
+}
+
+// entity tells the harness its item's facts.
+func (s *Service) entity(ctx context.Context, rowID int64, id uuid.UUID, title, status *string, blocked bool, blockSource *string) outcome {
+	body := map[string]any{"title": title, "status": status, "blocked": blocked}
+	if blockSource != nil {
+		body["blockSource"] = *blockSource
+	}
+	return s.simple(ctx, rowID, http.MethodPost, id, daemonhost.VerbEntity, body)
+}
+
+// interruptOn sends ESC to the agent's harness: the outcome and, when
+// refused, why.
+func (s *Service) interruptOn(ctx context.Context, rowID int64, id uuid.UUID) (outcome, string) {
+	a, err := s.call(ctx, rowID, http.MethodPost, daemonhost.AgentPath(id, daemonhost.VerbInterrupt), nil, map[string]any{})
+	if err != nil || a == nil {
+		return outcomeUnreachable, "the daemon did not answer"
+	}
+	switch {
+	case a.Status >= 200 && a.Status < 300:
+		return outcomeOK, ""
+	case a.Status == http.StatusNotFound:
+		if messageOf(a.Body) == noSuchEndpoint {
+			return outcomeRefused, noInterrupt
+		}
+		return outcomeUnknownAgent, "the daemon does not know the agent"
+	case a.Status == http.StatusConflict:
+		if e := strings.TrimSpace(errorOf(a.Body)); e != "" {
+			return outcomeRefused, cut(e, 500)
+		}
+		return outcomeRefused, "The daemon refused the interrupt."
+	}
+	return outcomeUnreachable, "the daemon answered " + itoa(int64(a.Status))
+}
+
+// removeOn removes the agent's worktrees; a 409 that says the harness is
+// busy is outcomeBusy.
+func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force bool) outcome {
+	var q url.Values
+	if force {
+		q = url.Values{"force": {"true"}}
+	}
+	a, err := s.call(ctx, rowID, http.MethodDelete, daemonhost.AgentPath(id, ""), q, nil)
+	o := daemonhost.OutcomeOf(a, err)
+	if o == outcomeRefused && a.Status == http.StatusConflict {
+		if c, ok := cleanupCheckOf(a.Body); ok && c.busy {
+			return outcomeBusy
+		}
+	}
+	return o
+}
+
+// cleanupCheck is a daemon's account of an agent's worktrees.
+type cleanupCheck struct {
+	clean, delivered, busy bool
+	dirty                  []string
+	unpushed, inRelease    []leftover
+}
+
+type leftover struct {
+	repository string
+	branch     *string
+	commits    int
+}
+
+type cleanupAnswer struct {
+	found, unknownAgent bool
+	detail              string
+	check               cleanupCheck
+}
+
+// checkCleanup asks the daemon about the agent's worktrees.
+func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) cleanupAnswer {
+	a, err := s.call(ctx, rowID, http.MethodGet, daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck), nil, nil)
+	if err == daemonhost.ErrNoTunnel {
+		return cleanupAnswer{detail: "the daemon is not connected"}
+	}
+	if err != nil || a == nil {
+		return cleanupAnswer{detail: "the daemon did not answer"}
+	}
+	if a.Status == http.StatusNotFound {
+		if messageOf(a.Body) == noSuchEndpoint {
+			return cleanupAnswer{detail: "the daemon has no cleanup check (404 No such endpoint)"}
+		}
+		return cleanupAnswer{unknownAgent: true}
+	}
+	if a.Status != http.StatusOK {
+		return cleanupAnswer{detail: "the daemon answered " + itoa(int64(a.Status))}
+	}
+	c, ok := cleanupCheckOf(a.Body)
+	if !ok {
+		return cleanupAnswer{detail: "the daemon's answer is no cleanup check"}
+	}
+	return cleanupAnswer{found: true, check: c}
+}
+
+// maxListed bounds the entries read of a cleanup check's lists.
+const maxListed = 200
+
+func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
+	type entry struct {
+		Repository string  `json:"repository"`
+		Branch     *string `json:"branch"`
+		Commits    *int    `json:"commits"`
+	}
+	var raw struct {
+		Clean     *bool    `json:"clean"`
+		Dirty     []any    `json:"dirty"`
+		Unpushed  []*entry `json:"unpushed"`
+		InRelease []*entry `json:"inRelease"`
+		Delivered *bool    `json:"delivered"`
+		Busy      *bool    `json:"busy"`
+	}
+	if json.Unmarshal(body, &raw) != nil || raw.Clean == nil {
+		return cleanupCheck{}, false
+	}
+	c := cleanupCheck{clean: *raw.Clean, busy: raw.Busy != nil && *raw.Busy}
+	c.delivered = c.clean
+	if raw.Delivered != nil {
+		c.delivered = *raw.Delivered
+	}
+	for i, d := range raw.Dirty {
+		if i == maxListed {
+			break
+		}
+		b, _ := json.Marshal(d)
+		text := strings.Trim(string(b), `"`)
+		c.dirty = append(c.dirty, cut(text, 500))
+	}
+	leftovers := func(in []*entry) []leftover {
+		var out []leftover
+		for i, e := range in {
+			if i == maxListed {
+				break
+			}
+			if e == nil {
+				continue
+			}
+			l := leftover{repository: cut(e.Repository, 500)}
+			if e.Branch != nil {
+				l.branch = ptr(cut(*e.Branch, 500))
+			}
+			if e.Commits != nil {
+				l.commits = *e.Commits
+			}
+			out = append(out, l)
+		}
+		return out
+	}
+	c.unpushed, c.inRelease = leftovers(raw.Unpushed), leftovers(raw.InRelease)
+	return c, true
+}
+
+// describe is Java AgentService.describe: the leftover work a check found.
+func describe(c cleanupCheck) string {
+	var parts []string
+	if len(c.dirty) > 0 {
+		parts = append(parts, "uncommitted changes in "+strings.Join(c.dirty, ", "))
+	}
+	for _, u := range c.unpushed {
+		parts = append(parts, itoa(int64(u.commits))+" unpushed commit(s) in "+u.repository+onBranch(u.branch))
+	}
+	if len(parts) == 0 {
+		return "nothing it could name"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// describeInRelease names the commits a check found in a release.
+func describeInRelease(c cleanupCheck) string {
+	var parts []string
+	for _, h := range c.inRelease {
+		parts = append(parts, itoa(int64(h.commits))+" commit(s) in "+h.repository+onBranch(h.branch))
+	}
+	if len(parts) == 0 {
+		return "nothing it could name"
+	}
+	return strings.Join(parts, "; ")
+}
+
+func onBranch(b *string) string {
+	if b == nil {
+		return " on a detached HEAD"
+	}
+	return " on " + *b
+}

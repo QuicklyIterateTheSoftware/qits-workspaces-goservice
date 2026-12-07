@@ -230,10 +230,8 @@ Settings:
 
 Durations take `15m`, `PT15M` or `P7D`.
 
-**What waits for qits-3344**: the agent scheduler. Until it is wired, `Agents` is not set: a closed
-agent wait stores its turn in `pending_text`, and nothing says it to the agent. Wire the
-scheduler's kick and the attention re-evaluation to `waits.Agents` (`Kick()`,
-`Reevaluate(ctx, agentIDs)`) in `waits.go`. The agent read's `waitingOn` also comes with qits-3344.
+The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
+and attention re-evaluation are the waits' `Agents` port (`waits.go`).
 
 ## Database
 

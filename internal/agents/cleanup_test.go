@@ -1,0 +1,463 @@
+package agents_test
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Ported from Java AgentServiceTest: a release making an agent obsolete,
+// the cleanup sweep (D4-D7), removal, discard, provision failures and the
+// slot release; and DeskMentionListenerTest.
+
+// idleLongAgo makes the agent's last activity old enough for the sweep.
+func (e *env) idleLongAgo(id string) {
+	old := time.Now().Add(-time.Hour)
+	e.setAgent(id, func(a *store.AgentWorktree) { a.LastActivityAt = &old })
+}
+
+func (e *env) cleanupAnswers(body string) {
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck) {
+			return answer(200, body), nil
+		}
+		return nil, nil
+	})
+}
+
+func TestAReleasedBranchMakesAVerifiedItemsAgentObsoleteAndTheSweepRemovesItOnceIdle(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, slot := e.placed("w-released", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
+	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-released", ptr("2026.101.120000"), ptr("abc"))
+	if err != nil || !r.Resolved || !slices.Equal(r.AgentIDs, []string{id}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if o := e.payloads(agents.EventObsolete); len(o) != 1 || o[0]["version"] != "2026.101.120000" {
+		t.Fatalf("AgentObsolete %v", o)
+	}
+	e.pass()
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("removed while recently active")
+	}
+	e.idleLongAgo(id)
+	e.pass()
+	row := e.row(id)
+	if row.State != store.AgentRemoved || row.RemovedAt == nil {
+		t.Fatalf("not removed: %+v", row)
+	}
+	removed := e.payloads(agents.EventRemoved)
+	if len(removed) != 1 || removed[0]["reason"] != agents.RemovedReleasedIdleClean {
+		t.Fatalf("AgentRemoved %v", removed)
+	}
+	if len(e.daemon.callsTo(http.MethodDelete, id)) == 0 {
+		t.Fatal("its worktrees were not removed")
+	}
+	if !slices.Contains(e.tokens.deletedIDs(), "tok-"+id) {
+		t.Fatal("its token was not deleted")
+	}
+	e.pass()
+	var discards []int64
+	var announced []string
+	e.life.read(func(f *fakeLife) { discards, announced = f.discards, f.removed })
+	if !slices.Contains(discards, slot) || len(announced) != 1 || !strings.HasPrefix(announced[0], itoa(slot)+":") {
+		t.Fatalf("the empty slot was not removed: %v %v", discards, announced)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestAnOpenItemsAgentStaysActiveAcrossAReleaseOfItsBranch(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-open", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
+	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-open", ptr("v1"), nil)
+	if err != nil || !r.Resolved || len(r.AgentIDs) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if e.row(id).State != store.AgentActive || e.row(id).BranchConsumedAt == nil {
+		t.Fatal("an open item's agent stays active and is marked consumed")
+	}
+	if _, err := e.svc.MarkEntity(ctx, "w-open", agents.Facts{Status: ptr("VERIFIED")}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("verified after the release: obsolete")
+	}
+	if none, _ := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/nobody", nil, nil); none.Resolved {
+		t.Fatal("a branch nobody works on resolves nothing")
+	}
+}
+
+func TestADispatchAfterTheReleaseClearsItsMarkAndRevivesAnObsoleteAgent(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-revive", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
+	_, _ = e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-revive", ptr("v1"), nil)
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("not obsolete")
+	}
+	d := e.dispatch("w-revive", "more work")
+	if d.Fresh || d.Agent.AgentID != id {
+		t.Fatalf("not revived: %+v", d)
+	}
+	r := e.row(id)
+	if r.State != store.AgentActive || r.BranchConsumedAt != nil || r.ObsoleteAt != nil {
+		t.Fatalf("row %+v", r)
+	}
+	e.pass()
+	if !slices.Contains(e.daemon.turns(), "more work") {
+		t.Fatalf("the revived agent did not hear the instruction: %v", e.daemon.turns())
+	}
+}
+
+func TestADroppedItemsIdleCleanAgentIsRemovedWithoutARelease(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-dropped", "go")
+	if _, err := e.svc.MarkEntity(ctx, "w-dropped", agents.Facts{Status: ptr("DROPPED")}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.cleanupAnswers(`{"clean":true,"delivered":false,"dirty":[],"unpushed":[],"inRelease":[]}`)
+	e.pass()
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("a dropped item's agent is obsolete")
+	}
+	e.idleLongAgo(id)
+	e.pass()
+	removed := e.payloads(agents.EventRemoved)
+	if e.row(id).State != store.AgentRemoved || len(removed) != 1 || removed[0]["reason"] != agents.RemovedDroppedIdleClean {
+		t.Fatalf("removed %v", removed)
+	}
+}
+
+func TestLeftoverWorkIsHandedBackToTheAgentNeverDeleted(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-leftover", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.cleanupAnswers(`{"clean":false,"dirty":["qits-ci-service"],"unpushed":[{"repository":"wrapper","branch":"ticket/w-leftover","commits":2}]}`)
+	e.idleLongAgo(id)
+	e.daemon.forget()
+	e.pass()
+	e.pass()
+	r := e.row(id)
+	if r.State != store.AgentObsolete || r.CleanupPromptedAt == nil {
+		t.Fatalf("row %+v", r)
+	}
+	said := strings.Join(e.daemon.turns(), "\n")
+	if !strings.Contains(said, agents.CleanupPrompt) || !strings.Contains(said, "2 unpushed commit(s) in wrapper on ticket/w-leftover") {
+		t.Fatalf("said %q", said)
+	}
+	if len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+		t.Fatal("leftover work was deleted")
+	}
+	e.idleLongAgo(id)
+	e.setAgent(id, func(a *store.AgentWorktree) { a.CleanupPromptedAt = ptr(time.Now()) })
+	e.daemon.forget()
+	e.pass()
+	if len(e.daemon.turns()) != 0 {
+		t.Fatal("prompted again though it has not worked since")
+	}
+	deferred := e.payloads(agents.EventCleanupDeferred)
+	if len(deferred) == 0 {
+		t.Fatalf("no AgentCleanupDeferred: %v", e.events())
+	}
+}
+
+func TestWorkInAReleaseWaitsForTheDefaultBranchAndAsksNothing(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-in-release", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.cleanupAnswers(`{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/w-in-release","commits":1}]}`)
+	e.idleLongAgo(id)
+	e.daemon.forget()
+	e.pass()
+	if e.row(id).State != store.AgentObsolete || len(e.daemon.turns()) != 0 {
+		t.Fatal("work in a release is waited for, silently")
+	}
+}
+
+func TestAnAgentBusyInTheBackgroundIsNeitherRemovedNorPrompted(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-busy", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.cleanupAnswers(`{"clean":false,"busy":true,"dirty":["x"]}`)
+	e.idleLongAgo(id)
+	e.daemon.forget()
+	e.pass()
+	if e.row(id).State != store.AgentObsolete || len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+		t.Fatal("a busy agent was touched")
+	}
+}
+
+func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-forgotten", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/cleanup-check") {
+			return answer(404, `{"message":"Unknown agent"}`), nil
+		}
+		return nil, nil
+	})
+	e.idleLongAgo(id)
+	e.pass()
+	if p := e.payloads(agents.EventRemoved); e.row(id).State != store.AgentRemoved || p[0]["reason"] != agents.RemovedUnknownToDaemon {
+		t.Fatalf("removed %v", p)
+	}
+}
+
+func TestANonClosingStatusRemovesNothing(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-not-closed", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("IMPLEMENTING") })
+	e.idleLongAgo(id)
+	e.pass()
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("removed with its item open")
+	}
+}
+
+func TestAnObsoleteAgentNeverPlacedOrWhoseWorkspaceIsGoneIsRemoved(t *testing.T) {
+	e := newEnv(t)
+	e.leaseWaits()
+	never := e.dispatch("w-never", "go").Agent.AgentID
+	e.setAgent(never, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped
+	})
+	gone, slot := e.placedOn(t, "w-gone")
+	e.setAgent(gone, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped
+	})
+	e.setWorkspace(slot, func(w *store.Workspace) { w.Status = store.WorkspaceAbandoned })
+	e.pass()
+	reasons := map[string]any{}
+	for _, p := range e.payloads(agents.EventRemoved) {
+		reasons[p["agentId"].(string)] = p["reason"]
+	}
+	if reasons[never] != agents.RemovedObsoleteNeverPlaced || reasons[gone] != agents.RemovedObsoleteWorkspaceGone {
+		t.Fatalf("reasons %v", reasons)
+	}
+}
+
+func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, slot := e.placed("w-discard", "go")
+	e.cleanupAnswers(`{"clean":false,"dirty":["x"]}`)
+	_, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeLeftoverWork {
+		t.Fatalf("code %s", r.Code)
+	}
+	e.cleanupAnswers(`{"clean":true,"busy":true}`)
+	_, err = e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy {
+		t.Fatalf("code %s", r.Code)
+	}
+	e.daemon.setLive(slot, false)
+	_, err = e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeUnreachable {
+		t.Fatalf("code %s", r.Code)
+	}
+	a, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice")
+	if err != nil || a.State != store.AgentRemoved {
+		t.Fatalf("%+v %v", a, err)
+	}
+	removed := e.payloads(agents.EventRemoved)
+	if len(removed) != 1 || removed[0]["reason"] != agents.RemovedDiscarded || removed[0]["discardedBy"] != "alice" {
+		t.Fatalf("AgentRemoved %v", removed)
+	}
+	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State != store.AgentRemoved {
+		t.Fatal("a second discard answers the removed agent")
+	}
+}
+
+func TestAPersonsDiscardOfAnAgentItsDaemonForgotNeedsNoForce(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-forgot", "go")
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/cleanup-check") {
+			return answer(404, `{"message":"Unknown agent"}`), nil
+		}
+		return nil, nil
+	})
+	if a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, ""); err != nil || a.State != store.AgentRemoved {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if p := e.payloads(agents.EventRemoved); p[0]["discardedBy"] != nil {
+		t.Fatalf("no caller named: %v", p[0])
+	}
+}
+
+func TestDiscardingAWaitingAgentTellsQitsProjectsItNoLongerWaitsOnce(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.placed("w-waiting-discard", "go")
+	e.frame(slot, id, agents.ActivityWaiting, "Stop", ptr(true))
+	before := len(e.projects.reports())
+	if _, err := e.svc.Discard(context.Background(), uuid.MustParse(id), true, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	after := e.projects.reports()[before:]
+	if len(after) != 1 || after[0].Waiting.Waiting {
+		t.Fatalf("reports %+v", after)
+	}
+	quiet := e.dispatch("w-not-waiting", "go")
+	before = len(e.projects.reports())
+	if _, err := e.svc.Discard(context.Background(), uuid.MustParse(quiet.Agent.AgentID), true, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.projects.reports()) - before; n != 0 {
+		t.Fatalf("an agent that does not wait reported %d", n)
+	}
+}
+
+func TestAFreshDispatchTellsQitsProjectsTheAgentDoesNotWaitAndARepressSaysNothing(t *testing.T) {
+	e := newEnv(t)
+	e.leaseWaits()
+	e.dispatch("w-fresh-report", "go")
+	reports := e.projects.reports()
+	if len(reports) != 1 || reports[0].Waiting.Waiting || reports[0].workID != "w-fresh-report" {
+		t.Fatalf("reports %+v", reports)
+	}
+	e.dispatch("w-fresh-report", "go")
+	if len(e.projects.reports()) != 1 {
+		t.Fatal("a repress reported again")
+	}
+}
+
+func TestAnAgentWhoseWorkspaceNeverCameUpIsQueuedForAnotherAndSaysWhy(t *testing.T) {
+	e := newEnv(t)
+	d := e.dispatch("w-failed-slot", "go")
+	slot := *d.Agent.WorkspaceRowID
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("the image could not be pulled")
+	})
+	e.leaseWaits()
+	e.pass()
+	r := e.row(d.Agent.AgentID)
+	if r.WorkspaceID != nil && *r.WorkspaceID == slot && r.RunState == store.RunRunning {
+		t.Fatalf("still placed on the failed slot: %+v", r)
+	}
+	if r.ProvisionFailures != 1 {
+		t.Fatalf("failures %d", r.ProvisionFailures)
+	}
+	q := e.payloads(agents.EventRequeued)
+	if len(q) != 1 || q[0]["reason"] != agents.RequeuedWorkspaceFailed || !strings.Contains(q[0]["detail"].(string), "the image could not be pulled") {
+		t.Fatalf("AgentRequeued %v", q)
+	}
+}
+
+func TestAnAgentWhoseWorkspacesKeepFailingTheSameWayIsStoppedAndItsItemBlocked(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.ProvisionFailureLimit = 2 })
+	d := e.dispatch("w-keeps-failing", "go")
+	id := d.Agent.AgentID
+	for i := range 2 {
+		r := e.row(id)
+		if r.WorkspaceID == nil {
+			slot := e.slot(store.RuntimeStopped)
+			e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = &slot, store.RunRunning })
+			r = e.row(id)
+		}
+		e.setWorkspace(*r.WorkspaceID, func(w *store.Workspace) {
+			w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("the image could not be pulled")
+		})
+		e.leaseWaits()
+		e.pass()
+		if i == 0 && e.row(id).RunState == store.RunStopped {
+			t.Fatal("stopped at the first failure")
+		}
+		if i == 0 {
+			// The slot it is kept for is discarded, so the next failure is
+			// another slot's.
+			if r := e.row(id); r.WorkspaceID != nil {
+				e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = nil, store.RunQueued })
+			}
+		}
+	}
+	if r := e.row(id); r.RunState != store.RunStopped {
+		t.Fatalf("not stopped at the limit: %+v", r)
+	}
+	if b := e.projects.blocked(); len(b) != 1 || !strings.HasPrefix(b[0], "w-keeps-failing: ") {
+		t.Fatalf("blocks %v", b)
+	}
+}
+
+func TestAStoppedAgentFreesItsSlotAndTheSlotGivesItsLeaseBackAfterTheGrace(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+	id, slot := e.placed("w-release-slot", "go")
+	if _, err := e.svc.Stop(context.Background(), uuid.MustParse(id), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	var stops []int64
+	e.life.read(func(f *fakeLife) { stops = f.stops })
+	if len(stops) != 0 {
+		t.Fatal("stopped inside the grace")
+	}
+	time.Sleep(80 * time.Millisecond)
+	e.pass()
+	e.life.read(func(f *fakeLife) { stops = f.stops })
+	if !slices.Contains(stops, slot) {
+		t.Fatalf("the lease was not given back: %v", stops)
+	}
+	e.leaseWaits()
+	next := e.dispatch("w-takes-the-slot", "go")
+	if next.Agent.WorkspaceRowID == nil || *next.Agent.WorkspaceRowID != slot {
+		t.Fatalf("a stopped agent holds no slot: %+v", next.Agent)
+	}
+}
+
+func TestDeskMentionsStampTheItemsAgents(t *testing.T) {
+	e := newEnv(t)
+	e.leaseWaits()
+	d := e.dispatch("w-desk", "go")
+	listener := e.svc.Listeners()[0]
+	if listener.ConsumerID != agents.DeskMentionsID || !slices.Equal(listener.Names, []string{agents.NameEntityCommented}) {
+		t.Fatalf("listener %+v", listener)
+	}
+	send := func(payload string) {
+		t.Helper()
+		f := eventstream.Frame{ID: uuid.NewString(), Name: agents.NameEntityCommented, OccurredAt: time.Now(),
+			Payload: payload}
+		if err := listener.Handle(context.Background(), pgx.Tx(nil), f); err != nil {
+			t.Fatal(err)
+		}
+		e.idle()
+	}
+	send(`{"entityId":"w-desk","mentions":["alice"]}`)
+	if e.row(d.Agent.AgentID).DeskAskedAt != nil {
+		t.Fatal("a comment naming no desk stamps nothing")
+	}
+	send(`{"entityId":"w-desk","mentions":[" Desk "],"commentedAt":"2026-12-01T10:00:00Z"}`)
+	r := e.row(d.Agent.AgentID)
+	if r.DeskAskedAt == nil || !r.DeskAskedAt.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("deskAskedAt %v", r.DeskAskedAt)
+	}
+	send(`not json`)
+	send(`{"entityId":"w-unknown","mentions":["desk"]}`)
+}
+
+func TestTheLifecyclePortKicksAndReevaluates(t *testing.T) {
+	e := newEnv(t)
+	var port lifecycle.Agents = e.svc.Port()
+	port.Kick()
+	port.Unqueued(1, "nothing")
+	port.LoginsChanged()
+	e.idle()
+}

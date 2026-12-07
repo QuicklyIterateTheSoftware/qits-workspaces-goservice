@@ -1,0 +1,500 @@
+package agents
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Why an agent needs a person (Java AgentAttention and AgentAttentions,
+// epic qits-1681): five rules, the first that holds is stored on the row and
+// announced when its code or wait changes.
+
+// The attention codes.
+const (
+	AttentionWaitSubjectPassed = "WAIT_SUBJECT_PASSED"
+	AttentionBlockedNoDesk     = "BLOCKED_NO_DESK"
+	AttentionIdleNoWait        = "IDLE_NO_WAIT"
+	AttentionWaitOverdue       = "WAIT_OVERDUE"
+	AttentionTargetLoginAbsent = "TARGET_LOGIN_ABSENT"
+)
+
+const maxReason = 300
+
+// The wait subject kinds and their final states (Java WaitSubjects).
+const (
+	kindReleaseRequest = "RELEASE_REQUEST"
+	kindCIRun          = "CI_RUN"
+	kindWorkItem       = "WORK_ITEM"
+	kindComments       = "COMMENTS"
+	kindBranch         = "BRANCH"
+	kindOther          = "OTHER"
+	kindTimer          = "TIMER"
+)
+
+func knownKind(k *string) (string, bool) {
+	if k == nil {
+		return "", false
+	}
+	switch *k {
+	case kindReleaseRequest, kindCIRun, kindWorkItem, kindComments, kindBranch, kindOther, kindTimer:
+		return *k, true
+	}
+	return kindOther, true
+}
+
+func ciRunActive(state string) bool { return state == "QUEUED" || state == "RUNNING" }
+
+func isFinal(kind, state string) bool {
+	switch kind {
+	case kindReleaseRequest:
+		return state == "FINALIZED" || state == "WITHDRAWN" || state == "OBSOLETE"
+	case kindCIRun:
+		return !ciRunActive(state)
+	case kindWorkItem:
+		return state == "DONE" || state == "DROPPED"
+	case kindBranch:
+		return state == "LIVE" || state == "WITHDRAWN"
+	}
+	return false
+}
+
+// attention is one rule's finding.
+type attention struct {
+	code   string
+	reason string
+	since  *time.Time
+	waitID *uuid.UUID
+}
+
+func hhmm(t time.Time) string { return t.UTC().Format("15:04") }
+
+// minutesText is Java AgentAttention.duration.
+func minutesText(d time.Duration) string {
+	m := max(int64(d/time.Minute), 0)
+	if m < 60 {
+		return itoa(m) + " min"
+	}
+	return itoa(m/60) + " h " + itoa(m%60) + " min"
+}
+
+// evaluateAttention is Java AgentAttention.evaluate.
+func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *lifecycle.Absence, now time.Time, c attentionConfig) *attention {
+	if a.State != store.AgentActive {
+		return nil
+	}
+	var open []store.AgentWait
+	for _, w := range waits {
+		if w.State == "OPEN" {
+			open = append(open, w)
+		}
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].CreatedAt.Before(open[j].CreatedAt) })
+	if absence != nil && a.RunState == store.RunRunning {
+		reason := "Target " + absence.TargetName + " lost its " + absence.Harness + " sign-in"
+		since := absence.Since
+		if !since.IsZero() {
+			reason += " at " + hhmm(since)
+		}
+		return &attention{code: AttentionTargetLoginAbsent, reason: reason, since: &since}
+	}
+	if r := subjectPassed(open); r != nil {
+		return r
+	}
+	if r := blockedNoDesk(a, now, c); r != nil {
+		return r
+	}
+	if r := idleNoWait(a, open, now, c); r != nil {
+		return r
+	}
+	return overdue(open, now, c)
+}
+
+type attentionConfig struct{ idleAfter, blockedAfter, requestOverdueAfter time.Duration }
+
+func subjectPassed(open []store.AgentWait) *attention {
+	for _, w := range open {
+		kind, ok := knownKind(w.SubjectKind)
+		if !ok || w.SubjectState == nil {
+			continue
+		}
+		state := *w.SubjectState
+		targets := targetStatesOf(w.TargetStates)
+		if len(targets) == 0 || !contains(targets, state) {
+			continue
+		}
+		since := &w.CreatedAt
+		if w.SubjectStateAt != nil {
+			since = w.SubjectStateAt
+		}
+		reason := "Waits on " + nameOf(w, kind)
+		if waitsForTheEnd(kind, targets) {
+			reason += " to end"
+		} else {
+			reason += " to be " + strings.Join(targets, " or ")
+		}
+		reason += "; it is " + state + " since " + hhmm(*since)
+		id := w.ID
+		return &attention{code: AttentionWaitSubjectPassed, reason: reason, since: since, waitID: &id}
+	}
+	return nil
+}
+
+func contains(list []string, v string) bool {
+	for _, e := range list {
+		if e == v {
+			return true
+		}
+	}
+	return false
+}
+
+func waitsForTheEnd(kind string, targets []string) bool {
+	if len(targets) == 0 {
+		return true
+	}
+	for _, t := range targets {
+		if isFinal(kind, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func nameOf(w store.AgentWait, kind string) string {
+	if kind == kindCIRun {
+		id := w.SubjectID
+		if id == nil {
+			id = w.SubjectRef
+		}
+		if id != nil {
+			return "run " + cut(*id, 8)
+		}
+	} else if w.SubjectQualifiedID != nil {
+		return *w.SubjectQualifiedID
+	} else if w.SubjectRef != nil {
+		return *w.SubjectRef
+	}
+	return w.Label
+}
+
+// explicitlyBlockedForAttention is the attention's reading: EXPLICIT or BOTH
+// only.
+func explicitlyBlockedForAttention(a store.AgentWorktree) bool {
+	if a.EntityBlocked == nil || !*a.EntityBlocked || a.BlockSource == nil {
+		return false
+	}
+	s := strings.ToUpper(*a.BlockSource)
+	return s == "EXPLICIT" || s == "BOTH"
+}
+
+func exemptingBlock(a store.AgentWorktree) bool {
+	return a.EntityBlocked != nil && *a.EntityBlocked &&
+		(a.BlockSource == nil || strings.TrimSpace(*a.BlockSource) == "" || explicitlyBlockedForAttention(a))
+}
+
+func blockedNoDesk(a store.AgentWorktree, now time.Time, c attentionConfig) *attention {
+	if !explicitlyBlockedForAttention(a) || a.BlockedAt == nil {
+		return nil
+	}
+	blocked := now.Sub(*a.BlockedAt)
+	if blocked < c.blockedAfter {
+		return nil
+	}
+	if a.DeskAskedAt != nil && !a.DeskAskedAt.Before(*a.BlockedAt) {
+		return nil
+	}
+	reason := "Blocked " + minutesText(blocked)
+	if a.BlockAuthor != nil && strings.TrimSpace(*a.BlockAuthor) != "" {
+		reason += " by " + *a.BlockAuthor
+	}
+	return &attention{code: AttentionBlockedNoDesk, reason: reason + ", no @desk comment since", since: a.BlockedAt}
+}
+
+func idleNoWait(a store.AgentWorktree, open []store.AgentWait, now time.Time, c attentionConfig) *attention {
+	if a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
+		exemptingBlock(a) || isBetweenPhases(a.EntityStatus) || isClosed(a.EntityStatus) {
+		return nil
+	}
+	idle := now.Sub(*a.WaitingSince)
+	if idle < c.idleAfter {
+		return nil
+	}
+	return &attention{code: AttentionIdleNoWait, reason: "Idle " + minutesText(idle) + " with no wait and no block", since: a.WaitingSince}
+}
+
+func overdue(open []store.AgentWait, now time.Time, c attentionConfig) *attention {
+	for _, w := range open {
+		kind, ok := knownKind(w.SubjectKind)
+		if !ok || w.SubjectState == nil {
+			continue
+		}
+		state := *w.SubjectState
+		id := w.ID
+		if kind == kindCIRun && ciRunActive(state) && w.SubjectExpectedBy != nil && now.After(*w.SubjectExpectedBy) {
+			return &attention{code: AttentionWaitOverdue, reason: runOverdue(w, kind, now), since: w.SubjectExpectedBy, waitID: &id}
+		}
+		if kind == kindReleaseRequest && !isFinal(kind, state) && w.SubjectStateAt != nil {
+			unchanged := now.Sub(*w.SubjectStateAt)
+			if unchanged >= c.requestOverdueAfter {
+				since := w.SubjectStateAt.Add(c.requestOverdueAfter)
+				return &attention{code: AttentionWaitOverdue, reason: nameOf(w, kind) + " " + state + ", unchanged for " +
+					minutesText(unchanged), since: &since, waitID: &id}
+			}
+		}
+	}
+	return nil
+}
+
+func runOverdue(w store.AgentWait, kind string, now time.Time) string {
+	name := nameOf(w, kind)
+	if name != "" {
+		name = strings.ToUpper(name[:1]) + name[1:]
+	}
+	state := *w.SubjectState
+	forHowLong := ""
+	if w.SubjectStateAt != nil {
+		forHowLong = " for " + minutesText(now.Sub(*w.SubjectStateAt))
+	}
+	if state == "RUNNING" && w.SubjectStateAt != nil && w.SubjectExpectedBy.After(*w.SubjectStateAt) {
+		return name + " RUNNING" + forHowLong + ", expected about " + minutesText(w.SubjectExpectedBy.Sub(*w.SubjectStateAt))
+	}
+	return name + " " + state + forHowLong + ", past its expected finish at " + hhmm(*w.SubjectExpectedBy)
+}
+
+func (s *Service) attentionConfig() attentionConfig {
+	return attentionConfig{idleAfter: s.Settings.AttentionIdleAfter, blockedAfter: s.Settings.AttentionBlockedAfter,
+		requestOverdueAfter: s.Settings.AttentionRequestOverdue}
+}
+
+func micros(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.Truncate(time.Microsecond)
+	return &v
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+func sameUUID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// stored tells whether the row holds the finding already.
+func stored(a store.AgentWorktree, at *attention) bool {
+	if at == nil {
+		return a.AttentionCode == nil && a.AttentionReason == nil && a.AttentionSince == nil && a.AttentionWaitID == nil
+	}
+	return deref(a.AttentionCode) == at.code && a.AttentionCode != nil && sameUUID(at.waitID, a.AttentionWaitID) &&
+		sameString(ptr(bounded(at.reason, maxReason)), a.AttentionReason) && sameTime(micros(at.since), a.AttentionSince)
+}
+
+// absenceOf is the sign-in the agent's target lacks, nil when none.
+func (s *Service) absenceOf(a store.AgentWorktree, targets map[int64]string) *lifecycle.Absence {
+	if a.WorkspaceID == nil || s.Lifecycle == nil {
+		return nil
+	}
+	target, ok := targets[*a.WorkspaceID]
+	if !ok {
+		return nil
+	}
+	logins := s.Lifecycle.Logins()
+	if logins == nil {
+		return nil
+	}
+	if abs, ok := logins.Absent(target, a.Harness); ok {
+		return &abs
+	}
+	return nil
+}
+
+func (s *Service) targetsOf(ctx context.Context, rows []store.AgentWorktree) map[int64]string {
+	out := map[int64]string{}
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, a := range rows {
+		if a.WorkspaceID != nil && !seen[*a.WorkspaceID] {
+			seen[*a.WorkspaceID] = true
+			ids = append(ids, *a.WorkspaceID)
+		}
+	}
+	if len(ids) == 0 {
+		return out
+	}
+	ws, err := s.q.ListWorkspacesByIDs(ctx, ids)
+	if err != nil {
+		return out
+	}
+	for _, w := range ws {
+		if w.TargetID != nil {
+			out[w.ID] = w.TargetID.String()
+		}
+	}
+	return out
+}
+
+// ReevaluateAll evaluates every candidate's attention and writes what moved.
+func (s *Service) ReevaluateAll(ctx context.Context) int {
+	rows, err := s.q.ListAttentionCandidates(ctx)
+	if err != nil || len(rows) == 0 {
+		s.warn("attention", err)
+		return 0
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, a := range rows {
+		ids[i] = a.ID
+	}
+	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
+	if err != nil {
+		s.warn("attention", err)
+		return 0
+	}
+	byAgent := map[uuid.UUID][]store.AgentWait{}
+	for _, w := range open {
+		if w.AgentID != nil {
+			byAgent[*w.AgentID] = append(byAgent[*w.AgentID], w)
+		}
+	}
+	targets := s.targetsOf(ctx, rows)
+	now := s.now()
+	written := 0
+	for _, a := range rows {
+		if stored(a, evaluateAttention(a, byAgent[a.ID], s.absenceOf(a, targets), now, s.attentionConfig())) {
+			continue
+		}
+		if s.reevaluateAt(ctx, a.ID, now) {
+			written++
+		}
+	}
+	return written
+}
+
+func (s *Service) reevaluate(ctx context.Context, id uuid.UUID) { s.reevaluateAt(ctx, id, s.now()) }
+
+// Reevaluate evaluates the agents' attention again (Java
+// AgentAttentions.reevaluate): the declared waits (qits-3346) call it when a
+// wait opens, moves or closes. Each agent once.
+func (s *Service) Reevaluate(ctx context.Context, ids []uuid.UUID) {
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			s.reevaluate(ctx, id)
+		}
+	}
+}
+
+func (s *Service) evaluateRow(ctx context.Context, q *store.Queries, a store.AgentWorktree, now time.Time) *attention {
+	var open []store.AgentWait
+	targets := map[int64]string{}
+	if a.State == store.AgentActive {
+		open, _ = q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{a.ID})
+		targets = s.targetsOf(ctx, []store.AgentWorktree{a})
+	}
+	return evaluateAttention(a, open, s.absenceOf(a, targets), now, s.attentionConfig())
+}
+
+// reevaluateAt writes the agent's attention when it moved, and announces a
+// change of code or wait.
+func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time) bool {
+	var event *AttentionChanged
+	written := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found {
+			return err
+		}
+		at := s.evaluateRow(ctx, q, a, now)
+		if stored(a, at) {
+			return nil
+		}
+		var code *string
+		var waitID *uuid.UUID
+		if at != nil {
+			code, waitID = &at.code, at.waitID
+		}
+		announced := !sameString(code, a.AttentionCode) || !sameUUID(waitID, a.AttentionWaitID)
+		a.AttentionCode, a.AttentionWaitID = code, waitID
+		a.AttentionReason, a.AttentionSince = nil, nil
+		if at != nil {
+			a.AttentionReason, a.AttentionSince = ptr(bounded(at.reason, maxReason)), micros(at.since)
+		}
+		if announced && a.State == store.AgentActive {
+			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince)}
+			if waitID != nil {
+				event.WaitID = ptr(waitID.String())
+			}
+			s.log().Info("an agent's attention moved", "agent", a.ID, "code", deref(code), "reason", deref(a.AttentionReason))
+		}
+		written = true
+		return update(ctx, q, a)
+	})
+	if err != nil {
+		s.log().Warn("an agent's attention was not evaluated", "agent", id, "error", err)
+		return false
+	}
+	if event != nil {
+		if p := s.projectOf(ctx, event.RepositoryID); p != "" {
+			event.ProjectID = &p
+		}
+		s.announce(ctx, EventAttentionChanged, now, event.RepositoryID, event.WorkID, event)
+	}
+	return written
+}
+
+// OnDeskMention records that a work item's thread asked the desk: its ACTIVE
+// agent's deskAskedAt moves to the comment's time.
+func (s *Service) OnDeskMention(ctx context.Context, entityID string, commentedAt time.Time) (uuid.UUID, bool) {
+	if strings.TrimSpace(entityID) == "" {
+		return uuid.Nil, false
+	}
+	if commentedAt.IsZero() {
+		commentedAt = s.now()
+	}
+	at := commentedAt.Truncate(time.Microsecond)
+	var id uuid.UUID
+	found := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		active, err := q.FindActiveAgentByWork(ctx, entityID)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		a, ok, err := lockAgent(ctx, q, active.ID)
+		if err != nil || !ok {
+			return err
+		}
+		id, found = a.ID, true
+		if a.DeskAskedAt != nil && !a.DeskAskedAt.Before(at) {
+			return nil
+		}
+		a.DeskAskedAt = &at
+		return update(ctx, q, a)
+	})
+	if err != nil {
+		s.log().Warn("could not record a desk mention", "entity", entityID, "error", err)
+		return uuid.Nil, false
+	}
+	if found {
+		s.log().Info("an agent's item asked the desk", "agent", id, "entity", entityID, "at", at)
+		s.reevaluate(ctx, id)
+	}
+	return id, found
+}

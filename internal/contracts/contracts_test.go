@@ -28,6 +28,7 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leasepact"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -58,6 +59,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: lifecycle.LeaseListenerID, Names: []string{targetevents.NameTargetLeaseChanged}},
 				{ConsumerID: lifecycle.LoginListenerID, Names: []string{targetevents.NameTargetLoginChanged}},
+				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
 			},
 		}),
@@ -173,6 +175,25 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+		agentMinted("(its branch)", "an agent's token being commissioned", true),
+		agentMinted("(no branch)", "an agent's token being commissioned to push nothing", false),
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("dispatchAgent"), State: "an agent's token whose stated Git refs are refused",
+			OperationID: "commissionToken", Variant: "(refs refused)", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				_, err = c.CommissionAgentWith(ctx, op.Params["agentId"], op.Params["projectId"], []string{op.Params["refusedGitRef"]})
+				if err == nil || !strings.Contains(err.Error(), "answered 400") {
+					return fmt.Errorf("a refused Git ref is not answered 400: %v", err)
+				}
+				return nil
+			},
+		},
 		deleted("(a held token)", "a commissioned token"),
 		deleted("(a token already gone)", "no commissioned token with the given id"),
 		contracts.GoldenRow{
@@ -193,6 +214,32 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 	)
+}
+
+// agentMinted is the agent token a dispatch mints (qits-3344): its branch's
+// refs, or none.
+func agentMinted(variant, state string, refs bool) contracts.GoldenRow {
+	return contracts.GoldenRow{
+		Trigger: contracts.OnOperation("dispatchAgent"), State: state, OperationID: "commissionToken", Variant: variant,
+		Client: "internal/lifecycle.TokenClient.commissionOnce", RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+		Consumes: []string{"tokenId", "token", "subject"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			id, secret, err := basicCredential(op.Params["authorization"])
+			if err != nil {
+				return err
+			}
+			c := &lifecycle.TokenClient{IdpURL: base + "/idp", ClientID: id, ClientSecret: secret, HTTP: http.DefaultClient}
+			var gitRefs []string
+			if refs {
+				gitRefs = []string{op.Params["gitRef"], op.Params["gitRef"] + "-*"}
+			}
+			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], gitRefs)
+			if err == nil && (tok.ID == "" || tok.Value == "" || tok.Subject == "") {
+				err = errors.New("the agent's token names no id, value or subject")
+			}
+			return err
+		},
+	}
 }
 
 // basicCredential is the client id and secret of an HTTP Basic authorization.
@@ -219,9 +266,13 @@ func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
 		"internal/daemonhost.Client.Do": "the calls into a workspace daemon (the lifecycle's cleanup check, qits-3341; " +
-			"the agent calls of qits-3344; the session restore's POST agent-worktrees/{agentId}/session-files, " +
+			"the agent calls of qits-3344: start, turn, yield, entity, interrupt, cleanup check and remove; the session restore's POST agent-worktrees/{agentId}/session-files, " +
 			"transcripthost.DaemonUpload, qits-3345): qits-workspace-daemon publishes its golden masters for maven and npm " +
 			"only, so no Go pact can be built from them; qits-3341 reports the gap: qits-workspace-daemon adds go to golden-masters.packages",
+		"internal/agents.ProjectsClient.do": "the agent machinery's calls to qits-projects (qits-3344: a work item's " +
+			"qualified id, the agent-waiting report, the block and its comment, a project's repositories, the project " +
+			"list): qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters is not " +
+			"in the registry on 2026-12-07); qits-3362 adds them, and the pact replaces this exclusion then",
 		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
 			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",
 		"internal/capture.WorkFiler.File": "the capture's ticket at qits-projects (POST /projects/api/work, qits-3347): " +

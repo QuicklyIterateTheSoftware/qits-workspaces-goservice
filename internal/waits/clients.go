@@ -105,7 +105,20 @@ type workItemAnswer struct {
 	ProjectID   string   `json:"projectId"`
 }
 
+// refGrammar is the ids a lookup puts in a path: a qualified id such as
+// qits-123 or qits-ci-service-rr-7, or a uuid. It holds no '.', '/', '%' or
+// space, so no ref can change the path of a call made with the service's
+// bearer ("." and ".." are not escaped by url.PathEscape).
+var refGrammar = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$`)
+
+// pathRef tells whether ref may be a path segment of a lookup.
+func pathRef(ref string) bool { return refGrammar.MatchString(ref) }
+
 func (c *ProjectsClient) work(ctx context.Context, ref string) (int, *workItemAnswer, error) {
+	if !pathRef(ref) {
+		// No such item can exist: answered as qits-projects would, without a call.
+		return http.StatusNotFound, nil, nil
+	}
 	status, raw, err := doJSON(ctx, c.HTTP, http.MethodGet, c.base()+"/projects/api/work/"+url.PathEscape(ref), nil)
 	if err != nil || status != http.StatusOK {
 		return status, nil, err
@@ -138,6 +151,9 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 // ReportWaiting is Java HttpAgentWaitingReporter: 404 and 405 are a
 // qits-projects that does not know the item or the API, and not retried.
 func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Waiting) error {
+	if !pathRef(workID) {
+		return fmt.Errorf("%q is not a work item id; not reported", bounded(workID, maxEcho))
+	}
 	status, _, err := doJSON(ctx, c.HTTP, http.MethodPost,
 		c.base()+"/projects/api/work/"+url.PathEscape(workID)+"/agent-waiting", w)
 	if err != nil {
@@ -301,6 +317,12 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 			Detail      string   `json:"detail"`
 		} `json:"request"`
 	}
+	if !pathRef(projectID) {
+		return nil, errors.New("The release request " + ref + " was not looked up: qits-projects did not name the agent's project.")
+	}
+	if !pathRef(ref) {
+		return nil, NotFound("qits-projects knows no release request " + ref + ".")
+	}
 	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/projects/" + url.PathEscape(projectID) +
 		"/release-requests/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-projects", "release request "+ref, u, &answer); err != nil {
@@ -316,6 +338,9 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 
 func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolved, error) {
 	var w workItemAnswer
+	if !pathRef(ref) {
+		return nil, NotFound("qits-projects knows no work item " + ref + ".")
+	}
 	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/work/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-projects", "work item "+ref, u, &w); err != nil {
 		return nil, err
@@ -340,6 +365,9 @@ type ciRun struct {
 
 func (r *HTTPResolver) run(ctx context.Context, ref string) (*Resolved, error) {
 	var run ciRun
+	if !pathRef(ref) {
+		return nil, NotFound("qits-ci knows no run " + ref + ".")
+	}
 	u := strings.TrimRight(r.CIURL, "/") + "/ci/api/runs/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-ci", "run "+ref, u, &run); err != nil {
 		return nil, err

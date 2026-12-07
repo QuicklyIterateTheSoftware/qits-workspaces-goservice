@@ -1,0 +1,535 @@
+package agents_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+// env is the agent machinery over a fresh database and fakes of its peers:
+// Java AgentServiceTest's FakeAgentDaemon, FakeTargetPlacement,
+// FakeRepositoryLookup, FakeCredentialCommissioner, FakeAgentWaitingReporter
+// and FakeWorkItemBlocker.
+type env struct {
+	t        *testing.T
+	svc      *agents.Service
+	db       *db.Pool
+	q        *store.Queries
+	life     *fakeLife
+	daemon   *fakeDaemon
+	tokens   *fakeTokens
+	projects *fakeProjects
+	repos    *lt.Repos
+	bus      *testkit.Bus
+	cancel   context.CancelFunc
+}
+
+const (
+	repoID    = lt.RepoID
+	projectID = lt.ProjectID
+)
+
+func newEnv(t *testing.T, change ...func(*config.Agents)) *env {
+	t.Helper()
+	settings := config.AgentDefaults()
+	// Passes run when a test asks for one (Reconcile) or a dispatch kicks.
+	settings.SweepInterval = time.Hour
+	settings.ActivitySweepInterval = time.Hour
+	for _, c := range change {
+		c(&settings)
+	}
+	pool := testkit.Database(t)
+	e := &env{t: t, db: pool, q: store.New(pool), bus: &testkit.Bus{}, daemon: newDaemon(), tokens: &fakeTokens{},
+		projects: newProjects(),
+		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, MainBranch: "main"},
+			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
+		}}}
+	e.life = &fakeLife{q: e.q}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: e.life,
+		Repositories: e.repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: log})
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	e.svc.Run(ctx)
+	t.Cleanup(func() {
+		cancel()
+		e.svc.Wait()
+	})
+	e.idle()
+	return e
+}
+
+// idle waits for the scheduler, the frame sink and the slot starts.
+func (e *env) idle() {
+	e.t.Helper()
+	if !e.svc.AwaitIdle(10 * time.Second) {
+		e.t.Fatal("the scheduler never went idle")
+	}
+}
+
+// pass is one scheduler pass, then idle.
+func (e *env) pass() {
+	e.t.Helper()
+	e.idle()
+	e.svc.Reconcile(context.Background())
+	e.idle()
+}
+
+func (e *env) dispatch(workID, instruction string) agents.Dispatch {
+	e.t.Helper()
+	d, err := e.dispatchErr(workID, instruction)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.idle()
+	return d
+}
+
+func (e *env) dispatchErr(workID, instruction string) (agents.Dispatch, error) {
+	r := agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/" + workID, WorkID: workID, EntityID: &workID,
+		TicketID: &workID, Facts: &agents.Facts{Title: ptr("A title"), Status: ptr("REFINED")}}
+	if instruction != "" {
+		r.Instruction = &instruction
+	}
+	return e.svc.Dispatch(context.Background(), r)
+}
+
+func (e *env) row(id string) store.AgentWorktree {
+	e.t.Helper()
+	a, err := e.q.GetAgent(context.Background(), uuid.MustParse(id))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return a
+}
+
+func (e *env) setAgent(id string, change func(a *store.AgentWorktree)) {
+	e.t.Helper()
+	a := e.row(id)
+	change(&a)
+	if _, err := e.q.UpdateAgent(context.Background(), agents.Params(a)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) workspace(id int64) store.Workspace {
+	e.t.Helper()
+	w, err := e.q.GetWorkspace(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return w
+}
+
+func (e *env) setWorkspace(id int64, change func(w *store.Workspace)) {
+	e.t.Helper()
+	w := e.workspace(id)
+	change(&w)
+	if _, err := e.q.UpdateWorkspace(context.Background(), updateOf(w)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// slot is a new ACTIVE slot of the repository with runtime status runtime.
+func (e *env) slot(runtime string) int64 { return e.slotOf(repoID, runtime) }
+
+func (e *env) slotOf(repository, runtime string) int64 {
+	e.t.Helper()
+	w, err := e.q.InsertSlot(context.Background(), store.InsertSlotParams{RepositoryID: repository})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.setWorkspace(w.ID, func(w *store.Workspace) {
+		w.RuntimeStatus = runtime
+		if runtime == store.RuntimeQueued {
+			l := uuid.New()
+			w.LeaseID = &l
+		}
+	})
+	return w.ID
+}
+
+// leaseWaits puts a waiting lease in the way, so a regular agent queues
+// rather than getting a new slot (Java's setUp). It is another
+// repository's: a slot of the agent's own repository would take it.
+func (e *env) leaseWaits() int64 { return e.slotOf("other", store.RuntimeQueued) }
+
+// up makes the slot RUNNING with a live daemon.
+func (e *env) up(slot int64) {
+	e.t.Helper()
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus = store.RuntimeRunning
+		if w.LeaseID == nil {
+			l, target := uuid.New(), uuid.New()
+			w.LeaseID, w.TargetID = &l, &target
+		}
+	})
+	e.daemon.setLive(slot, true)
+}
+
+// placed dispatches an agent onto a fresh slot whose daemon is up, and
+// starts it: the agent is RUNNING and started.
+func (e *env) placed(workID, instruction string) (string, int64) {
+	e.t.Helper()
+	d := e.dispatch(workID, instruction)
+	if d.Agent.WorkspaceRowID == nil {
+		e.t.Fatalf("the agent was not placed: %+v", d.Agent)
+	}
+	slot := *d.Agent.WorkspaceRowID
+	e.up(slot)
+	e.pass()
+	if !e.svc.IsStarted(uuid.MustParse(d.Agent.AgentID)) {
+		e.t.Fatalf("the agent was not started: %+v", e.row(d.Agent.AgentID))
+	}
+	return d.Agent.AgentID, slot
+}
+
+// events are the names published so far.
+func (e *env) events() []string {
+	var out []string
+	for _, ev := range e.bus.Snapshot() {
+		out = append(out, ev.Name)
+	}
+	return out
+}
+
+// payloads are the payloads of the events named name, as maps.
+func (e *env) payloads(name string) []map[string]any {
+	var out []map[string]any
+	for _, ev := range e.bus.Snapshot() {
+		if ev.Name != name {
+			continue
+		}
+		raw, _ := json.Marshal(ev.Payload)
+		m := map[string]any{}
+		_ = json.Unmarshal(raw, &m)
+		out = append(out, m)
+	}
+	return out
+}
+
+func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
+	return store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status, RuntimeStatus: w.RuntimeStatus,
+		RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result, ResolvedAt: w.ResolvedAt,
+		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
+		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
+		OomScope: w.OomScope, QueuedAt: w.QueuedAt}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func refusal(t *testing.T, err error, status int) *lifecycle.Refusal {
+	t.Helper()
+	r, ok := lifecycle.AsRefusal(err)
+	if !ok || r.Status != status {
+		t.Fatalf("want a %d refusal, got %v", status, err)
+	}
+	return r
+}
+
+// --- fakes ---------------------------------------------------------------------------------------
+
+// fakeLife is the workspace lifecycle: slots are real rows, starts and
+// stops are recorded.
+type fakeLife struct {
+	q         *store.Queries
+	mu        sync.Mutex
+	created   []int64
+	starts    []int64
+	stops     []int64
+	discards  []int64
+	removed   []string
+	createErr error
+}
+
+func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	f.mu.Lock()
+	err := f.createErr
+	f.mu.Unlock()
+	if err != nil {
+		return store.Workspace{}, err
+	}
+	w, err := f.q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID})
+	if err == nil {
+		f.mu.Lock()
+		f.created = append(f.created, w.ID)
+		f.mu.Unlock()
+	}
+	return w, err
+}
+
+func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts = append(f.starts, id)
+	return "", nil
+}
+
+func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {
+	f.mu.Lock()
+	f.stops = append(f.stops, id)
+	f.mu.Unlock()
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil
+	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
+	return err
+}
+
+func (f *fakeLife) Discard(ctx context.Context, id int64, result string) error {
+	f.mu.Lock()
+	f.discards = append(f.discards, id)
+	f.mu.Unlock()
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	w.Status, w.RuntimeStatus, w.ResolvedAt, w.Result = store.WorkspaceAbandoned, store.RuntimeStopped, &now, &result
+	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
+	return err
+}
+
+func (f *fakeLife) AnnounceRemoved(_ context.Context, rowID int64, _, why string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, fmt.Sprintf("%d:%s", rowID, why))
+}
+
+func (f *fakeLife) Logins() *lifecycle.Logins { return nil }
+
+func (f *fakeLife) read(fn func(f *fakeLife)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
+// call is one call into a daemon.
+type call struct {
+	row    int64
+	method string
+	path   string
+	query  string
+	body   map[string]any
+}
+
+// fakeDaemon is the workspace daemons: which are connected, and what they
+// answer. A start answers a command id and session; any other call 200.
+type fakeDaemon struct {
+	mu     sync.Mutex
+	live   map[int64]bool
+	calls  []call
+	answer func(c call) (*daemonhost.Answer, error)
+	n      int
+}
+
+func newDaemon() *fakeDaemon { return &fakeDaemon{live: map[int64]bool{}} }
+
+func (d *fakeDaemon) setLive(row int64, live bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.live[row] = live
+}
+
+func (d *fakeDaemon) Live(row int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.live[row]
+}
+
+func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*daemonhost.Answer, error) {
+	c := call{row: row, method: r.Method, path: r.Path, query: r.Query.Encode()}
+	if r.Body != nil {
+		raw, _ := json.Marshal(r.Body)
+		_ = json.Unmarshal(raw, &c.body)
+	}
+	d.mu.Lock()
+	live := d.live[row]
+	d.calls = append(d.calls, c)
+	d.n++
+	n := d.n
+	answer := d.answer
+	d.mu.Unlock()
+	if !live {
+		return nil, daemonhost.ErrNoTunnel
+	}
+	if answer != nil {
+		if a, err := answer(c); a != nil || err != nil {
+			return a, err
+		}
+	}
+	if r.Method == http.MethodPost && r.Path == daemonhost.AgentWorktrees {
+		return &daemonhost.Answer{Status: 200, Body: fmt.Appendf(nil, `{"commandId":"cmd-%d","sessionId":"session-1","launched":true}`, n)}, nil
+	}
+	if strings.HasSuffix(r.Path, "/"+daemonhost.VerbCleanupCheck) {
+		return &daemonhost.Answer{Status: 200, Body: []byte(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[]}`)}, nil
+	}
+	return &daemonhost.Answer{Status: 200, Body: []byte(`{}`)}, nil
+}
+
+func (d *fakeDaemon) on(answer func(c call) (*daemonhost.Answer, error)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.answer = answer
+}
+
+// callsTo are the calls whose path ends in suffix ("" for every call).
+func (d *fakeDaemon) callsTo(method, suffix string) []call {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []call
+	for _, c := range d.calls {
+		if c.method == method && strings.HasSuffix(c.path, suffix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (d *fakeDaemon) starts() []call { return d.callsTo(http.MethodPost, daemonhost.AgentWorktrees) }
+
+func (d *fakeDaemon) turns() []string {
+	var out []string
+	for _, c := range d.callsTo(http.MethodPost, "/"+daemonhost.VerbTurn) {
+		out = append(out, fmt.Sprint(c.body["text"]))
+	}
+	return out
+}
+
+func (d *fakeDaemon) forget() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = nil
+}
+
+func answer(status int, body string) *daemonhost.Answer {
+	return &daemonhost.Answer{Status: status, Body: []byte(body)}
+}
+
+// fakeTokens is qits-idp's agent tokens.
+type fakeTokens struct {
+	mu      sync.Mutex
+	minted  map[string][]string
+	deleted []string
+	fail    bool
+}
+
+func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRefs []string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return lifecycle.Token{}, errors.New("qits-idp answered 503")
+	}
+	if f.minted == nil {
+		f.minted = map[string][]string{}
+	}
+	f.minted[agentID] = gitRefs
+	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret-" + agentID, Subject: "agent-" + agentID}, nil
+}
+
+func (f *fakeTokens) Delete(_ context.Context, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, id)
+}
+
+func (f *fakeTokens) deletedIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deleted...)
+}
+
+// fakeProjects is qits-projects.
+type fakeProjects struct {
+	mu      sync.Mutex
+	items   map[string]agents.WorkItem
+	waiting []waitingReport
+	blocks  []string
+	down    bool
+}
+
+type waitingReport struct {
+	workID string
+	agents.Waiting
+}
+
+func newProjects() *fakeProjects { return &fakeProjects{items: map[string]agents.WorkItem{}} }
+
+func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return agents.WorkItem{}, false, errors.New("qits-projects did not answer")
+	}
+	w, ok := f.items[ref]
+	return w, ok, nil
+}
+
+func (f *fakeProjects) ReportWaiting(_ context.Context, workID string, w agents.Waiting) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return errors.New("qits-projects did not answer")
+	}
+	f.waiting = append(f.waiting, waitingReport{workID, w})
+	return nil
+}
+
+func (f *fakeProjects) Block(_ context.Context, workID, reason string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blocks = append(f.blocks, workID+": "+reason)
+	return agents.Blocked, nil
+}
+
+func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
+	return nil, nil
+}
+
+func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
+	return map[string]string{projectID: "qits"}, nil
+}
+
+func (f *fakeProjects) reports() []waitingReport {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]waitingReport(nil), f.waiting...)
+}
+
+func (f *fakeProjects) blocked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.blocks...)
+}
+
+type (
+	configAgents     = config.Agents
+	daemonhostAnswer = daemonhost.Answer
+)

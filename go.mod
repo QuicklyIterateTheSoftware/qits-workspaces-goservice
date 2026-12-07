@@ -3,6 +3,7 @@ module qits.wohlben.eu/qits-workspaces-goservice
 go 1.27.0
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -10,14 +11,13 @@ require (
 	qits.wohlben.eu/qits-eventstream-golib v0.20261207.115706
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261205.183906
 	qits.wohlben.eu/qits-integrations-golib v0.20261207.115625
-	qits.wohlben.eu/qits-system-golden-masters v0.20261207.131819
+	qits.wohlben.eu/qits-system-golden-masters v0.20261207.143814
 	qits.wohlben.eu/qits-system-golib v0.20261207.125146
 )
 
 require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/coder/websocket v1.8.16 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
