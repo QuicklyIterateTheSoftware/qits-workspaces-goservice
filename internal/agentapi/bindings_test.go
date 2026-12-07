@@ -1,0 +1,231 @@
+package agentapi_test
+
+import (
+	"bytes"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+const (
+	ownProjectRefusal  = "The delivery desk may act only within its own project."
+	deskPromptsRefusal = "The delivery desk may prompt only the agents of its own project."
+)
+
+func (s *server) desk(project string) string {
+	return s.idp.MintWith(s.t, map[string]any{"project": project, "preferred_username": "desk"}, api.Desk)
+}
+
+func expect(t *testing.T, what string, code int, body []byte, status int, text string) {
+	t.Helper()
+	if code != status || !strings.Contains(string(body), text) {
+		t.Fatalf("%s: %d %s, want %d with %q", what, code, body, status, text)
+	}
+}
+
+// The built routes check roles as the table says: no bearer 401, a role the
+// route does not name 403, and an admitted role reaches the handler.
+func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
+	s := start(t)
+	built := agentapi.Handlers(s.svc, nil)
+	stranger := s.idp.Mint(t, "qits:ci-run")
+	n := 0
+	for _, table := range api.Tables {
+		for _, r := range table.Routes {
+			if _, ok := built[r.Pattern()]; !ok {
+				continue
+			}
+			n++
+			path := strings.NewReplacer("{id}", agentActive).Replace(r.Path)
+			if strings.Contains(r.Path, "/workspaces/{id}/agents") {
+				path = strings.ReplaceAll(r.Path, "{id}", "1")
+			}
+			if code, _ := s.do(r.Method, path, "", nil); code != http.StatusUnauthorized {
+				t.Errorf("%s with no bearer: %d", r.Pattern(), code)
+			}
+			if code, _ := s.do(r.Method, path, stranger, nil); code != http.StatusForbidden {
+				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
+			}
+			if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
+				code == http.StatusUnauthorized {
+				t.Errorf("%s as an admin: %d %s", r.Pattern(), code, body)
+			}
+		}
+	}
+	if n != 16 {
+		t.Fatalf("%d built routes, want 16", n)
+	}
+	if len(built) != 16 {
+		t.Fatalf("%d handlers", len(built))
+	}
+}
+
+// A delivery desk acts on an agent only within its own project.
+func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
+	s := start(t)
+	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
+	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	other := s.desk(otherProjectID)
+	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard", "yield"} {
+		code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/"+verb, other, []byte(`{"text":"hi"}`))
+		expect(t, "another project's desk: "+verb, code, body, http.StatusForbidden, ownProjectRefusal)
+	}
+	own := s.desk(projectID)
+	code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", own, nil)
+	expect(t, "its own project's desk", code, body, http.StatusOK, `"runState":"STOPPED"`)
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents/00000000-0000-4000-8000-0000000000ee/stop", other, nil)
+	expect(t, "an unknown agent", code, body, http.StatusNotFound, "Agent not found")
+	s.repos.Down = true
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", own, nil)
+	expect(t, "a project that cannot be read", code, body, http.StatusForbidden, ownProjectRefusal)
+}
+
+// qits-3344 review, finding 1: a dispatch is checked against what it acts
+// on, not only the repository it names. A desk naming its own repository
+// with another project's work id reaches nothing, and nobody reaches an
+// item's agent in another repository through this one.
+func TestADispatchIsCheckedAgainstTheAgentItReaches(t *testing.T) {
+	s := start(t)
+	foreign := item{"00000000-0000-4000-8000-0000000000d7", "ledger-7", false, "Ledger"}
+	s.agent(agentQueued, nil, store.AgentActive, store.RunQueued, foreign, otherRepo, time.Now())
+	own := s.desk(projectID)
+	dispatch := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/ledger-7","workId":"` + foreign.id + `","instruction":"go"}`)
+	create := []byte(`{"repositoryId":"` + wrapperRepo + `","workId":"` + foreign.id + `","entityId":"ledger-7","kind":"TICKET"}`)
+	for path, body := range map[string][]byte{"/workspaces/api/agent-dispatches": dispatch, "/workspaces/api/agents": create} {
+		code, out := s.do(http.MethodPost, path, own, body)
+		expect(t, "a desk naming its repository and another project's item: "+path, code, out, http.StatusForbidden, deskPromptsRefusal)
+		code, out = s.do(http.MethodPost, path, s.bearer, body)
+		expect(t, "an admin naming another repository than the agent's: "+path, code, out, http.StatusConflict, agents.CodeOtherRepository)
+	}
+	if a, _ := s.q.GetAgent(t.Context(), mustUUID(agentQueued)); a.PendingText != nil {
+		t.Fatal("the foreign agent heard the instruction")
+	}
+	// The item's own project, as qits-projects answers it, binds too.
+	fresh := "00000000-0000-4000-8000-0000000000d8"
+	s.items.byID[fresh] = agents.WorkItem{ID: fresh, ProjectID: otherProjectID}
+	body := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/x-8","workId":"` + fresh + `"}`)
+	code, out := s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, body)
+	expect(t, "another project's item with no agent", code, out, http.StatusForbidden, ownProjectRefusal)
+	s.items.down = true
+	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, body)
+	expect(t, "an item qits-projects cannot be asked about", code, out, http.StatusForbidden, ownProjectRefusal)
+	s.items.down = false
+	s.items.byID[fresh] = agents.WorkItem{ID: fresh, ProjectID: projectID}
+	s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
+	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, body)
+	expect(t, "its own project's item", code, out, http.StatusOK, `"fresh":true`)
+	unknown := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/x-9","workId":"00000000-0000-4000-8000-0000000000d9"}`)
+	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, unknown)
+	expect(t, "an item qits-projects does not know, in its own repository", code, out, http.StatusOK, `"fresh":true`)
+	other := []byte(`{"repositoryId":"` + otherRepo + `","wrapperBranch":"ticket/x-10","workId":"00000000-0000-4000-8000-0000000000da"}`)
+	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, other)
+	expect(t, "another project's repository", code, out, http.StatusForbidden, ownProjectRefusal)
+}
+
+// qits-3344 review, finding 2: a delivery or a mark is checked against
+// every agent it can touch, OBSOLETE and REMOVED ones too; "no ACTIVE
+// agent" is not "allowed".
+func TestAWorkItemRouteIsCheckedAgainstEveryAgentItTouches(t *testing.T) {
+	s := start(t)
+	foreign := item{"00000000-0000-4000-8000-0000000000d7", "ledger-7", false, "Ledger"}
+	own := s.desk(projectID)
+	routes := map[string]string{
+		"/workspaces/api/agent-dispatches/delivery": `{"workId":"` + foreign.id + `","text":"hi"}`,
+		"/workspaces/api/agent-dispatches/blocked":  `{"workId":"` + foreign.id + `","blocked":true}`,
+		"/workspaces/api/agent-dispatches/entity":   `{"workId":"` + foreign.id + `","title":"t","status":"IMPLEMENTING","blocked":false}`,
+	}
+	for path, body := range routes {
+		code, out := s.do(http.MethodPost, path, own, []byte(body))
+		if code != http.StatusOK {
+			t.Fatalf("an item with no agent touches nothing: %s %d %s", path, code, out)
+		}
+	}
+	s.agent(agentObsolete, nil, store.AgentObsolete, store.RunStopped, foreign, otherRepo, time.Now())
+	for path, body := range routes {
+		code, out := s.do(http.MethodPost, path, own, []byte(body))
+		expect(t, "another project's OBSOLETE agent: "+path, code, out, http.StatusForbidden, deskPromptsRefusal)
+	}
+	s.change(agentObsolete, func(a *store.AgentWorktree) { a.State = store.AgentRemoved })
+	for path, body := range routes {
+		code, out := s.do(http.MethodPost, path, own, []byte(body))
+		expect(t, "another project's REMOVED agent: "+path, code, out, http.StatusForbidden, deskPromptsRefusal)
+	}
+	if a, _ := s.q.GetAgent(t.Context(), mustUUID(agentObsolete)); a.EntityBlocked != nil && *a.EntityBlocked {
+		t.Fatal("the foreign agent was marked")
+	}
+	code, out := s.do(http.MethodPost, "/workspaces/api/agent-dispatches/blocked", s.desk(otherProjectID), []byte(routes["/workspaces/api/agent-dispatches/blocked"]))
+	expect(t, "the agent's own project's desk", code, out, http.StatusOK, `"applied":false`)
+}
+
+// An agent credential reaches only its own agent; the yield is its one
+// control.
+func TestAnAgentYieldsOnlyItself(t *testing.T) {
+	s := start(t)
+	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
+	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	self := s.idp.MintWith(t, map[string]any{"sub": contractCaller}, api.Agent)
+	other := s.idp.MintWith(t, map[string]any{"sub": "agent-someone-else"}, api.Agent)
+	code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", other, nil)
+	if code != http.StatusForbidden {
+		t.Fatalf("another agent: %d %s", code, body)
+	}
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", self, nil)
+	expect(t, "the agent itself", code, body, http.StatusOK, `"runState":"YIELDED"`)
+	if code, _ := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", self, nil); code != http.StatusForbidden {
+		t.Fatalf("an agent stopping: %d", code)
+	}
+}
+
+// admin: true is refused for everyone: the desk may never create an admin
+// agent, and this service creates none (owner ruling).
+func TestNoAdminAgent(t *testing.T) {
+	s := start(t)
+	create := []byte(`{"repositoryId":"` + wrapperRepo + `","workId":"w","admin":true}`)
+	code, body := s.do(http.MethodPost, "/workspaces/api/agents", s.desk(projectID), create)
+	expect(t, "a desk", code, body, http.StatusForbidden, "may not create an admin agent")
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents", s.bearer, create)
+	expect(t, "an admin", code, body, http.StatusBadRequest, "creates no admin agent")
+	dispatch := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/w","workId":"w","admin":true}`)
+	code, body = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", s.bearer, dispatch)
+	expect(t, "a dispatch", code, body, http.StatusBadRequest, "never creates an admin agent")
+}
+
+// Bad ids and bodies are refused plainly.
+func TestBadInput(t *testing.T) {
+	s := start(t)
+	code, body := s.do(http.MethodGet, "/workspaces/api/agents/abc", s.bearer, nil)
+	expect(t, "a bad id", code, body, http.StatusNotFound, "Agent not found: abc")
+	code, body = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", s.bearer, []byte(`{"workId":"w"}`))
+	expect(t, "no repository", code, body, http.StatusBadRequest, "repositoryId must not be blank")
+	code, body = s.do(http.MethodPost, "/workspaces/api/agent-dispatches/entity", s.bearer, []byte(`{"workId":"w"}`))
+	expect(t, "no blocked", code, body, http.StatusBadRequest, "blocked must not be null")
+	if code, _ := s.do(http.MethodPost, "/workspaces/api/agent-dispatches", s.bearer, []byte("{")); code != http.StatusBadRequest {
+		t.Fatalf("a broken body: %d", code)
+	}
+	if code, _ := s.do(http.MethodPost, "/workspaces/api/agent-dispatches", s.bearer, bytes.Repeat([]byte(" "), 2<<20)); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("a huge body: %d", code)
+	}
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents", s.bearer, []byte(`{"repositoryId":"`+wrapperRepo+`","workId":"w","harness":"GPT"}`))
+	if code != http.StatusBadRequest {
+		t.Fatalf("an unknown harness: %d %s", code, body)
+	}
+	if code, _ := s.do(http.MethodGet, "/workspaces/api/agents?state=GONE", s.bearer, nil); code != http.StatusNotFound {
+		t.Fatalf("an unknown state: %d", code)
+	}
+	if code, _ := s.do(http.MethodGet, "/workspaces/api/workspaces/abc/agents", s.bearer, nil); code != http.StatusNotFound {
+		t.Fatalf("a bad workspace id: %d", code)
+	}
+	q := "?workId=" + strings.Repeat("a,", 10)
+	for range 600 {
+		q += "&workId=x"
+	}
+	if code, _ := s.do(http.MethodGet, "/workspaces/api/agent-dispatches/references"+q, s.bearer, nil); code != http.StatusOK {
+		t.Fatalf("many references: %d", code)
+	}
+}

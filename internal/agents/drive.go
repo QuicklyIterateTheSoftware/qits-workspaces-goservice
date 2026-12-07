@@ -414,7 +414,8 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	if w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed {
-		s.submitSlotStart(w.ID)
+		// At once, as Java does: the answer shows the slot asked for.
+		s.startQuietly(ctx, w.ID)
 	}
 }
 

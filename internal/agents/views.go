@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"errors"
 	"context"
 	"encoding/json"
 	"sort"
@@ -427,17 +428,34 @@ func (s *Service) ActiveProcessOf(ctx context.Context, id uuid.UUID) (string, er
 	return s.ActiveProcess(*a.WorkspaceID), nil
 }
 
-// ProjectOfActiveAgent is the project of the work item's ACTIVE agent:
-// found = false when it has none, "" when the project cannot be named.
-func (s *Service) ProjectOfActiveAgent(ctx context.Context, workID string) (string, bool, error) {
-	a, err := s.q.FindActiveAgentByWork(ctx, workID)
-	if isNoRows(err) {
-		return "", false, nil
-	}
+// ProjectsOfWork are the projects of every agent of the work item, whatever
+// its state: the set a delivery or a mark can touch. "" stands for a
+// project that cannot be named.
+func (s *Service) ProjectsOfWork(ctx context.Context, workID string) ([]string, error) {
+	rows, err := s.q.ListAgentsByWorks(ctx, []string{workID})
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
-	return s.projectOf(ctx, a.RepositoryID), true, nil
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range rows {
+		if seen[a.RepositoryID] {
+			continue
+		}
+		seen[a.RepositoryID] = true
+		out = append(out, s.projectOf(ctx, a.RepositoryID))
+	}
+	return out, nil
+}
+
+// ProjectOfWorkItem is the work item's project as qits-projects answers it:
+// found = false for an item it does not know.
+func (s *Service) ProjectOfWorkItem(ctx context.Context, workID string) (string, bool, error) {
+	if s.Projects == nil {
+		return "", false, errors.New("qits-projects is not configured")
+	}
+	w, found, err := s.Projects.WorkItem(ctx, workID)
+	return w.ProjectID, found, err
 }
 
 // ProjectOfAgent is the project of an agent's repository: found = false for

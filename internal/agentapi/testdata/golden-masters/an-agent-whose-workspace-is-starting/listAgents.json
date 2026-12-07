@@ -1,0 +1,79 @@
+{
+  "agents": [
+    {
+      "agentId": "00000000-0000-4000-8000-0000000000a1",
+      "workspaceRowId": 1,
+      "repositoryId": "00000000-0000-4000-8000-000000000013",
+      "workId": "00000000-0000-4000-8000-000000000001",
+      "entityId": "contract-00000001-9",
+      "ticketId": "00000000-0000-4000-8000-000000000001",
+      "epicId": null,
+      "wrapperBranch": "ticket/contract-00000001-9",
+      "branches": [],
+      "state": "ACTIVE",
+      "runState": "RUNNING",
+      "admin": false,
+      "harness": "CLAUDE",
+      "sessionId": null,
+      "entityTitle": "Invoice totals are off by one cent",
+      "entityStatus": "IMPLEMENTING",
+      "entityBlocked": false,
+      "activity": null,
+      "waitingSince": null,
+      "waitingOn": "release-request 00000000-0000-4000-8000-0000000000c1",
+      "waitingOnSince": "2026-01-01T00:00:00Z",
+      "lastActivityAt": "2026-01-01T00:00:00Z",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "obsoleteAt": null,
+      "removedAt": null,
+      "startRefusal": null,
+      "startRefusedAt": null,
+      "waits": [
+        {
+          "id": "00000000-0000-4000-8000-0000000000b1",
+          "agentId": "00000000-0000-4000-8000-0000000000a1",
+          "label": "release-request 00000000-0000-4000-8000-0000000000c1",
+          "selection": {
+            "event": "ReleaseRequestStateChanged",
+            "when": [
+              [
+                {
+                  "path": "releaseRequestId",
+                  "op": "exact",
+                  "value": "00000000-0000-4000-8000-0000000000c1"
+                },
+                {
+                  "path": "state",
+                  "op": "exact",
+                  "value": "FINALIZED"
+                }
+              ]
+            ]
+          },
+          "state": "OPEN",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "expiresAt": "2026-01-01T00:00:00Z",
+          "matchedEventId": null,
+          "closedAt": null,
+          "subjectKind": null,
+          "subjectRef": null,
+          "subjectId": null,
+          "subjectQualifiedId": null,
+          "targetStates": null,
+          "subjectState": null,
+          "subjectStateAt": null,
+          "subjectExpectedBy": null,
+          "subjectError": null,
+          "brokenReason": null
+        }
+      ],
+      "attention": null,
+      "blockedAt": null,
+      "deskAskedAt": null,
+      "phase": "PROVISIONING",
+      "phaseSince": null,
+      "phaseDetail": null,
+      "slot": "HELD"
+    }
+  ]
+}

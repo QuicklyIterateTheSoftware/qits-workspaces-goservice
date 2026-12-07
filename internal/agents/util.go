@@ -48,6 +48,9 @@ const (
 	CodeUnreachable      = "AGENT_DAEMON_UNREACHABLE"
 	CodeBusy             = "AGENT_BUSY"
 	CodeLeftoverWork     = "AGENT_HAS_LEFTOVER_WORK"
+	// CodeOtherRepository: the work item's agent works in another repository
+	// than the dispatch names (qits-3344 review; Java answers that agent).
+	CodeOtherRepository = "AGENT_IN_OTHER_REPOSITORY"
 )
 
 // cut keeps the first n characters of s.

@@ -102,7 +102,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if branch == main {
 		return Dispatch{}, badRequest("'" + branch + "' is the repository's default branch; an agent never works on it.")
 	}
-	if found, ok, err := s.activeOrRevived(ctx, workID, branch); err != nil || ok {
+	if found, ok, err := s.activeOrRevived(ctx, workID, branch, repo.ID); err != nil || ok {
 		if err != nil {
 			return Dispatch{}, err
 		}
@@ -123,7 +123,10 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx)})
 	if err != nil {
-		found, ok, again := s.activeOrRevived(ctx, workID, branch)
+		found, ok, again := s.activeOrRevived(ctx, workID, branch, repo.ID)
+		if _, refused := lifecycle.AsRefusal(again); refused {
+			return Dispatch{}, again
+		}
 		if again != nil || !ok {
 			return Dispatch{}, err
 		}
@@ -203,10 +206,16 @@ type foundAgent struct {
 }
 
 // activeOrRevived is the work item's ACTIVE agent, or its OBSOLETE one on the
-// same branch made ACTIVE again.
-func (s *Service) activeOrRevived(ctx context.Context, workID, branch string) (foundAgent, bool, error) {
+// same branch made ACTIVE again. Both must work in repositoryID: an ACTIVE
+// agent in another repository is refused (409), an OBSOLETE one there is
+// not revived. Java answers either: a caller bound to the repository's
+// project would reach another project's agent through its work id.
+func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositoryID string) (foundAgent, bool, error) {
 	active, err := s.q.FindActiveAgentByWork(ctx, workID)
 	if err == nil {
+		if active.RepositoryID != repositoryID {
+			return foundAgent{}, false, otherRepository(workID)
+		}
 		return foundAgent{id: active.ID}, true, nil
 	}
 	if !isNoRows(err) {
@@ -219,7 +228,7 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch string) (f
 			return err
 		}
 		a, found, err := lockAgent(ctx, q, live[0].ID)
-		if err != nil || !found || a.State != store.AgentObsolete || a.WrapperBranch != branch {
+		if err != nil || !found || a.State != store.AgentObsolete || a.WrapperBranch != branch || a.RepositoryID != repositoryID {
 			return err
 		}
 		a.State = store.AgentActive
@@ -236,6 +245,9 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch string) (f
 		if again != nil {
 			return foundAgent{}, false, err
 		}
+		if winner.RepositoryID != repositoryID {
+			return foundAgent{}, false, otherRepository(workID)
+		}
 		return foundAgent{id: winner.ID}, true, nil
 	}
 	if revived == nil {
@@ -243,6 +255,11 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch string) (f
 	}
 	s.log().Info("an agent is ACTIVE again: dispatched again after its item closed", "agent", *revived, "work", workID, "branch", branch)
 	return foundAgent{id: *revived, revived: true}, true, nil
+}
+
+func otherRepository(workID string) error {
+	return conflict(CodeOtherRepository, "Work item "+cut(workID, 200)+"'s agent works in another repository; "+
+		"a dispatch names the repository its agent works in.")
 }
 
 // found is a dispatch's answer for an agent that already works on the item.

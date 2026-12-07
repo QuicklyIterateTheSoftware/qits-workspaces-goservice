@@ -159,19 +159,51 @@ func (h *handlers) requireAgent(r *http.Request, id uuid.UUID) error {
 	return requireProject(r, project, ownProject)
 }
 
-// requireWorkItem: an item with no ACTIVE agent is no violation.
+// requireWorkItem checks a bound desk against every agent of the work item,
+// whatever its state: the set a delivery or a mark acts on. An item with no
+// agent is no violation, as nothing is acted on. Java checks only the ACTIVE
+// agent, so an OBSOLETE or REMOVED one of another project was reachable.
 func (h *handlers) requireWorkItem(r *http.Request, workID string) error {
 	if !boundDesk(r) {
 		return nil
 	}
-	project, found, err := h.s.ProjectOfActiveAgent(r.Context(), workID)
+	projects, err := h.s.ProjectsOfWork(r.Context(), workID)
 	if err != nil {
 		return err
+	}
+	for _, p := range projects {
+		if err := requireProject(r, p, deskPromptsOwnProject); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requireDispatch checks a bound desk's dispatch against what it can act
+// on, not only the repository it names: every existing agent of the work
+// item (requireWorkItem; Dispatch also refuses an agent in another
+// repository) and the work item's own project at qits-projects. An item
+// qits-projects does not know gets a new agent in the named repository,
+// which the repository check covers; one it cannot be asked about is
+// refused.
+func (h *handlers) requireDispatch(r *http.Request, repositoryID, workID string) error {
+	if !boundDesk(r) {
+		return nil
+	}
+	if err := h.requireRepository(r, repositoryID); err != nil {
+		return err
+	}
+	if err := h.requireWorkItem(r, workID); err != nil {
+		return err
+	}
+	project, found, err := h.s.ProjectOfWorkItem(r.Context(), workID)
+	if err != nil {
+		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
 	}
 	if !found {
 		return nil
 	}
-	return requireProject(r, project, deskPromptsOwnProject)
+	return requireProject(r, project, ownProject)
 }
 
 // claimMatches tells whether the validated token's claim name is value, or
@@ -355,7 +387,7 @@ func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := h.requireRepository(r, *b.RepositoryID); err != nil {
+	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -504,7 +536,7 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := h.requireRepository(r, *b.RepositoryID); err != nil {
+	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID); err != nil {
 		h.fail(w, err)
 		return
 	}
