@@ -73,8 +73,26 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	}
 	if d.Lifecycle != nil && d.Transcripts != nil {
 		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
-			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB,
+			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
 				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
 	}
 	return h
+}
+
+// promptHint fires a draft's or its images' change on the event streams' hub; nil without one.
+func promptHint(hub *events.Hub) func(repositoryID string, rowID *int64, topic string) {
+	if hub == nil {
+		return nil
+	}
+	return func(repositoryID string, rowID *int64, topic string) {
+		var row int64
+		if rowID != nil {
+			row = *rowID
+		}
+		t := events.PromptDraft
+		if topic == prompts.TopicAttachments {
+			t = events.PromptAttachments
+		}
+		hub.Fire(repositoryID, row, t)
+	}
 }
