@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -31,12 +32,13 @@ func (p *Proxies) Container() http.Handler {
 		}
 		claims := auth.ClaimsFrom(r.Context())
 		if claims == nil {
+			refusal.Refuse(r, p.log, "the proxy: "+msgAuthRequired)
 			respond(w, http.StatusUnauthorized, msgAuthRequired)
 			return
 		}
 		if !hasAny(claims, anyRoles) {
 			if !claims.HasRole(auth.RoleAgent) || strings.TrimSpace(claims.Subject) == "" {
-				p.refuse(w, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				p.refuse(w, r, http.StatusForbidden, msgNotYours, claims, "workspace", id)
 				return
 			}
 			switch bound, err := p.bound(r, id, claims.Subject); {
@@ -48,7 +50,7 @@ func (p *Proxies) Container() http.Handler {
 				respond(w, http.StatusBadGateway, msgLookupFailed)
 				return
 			case !bound:
-				p.refuse(w, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				p.refuse(w, r, http.StatusForbidden, msgNotYours, claims, "workspace", id)
 				return
 			}
 		}

@@ -13,8 +13,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
+
+// acceptOptions are the daemon sockets' upgrade options. Origin is not checked, as Java checks
+// none: a daemon's Vert.x client sends Origin https://<the host it dialled>, and behind the edge
+// Host is the service's own address, so the check refused every TARGET daemon (qits-3342). The
+// bearer and the nonce are what admit a daemon, never the Origin.
+var acceptOptions = &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled, InsecureSkipVerify: true}
 
 // ControlSocketPath is the control socket's route: a contract with the daemon, whose container
 // is given ws://…/workspaces/daemon/<id> to dial.
@@ -120,6 +127,7 @@ func (h *Host) ControlSocket() http.Handler {
 		segment := r.PathValue("id")
 		if segment == "stream" {
 			// The tunnel's prefix without a nonce, as DaemonStreamRoute answers it.
+			refusal.Refuse(r, h.log, "the daemon tunnel: no nonce")
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -136,14 +144,15 @@ func (h *Host) ControlSocket() http.Handler {
 				}
 			}
 			if bound == "" || claims.Subject != bound {
-				h.log.Warn("refused an agent control socket: not the identity bound to the workspace",
-					"subject", claims.Subject, "workspace", segment)
+				refusal.Refuse(r, h.log, "the control socket: the agent is not the identity bound to the workspace",
+					"subject", claims.Subject, "bound", bound, "workspace", segment)
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
 		}
-		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+		ws, err := websocket.Accept(w, r, acceptOptions)
 		if err != nil {
+			refusal.Refuse(r, h.log, "the control socket: the WebSocket upgrade failed", "workspace", segment, "error", err)
 			return
 		}
 		ws.SetReadLimit(controlReadLimit)

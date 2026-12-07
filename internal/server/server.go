@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
@@ -46,16 +47,23 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	api.Register(d.Drain.Mux(mux), d.Auth, handlers(d), tables...)
+	// Every refusal of the daemon sockets and the proxies is logged, inside the drain: what Java
+	// answers is Java's to log.
+	watched := &refusal.Mux{Next: d.Drain.Mux(mux), Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
+		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
+	api.Register(watched, d.Auth, handlers(d), tables...)
 }
 
 // handlers are the routes implemented so far, by their patterns in api.
 func handlers(d *app.Deps) map[string]http.Handler {
 	h := map[string]http.Handler{}
 	if d.Daemons != nil {
-		h[daemonhost.ControlSocketPath] = d.Daemons.ControlSocket()
-		h[daemonhost.StreamPathPrefix] = d.Daemons.StreamRoute(d.Auth.Middleware())
-		maps.Copy(h, daemonproxy.New(d.Daemons, d.DB, d.Log).Routes())
+		h[daemonhost.ControlSocketPath] = refusal.Admitted(d.Daemons.ControlSocket())
+		validate := func(next http.Handler) http.Handler { return d.Auth.Middleware()(refusal.Admitted(next)) }
+		h[daemonhost.StreamPathPrefix] = d.Daemons.StreamRoute(validate)
+		for pattern, proxy := range daemonproxy.New(d.Daemons, d.DB, d.Log).Routes() {
+			h[pattern] = refusal.Admitted(proxy)
+		}
 	}
 	if d.Lifecycle != nil {
 		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))

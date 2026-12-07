@@ -34,6 +34,9 @@ type Daemon struct {
 	NoDialBack bool
 	// API serves the streams the service opens.
 	API http.Handler
+	// Header is sent on the control socket and on every dial-back, as the edge forwards what the
+	// real daemon sends (Origin, X-Forwarded-*).
+	Header http.Header
 
 	ws       *websocket.Conn
 	frames   chan daemonproto.Message
@@ -48,7 +51,10 @@ type Daemon struct {
 func (d *Daemon) Connect(t testing.TB) int {
 	t.Helper()
 	url := "ws" + strings.TrimPrefix(d.Base, "http") + "/workspaces/daemon/" + d.WorkspaceID
-	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+	opts := &websocket.DialOptions{HTTPHeader: d.Header.Clone()}
+	if opts.HTTPHeader == nil {
+		opts.HTTPHeader = http.Header{}
+	}
 	if d.Bearer != "" {
 		opts.HTTPHeader.Set("Authorization", "Bearer "+d.Bearer)
 	}
@@ -189,7 +195,10 @@ func (d *Daemon) dialBack(path string) {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return // the daemon refuses a path that is not host-relative
 	}
-	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+	opts := &websocket.DialOptions{HTTPHeader: d.Header.Clone()}
+	if opts.HTTPHeader == nil {
+		opts.HTTPHeader = http.Header{}
+	}
 	bearer := d.Bearer
 	if d.DialBackBearer != "" {
 		bearer = d.DialBackBearer

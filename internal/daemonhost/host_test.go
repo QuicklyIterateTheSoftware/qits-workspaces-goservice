@@ -639,3 +639,38 @@ func TestASocketClosesWhenItsBearerExpires(t *testing.T) {
 		t.Fatal("a commissioned token's socket closed at its bearer's expiry")
 	}
 }
+
+// edgeHeaders are what a TARGET daemon's handshake carries when it reaches the service: Vert.x
+// sends Origin https://<the host it dialled>, and the edge forwards it, with Host set to the
+// upstream's own address and the public name in X-Forwarded-Host (EdgeWebSocketUpgrade).
+func edgeHeaders() http.Header {
+	h := http.Header{}
+	h.Set("Origin", "https://workspaces.qits.example.test")
+	h.Set("X-Forwarded-Host", "workspaces.qits.example.test")
+	h.Set("X-Forwarded-Proto", "https")
+	h.Set("X-Forwarded-For", "10.0.0.7")
+	return h
+}
+
+// A daemon behind the edge opens its control socket and serves its tunnel (qits-3342: the first
+// Go workspace was refused 403 on every dial, because the upgrade checked Origin against Host).
+// Java checks no Origin on either socket.
+func TestADaemonBehindTheEdgeConnects(t *testing.T) {
+	env := testkit.Start(t)
+	id := slot(t, env, "tok-workspace-1000000-e")
+	d := daemon(env, id, env.Idp.MintSubject(t, "tok-workspace-1000000-e", "qits:agent"))
+	d.Header = edgeHeaders()
+	d.API = api()
+	if got := d.Connect(t); got != http.StatusSwitchingProtocols {
+		t.Fatalf("control socket: %d, want 101", got)
+	}
+	if _, ok := d.Next(t).(daemonproto.Ack); !ok {
+		t.Fatal("no ack")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ans, err := env.Deps.Daemons.Client.Do(ctx, id, daemonhost.Request{Method: "GET", Path: "x"})
+	if err != nil || ans.Status != http.StatusOK {
+		t.Fatalf("through the tunnel: %+v %v", ans, err)
+	}
+}

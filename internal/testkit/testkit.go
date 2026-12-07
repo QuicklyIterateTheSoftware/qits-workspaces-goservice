@@ -4,6 +4,7 @@
 package testkit
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -184,6 +186,8 @@ type Env struct {
 	Deps *app.Deps
 	Idp  *Idp
 	Bus  *Bus
+	// Logs holds every line the service logged.
+	Logs *Logs
 	// Register registers the service's routes, as the running server has
 	// them, on another mux: the OpenAPI check's recorder.
 	Register func(mux app.Mux)
@@ -194,10 +198,12 @@ func Start(t testing.TB) *Env {
 	t.Helper()
 	idp := NewIdp(t)
 	bus := &Bus{}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logs := &Logs{}
+	var out io.Writer = logs
 	if testing.Verbose() {
-		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		out = io.MultiWriter(logs, os.Stderr)
 	}
+	log := slog.New(slog.NewTextHandler(out, nil))
 	d := &app.Deps{
 		Config: config.Config{Addr: "127.0.0.1:0", DBRetryDeadline: 15 * time.Second,
 			DaemonAPIToken: config.DefaultDaemonAPIToken},
@@ -212,7 +218,31 @@ func Start(t testing.TB) *Env {
 	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
 	t.Cleanup(srv.Close)
 	return &Env{
-		URL: srv.URL, Deps: d, Idp: idp, Bus: bus,
+		URL: srv.URL, Deps: d, Idp: idp, Bus: bus, Logs: logs,
 		Register: func(mux app.Mux) { server.Register(mux, d, &probes, api.Tables...) },
 	}
+}
+
+// Logs keeps what a service logs, as text lines.
+type Logs struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *Logs) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(b)
+}
+
+// Take returns the lines logged since the last Take and forgets them.
+func (l *Logs) Take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	text := strings.TrimSpace(l.buf.String())
+	l.buf.Reset()
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
 }

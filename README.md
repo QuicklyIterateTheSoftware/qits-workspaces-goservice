@@ -103,6 +103,16 @@ Who reaches what, beyond the roles:
   the workspace bound to its subject, or the one its live agent runs in.
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
   WebSocket.
+- **No Origin check** on the control socket or the tunnel, as in Java. The daemon sends Origin
+  `https://<the host it dialled>`, and behind the edge Host is the service's own address, so the
+  check refused every daemon (qits-3342).
+
+Every refusal on these four routes is one WARN line, `refused: <reason>`, with the route, path,
+status and, where known, subject and workspace (`internal/refusal`). That covers the role check's
+401, 403 and 503 too. What a proxy forwards from a daemon is not a refusal.
+
+Log values are plain: `internal/logs` writes ids and states as strings, not as the byte lists and
+`unhandled: (T) v` text the OTLP bridge writes for them.
 
 ## Workspace lifecycle
 

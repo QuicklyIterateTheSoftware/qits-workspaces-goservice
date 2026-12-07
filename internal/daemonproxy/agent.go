@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -91,12 +92,13 @@ func (p *Proxies) Agent() http.Handler {
 		}
 		claims := auth.ClaimsFrom(r.Context())
 		if claims == nil {
+			refusal.Refuse(r, p.log, "the proxy: "+msgAuthRequired)
 			respond(w, http.StatusUnauthorized, msgAuthRequired)
 			return
 		}
 		anyAgent := hasAny(claims, anyRoles)
 		if !anyAgent && !claims.HasRole(auth.RoleAgent) && !hasAny(claims, deskRoles) {
-			p.refuse(w, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
+			p.refuse(w, r, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
 			return
 		}
 		deskMayRead := hasAny(claims, deskRoles) && !k.webSocket() && r.Method == http.MethodGet
@@ -118,7 +120,7 @@ func (p *Proxies) Agent() http.Handler {
 			own := strings.TrimSpace(subject) != "" && agent.CommissionedTokenSubject != nil &&
 				subject == *agent.CommissionedTokenSubject
 			if !own && !deskMayRead {
-				p.refuse(w, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
+				p.refuse(w, r, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
 				return
 			}
 		}

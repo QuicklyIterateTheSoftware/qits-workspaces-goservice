@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/drain"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
@@ -67,7 +68,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	defer shutdown(context.Background())
-	log := telemetry.Logger("qits-workspaces-goservice")
+	log := logs.Logger("qits-workspaces-goservice")
 	slog.SetDefault(log)
 
 	pool, err := db.OpenFromEnv(ctx)
@@ -98,7 +99,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		return err
 	}
 	hints := hintsFor(life)
-	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
+	agentsSvc := agentService(cfg, pool, life, tokens, logs.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
 	declared := waitsService(cfg, pool, tokens, hints, life, agentsSvc, log)
 	bus, err := eventstream.New(eventstream.Options{
@@ -108,7 +109,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Causation:     func(ctx context.Context) string { return httpx.From(ctx).CausationID },
 		WithCausation: httpx.WithCausation,
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
-		Logger:        telemetry.Logger("eventstream"),
+		Logger:        logs.Logger("eventstream"),
 		Publisher:     Publisher,
 		Listeners:     append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener()),
 	})
@@ -132,7 +133,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Bus:    bus,
 		Log:    log,
 	}
-	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
+	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, logs.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
@@ -155,7 +156,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 
 	// The drain in front of the Java service (qits-3350, temporary): off without
 	// QITS_WORKSPACES_JAVA_URL.
-	if d.Drain, err = drain.FromEnv(drain.Options{Tokens: tokens, DB: pool, Log: telemetry.Logger("drain"),
+	if d.Drain, err = drain.FromEnv(drain.Options{Tokens: tokens, DB: pool, Log: logs.Logger("drain"),
 		Processes: func(id string) bool { _, ok := life.Processes.Find(id); return ok },
 		Nonces:    d.Daemons.Tunnels.Holds}); err != nil {
 		return err

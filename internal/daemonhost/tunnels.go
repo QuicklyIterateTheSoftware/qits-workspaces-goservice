@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 )
 
 // StreamPathPrefix is where a daemon dials back for a stream: a contract with the daemon's
@@ -245,23 +246,30 @@ func (t *Tunnels) StreamHandler(validate func(http.Handler) http.Handler) http.H
 	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nonce, ok := strings.CutPrefix(r.URL.Path, StreamPathPrefix)
 		if !ok || nonce == "" {
+			refusal.Refuse(r, t.log, "the daemon tunnel: no nonce")
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		p := t.claim(nonce)
 		if p == nil {
+			refusal.Refuse(r, t.log, "the daemon tunnel: an unknown or used nonce")
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if !admits(p.dialBack, auth.ClaimsFrom(r.Context())) {
-			t.log.Debug("refused a dial-back: not its token's bearer", "workspace", p.workspaceID)
+		if claims := auth.ClaimsFrom(r.Context()); !admits(p.dialBack, claims) {
+			subject := ""
+			if claims != nil {
+				subject = claims.Subject
+			}
+			refusal.Refuse(r, t.log, "the daemon tunnel: not the bearer of the workspace's token",
+				"workspace", p.workspaceID, "subject", subject, "bound", p.dialBack.BoundSubject)
 			close(p.conn)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+		ws, err := websocket.Accept(w, r, acceptOptions)
 		if err != nil {
-			t.log.Debug("daemon stream upgrade failed", "workspace", p.workspaceID, "error", err)
+			refusal.Refuse(r, t.log, "the daemon tunnel: the WebSocket upgrade failed", "workspace", p.workspaceID, "error", err)
 			close(p.conn)
 			return
 		}

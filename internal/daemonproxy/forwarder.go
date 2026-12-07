@@ -9,6 +9,7 @@ package daemonproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -19,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -148,12 +150,13 @@ func isUpgrade(r *http.Request) bool {
 	return false
 }
 
-// refuse answers a refusal and logs who was refused: subject and roles, never a credential.
-func (p *Proxies) refuse(w http.ResponseWriter, status int, msg string, c *auth.Claims, what string, id any) {
+// refuse answers a refusal and has it logged with who was refused: subject and roles, never a
+// credential.
+func (p *Proxies) refuse(w http.ResponseWriter, r *http.Request, status int, msg string, c *auth.Claims, what string, id any) {
 	subject, roles := "", []string(nil)
 	if c != nil {
 		subject, roles = c.Subject, c.Groups
 	}
-	p.log.Info("refused the "+what+" proxy", "status", status, "subject", subject, "roles", roles, what, id)
+	refusal.Refuse(r, p.log, "the "+what+" proxy: "+msg, "subject", subject, "roles", strings.Join(roles, ","), what, fmt.Sprint(id))
 	respond(w, status, msg)
 }
