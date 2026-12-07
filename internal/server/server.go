@@ -46,7 +46,7 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	api.Register(mux, d.Auth, handlers(d), tables...)
+	api.Register(d.Drain.Mux(mux), d.Auth, handlers(d), tables...)
 }
 
 // handlers are the routes implemented so far, by their patterns in api.

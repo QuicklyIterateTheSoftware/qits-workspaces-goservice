@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/drain"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
@@ -68,6 +69,9 @@ type Deps struct {
 	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
 	// transcript and prompt routes are served when it and Lifecycle are set.
 	Transcripts *transcripthost.Store
+	// Drain, when set, sends what the Java service owns to it and merges the lists (qits-3350,
+	// temporary): QITS_WORKSPACES_JAVA_URL.
+	Drain *drain.Drain
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

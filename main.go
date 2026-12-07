@@ -29,6 +29,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/drain"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
@@ -148,6 +149,14 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Run(sweepCtx)
+
+	// The drain in front of the Java service (qits-3350, temporary): off without
+	// QITS_WORKSPACES_JAVA_URL.
+	if d.Drain, err = drain.FromEnv(drain.Options{Tokens: tokens, DB: pool, Log: telemetry.Logger("drain"),
+		Processes: func(id string) bool { _, ok := life.Processes.Find(id); return ok },
+		Nonces:    d.Daemons.Tunnels.Holds}); err != nil {
+		return err
+	}
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

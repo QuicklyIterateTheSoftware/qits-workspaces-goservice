@@ -69,6 +69,8 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
 | `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
+| `QITS_WORKSPACES_JAVA_URL` | The Java service's origin, for the drain (below). Unset: no drain. |
+| `QITS_TOGGLES_URL` | qits-toggles' origin, read only with the drain. Default `https://toggles.qits.<domain>`; with the drain and neither the setting nor `QITS_DOMAIN` the start stops. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
 lets the service start without them.
@@ -183,6 +185,26 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   as a path. A line over 32 MiB is skipped.
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
+
+## The drain from the Java service (temporary)
+
+While the Java qits-workspaces-service still runs, this service can stand in front of it
+(`internal/drain`, qits-3350; it goes at the cutover, qits-3336). It is on only when
+`QITS_WORKSPACES_JAVA_URL` is set; unset, nothing is forwarded and no toggle is read.
+
+- **Who owns what.** A workspace id below 1000000 is Java's: Go's start there (`V0003`). An agent,
+  wait, technical process or tunnel nonce this service does not hold is Java's. A request for a
+  Java-owned thing is forwarded unchanged (path, the caller's headers, bodies streamed both ways,
+  WebSocket upgrades and server-sent events too); `X-Qits-Drain: java` marks the answer.
+- **Lists** answer both services' items (`X-Qits-Drain: merged`): workspaces, the agent search,
+  dispatch references, history, the work-item workspaces, desk and project agent waits, pins. A
+  release that consumed a branch reaches both. The branch sweep runs once, on Java, with every Go
+  ACTIVE agent's branch kept. The global event stream carries Java's events too.
+- **New agents** go where the toggle `workspaces-go` says: on, here; off or unreadable, Java. A work
+  item with a live agent on one side stays on that side. Desk and project agent waits and the
+  capture follow the toggle too.
+- **Java unreachable**: a forward answers 502; a list answers the Go part with
+  `X-Qits-Drain: java-unreachable`.
 
 ## Database
 

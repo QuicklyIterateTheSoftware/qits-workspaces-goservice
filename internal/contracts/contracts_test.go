@@ -248,5 +248,17 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/capture.WorkFiler.File": "the capture's ticket at qits-projects (POST /projects/api/work, qits-3347): " +
 			"qits-projects publishes no Go golden masters yet (qits.wohlben.eu/qits-projects-golden-masters has no version); " +
 			"qits-3362 adds them, and this becomes a pact row built from the createWork golden master",
+		// The drain (qits-3350): temporary, goes with the Java service at the cutover, qits-3336.
+		"internal/drain.Drain.ask": "the drain's merged lists: the caller's own request, sent to the Java " +
+			"qits-workspaces-service unchanged (as are its forwards). No pact: the Java service is being retired, and " +
+			"the drain goes with it (qits-3336)",
+		"internal/drain.Drain.openStream": "the drain's fan-in of the Java service's global event stream, with the " +
+			"caller's own headers. No pact: the Java service is being retired, and the drain goes with it (qits-3336)",
+		"internal/drain.Drain.javaAgentState": "the drain asks the Java service whether a work item has a live agent " +
+			"(GET agent-dispatches/references) before a dispatch. No pact: the Java service is being retired, and the " +
+			"drain goes with it (qits-3336)",
+		"internal/drain.Toggle.ask": "the toggle workspaces-go at qits-toggles (GET /toggles/api/toggle/{slug}/boolean): " +
+			"qits-toggles publishes no Go golden masters (qits.wohlben.eu/qits-toggles-golden-masters has no version on " +
+			"2026-12-07); the toggle and its reader go at the cutover, qits-3336",
 	}})
 }

@@ -109,7 +109,21 @@ func (i *Idp) MintWith(t testing.TB, more map[string]any, roles ...string) strin
 // Database returns a pool on a fresh schema of the package's embedded
 // Postgres with the service's migrations applied. A test without its
 // database fails; it never skips.
+//
+// Its workspace ids start at 1, as the Java service's do: the golden masters
+// are Java's and name row 1. The shipped schema starts them at 1000000
+// (V0003, the drain of qits-3350); ShippedDatabase keeps that.
 func Database(t testing.TB) *db.Pool {
+	t.Helper()
+	pool := ShippedDatabase(t)
+	if _, err := pool.Exec(context.Background(), "alter table workspace alter column id restart with 1"); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// ShippedDatabase is Database with the schema exactly as the migrations leave it.
+func ShippedDatabase(t testing.TB) *db.Pool {
 	t.Helper()
 	url := pgtest.DSN(t)
 	ctx := context.Background()
