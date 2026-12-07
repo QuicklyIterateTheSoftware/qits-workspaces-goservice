@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
@@ -96,6 +97,21 @@ func agentOnly(c *auth.Claims) bool {
 	return c != nil && c.HasRole(auth.RoleAgent) && !c.HasRole(auth.RoleSystem)
 }
 
+// tokenSubjectPrefix is the subject prefix of a commissioned token's JWT (tok-workspace-…).
+const tokenSubjectPrefix = "tok-"
+
+// socketExpiry is when a control socket opened with claims closes: its bearer's expiry, as
+// Quarkus closes a socket "Authentication expired". A commissioned token's subject (a TARGET
+// daemon dialling through the edge with a JWT that lives 300 seconds) keeps its socket past it,
+// as Java's DaemonSocketBearerLifetime does: what cuts that daemon off is the row's token being
+// deleted. Zero means no expiry.
+func socketExpiry(c *auth.Claims) time.Time {
+	if c == nil || c.ExpiresAt == nil || strings.HasPrefix(c.Subject, tokenSubjectPrefix) {
+		return time.Time{}
+	}
+	return c.ExpiresAt.Time
+}
+
 // ControlSocket serves /workspaces/daemon/{id} (DaemonControlSocket and DaemonAgentBindingCheck)
 // behind the route's role check (qits:system, qits:agent). An agent opens only the socket of the
 // workspace its token is bound to; anything else is 403 before the upgrade.
@@ -144,6 +160,14 @@ func (h *Host) ControlSocket() http.Handler {
 		c := h.Registry.register(id, ws)
 		defer h.Registry.unregister(c)
 		defer ws.CloseNow()
+		if expiry := socketExpiry(claims); !expiry.IsZero() {
+			// As Quarkus closes a socket whose identity expired (DaemonSocketBearerLifetime).
+			t := time.AfterFunc(time.Until(expiry), func() {
+				h.log.Info("closing a workspace daemon control socket: its bearer expired", "workspace", id)
+				_ = ws.Close(websocket.StatusPolicyViolation, "Authentication expired")
+			})
+			defer t.Stop()
+		}
 		for {
 			typ, data, err := ws.Read(ctx)
 			if err != nil {

@@ -1,0 +1,150 @@
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// WorkspaceImageVersion is the workspace image a lease runs: the
+// qits-workspace-daemon-protocol version the Java service pins (its pom's
+// qits.workspace-daemon-protocol.version). QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE
+// replaces it.
+const WorkspaceImageVersion = "2026.1206.233553"
+
+// Lifecycle is what the workspace lifecycle reads (qits-3341): where
+// qits-system, qits-projects and the edge are, what a workspace container is
+// made of, and how often the sweeps run. Every setting has the Java service's
+// default; only the addresses have none without QITS_DOMAIN.
+type Lifecycle struct {
+	// Domain is QITS_DOMAIN. A blank or local one fails every start with
+	// EDGE_PLANE_UNCONFIGURED, as in Java: no container could dial home.
+	Domain string
+	// SystemURL is qits-system's origin (QITS_SYSTEM_URL, else
+	// https://system.qits.$QITS_DOMAIN).
+	SystemURL string
+	// ProjectsURL is qits-projects' origin (QITS_PROJECTS_URL, else
+	// https://projects.qits.$QITS_DOMAIN).
+	ProjectsURL string
+	// DaemonHost is the host a workspace daemon dials home to, under
+	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces-go:
+	// this service's host while the Java service holds "workspaces").
+	DaemonHost string
+	// ImageVersion is the workspace image's tag (QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE,
+	// default WorkspaceImageVersion).
+	ImageVersion string
+	// Timezone is the container's TZ (QITS_WORKSPACES_TIMEZONE, default UTC).
+	Timezone string
+	// DaemonAPIToken is the token the daemon's API expects: Config.DaemonAPIToken
+	// (QITS_WORKSPACE_DAEMON_API_TOKEN), the one setting both sides read.
+	DaemonAPIToken string
+	// AutoPush is QITS_WORKSPACE_DAEMON_AUTO_PUSH_ENABLED in the container
+	// (QITS_WORKSPACES_AUTO_PUSH_ENABLED, default true).
+	AutoPush bool
+	// The container's limits (QITS_WORKSPACES_MEMORY_LIMIT 6g,
+	// _MEMORY_SWAP_LIMIT 8g, _PIDS_LIMIT and _CPUS unset, _OOM_SCORE_ADJ 600).
+	MemoryLimit, MemorySwapLimit, CPUs string
+	PidsLimit                          *int64
+	OOMScoreAdj                        int
+	// The sweeps and waits, with the Java defaults.
+	LeaseReconcile          time.Duration // QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL, 30s
+	LeaselessGrace          time.Duration // QITS_WORKSPACES_LEASELESS_GRACE, 5m
+	ResolverRefresh         time.Duration // QITS_WORKSPACES_RESOLVER_REFRESH_INTERVAL, 5m
+	RefreshSettle           time.Duration // QITS_WORKSPACES_REFRESH_SETTLE, 60s
+	RefreshCooldown         time.Duration // QITS_WORKSPACES_REFRESH_COOLDOWN, 30m
+	LoginReconcile          time.Duration // QITS_WORKSPACES_LOGIN_RECONCILE_INTERVAL, 5m
+	CommissionReconcile     time.Duration // QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL, 1h
+	CommissionPatience      time.Duration // QITS_WORKSPACES_COMMISSION_PATIENCE, 30s
+	ProvisionConnectTimeout time.Duration // QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT, 30s
+	ProvisionTimeout        time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
+}
+
+// loadLifecycle reads the Lifecycle settings. An address that can be had
+// neither from its own setting nor from QITS_DOMAIN stops the start.
+func loadLifecycle() (Lifecycle, error) {
+	l := Lifecycle{
+		Domain:          get("QITS_DOMAIN", ""),
+		DaemonHost:      get("QITS_WORKSPACES_DAEMON_HOST", "workspaces-go"),
+		ImageVersion:    get("QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE", WorkspaceImageVersion),
+		Timezone:        get("QITS_WORKSPACES_TIMEZONE", "UTC"),
+		MemoryLimit:     get("QITS_WORKSPACES_MEMORY_LIMIT", "6g"),
+		MemorySwapLimit: get("QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "8g"),
+		CPUs:            get("QITS_WORKSPACES_CPUS", ""),
+	}
+	var err error
+	if l.SystemURL, err = origin("QITS_SYSTEM_URL", "system", l.Domain); err != nil {
+		return l, err
+	}
+	if l.ProjectsURL, err = origin("QITS_PROJECTS_URL", "projects", l.Domain); err != nil {
+		return l, err
+	}
+	if !hostLabel(l.DaemonHost) {
+		return l, fmt.Errorf("QITS_WORKSPACES_DAEMON_HOST: %q is not a host name label", l.DaemonHost)
+	}
+	switch v := strings.ToLower(get("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "true")); v {
+	case "true", "false":
+		l.AutoPush = v == "true"
+	default:
+		return l, fmt.Errorf("QITS_WORKSPACES_AUTO_PUSH_ENABLED: %q is neither true nor false", v)
+	}
+	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return l, fmt.Errorf("QITS_WORKSPACES_PIDS_LIMIT: %q is not a positive number", v)
+		}
+		l.PidsLimit = &n
+	}
+	if l.OOMScoreAdj, err = strconv.Atoi(get("QITS_WORKSPACES_OOM_SCORE_ADJ", "600")); err != nil || l.OOMScoreAdj < -1000 || l.OOMScoreAdj > 1000 {
+		return l, fmt.Errorf("QITS_WORKSPACES_OOM_SCORE_ADJ: not a number from -1000 to 1000")
+	}
+	for _, d := range []struct {
+		to   *time.Duration
+		name string
+		def  time.Duration
+	}{
+		{&l.LeaseReconcile, "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL", 30 * time.Second},
+		{&l.LeaselessGrace, "QITS_WORKSPACES_LEASELESS_GRACE", 5 * time.Minute},
+		{&l.ResolverRefresh, "QITS_WORKSPACES_RESOLVER_REFRESH_INTERVAL", 5 * time.Minute},
+		{&l.RefreshSettle, "QITS_WORKSPACES_REFRESH_SETTLE", 60 * time.Second},
+		{&l.RefreshCooldown, "QITS_WORKSPACES_REFRESH_COOLDOWN", 30 * time.Minute},
+		{&l.LoginReconcile, "QITS_WORKSPACES_LOGIN_RECONCILE_INTERVAL", 5 * time.Minute},
+		{&l.CommissionReconcile, "QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL", time.Hour},
+		{&l.CommissionPatience, "QITS_WORKSPACES_COMMISSION_PATIENCE", 30 * time.Second},
+		{&l.ProvisionConnectTimeout, "QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", 30 * time.Second},
+		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
+	} {
+		if *d.to, err = duration(d.name, d.def); err != nil {
+			return l, err
+		}
+	}
+	return l, nil
+}
+
+// origin is the setting name's value, else https://<app>.qits.<domain>.
+func origin(name, app, domain string) (string, error) {
+	if v := get(name, ""); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.User != nil {
+			return "", fmt.Errorf("%s: %q is not an http(s) origin", name, v)
+		}
+		return strings.TrimRight(v, "/"), nil
+	}
+	if domain == "" {
+		return "", fmt.Errorf("%s: no address, and no QITS_DOMAIN to derive one from", name)
+	}
+	return "https://" + app + ".qits." + domain, nil
+}
+
+func hostLabel(s string) bool {
+	if s == "" || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}

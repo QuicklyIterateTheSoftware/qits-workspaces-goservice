@@ -617,3 +617,25 @@ func TestJavaFramesOverTheSocket(t *testing.T) {
 		t.Errorf("\n got %s\nwant %s", open, want)
 	}
 }
+
+// A control socket closes when its bearer expires, as Quarkus closes it; a commissioned token's
+// subject (tok-…) keeps it open past that, as DaemonSocketBearerLifetime does in Java.
+func TestASocketClosesWhenItsBearerExpires(t *testing.T) {
+	env := testkit.Start(t)
+	rec := &recorder{}
+	env.Deps.Daemons.Registry.Listen(rec)
+	reg := env.Deps.Daemons.Registry
+	exp := time.Now().Add(2 * time.Second).Unix()
+	service, target := slot(t, env, ""), slot(t, env, "")
+	daemon(env, service, env.Idp.MintWith(t, map[string]any{"exp": exp, "sub": "a-service"}, "qits:system")).Connect(t)
+	daemon(env, target, env.Idp.MintWith(t, map[string]any{"exp": exp, "sub": "tok-workspace-1"}, "qits:system")).Connect(t)
+	eventually(t, "both connected", func() bool { return reg.Live(service) && reg.Live(target) })
+	eventually(t, "the expired socket closed", func() bool { return rec.has(fmt.Sprintf("disconnected %d", service)) })
+	if time.Now().Unix() < exp {
+		t.Fatal("closed before the bearer expired")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !reg.Live(target) {
+		t.Fatal("a commissioned token's socket closed at its bearer's expiry")
+	}
+}

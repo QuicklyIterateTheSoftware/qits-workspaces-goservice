@@ -1,0 +1,233 @@
+package lifecycle
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// maxAnswer bounds what a client reads of an answer.
+const maxAnswer = 4 << 20
+
+// TokenClient mints workspace tokens at qits-idp (POST /idp/api/tokens), as
+// the Java IdpCredentialCommissioner does: with the service's own client id
+// and secret as HTTP Basic, which is how qits-idp admits a commissioner.
+type TokenClient struct {
+	// IdpURL is the idp base, auth.IdpURL(): https://idp.qits.<domain>/idp.
+	IdpURL       string
+	ClientID     string
+	ClientSecret string
+	// HTTP sends the requests; http.DefaultClient when nil.
+	HTTP *http.Client
+	// Patience is how long a mint waits out an idp that is away (transport
+	// errors, 401, 403, 5xx), asking again every Pause. 30s and 3s when zero.
+	Patience, Pause time.Duration
+	Log             *slog.Logger
+}
+
+type commissionBody struct {
+	ContextKind string            `json:"contextKind"`
+	ContextID   string            `json:"contextId"`
+	Claims      map[string]string `json:"claims,omitempty"`
+	GitRefs     []string          `json:"gitRefs"`
+}
+
+// Commission mints the token of row rowID's container: kind workspace, the
+// row id as its context, the project as its claim, and no Git refs (every
+// push is an agent's, on the agent's token).
+func (c *TokenClient) Commission(ctx context.Context, rowID int64, projectID string) (Token, error) {
+	body := commissionBody{ContextKind: "workspace", ContextID: strconv.FormatInt(rowID, 10), GitRefs: []string{}}
+	if projectID != "" {
+		body.Claims = map[string]string{"project": projectID}
+	}
+	raw, _ := json.Marshal(body)
+	patience, pause := c.Patience, c.Pause
+	if patience <= 0 {
+		patience = 30 * time.Second
+	}
+	if pause <= 0 {
+		pause = 3 * time.Second
+	}
+	deadline := time.Now().Add(patience)
+	for {
+		tok, retry, err := c.commissionOnce(ctx, raw)
+		if err == nil || !retry || time.Now().Add(pause).After(deadline) {
+			return tok, err
+		}
+		select {
+		case <-ctx.Done():
+			return Token{}, err
+		case <-time.After(pause):
+		}
+	}
+}
+
+func (c *TokenClient) commissionOnce(ctx context.Context, body []byte) (Token, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokensURL(""), bytes.NewReader(body))
+	if err != nil {
+		return Token{}, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.SetBasicAuth(c.ClientID, c.ClientSecret)
+	res, err := c.client().Do(req)
+	if err != nil {
+		return Token{}, true, fmt.Errorf("qits-idp could not be asked: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusOK {
+		retry := res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode >= 500
+		return Token{}, retry, fmt.Errorf("qits-idp answered %d: %s", res.StatusCode, firstLine(raw))
+	}
+	var out struct {
+		TokenID string `json:"tokenId"`
+		Token   string `json:"token"`
+		Subject string `json:"subject"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.TokenID == "" || out.Token == "" {
+		return Token{}, false, errors.New("qits-idp's answer names no token")
+	}
+	return Token{ID: out.TokenID, Value: out.Token, Subject: out.Subject}, false, nil
+}
+
+// Delete deletes a token (DELETE /idp/api/tokens/{id}). 404 is the outcome
+// that was asked for.
+func (c *TokenClient) Delete(ctx context.Context, tokenID string) {
+	if tokenID == "" {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.tokensURL(tokenID), nil)
+	if err != nil {
+		return
+	}
+	req.SetBasicAuth(c.ClientID, c.ClientSecret)
+	res, err := c.client().Do(req)
+	if err != nil {
+		c.log().Warn("could not delete workspace token; the commission reconcile will", "token", tokenID, "error", err)
+		return
+	}
+	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
+		c.log().Warn("qits-idp refused to delete workspace token; the commission reconcile will", "token", tokenID, "status", res.StatusCode)
+	}
+}
+
+// List lists the tokens this service minted (GET /idp/api/tokens).
+func (c *TokenClient) List(ctx context.Context) ([]TokenView, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.tokensURL(""), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.SetBasicAuth(c.ClientID, c.ClientSecret)
+	res, err := c.client().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("qits-idp could not be asked: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("qits-idp answered %d: %s", res.StatusCode, firstLine(raw))
+	}
+	var out []TokenView
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("qits-idp's token list: %w", err)
+	}
+	return out, nil
+}
+
+func (c *TokenClient) tokensURL(id string) string {
+	u := strings.TrimRight(c.IdpURL, "/") + "/api/tokens"
+	if id != "" {
+		u += "/" + url.PathEscape(id)
+	}
+	return u
+}
+
+func (c *TokenClient) client() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (c *TokenClient) log() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
+}
+
+// RepositoryClient reads repositories at qits-projects
+// (GET /projects/api/repositories/{id}), as the Java RepositoryLookup does.
+type RepositoryClient struct {
+	// URL is qits-projects' origin.
+	URL string
+	// HTTP sends the requests with the service's bearer (httpx.NewClient).
+	HTTP *http.Client
+}
+
+// Find reads one repository. 404 is found = false.
+func (c *RepositoryClient) Find(ctx context.Context, id string) (Repository, bool, error) {
+	if strings.TrimSpace(id) == "" {
+		return Repository{}, false, nil
+	}
+	u := strings.TrimRight(c.URL, "/") + "/projects/api/repositories/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return Repository{}, false, err
+	}
+	req.Header.Set("Accept", "application/json")
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return Repository{}, false, fmt.Errorf("qits-projects could not be asked: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	switch {
+	case res.StatusCode == http.StatusNotFound:
+		return Repository{}, false, nil
+	case res.StatusCode != http.StatusOK:
+		return Repository{}, false, fmt.Errorf("qits-projects answered %d: %s", res.StatusCode, firstLine(raw))
+	}
+	var out struct {
+		Repository *struct {
+			ID         string `json:"id"`
+			Name       string `json:"name"`
+			ProjectID  string `json:"projectId"`
+			MainBranch string `json:"mainBranch"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Repository == nil || out.Repository.ID == "" {
+		return Repository{}, false, errors.New("qits-projects' answer names no repository")
+	}
+	r := out.Repository
+	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, MainBranch: r.MainBranch}, true, nil
+}
+
+// firstLine is the start of an answer, for an error message.
+func firstLine(raw []byte) string {
+	s := strings.TrimSpace(string(raw))
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}

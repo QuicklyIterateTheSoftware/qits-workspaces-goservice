@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
 
 // New builds the whole handler.
@@ -46,6 +47,9 @@ func handlers(d *app.Deps) map[string]http.Handler {
 		h[daemonhost.ControlSocketPath] = d.Daemons.ControlSocket()
 		h[daemonhost.StreamPathPrefix] = d.Daemons.StreamRoute(d.Auth.Middleware())
 		maps.Copy(h, daemonproxy.New(d.Daemons, d.DB, d.Log).Routes())
+	}
+	if d.Lifecycle != nil {
+		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
 	}
 	return h
 }

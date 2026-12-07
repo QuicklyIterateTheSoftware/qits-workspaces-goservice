@@ -91,6 +91,10 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
+	life, err := lifecycleService(cfg, pool, tokens, log)
+	if err != nil {
+		return err
+	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -100,11 +104,18 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
+		Listeners:     life.Listeners(),
 	})
 	if err != nil {
 		return err
 	}
+	life.Bus = bus
 	go bus.Run(ctx)
+	// The sweeps stop with the service, and before the databases close.
+	sweepCtx, stopSweeps := context.WithCancel(ctx)
+	sweeps := make(chan struct{})
+	go func() { life.Run(sweepCtx); close(sweeps) }()
+	defer func() { stopSweeps(); <-sweeps }()
 
 	d := &app.Deps{
 		Config: cfg,
@@ -114,6 +125,8 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Log:    log,
 	}
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
+	life.UseDaemons(d.Daemons)
+	d.Lifecycle = life
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

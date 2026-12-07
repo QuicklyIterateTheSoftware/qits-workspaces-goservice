@@ -35,6 +35,8 @@ type Config struct {
 	// (QITS_WORKSPACE_DAEMON_API_TOKEN, default qits-workspace-daemon, as
 	// qits.workspace.daemon-api-token in Java).
 	DaemonAPIToken string
+	// Lifecycle is the workspace lifecycle's settings (qits-3341).
+	Lifecycle Lifecycle
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -57,6 +59,10 @@ func Load() (Config, error) {
 	if c.DBRetryDeadline, err = duration("QITS_WORKSPACES_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
 		return Config{}, err
 	}
+	if c.Lifecycle, err = loadLifecycle(); err != nil {
+		return Config{}, err
+	}
+	c.Lifecycle.DaemonAPIToken = c.DaemonAPIToken
 	return c, nil
 }
 

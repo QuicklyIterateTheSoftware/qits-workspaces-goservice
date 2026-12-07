@@ -76,17 +76,28 @@ func (i *Idp) Validator() *auth.Validator { return &auth.Validator{IdpURL: i.URL
 // Mint returns a bearer with roles.
 func (i *Idp) Mint(t testing.TB, roles ...string) string {
 	t.Helper()
-	return i.MintSubject(t, "test-subject", roles...)
+	return i.MintWith(t, nil, roles...)
 }
 
 // MintSubject returns a bearer for subject with roles.
 func (i *Idp) MintSubject(t testing.TB, subject string, roles ...string) string {
 	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": i.URL, "aud": auth.Audience, "sub": subject,
+	return i.MintWith(t, map[string]any{"sub": subject}, roles...)
+}
+
+// MintWith returns a bearer with roles and more claims (a subject, a
+// project, a preferred_username).
+func (i *Idp) MintWith(t testing.TB, more map[string]any, roles ...string) string {
+	t.Helper()
+	claims := jwt.MapClaims{
+		"iss": i.URL, "aud": auth.Audience, "sub": "test-subject",
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 		"groups": roles,
-	})
+	}
+	for k, v := range more {
+		claims[k] = v
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	tok.Header["kid"] = "k1"
 	s, err := tok.SignedString(i.key)
 	if err != nil {
@@ -144,6 +155,13 @@ func (b *Bus) Publish(_ context.Context, e eventstream.Event) (string, error) {
 	defer b.mu.Unlock()
 	b.Events = append(b.Events, e)
 	return e.ID, nil
+}
+
+// Snapshot is a copy of the events so far.
+func (b *Bus) Snapshot() []eventstream.Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]eventstream.Event(nil), b.Events...)
 }
 
 // Env is a running service.

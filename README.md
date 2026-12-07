@@ -4,9 +4,10 @@ qits-workspaces, rewritten in Go (epic qits-3328): the Java service's (`qits-wor
 API, with every workspace container started by a runner through a qits-system lease. It has no
 Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07).
 
-**This is the skeleton (qits-3339).** The service starts, migrates its databases, checks every
-caller's roles as the Java service does, and answers each route with 501 until the task that
-implements the route lands. The schema and its queries are in place (qits-3340); see "Database".
+**The service is built task by task.** It starts, migrates its databases, checks every caller's
+roles as the Java service does, and answers each route with 501 until the task that implements the
+route lands. The schema and its queries are in place (qits-3340); see "Database". The workspace
+lifecycle is in place (qits-3341); see "Workspace lifecycle".
 
 It serves `workspaces-go.qits.<domain>` while the Java service keeps `workspaces.qits.<domain>`
 (qits-3352 moves the name at the cutover).
@@ -27,7 +28,8 @@ Java controller, each route with the roles of its `@RolesAllowed` and the task t
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
-roles 403, and the idp out of reach 503. Then it answers 501 with the Java service's error body,
+roles 403, and the idp out of reach 503. A built route (`app.Deps.Handlers`) then answers; any other
+answers 501 with the Java service's error body,
 `{"message": "Not implemented yet: qits-3344 brings this route.", "code": "NOT_IMPLEMENTED"}`.
 
 ## Who may do what
@@ -54,6 +56,12 @@ roles 403, and the idp out of reach 503. Then it answers 501 with the Java servi
 | `QITS_HTTP_ADDR` | Where it listens. Default `:8080`. |
 | `QITS_WORKSPACE_DAEMON_API_TOKEN` | The bearer the service sends to a workspace daemon's API. Default `qits-workspace-daemon`, the daemon's own default. |
 | `QITS_WORKSPACES_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
+| `QITS_DOMAIN` | The public domain. A workspace container dials home to `wss://<daemon host>.qits.<domain>`; with no public domain every start fails `EDGE_PLANE_UNCONFIGURED`. |
+| `QITS_SYSTEM_URL`, `QITS_PROJECTS_URL` | qits-system's and qits-projects' origins. Default `https://system.qits.<domain>`, `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
+| `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces-go`. |
+| `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the pinned daemon protocol version), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
+| `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
+| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `15m`. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
 lets the service start without them.
@@ -85,6 +93,29 @@ Who reaches what, beyond the roles:
   the workspace bound to its subject, or the one its live agent runs in.
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
   WebSocket.
+
+## Workspace lifecycle
+
+`internal/lifecycle` (qits-3341) runs a workspace slot on an execution target through a qits-system
+WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi` serves its routes.
+
+- **Start** mints the slot's qits-idp token, asks for a lease with the container's spec, and leaves
+  the row QUEUED. The lease's changes (the `TargetLeaseChanged` listener, and the reconcile every
+  30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
+  FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
+  row `TARGET_REFUSED`.
+- **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
+  **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
+  work. **Discard** abandons the row and lets the lease go.
+- **Sweeps**: the lease reconcile with the lease-less stop (30s), the sign-ins of the targets (5m),
+  the stale-resolver refresh (5m), the token reconcile (1h and at start).
+- **Events**: `WorkspaceStarted`, `WorkspaceStopped`, `WorkspaceFailed` (and
+  `WorkspaceRemoved` for qits-3344), with the Java payloads.
+- **Owner**: the leases are `qits-workspaces-goservice`'s. qits-system admits the owner only once its
+  tenants setting names it (`qits.system.targets.tenants.qits-workspaces-goservice=WORKSPACE`).
+- **Daemons**: `daemonhost.Registry` tells the lifecycle a daemon connected, its provisioning
+  frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
+  yet.
 
 ## Database
 
@@ -118,7 +149,9 @@ The Java service's schema as it stands after its V44, as one fresh schema
   go's credential for qits-mirror (`GOAUTH`, unset means netrc); see `pgtest` in
   qits-integrations-golib's README.
 - `internal/api` tests every route: no bearer 401, a wrong role 403, each named role and
-  `qits:system` 501, or the handler for a route that has one.
+  `qits:system` 501, or the handler for a route that has one. `internal/workspaceapi` tests the
+  built routes' roles, and answers the Java golden masters of its routes (`testdata/golden-masters`,
+  copied from qits-workspaces-service).
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.
 - The contract tests link libpact_ffi (CGO); see qits-integrations-golib's README.
@@ -128,12 +161,14 @@ The Java service's schema as it stands after its V44, as one fresh schema
 ## Contracts
 
 Declared in `.config/qits/release.yml` and checked by qits-integrations-golib's `contracts` package
-from `internal/contracts`. While every route answers 501 only this is declared:
+from `internal/contracts`. Until qits-3348 only this is declared:
 
-- **This service's own pacts.** Every outbound call is a library's: the idp calls of `auth` and the
-  publish of `eventstream`. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a
-  call no pact covers. `daemonhost.Client.Do` is excluded until its first caller (qits-3344,
-  qits-3345) adds the pact with qits-workspace-daemon.
+- **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
+  `eventstream`, the lease calls to qits-system (`leasepact`), and the lifecycle's token calls to
+  qits-idp. `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a call no pact covers.
+  Two are excluded, because their providers publish no Go golden masters to build a pact from:
+  the repository reads from qits-projects, and the calls into a workspace daemon
+  (`daemonhost.Client.Do`, first used by the lifecycle's cleanup check).
 - **The OpenAPI document**, `docs/planned/openapi.yml`: the Java document, with the four routes Java
   hides from it (`captureWork` and the three event streams). Served at `/workspaces/q/openapi`.
   `TestOpenAPI` holds it to the routes. It is not `docs/openapi.yml` yet, because qits-ci's
