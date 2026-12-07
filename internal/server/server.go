@@ -80,6 +80,9 @@ func handlers(d *app.Deps) map[string]http.Handler {
 			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
 				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
 	}
+	if d.Waits != nil {
+		maps.Copy(h, d.Waits.Handlers())
+	}
 	return h
 }
 

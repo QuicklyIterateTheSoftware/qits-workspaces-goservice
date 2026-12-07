@@ -385,6 +385,19 @@ func (s *Service) ReevaluateAll(ctx context.Context) int {
 
 func (s *Service) reevaluate(ctx context.Context, id uuid.UUID) { s.reevaluateAt(ctx, id, s.now()) }
 
+// Reevaluate evaluates the agents' attention again (Java
+// AgentAttentions.reevaluate): the declared waits (qits-3346) call it when a
+// wait opens, moves or closes. Each agent once.
+func (s *Service) Reevaluate(ctx context.Context, ids []uuid.UUID) {
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			s.reevaluate(ctx, id)
+		}
+	}
+}
+
 func (s *Service) evaluateRow(ctx context.Context, q *store.Queries, a store.AgentWorktree, now time.Time) *attention {
 	var open []store.AgentWait
 	targets := map[int64]string{}

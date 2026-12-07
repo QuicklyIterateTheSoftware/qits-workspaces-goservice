@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 // Mux is what the routes register on. *http.ServeMux is one; so is the
@@ -72,6 +73,8 @@ type Deps struct {
 	// Drain, when set, sends what the Java service owns to it and merges the lists (qits-3350,
 	// temporary): QITS_WORKSPACES_JAVA_URL.
 	Drain *drain.Drain
+	// Waits is the declared waits (qits-3346): the wait routes are served when it is set.
+	Waits *waits.Service
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

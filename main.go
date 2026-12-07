@@ -100,6 +100,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	hints := hintsFor(life)
 	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
+	declared := waitsService(cfg, pool, tokens, hints, life, agentsSvc, log)
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -109,7 +110,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
-		Listeners:     append(life.Listeners(), agentsSvc.Listeners()...),
+		Listeners:     append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener()),
 	})
 	if err != nil {
 		return err
@@ -120,6 +121,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	// The sweeps stop with the service, and before the databases close.
 	sweepCtx, stopSweeps := context.WithCancel(ctx)
 	sweeps := make(chan struct{})
+	declared.Bus = bus
 	go func() { life.Run(sweepCtx); close(sweeps) }()
 	defer func() { stopSweeps(); <-sweeps; agentsSvc.Wait() }()
 
@@ -145,6 +147,7 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	}
 	defer stopIngest()
 	d.Transcripts = transcripts
+	d.Waits = declared
 	d.Branches.Kick = agentsSvc.Kick
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}

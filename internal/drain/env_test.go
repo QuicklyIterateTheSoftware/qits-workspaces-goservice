@@ -33,6 +33,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 func TestMain(m *testing.M) {
@@ -288,6 +289,9 @@ func start(t *testing.T, noJava bool) *env {
 	d := &app.Deps{Config: config.Config{DaemonAPIToken: config.DefaultDaemonAPIToken}, DB: pool, Auth: idp.Validator(),
 		Bus: e.life.Bus, Log: log, Lifecycle: e.life.Service, Agents: ag, Hints: e.hub,
 		Reads: &readapi.Reads{DB: pool, Repositories: e.life.Repos, ImageRepo: "qits/workspace", ImageVersion: "1", Log: log}}
+	wp := &waits.ProjectsClient{URL: projects.URL, HTTP: projects.Client()}
+	d.Waits = waits.New(&waits.Service{DB: pool, Bus: e.life.Bus, Hints: e.hub, Repositories: e.life.Repos, Agents: ag,
+		Reporter: wp, WorkItems: wp, Twins: wp, Settings: waits.Settings{SweepInterval: time.Hour}, Log: log})
 	d.Branches = &branches.Service{DB: pool, Mirrors: branchestest.Mirrors(t, &branchestest.Bares{}),
 		Repositories: e.life.Repos, Bus: e.life.Bus, Log: log}
 	d.Daemons = daemonhost.New(pool, d.Config.DaemonAPIToken, log)

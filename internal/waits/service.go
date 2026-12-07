@@ -1,0 +1,1742 @@
+// Package waits is declared waits (Java AgentWaits, qits-1153; qits-3346):
+// an agent, a project's front desk or a project's long-running agent says
+// which event it waits on, and is told when one arrives, when its subject can
+// no longer get there (BROKEN), or when the wait times out.
+//
+// A wait is OPEN until it is MATCHED (an event, or a lookup of its subject),
+// TIMED_OUT (its expiry; a timer has nothing else), BROKEN or CANCELLED (by
+// its holder, or because its agent left ACTIVE). Every wait ends: one that
+// asks for no timeout gets the platform's ceiling (DefaultTimeout).
+//
+// How a close reaches its waiter:
+//   - an agent: the turn is appended to the agent's pending_text in the
+//     closing transaction, and the scheduler is kicked after the commit
+//     (Agents.Kick). The scheduler (qits-3344) says it to the agent.
+//   - a desk: DeskWaitClosed, with the turn, under an id fixed on the row in
+//     the closing transaction; qits-projects hands the turn to the desk.
+//   - a project agent: ProjectAgentWaitClosed, the same way;
+//     qits-agents-service writes the turn.
+//
+// The desk's and the project agent's announcements are an outbox: a row
+// whose announcement the bus never took is published again, under the same
+// id, by every sweep.
+package waits
+
+import (
+	"context"
+	"errors"
+	"hash/fnv"
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The limits, as in Java.
+const (
+	// MaxOpen is how many OPEN waits one holder may have (per agent, per desk,
+	// per project agent and item).
+	MaxOpen = 8
+	// DefaultTimeout is the ceiling of a wait that asks for no timeout.
+	DefaultTimeout = 8 * time.Hour
+	// MaxTimeout is the longest timeout a waiter may ask for.
+	MaxTimeout = 24 * time.Hour
+	// RecheckEvery is how old an OPEN wait's last lookup may be before it is
+	// looked up again.
+	RecheckEvery = 5 * time.Minute
+
+	maxLabel           = 200
+	maxSubjectError    = 300
+	maxBrokenReason    = 400
+	maxResolvedPerPass = 20
+	resolveBudget      = 10 * time.Second
+	lookupLocks        = 64
+)
+
+// The relay causes.
+const (
+	CauseWait      = "Wait"
+	CauseMatched   = "WaitMatched"
+	CauseTimedOut  = "WaitTimedOut"
+	CauseBroken    = "WaitBroken"
+	CauseCancelled = "WaitCancelled"
+)
+
+// ListenerID is the durable listener's consumer id: storage, never change it.
+const ListenerID = "qits-workspaces-goservice.AgentWaits"
+
+// DB is what the waits need of the database. *db.Pool is one.
+type DB interface {
+	store.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Bus publishes events. *eventstream.Bus is one.
+type Bus interface {
+	Publish(ctx context.Context, e eventstream.Event) (string, error)
+}
+
+// Hints is the event streams' hub (qits-3347): a wait opening or closing
+// changes what the agent listing says.
+type Hints interface {
+	AgentsChanged(repositoryID string, rowID int64)
+}
+
+// Settings are the waits' settings (qits.workspaces.waits.*).
+type Settings struct {
+	// Lookback is how far before its declaration a wait looks for a matching
+	// event; zero: not at all (default 15m).
+	Lookback time.Duration
+	// SubjectRetryEvery is how long after a failed lookup a wait is not asked
+	// again; zero: every pass (default 1m).
+	SubjectRetryEvery time.Duration
+	// FieldWitnessWindow is how far back a refused condition looks for a
+	// payload that carries it; zero turns the witness off (default 7 days).
+	FieldWitnessWindow time.Duration
+	// SweepInterval is the scheduler pass's (default 5s).
+	SweepInterval time.Duration
+}
+
+// DefaultSettings are the Java defaults.
+var DefaultSettings = Settings{Lookback: 15 * time.Minute, SubjectRetryEvery: time.Minute,
+	FieldWitnessWindow: 7 * 24 * time.Hour, SweepInterval: 5 * time.Second}
+
+// Service is the waits.
+type Service struct {
+	DB           DB
+	Bus          Bus
+	Hints        Hints
+	Repositories lifecycle.Repositories
+	Agents       Agents
+	Reporter     Reporter
+	WorkItems    WorkItems
+	Twins        Twins
+	Resolver     Resolver
+	Recent       RecentEvents
+	Settings     Settings
+	Log          *slog.Logger
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+
+	q *store.Queries
+
+	namesMu     sync.Mutex
+	names       map[string]bool
+	namesLoaded bool
+
+	mu         sync.Mutex
+	retryAfter map[uuid.UUID]time.Time
+	announcing map[uuid.UUID]bool
+	projects   map[string]string
+	repoNames  map[string]heldName
+
+	locks [lookupLocks]sync.Mutex
+}
+
+type heldName struct {
+	name  string
+	until time.Time
+}
+
+// New is a Service over its parts.
+func New(s *Service) *Service {
+	s.q = store.New(s.DB)
+	s.names = map[string]bool{}
+	s.retryAfter = map[uuid.UUID]time.Time{}
+	s.announcing = map[uuid.UUID]bool{}
+	s.projects = map[string]string{}
+	s.repoNames = map[string]heldName{}
+	return s
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+func (s *Service) tx(ctx context.Context, fn func(q *store.Queries) error) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// --- errors the APIs answer ----------------------------------------------------------------
+
+// Error is a refusal with its status, as the Java service's DomainException.
+type Error struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func badRequest(msg string) error      { return &Error{400, "", msg} }
+func forbidden(msg string) error       { return &Error{403, "", msg} }
+func notFound(msg string) error        { return &Error{404, "", msg} }
+func conflict(code, msg string) error  { return &Error{409, code, msg} }
+func waitNotFound(id uuid.UUID) error  { return notFound("Wait not found: " + id.String()) }
+func agentNotFound(id uuid.UUID) error { return notFound("Agent not found: " + id.String()) }
+
+// Declaration is what a declare names: its label (nil: the default), its
+// selection (nil: a timer) and its timeout (nil: the ceiling).
+type Declaration struct {
+	Label     *string
+	Selection *selection.Selection
+	Timeout   *jduration
+}
+
+// validated is the label a wait is stored under, once its selection and
+// timeout are valid.
+func validated(d Declaration, declaredAt time.Time) (string, error) {
+	if d.Selection == nil && d.Timeout == nil {
+		return "", badRequest(`A wait needs a selection: {"event": …, "when": […]}; or, for a timer, a timeout.`)
+	}
+	if d.Timeout != nil && !d.Timeout.positive() {
+		return "", badRequest("A timeout must be positive, got " + d.Timeout.String() + ".")
+	}
+	if d.Timeout != nil && d.Timeout.cmp(fromDuration(MaxTimeout)) > 0 {
+		return "", badRequest("A timeout may be at most " + fromDuration(MaxTimeout).String() +
+			" (24 hours, the platform's cap), got " + d.Timeout.String() + ". A wait on a person declares again when it lapses.")
+	}
+	var named string
+	switch {
+	case d.Label != nil && !javaBlank(*d.Label):
+		named = javaTrim(*d.Label)
+	case d.Selection == nil:
+		named = timerLabel(expiryOf(declaredAt, d.Timeout))
+	default:
+		named = selection.Describe(*d.Selection)
+	}
+	return bounded(named, maxLabel), nil
+}
+
+// timerLabel is a timer's default label: when it is up, to the second.
+func timerLabel(expiresAt time.Time) string {
+	return "timer until " + javaInstant(expiresAt.Truncate(time.Second))
+}
+
+func expiryOf(declaredAt time.Time, timeout *jduration) time.Time {
+	if timeout == nil {
+		return declaredAt.Add(DefaultTimeout)
+	}
+	return declaredAt.Add(timeout.duration())
+}
+
+func subjectOfDeclaration(sel *selection.Selection) Subject {
+	if sel == nil {
+		return subjectTimer
+	}
+	return ParseSubject(sel)
+}
+
+func eventOf(sel *selection.Selection) *string {
+	if sel == nil {
+		return nil
+	}
+	return ptr(sel.Event)
+}
+
+func selectionJSON(sel *selection.Selection) *string {
+	if sel == nil {
+		return nil
+	}
+	return ptr(sel.JSON())
+}
+
+func targetStatesJSON(states []string) *string {
+	if len(states) == 0 {
+		return ptr("[]")
+	}
+	parts := make([]string, len(states))
+	for i, s := range states {
+		parts[i] = quoted(s)
+	}
+	return ptr("[" + strings.Join(parts, ",") + "]")
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// insertParams is the row of a new wait; the holder fields are the caller's.
+func insertParams(id uuid.UUID, label string, d Declaration, subject Subject, declaredAt time.Time) store.InsertWaitParams {
+	expires := expiryOf(declaredAt, d.Timeout)
+	return store.InsertWaitParams{ID: id, Label: label, Selection: selectionJSON(d.Selection), EventName: eventOf(d.Selection),
+		CreatedAt: declaredAt, ExpiresAt: &expires, ExpiryIsCeiling: d.Timeout == nil, SubjectKind: ptr(subject.Kind),
+		SubjectRef: optional(subject.Ref), TargetStates: targetStatesJSON(subject.TargetStates)}
+}
+
+// --- an agent's APIs -----------------------------------------------------------------------
+
+// RequireOwnAgent refuses a caller whose principal is not the subject of the
+// agent's own credential (W4): an agent acts on its own waits only.
+func (s *Service) RequireOwnAgent(ctx context.Context, agentID uuid.UUID, subject string) error {
+	a, err := s.requireAgent(ctx, agentID)
+	if err != nil {
+		return err
+	}
+	if subject == "" || a.CommissionedTokenSubject == nil || subject != *a.CommissionedTokenSubject {
+		return forbidden("An agent may declare, list and cancel only its own waits; this credential is not agent " +
+			agentID.String() + "'s.")
+	}
+	return nil
+}
+
+func (s *Service) requireAgent(ctx context.Context, id uuid.UUID) (store.AgentWorktree, error) {
+	a, err := s.q.GetAgent(ctx, id)
+	if isNoRows(err) {
+		return a, agentNotFound(id)
+	}
+	return a, err
+}
+
+// Create declares a wait for an agent. It may answer MATCHED or BROKEN at
+// once, when its look-back or its subject's lookup closed it.
+func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) (store.AgentWait, error) {
+	declaredAt := micros(s.now())
+	label, err := validated(d, declaredAt)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	id := uuid.Must(uuid.NewV7())
+	subject := subjectOfDeclaration(d.Selection)
+	var agent store.AgentWorktree
+	err = s.tx(ctx, func(q *store.Queries) error {
+		row, err := q.LockAgent(ctx, agentID)
+		if isNoRows(err) {
+			return agentNotFound(agentID)
+		}
+		if err != nil {
+			return err
+		}
+		if row.State != store.AgentActive {
+			return conflict("AGENT_NOT_ACTIVE", "Agent "+agentID.String()+" is "+row.State+"; only an ACTIVE agent waits.")
+		}
+		n, err := q.CountOpenWaitsOfAgent(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		if n >= MaxOpen {
+			return conflict("TOO_MANY_WAITS", "Agent "+agentID.String()+" already has "+strconv.Itoa(MaxOpen)+
+				" open waits; cancel one first.")
+		}
+		p := insertParams(id, label, d, subject, declaredAt)
+		p.AgentID = &agentID
+		// The agent waits, even when an admin declares for it (qits-1759).
+		p.WaiterSubject = row.CommissionedTokenSubject
+		if _, err := q.InsertWait(ctx, p); err != nil {
+			return err
+		}
+		// It said what it waits on: a later quiet period earns a fresh nudge.
+		row.NudgeCount = 0
+		if _, err := q.UpdateAgent(ctx, agentUpdate(row)); err != nil {
+			return err
+		}
+		agent = row
+		return nil
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	s.addName(eventOf(d.Selection))
+	s.log().Info("an agent waits", "agent", agentID, "label", label, "wait", id)
+	ids := agentIDs{agentID: agent.ID.String(), workID: agent.WorkID, repositoryID: agent.RepositoryID,
+		projectID: s.projectOf(ctx, agent.RepositoryID)}
+	if agent.WorkspaceID != nil {
+		ids.workspaceID = ptr(itoa(*agent.WorkspaceID))
+	}
+	s.publish(ctx, eventstream.Event{Name: NameAgentWaitOpened, OccurredAt: declaredAt, Payload: agentWaitOpened{
+		AgentID: ids.agentID, WorkID: ids.workID, WorkspaceID: ids.workspaceID, RepositoryID: ids.repositoryID,
+		ProjectID: ids.projectID, WaitID: id.String(), Label: label, EventName: eventOf(d.Selection),
+		SubjectKind: subject.Kind, SubjectRef: subject.Ref, TargetStates: subject.TargetStates}})
+	if looksUp(subject.Kind) {
+		s.resolveSubject(ctx, id, micros(s.now()))
+	}
+	s.hint([]placed{placedOfRow(agent)})
+	if s.isOpen(ctx, id) {
+		s.relayWaits(ctx, &agent, CauseWait)
+		s.catchUp(ctx, id, d.Selection, declaredAt)
+	}
+	if s.Agents != nil {
+		s.Agents.Reevaluate(ctx, []uuid.UUID{agentID})
+	}
+	return s.Get(ctx, agentID, id)
+}
+
+// List is an agent's waits, newest first; a nil state is every state.
+func (s *Service) List(ctx context.Context, agentID uuid.UUID, state *string) ([]store.AgentWait, error) {
+	if _, err := s.requireAgent(ctx, agentID); err != nil {
+		return nil, err
+	}
+	return s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agentID, State: state})
+}
+
+// Get is one wait of the agent.
+func (s *Service) Get(ctx context.Context, agentID, waitID uuid.UUID) (store.AgentWait, error) {
+	w, err := s.q.GetWait(ctx, waitID)
+	if isNoRows(err) || (err == nil && (w.AgentID == nil || *w.AgentID != agentID)) {
+		return w, waitNotFound(waitID)
+	}
+	return w, err
+}
+
+// Cancel cancels an agent's wait: an OPEN one becomes CANCELLED, with no turn;
+// a closed one is answered as it is.
+func (s *Service) Cancel(ctx context.Context, agentID, waitID uuid.UUID) (store.AgentWait, error) {
+	closed := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWait(ctx, waitID)
+		if isNoRows(err) || (err == nil && (w.AgentID == nil || *w.AgentID != agentID)) {
+			return waitNotFound(waitID)
+		}
+		if err != nil || w.State != store.WaitOpen {
+			return err
+		}
+		s.close(&w, store.WaitCancelled, nil)
+		closed = true
+		return writeWait(ctx, q, w)
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	if closed {
+		s.refreshNames(ctx)
+		s.log().Info("an agent cancelled its wait", "agent", agentID, "wait", waitID)
+		s.announceAll(ctx, []pending{s.closedEvent(agentID, waitID, store.WaitCancelled, nil, nil, nil)})
+		a, err := s.q.GetAgent(ctx, agentID)
+		if err == nil {
+			s.hint([]placed{placedOfRow(a)})
+			s.relayWaits(ctx, &a, CauseCancelled)
+		}
+	}
+	return s.Get(ctx, agentID, waitID)
+}
+
+// --- the desk's APIs (qits-1618) -----------------------------------------------------------
+
+// CreateForDesk declares a wait for a project's front desk. The project is not
+// looked up; the caller's authorization binds the id.
+func (s *Service) CreateForDesk(ctx context.Context, projectID uuid.UUID, d Declaration, waiter string) (store.AgentWait, error) {
+	declaredAt := micros(s.now())
+	label, err := validated(d, declaredAt)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	id := uuid.Must(uuid.NewV7())
+	subject := subjectOfDeclaration(d.Selection)
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if err := q.LockDesk(ctx, projectID); err != nil {
+			return err
+		}
+		n, err := q.CountOpenWaitsOfDesk(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if n >= MaxOpen {
+			return conflict("TOO_MANY_WAITS", "The desk of project "+projectID.String()+" already has "+
+				strconv.Itoa(MaxOpen)+" open waits; cancel one first.")
+		}
+		p := insertParams(id, label, d, subject, declaredAt)
+		p.DeskProjectID = &projectID
+		p.WaiterSubject = optional(waiter)
+		_, err = q.InsertWait(ctx, p)
+		return err
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	s.addName(eventOf(d.Selection))
+	s.log().Info("a desk waits", "project", projectID, "label", label, "wait", id)
+	if looksUp(subject.Kind) {
+		s.resolveSubject(ctx, id, micros(s.now()))
+	}
+	if s.isOpen(ctx, id) {
+		s.catchUp(ctx, id, d.Selection, declaredAt)
+	}
+	return s.GetForDesk(ctx, projectID, id)
+}
+
+// ListForDesk is a desk's waits, newest first; a nil state is every state.
+func (s *Service) ListForDesk(ctx context.Context, projectID uuid.UUID, state *string) ([]store.AgentWait, error) {
+	return s.q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectID: projectID, State: state})
+}
+
+// GetForDesk is one wait of the desk; another holder's is not found.
+func (s *Service) GetForDesk(ctx context.Context, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	w, err := s.q.GetWait(ctx, waitID)
+	if isNoRows(err) || (err == nil && (w.DeskProjectID == nil || *w.DeskProjectID != projectID)) {
+		return w, waitNotFound(waitID)
+	}
+	return w, err
+}
+
+// CancelForDesk cancels a desk's wait; it announces nothing.
+func (s *Service) CancelForDesk(ctx context.Context, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	closed := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWait(ctx, waitID)
+		if isNoRows(err) || (err == nil && (w.DeskProjectID == nil || *w.DeskProjectID != projectID)) {
+			return waitNotFound(waitID)
+		}
+		if err != nil || w.State != store.WaitOpen {
+			return err
+		}
+		s.close(&w, store.WaitCancelled, nil)
+		closed = true
+		return writeWait(ctx, q, w)
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	if closed {
+		s.refreshNames(ctx)
+		s.log().Info("a desk cancelled its wait", "project", projectID, "wait", waitID)
+	}
+	return s.GetForDesk(ctx, projectID, waitID)
+}
+
+// --- a project agent's APIs (qits-2596) ----------------------------------------------------
+
+// RequireProjectAgentWork is the work item a project agent of projectID may
+// hold a wait for: an EPIC or a TICKET of that project.
+func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UUID, work string) (WorkItem, error) {
+	if javaBlank(work) {
+		return WorkItem{}, badRequest("a project agent's wait names its work item: work")
+	}
+	if s.WorkItems == nil {
+		return WorkItem{}, errors.New("no work item lookup is configured; " + work + " cannot be read")
+	}
+	ref := javaTrim(work)
+	item, found, err := s.WorkItems.FindWorkItem(ctx, ref)
+	if err != nil {
+		return WorkItem{}, err
+	}
+	if !found {
+		return WorkItem{}, notFound("Work item not found: " + ref)
+	}
+	if projectID.String() != item.ProjectID {
+		return WorkItem{}, badRequest("Work item " + ref + " is not of this agent's project " + projectID.String() + ".")
+	}
+	if item.Archetype != "EPIC" && item.Archetype != "TICKET" {
+		return WorkItem{}, badRequest("Work item " + ref + " is a " + item.Archetype +
+			"; a project agent's wait is held for an EPIC or a TICKET.")
+	}
+	if item.ID == "" || item.QualifiedID == "" {
+		return WorkItem{}, errors.New("qits-projects named no id for work item " + ref)
+	}
+	return item, nil
+}
+
+// CreateForProjectAgent declares a wait for a project's long-running agent,
+// held for one work item.
+func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID, workID uuid.UUID,
+	workQualifiedID string, d Declaration) (store.AgentWait, error) {
+	declaredAt := micros(s.now())
+	label, err := validated(d, declaredAt)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	id := uuid.Must(uuid.NewV7())
+	parsed := subjectOfDeclaration(d.Selection)
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if err := q.LockProjectAgent(ctx, store.LockProjectAgentParams{Subject: subject, WorkID: workID}); err != nil {
+			return err
+		}
+		n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: subject, WorkID: workID})
+		if err != nil {
+			return err
+		}
+		if n >= MaxOpen {
+			return conflict("TOO_MANY_WAITS", subject+" already has "+strconv.Itoa(MaxOpen)+" open waits on "+
+				workQualifiedID+"; cancel one first.")
+		}
+		p := insertParams(id, label, d, parsed, declaredAt)
+		p.ProjectAgentSubject, p.ProjectAgentProjectID = &subject, &projectID
+		p.WorkID, p.WorkQualifiedID = &workID, &workQualifiedID
+		p.WaiterSubject = &subject
+		_, err = q.InsertWait(ctx, p)
+		return err
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	s.addName(eventOf(d.Selection))
+	s.log().Info("a project agent waits", "agent", subject, "work", workQualifiedID, "label", label, "wait", id)
+	if looksUp(parsed.Kind) {
+		s.resolveSubject(ctx, id, micros(s.now()))
+	}
+	if s.isOpen(ctx, id) {
+		s.relayItem(ctx, workID, CauseWait)
+		s.catchUp(ctx, id, d.Selection, declaredAt)
+	}
+	return s.GetForProjectAgent(ctx, subject, projectID, id)
+}
+
+// ListForProjectAgent is a project agent's waits in its project, newest
+// first; a nil item is every item, a nil state every state.
+func (s *Service) ListForProjectAgent(ctx context.Context, subject string, projectID uuid.UUID, workID *uuid.UUID,
+	state *string) ([]store.AgentWait, error) {
+	return s.q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: subject, ProjectID: projectID,
+		WorkID: workID, State: state})
+}
+
+func heldBy(w store.AgentWait, subject string, projectID uuid.UUID) bool {
+	return w.ProjectAgentSubject != nil && *w.ProjectAgentSubject == subject &&
+		w.ProjectAgentProjectID != nil && *w.ProjectAgentProjectID == projectID
+}
+
+// GetForProjectAgent is one wait of the project agent; another holder's is
+// not found.
+func (s *Service) GetForProjectAgent(ctx context.Context, subject string, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	w, err := s.q.GetWait(ctx, waitID)
+	if isNoRows(err) || (err == nil && !heldBy(w, subject, projectID)) {
+		return w, waitNotFound(waitID)
+	}
+	return w, err
+}
+
+// CancelForProjectAgent cancels a project agent's wait: its
+// ProjectAgentWaitClosed is announced and its item relayed.
+func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	var closed *store.AgentWait
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWait(ctx, waitID)
+		if isNoRows(err) || (err == nil && !heldBy(w, subject, projectID)) {
+			return waitNotFound(waitID)
+		}
+		if err != nil || w.State != store.WaitOpen {
+			return err
+		}
+		s.closeRecorded(&w, store.WaitCancelled, nil, nil)
+		closed = &w
+		return writeWait(ctx, q, w)
+	})
+	if err != nil {
+		return store.AgentWait{}, err
+	}
+	if closed != nil {
+		s.refreshNames(ctx)
+		s.log().Info("a project agent cancelled its wait", "agent", subject, "wait", waitID)
+		s.announceClosed(ctx, projectAgentClosedEvent(*closed), closed.ID)
+		s.relayItem(ctx, *closed.WorkID, CauseCancelled)
+	}
+	return s.GetForProjectAgent(ctx, subject, projectID, waitID)
+}
+
+// relayItem relays a work item's project-agent waits: while any is OPEN,
+// waiting with cause Wait and their labels; once none is, not waiting with
+// the close's cause.
+func (s *Service) relayItem(ctx context.Context, workID uuid.UUID, cause string) {
+	open, err := s.q.ListOpenProjectAgentWaitsOnItem(ctx, workID)
+	if err != nil {
+		s.log().Warn("a work item's waits could not be read; not relayed", "work", workID, "error", err)
+		return
+	}
+	now := s.now()
+	if len(open) == 0 {
+		s.relay(ctx, workID.String(), false, cause, nil, nil, now)
+		return
+	}
+	labels := make([]string, len(open))
+	for i, w := range open {
+		labels[i] = w.Label
+	}
+	s.relay(ctx, workID.String(), true, CauseWait, ptr(bounded(strings.Join(labels, "; "), 4*maxLabel)), nil, now)
+}
+
+// --- closing --------------------------------------------------------------------------------
+
+func (s *Service) close(w *store.AgentWait, state string, eventID *string) {
+	w.State = state
+	w.ClosedAt = ptr(micros(s.now()))
+	w.MatchedEventID = eventID
+}
+
+// closeRecorded closes a desk's or a project agent's wait and records what is
+// to be announced on the row: a fresh event id, and a desk's turn.
+func (s *Service) closeRecorded(w *store.AgentWait, state string, eventID, turn *string) {
+	s.close(w, state, eventID)
+	w.ClosedEventID = ptr(uuid.Must(uuid.NewV7()))
+	if w.DeskProjectID != nil {
+		w.ClosedTurn = turn
+	}
+}
+
+func writeWait(ctx context.Context, q *store.Queries, w store.AgentWait) error {
+	_, err := q.UpdateWait(ctx, waitUpdate(w))
+	return err
+}
+
+// closing is what closing waits in one transaction leaves to do once it
+// committed.
+type closing struct {
+	closedFor          []placed
+	deskClosed         []store.AgentWait
+	projectAgentClosed []store.AgentWait
+	announced          []pending
+	woken              []woken
+	closed             int
+}
+
+type woken struct {
+	agentID   uuid.UUID
+	workID    string
+	sessionID *string
+	cause     string
+}
+
+// placed is where an agent is listed: its wrapper and its slot.
+type placed struct {
+	repositoryID string
+	workspaceID  *int64
+}
+
+func placedOfRow(a store.AgentWorktree) placed { return placed{a.RepositoryID, a.WorkspaceID} }
+
+// closeMatched closes the OPEN, locked wait MATCHED with turn as its wake.
+// eventID is nil for a lookup.
+func (s *Service) closeMatched(ctx context.Context, q *store.Queries, w *store.AgentWait, eventID *string, turn string, c *closing) error {
+	return s.closeWith(ctx, q, w, store.WaitMatched, eventID, turn, CauseMatched, c, nil)
+}
+
+// closeBroken closes the OPEN, locked wait BROKEN.
+func (s *Service) closeBroken(ctx context.Context, q *store.Queries, w *store.AgentWait, b Broken, c *closing) error {
+	reason := bounded(b.Reason, maxBrokenReason)
+	turn := brokenTurn(*w, b.Why, reason)
+	w.BrokenReason = &reason
+	err := s.closeWith(ctx, q, w, store.WaitBroken, nil, turn, CauseBroken, c, &reason)
+	s.log().Info("a wait is broken", "holder", holderOf(*w), "label", w.Label, "reason", reason)
+	return err
+}
+
+func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.AgentWait, state string, eventID *string,
+	turn, cause string, c *closing, reason *string) error {
+	c.closed++
+	if w.DeskProjectID != nil || w.ProjectAgentSubject != nil {
+		s.closeRecorded(w, state, eventID, &turn)
+		if err := writeWait(ctx, q, *w); err != nil {
+			return err
+		}
+		if w.DeskProjectID != nil {
+			c.deskClosed = append(c.deskClosed, *w)
+		} else {
+			c.projectAgentClosed = append(c.projectAgentClosed, *w)
+		}
+		return nil
+	}
+	s.close(w, state, eventID)
+	if err := writeWait(ctx, q, *w); err != nil {
+		return err
+	}
+	var label *string
+	if state == store.WaitBroken {
+		label = &w.Label
+	}
+	c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, state, eventID, label, reason))
+	agent, err := s.wake(ctx, q, *w.AgentID, turn)
+	if err != nil {
+		return err
+	}
+	if p, ok, err := placedOf(ctx, q, *w.AgentID); err != nil {
+		return err
+	} else if ok {
+		c.closedFor = append(c.closedFor, p)
+	}
+	if agent != nil {
+		c.woken = append(c.woken, woken{agent.ID, agent.WorkID, agent.SessionID, cause})
+	}
+	return nil
+}
+
+// wake appends turn to what the agent has still to hear, on its locked row,
+// and answers the row; nil when it is gone or not ACTIVE.
+func (s *Service) wake(ctx context.Context, q *store.Queries, agentID uuid.UUID, turn string) (*store.AgentWorktree, error) {
+	a, err := q.LockAgent(ctx, agentID)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.State != store.AgentActive {
+		return nil, nil
+	}
+	if a.PendingText == nil {
+		a.PendingText = &turn
+	} else {
+		a.PendingText = ptr(*a.PendingText + "\n\n" + turn)
+	}
+	// waitingSince stays (qits-1511); a turn that is not a nudge earns a fresh nudge later.
+	a.NudgeCount = 0
+	if _, err := q.UpdateAgent(ctx, agentUpdate(a)); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func placedOf(ctx context.Context, q *store.Queries, agentID uuid.UUID) (placed, bool, error) {
+	a, err := q.GetAgent(ctx, agentID)
+	if isNoRows(err) {
+		return placed{}, false, nil
+	}
+	if err != nil {
+		return placed{}, false, err
+	}
+	return placedOfRow(a), true, nil
+}
+
+// afterMatched does what a commit of closes leaves: hint, announce, refresh
+// the names, relay and kick. It answers how many waits matched with somebody
+// to tell.
+func (s *Service) afterMatched(ctx context.Context, c *closing) int {
+	s.hint(c.closedFor)
+	s.announceAll(ctx, c.announced)
+	for _, w := range c.deskClosed {
+		s.announceClosed(ctx, deskClosedEvent(w), w.ID)
+	}
+	for _, w := range c.projectAgentClosed {
+		s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
+	}
+	if c.closed > 0 {
+		s.refreshNames(ctx)
+	}
+	s.relayItems(ctx, c.projectAgentClosed)
+	for _, w := range c.woken {
+		s.relay(ctx, w.workID, false, w.cause, s.waitingOn(ctx, w.agentID), w.sessionID, s.now())
+	}
+	if len(c.woken) > 0 && s.Agents != nil {
+		s.Agents.Kick()
+	}
+	return len(c.woken) + len(c.deskClosed) + len(c.projectAgentClosed)
+}
+
+func (s *Service) relayItems(ctx context.Context, closed []store.AgentWait) {
+	var order []uuid.UUID
+	causes := map[uuid.UUID]string{}
+	for _, w := range closed {
+		if _, ok := causes[*w.WorkID]; !ok {
+			order = append(order, *w.WorkID)
+		}
+		causes[*w.WorkID] = causeOf(w.State)
+	}
+	for _, id := range order {
+		s.relayItem(ctx, id, causes[id])
+	}
+}
+
+func causeOf(state string) string {
+	switch state {
+	case store.WaitMatched:
+		return CauseMatched
+	case store.WaitTimedOut:
+		return CauseTimedOut
+	case store.WaitBroken:
+		return CauseBroken
+	}
+	return CauseCancelled
+}
+
+// Sweep times out OPEN waits past their expiry, cancels the OPEN waits of
+// agents no longer ACTIVE (no wake), refreshes the names the listener reads,
+// and publishes again every close whose announcement the bus never took. Run
+// on every scheduler pass. Never fails the caller.
+func (s *Service) Sweep(ctx context.Context) {
+	now := s.now()
+	c := &closing{}
+	var timedOut []woken
+	err := s.tx(ctx, func(q *store.Queries) error {
+		inactive, err := q.LockOpenWaitsOfInactiveAgents(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range inactive {
+			s.close(&w, store.WaitCancelled, nil)
+			if err := writeWait(ctx, q, w); err != nil {
+				return err
+			}
+			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, store.WaitCancelled, nil, nil, nil))
+			if p, ok, err := placedOf(ctx, q, *w.AgentID); err != nil {
+				return err
+			} else if ok {
+				c.closedFor = append(c.closedFor, p)
+			}
+			s.log().Info("an agent is no longer active: its wait is cancelled", "holder", holderOf(w), "label", w.Label)
+		}
+		expired, err := q.LockExpiredWaits(ctx, now)
+		if err != nil {
+			return err
+		}
+		for _, w := range expired {
+			turn := timedOutTurn(w)
+			if w.DeskProjectID != nil || w.ProjectAgentSubject != nil {
+				s.closeRecorded(&w, store.WaitTimedOut, nil, &turn)
+				if err := writeWait(ctx, q, w); err != nil {
+					return err
+				}
+				if w.DeskProjectID != nil {
+					c.deskClosed = append(c.deskClosed, w)
+				} else {
+					c.projectAgentClosed = append(c.projectAgentClosed, w)
+				}
+				s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
+				continue
+			}
+			s.close(&w, store.WaitTimedOut, nil)
+			if err := writeWait(ctx, q, w); err != nil {
+				return err
+			}
+			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, store.WaitTimedOut, nil, nil, nil))
+			a, err := s.wake(ctx, q, *w.AgentID, turn)
+			if err != nil {
+				return err
+			}
+			if p, ok, err := placedOf(ctx, q, *w.AgentID); err != nil {
+				return err
+			} else if ok {
+				c.closedFor = append(c.closedFor, p)
+			}
+			if a != nil {
+				timedOut = append(timedOut, woken{a.ID, a.WorkID, a.SessionID, CauseTimedOut})
+			}
+			s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
+		}
+		return nil
+	})
+	if err != nil {
+		s.log().Warn("the declared-wait sweep failed; the next pass tries again", "error", err)
+		s.announceUnannounced(ctx)
+		return
+	}
+	s.hint(c.closedFor)
+	s.announceAll(ctx, c.announced)
+	for _, w := range c.deskClosed {
+		s.announceClosed(ctx, deskClosedEvent(w), w.ID)
+	}
+	for _, w := range c.projectAgentClosed {
+		s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
+	}
+	s.refreshNames(ctx)
+	s.relayItems(ctx, c.projectAgentClosed)
+	for _, w := range timedOut {
+		s.relay(ctx, w.workID, false, CauseTimedOut, s.waitingOn(ctx, w.agentID), w.sessionID, now)
+	}
+	if len(timedOut) > 0 && s.Agents != nil {
+		s.Agents.Kick()
+	}
+	s.announceUnannounced(ctx)
+}
+
+// --- the outbox of the desk's and the project agent's closes ------------------------------
+
+// announceClosed hands a committed close to the bus and marks the row once the
+// bus took it. Not twice at once, and not twice in a row: the row is read
+// again once this caller holds it (qits-1867).
+func (s *Service) announceClosed(ctx context.Context, e eventstream.Event, waitID uuid.UUID) {
+	if s.Bus == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.announcing[waitID] {
+		s.mu.Unlock()
+		return
+	}
+	s.announcing[waitID] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.announcing, waitID)
+		s.mu.Unlock()
+	}()
+	owed, err := s.q.IsWaitOwed(ctx, waitID)
+	if err != nil {
+		s.log().Warn("a wait's close was not announced", "event", e.Name, "id", e.ID, "wait", waitID, "error", err)
+		return
+	}
+	if !owed {
+		return
+	}
+	if !s.publish(ctx, e) {
+		return
+	}
+	if err := s.q.MarkWaitAnnounced(context.WithoutCancel(ctx), store.MarkWaitAnnouncedParams{ID: waitID, At: s.now()}); err != nil {
+		s.log().Warn("a wait's announcement was not marked; the next sweep publishes it again", "wait", waitID, "error", err)
+	}
+}
+
+// announceUnannounced publishes again every close the bus never took, under
+// the id its close recorded.
+func (s *Service) announceUnannounced(ctx context.Context) {
+	if s.Bus == nil {
+		return
+	}
+	rows, err := s.q.ListUnannouncedWaits(ctx)
+	if err != nil {
+		s.log().Warn("the unannounced wait closes could not be read", "error", err)
+		return
+	}
+	for _, w := range rows {
+		switch {
+		case w.DeskProjectID != nil:
+			s.announceClosed(ctx, deskClosedEvent(w), w.ID)
+		case w.ProjectAgentSubject != nil:
+			s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
+		}
+	}
+}
+
+// --- what an agent waits on (W5) ----------------------------------------------------------
+
+// waitingOn is the agent's OPEN waits' labels, oldest first, joined; nil when
+// none.
+func (s *Service) waitingOn(ctx context.Context, agentID uuid.UUID) *string {
+	open, err := s.q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{agentID})
+	if err != nil || len(open) == 0 {
+		return nil
+	}
+	labels := make([]string, len(open))
+	for i, w := range open {
+		labels[i] = w.Label
+	}
+	return ptr(bounded(strings.Join(labels, "; "), 4*maxLabel))
+}
+
+// relayWaits says what the agent waits on now, busy or not (qits-1460).
+func (s *Service) relayWaits(ctx context.Context, a *store.AgentWorktree, cause string) {
+	if a == nil {
+		return
+	}
+	on := s.waitingOn(ctx, a.ID)
+	if on != nil {
+		cause = CauseWait
+	}
+	s.relay(ctx, a.WorkID, a.WaitingSince != nil, cause, on, a.SessionID, s.now())
+}
+
+func (s *Service) relay(ctx context.Context, workID string, waiting bool, cause string, on, sessionID *string, at time.Time) {
+	if s.Reporter == nil {
+		return
+	}
+	if err := s.Reporter.ReportWaiting(ctx, workID, Waiting{Waiting: waiting, Cause: cause, SessionID: sessionID,
+		At: at.UnixMilli(), WaitingOn: on}); err != nil {
+		s.log().Warn("a work item's waiting state was not relayed to qits-projects", "work", workID,
+			"waiting", waiting, "cause", cause, "error", err)
+	}
+}
+
+// hint fires AGENTS once per slot whose agent's wait opened or closed; an
+// agent with no slot is in no listing.
+func (s *Service) hint(ps []placed) {
+	if s.Hints == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, p := range ps {
+		if p.workspaceID == nil {
+			continue
+		}
+		key := p.repositoryID + "/" + itoa(*p.workspaceID)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		s.Hints.AgentsChanged(p.repositoryID, *p.workspaceID)
+	}
+}
+
+// --- the event names the listener reads ---------------------------------------------------
+
+func (s *Service) addName(name *string) {
+	if name == nil {
+		return
+	}
+	s.namesMu.Lock()
+	s.names[*name] = true
+	s.namesMu.Unlock()
+}
+
+// refreshNames reads the OPEN waits' event names again.
+func (s *Service) refreshNames(ctx context.Context) error {
+	s.namesMu.Lock()
+	defer s.namesMu.Unlock()
+	names, err := s.q.OpenWaitEventNames(ctx)
+	if err != nil {
+		s.log().Warn("the open waits' event names could not be read", "error", err)
+		return err
+	}
+	next := make(map[string]bool, len(names))
+	for _, n := range names {
+		next[n] = true
+	}
+	s.names, s.namesLoaded = next, true
+	return nil
+}
+
+// Selects tells whether some OPEN wait names the event: the listener's cheap
+// narrowing. Until the names were read once, and when they cannot be, it
+// selects, so the event is handled (and stays owed if that fails).
+func (s *Service) Selects(ctx context.Context, name string) bool {
+	s.namesMu.Lock()
+	loaded := s.namesLoaded
+	s.namesMu.Unlock()
+	if !loaded && s.refreshNames(ctx) != nil {
+		return true
+	}
+	s.namesMu.Lock()
+	defer s.namesMu.Unlock()
+	return name != "" && s.names[name]
+}
+
+// Listener is the durable listener over every event (Java AgentWaitListener):
+// every event some OPEN wait names is matched. An error leaves it owed.
+func (s *Service) Listener() eventstream.Listener {
+	return eventstream.Listener{
+		ConsumerID: ListenerID,
+		Names:      []string{"*"},
+		Selects:    func(f eventstream.Frame) bool { return s.Selects(context.Background(), f.Name) },
+		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+			var at *time.Time
+			if !f.OccurredAt.IsZero() {
+				at = &f.OccurredAt
+			}
+			_, err := s.OnEvent(ctx, f.ID, f.Name, at, f.Payload)
+			return err
+		},
+	}
+}
+
+// Run runs the scheduler pass's share of the waits every SweepInterval until
+// ctx ends: the sweep and the subject lookups.
+func (s *Service) Run(ctx context.Context) {
+	every := s.Settings.SweepInterval
+	if every <= 0 {
+		every = DefaultSettings.SweepInterval
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		s.Sweep(ctx)
+		s.ResolveUnresolved(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// --- matching ------------------------------------------------------------------------------
+
+// OnEvent matches an event against every OPEN wait of its name: each match is
+// closed MATCHED and its holder told. A second delivery finds the waits closed
+// and changes nothing. It answers how many matched with somebody to tell.
+func (s *Service) OnEvent(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string) (int, error) {
+	return s.match(ctx, eventID, name, occurredAt, payload, nil)
+}
+
+func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string, only *uuid.UUID) (int, error) {
+	if strings.TrimSpace(name) == "" {
+		return 0, nil
+	}
+	tree := selection.ParsePayload(payload)
+	c := &closing{}
+	err := s.tx(ctx, func(q *store.Queries) error {
+		open, err := q.LockOpenWaitsByEvent(ctx, name)
+		if err != nil {
+			return err
+		}
+		for _, w := range open {
+			if only != nil && *only != w.ID {
+				continue
+			}
+			sel, why := storedSelection(w.Selection)
+			dirty := false
+			if w.DeskProjectID == nil {
+				if changed := s.recordSubjectState(&w, sel, name, occurredAt, tree); changed != nil {
+					dirty = true
+					if w.AgentID != nil {
+						c.announced = append(c.announced, *changed)
+					}
+				}
+			}
+			closed, err := func() (bool, error) {
+				if sel == nil {
+					s.log().Warn("a wait has an unreadable selection; skipped", "wait", w.ID, "error", why)
+					return false, nil
+				}
+				if only == nil && occurredBefore(occurredAt, w.CreatedAt) {
+					return false, nil
+				}
+				if ownComment(w, name, tree) {
+					return false, nil
+				}
+				if !selection.Matches(*sel, name, tree) {
+					return false, nil
+				}
+				s.log().Info("a wait matched", "holder", holderOf(w), "label", w.Label, "event", name, "id", eventID)
+				return true, s.closeMatched(ctx, q, &w, ptr(eventID), matchedTurn(w.Label, *sel, eventID, occurredAt, tree), c)
+			}()
+			if err != nil {
+				return err
+			}
+			if dirty && !closed {
+				if err := writeWait(ctx, q, w); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return s.afterMatched(ctx, c), nil
+}
+
+// storedSelection reads a stored selection; nil with the reason when it
+// cannot be read, and nil for a timer.
+func storedSelection(stored *string) (*selection.Selection, string) {
+	if stored == nil {
+		return nil, "a timer has no selection"
+	}
+	sel, err := selection.Parse([]byte(*stored))
+	if err != nil {
+		return nil, err.Error()
+	}
+	return &sel, ""
+}
+
+// occurredBefore tells whether an event at occurredAt happened before a wait
+// created at createdAt (qits-1677): only when the whole microsecond it fell
+// in is. An event with no time counts as new.
+func occurredBefore(occurredAt *time.Time, createdAt time.Time) bool {
+	return occurredAt != nil && !createdAt.IsZero() && micros(*occurredAt).Add(time.Microsecond).Before(createdAt)
+}
+
+// ownComment tells whether the event is the waiter's own comment (qits-1759),
+// which never matches its wait.
+func ownComment(w store.AgentWait, name string, tree any) bool {
+	obj, ok := tree.(map[string]any)
+	if name != EntityCommented || !ok {
+		return false
+	}
+	if w.WaiterSubject != nil {
+		if by, ok := text(obj, "changedBy"); ok && by == *w.WaiterSubject {
+			return true
+		}
+	}
+	if w.DeskProjectID == nil && w.AgentID != nil {
+		author, ok := text(obj, "author")
+		return ok && author == w.AgentID.String()
+	}
+	return false
+}
+
+// recordSubjectState writes the state the event says the wait's subject is
+// in, when it names the subject and says another state than the recorded one
+// at no older instant; it answers the AgentWaitChanged to announce.
+func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selection, name string, occurredAt *time.Time, tree any) *pending {
+	kind := KindOf(w.SubjectKind)
+	if !looksUp(kind) {
+		return nil
+	}
+	var subject *Subject
+	if sel != nil {
+		p := ParseSubject(sel)
+		subject = &p
+	}
+	state, ok := StateIn(subject, name, tree, []string{deref(w.SubjectRef), deref(w.SubjectID), deref(w.SubjectQualifiedID)})
+	if !ok || (w.SubjectState != nil && state == *w.SubjectState) {
+		return nil
+	}
+	at := s.now()
+	if occurredAt != nil {
+		at = *occurredAt
+	}
+	at = micros(at)
+	if w.SubjectStateAt != nil && at.Before(*w.SubjectStateAt) {
+		return nil
+	}
+	w.SubjectState, w.SubjectStateAt = &state, &at
+	s.log().Info("a wait's subject moved", "holder", holderOf(*w), "label", w.Label, "subject", deref(w.SubjectRef), "state", state)
+	p := s.changedEvent(*w, kind)
+	return &p
+}
+
+// catchUp is the look-back (qits-1668): the events of the selection's name
+// from Lookback before the declaration are matched against this one wait,
+// up to the first match. Only what still holds is replayed (qits-1677).
+func (s *Service) catchUp(ctx context.Context, waitID uuid.UUID, sel *selection.Selection, declaredAt time.Time) {
+	if sel == nil || s.Settings.Lookback <= 0 || s.Recent == nil {
+		return
+	}
+	recent, err := s.Recent.Since(ctx, sel.Event, declaredAt.Add(-s.Settings.Lookback))
+	if err != nil {
+		s.log().Warn("a wait could not read the recent events of its name, so it sees new ones only",
+			"wait", waitID, "event", sel.Event, "error", err)
+		return
+	}
+	for _, f := range s.replayed(ctx, waitID, *sel, declaredAt, recent) {
+		n, err := s.match(ctx, f.ID, f.Name, f.OccurredAt, f.Payload, &waitID)
+		if err != nil {
+			s.log().Warn("a wait's look-back stopped", "wait", waitID, "error", err)
+			return
+		}
+		if n > 0 {
+			return
+		}
+	}
+}
+
+// replayed are the frames the look-back may match the wait against: on a
+// stateful subject only the latest frame that says its state; otherwise only
+// frames at or after the declaration.
+func (s *Service) replayed(ctx context.Context, waitID uuid.UUID, sel selection.Selection, declaredAt time.Time, recent []Frame) []Frame {
+	var named []Frame
+	for _, f := range recent {
+		if f.Name == sel.Event {
+			named = append(named, f)
+		}
+	}
+	subject := ParseSubject(&sel)
+	switch subject.Kind {
+	case KindOther, KindComments:
+		var out []Frame
+		for _, f := range named {
+			if !occurredBefore(f.OccurredAt, declaredAt) {
+				out = append(out, f)
+			}
+		}
+		return out
+	case KindTimer:
+		return nil
+	}
+	refs := []string{subject.Ref}
+	if row, err := s.q.GetWait(ctx, waitID); err == nil {
+		refs = append(refs, deref(row.SubjectID), deref(row.SubjectQualifiedID))
+	}
+	var latest *Frame
+	for i, f := range named {
+		if _, ok := StateIn(&subject, sel.Event, selection.ParsePayload(f.Payload), refs); ok {
+			latest = &named[i]
+		}
+	}
+	if latest == nil {
+		return nil
+	}
+	return []Frame{*latest}
+}
+
+func (s *Service) isOpen(ctx context.Context, id uuid.UUID) bool {
+	w, err := s.q.GetWait(ctx, id)
+	return err == nil && w.State == store.WaitOpen
+}
+
+// --- the subject's lookup (epic qits-1681) ------------------------------------------------
+
+// resolveSubject looks the wait's subject up now and writes what was found;
+// a target state closes it MATCHED, a subject that can no longer get there
+// BROKEN. One wait's lookups run one at a time, and one resolved at or after
+// asked is not asked again (qits-2508). It answers whether it was resolved.
+func (s *Service) resolveSubject(ctx context.Context, waitID uuid.UUID, asked time.Time) bool {
+	if s.Resolver == nil {
+		return false
+	}
+	h := fnv.New32a()
+	_, _ = h.Write(waitID[:])
+	lock := &s.locks[h.Sum32()%lookupLocks]
+	lock.Lock()
+	defer lock.Unlock()
+	return s.resolveLocked(ctx, waitID, asked)
+}
+
+func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked time.Time) bool {
+	w, err := s.q.GetWait(ctx, waitID)
+	if err != nil || w.State != store.WaitOpen {
+		return false
+	}
+	if w.SubjectResolvedAt != nil && !w.SubjectResolvedAt.Before(asked) {
+		return false
+	}
+	kind := KindOf(w.SubjectKind)
+	if !looksUp(kind) || w.SubjectRef == nil {
+		return false
+	}
+	ref := *w.SubjectRef
+	projectID := ""
+	if kind == KindReleaseRequest || kind == KindBranch {
+		switch {
+		case w.DeskProjectID != nil:
+			projectID = w.DeskProjectID.String()
+		case w.ProjectAgentProjectID != nil:
+			projectID = w.ProjectAgentProjectID.String()
+		case w.AgentID != nil:
+			if a, err := s.q.GetAgent(ctx, *w.AgentID); err == nil {
+				projectID = s.projectOf(ctx, a.RepositoryID)
+			}
+		}
+	}
+	found, rerr := s.Resolver.Resolve(ctx, kind, ref, projectID)
+	if found == nil && rerr == nil {
+		return false
+	}
+	now := s.now()
+	if rerr != nil {
+		if s.Settings.SubjectRetryEvery > 0 {
+			s.mu.Lock()
+			s.retryAfter[waitID] = now.Add(s.Settings.SubjectRetryEvery)
+			s.mu.Unlock()
+		}
+		failure := bounded(rerr.Error(), maxSubjectError)
+		gone := errors.Is(rerr, ErrNotFound)
+		c := &closing{}
+		err := s.tx(ctx, func(q *store.Queries) error {
+			w, err := q.LockWait(ctx, waitID)
+			if isNoRows(err) || (err == nil && w.State != store.WaitOpen) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			w.SubjectError = &failure
+			if gone {
+				if b := BreaksOnNotFound(kind, subjectName(w, kind), failure); b != nil {
+					return s.closeBroken(ctx, q, &w, *b, c)
+				}
+			}
+			return writeWait(ctx, q, w)
+		})
+		if err != nil {
+			s.log().Warn("a wait's lookup failure was not written", "wait", waitID, "error", err)
+			return false
+		}
+		s.afterMatched(ctx, c)
+		s.log().Info("a wait's subject was not looked up", "wait", waitID, "kind", kind, "ref", ref, "error", failure)
+		return false
+	}
+	s.mu.Lock()
+	delete(s.retryAfter, waitID)
+	s.mu.Unlock()
+	c := &closing{}
+	err = s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWait(ctx, waitID)
+		if isNoRows(err) || (err == nil && w.State != store.WaitOpen) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		read := *found
+		if kind == KindBranch && found.Branch != nil {
+			read = BranchReading(subjectOfWait(w), targetStatesOf(w.TargetStates), found.Branch)
+		}
+		if changed := s.applyResolution(&w, kind, read, now); changed != nil && w.AgentID != nil {
+			c.announced = append(c.announced, *changed)
+		}
+		if reachedTarget(w, kind, read) {
+			s.log().Info("a wait matched on its lookup", "wait", w.ID, "label", w.Label, "kind", kind, "ref", ref,
+				"state", deref(w.SubjectState))
+			return s.closeMatched(ctx, q, &w, nil, lookedUpTurn(w, kind), c)
+		}
+		if b := breaks(w, kind, read, now); b != nil {
+			return s.closeBroken(ctx, q, &w, *b, c)
+		}
+		return writeWait(ctx, q, w)
+	})
+	if err != nil {
+		s.log().Warn("a wait's subject was not looked up", "wait", waitID, "error", err)
+		return false
+	}
+	s.afterMatched(ctx, c)
+	return true
+}
+
+// applyResolution writes a lookup onto the wait: the ids, a run's expected
+// finish, the time and no error; the state unless it is the recorded one or
+// older than it. It answers the AgentWaitChanged when the state moved.
+func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, now time.Time) *pending {
+	if r.SubjectID != "" {
+		w.SubjectID = &r.SubjectID
+	}
+	if r.SubjectQualifiedID != "" {
+		w.SubjectQualifiedID = &r.SubjectQualifiedID
+	}
+	w.SubjectExpectedBy = microsPtr(r.ExpectedBy)
+	w.SubjectResolvedAt = ptr(micros(now))
+	w.SubjectError = nil
+	if kind == KindComments || r.State == "" {
+		return nil
+	}
+	at := microsPtr(r.StateAt)
+	older := w.SubjectState != nil && (at == nil || (w.SubjectStateAt != nil && at.Before(*w.SubjectStateAt)))
+	if older || (w.SubjectState != nil && r.State == *w.SubjectState) {
+		return nil
+	}
+	w.SubjectState, w.SubjectStateAt = ptr(r.State), at
+	s.log().Info("a wait's subject moved (looked up)", "holder", holderOf(*w), "label", w.Label,
+		"subject", deref(w.SubjectRef), "state", r.State)
+	p := s.changedEvent(*w, kind)
+	return &p
+}
+
+func microsPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return ptr(micros(*t))
+}
+
+// reachedTarget tells whether a lookup put the subject in one of its target
+// states.
+func reachedTarget(w store.AgentWait, kind string, r Resolved) bool {
+	if kind == KindComments || r.State == "" || w.SubjectState == nil || r.State != *w.SubjectState {
+		return false
+	}
+	targets := targetStatesOf(w.TargetStates)
+	return targets != nil && slices.Contains(targets, *w.SubjectState)
+}
+
+// breaks tells whether the lookup just written onto w breaks it.
+func breaks(w store.AgentWait, kind string, r Resolved, now time.Time) *Broken {
+	targets := targetStatesOf(w.TargetStates)
+	if targets == nil {
+		targets = []string{}
+	}
+	name := subjectName(w, kind)
+	if kind == KindBranch && r.Branch != nil {
+		if r.State != "" && r.State != deref(w.SubjectState) {
+			return nil
+		}
+		return BreaksOnBranch(subjectOfWait(w), name, targets, r.Branch, w.CreatedAt, now)
+	}
+	if r.State == "" || r.State != deref(w.SubjectState) {
+		return nil
+	}
+	since := w.SubjectStateAt
+	if since == nil {
+		since = r.StateAt
+	}
+	if since == nil {
+		since = &w.CreatedAt
+	}
+	return BreaksOnSeen(kind, targets, &Seen{Name: name, State: r.State, Since: since, Detail: quotedDetail(r.Detail)}, now)
+}
+
+// subjectOfWait is the wait's parsed subject; nil when its selection cannot
+// be read.
+func subjectOfWait(w store.AgentWait) *Subject {
+	sel, _ := storedSelection(w.Selection)
+	if sel == nil {
+		return nil
+	}
+	p := ParseSubject(sel)
+	return &p
+}
+
+// ResolveUnresolved is the scheduler pass's share of the lookups: the OPEN
+// waits never looked up, or last looked up RecheckEvery ago, longest unread
+// first, at most 20 and for at most 10s; a failed one waits
+// SubjectRetryEvery. Run on every scheduler pass; it satisfies qits-3344's
+// agents.Waits with Sweep.
+func (s *Service) ResolveUnresolved(ctx context.Context) { s.resolveUnresolved(ctx) }
+
+// resolveUnresolved answers how many were resolved.
+func (s *Service) resolveUnresolved(ctx context.Context) int {
+	if s.Resolver == nil {
+		return 0
+	}
+	now := s.now()
+	s.mu.Lock()
+	for id, at := range s.retryAfter {
+		if !at.After(now) {
+			delete(s.retryAfter, id)
+		}
+	}
+	s.mu.Unlock()
+	rows, err := s.q.ListOpenDueWaits(ctx, store.ListOpenDueWaitsParams{ResolvedBefore: now.Add(-RecheckEvery),
+		MaxRows: 10 * maxResolvedPerPass})
+	if err != nil {
+		s.log().Warn("the waits due a lookup could not be read", "error", err)
+		return 0
+	}
+	type due struct {
+		id    uuid.UUID
+		asked time.Time
+	}
+	var list []due
+	s.mu.Lock()
+	for _, w := range rows {
+		if len(list) == maxResolvedPerPass {
+			break
+		}
+		if _, skip := s.retryAfter[w.ID]; skip {
+			continue
+		}
+		list = append(list, due{w.ID, askedAfter(w.SubjectResolvedAt)})
+	}
+	s.mu.Unlock()
+	deadline := time.Now().Add(resolveBudget)
+	n := 0
+	for _, d := range list {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			break
+		}
+		if s.resolveSubject(ctx, d.id, d.asked) {
+			n++
+		}
+	}
+	return n
+}
+
+// askedAfter is the asked of a caller that saw the wait resolved at seen: any
+// later resolution is news to it.
+func askedAfter(seen *time.Time) time.Time {
+	if seen == nil {
+		return time.Unix(0, 0)
+	}
+	return micros(*seen).Add(time.Microsecond)
+}
+
+// --- helpers -------------------------------------------------------------------------------
+
+// projectOf is the repository's project, remembered once known; "" when it
+// cannot be found.
+func (s *Service) projectOf(ctx context.Context, repositoryID string) string {
+	if repositoryID == "" || s.Repositories == nil {
+		return ""
+	}
+	s.mu.Lock()
+	known, ok := s.projects[repositoryID]
+	s.mu.Unlock()
+	if ok {
+		return known
+	}
+	repo, found, err := s.Repositories.Find(ctx, repositoryID)
+	if err != nil || !found || repo.ProjectID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	s.projects[repositoryID] = repo.ProjectID
+	if len(s.projects) > 10_000 {
+		clear(s.projects)
+	}
+	s.mu.Unlock()
+	return repo.ProjectID
+}
+
+// repoName is the repository's name for an event's twin, kept ten minutes.
+func (s *Service) repoName(ctx context.Context, repositoryID string) string {
+	if repositoryID == "" || s.Repositories == nil {
+		return ""
+	}
+	now := s.now()
+	s.mu.Lock()
+	held, ok := s.repoNames[repositoryID]
+	s.mu.Unlock()
+	if ok && now.Before(held.until) {
+		return held.name
+	}
+	repo, found, err := s.Repositories.Find(ctx, repositoryID)
+	if err != nil {
+		return held.name
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !found {
+		delete(s.repoNames, repositoryID)
+		return ""
+	}
+	if len(s.repoNames) > 10_000 {
+		clear(s.repoNames)
+	}
+	s.repoNames[repositoryID] = heldName{repo.Name, now.Add(10 * time.Minute)}
+	return repo.Name
+}
+
+// targetStatesOf is the stored target states: nil when none is stored, empty
+// when they cannot be read.
+func targetStatesOf(stored *string) []string {
+	if stored == nil {
+		return nil
+	}
+	tree := selection.ParsePayload(*stored)
+	list, ok := tree.([]any)
+	if !ok {
+		return []string{}
+	}
+	out := make([]string, 0, len(list))
+	for _, v := range list {
+		if v == nil {
+			out = append(out, "null")
+			continue
+		}
+		switch v.(type) {
+		case map[string]any, []any:
+			out = append(out, "")
+		default:
+			out = append(out, selection.AsString(v))
+		}
+	}
+	return out
+}
+
+// holderOf names a wait's holder for a log line, as Java WaitHolder does
+// (qits-2668).
+func holderOf(w store.AgentWait) string { return waitHolder(w) }
+
+func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
+	return store.UpdateAgentParams{WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch, Harness: a.Harness,
+		State: a.State, RunState: a.RunState, SessionID: a.SessionID, CommandID: a.CommandID, EntityTitle: a.EntityTitle,
+		EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact, CommissionedTokenID: a.CommissionedTokenID,
+		CommissionedTokenSubject: a.CommissionedTokenSubject, CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs,
+		WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
+		ObsoleteAt: a.ObsoleteAt, BranchConsumedAt: a.BranchConsumedAt, ConsumedVersion: a.ConsumedVersion,
+		ConsumedCommit: a.ConsumedCommit, StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt,
+		StartedWorkspaceID: a.StartedWorkspaceID, NudgedAt: a.NudgedAt, NudgeCount: a.NudgeCount, BlockedAt: a.BlockedAt,
+		DeskAskedAt: a.DeskAskedAt, AttentionCode: a.AttentionCode, AttentionReason: a.AttentionReason,
+		AttentionSince: a.AttentionSince, AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
+		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures, ProvisionFailureCause: a.ProvisionFailureCause,
+		ProvisionFailureSlots: a.ProvisionFailureSlots, RemovedAt: a.RemovedAt, ID: a.ID}
+}
+
+func waitUpdate(w store.AgentWait) store.UpdateWaitParams {
+	return store.UpdateWaitParams{State: w.State, ExpiresAt: w.ExpiresAt, ExpiryIsCeiling: w.ExpiryIsCeiling,
+		MatchedEventID: w.MatchedEventID, ClosedAt: w.ClosedAt, BrokenReason: w.BrokenReason, ClosedEventID: w.ClosedEventID,
+		ClosedTurn: w.ClosedTurn, AnnouncedAt: w.AnnouncedAt, SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef,
+		SubjectID: w.SubjectID, SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: w.TargetStates,
+		SubjectState: w.SubjectState, SubjectStateAt: w.SubjectStateAt, SubjectExpectedBy: w.SubjectExpectedBy,
+		SubjectResolvedAt: w.SubjectResolvedAt, SubjectError: w.SubjectError, ID: w.ID}
+}

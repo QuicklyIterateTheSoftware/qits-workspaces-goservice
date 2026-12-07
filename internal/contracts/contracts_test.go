@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -31,6 +32,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -58,11 +60,39 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: lifecycle.LeaseListenerID, Names: []string{targetevents.NameTargetLeaseChanged}},
 				{ConsumerID: lifecycle.LoginListenerID, Names: []string{targetevents.NameTargetLoginChanged}},
 				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
+				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
 			},
 		}),
 		systemPact(t),
 		tokensPact(t),
+		lookbackPact(t),
 	}
+}
+
+// lookbackPact is a declared wait's look-back (qits-3346, Java EventsLogPactTest): the recent
+// events of one name, read through qits-events' list API from a time on, oldest first.
+func lookbackPact(t *testing.T) contracts.ConsumerPact {
+	const name = "DeploymentActive"
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	events := contracts.MustReadGoldenMasters(t, eventsgoldenmasters.FS, "qits-events-service")
+	return events.Pact(t, "qits-workspaces-goservice", nil, contracts.GoldenRow{
+		Trigger: contracts.OnOperation("createAgentWait"), State: "DeploymentActive events to catch up on",
+		OperationID: "listEvents", Variant: "(the look-back of one event name)", Client: "internal/waits.EventsLog.Since",
+		Query:    map[string]string{"order": "asc", "name": name, "since": "2026-01-01T00:00:00Z", "limit": "200"},
+		Consumes: []string{"events[].id", "events[].name", "events[].occurredAt", "events[].payload"},
+		Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+			frames, err := (&waits.EventsLog{URL: base, HTTP: http.DefaultClient}).Since(ctx, name, since)
+			switch {
+			case err != nil:
+				return err
+			case len(frames) == 0:
+				return errors.New("the look-back read no event")
+			case frames[0].Name != name || frames[0].OccurredAt == nil || !frames[0].OccurredAt.Equal(since):
+				return fmt.Errorf("the look-back read %+v", frames[0])
+			}
+			return nil
+		},
+	})
 }
 
 // The calls the lifecycle makes through the leases client (qits-3341).
@@ -260,5 +290,11 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"internal/drain.Toggle.ask": "the toggle workspaces-go at qits-toggles (GET /toggles/api/toggle/{slug}/boolean): " +
 			"qits-toggles publishes no Go golden masters (qits.wohlben.eu/qits-toggles-golden-masters has no version on " +
 			"2026-12-07); the toggle and its reader go at the cutover, qits-3336",
+		"internal/waits.doJSON": "the waits' calls to qits-projects (qits-3346) " +
+			"(ProjectsClient.FindWorkItem and WorkQualifiedID: GET /projects/api/work/{ref}; ReportWaiting: " +
+			"POST /projects/api/work/{id}/agent-waiting; ProjectSlug: GET /projects/api/projects; HTTPResolver " +
+			"releaseRequest, workItem and branch: GET /projects/api/projects/{id}/release-requests/{ref}, GET /projects/api/work/{ref}, GET /projects/api/branch-deliveries) and to qits-ci (HTTPResolver.run: GET /ci/api/runs/{id}). " +
+			"qits-projects and qits-ci publish no Go golden masters yet (neither golden-masters module has a version); " +
+			"qits-3362 adds qits-projects', and these become pact rows",
 	}})
 }
