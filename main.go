@@ -28,6 +28,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
@@ -90,6 +91,10 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
+	life, err := lifecycleService(cfg, pool, tokens, log)
+	if err != nil {
+		return err
+	}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -99,11 +104,18 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
+		Listeners:     life.Listeners(),
 	})
 	if err != nil {
 		return err
 	}
+	life.Bus = bus
 	go bus.Run(ctx)
+	// The sweeps stop with the service, and before the databases close.
+	sweepCtx, stopSweeps := context.WithCancel(ctx)
+	sweeps := make(chan struct{})
+	go func() { life.Run(sweepCtx); close(sweeps) }()
+	defer func() { stopSweeps(); <-sweeps }()
 
 	d := &app.Deps{
 		Config: cfg,
@@ -111,6 +123,8 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 		Auth:   auth.NewValidator(),
 		Bus:    bus,
 		Log:    log,
+		// The routes of qits-3341; the rest answer 501 until their tasks land.
+		Handlers: workspaceapi.Handlers(life, log),
 	}
 
 	var probes health.Registry

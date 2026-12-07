@@ -27,6 +27,8 @@ type Config struct {
 	// is not there yet (QITS_WORKSPACES_DB_RETRY_DEADLINE, default 15s;
 	// "15S" and "PT15S" too).
 	DBRetryDeadline time.Duration
+	// Lifecycle is the workspace lifecycle's settings (qits-3341).
+	Lifecycle Lifecycle
 }
 
 // Load reads the configuration from the environment. It refuses when a
@@ -44,6 +46,9 @@ func Load() (Config, error) {
 	c := Config{Addr: get("QITS_HTTP_ADDR", ":8080")}
 	var err error
 	if c.DBRetryDeadline, err = duration("QITS_WORKSPACES_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.Lifecycle, err = loadLifecycle(); err != nil {
 		return Config{}, err
 	}
 	return c, nil

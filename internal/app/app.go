@@ -40,6 +40,9 @@ type Deps struct {
 	Auth   Guard
 	Bus    Bus
 	Log    *slog.Logger
+	// Handlers are the routes that are built, by their ServeMux pattern
+	// (api.Route.Pattern); every other route answers 501.
+	Handlers map[string]http.Handler
 }
 
 // Problem is the error body, the Java service's ApiError: a message, and a

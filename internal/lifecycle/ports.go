@@ -1,0 +1,179 @@
+// Package lifecycle is a workspace's life on an execution target
+// (qits-3341): a slot row asks qits-system for a WORKSPACE lease, follows the
+// lease through QUEUED, PROVISIONING, RUNNING, STOPPED and FAILED, and gives it
+// back on stop, delete, recreate and discard. It is the TARGET path of the
+// Java service's WorkspaceService, TargetLeaseStates, TargetLeaseEvents,
+// TargetLoginEvents, StaleResolverRefresh and CommissionReconciler. The DIRECT
+// path is not ported (owner ruling 2026-12-07).
+//
+// The service talks to qits-system, qits-idp, qits-projects and the daemon
+// connections only through the interfaces in this file, so tests use fakes.
+package lifecycle
+
+import (
+	"context"
+	"time"
+
+	"qits.wohlben.eu/qits-system-golib/leases"
+)
+
+// Leases is the part of qits-system's lease client the lifecycle uses.
+// *leases.Client is one.
+type Leases interface {
+	CreateLease(ctx context.Context, req leases.CreateLease) (leases.Lease, error)
+	ListLeases(ctx context.Context, f leases.ListFilter) ([]leases.Lease, error)
+	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
+	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
+	RefreshLease(ctx context.Context, id string) (leases.Lease, error)
+	PurgeWorkVolume(ctx context.Context, workKey string) (leases.WorkVolume, bool, error)
+	ListTargets(ctx context.Context) ([]leases.Target, error)
+}
+
+// Repository is a repository as qits-projects answers it.
+type Repository struct {
+	ID         string
+	Name       string
+	ProjectID  string
+	MainBranch string
+}
+
+// Repositories looks repositories up at qits-projects. Find answers found =
+// false for an unknown id, and an error when qits-projects did not answer.
+// *RepositoryClient is one.
+type Repositories interface {
+	Find(ctx context.Context, id string) (Repository, bool, error)
+}
+
+// Token is a workspace token qits-idp minted for one lease's container.
+type Token struct {
+	ID      string
+	Value   string
+	Subject string
+}
+
+// TokenView is a token as qits-idp lists it.
+type TokenView struct {
+	TokenID     string     `json:"tokenId"`
+	Subject     string     `json:"subject"`
+	ContextKind string     `json:"contextKind"`
+	ContextID   string     `json:"contextId"`
+	CreatedAt   *time.Time `json:"createdAt"`
+}
+
+// Tokens mints and deletes workspace tokens at qits-idp. *TokenClient is one.
+type Tokens interface {
+	// Commission mints the token of row rowID's next container, claiming
+	// projectID when it is not empty.
+	Commission(ctx context.Context, rowID int64, projectID string) (Token, error)
+	// Delete deletes a token. An unknown token is no failure; any other
+	// failure is logged, and the commission reconcile deletes it later.
+	Delete(ctx context.Context, tokenID string)
+	// List lists the tokens this service minted.
+	List(ctx context.Context) ([]TokenView, error)
+}
+
+// DaemonInfo is what the daemon registry knows of a connected
+// workspace-daemon.
+type DaemonInfo struct {
+	RowID       int64
+	ConnectedAt time.Time
+	Version     string
+	BuildTime   *time.Time
+	// Activity is the agents' activity rollup the daemon reports, nil when
+	// unknown.
+	Activity *string
+}
+
+// Registry is what the lifecycle reads of the workspace-daemon connections.
+// qits-3342 builds the registry; until it is wired, NoDaemons stands in.
+type Registry interface {
+	// Connected tells whether row rowID's daemon holds a live socket.
+	Connected(rowID int64) bool
+	// Info is the connected daemon of row rowID.
+	Info(rowID int64) (DaemonInfo, bool)
+	// All are every connected daemon.
+	All() []DaemonInfo
+}
+
+// DaemonEvents is what the registry tells the lifecycle. *Service is one:
+// the registry calls it as daemons connect, report their self-provision and
+// go.
+type DaemonEvents interface {
+	DaemonConnected(rowID int64)
+	DaemonDisconnected(rowID int64)
+	// ProvisionLine is one line of the daemon's self-provision output.
+	ProvisionLine(rowID int64, line string)
+	// Provisioned is the daemon's self-provision result.
+	Provisioned(rowID int64, ok bool, message string)
+}
+
+// CleanupCheck is a daemon's answer about one agent's worktrees.
+type CleanupCheck struct {
+	Clean    bool
+	Busy     bool
+	Dirty    []string
+	Unpushed []Unpushed
+}
+
+// Unpushed is a branch with commits the git host does not have.
+type Unpushed struct {
+	Repository string
+	Branch     string // "" on a detached HEAD
+	Commits    int
+}
+
+// CleanupAnswer is what asking a daemon about an agent gave.
+type CleanupAnswer struct {
+	// Found is true when the daemon answered for the agent.
+	Found bool
+	// UnknownAgent is true when the daemon does not know the agent: it holds
+	// no worktree of it.
+	UnknownAgent bool
+	// Detail says why the daemon could not be asked.
+	Detail string
+	Check  CleanupCheck
+}
+
+// AgentDaemons asks a workspace's daemon about an agent's worktrees. The
+// daemon socket (qits-3342) answers it; until it is wired, NoDaemons stands
+// in and every agent reads as not checkable.
+type AgentDaemons interface {
+	CleanupCheck(ctx context.Context, rowID int64, agentID string) CleanupAnswer
+}
+
+// Agents is what the lifecycle tells the agent machinery (qits-3344). Until
+// it is wired, NoAgents stands in.
+type Agents interface {
+	// Kick asks the agent scheduler for a pass: a lease moved.
+	Kick()
+	// ContainerStopped says a live slot's container stopped: its RUNNING
+	// agents yield. The lifecycle announces WorkspaceStopped itself.
+	ContainerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string)
+	// Deliver hands text to an agent as a turn (the OOM notice).
+	Deliver(ctx context.Context, agentID, text string)
+	// LoginsChanged says a target's harness sign-in changed: agents'
+	// attention is evaluated again.
+	LoginsChanged()
+	// Unqueued says a start ended other than by a launch.
+	Unqueued(rowID int64, message string)
+}
+
+// NoDaemons is the Registry and AgentDaemons before the daemon socket is
+// wired: no daemon is ever connected.
+type NoDaemons struct{}
+
+func (NoDaemons) Connected(int64) bool          { return false }
+func (NoDaemons) Info(int64) (DaemonInfo, bool) { return DaemonInfo{}, false }
+func (NoDaemons) All() []DaemonInfo             { return nil }
+func (NoDaemons) CleanupCheck(context.Context, int64, string) CleanupAnswer {
+	return CleanupAnswer{Detail: "the daemon is not connected"}
+}
+
+// NoAgents is Agents before the agent machinery is wired: it does nothing.
+type NoAgents struct{}
+
+func (NoAgents) Kick()                                                           {}
+func (NoAgents) ContainerStopped(context.Context, int64, string, string, string) {}
+func (NoAgents) Deliver(context.Context, string, string)                         {}
+func (NoAgents) LoginsChanged()                                                  {}
+func (NoAgents) Unqueued(int64, string)                                          {}

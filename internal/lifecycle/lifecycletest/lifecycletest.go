@@ -1,0 +1,558 @@
+// Package lifecycletest holds the fakes the lifecycle's tests run against:
+// an httptest qits-system speaking the lease API, and in-memory qits-idp
+// tokens, qits-projects repositories, daemon registry and agent machinery.
+package lifecycletest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+)
+
+// QueuedDetail is the detail the fake gives a new lease.
+const QueuedDetail = "no target has a free WORKSPACE slot"
+
+// End is one end of a lease the fake was asked for.
+type End struct{ ID, Reason string }
+
+// Refusal is an answer the fake gives instead of the next create.
+type Refusal struct {
+	Status        int
+	Code, Message string
+}
+
+// System is a fake qits-system: the lease, work-volume and target APIs.
+type System struct {
+	URL string
+
+	mu sync.Mutex
+	// Leases are every lease, in creation order.
+	Leases  []*leases.Lease
+	Created []leases.CreateLease
+	Ends    []End
+	Purged  []string
+	Refresh []string
+	Targets []leases.Target
+	// RefuseCreate answers the next creates; nil creates.
+	RefuseCreate *Refusal
+	// PurgeConflict answers 409 to a purge.
+	PurgeConflict bool
+	// Ending makes an end of a granted lease ENDING for that many reads
+	// before it is ENDED; -1 keeps it ENDING.
+	Ending int
+	reads  map[string]int
+}
+
+// NewSystem starts a fake qits-system for the test.
+func NewSystem(t testing.TB) *System {
+	s := &System{reads: map[string]int{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /system/api/leases", s.create)
+	mux.HandleFunc("GET /system/api/leases", s.list)
+	mux.HandleFunc("GET /system/api/leases/{id}", s.get)
+	mux.HandleFunc("DELETE /system/api/leases/{id}", s.end)
+	mux.HandleFunc("POST /system/api/leases/{id}/refresh", s.refresh)
+	mux.HandleFunc("DELETE /system/api/work-volumes/{key}", s.purge)
+	mux.HandleFunc("GET /system/api/targets", func(w http.ResponseWriter, _ *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		answer(w, 200, append([]leases.Target{}, s.Targets...))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	return s
+}
+
+// DownURL is the origin of a qits-system that is not there: connections are
+// refused.
+func DownURL(t testing.TB) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	return "http://" + addr
+}
+
+func answer(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *System) find(id string) *leases.Lease {
+	for _, l := range s.Leases {
+		if l.ID == id {
+			return l
+		}
+	}
+	return nil
+}
+
+func (s *System) create(w http.ResponseWriter, r *http.Request) {
+	var req leases.CreateLease
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		answer(w, 400, map[string]string{"code": "BAD_REQUEST", "message": err.Error()})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Created = append(s.Created, req)
+	if s.RefuseCreate != nil {
+		answer(w, s.RefuseCreate.Status, map[string]string{"code": s.RefuseCreate.Code, "message": s.RefuseCreate.Message})
+		return
+	}
+	spec := req.Spec
+	l := &leases.Lease{ID: uuid.NewString(), SlotType: req.SlotType, OwnerApp: lifecycle.OwnerApp, OwnerRef: req.OwnerRef,
+		ProjectID: req.ProjectID, WorkKey: req.WorkKey, State: leases.StateQueued, Spec: &spec,
+		Detail: QueuedDetail, RequestedAt: time.Now().UTC(), Generation: 1}
+	s.Leases = append(s.Leases, l)
+	answer(w, 201, l)
+}
+
+func (s *System) list(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []leases.Lease{}
+	for _, l := range s.Leases {
+		if l.State != leases.StateEnded {
+			out = append(out, *l)
+		}
+	}
+	answer(w, 200, out)
+}
+
+func (s *System) get(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.find(r.PathValue("id"))
+	if l == nil {
+		answer(w, 404, map[string]string{"code": "LEASE_NOT_FOUND", "message": "no such lease"})
+		return
+	}
+	if l.State == leases.StateEnding && s.Ending >= 0 {
+		s.reads[l.ID]++
+		if s.reads[l.ID] >= s.Ending {
+			l.State = leases.StateEnded
+		}
+	}
+	answer(w, 200, *l)
+}
+
+func (s *System) end(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := r.PathValue("id")
+	s.Ends = append(s.Ends, End{id, r.URL.Query().Get("reason")})
+	l := s.find(id)
+	if l == nil {
+		answer(w, 404, map[string]string{"code": "LEASE_NOT_FOUND", "message": "no such lease"})
+		return
+	}
+	switch {
+	case l.State == leases.StateEnded:
+	case l.State == leases.StateQueued || s.Ending == 0:
+		l.State = leases.StateEnded
+	default:
+		l.State = leases.StateEnding
+	}
+	answer(w, 200, *l)
+}
+
+func (s *System) refresh(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.find(r.PathValue("id"))
+	if l == nil || l.State != leases.StateRunning {
+		answer(w, 409, map[string]string{"code": "LEASE_NOT_RUNNING", "message": "the lease is not running"})
+		return
+	}
+	s.Refresh = append(s.Refresh, l.ID)
+	l.Generation++
+	l.ResolversStale = false
+	answer(w, 200, *l)
+}
+
+func (s *System) purge(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := r.PathValue("key")
+	if s.PurgeConflict {
+		answer(w, 409, map[string]string{"code": "WORK_VOLUME_IN_USE", "message": "a live lease uses it"})
+		return
+	}
+	s.Purged = append(s.Purged, key)
+	answer(w, 202, leases.WorkVolume{OwnerApp: lifecycle.OwnerApp, WorkKey: key})
+}
+
+// Set changes a lease as its target would: its state and more.
+func (s *System) Set(id string, state leases.LeaseState, change ...func(*leases.Lease)) leases.Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.find(id)
+	if l == nil {
+		panic("no lease " + id)
+	}
+	l.State = state
+	for _, c := range change {
+		c(l)
+	}
+	return *l
+}
+
+// Lease is one lease as the fake holds it.
+func (s *System) Lease(id string) leases.Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.find(id); l != nil {
+		return *l
+	}
+	return leases.Lease{}
+}
+
+// Last is the lease created last.
+func (s *System) Last() leases.Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.Leases) == 0 {
+		return leases.Lease{}
+	}
+	return *s.Leases[len(s.Leases)-1]
+}
+
+// Add puts a lease in the fake that no create made.
+func (s *System) Add(l leases.Lease) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Leases = append(s.Leases, &l)
+}
+
+// EndsOf are the reasons lease id was ended with.
+func (s *System) EndsOf(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, e := range s.Ends {
+		if e.ID == id {
+			out = append(out, e.Reason)
+		}
+	}
+	return out
+}
+
+// Snapshot reads fields under the lock.
+func (s *System) Snapshot(fn func(s *System)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s)
+}
+
+// Tokens is a fake qits-idp token API.
+type Tokens struct {
+	mu      sync.Mutex
+	n       int
+	Minted  []lifecycle.Token
+	Deleted []string
+	Held    []lifecycle.TokenView
+	// Fail answers the next mints.
+	Fail error
+	// Projects are the projects each mint claimed.
+	Projects []string
+}
+
+func (f *Tokens) Commission(_ context.Context, rowID int64, project string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return lifecycle.Token{}, f.Fail
+	}
+	f.n++
+	t := lifecycle.Token{ID: uuid.NewString(), Value: "qits_tok_" + strconv.Itoa(f.n), Subject: "workspace-" + strconv.FormatInt(rowID, 10)}
+	f.Minted = append(f.Minted, t)
+	f.Projects = append(f.Projects, project)
+	return t, nil
+}
+
+func (f *Tokens) Delete(_ context.Context, id string) {
+	if id == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Deleted = append(f.Deleted, id)
+}
+
+func (f *Tokens) List(context.Context) ([]lifecycle.TokenView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]lifecycle.TokenView(nil), f.Held...), nil
+}
+
+// DeletedIDs are the deleted token ids.
+func (f *Tokens) DeletedIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.Deleted...)
+}
+
+// Repos is a fake qits-projects.
+type Repos struct {
+	mu   sync.Mutex
+	Byid map[string]lifecycle.Repository
+	Down bool
+}
+
+func (f *Repos) Find(_ context.Context, id string) (lifecycle.Repository, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Down {
+		return lifecycle.Repository{}, false, errors.New("qits-projects could not be asked: connection refused")
+	}
+	r, ok := f.Byid[id]
+	return r, ok, nil
+}
+
+// Daemons is a fake daemon registry and agent daemon.
+type Daemons struct {
+	mu      sync.Mutex
+	Live    map[int64]lifecycle.DaemonInfo
+	Answers map[string]lifecycle.CleanupAnswer
+}
+
+func (d *Daemons) Connect(info lifecycle.DaemonInfo) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.Live == nil {
+		d.Live = map[int64]lifecycle.DaemonInfo{}
+	}
+	d.Live[info.RowID] = info
+}
+
+func (d *Daemons) Disconnect(rowID int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.Live, rowID)
+}
+
+func (d *Daemons) Connected(rowID int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.Live[rowID]
+	return ok
+}
+
+func (d *Daemons) Info(rowID int64) (lifecycle.DaemonInfo, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	i, ok := d.Live[rowID]
+	return i, ok
+}
+
+func (d *Daemons) All() []lifecycle.DaemonInfo {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []lifecycle.DaemonInfo
+	for _, i := range d.Live {
+		out = append(out, i)
+	}
+	return out
+}
+
+func (d *Daemons) CleanupCheck(_ context.Context, _ int64, agentID string) lifecycle.CleanupAnswer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if a, ok := d.Answers[agentID]; ok {
+		return a
+	}
+	return lifecycle.CleanupAnswer{Found: true, Check: lifecycle.CleanupCheck{Clean: true}}
+}
+
+// Agents records what the lifecycle tells the agent machinery.
+type Agents struct {
+	mu        sync.Mutex
+	Kicks     int
+	Stopped   []string
+	Delivered map[string][]string
+	Logins    int
+	Unqueues  []string
+}
+
+func (a *Agents) Kick() { a.mu.Lock(); a.Kicks++; a.mu.Unlock() }
+func (a *Agents) ContainerStopped(_ context.Context, rowID int64, _, by, reason string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Stopped = append(a.Stopped, strconv.FormatInt(rowID, 10)+" "+by+": "+reason)
+}
+func (a *Agents) Deliver(_ context.Context, agentID, text string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.Delivered == nil {
+		a.Delivered = map[string][]string{}
+	}
+	a.Delivered[agentID] = append(a.Delivered[agentID], text)
+}
+func (a *Agents) LoginsChanged() { a.mu.Lock(); a.Logins++; a.mu.Unlock() }
+func (a *Agents) Unqueued(rowID int64, message string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Unqueues = append(a.Unqueues, strconv.FormatInt(rowID, 10)+": "+message)
+}
+
+// Read reads fields under the lock.
+func (a *Agents) Read(fn func(a *Agents)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	fn(a)
+}
+
+// RepoID, ProjectID and Domain are the fixture's repository, project and domain.
+const (
+	RepoID    = "00000000-0000-4000-8000-000000000013"
+	ProjectID = "00000000-0000-4000-8000-00000000000e"
+	Domain    = "example.test"
+)
+
+// Env is a lifecycle over the fakes and a fresh database.
+type Env struct {
+	Service *lifecycle.Service
+	System  *System
+	Tokens  *Tokens
+	Repos   *Repos
+	Daemons *Daemons
+	Agents  *Agents
+	Bus     *testkit.Bus
+}
+
+// Settings are the Java defaults, with short waits for tests.
+func Settings() config.Lifecycle {
+	return config.Lifecycle{
+		Domain: Domain, DaemonHost: "workspaces-go", ImageVersion: config.WorkspaceImageVersion,
+		Timezone: "UTC", DaemonAPIToken: "qits-workspace-daemon", AutoPush: true,
+		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
+		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
+		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
+		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, ProvisionTimeout: 5 * time.Second,
+	}
+}
+
+// New is a lifecycle over the fakes. systemURL "" starts a fake qits-system.
+func New(t testing.TB, systemURL string) *Env {
+	t.Helper()
+	e := &Env{Tokens: &Tokens{}, Daemons: &Daemons{}, Agents: &Agents{}, Bus: &testkit.Bus{},
+		Repos: &Repos{Byid: map[string]lifecycle.Repository{
+			RepoID: {ID: RepoID, Name: "invoices", ProjectID: ProjectID, MainBranch: "master"}}}}
+	if systemURL == "" {
+		e.System = NewSystem(t)
+		systemURL = e.System.URL
+	}
+	client, err := leases.New(leases.Options{URL: systemURL, Client: &http.Client{Timeout: 10 * time.Second}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	e.Service = lifecycle.New(&lifecycle.Service{
+		Settings: Settings(), DB: testkit.Database(t), Leases: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: log,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	e.Service.SetBackground(ctx)
+	t.Cleanup(func() {
+		cancel()
+		e.Service.Wait()
+	})
+	return e
+}
+
+// Names are the names of the events published so far.
+func (e *Env) Names() []string {
+	var out []string
+	for _, ev := range e.Bus.Snapshot() {
+		out = append(out, ev.Name)
+	}
+	return out
+}
+
+// Agent puts a live, RUNNING agent of work item entity on row rowID; with a
+// command it may hold worktrees there.
+func (e *Env) Agent(t testing.TB, id uuid.UUID, rowID int64, entity string, withCommand bool) uuid.UUID {
+	t.Helper()
+	q := store.New(e.Service.DB)
+	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: RepoID,
+		WorkID: uuid.NewString(), EntityID: &entity, WrapperBranch: "ticket/" + entity, Harness: store.HarnessClaude,
+		CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.WorkspaceID, a.RunState = &rowID, store.RunRunning
+	if withCommand {
+		cmd := "cmd-1"
+		a.CommandID = &cmd
+	}
+	if _, err := q.UpdateAgent(context.Background(), agentUpdate(a)); err != nil {
+		t.Fatal(err)
+	}
+	return a.ID
+}
+
+// Row sets the slot's columns as a fixture needs them: its workspace id and
+// every column UpdateWorkspace writes.
+func (e *Env) Row(t testing.TB, w store.Workspace) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := e.Service.DB.Exec(ctx, "update workspace set workspace_id = $1 where id = $2", w.WorkspaceID, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.New(e.Service.DB).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status,
+		RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result,
+		ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
+		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
+		OomScope: w.OomScope, QueuedAt: w.QueuedAt}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
+	return store.UpdateAgentParams{
+		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
+		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
+		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
+		EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact,
+		CommissionedTokenID: a.CommissionedTokenID, CommissionedTokenSubject: a.CommissionedTokenSubject,
+		CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs, WaitingSince: a.WaitingSince,
+		LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
+		ObsoleteAt: a.ObsoleteAt, BranchConsumedAt: a.BranchConsumedAt,
+		ConsumedVersion: a.ConsumedVersion, ConsumedCommit: a.ConsumedCommit,
+		StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt,
+		StartedWorkspaceID: a.StartedWorkspaceID, NudgedAt: a.NudgedAt, NudgeCount: a.NudgeCount,
+		BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt, AttentionCode: a.AttentionCode,
+		AttentionReason: a.AttentionReason, AttentionSince: a.AttentionSince,
+		AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
+		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures,
+		ProvisionFailureCause: a.ProvisionFailureCause, ProvisionFailureSlots: a.ProvisionFailureSlots,
+		RemovedAt: a.RemovedAt,
+	}
+}

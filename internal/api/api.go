@@ -59,9 +59,18 @@ type Table struct {
 // Register registers every route of tables on mux, each behind its role
 // check.
 func Register(mux app.Mux, guard app.Guard, tables ...Table) {
+	RegisterWith(mux, guard, nil, tables...)
+}
+
+// RegisterWith is Register with the routes that are built: handlers by
+// Route.Pattern. A route with no handler answers 501.
+func RegisterWith(mux app.Mux, guard app.Guard, handlers map[string]http.Handler, tables ...Table) {
 	for _, t := range tables {
 		for _, r := range t.Routes {
 			var h http.Handler = notImplemented(r.Task)
+			if built, ok := handlers[r.Pattern()]; ok {
+				h = built
+			}
 			if !r.Anonymous {
 				h = guard.Middleware(r.Roles...)(h)
 			}

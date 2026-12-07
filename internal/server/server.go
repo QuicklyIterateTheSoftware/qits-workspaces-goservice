@@ -33,5 +33,5 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	api.Register(mux, d.Auth, tables...)
+	api.RegisterWith(mux, d.Auth, d.Handlers, tables...)
 }

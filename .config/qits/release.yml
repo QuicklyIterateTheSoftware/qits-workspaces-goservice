@@ -17,11 +17,13 @@ artifacts:
 # TestEntityDiagram and TestEntityExposure already keep current (qits-3340).
 #
 # - application: this service's own while both services run; the Java service owns qits-workspaces.
-# - pacts: this service's own calls, all made by the platform libraries, packed as
-#   eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>: TestOwnPacts and the call guard
-#   TestEveryCallHasAPact (internal/contracts).
+# - pacts: this service's own calls (the platform libraries' and the lifecycle's, qits-3341), packed
+#   as eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>: TestOwnPacts and the call guard
+#   TestEveryCallHasAPact (internal/contracts). The calls to qits-projects have none yet: it publishes
+#   no Go golden masters.
 contracts:
   application: qits-workspaces-goservice
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
+    qits-system-service: { packages: [maven] }

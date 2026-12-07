@@ -79,6 +79,16 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 	sink := &otlp{paths: map[string]int{}}
 	telemetry := httptest.NewServer(sink)
 	t.Cleanup(telemetry.Close)
+	// qits-projects knows one repository; qits-system is not there, which the
+	// sweeps only log.
+	projects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects/api/repositories/"+repositoryID {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"repository":{"id":"`+repositoryID+`","name":"invoices","projectId":"`+repositoryID+`","mainBranch":"main"}}`)
+	}))
+	t.Cleanup(projects.Close)
 	for k, v := range map[string]string{
 		"QITS_DOMAIN":                     "",
 		"QITS_TELEMETRY_ENDPOINT":         telemetry.URL,
@@ -89,11 +99,16 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_RESOURCE_EVENTSTREAM_URL":   esDB,
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
 		"QITS_EVENTSTREAM_ENABLED":        "false",
+		"QITS_PROJECTS_URL":               projects.URL,
+		"QITS_SYSTEM_URL":                 "http://127.0.0.1:1",
 	} {
 		t.Setenv(k, v)
 	}
 	return idp, sink
 }
+
+// repositoryID is the one repository the fake qits-projects knows.
+const repositoryID = "00000000-0000-4000-8000-000000000013"
 
 // serve runs the service until the test ends and returns its address.
 func serve(t *testing.T) (string, func() error) {
@@ -160,9 +175,12 @@ func TestRunServesAndStops(t *testing.T) {
 	if code, _ := call(t, "GET", url+"/workspaces/api/workspaces", idp.Mint(t, "qits:ci-run")); code != http.StatusForbidden {
 		t.Fatalf("a list with the wrong role: %d", code)
 	}
-	code, body := call(t, "GET", url+"/workspaces/api/workspaces", idp.Mint(t, auth.RoleSystem))
-	if code != http.StatusNotImplemented || !strings.Contains(body, "qits-3341") {
-		t.Fatalf("a list: %d %s", code, body)
+	code, body := call(t, "GET", url+"/workspaces/api/workspaces?repositoryId="+repositoryID, idp.Mint(t, auth.RoleSystem))
+	if code != http.StatusOK || body != `{"entries":[]}`+"\n" {
+		t.Fatalf("a list: %d %q", code, body)
+	}
+	if code, body := call(t, "GET", url+"/workspaces/api/agents", idp.Mint(t, auth.RoleSystem)); code != http.StatusNotImplemented {
+		t.Fatalf("a route of a later task: %d %s", code, body)
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("stop: %v", err)
@@ -219,6 +237,12 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "an eventstream database that will not migrate", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": schema(t, "create table outbox_event (x int)")}
 		}, want: "outbox_event"},
+		{name: "no qits-system address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_SYSTEM_URL": "", "QITS_DOMAIN": ""}
+		}, want: "QITS_SYSTEM_URL"},
+		{name: "no qits-projects address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_PROJECTS_URL": "", "QITS_DOMAIN": ""}
+		}, want: "QITS_PROJECTS_URL"},
 		{name: "an address that cannot be listened on", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_HTTP_ADDR": "127.0.0.1:not-a-port"}
 		}, want: "not-a-port"},

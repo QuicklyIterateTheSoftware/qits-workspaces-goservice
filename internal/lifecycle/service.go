@@ -1,0 +1,1030 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// OwnerApp is the name qits-system gives this service's leases: its client
+// id without the environment prefix. qits-system admits it to WORKSPACE
+// slots only once its tenants map names it.
+const OwnerApp = "qits-workspaces-goservice"
+
+// endingDeadline is how long a verb waits for a previous lease to end.
+const endingDeadline = 60 * time.Second
+
+// DB is the database the lifecycle writes. *db.Pool is one.
+type DB interface {
+	store.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Publisher publishes events. *eventstream.Bus is one.
+type Publisher interface {
+	Publish(ctx context.Context, e eventstream.Event) (string, error)
+}
+
+// Service is the workspace lifecycle on execution targets.
+type Service struct {
+	Settings     config.Lifecycle
+	DB           DB
+	Leases       Leases
+	Tokens       Tokens
+	Repositories Repositories
+	Registry     Registry
+	AgentDaemons AgentDaemons
+	Agents       Agents
+	Bus          Publisher
+	Processes    *Processes
+	Log          *slog.Logger
+	// OnChange, when set, hears that a row's runtime moved: the hint the
+	// workspace event stream (qits-3347) sends.
+	OnChange func(repositoryID string, rowID int64)
+	// OnResolved, when set, hears that a row was resolved: what other
+	// contexts drop with it (prompt drafts, qits-3344).
+	OnResolved func(ctx context.Context, rowID int64)
+
+	// pause is the wait between two reads of an ending lease; 500ms when zero.
+	pause time.Duration
+	clock atomic.Pointer[func() time.Time]
+
+	q    *store.Queries
+	base context.Context
+	wg   sync.WaitGroup
+
+	mu             sync.Mutex
+	starts         map[int64]*Process
+	expected       map[string]bool
+	awaiting       map[int64]bool
+	provisions     map[int64]*provisionSlot
+	leaselessSince map[int64]time.Time
+	refreshedTo    map[string]refreshed
+	names          map[string]heldName
+	logins         *Logins
+}
+
+// New is a Service over its parts. A nil Registry, AgentDaemons or Agents
+// stands for the parts not wired yet (NoDaemons, NoAgents).
+func New(s *Service) *Service {
+	if s.Registry == nil {
+		s.Registry = NoDaemons{}
+	}
+	if s.AgentDaemons == nil {
+		s.AgentDaemons = NoDaemons{}
+	}
+	if s.Agents == nil {
+		s.Agents = NoAgents{}
+	}
+	if s.Processes == nil {
+		s.Processes = NewProcesses()
+	}
+	if s.clock.Load() == nil {
+		s.setClock(time.Now)
+	}
+	if s.pause == 0 {
+		s.pause = 500 * time.Millisecond
+	}
+	s.q = store.New(s.DB)
+	s.base = context.Background()
+	s.starts = map[int64]*Process{}
+	s.expected = map[string]bool{}
+	s.awaiting = map[int64]bool{}
+	s.provisions = map[int64]*provisionSlot{}
+	s.leaselessSince = map[int64]time.Time{}
+	s.refreshedTo = map[string]refreshed{}
+	s.names = map[string]heldName{}
+	s.logins = &Logins{byTarget: map[string]heldLogin{}}
+	return s
+}
+
+// now is the service's clock: time.Now, or a test's.
+func (s *Service) now() time.Time { return (*s.clock.Load())() }
+
+func (s *Service) setClock(now func() time.Time) { s.clock.Store(&now) }
+
+func (s *Service) log() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
+}
+
+// background is the context work outliving a request runs under: the one Run
+// was given, so a stop ends it.
+func (s *Service) background() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.base
+}
+
+func (s *Service) tx(ctx context.Context, fn func(q *store.Queries) error) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Service) changedHint(repositoryID string, rowID int64) {
+	if s.OnChange != nil {
+		s.OnChange(repositoryID, rowID)
+	}
+}
+
+// --- reads -----------------------------------------------------------------------------------
+
+// Workspace is the Java WorkspaceDto, its fields in its order. The fields of
+// columns this service does not keep answer as the store's header says:
+// parent, branch, ticketId, epicId null, admin false, placement TARGET.
+type Workspace struct {
+	ID                   int64      `json:"id"`
+	WorkspaceID          string     `json:"workspaceId"`
+	Parent               *string    `json:"parent"`
+	Branch               *string    `json:"branch"`
+	RepositoryMainBranch *string    `json:"repositoryMainBranch"`
+	Ahead                int        `json:"ahead"`
+	Behind               int        `json:"behind"`
+	ConflictsWithParent  bool       `json:"conflictsWithParent"`
+	Status               string     `json:"status"`
+	RuntimeStatus        string     `json:"runtimeStatus"`
+	RuntimeError         *string    `json:"runtimeError"`
+	Clean                *bool      `json:"clean"`
+	AgentActivity        *string    `json:"agentActivity"`
+	Preamble             *string    `json:"preamble"`
+	TicketID             *string    `json:"ticketId"`
+	EpicID               *string    `json:"epicId"`
+	Result               *string    `json:"result"`
+	CreatedAt            time.Time  `json:"createdAt"`
+	ResolvedAt           *time.Time `json:"resolvedAt"`
+	DaemonConnectedAt    *time.Time `json:"daemonConnectedAt"`
+	DaemonVersion        *string    `json:"daemonVersion"`
+	DaemonBuildTime      *time.Time `json:"daemonBuildTime"`
+	DaemonOutdated       *bool      `json:"daemonOutdated"`
+	Admin                bool       `json:"admin"`
+	Placement            string     `json:"placement"`
+	LeaseID              *uuid.UUID `json:"leaseId"`
+	TargetID             *uuid.UUID `json:"targetId"`
+	OomKills             *int64     `json:"oomKills"`
+	OomScope             *string    `json:"oomScope"`
+	QueuedAt             *time.Time `json:"queuedAt"`
+	AffectedAgentIDs     []string   `json:"affectedAgentIds"`
+}
+
+// requireRepository is Java's RepositoryLookup.require: 404 for an unknown
+// repository, an error when qits-projects did not answer.
+func (s *Service) requireRepository(ctx context.Context, id string) (Repository, error) {
+	repo, found, err := s.Repositories.Find(ctx, id)
+	if err != nil {
+		return Repository{}, err
+	}
+	if !found {
+		return Repository{}, notFound("Repository not found: %s", id)
+	}
+	return repo, nil
+}
+
+func (s *Service) requireActive(ctx context.Context, id int64) (store.Workspace, error) {
+	row, err := s.q.FindActiveWorkspace(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, notFound("Workspace not found: %d", id)
+	}
+	return row, err
+}
+
+// List is a repository's ACTIVE workspaces (listWorkspaces).
+func (s *Service) List(ctx context.Context, repositoryID string) ([]Workspace, error) {
+	repo, err := s.requireRepository(ctx, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListActiveWorkspacesByRepository(ctx, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	latest := latestDaemon(s.Registry.All())
+	out := make([]Workspace, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, s.dto(row, repo, latest))
+	}
+	return out, nil
+}
+
+// Get is one ACTIVE workspace (getWorkspace).
+func (s *Service) Get(ctx context.Context, id int64) (Workspace, error) {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return Workspace{}, err
+	}
+	list, err := s.List(ctx, row.RepositoryID)
+	if err != nil {
+		return Workspace{}, err
+	}
+	for _, w := range list {
+		if w.ID == id {
+			return w, nil
+		}
+	}
+	return Workspace{}, notFound("Workspace not found: %d", id)
+}
+
+func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) Workspace {
+	w := Workspace{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, RepositoryMainBranch: nullable(repo.MainBranch),
+		Status: row.Status, RuntimeStatus: row.RuntimeStatus, RuntimeError: row.RuntimeError,
+		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
+		Placement: store.Placement, LeaseID: row.LeaseID, TargetID: row.TargetID,
+		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
+	}
+	if row.RuntimeStatus == store.RuntimeRunning {
+		if info, ok := s.Registry.Info(row.ID); ok {
+			at := info.ConnectedAt
+			w.DaemonConnectedAt = &at
+			w.DaemonVersion = nullable(info.Version)
+			w.DaemonBuildTime = info.BuildTime
+			w.AgentActivity = info.Activity
+			if info.BuildTime != nil && latest != nil && latest.BuildTime != nil && info.BuildTime.Before(*latest.BuildTime) {
+				yes := true
+				w.DaemonOutdated = &yes
+			}
+		}
+	}
+	return w
+}
+
+// latestDaemon is the newest daemon build connected anywhere: build time
+// first, then version; nil when none reports a build time.
+func latestDaemon(all []DaemonInfo) *DaemonInfo {
+	var best *DaemonInfo
+	for i := range all {
+		d := all[i]
+		if d.BuildTime == nil {
+			continue
+		}
+		if best == nil || d.BuildTime.After(*best.BuildTime) ||
+			(d.BuildTime.Equal(*best.BuildTime) && d.Version > best.Version) {
+			best = &d
+		}
+	}
+	return best
+}
+
+// ActiveProcess is the id of the row's running technical process, "" when
+// none runs.
+func (s *Service) ActiveProcess(ctx context.Context, id int64) (string, error) {
+	if _, err := s.requireActive(ctx, id); err != nil {
+		return "", err
+	}
+	return s.Processes.ActiveFor(id), nil
+}
+
+// LiveAgentIDs are the ids of the live agents placed in the row, oldest
+// first: the agents a container verb affects.
+func (s *Service) LiveAgentIDs(ctx context.Context, rowID int64) ([]string, error) {
+	agents, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(agents))
+	for i, a := range agents {
+		ids[i] = a.ID.String()
+	}
+	return ids, nil
+}
+
+// ProjectOf is the project of a workspace row of any status, for the desk
+// binding: found = false when no such row exists, "" when the project
+// cannot be resolved.
+func (s *Service) ProjectOf(ctx context.Context, rowID int64) (string, bool, error) {
+	row, err := s.q.GetWorkspace(ctx, rowID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	repo, found, err := s.Repositories.Find(ctx, row.RepositoryID)
+	if err != nil || !found {
+		return "", true, nil
+	}
+	return repo.ProjectID, true, nil
+}
+
+// --- the verbs ------------------------------------------------------------------------------
+
+// reason is Java's TargetPlacement.reason: the verb, and who.
+func reason(verb, by string) string {
+	if strings.TrimSpace(by) == "" {
+		return verb
+	}
+	return leases.CutReason(verb + " by " + by)
+}
+
+// CreateSlot opens a new slot for a repository and starts it, unnarrated
+// (Java WorkspaceService.createSlot): the agent scheduler's call (qits-3344).
+func (s *Service) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
+		return store.Workspace{}, err
+	}
+	var row store.Workspace
+	err := s.tx(ctx, func(q *store.Queries) error {
+		var err error
+		if row, err = q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)}); err != nil {
+			return err
+		}
+		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
+	})
+	if err != nil {
+		return row, err
+	}
+	if _, err := s.beginStart(ctx, row, false); err != nil {
+		s.log().Debug("a new slot could not start yet", "workspace", row.ID, "error", err)
+	}
+	return row, nil
+}
+
+// Start starts the row's container (ensure-container) and answers the id of
+// the technical process narrating it, or of the start it joined.
+func (s *Service) Start(ctx context.Context, id int64) (string, error) {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return s.beginStart(ctx, row, true)
+}
+
+func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate bool) (string, error) {
+	if row.LeaseID != nil && live(row.RuntimeStatus) {
+		s.mu.Lock()
+		open := s.starts[row.ID]
+		s.mu.Unlock()
+		if open != nil {
+			if narrate {
+				return open.ID, nil
+			}
+			return "", nil
+		}
+		if !narrate {
+			return "", nil
+		}
+		p := s.Processes.Begin(row.ID)
+		note := "Already " + strings.ToLower(row.RuntimeStatus) + " — nothing to do."
+		if row.RuntimeStatus == store.RuntimeQueued && strings.TrimSpace(deref(row.RuntimeError)) != "" {
+			note = "Waiting for a workspace slot: " + *row.RuntimeError
+		}
+		p.CompleteNoOp(segQueued, note)
+		return p.ID, nil
+	}
+	pl, err := newPlane(s.Settings.Domain)
+	if err != nil {
+		return s.failUnplaceable(ctx, row, err.Error(), s.narration(row, narrate))
+	}
+	if err := s.retirePreviousLease(ctx, row.ID, "start", "retired by a new start"); err != nil {
+		return "", err
+	}
+	if unminted := s.mintLeaseToken(ctx, row); unminted != "" {
+		return s.failUnplaceable(ctx, row, unminted, s.narration(row, narrate))
+	}
+	current, err := s.requireActive(ctx, row.ID)
+	if err != nil {
+		return "", err
+	}
+	repo, err := s.requireRepository(ctx, current.RepositoryID)
+	if err != nil {
+		s.decommission(ctx, row.ID)
+		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
+	}
+	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
+		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
+		TokenSubject: deref(current.CommissionedTokenSubject)}, repo)
+	var process *Process
+	if narrate {
+		process = s.Processes.Begin(row.ID)
+		process.OpenSegment(segQueued)
+		process.AppendLine(segQueued, "Asking for a workspace slot.")
+		s.mu.Lock()
+		s.starts[row.ID] = process
+		s.mu.Unlock()
+	}
+	slot := s.expectProvision(row.ID)
+	req := leases.CreateLease{SlotType: leases.SlotWorkspace, OwnerRef: strconv.FormatInt(row.ID, 10),
+		WorkKey: workKey(row.ID), Spec: spec}
+	if p := parseUUID(repo.ProjectID); p != nil {
+		req.ProjectID = p.String()
+	}
+	l, err := s.Leases.CreateLease(ctx, req)
+	if err != nil {
+		s.forgetStart(row.ID, process)
+		s.forgetProvisionSlot(row.ID, slot)
+		s.decommission(ctx, row.ID)
+		msg := refusalText(err)
+		if r, ok := leases.AsRefused(err); ok && r.Permanent() {
+			return s.failUnplaceable(ctx, row, codeTargetRefused+": "+msg, process)
+		}
+		if process != nil {
+			process.CompleteNoOp(segQueued, msg)
+		}
+		return "", unavailable(row.ID, "start", msg)
+	}
+	leaseID := parseUUID(l.ID)
+	if leaseID == nil {
+		s.forgetStart(row.ID, process)
+		s.forgetProvisionSlot(row.ID, slot)
+		s.decommission(ctx, row.ID)
+		return "", unavailable(row.ID, "start", "qits-system named no lease")
+	}
+	s.mu.Lock()
+	s.expected[l.ID] = true
+	s.mu.Unlock()
+	now := s.now().UTC()
+	n, err := s.q.RecordLease(ctx, store.RecordLeaseParams{ID: row.ID, LeaseID: *leaseID, TargetID: parseUUID(l.TargetID),
+		Detail: truncated(strings.TrimSpace(l.Detail)), QueuedAt: &now, TokenID: deref(current.CommissionedTokenID)})
+	if err != nil || n == 0 {
+		s.log().Info("a workspace moved while its lease was asked for; the lease is ended", "workspace", row.ID, "lease", l.ID, "error", err)
+		s.forgetStart(row.ID, process)
+		s.forgetProvisionSlot(row.ID, slot)
+		if _, _, err := s.Leases.EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
+			s.log().Warn("could not end a lease nobody holds; the reconcile will", "lease", l.ID, "error", err)
+		}
+		if process != nil {
+			process.CompleteNoOp(segQueued, "The workspace is not stopped any more — nothing to start.")
+			return process.ID, nil
+		}
+		return "", nil
+	}
+	if process != nil && strings.TrimSpace(l.Detail) != "" {
+		process.AppendLine(segQueued, "Waiting: "+l.Detail)
+	}
+	s.log().Info("a workspace asked for a lease", "workspace", row.ID, "lease", l.ID, "state", l.State)
+	s.changedHint(row.RepositoryID, row.ID)
+	s.observe(ctx, l, true)
+	if again, found, err := s.Leases.GetLease(ctx, l.ID); err == nil && found {
+		s.observe(ctx, again, true)
+	}
+	if process != nil {
+		return process.ID, nil
+	}
+	return "", nil
+}
+
+func (s *Service) narration(row store.Workspace, narrate bool) *Process {
+	if !narrate {
+		return nil
+	}
+	return s.Processes.Begin(row.ID)
+}
+
+// failUnplaceable writes the row FAILED with reason, a start refused before
+// a lease, and fails its process with one container segment saying so.
+func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why string, process *Process) (string, error) {
+	s.log().Error("a workspace cannot be placed on a target", "workspace", row.ID, "reason", why)
+	var failed bool
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, row.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		failed = w.RuntimeStatus != store.RuntimeFailed
+		w.RuntimeStatus = store.RuntimeFailed
+		w.RuntimeError = truncated(why)
+		w.QueuedAt = nil
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		row = w
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	s.changedHint(row.RepositoryID, row.ID)
+	if failed {
+		s.announceFailed(ctx, row)
+	}
+	if process == nil {
+		return "", nil
+	}
+	process.OpenSegment(segContainer)
+	process.AppendLine(segContainer, why)
+	process.SettleSegment(segContainer, false)
+	process.FailProvision(why)
+	return process.ID, nil
+}
+
+// mintLeaseToken mints the token the row's next lease carries: "" when the
+// row holds it, else the runtime error saying why not.
+func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) string {
+	s.decommission(ctx, row.ID)
+	repo, err := s.requireRepository(ctx, row.RepositoryID)
+	if err != nil {
+		return codeTokenUnavailable + ": " + err.Error()
+	}
+	project := ""
+	if p := parseUUID(repo.ProjectID); p != nil {
+		project = p.String()
+	}
+	tok, err := s.Tokens.Commission(ctx, row.ID, project)
+	if err != nil {
+		return codeTokenUnavailable + ": " + err.Error()
+	}
+	stored := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, row.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if w.Status != store.WorkspaceActive || w.CommissionedTokenID != nil {
+			return nil
+		}
+		w.CommissionedTokenID, w.CommissionedTokenSubject, w.CommissionedToken = &tok.ID, nullable(tok.Subject), &tok.Value
+		stored = true
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil || !stored {
+		s.Tokens.Delete(ctx, tok.ID)
+		return codeTokenUnavailable + ": the workspace is no longer active, or is starting already"
+	}
+	return ""
+}
+
+// decommission takes the row's token off it and deletes it at qits-idp.
+func (s *Service) decommission(ctx context.Context, rowID int64) {
+	var token string
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, rowID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if token = clearToken(&w); token == "" {
+			return nil
+		}
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil {
+		s.log().Warn("could not take a token off a workspace", "workspace", rowID, "error", err)
+		return
+	}
+	s.Tokens.Delete(ctx, token)
+}
+
+// retirePreviousLease ends the lease the row still names and waits until it
+// is ENDED: 504 when it is still ending after endingDeadline, 409 when
+// qits-system cannot be asked. The caller writes the row.
+func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, why string) error {
+	row, err := s.q.GetWorkspace(ctx, rowID)
+	if err != nil || row.LeaseID == nil {
+		return nil
+	}
+	id := row.LeaseID.String()
+	deadline := s.now().Add(endingDeadline)
+	l, found, err := s.Leases.EndLease(ctx, id, why)
+	for err == nil && found && l.State.Live() {
+		if s.now().After(deadline) {
+			return timeout(rowID, verb)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.pause):
+		}
+		l, found, err = s.Leases.GetLease(ctx, id)
+	}
+	if err != nil {
+		return unavailable(rowID, verb, refusalText(err))
+	}
+	s.observe(ctx, ended(id), false)
+	return nil
+}
+
+// Stop stops the row's container (stop-container): its lease is ended and
+// the row is STOPPED. The work volume stays.
+func (s *Service) Stop(ctx context.Context, id int64, by string) error {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return err
+	}
+	why := reason("stop-container", by)
+	var was string
+	if row.LeaseID != nil {
+		leaseID := *row.LeaseID
+		l, found, err := s.Leases.EndLease(ctx, leaseID.String(), why)
+		if err != nil {
+			return unavailable(row.ID, "stop", refusalText(err))
+		}
+		err = s.tx(ctx, func(q *store.Queries) error {
+			w, err := q.LockWorkspace(ctx, row.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if w.Status != store.WorkspaceActive || w.LeaseID == nil || *w.LeaseID != leaseID {
+				return nil
+			}
+			was = w.RuntimeStatus
+			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = store.RuntimeStopped, nil, nil
+			_, err = q.UpdateWorkspace(ctx, updateOf(w))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if !found || !l.State.Live() {
+			s.observe(ctx, ended(leaseID.String()), true)
+		}
+	} else {
+		err := s.tx(ctx, func(q *store.Queries) error {
+			w, err := q.LockWorkspace(ctx, row.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if w.Status != store.WorkspaceActive || w.LeaseID != nil {
+				return nil
+			}
+			was = w.RuntimeStatus
+			w.RuntimeStatus, w.QueuedAt = store.RuntimeStopped, nil
+			_, err = q.UpdateWorkspace(ctx, updateOf(w))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		s.decommission(ctx, row.ID)
+	}
+	s.abandonStart(row.ID, "Stopped.", true)
+	s.changedHint(row.RepositoryID, row.ID)
+	if was != "" && was != store.RuntimeStopped {
+		s.containerStopped(ctx, row.ID, row.RepositoryID, by, why)
+	}
+	return nil
+}
+
+// Delete deletes the row's container (delete-container): its lease is ended
+// and waited for, its work volume purged, and the row STOPPED with no lease
+// and no target. The row stays ACTIVE.
+func (s *Service) Delete(ctx context.Context, id int64, by string) error {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.deleteOnTarget(ctx, row, reason("delete-container", by))
+}
+
+func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string) error {
+	const verb = "delete its container"
+	if err := s.retirePreviousLease(ctx, row.ID, verb, why); err != nil {
+		return err
+	}
+	if _, _, err := s.Leases.PurgeWorkVolume(ctx, workKey(row.ID)); err != nil {
+		if r, ok := leases.AsRefused(err); ok && r.Status == http.StatusConflict {
+			return timeout(row.ID, verb)
+		}
+		return unavailable(row.ID, verb, refusalText(err))
+	}
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, row.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if w.Status != store.WorkspaceActive {
+			return nil
+		}
+		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = store.RuntimeStopped, nil, nil, nil, nil
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.abandonStart(row.ID, "The container was deleted.", true)
+	s.decommission(ctx, row.ID)
+	s.changedHint(row.RepositoryID, row.ID)
+	return nil
+}
+
+// Recreate recreates the row's container (recreate-container): refused with
+// 400 while an agent on it could lose work, then deleted and started afresh
+// with a new lease on any target.
+func (s *Service) Recreate(ctx context.Context, id int64, by string) (string, error) {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate"); r != nil {
+		return "", r
+	}
+	if err := s.deleteOnTarget(ctx, row, reason("recreate", by)); err != nil {
+		return "", err
+	}
+	fresh, err := s.requireActive(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return s.beginStart(ctx, fresh, true)
+}
+
+// Discard abandons the row (discard): ABANDONED, its token deleted, and its
+// lease ended once that is written. A TARGET row has no working tree here to
+// guard, so ignore-changes changes nothing.
+func (s *Service) Discard(ctx context.Context, id int64, result string) error {
+	row, err := s.requireActive(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireRepository(ctx, row.RepositoryID); err != nil {
+		return err
+	}
+	var token string
+	err = s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		if w.Status != store.WorkspaceActive {
+			return notFound("Workspace not found: %d", id)
+		}
+		token = clearToken(&w)
+		now := s.now().UTC()
+		w.Status, w.ResolvedAt, w.RuntimeStatus, w.QueuedAt = store.WorkspaceAbandoned, &now, store.RuntimeStopped, nil
+		if strings.TrimSpace(result) != "" {
+			w.Result = &result
+		}
+		if _, err := q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+			return err
+		}
+		row = w
+		return s.recordEvent(ctx, q, w.ID, store.EventAbandoned)
+	})
+	if err != nil {
+		return err
+	}
+	s.Tokens.Delete(ctx, token)
+	s.releaseFromTarget(ctx, row)
+	if s.OnResolved != nil {
+		s.OnResolved(ctx, row.ID)
+	}
+	s.changedHint(row.RepositoryID, row.ID)
+	return nil
+}
+
+// releaseFromTarget lets a resolved row's lease go without waiting: its end
+// is observed, and the ENDED purges the volume; a row with no lease has its
+// volume purged at once. It never stands in the way of the resolution.
+func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
+	s.abandonStart(row.ID, "The workspace was resolved.", true)
+	if row.LeaseID != nil {
+		l, found, err := s.Leases.EndLease(ctx, row.LeaseID.String(), releasedReason)
+		switch {
+		case err != nil:
+			s.log().Debug("could not release a resolved workspace's lease; the reconcile will", "workspace", row.ID, "error", err)
+		case !found:
+			s.observe(ctx, ended(row.LeaseID.String()), true)
+		case !l.State.Live():
+			s.observe(ctx, l, true)
+		}
+		return
+	}
+	s.purgeQuietly(ctx, row.ID)
+}
+
+func (s *Service) recordEvent(ctx context.Context, q *store.Queries, rowID int64, typ string) error {
+	_, err := q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{
+		WorkspaceID: rowID, Type: typ, At: s.now().UTC(), CausationID: causation(ctx)})
+	return err
+}
+
+func causation(ctx context.Context) *uuid.UUID {
+	return parseUUID(httpx.From(ctx).CausationID)
+}
+
+// --- starts in flight -----------------------------------------------------------------------
+
+func (s *Service) forgetStart(rowID int64, p *Process) {
+	if p == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.starts[rowID] == p {
+		delete(s.starts, rowID)
+	}
+	s.mu.Unlock()
+}
+
+// abandonStart ends the row's narrated start with message.
+func (s *Service) abandonStart(rowID int64, message string, forgetProvision bool) {
+	if forgetProvision {
+		s.forgetProvision(rowID)
+	}
+	s.mu.Lock()
+	p := s.starts[rowID]
+	delete(s.starts, rowID)
+	s.mu.Unlock()
+	if p != nil {
+		p.FailProvision(message)
+	}
+	s.Agents.Unqueued(rowID, message)
+}
+
+// containerStopped is Java's WorkspaceContainerStopped: the agents yield,
+// and WorkspaceStopped names every live agent the slot hosted.
+func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, why string) {
+	s.Agents.ContainerStopped(ctx, rowID, repositoryID, by, why)
+	agents, err := s.LiveAgentIDs(ctx, rowID)
+	if err != nil {
+		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
+	}
+	s.announce(ctx, "WorkspaceStopped", stoppedPayload{
+		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: repositoryID, StoppedBy: by,
+		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// --- the refusal of a lease call ------------------------------------------------------------
+
+// refusalText says why qits-system did not take a lease call, as Java's
+// LeaseRefused says it.
+func refusalText(err error) string {
+	r, ok := leases.AsRefused(err)
+	if !ok {
+		return err.Error()
+	}
+	if r.Unreachable() {
+		why := "no answer"
+		switch {
+		case errors.Is(r.Err, syscall.ECONNREFUSED):
+			why = "Connection refused"
+		case r.Err != nil:
+			why = r.Err.Error()
+		}
+		return "qits-system could not be asked: " + why
+	}
+	if r.Message != "" {
+		return r.Message
+	}
+	if r.Code != "" {
+		return fmt.Sprintf("qits-system answered %d %s", r.Status, r.Code)
+	}
+	return fmt.Sprintf("qits-system answered %d", r.Status)
+}
+
+// --- the agent worktree guard ---------------------------------------------------------------
+
+// refusal is Java's AgentWorktreeGuard.refusal: what an operation on the
+// slot would lose, as a 400 naming the agents; nil when nothing.
+func (s *Service) refusal(ctx context.Context, rowID int64, label, operation string) *Refusal {
+	agents, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil || len(agents) == 0 {
+		return nil
+	}
+	var leftover, busy, unchecked []string
+	for _, a := range agents {
+		if !mayHoldWorktree(a, rowID) {
+			continue
+		}
+		answer := s.check(ctx, rowID, a.ID.String())
+		switch {
+		case answer.UnknownAgent:
+		case !answer.Found:
+			unchecked = append(unchecked, agentName(a)+" ("+answer.Detail+")")
+		case answer.Check.Busy:
+			busy = append(busy, agentName(a))
+		case !answer.Check.Clean:
+			leftover = append(leftover, agentName(a)+": "+describe(answer.Check))
+		}
+	}
+	subject := "Cannot " + operation + " workspace " + label
+	switch {
+	case len(leftover) > 0:
+		return &Refusal{Status: 400, Code: codeAgentLeftoverWork, Message: subject +
+			": its agents' worktrees hold work that never reached the git host — " + strings.Join(leftover, "; ") +
+			". Release or discard that work, or discard the agent, first."}
+	case len(busy) > 0:
+		return &Refusal{Status: 400, Code: codeAgentBusy, Message: subject + ": the harness of " + strings.Join(busy, ", ") +
+			" is still working in the background (a subagent, a monitor or a background shell). Wait for it to finish first."}
+	case len(unchecked) > 0:
+		which := "the agent"
+		if len(unchecked) > 1 {
+			which = "those agents"
+		}
+		return &Refusal{Status: 400, Code: codeDaemonUnreachable, Message: subject +
+			": its daemon cannot be asked whether the worktrees of " + strings.Join(unchecked, ", ") +
+			" hold unpushed work. Wait for the daemon to connect, or discard " + which + ", first."}
+	}
+	return nil
+}
+
+// notIdle is Java's AgentWorktreeGuard.notIdle: why the slot is not idle,
+// "" when it is.
+func (s *Service) notIdle(ctx context.Context, rowID int64) string {
+	agents, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil {
+		return "its agents cannot be read"
+	}
+	var reasons []string
+	for _, a := range agents {
+		if !mayHoldWorktree(a, rowID) {
+			continue
+		}
+		answer := s.check(ctx, rowID, a.ID.String())
+		switch {
+		case answer.UnknownAgent:
+		case !answer.Found:
+			reasons = append(reasons, agentName(a)+" cannot be checked ("+answer.Detail+")")
+		case answer.Check.Busy:
+			reasons = append(reasons, agentName(a)+" is busy")
+		}
+	}
+	return strings.Join(reasons, "; ")
+}
+
+func (s *Service) check(ctx context.Context, rowID int64, agentID string) CleanupAnswer {
+	if !s.Registry.Connected(rowID) {
+		return CleanupAnswer{Detail: "the daemon is not connected"}
+	}
+	return s.AgentDaemons.CleanupCheck(ctx, rowID, agentID)
+}
+
+func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
+	if a.StartedWorkspaceID == nil {
+		return a.CommandID != nil
+	}
+	return *a.StartedWorkspaceID == rowID
+}
+
+func agentName(a store.AgentWorktree) string {
+	item := deref(a.EntityID)
+	if strings.TrimSpace(item) == "" {
+		item = a.WorkID
+	}
+	if item == "" {
+		return "agent " + a.ID.String()
+	}
+	return "agent " + a.ID.String() + " (work item " + item + ")"
+}
+
+func describe(c CleanupCheck) string {
+	var parts []string
+	if len(c.Dirty) > 0 {
+		parts = append(parts, "uncommitted changes in "+strings.Join(c.Dirty, ", "))
+	}
+	for _, u := range c.Unpushed {
+		on := " on a detached HEAD"
+		if u.Branch != "" {
+			on = " on " + u.Branch
+		}
+		parts = append(parts, fmt.Sprintf("%d unpushed commit(s) in %s%s", u.Commits, u.Repository, on))
+	}
+	if len(parts) == 0 {
+		return "nothing it could name"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// sortedIDs is a stable order for logs.
+func sortedIDs(ids []int64) []int64 {
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}

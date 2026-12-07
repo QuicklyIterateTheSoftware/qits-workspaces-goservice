@@ -9,6 +9,13 @@
 package contracts_test
 
 import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
@@ -16,8 +23,12 @@ import (
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
+	"qits.wohlben.eu/qits-system-golib/leasepact"
+	"qits.wohlben.eu/qits-system-golib/targetevents"
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
@@ -32,14 +43,139 @@ func TestOpenAPI(t *testing.T) {
 	})
 }
 
-// ownPacts are this service's calls to other services: all of them made by
-// the platform libraries, so all of them are the libraries' kits, built from
-// the providers' golden masters (their modules in go.mod).
+// ownPacts are this service's calls to other services, built from the
+// providers' golden masters (their modules in go.mod): the libraries' kits
+// (auth, eventstream with the lifecycle's durable listeners, the leases
+// client) and the workspace tokens the lifecycle mints at qits-idp.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	return []contracts.ConsumerPact{
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint}),
-		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{Publish: eventstream.PactPublish, Body: eventstream.PactEventBody}),
+		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
+			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody,
+			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
+			Listeners: []contracts.CatchUpListener{
+				{ConsumerID: lifecycle.LeaseListenerID, Names: []string{targetevents.NameTargetLeaseChanged}},
+				{ConsumerID: lifecycle.LoginListenerID, Names: []string{targetevents.NameTargetLoginChanged}},
+			},
+		}),
+		systemPact(t),
+		tokensPact(t),
 	}
+}
+
+// The calls the lifecycle makes through the leases client (qits-3341).
+var leaseCalls = []leasepact.Call{
+	leasepact.CreateLease, leasepact.GetLease, leasepact.EndLease, leasepact.ListLeases,
+	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.ListTargets,
+}
+
+// systemPact is the lifecycle's calls to qits-system, by what makes them.
+func systemPact(t *testing.T) contracts.ConsumerPact {
+	var (
+		start     = contracts.OnOperation("ensureWorkspaceContainer")
+		stop      = contracts.OnOperation("stopWorkspaceContainer")
+		remove    = contracts.OnOperation("deleteWorkspaceContainer")
+		reconcile = contracts.OnSchedule("TargetLeaseEvents.reconcile")
+		sweep     = contracts.OnSchedule("StaleResolverSweep.sweep")
+		logins    = contracts.OnSchedule("TargetLoginEvents.reconcile")
+	)
+	return leasepact.Pact(t, systemgoldenmasters.FS,
+		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.CreateLease},
+		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.GetLease},
+		leasepact.Row{Trigger: reconcile, State: leasepact.QueuedWorkspaceLease, Call: leasepact.ListLeases},
+		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
+		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
+		leasepact.Row{Trigger: stop, State: leasepact.QueuedWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice"},
+		leasepact.Row{Trigger: stop, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice"},
+		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "delete-container by alice"},
+		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
+		leasepact.Row{Trigger: remove, State: leasepact.UnusedWorkspaceWorkVolume, Call: leasepact.PurgeWorkVolume},
+		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
+		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.RefreshLease},
+		leasepact.Row{Trigger: logins, State: leasepact.DeclaredTarget, Call: leasepact.ListTargets},
+	)
+}
+
+// tokensPact is the lifecycle's own calls to qits-idp (TokenClient): the
+// workspace token a start mints, its delete, and the list the commission
+// reconcile reads.
+func tokensPact(t *testing.T) contracts.ConsumerPact {
+	idp := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
+	basic := map[string]string{"Authorization": "{authorization}"}
+	client := func(op contracts.Operation) (*lifecycle.TokenClient, error) {
+		id, secret, err := basicCredential(op.Params["authorization"])
+		return &lifecycle.TokenClient{ClientID: id, ClientSecret: secret, HTTP: http.DefaultClient}, err
+	}
+	deleted := func(variant, state string) contracts.GoldenRow {
+		return contracts.GoldenRow{
+			Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: state, OperationID: "deleteToken", Variant: variant,
+			Client: "internal/lifecycle.TokenClient.Delete", RequestHeaders: basic,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				c.Delete(ctx, op.Params["tokenId"])
+				return nil
+			},
+		}
+	}
+	return idp.Pact(t, "qits-workspaces-goservice", nil,
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a workspace's token being commissioned to push nothing",
+			OperationID: "commissionToken", Client: "internal/lifecycle.TokenClient.commissionOnce", RequestHeaders: basic,
+			Consumes: []string{"tokenId", "token", "subject"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				row, err := strconv.ParseInt(op.Params["workspaceId"], 10, 64)
+				if err != nil {
+					return err
+				}
+				tok, err := c.Commission(ctx, row, op.Params["projectId"])
+				if err == nil && (tok.ID == "" || tok.Value == "") {
+					err = errors.New("the commissioned token names no id or value")
+				}
+				return err
+			},
+		},
+		deleted("(a held token)", "a commissioned token"),
+		deleted("(a token already gone)", "no commissioned token with the given id"),
+		contracts.GoldenRow{
+			Trigger: contracts.OnSchedule("CommissionReconciler.reapWorkspaceTokens"), State: "a commissioned token",
+			OperationID: "listTokens", Client: "internal/lifecycle.TokenClient.List", RequestHeaders: basic,
+			Consumes: []string{"$[*].tokenId", "$[*].contextKind", "$[*].contextId", "$[*].createdAt"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				list, err := c.List(ctx)
+				if err == nil && len(list) == 0 {
+					err = errors.New("the token list is empty")
+				}
+				return err
+			},
+		},
+	)
+}
+
+// basicCredential is the client id and secret of an HTTP Basic authorization.
+func basicCredential(authorization string) (string, string, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(authorization, "Basic "))
+	if err != nil {
+		return "", "", err
+	}
+	id, secret, ok := strings.Cut(string(raw), ":")
+	if !ok {
+		return "", "", fmt.Errorf("no client id and secret in %q", authorization)
+	}
+	return id, secret, nil
 }
 
 func TestOwnPacts(t *testing.T) {
@@ -50,5 +186,9 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
+		"internal/lifecycle.RepositoryClient.Find": "qits-projects publishes its golden masters for maven and npm only, " +
+			"so no Go pact can be built from them; qits-3341 reports the gap: qits-projects-service adds go to golden-masters.packages",
+	}})
 }
