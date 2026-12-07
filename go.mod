@@ -8,9 +8,9 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	qits.wohlben.eu/qits-events-golden-masters v0.20261205.183202
-	qits.wohlben.eu/qits-eventstream-golib v0.20261207.115706
+	qits.wohlben.eu/qits-eventstream-golib v0.20261207.155929
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261205.183906
-	qits.wohlben.eu/qits-integrations-golib v0.20261207.115625
+	qits.wohlben.eu/qits-integrations-golib v0.20261207.155944
 	qits.wohlben.eu/qits-system-golden-masters v0.20261207.143814
 	qits.wohlben.eu/qits-system-golib v0.20261207.125146
 )
