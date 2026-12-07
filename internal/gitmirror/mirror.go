@@ -171,7 +171,7 @@ func (m *Mirror) cloneMirror(ctx context.Context) error {
 	// --mirror sets refs/*:refs/* as the fetch refspec, so branches and
 	// tags stay the host's: the release flow's "does this tag exist" needs
 	// the tags.
-	res, err := m.wire(ctx, "Could not clone the mirror of "+m.repoID, "", "clone", "--mirror", "--quiet", url, m.gitDir)
+	res, err := m.wire(ctx, "Could not clone the mirror of "+m.repoID, "", "clone", "--mirror", "--quiet", "--end-of-options", url, m.gitDir)
 	if err != nil {
 		_ = os.RemoveAll(m.gitDir)
 		return err
@@ -190,7 +190,7 @@ func (m *Mirror) fetch(ctx context.Context) error {
 	if err != nil {
 		return fail("Could not fetch the mirror of "+m.repoID, err)
 	}
-	res, err := m.wire(ctx, "Could not fetch the mirror of "+m.repoID, m.gitDir, "fetch", "--prune", "--quiet", url, "+refs/*:refs/*")
+	res, err := m.wire(ctx, "Could not fetch the mirror of "+m.repoID, m.gitDir, "fetch", "--prune", "--quiet", "--end-of-options", url, "+refs/*:refs/*")
 	if err != nil {
 		return err
 	}
@@ -208,6 +208,9 @@ func (m *Mirror) fetch(ctx context.Context) error {
 func (m *Mirror) RemoteBranchSha(ctx context.Context, branch string) (string, error) {
 	if strings.TrimSpace(branch) == "" || strings.HasPrefix(branch, "-") {
 		return "", nil
+	}
+	if err := checkRefName("branch", branch); err != nil {
+		return "", err
 	}
 	url, err := m.set.opts.Remotes.FetchURL(ctx, m.repoID)
 	if err != nil {
@@ -243,7 +246,7 @@ func (m *Mirror) RemoteBranches(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, fail(what, err)
 	}
-	res, err := m.wire(ctx, what, "", "ls-remote", "--heads", url)
+	res, err := m.wire(ctx, what, "", "ls-remote", "--heads", "--end-of-options", url)
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +268,9 @@ func (m *Mirror) RemoteBranches(ctx context.Context) ([]string, error) {
 // Resolve is the sha a revision names in the mirror, or "" when it names
 // nothing there.
 func (m *Mirror) Resolve(ctx context.Context, rev string) (string, error) {
+	if err := checkRev(rev); err != nil {
+		return "", err
+	}
 	res, err := m.local(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", rev)
 	if err != nil {
 		return "", err
@@ -277,6 +283,9 @@ func (m *Mirror) Resolve(ctx context.Context, rev string) (string, error) {
 
 // IsAncestor reports whether ancestor is reachable from descendant.
 func (m *Mirror) IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
+	if err := checkRevs(ancestor, descendant); err != nil {
+		return false, err
+	}
 	res, err := m.local(ctx, "merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant)
 	if err != nil {
 		return false, err
@@ -287,8 +296,14 @@ func (m *Mirror) IsAncestor(ctx context.Context, ancestor, descendant string) (b
 // AheadBehind is how far branch is ahead of and behind parent, both named
 // as in the mirror. Unknown when git cannot resolve one of them.
 func (m *Mirror) AheadBehind(ctx context.Context, parent, branch string) (AheadBehind, error) {
+	if err := checkRevs(parent, branch); err != nil {
+		return Unknown(), err
+	}
+	if strings.Contains(parent, "..") || strings.Contains(branch, "..") {
+		return Unknown(), fail("A side of an ahead/behind count cannot itself be a range", nil)
+	}
 	// `--left-right --count A...B` prints "<behind>\t<ahead>".
-	res, err := m.local(ctx, "rev-list", "--left-right", "--count", parent+"..."+branch)
+	res, err := m.local(ctx, "rev-list", "--left-right", "--count", "--end-of-options", parent+"..."+branch)
 	if err != nil {
 		return Unknown(), err
 	}
@@ -311,6 +326,9 @@ func (m *Mirror) AheadBehind(ctx context.Context, parent, branch string) (AheadB
 // object store with no worktree (merge-tree --write-tree). Exit 1 is a
 // conflict, an answer; any other failure is an *Error.
 func (m *Mirror) PreviewMerge(ctx context.Context, target, source string) (MergeOutcome, error) {
+	if err := checkRevs(target, source); err != nil {
+		return MergeOutcome{}, err
+	}
 	res, err := m.local(ctx, "merge-tree", "--write-tree", "--name-only", "--end-of-options", target, source)
 	if err != nil {
 		return MergeOutcome{}, err
@@ -351,6 +369,9 @@ func (m *Mirror) Push(ctx context.Context, spec PushSpec) (PushOutcome, error) {
 // the one place the causation header is added.
 func (m *Mirror) push(ctx context.Context, dir string, spec PushSpec) (PushOutcome, error) {
 	what := "The push to " + m.repoID + " failed"
+	if err := checkSpec(spec); err != nil {
+		return PushOutcome{}, err
+	}
 	url, err := m.set.opts.Remotes.PushURL(ctx, m.repoID)
 	if err != nil {
 		return PushOutcome{}, fail(what, err)
@@ -366,7 +387,7 @@ func (m *Mirror) push(ctx context.Context, dir string, spec PushSpec) (PushOutco
 	if spec.Atomic {
 		args = append(args, "--atomic")
 	}
-	args = append(args, url)
+	args = append(args, "--end-of-options", url)
 	for _, ref := range spec.Refs {
 		args = append(args, ref.refspec())
 	}
@@ -385,11 +406,19 @@ func (m *Mirror) push(ctx context.Context, dir string, spec PushSpec) (PushOutco
 // not sha: the mirror was just refreshed, and an old tip would be refused
 // rather than brought back.
 func (m *Mirror) CreateBranch(ctx context.Context, branch, from string) (PushOutcome, error) {
+	for _, name := range []string{branch, from} {
+		if err := checkRefName("branch", name); err != nil {
+			return PushOutcome{}, err
+		}
+	}
 	return m.Push(ctx, Push(Branch("refs/heads/"+from, branch)))
 }
 
 // DeleteBranch deletes a branch on the git host.
 func (m *Mirror) DeleteBranch(ctx context.Context, branch string) (PushOutcome, error) {
+	if err := checkRefName("branch", branch); err != nil {
+		return PushOutcome{}, err
+	}
 	return m.Push(ctx, Push(DeleteBranch(branch)))
 }
 
@@ -414,7 +443,13 @@ func causeHeaderFor(cause string) string {
 // leftover registration or directory of the same name (a crashed run) is
 // pruned first. Close it on every path.
 func (m *Mirror) Worktree(ctx context.Context, name, atRef string) (*Worktree, error) {
-	path := filepath.Join(m.worktreeRoot, slug(name))
+	if err := checkRev(atRef); err != nil {
+		return nil, err
+	}
+	path, err := m.worktreePath(name)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(m.worktreeRoot, 0o755); err != nil {
 		return nil, fail("Could not create the worktree directory "+m.worktreeRoot, err)
 	}
@@ -427,7 +462,7 @@ func (m *Mirror) Worktree(ctx context.Context, name, atRef string) (*Worktree, e
 			return nil, err
 		}
 	}
-	res, err := m.local(ctx, "worktree", "add", "--detach", path, atRef)
+	res, err := m.local(ctx, "worktree", "add", "--detach", "--end-of-options", path, atRef)
 	if err != nil {
 		return nil, err
 	}
@@ -442,16 +477,36 @@ var slugPattern = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // slug makes a branch name ("task/one") a directory name ("task-one").
 func slug(name string) string { return slugPattern.ReplaceAllString(name, "-") }
 
+// worktreePath is where the worktree of name goes: a direct child of the
+// worktree root, never the root or above it. A Worktree deletes what is at
+// this path, so a name that slugs to "", "." or ".." is refused.
+func (m *Mirror) worktreePath(name string) (string, error) {
+	s := slug(name)
+	if strings.Trim(s, ".") == "" {
+		return "", fail(fmt.Sprintf("%q cannot name a worktree", name), nil)
+	}
+	path := filepath.Join(m.worktreeRoot, s)
+	rel, err := filepath.Rel(m.worktreeRoot, path)
+	if err != nil || rel != s || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fail(fmt.Sprintf("%q cannot name a worktree", name), nil)
+	}
+	return path, nil
+}
+
 func (m *Mirror) removeWorktree(ctx context.Context, path string) {
-	_, _ = m.local(ctx, "worktree", "remove", "--force", path)
+	_, _ = m.local(ctx, "worktree", "remove", "--force", "--end-of-options", path)
 	_ = os.RemoveAll(path)
 	_, _ = m.local(ctx, "worktree", "prune")
 }
 
 // DeleteLocalTag drops a tag from the mirror only: so a run that tagged and
 // then failed to push does not refuse the next try at the same version.
-func (m *Mirror) DeleteLocalTag(ctx context.Context, tag string) {
-	_, _ = m.local(ctx, "tag", "-d", tag)
+func (m *Mirror) DeleteLocalTag(ctx context.Context, tag string) error {
+	if err := checkRefName("tag", tag); err != nil {
+		return err
+	}
+	_, _ = m.local(ctx, "tag", "-d", "--end-of-options", tag)
+	return nil
 }
 
 // --- plumbing ---

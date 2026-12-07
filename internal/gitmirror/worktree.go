@@ -43,6 +43,9 @@ func (w *Worktree) MergeAndCommit(ctx context.Context, source, message string, i
 }
 
 func (w *Worktree) merge(ctx context.Context, id Identity, verb []string, source, message string) (MergeOutcome, error) {
+	if err := checkRev(source); err != nil {
+		return MergeOutcome{}, err
+	}
 	args := append(id.inlineArgs(), verb...)
 	if message != "" {
 		args = append(args, "-m", message)
@@ -105,7 +108,10 @@ func (w *Worktree) Commit(ctx context.Context, subject, body string, id Identity
 // Tag makes an annotated tag named exactly name on HEAD, in the mirror only;
 // nobody sees it before a push. A name already taken is AlreadyExists.
 func (w *Worktree) Tag(ctx context.Context, name, message string, id Identity) (TagOutcome, error) {
-	args := append(id.inlineArgs(), "tag", "-a", name, "-m", message, "HEAD")
+	if err := checkRefName("tag", name); err != nil {
+		return TagOutcome{}, err
+	}
+	args := append(id.inlineArgs(), "tag", "-a", "-m", message, "--end-of-options", name, "HEAD")
 	res, err := w.run(ctx, id.env(), args...)
 	if err != nil {
 		return TagOutcome{}, err
