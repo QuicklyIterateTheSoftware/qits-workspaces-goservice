@@ -1,6 +1,6 @@
 {
   "formatVersion": 2,
-  "application": "qits-workspaces-goservice",
+  "application": "qits-workspaces",
   "entities": [
     {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentBranch",
