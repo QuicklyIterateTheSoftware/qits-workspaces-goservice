@@ -114,7 +114,7 @@ func (i *Idp) MintWith(t testing.TB, more map[string]any, roles ...string) strin
 //
 // Its workspace ids start at 1, as the Java service's do: the golden masters
 // are Java's and name row 1. The shipped schema starts them at 1000000
-// (V0003, the drain of qits-3350); ShippedDatabase keeps that.
+// (V0003); ShippedDatabase keeps that.
 func Database(t testing.TB) *db.Pool {
 	t.Helper()
 	pool := ShippedDatabase(t)

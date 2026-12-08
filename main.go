@@ -29,7 +29,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/drain"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
@@ -154,14 +153,6 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Run(sweepCtx)
 
-	// The drain in front of the Java service (qits-3350, temporary): off without
-	// QITS_WORKSPACES_JAVA_URL.
-	if d.Drain, err = drain.FromEnv(drain.Options{Tokens: tokens, DB: pool, Log: logs.Logger("drain"),
-		Processes: func(id string) bool { _, ok := life.Processes.Find(id); return ok },
-		Nonces:    d.Daemons.Tunnels.Holds}); err != nil {
-		return err
-	}
-
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
 	probes.AddReadiness("eventstream database", esdb.Ping)
@@ -192,6 +183,5 @@ func run(ctx context.Context, listening func(net.Addr)) error {
 }
 
 // Publisher names this service on every event it publishes: its application
-// name, fixed, so the Java and the Go service's events can be told apart
-// while both run.
+// name, fixed.
 const Publisher = "qits-workspaces-goservice"

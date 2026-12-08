@@ -89,7 +89,7 @@ func TestLifecycleDefaults(t *testing.T) {
 	}
 	l := c.Lifecycle
 	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
-		l.DaemonHost != "workspaces-go" || l.ImageVersion != WorkspaceImageVersion || l.Timezone != "UTC" ||
+		l.DaemonHost != "workspaces" || l.ImageVersion != WorkspaceImageVersion || l.Timezone != "UTC" ||
 		!l.AutoPush || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second {

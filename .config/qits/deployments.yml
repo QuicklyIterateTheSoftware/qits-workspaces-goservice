@@ -6,9 +6,7 @@
 # qits_workspaces_goservice_eventstream, idp client <env>-qits-workspaces-goservice). Nothing of the
 # Java service's databases is reused (owner ruling 2026-12-04).
 
-# THE FRONT WHILE BOTH SERVICES RUN (epic qits-3328, qits-3335): this service holds
-# workspaces.qits.<domain>. It forwards what the Java service still owns to
-# workspaces-java.qits.<domain> (QITS_WORKSPACES_JAVA_URL, a deployment setting).
+# The host workspaces.qits.<domain> (qits-3352): this service answers every workspaces API itself.
 host: workspaces
 
 # The Java service's prefix: /workspaces/api (REST), /workspaces/q (health, OpenAPI), and the
