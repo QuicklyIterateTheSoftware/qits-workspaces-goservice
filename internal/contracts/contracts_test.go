@@ -105,7 +105,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		lookbackPact(t),
 		projectsPact(t),
 		daemonPact(t),
-		togglesPact(t),
 		ciPact(t),
 		certificatesPact(t),
 	}
@@ -318,15 +317,6 @@ func TestEveryCallHasAPact(t *testing.T) {
 		}
 	}
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
-		// The drain (qits-3350): temporary, goes with the Java service at the cutover, qits-3336.
-		"internal/drain.Drain.ask": "the drain's merged lists: the caller's own request, sent to the Java " +
-			"qits-workspaces-service unchanged (as are its forwards). No pact: the Java service is being retired, and " +
-			"the drain goes with it (qits-3336)",
-		"internal/drain.Drain.openStream": "the drain's fan-in of the Java service's global event stream, with the " +
-			"caller's own headers. No pact: the Java service is being retired, and the drain goes with it (qits-3336)",
-		"internal/drain.Drain.javaAgentState": "the drain asks the Java service whether a work item has a live agent " +
-			"(GET agent-dispatches/references) before a dispatch. No pact: the Java service is being retired, and the " +
-			"drain goes with it (qits-3336)",
 		"trust.NewAnchors": "the platform CA bundle for a new lease's QITS_TRUST_ANCHORS (GET /certificates/api/anchors, " +
 			"open to any caller, as the Java service's qits-trust-core reads it). qits-certificates publishes its golden " +
 			"masters for maven only, and qits-integrations-golib has no kit for it yet",

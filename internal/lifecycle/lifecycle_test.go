@@ -119,7 +119,7 @@ func TestStartAsksForALease(t *testing.T) {
 	}
 	env := req.Spec.Env
 	want := map[string]string{
-		"QITS_WORKSPACE_DAEMON_URL":           "wss://workspaces-go.qits." + lt.Domain + "/workspaces/daemon/" + id,
+		"QITS_WORKSPACE_DAEMON_URL":           "wss://workspaces.qits." + lt.Domain + "/workspaces/daemon/" + id,
 		"QITS_WORKSPACE_DAEMON_API_BASE_PATH": "/workspaces/container/" + id + "/",
 		"QITS_WORKSPACE_DAEMON_PROJECT_ID":    lt.ProjectID,
 		"QITS_WORKSPACE_DAEMON_REPO_NAME":     "invoices",

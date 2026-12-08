@@ -9,9 +9,7 @@ roles as the Java service does, and answers each route with 501 until the task t
 route lands. The schema and its queries are in place (qits-3340); see "Database". The workspace
 lifecycle is in place (qits-3341); see "Workspace lifecycle".
 
-It serves `workspaces.qits.<domain>` and, while the Java service still runs on
-`workspaces-java.qits.<domain>`, forwards to it what it still owns (see "The drain"). The deployment
-sets `QITS_WORKSPACES_DAEMON_HOST=workspaces` and `QITS_WORKSPACES_JAVA_URL`.
+It serves `workspaces.qits.<domain>` and answers every route itself (qits-3352).
 
 ## Routes
 
@@ -59,7 +57,7 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_DOMAIN` | The public domain. A workspace container dials home to `wss://<daemon host>.qits.<domain>`; with no public domain every start fails `EDGE_PLANE_UNCONFIGURED`. |
 | `QITS_SYSTEM_URL`, `QITS_PROJECTS_URL` | qits-system's and qits-projects' origins. Default `https://system.qits.<domain>`, `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
-| `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces-go`. |
+| `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces`. |
 | `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the pinned daemon protocol version), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
 | `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
@@ -71,8 +69,6 @@ answers 501 with the Java service's error body,
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
 | `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
 | `QITS_TRUST_ANCHORS_URL` | Where the platform CA bundle is polled, for a new lease's `QITS_TRUST_ANCHORS` (as Java). Default `https://certificates.qits.<domain>/certificates/api/anchors`; with neither the setting nor `QITS_DOMAIN`, leases go without it. |
-| `QITS_WORKSPACES_JAVA_URL` | The Java service's origin, for the drain (below). Unset: no drain. |
-| `QITS_TOGGLES_URL` | qits-toggles' origin, read only with the drain. Default `https://toggles.qits.<domain>`; with the drain and neither the setting nor `QITS_DOMAIN` the start stops. |
 
 A missing required setting stops the start, with an error that names it. There is no flag that
 lets the service start without them.
@@ -198,25 +194,6 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
 
-## The drain from the Java service (temporary)
-
-While the Java qits-workspaces-service still runs, this service can stand in front of it
-(`internal/drain`, qits-3350; it goes at the cutover, qits-3336). It is on only when
-`QITS_WORKSPACES_JAVA_URL` is set; unset, nothing is forwarded and no toggle is read.
-
-- **Who owns what.** A workspace id below 1000000 is Java's: Go's start there (`V0003`). An agent,
-  wait, technical process or tunnel nonce this service does not hold is Java's. A request for a
-  Java-owned thing is forwarded unchanged (path, the caller's headers, bodies streamed both ways,
-  WebSocket upgrades and server-sent events too); `X-Qits-Drain: java` marks the answer.
-- **Lists** answer both services' items (`X-Qits-Drain: merged`): workspaces, the agent search,
-  dispatch references, history, the work-item workspaces, desk and project agent waits, pins. A
-  release that consumed a branch reaches both. The branch sweep runs once, on Java, with every Go
-  ACTIVE agent's branch kept. The global event stream carries Java's events too.
-- **New agents** go where the toggle `workspaces-go` says: on, here; off or unreadable, Java. A work
-  item with a live agent on one side stays on that side. Desk and project agent waits and the
-  capture follow the toggle too.
-- **Java unreachable**: a forward answers 502; a list answers the Go part with
-  `X-Qits-Drain: java-unreachable`.
 ## Waits (qits-3346)
 
 An agent, a project's desk or a project's long-running agent says which event it waits on. The
@@ -327,8 +304,7 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   read at qits-certificates (`trust.Anchors`; the PEM bodies in `internal/contracts/testdata/anchors`
   are the provider's fixture bundles, held to the recorded `ETag`), every call to qits-projects, and every call into a workspace daemon (through a fake daemon's tunnel;
   `agents.DaemonClient` makes the agent calls as the service does). `TestOwnPacts` writes `pacts/`;
-  `TestEveryCallHasAPact` fails on a call no pact covers. Excluded: the drain's calls to the Java
-  service, which go with it (qits-3336). The drain's toggle read has its pact, and goes at the cutover too.
+  `TestEveryCallHasAPact` fails on a call no pact covers.
 - **Entity docs**: see Database.
 
 Until the cutover (qits-3352) the application, the apidocs and the golden-master packages carry this

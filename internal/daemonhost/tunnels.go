@@ -222,15 +222,6 @@ func (t *Tunnels) daemonGone(workspaceID int64) {
 	}
 }
 
-// Holds reports whether nonce is one this service issued and still waits for. The drain
-// (qits-3350) sends any other dial-back to the Java service.
-func (t *Tunnels) Holds(nonce string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	_, ok := t.pending[nonce]
-	return ok
-}
-
 // Pending is the number of nonces waiting for their daemon.
 func (t *Tunnels) Pending() int {
 	t.mu.Lock()

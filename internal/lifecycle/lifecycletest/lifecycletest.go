@@ -445,7 +445,7 @@ type Env struct {
 // Settings are the Java defaults, with short waits for tests.
 func Settings() config.Lifecycle {
 	return config.Lifecycle{
-		Domain: Domain, DaemonHost: "workspaces-go", ImageVersion: config.WorkspaceImageVersion,
+		Domain: Domain, DaemonHost: "workspaces", ImageVersion: config.WorkspaceImageVersion,
 		Timezone: "UTC", DaemonAPIToken: "qits-workspace-daemon", AutoPush: true,
 		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,

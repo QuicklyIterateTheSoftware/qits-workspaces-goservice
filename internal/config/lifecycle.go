@@ -29,8 +29,8 @@ type Lifecycle struct {
 	// https://projects.qits.$QITS_DOMAIN).
 	ProjectsURL string
 	// DaemonHost is the host a workspace daemon dials home to, under
-	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces-go:
-	// this service's host while the Java service holds "workspaces").
+	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces: this
+	// service's host).
 	DaemonHost string
 	// ImageVersion is the workspace image's tag (QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE,
 	// default WorkspaceImageVersion).
@@ -66,7 +66,7 @@ type Lifecycle struct {
 func loadLifecycle() (Lifecycle, error) {
 	l := Lifecycle{
 		Domain:          get("QITS_DOMAIN", ""),
-		DaemonHost:      get("QITS_WORKSPACES_DAEMON_HOST", "workspaces-go"),
+		DaemonHost:      get("QITS_WORKSPACES_DAEMON_HOST", "workspaces"),
 		ImageVersion:    get("QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE", WorkspaceImageVersion),
 		Timezone:        get("QITS_WORKSPACES_TIMEZONE", "UTC"),
 		MemoryLimit:     get("QITS_WORKSPACES_MEMORY_LIMIT", "6g"),

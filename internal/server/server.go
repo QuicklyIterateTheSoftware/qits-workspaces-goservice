@@ -47,9 +47,8 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	// Every refusal of the daemon sockets and the proxies is logged, inside the drain: what Java
-	// answers is Java's to log.
-	watched := &refusal.Mux{Next: d.Drain.Mux(mux), Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
+	// Every refusal of the daemon sockets and the proxies is logged.
+	watched := &refusal.Mux{Next: mux, Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
 		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
 	api.Register(watched, d.Auth, handlers(d), tables...)
 }
