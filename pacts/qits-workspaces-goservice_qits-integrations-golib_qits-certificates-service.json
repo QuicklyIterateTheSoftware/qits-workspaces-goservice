@@ -1,0 +1,156 @@
+{
+  "consumer": {
+    "name": "qits-workspaces-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-certificates-service",
+            "operationId": "getAnchors"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "trust.Anchors.Run"
+          },
+          "qits-via": {
+            "artifact": "qits-integrations-golib",
+            "repository": "qits-integrations-golib",
+            "version": "v0.20261207.214426"
+          }
+        }
+      },
+      "description": "trust.Anchors.Run: getAnchors",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "one ACTIVE anchor",
+          "params": {
+            "activeAnchorId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "headers": {
+          "Accept": [
+            "application/x-pem-file"
+          ]
+        },
+        "method": "GET",
+        "path": "/certificates/api/anchors"
+      },
+      "response": {
+        "body": {
+          "content": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUI3VENDQVhPZ0F3SUJBZ0lSQUxkbmhlVHZBOUxmU3FnRHdEMUFVL1l3Q2dZSUtvWkl6ajBFQXdNd05qRU4KTUFzR0ExVUVDZ3dFY1dsMGN6RWxNQ01HQTFVRUF3d2NjV2wwY3lCd2JHRjBabTl5YlNCRFFTQmtaWFlnTWpBeQpOaTB4TVRBZUZ3MHlOakV3TXpFeU16VTFNREJhRncwek1URXhNREV3TURBd01EQmFNRFl4RFRBTEJnTlZCQW9NCkJIRnBkSE14SlRBakJnTlZCQU1NSEhGcGRITWdjR3hoZEdadmNtMGdRMEVnWkdWMklESXdNall0TVRFd2RqQVEKQmdjcWhrak9QUUlCQmdVcmdRUUFJZ05pQUFSTmtDcEZlM2crRDA2eGh0U291Zyt6eHlpVTEySXlKT2szc0NUdgpZREpKOStML1BDYml2bWw1T1lEbld0US82RG52K1o5TXpVa042Y0Q2clFsd25wU0x3QTJOR1F3U0llNytMZzVNCnZhM0tmMi9tTUxzWi9NNXlNZzNBQmo5M3UzcWpSVEJETUJJR0ExVWRFd0VCL3dRSU1BWUJBZjhDQVFBd0RnWUQKVlIwUEFRSC9CQVFEQWdFR01CMEdBMVVkRGdRV0JCVGFsek9PNUxQL2ZlYXdvTGtOMGZKZEFkajMrekFLQmdncQpoa2pPUFFRREF3Tm9BREJsQWpCeHRwQytQL0h1WDczaG41eHAyWmdkbWg4ZWJBbzR5cTdjUXFKQ29udFpEZytRCmRoZnNDdmhtdHdzRGRVRUZ0K29DTVFEaUpTOW9FZitWZDRHYytKWmk0Qm5iM1MxMnArOTFNb0llUFJva3g0ZDkKMG9EQlI3K0pkV1IrNDVGTXlnMVM3SHc9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K",
+          "contentType": "application/x-pem-file",
+          "encoded": "base64"
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-pem-file"
+          ],
+          "ETag": [
+            "\"31a1c4eb354d476295a941e578b9accf60b61c5d1c4d73325cbf70f40b7513d4\""
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-certificates-service",
+            "operationId": "getAnchors"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "trust.Anchors.Run"
+          },
+          "qits-via": {
+            "artifact": "qits-integrations-golib",
+            "repository": "qits-integrations-golib",
+            "version": "v0.20261207.214426"
+          }
+        }
+      },
+      "description": "trust.Anchors.Run: getAnchors",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "one ACTIVE and one PENDING anchor",
+          "params": {
+            "activeAnchorId": "00000000-0000-4000-8000-000000000001",
+            "pendingAnchorId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "headers": {
+          "Accept": [
+            "application/x-pem-file"
+          ]
+        },
+        "method": "GET",
+        "path": "/certificates/api/anchors"
+      },
+      "response": {
+        "body": {
+          "content": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUI3VENDQVhPZ0F3SUJBZ0lSQUxkbmhlVHZBOUxmU3FnRHdEMUFVL1l3Q2dZSUtvWkl6ajBFQXdNd05qRU4KTUFzR0ExVUVDZ3dFY1dsMGN6RWxNQ01HQTFVRUF3d2NjV2wwY3lCd2JHRjBabTl5YlNCRFFTQmtaWFlnTWpBeQpOaTB4TVRBZUZ3MHlOakV3TXpFeU16VTFNREJhRncwek1URXhNREV3TURBd01EQmFNRFl4RFRBTEJnTlZCQW9NCkJIRnBkSE14SlRBakJnTlZCQU1NSEhGcGRITWdjR3hoZEdadmNtMGdRMEVnWkdWMklESXdNall0TVRFd2RqQVEKQmdjcWhrak9QUUlCQmdVcmdRUUFJZ05pQUFSTmtDcEZlM2crRDA2eGh0U291Zyt6eHlpVTEySXlKT2szc0NUdgpZREpKOStML1BDYml2bWw1T1lEbld0US82RG52K1o5TXpVa042Y0Q2clFsd25wU0x3QTJOR1F3U0llNytMZzVNCnZhM0tmMi9tTUxzWi9NNXlNZzNBQmo5M3UzcWpSVEJETUJJR0ExVWRFd0VCL3dRSU1BWUJBZjhDQVFBd0RnWUQKVlIwUEFRSC9CQVFEQWdFR01CMEdBMVVkRGdRV0JCVGFsek9PNUxQL2ZlYXdvTGtOMGZKZEFkajMrekFLQmdncQpoa2pPUFFRREF3Tm9BREJsQWpCeHRwQytQL0h1WDczaG41eHAyWmdkbWg4ZWJBbzR5cTdjUXFKQ29udFpEZytRCmRoZnNDdmhtdHdzRGRVRUZ0K29DTVFEaUpTOW9FZitWZDRHYytKWmk0Qm5iM1MxMnArOTFNb0llUFJva3g0ZDkKMG9EQlI3K0pkV1IrNDVGTXlnMVM3SHc9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0KLS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUI3VENDQVhPZ0F3SUJBZ0lSQUtMWnk3Y29RZXRWR2FrMkd1MEVkSWN3Q2dZSUtvWkl6ajBFQXdNd05qRU4KTUFzR0ExVUVDZ3dFY1dsMGN6RWxNQ01HQTFVRUF3d2NjV2wwY3lCd2JHRjBabTl5YlNCRFFTQmtaWFlnTWpBeQpOaTB4TVRBZUZ3MHlOakV4TVRreU16VTFNREJhRncwek1URXhNakF3TURBd01EQmFNRFl4RFRBTEJnTlZCQW9NCkJIRnBkSE14SlRBakJnTlZCQU1NSEhGcGRITWdjR3hoZEdadmNtMGdRMEVnWkdWMklESXdNall0TVRFd2RqQVEKQmdjcWhrak9QUUlCQmdVcmdRUUFJZ05pQUFSV3MzT1RXaHpoSFQyN2Rpb094N3N1WFFhOHlhTGdaUkRRZ05iRQpsNmlYdVFrcnRESG1ENGxPRWc5MjRnckl2RkFjWk5adlBReFB4amJLRXhhcU9vTG5OOU4rQkFrYzRNS1pucnAzCjVTYnBjRWdma1lvK1plQmIreks2cHM3ejRMeWpSVEJETUJJR0ExVWRFd0VCL3dRSU1BWUJBZjhDQVFBd0RnWUQKVlIwUEFRSC9CQVFEQWdFR01CMEdBMVVkRGdRV0JCUTJaT1ZCL0w3MnhUb29hMlZPN3Z2dGgwQkw2akFLQmdncQpoa2pPUFFRREF3Tm9BREJsQWpBMDQ3MlJZdlEyc1lNcG9CdmZhbnZ2Ni9mZG1zK0pTU2NWTDAxcUdWM24zV0pzClVsSTFoTXdJVVo3WVhOejF1emNDTVFDRkFzWDBoZTJpc3Y3R3REazA3dURmbFB5em01Z1NwQS9JOXgyWGVyUHcKdHlwZ3dGNFBOVEtVUjBzaHYwczQyaTQ9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K",
+          "contentType": "application/x-pem-file",
+          "encoded": "base64"
+        },
+        "headers": {
+          "Content-Type": [
+            "application/x-pem-file"
+          ],
+          "ETag": [
+            "\"0386208fb66584977db21cc66619079064b71348d8fb3eaa57edfc7931670bdc\""
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "ETag": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": ".+"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-certificates-service"
+  }
+}

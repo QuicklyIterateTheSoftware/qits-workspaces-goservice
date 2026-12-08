@@ -11,6 +11,8 @@ require (
 	go.opentelemetry.io/contrib/bridges/otelslog v0.20.1
 	go.opentelemetry.io/otel v1.46.0
 	go.opentelemetry.io/otel/sdk/log v0.22.0
+	qits.wohlben.eu/qits-certificates-golden-masters v0.20261208.92232
+	qits.wohlben.eu/qits-ci-golden-masters v0.20261207.230502
 	qits.wohlben.eu/qits-events-golden-masters v0.20261205.183202
 	qits.wohlben.eu/qits-eventstream-golib v0.20261207.155929
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261205.183906
@@ -62,5 +64,4 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	qits.wohlben.eu/qits-ci-golden-masters v0.20261207.230502 // indirect
 )
