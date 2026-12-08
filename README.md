@@ -294,10 +294,16 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   qits-projects, qits-artifacts, qits-orchestrator, qits-platform-access). The provider states are
   Go (`states_test.go`, `provider_test.go`): each seeds a fresh database and fakes the peers.
 - **The golden masters**: `golden-masters/`, the Java set, replayed whole by `TestGoldenMasters`
-  with the Java recorder's freezing rules (`golden_test.go`), and published for maven, npm and go.
+  with the Java recorder's freezing rules (`golden_test.go`). The release publishes it, when it
+  changed, as application `qits-workspaces` (`eu.wohlben.qits:qits-workspaces-golden-masters`,
+  `@qits/workspaces-golden-masters` and the Go module
+  `qits.<QITS_DOMAIN>/qits-workspaces-golden-masters`), the Java service's names: this service
+  serves the `workspaces` host, and qits-ci accepts `qits-<host>` as the contracts application
+  (qits-3336). The packages published under `qits-workspaces-goservice` before that are not
+  published any more.
 - **The OpenAPI document**, `docs/openapi.yml`: the Java document. The four routes Java hides
   (`captureWork` and the three event streams) are left out (`api.Route.Hidden`). Served at
-  `/workspaces/q/openapi` and published as `@apidocs/qits-workspaces-goservice`. `TestOpenAPI`
+  `/workspaces/q/openapi` and published as `@apidocs/qits-workspaces` (qits-3336). `TestOpenAPI`
   holds it to the routes.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
@@ -308,7 +314,7 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   `TestEveryCallHasAPact` fails on a call no pact covers.
 - **Entity docs**: see Database.
 
-Until the cutover (qits-3352) the application, the apidocs and the golden-master packages carry this
-service's own name, because the Java service still owns `qits-workspaces`.
+The entity docs are bundled in `@contracts/qits-workspaces`. The deployed application keeps this
+repository's name, `qits-workspaces-goservice`.
 
 Rewrite the pacts with `QITS_GOLDEN_UPDATE=true go test ./internal/contracts/`, and review the diff.
