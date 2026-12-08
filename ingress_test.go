@@ -23,6 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -80,6 +81,12 @@ func deployer(t *testing.T) *testkit.Idp {
 	} {
 		t.Setenv(k, v)
 	}
+	// qits-certificates is out of reach, and its fetch spends no grant at
+	// the fake idp: the counts below are the gate's.
+	before := certificatesAPI
+	certificatesAPI = tlscert.Options{URL: "https://127.0.0.1:1/certificates/api/public-certificate",
+		AllowedHosts: []string{"https://127.0.0.1:1"}, Tokens: fixedToken("t")}
+	t.Cleanup(func() { certificatesAPI = before })
 	return idp
 }
 
@@ -438,7 +445,7 @@ func TestTheDeployersEnvironmentDecidesDirectIngress(t *testing.T) {
 		if err != nil {
 			return false, false, false, err
 		}
-		src, err := certificateFromEnv(cfg)
+		src, err := certificateFromEnv(cfg, fixedToken("t"))
 		if err != nil {
 			return false, false, false, err
 		}

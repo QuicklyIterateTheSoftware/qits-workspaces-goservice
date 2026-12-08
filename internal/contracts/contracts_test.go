@@ -30,6 +30,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/certificate"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -99,6 +100,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: lifecycle.LoginListenerID, Names: []string{targetevents.NameTargetLoginChanged}},
 				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
+				// The certificate held in memory (qits-3258).
+				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
 		}),
 		systemPact(t),

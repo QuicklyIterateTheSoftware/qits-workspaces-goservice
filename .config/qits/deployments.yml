@@ -29,13 +29,15 @@ health_path: /workspaces/q/health/ready
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false (all of it off) or
 # QITS_INGRESS_AUTH_ENABLED=false (the gate off) with `qits deployments settings set`.
 #
-# certificate_reload: restart. A swarm secret never changes inside a running task: the deployer
-# redeploys the service with the new certificate instead.
+# certificate_reload: memory (qits-3258). The service starts from the deployer's files and then
+# fetches each new certificate from qits-certificates (on its events and before the held one
+# expires) and serves it on the next handshake, so the deployer does not redeploy it for a new
+# certificate. Back to a redeploy per certificate: set `restart` and release.
 #
 # The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
 # this service's VIP. It needs these lines.
 tls: wildcard
-certificate_reload: restart
+certificate_reload: memory
 
 # START-FIRST: the migrations take a postgres advisory lock, and the transcript store on the
 # volume below is safe with two writers: each append takes a file lock and checks the size held
