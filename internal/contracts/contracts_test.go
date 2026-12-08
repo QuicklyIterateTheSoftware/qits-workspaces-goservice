@@ -107,6 +107,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		daemonPact(t),
 		togglesPact(t),
 		ciPact(t),
+		certificatesPact(t),
 	}
 }
 
@@ -310,6 +311,12 @@ func TestOwnPacts(t *testing.T) {
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
 	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
+	// qits-integrations-golib names no operation for trust.NewAnchors yet; certificatesPact holds getAnchors.
+	for i := range contracts.Libraries {
+		if contracts.Libraries[i].Name == "trust.NewAnchors" && len(contracts.Libraries[i].Operations) == 0 {
+			contracts.Libraries[i].Operations = []string{"getAnchors"}
+		}
+	}
 	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
 		// The drain (qits-3350): temporary, goes with the Java service at the cutover, qits-3336.
 		"internal/drain.Drain.ask": "the drain's merged lists: the caller's own request, sent to the Java " +

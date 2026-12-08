@@ -43,3 +43,4 @@ contracts:
     qits-workspace-daemon: { packages: [maven] }
     qits-toggles-service: { packages: [maven] }
     qits-ci-service: { packages: [maven] }
+    qits-certificates-service: { packages: [maven] }
