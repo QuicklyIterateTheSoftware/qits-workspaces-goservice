@@ -18,12 +18,14 @@ import (
 
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
+	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/health"
+	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	"qits.wohlben.eu/qits-system-golib/leasepact"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
@@ -88,7 +90,7 @@ func TestOpenAPI(t *testing.T) {
 // (auth, eventstream with the lifecycle's durable listeners, the leases
 // client) and the workspace tokens the lifecycle mints at qits-idp.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
-	return []contracts.ConsumerPact{
+	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint,
 			// The gate (qits-3260): a caller's client pair, and a qits_tok_ value.
 			Grant: auth.PactGrant, IntrospectToken: auth.PactIntrospectToken}),
@@ -111,7 +113,10 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		daemonPact(t),
 		ciPact(t),
 		certificatesPact(t),
-	}
+		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact
+		// file, since the same library makes both calls.
+		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
+	)
 }
 
 // lookbackPact is a declared wait's look-back (qits-3346, Java EventsLogPactTest): the recent

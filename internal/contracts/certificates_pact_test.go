@@ -15,7 +15,6 @@ import (
 	"github.com/pact-foundation/pact-go/v2/matchers"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
-	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 )
 
@@ -25,8 +24,7 @@ var anchorsStates = []struct{ name, file string }{
 	{"one ACTIVE and one PENDING anchor", "one-active-and-one-pending-anchor.pem"},
 }
 
-// certificatesPact is the platform CA bundle read at qits-certificates (qits-3451), and the
-// public certificate's fetch (qits-3258, below):
+// certificatesPact is the platform CA bundle read at qits-certificates (qits-3451):
 // trust.Anchors polls it for a new lease's QITS_TRUST_ANCHORS. The client asks for the PEM
 // form (Accept: application/x-pem-file) and reads the whole body and the ETag. The golden
 // masters record the JSON form only, so the PEM body comes from testdata: the provider's
@@ -68,10 +66,6 @@ func certificatesPact(t *testing.T) contracts.ConsumerPact {
 			},
 		})
 	}
-	// The certificate held in memory (qits-3258): tlscert's fetch of the public certificate, in
-	// the same pact file, since the same library makes both calls.
-	fetch := contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch})
-	p.Rows = append(p.Rows, fetch.Rows...)
 	return p
 }
 

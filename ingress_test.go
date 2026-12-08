@@ -81,12 +81,11 @@ func deployer(t *testing.T) *testkit.Idp {
 	} {
 		t.Setenv(k, v)
 	}
-	// qits-certificates is out of reach, and its fetch spends no grant at
-	// the fake idp: the counts below are the gate's.
-	before := certificatesAPI
-	certificatesAPI = tlscert.Options{URL: "https://127.0.0.1:1/certificates/api/public-certificate",
-		AllowedHosts: []string{"https://127.0.0.1:1"}, Tokens: fixedToken("t")}
-	t.Cleanup(func() { certificatesAPI = before })
+	// qits-certificates is at an address that may not get the bearer, so
+	// its fetch fails before a grant at the fake idp: the counts below are
+	// the gate's.
+	t.Setenv(tlscert.EnvURL, "https://127.0.0.1:1/certificates/api/public-certificate")
+	t.Setenv(tlscert.EnvAllowedHosts, "")
 	return idp
 }
 
@@ -405,7 +404,11 @@ func TestRunRefusesABrokenCertificate(t *testing.T) {
 		{"a pair that does not load", func(t *testing.T) map[string]string {
 			crt, _ := certificate(t)
 			return map[string]string{"QITS_TLS_CERT_FILE": crt, "QITS_TLS_KEY_FILE": crt}
-		}, "tlsserve"},
+		}, "not a usable certificate pair"},
+		{"a certificate file that cannot be read", func(t *testing.T) map[string]string {
+			_, key := certificate(t)
+			return map[string]string{"QITS_TLS_CERT_FILE": filepath.Join(t.TempDir(), "none"), "QITS_TLS_KEY_FILE": key}
+		}, "QITS_TLS_CERT_FILE"},
 		{"a TLS address that cannot be listened on", func(*testing.T) map[string]string {
 			return map[string]string{"QITS_HTTPS_ADDR": "127.0.0.1:not-a-port"}
 		}, "not-a-port"},
