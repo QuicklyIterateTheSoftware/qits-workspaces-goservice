@@ -106,6 +106,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		projectsPact(t),
 		daemonPact(t),
 		togglesPact(t),
+		ciPact(t),
 	}
 }
 
@@ -322,8 +323,5 @@ func TestEveryCallHasAPact(t *testing.T) {
 		"trust.NewAnchors": "the platform CA bundle for a new lease's QITS_TRUST_ANCHORS (GET /certificates/api/anchors, " +
 			"open to any caller, as the Java service's qits-trust-core reads it). qits-certificates publishes its golden " +
 			"masters for maven only, and qits-integrations-golib has no kit for it yet",
-		"internal/waits.getRun": "a wait's CI run at qits-ci (GET /ci/api/runs/{id}, qits-3346): qits-ci publishes " +
-			"its golden masters for maven and npm only. qits-ci-service-rr-512 (qits-3348) adds the Go module; the " +
-			"pact row replaces this exclusion once it is released",
 	}})
 }
