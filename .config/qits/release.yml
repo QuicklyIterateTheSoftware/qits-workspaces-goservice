@@ -5,32 +5,29 @@ archetype: go-service
 
 artifacts:
   - { type: docker, name: qits/qits-workspaces-goservice, sbom: .sbom/sbom.json }
-  # The OpenAPI document, under this service's own name while the Java service runs and owns
-  # @apidocs/qits-workspaces (the cutover, qits-3352, moves it). contracts.CheckOpenAPI
-  # (internal/contracts) keeps it in step with the routes.
-  - { type: docs, name: "@apidocs/qits-workspaces-goservice", path: docs/openapi.yml }
+  # The OpenAPI document, under the workspaces application's name (qits-3336).
+  # contracts.CheckOpenAPI (internal/contracts) keeps it in step with the routes.
+  - { type: docs, name: "@apidocs/qits-workspaces", path: docs/openapi.yml }
 
-# THE CONTRACTS, as the Java qits-workspaces-service declares them, because this service takes its
+# THE CONTRACTS, as the Java qits-workspaces-service declared them, because this service took its
 # place (qits-3348).
-# - application: this service's own while both services run: the Java service owns qits-workspaces,
-#   and two deployed applications cannot share one. At the cutover (qits-3352) this service takes
-#   qits-workspaces (application, golden-master and apidocs names), so the consumers keep getting
-#   them.
+# - application: qits-workspaces, the application whose host this service serves (qits-3336;
+#   qits-ci's release check, CiReleaseConsistency, accepts qits-<host>). So the golden masters are
+#   eu.wohlben.qits:qits-workspaces-golden-masters and @qits/workspaces-golden-masters, the names
+#   the Java service published, plus the Go module qits.<QITS_DOMAIN>/qits-workspaces-golden-masters,
+#   and the bundle is @contracts/qits-workspaces. The Java repository publishes none of them any more.
 # - provider: the consumers publish their pacts for qits-workspaces-service, so this service
 #   verifies those, as published (deployed and rollback versions): TestConsumerPacts.
-# - golden-masters: the Java service's set, replayed against this service (TestGoldenMasters) and
-#   packaged for now as eu.wohlben.qits:qits-workspaces-goservice-golden-masters,
-#   @qits/workspaces-goservice-golden-masters and the Go module
-#   qits.<QITS_DOMAIN>/qits-workspaces-goservice-golden-masters, each published only when its
-#   content changed. The consumers read the Java service's qits-workspaces-golden-masters until the
-#   cutover.
+# - golden-masters: the Java service's set, replayed against this service (TestGoldenMasters), each
+#   package published only when its content changed.
 # - entities, database: the entity docs, written from the migrations and the sqlc models by
 #   TestEntityExposure and TestEntityDiagram (internal/contracts) and bundled in
 #   @contracts/<application> by contract-docs.
 # - pacts: this service's own calls, packed as eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>:
-#   TestOwnPacts and the call guard TestEveryCallHasAPact (internal/contracts).
+#   TestOwnPacts and the call guard TestEveryCallHasAPact (internal/contracts). Pact packages are
+#   named by repository, so they keep this repository's name.
 contracts:
-  application: qits-workspaces-goservice
+  application: qits-workspaces
   provider: qits-workspaces-service
   golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   entities: docs/entities.json
