@@ -191,7 +191,8 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   followed. Writes run on one goroutine in arrival order, behind a bounded queue.
 - **Usage**: each assistant message is claimed once in `transcript_usage_message`; the newly
   claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
-  twins (`workQualifiedId`, the project slug) come through `transcripthost.Twins`, not wired yet.
+  twins (`workQualifiedId`, and `projectId` as the project slug) come through `transcripthost.Twins`,
+  the waits' qits-projects client (qits-3499).
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped.
