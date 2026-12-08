@@ -42,9 +42,8 @@ func TestMain(m *testing.M) {
 }
 
 // TestConsumerPacts verifies the pacts the consumers PUBLISHED for the
-// provider .config/qits/release.yml names (qits-workspaces-service, the Java
-// service's repository, whose place this service takes): every deployed and
-// rollback version.
+// provider .config/qits/release.yml names (qits-workspaces-goservice, this
+// repository): every deployed and rollback version.
 func TestConsumerPacts(t *testing.T) {
 	p := newFront(t)
 	// The verifier waits 10 s at most for a state; the first one starts the embedded Postgres,

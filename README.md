@@ -289,7 +289,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
 Full parity with the Java service (qits-3348). Declared in `.config/qits/release.yml` and checked by
 qits-integrations-golib's `contracts` package from `internal/contracts`:
 
-- **The consumers' pacts**: `provider: qits-workspaces-service`, the Java service's name, so
+- **The consumers' pacts**: `provider: qits-workspaces-goservice`, this repository, so
   `TestConsumerPacts` verifies the pacts the consumers published for it (landing app,
   qits-projects, qits-artifacts, qits-orchestrator, qits-platform-access). The provider states are
   Go (`states_test.go`, `provider_test.go`): each seeds a fresh database and fakes the peers.

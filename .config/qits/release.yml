@@ -16,8 +16,9 @@ artifacts:
 #   eu.wohlben.qits:qits-workspaces-golden-masters and @qits/workspaces-golden-masters, the names
 #   the Java service published, plus the Go module qits.<QITS_DOMAIN>/qits-workspaces-golden-masters,
 #   and the bundle is @contracts/qits-workspaces. The Java repository publishes none of them any more.
-# - provider: the consumers publish their pacts for qits-workspaces-service, so this service
-#   verifies those, as published (deployed and rollback versions): TestConsumerPacts.
+# - provider: the consumers publish their pacts for this repository, qits-workspaces-goservice
+#   (pacts are named by repository), and this service verifies those, as published (deployed and
+#   rollback versions): TestConsumerPacts.
 # - golden-masters: the Java service's set, replayed against this service (TestGoldenMasters), each
 #   package published only when its content changed.
 # - entities, database: the entity docs, written from the migrations and the sqlc models by
@@ -28,7 +29,7 @@ artifacts:
 #   named by repository, so they keep this repository's name.
 contracts:
   application: qits-workspaces
-  provider: qits-workspaces-service
+  provider: qits-workspaces-goservice
   golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   entities: docs/entities.json
   database: docs/database/
