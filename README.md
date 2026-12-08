@@ -323,12 +323,11 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   holds it to the routes.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
-  qits-idp, a wait's look-back at qits-events, every call to qits-projects, and every call into a
-  workspace daemon (through a fake daemon's tunnel; `agents.DaemonClient` makes the agent calls as
-  the service does). `TestOwnPacts` writes `pacts/`; `TestEveryCallHasAPact` fails on a call no
-  pact covers. Excluded: a wait's CI run (`waits.getRun`), until qits-ci publishes Go golden masters
-  (qits-ci-service-rr-512); and the drain's calls to the Java service, which go with it
-  (qits-3336). The drain's toggle read has its pact, and goes at the cutover too.
+  qits-idp, a wait's look-back at qits-events, a wait's CI run at qits-ci, every call to
+  qits-projects, and every call into a workspace daemon (through a fake daemon's tunnel;
+  `agents.DaemonClient` makes the agent calls as the service does). `TestOwnPacts` writes `pacts/`;
+  `TestEveryCallHasAPact` fails on a call no pact covers. Excluded: the drain's calls to the Java
+  service, which go with it (qits-3336). The drain's toggle read has its pact, and goes at the cutover too.
 - **Entity docs**: see Database.
 
 Until the cutover (qits-3352) the application, the apidocs and the golden-master packages carry this
