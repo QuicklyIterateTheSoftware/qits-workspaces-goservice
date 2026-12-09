@@ -1103,10 +1103,14 @@ func (s *Service) refreshNames(ctx context.Context) error {
 	return nil
 }
 
-// Selects tells whether some OPEN wait names the event: the listener's cheap
+// Selects tells whether some OPEN wait names the event, or the event may
+// declare or end a membership wait (derives): the listener's cheap
 // narrowing. Until the names were read once, and when they cannot be, it
 // selects, so the event is handled (and stays owed if that fails).
 func (s *Service) Selects(ctx context.Context, name string) bool {
+	if derives(name) {
+		return true
+	}
 	s.namesMu.Lock()
 	loaded := s.namesLoaded
 	s.namesMu.Unlock()
@@ -1161,8 +1165,16 @@ func (s *Service) Run(ctx context.Context) {
 // OnEvent matches an event against every OPEN wait of its name: each match is
 // closed MATCHED and its holder told. A second delivery finds the waits closed
 // and changes nothing. It answers how many matched with somebody to tell.
+//
+// An add's JOINED then declares its branch's membership wait, and a dropped
+// item ends its project agents' (qits-3636): after the match, so a wait
+// declared here is never matched by the event that declared it.
 func (s *Service) OnEvent(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string) (int, error) {
-	return s.match(ctx, eventID, name, occurredAt, payload, nil)
+	n, err := s.match(ctx, eventID, name, occurredAt, payload, nil)
+	if err != nil || !derives(name) {
+		return n, err
+	}
+	return n, s.derive(ctx, name, occurredAt, payload)
 }
 
 func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string, only *uuid.UUID) (int, error) {

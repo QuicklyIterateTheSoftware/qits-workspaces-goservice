@@ -32,7 +32,8 @@
     "On 2026-12-04 (qits-3038): qits-projects' RefinementRoomChanged.",
     "On 2026-12-05 (qits-3214): fields published but never transcribed, found by comparing live payloads: projectId (TargetLeaseChanged, DeploymentQueued, DeploymentStarted, DeploymentActive, DeploymentFailed; qits-2907), authorName and rootEntityId (EntityCommented), releaseRequestQualifiedId (SoftwareRelease) and deployHold (SoftwareRelease, SCMRelease). Pinning the foreign entries is qits-3226.",
     "On 2026-12-05 (qits-3226): the six events published but never catalogued, from their publishers' records on main and checked against live payloads: qits-projects' EntityCreated and EntityBlockChanged (bus package), qits-orchestrator's ProcessRunChanged and ProcessRunStepChanged (bus package), qits-system's TargetDeleted (targets events package) and qits-deployments' ApplicationRollbackRequested (deployments-events).",
-    "Since qits-3226 the wait door does not take this file alone: LiveEventFields admits a condition it refuses when a payload of that event published within qits.workspaces.waits.field-witness-window carries the path, and logs a WARN ('admitted on live evidence') naming the entry missing here. That WARN is the drift signal; transcribe what it names."
+    "Since qits-3226 the wait door does not take this file alone: LiveEventFields admits a condition it refuses when a payload of that event published within qits.workspaces.waits.field-witness-window carries the path, and logs a WARN ('admitted on live evidence') naming the entry missing here. That WARN is the drift signal; transcribe what it names.",
+    "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared."
   ],
   "events": {
     "BuildStatusChanged": {
@@ -144,6 +145,7 @@
       "title": "scalar"
     },
     "BranchDeliveryChanged": {
+      "addedBy": "scalar",
       "branch": "scalar",
       "changedAt": "scalar",
       "everywhere": "scalar",
