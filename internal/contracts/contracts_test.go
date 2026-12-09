@@ -325,9 +325,5 @@ func TestEveryCallHasAPact(t *testing.T) {
 			contracts.Libraries[i].Operations = []string{"getAnchors"}
 		}
 	}
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t), Excluded: map[string]string{
-		"trust.NewAnchors": "the platform CA bundle for a new lease's QITS_TRUST_ANCHORS (GET /certificates/api/anchors, " +
-			"open to any caller, as the Java service's qits-trust-core reads it). qits-certificates publishes its golden " +
-			"masters for maven only, and qits-integrations-golib has no kit for it yet",
-	}})
+	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
 }
