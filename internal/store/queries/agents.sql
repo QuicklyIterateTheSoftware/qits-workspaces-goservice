@@ -181,3 +181,11 @@ order by created_at desc;
 select commissioned_token_id::varchar from agent_worktree
 where state <> 'REMOVED' and commissioned_token_id is not null
 order by created_at;
+
+-- name: FindActiveAgentByTokenSubject :one
+-- The ACTIVE agent whose own credential has this subject: who added a branch to a release request
+-- (qits-3636). Newest first, should a subject ever be reused.
+select * from agent_worktree
+where commissioned_token_subject = @subject::text and state = 'ACTIVE'
+order by created_at desc
+limit 1;

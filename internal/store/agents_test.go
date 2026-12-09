@@ -151,6 +151,14 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 			t.Fatalf("token subject %s: %v %v", subject, on, err)
 		}
 	}
+	if a, err := q.FindActiveAgentByTokenSubject(ctx, "tok-agent-2"); err != nil || a.ID != running.ID {
+		t.Fatalf("active by token subject: %v %v", a.ID, err)
+	}
+	for _, subject := range []string{"tok-agent-gone", "nobody"} {
+		if _, err := q.FindActiveAgentByTokenSubject(ctx, subject); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("no ACTIVE agent holds %s: %v", subject, err)
+		}
+	}
 	queuedList, err := q.ListQueuedAgents(ctx)
 	must(t, "queued", err)
 	sameAgents(t, "queued", queuedList, queued)

@@ -33,6 +33,74 @@ func (q *Queries) ExistsLiveAgentWithTokenSubject(ctx context.Context, arg Exist
 	return exists, err
 }
 
+const findActiveAgentByTokenSubject = `-- name: FindActiveAgentByTokenSubject :one
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id from agent_worktree
+where commissioned_token_subject = $1::text and state = 'ACTIVE'
+order by created_at desc
+limit 1
+`
+
+// The ACTIVE agent whose own credential has this subject: who added a branch to a release request
+// (qits-3636). Newest first, should a subject ever be reused.
+func (q *Queries) FindActiveAgentByTokenSubject(ctx context.Context, subject string) (AgentWorktree, error) {
+	row := q.db.QueryRow(ctx, findActiveAgentByTokenSubject, subject)
+	var i AgentWorktree
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.WorkID,
+		&i.EntityID,
+		&i.TicketID,
+		&i.EpicID,
+		&i.WrapperBranch,
+		&i.Harness,
+		&i.State,
+		&i.RunState,
+		&i.SessionID,
+		&i.CommandID,
+		&i.EntityTitle,
+		&i.EntityStatus,
+		&i.EntityBlocked,
+		&i.BlockSource,
+		&i.BlockAuthor,
+		&i.PendingText,
+		&i.PendingCompact,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.GitRefs,
+		&i.WaitingSince,
+		&i.LastActivityAt,
+		&i.CleanupPromptedAt,
+		&i.ObsoleteAt,
+		&i.BranchConsumedAt,
+		&i.ConsumedVersion,
+		&i.ConsumedCommit,
+		&i.StartRefusal,
+		&i.StartRefusedAt,
+		&i.StartedWorkspaceID,
+		&i.NudgedAt,
+		&i.NudgeCount,
+		&i.BlockedAt,
+		&i.DeskAskedAt,
+		&i.AttentionCode,
+		&i.AttentionReason,
+		&i.AttentionSince,
+		&i.AttentionWaitID,
+		&i.PlacedAt,
+		&i.StartedAt,
+		&i.QueuedAt,
+		&i.ProvisionFailures,
+		&i.ProvisionFailureCause,
+		&i.ProvisionFailureSlots,
+		&i.CreatedAt,
+		&i.RemovedAt,
+		&i.CausationID,
+	)
+	return i, err
+}
+
 const findActiveAgentByWork = `-- name: FindActiveAgentByWork :one
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id from agent_worktree where work_id = $1 and state = 'ACTIVE'
 `
