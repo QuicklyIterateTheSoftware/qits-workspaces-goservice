@@ -125,7 +125,10 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 			// The daemon's bearer is this service's: set, never the caller's.
 			pr.Out.Header.Set("Authorization", "Bearer "+token)
 		},
-		// Streams (a command's log, a terminal) are written as they come.
+		// Streams (a command's log, a terminal) are written as they come. An upgrade is spliced
+		// with io.Copy, whose writes block until the kernel takes them, so a slow caller holds
+		// the copy and not the heap: no Java writeQueueFull gap here (qits-3605,
+		// TestContainerASlowTLSReaderHoldsABound).
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
