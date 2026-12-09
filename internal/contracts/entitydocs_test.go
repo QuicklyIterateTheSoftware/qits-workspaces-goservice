@@ -61,6 +61,8 @@ var entityDocs = entitydocs.Options{
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
 		"transcript_usage_message": entitydocs.Technical("The assistant messages already counted " +
 			"as usage, so each counts once per session; bookkeeping no API hands out"),
+		"thread_notice": entitydocs.Technical("The review-thread comment revisions each agent was told " +
+			"of, so it is told once (qits-3639); bookkeeping no API hands out"),
 	},
 }
 

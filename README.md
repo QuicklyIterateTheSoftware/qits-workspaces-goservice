@@ -238,7 +238,8 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 An agent, a project's desk or a project's long-running agent says which event it waits on. The
 service tells it when the event arrives, when the subject can no longer get there (BROKEN), or when
 the wait times out. A wait with no selection is a timer. Every wait ends: one with no timeout gets
-the platform's ceiling.
+the platform's ceiling. The one exception is a review thread's wait, which the platform declares
+with no expiry (see "Review threads").
 
 The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DELETE .../{waitId}`):
 
@@ -278,6 +279,29 @@ Settings:
 | `QITS_EVENTS_URL` | `https://events.qits.<domain>` | qits-events, for the look-back. |
 
 Durations take `15m`, `PT15M` or `P7D`.
+
+**Review threads (qits-3639).** qits-release-service publishes `ReleaseRequestThreadCommented` for
+every comment on a release request's review thread.
+
+- **The starter's wait**: the thread's first comment (`first=true`) declares, for its starter
+  (`startedBy`), a wait on `ReleaseRequestThreadResolved` with the groups `threadId=<id>
+  resolved=true` and `threadId=<id> requestEnded=true`, labelled `review thread <id> on <request>`.
+  The holder is the ACTIVE workspace agent whose credential the starter is, or a project agent
+  (`tok-project-agent-…`) for the item of an anchor branch it added (`anchorBranches[].addedBy` =
+  starter, `workQualifiedId` set); with no such branch a project agent gets none, which is logged.
+  It is a **lifetime** wait (`Declaration.Lifetime`): no expiry, so it never times out; it closes on
+  its match, when its agent leaves ACTIVE, or when its project agent's item drops. One per holder
+  and thread; a holder at the cap gets none, which is logged.
+- **Notices** (listener `qits-workspaces-goservice.ThreadNotices`, `internal/agents/threads.go`): the
+  turn ``(<author> commented on review thread <id> of <request>[ at <path>:<start>[-<end>]]; read it
+  with `qits release-request comments --request <request>`)`` (an edit: "edited a comment on") goes
+  to every recipient and anchor branch `addedBy` that is an ACTIVE workspace agent's subject, and,
+  for an anchor branch added by anybody else but a project agent, to the live agent of the item it
+  names. Each agent hears one revision of one comment once, never its own: `thread_notice` is
+  claimed in the transaction that appends the turn. When a comment has anchor branches and none of
+  them reached an agent (a project agent counts: qits-agents-service tells it),
+  `ReleaseRequestThreadUnattended` is published, once per revision, under an id the revision fixes.
+- `AgentRemoved` carries `tokenSubject`, the removed agent's credential subject.
 
 The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
 and attention re-evaluation are the waits' `Agents` port (`waits.go`).

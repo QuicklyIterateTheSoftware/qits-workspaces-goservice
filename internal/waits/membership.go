@@ -59,7 +59,7 @@ const (
 // derives tells whether the listener must take an event even when no OPEN
 // wait names it: an add may declare a wait, and a dropped item ends some.
 func derives(name string) bool {
-	return name == BranchDeliveryChanged || name == EntityTransitioned
+	return name == BranchDeliveryChanged || name == EntityTransitioned || name == ReleaseRequestThreadCommented
 }
 
 // derive is what an event does to membership waits. Only a failure worth
@@ -85,6 +85,11 @@ func (s *Service) derive(ctx context.Context, name string, occurredAt *time.Time
 			return nil
 		}
 		return s.declareMembership(ctx, javaTrim(addedBy), branch, repository, repoID)
+	case ReleaseRequestThreadCommented:
+		if occurredAt != nil && s.now().Sub(*occurredAt) > membershipFresh {
+			return nil
+		}
+		return s.declareThreadWait(ctx, obj)
 	case EntityTransitioned:
 		entities, _ := obj["entities"].([]any)
 		for _, e := range entities {
@@ -212,7 +217,9 @@ func (s *Service) declared(err error, addedBy, branch, repository string) error 
 }
 
 // endMembershipOfItem cancels the OPEN BRANCH waits project agents hold for a
-// dropped item: nobody is waiting on that delivery any more.
+// dropped item: nobody is waiting on that delivery any more. Their lifetime
+// waits (a review thread's, qits-3639) go too: with no expiry, nothing else
+// would end them for a holder that is gone.
 func (s *Service) endMembershipOfItem(ctx context.Context, workID uuid.UUID) error {
 	var closed []store.AgentWait
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -221,7 +228,7 @@ func (s *Service) endMembershipOfItem(ctx context.Context, workID uuid.UUID) err
 			return err
 		}
 		for _, o := range open {
-			if KindOf(o.SubjectKind) != KindBranch {
+			if KindOf(o.SubjectKind) != KindBranch && o.ExpiresAt != nil {
 				continue
 			}
 			w, err := q.LockWait(ctx, o.ID)

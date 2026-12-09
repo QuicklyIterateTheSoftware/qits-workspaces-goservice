@@ -128,6 +128,13 @@ type AgentWorktree struct {
 	CausationID              *uuid.UUID
 }
 
+type ThreadNotice struct {
+	CommentID string
+	Revision  int32
+	AgentID   uuid.UUID
+	NoticedAt time.Time
+}
+
 type TranscriptUsageMessage struct {
 	SessionID  string
 	MessageID  string

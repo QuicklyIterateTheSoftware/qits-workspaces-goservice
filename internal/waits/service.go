@@ -6,7 +6,8 @@
 // A wait is OPEN until it is MATCHED (an event, or a lookup of its subject),
 // TIMED_OUT (its expiry; a timer has nothing else), BROKEN or CANCELLED (by
 // its holder, or because its agent left ACTIVE). Every wait ends: one that
-// asks for no timeout gets the platform's ceiling (DefaultTimeout).
+// asks for no timeout gets the platform's ceiling (DefaultTimeout). Only a
+// wait the platform declares may have none (Declaration.Lifetime, qits-3639).
 //
 // How a close reaches its waiter:
 //   - an agent: the turn is appended to the agent's pending_text in the
@@ -212,6 +213,13 @@ type Declaration struct {
 	Label     *string
 	Selection *selection.Selection
 	Timeout   *jduration
+	// Lifetime (qits-3639) is a wait the platform declares on something
+	// that is certain to end, such as a review thread, which resolves or
+	// ends with its request: it has no expiry at all, so it never times out.
+	// It still closes on its match and when its holder goes (the sweep's
+	// inactive agents, a dropped item's project agent). No API declares
+	// one: a waiter's own wait always ends. It takes no timeout.
+	Lifetime bool
 }
 
 // validated is the label a wait is stored under, once its selection and
@@ -219,6 +227,9 @@ type Declaration struct {
 func validated(d Declaration, declaredAt time.Time) (string, error) {
 	if d.Selection == nil && d.Timeout == nil {
 		return "", badRequest(`A wait needs a selection: {"event": …, "when": […]}; or, for a timer, a timeout.`)
+	}
+	if d.Lifetime && (d.Selection == nil || d.Timeout != nil) {
+		return "", badRequest("A lifetime wait names a selection and no timeout.")
 	}
 	if d.Timeout != nil && !d.Timeout.positive() {
 		return "", badRequest("A timeout must be positive, got " + d.Timeout.String() + ".")
@@ -292,9 +303,12 @@ func optional(s string) *string {
 
 // insertParams is the row of a new wait; the holder fields are the caller's.
 func insertParams(id uuid.UUID, label string, d Declaration, subject Subject, declaredAt time.Time) store.InsertWaitParams {
-	expires := expiryOf(declaredAt, d.Timeout)
+	var expires *time.Time
+	if !d.Lifetime {
+		expires = ptr(expiryOf(declaredAt, d.Timeout))
+	}
 	return store.InsertWaitParams{ID: id, Label: label, Selection: selectionJSON(d.Selection), EventName: eventOf(d.Selection),
-		CreatedAt: declaredAt, ExpiresAt: &expires, ExpiryIsCeiling: d.Timeout == nil, SubjectKind: ptr(subject.Kind),
+		CreatedAt: declaredAt, ExpiresAt: expires, ExpiryIsCeiling: d.Timeout == nil && !d.Lifetime, SubjectKind: ptr(subject.Kind),
 		SubjectRef: optional(subject.Ref), TargetStates: targetStatesJSON(subject.TargetStates)}
 }
 

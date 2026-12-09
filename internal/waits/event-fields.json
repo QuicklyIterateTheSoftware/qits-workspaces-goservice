@@ -33,9 +33,49 @@
     "On 2026-12-05 (qits-3214): fields published but never transcribed, found by comparing live payloads: projectId (TargetLeaseChanged, DeploymentQueued, DeploymentStarted, DeploymentActive, DeploymentFailed; qits-2907), authorName and rootEntityId (EntityCommented), releaseRequestQualifiedId (SoftwareRelease) and deployHold (SoftwareRelease, SCMRelease). Pinning the foreign entries is qits-3226.",
     "On 2026-12-05 (qits-3226): the six events published but never catalogued, from their publishers' records on main and checked against live payloads: qits-projects' EntityCreated and EntityBlockChanged (bus package), qits-orchestrator's ProcessRunChanged and ProcessRunStepChanged (bus package), qits-system's TargetDeleted (targets events package) and qits-deployments' ApplicationRollbackRequested (deployments-events).",
     "Since qits-3226 the wait door does not take this file alone: LiveEventFields admits a condition it refuses when a payload of that event published within qits.workspaces.waits.field-witness-window carries the path, and logs a WARN ('admitted on live evidence') naming the entry missing here. That WARN is the drift signal; transcribe what it names.",
-    "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared."
+    "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared.",
+    "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject."
   ],
   "events": {
+    "ReleaseRequestThreadCommented": {
+      "anchor": {"lineEnd": "scalar", "lineStart": "scalar", "outdated": "scalar", "path": "scalar"},
+      "anchorBranches": [{"addedBy": "scalar", "branch": "scalar", "workQualifiedId": "scalar"}],
+      "author": "scalar",
+      "commentId": "scalar",
+      "edited": "scalar",
+      "excerpt": "scalar",
+      "first": "scalar",
+      "mentions": ["scalar"],
+      "projectId": "scalar",
+      "recipients": [{"principal": "scalar", "rules": ["scalar"]}],
+      "releaseRequestQualifiedId": "scalar",
+      "repoId": "scalar",
+      "repoName": "scalar",
+      "requestId": "scalar",
+      "revision": "scalar",
+      "startedBy": "scalar",
+      "threadId": "scalar"
+    },
+    "ReleaseRequestThreadResolved": {
+      "by": "scalar",
+      "projectId": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "repoId": "scalar",
+      "requestEnded": "scalar",
+      "requestId": "scalar",
+      "resolved": "scalar",
+      "startedBy": "scalar",
+      "threadId": "scalar"
+    },
+    "ReleaseRequestThreadUnattended": {
+      "branches": ["scalar"],
+      "commentId": "scalar",
+      "projectId": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "requestId": "scalar",
+      "revision": "scalar",
+      "threadId": "scalar"
+    },
     "BuildStatusChanged": {
       "branch": "scalar",
       "commitSha": "scalar",
@@ -603,7 +643,7 @@
     "AgentRemoved": {
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
       "detail": "scalar", "discardedBy": "scalar", "harnessStopped": "scalar", "reason": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
+      "tokenSubject": "scalar", "repoName": "scalar", "workQualifiedId": "scalar"
     },
     "AgentHarnessExited": {
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
