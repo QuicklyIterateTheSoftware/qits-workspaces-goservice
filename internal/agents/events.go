@@ -166,16 +166,19 @@ type Placed struct {
 
 // Removed is AgentRemoved.
 type Removed struct {
-	AgentID         string  `json:"agentId"`
-	WorkID          string  `json:"workId,omitempty"`
-	WorkspaceID     *string `json:"workspaceId,omitempty"`
-	RepositoryID    string  `json:"repositoryId,omitempty"`
-	Reason          string  `json:"reason"`
-	HarnessStopped  bool    `json:"harnessStopped"`
-	Detail          string  `json:"detail,omitempty"`
-	DiscardedBy     string  `json:"discardedBy,omitempty"`
-	RepoName        string  `json:"repoName,omitempty"`
-	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
+	AgentID        string  `json:"agentId"`
+	WorkID         string  `json:"workId,omitempty"`
+	WorkspaceID    *string `json:"workspaceId,omitempty"`
+	RepositoryID   string  `json:"repositoryId,omitempty"`
+	Reason         string  `json:"reason"`
+	HarnessStopped bool    `json:"harnessStopped"`
+	Detail         string  `json:"detail,omitempty"`
+	DiscardedBy    string  `json:"discardedBy,omitempty"`
+	// TokenSubject is the agent's commissioned token subject, read before the
+	// removal nulls it (qits-3639): who the agent was to the platform.
+	TokenSubject    string `json:"tokenSubject,omitempty"`
+	RepoName        string `json:"repoName,omitempty"`
+	WorkQualifiedID string `json:"workQualifiedId,omitempty"`
 }
 
 // Requeued is AgentRequeued.

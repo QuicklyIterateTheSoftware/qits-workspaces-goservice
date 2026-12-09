@@ -275,6 +275,10 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeUnreachable {
 		t.Fatalf("code %s", r.Code)
 	}
+	subject := e.row(id).CommissionedTokenSubject
+	if subject == nil || *subject == "" {
+		t.Fatal("a placed agent holds its token")
+	}
 	a, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice")
 	if err != nil || a.State != store.AgentRemoved {
 		t.Fatalf("%+v %v", a, err)
@@ -282,6 +286,10 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 	removed := e.payloads(agents.EventRemoved)
 	if len(removed) != 1 || removed[0]["reason"] != agents.RemovedDiscarded || removed[0]["discardedBy"] != "alice" {
 		t.Fatalf("AgentRemoved %v", removed)
+	}
+	// qits-3639: the subject the removal nulled rides the event.
+	if removed[0]["tokenSubject"] != *subject || e.row(id).CommissionedTokenSubject != nil {
+		t.Fatalf("AgentRemoved tokenSubject %v, row %v", removed[0]["tokenSubject"], e.row(id).CommissionedTokenSubject)
 	}
 	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State != store.AgentRemoved {
 		t.Fatal("a second discard answers the removed agent")

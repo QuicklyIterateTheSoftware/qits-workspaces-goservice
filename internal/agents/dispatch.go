@@ -857,6 +857,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 			return err
 		}
 		token = deref(a.CommissionedTokenID)
+		subject := deref(a.CommissionedTokenSubject)
 		if a.WaitingSince != nil {
 			others, err := q.ListLiveAgentsByWork(ctx, a.WorkID)
 			if err != nil {
@@ -883,7 +884,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		}
 		sessionID = a.SessionID
 		event = &Removed{AgentID: id.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID,
-			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by}
+			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by, TokenSubject: subject}
 		return update(ctx, q, a)
 	})
 	s.mu.Lock()
