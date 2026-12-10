@@ -69,7 +69,9 @@ func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	eq(t, deref(w.SubjectRef), "ticket/qits-2573")
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, w.ExpiresAt.Sub(w.CreatedAt), MaxTimeout)
-	eq(t, *w.Selection, MembershipDeclaration("ticket/qits-2573", "qits-ci-service", memberRepoID).Selection.JSON())
+	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", memberRepoID))(t)
+	eq(t, *w.Selection, d.Selection.JSON())
+	eq(t, deref(w.Preset), PresetBranch)
 	eq(t, deref(e.reporter.last(t, it.id.String()).WaitingOn), w.Label)
 }
 
@@ -100,11 +102,12 @@ func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
 	eq(t, e.wait(all[0].ID).State, store.WaitMatched)
 	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, all[0].ID)[0].Payload)
 	eq(t, p.State, store.WaitMatched)
+	eq(t, deref(p.Outcome), "LIVE")
 }
 
 func TestAHandDeclaredBranchWaitIsTheMembershipWait(t *testing.T) {
 	e, project, it := memberEnv(t)
-	by := MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "")
+	by := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", ""))(t)
 	must(e.paCreate(project, it, by))(t)
 	e.step(t, "ticket/qits-2573", "JOINED", paSubject)
 	eq(t, len(e.projectAgentWaits(t, project, it, nil)), 1, "the hand-declared one already covers it")
@@ -124,6 +127,9 @@ func TestTheOutcomeClosesTheWait(t *testing.T) {
 			w := e.projectAgentWaits(t, project, it, nil)[0]
 			e.step(t, "ticket/qits-2573", outcome, "")
 			eq(t, e.wait(w.ID).State, store.WaitMatched)
+			// The close says which outcome it was (qits-3651).
+			p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
+			eq(t, deref(p.Outcome), outcome)
 		})
 	}
 }

@@ -6,13 +6,13 @@ insert into agent_wait (
   id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id,
   work_qualified_id, label, selection, event_name, state, created_at, expires_at,
   expiry_is_ceiling, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id,
-  target_states, subject_state, subject_state_at, subject_expected_by, causation_id
+  target_states, subject_state, subject_state_at, subject_expected_by, causation_id, preset
 ) values (
   @id, @agent_id, @desk_project_id, @project_agent_subject, @project_agent_project_id, @work_id,
   @work_qualified_id, @label, @selection, @event_name, 'OPEN', @created_at, @expires_at,
   @expiry_is_ceiling, @waiter_subject, @subject_kind, @subject_ref, @subject_id,
   @subject_qualified_id, @target_states, @subject_state, @subject_state_at, @subject_expected_by,
-  @causation_id
+  @causation_id, @preset
 )
 returning *;
 

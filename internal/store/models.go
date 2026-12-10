@@ -72,6 +72,7 @@ type AgentWait struct {
 	SubjectResolvedAt     *time.Time
 	SubjectError          *string
 	CausationID           *uuid.UUID
+	Preset                *string
 }
 
 type AgentWorktree struct {

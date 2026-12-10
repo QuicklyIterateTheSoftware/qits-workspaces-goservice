@@ -94,6 +94,9 @@ type projectAgentWaitClosed struct {
 	EventName       *string `json:"eventName,omitempty"`
 	MatchedEventID  *string `json:"matchedEventId,omitempty"`
 	Reason          *string `json:"reason,omitempty"`
+	// Outcome is the state a preset wait (qits-3651) closed MATCHED on:
+	// REJECTED, FINALIZED, LIVE, FAILED, …; absent for any other close.
+	Outcome *string `json:"outcome,omitempty"`
 }
 
 // agentIDs are the five ids every agent wait event carries, read after the
@@ -165,14 +168,18 @@ func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
 	if w.ClosedAt != nil {
 		closedAt = *w.ClosedAt
 	}
-	var reason *string
+	var reason, outcome *string
 	if w.State == store.WaitBroken {
 		reason = w.BrokenReason
+	}
+	if w.State == store.WaitMatched && isPreset(w) {
+		outcome = w.SubjectState
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameProjectAgentWaitClosed, OccurredAt: closedAt,
 		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: w.ProjectAgentProjectID.String(),
 			AgentSubject: deref(w.ProjectAgentSubject), WorkID: w.WorkID.String(), WorkQualifiedID: w.WorkQualifiedID,
-			Label: w.Label, State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Reason: reason}}
+			Label: w.Label, State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Reason: reason,
+			Outcome: outcome}}
 }
 
 // withTwins fills an event's readable twins, as Java EventTwins does on

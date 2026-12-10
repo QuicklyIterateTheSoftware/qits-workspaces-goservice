@@ -145,6 +145,12 @@ type createBody struct {
 	Selection json.RawMessage `json:"selection"`
 	Timeout   json.RawMessage `json:"timeout"`
 	Work      json.RawMessage `json:"work"`
+	// The presets (qits-3651), each instead of a selection: a branch's
+	// delivery (branch, repository, until) or a release request's outcome.
+	Branch         json.RawMessage `json:"branch"`
+	Repository     json.RawMessage `json:"repository"`
+	Until          json.RawMessage `json:"until"`
+	ReleaseRequest json.RawMessage `json:"releaseRequest"`
 }
 
 // scalar is a JSON scalar as Jackson binds it to a String; nil for null or
@@ -188,7 +194,7 @@ func readBody(w http.ResponseWriter, r *http.Request) (createBody, bool) {
 		apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
 		return b, false
 	}
-	for _, f := range []json.RawMessage{b.Label, b.Timeout, b.Work} {
+	for _, f := range []json.RawMessage{b.Label, b.Timeout, b.Work, b.Branch, b.Repository, b.Until, b.ReleaseRequest} {
 		if _, ok := scalar(f); !ok {
 			apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
 			return b, false
@@ -202,8 +208,34 @@ func readBody(w http.ResponseWriter, r *http.Request) (createBody, bool) {
 // branches the ledger never follows.
 func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, error) {
 	var d Declaration
-	d.Label, _ = scalar(b.Label)
-	if sel := bytes.TrimSpace(b.Selection); len(sel) > 0 && string(sel) != "null" {
+	branch, _ := scalar(b.Branch)
+	request, _ := scalar(b.ReleaseRequest)
+	repository, _ := scalar(b.Repository)
+	until, _ := scalar(b.Until)
+	sel := bytes.TrimSpace(b.Selection)
+	hasSelection := len(sel) > 0 && string(sel) != "null"
+	switch {
+	case branch != nil && request != nil:
+		return d, badRequest("A wait is on a branch or on a release request, not both: give `branch` or `releaseRequest`.")
+	case (branch != nil || request != nil) && hasSelection:
+		return d, badRequest("`branch` and `releaseRequest` compose the selection themselves; give them or `selection`, not both.")
+	case branch == nil && (repository != nil || until != nil):
+		return d, badRequest("`repository` and `until` belong to a branch wait; name its `branch`.")
+	case branch != nil:
+		var err error
+		if d, err = BranchDeclaration(BranchPreset{Branch: *branch, Repository: deref(repository), Until: deref(until)}); err != nil {
+			return d, err
+		}
+	case request != nil:
+		var err error
+		if d, err = ReleaseRequestDeclaration(*request); err != nil {
+			return d, err
+		}
+	}
+	if label, _ := scalar(b.Label); (label != nil && !javaBlank(*label)) || d.Label == nil {
+		d.Label = label
+	}
+	if hasSelection {
 		parsed, err := selection.Parse(sel)
 		if err != nil {
 			return d, badRequest("Invalid selection: " + err.Error())
@@ -558,6 +590,15 @@ func (s *Service) createProjectAgentWait(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	work, _ := scalar(b.Work)
+	if work == nil || javaBlank(*work) {
+		// A branch wait is held for the item its branch names (ticket/<id>, epic/<id>), as the
+		// membership wait is (qits-3651).
+		if branch, _ := scalar(b.Branch); branch != nil {
+			if m := itemOfBranch.FindStringSubmatch(javaTrim(*branch)); m != nil {
+				work = &m[1]
+			}
+		}
+	}
 	if work == nil || javaBlank(*work) {
 		s.fail(w, r, badRequest("a project agent's wait names its work item: work"))
 		return

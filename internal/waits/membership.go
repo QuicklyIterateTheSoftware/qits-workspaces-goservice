@@ -33,9 +33,6 @@ import (
 //   - A project agent's is cancelled when its item is DROPPED; a workspace
 //     agent's ends with its agent, which leaves ACTIVE when its item drops.
 
-// The outcome steps a membership wait closes on, in the CLI's order.
-var membershipSteps = []string{"LIVE", "FAILED", "CONFLICTED", "WITHDRAWN"}
-
 // membershipFresh is how old a JOINED may be and still declare: a replayed or
 // late delivery of an old add would declare a wait on news long past.
 const membershipFresh = time.Hour
@@ -111,25 +108,18 @@ func (s *Service) derive(ctx context.Context, name string, occurredAt *time.Time
 	return nil
 }
 
-// MembershipDeclaration is the wait an add declares: `qits wait branch
-// <branch> --repository <repository> --until live`, narrowed to the
-// repository's id when the event names it, with the platform's longest
-// timeout.
-func MembershipDeclaration(branch, repository, repoID string) Declaration {
-	var groups [][]selection.Condition
-	for _, step := range membershipSteps {
-		g := []selection.Condition{
-			{Path: pathBranch, Op: selection.Exact, Value: branch},
-			{Path: pathRepo, Op: selection.Exact, Value: repository},
-		}
-		if repoID != "" {
-			g = append(g, selection.Condition{Path: pathRepoID, Op: selection.Exact, Value: repoID})
-		}
-		groups = append(groups, append(g, selection.Condition{Path: pathStep, Op: selection.Exact, Value: step}))
+// MembershipDeclaration is the wait an add declares: the create door's branch
+// preset (`qits wait branch <branch> --repository <repository> --until
+// live`), narrowed to the repository's id when the event names it, with the
+// platform's longest timeout.
+func MembershipDeclaration(branch, repository, repoID string) (Declaration, error) {
+	d, err := BranchDeclaration(BranchPreset{Branch: branch, Repository: repository, RepoID: repoID, Until: UntilLive})
+	if err != nil {
+		return d, err
 	}
 	timeout := fromDuration(MaxTimeout)
-	return Declaration{Label: ptr("branch " + branch + " live in " + repository),
-		Selection: &selection.Selection{Event: BranchDeliveryChanged, When: groups}, Timeout: &timeout}
+	d.Timeout = &timeout
+	return d, nil
 }
 
 // covers tells whether one of the waits already waits on the branch in the
@@ -152,7 +142,11 @@ func covers(open []store.AgentWait, branch, repository string) bool {
 // branch: the ACTIVE agent whose own credential it is, or a project agent for
 // the item the branch names. Anybody else (a person, a service) holds none.
 func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repository, repoID string) error {
-	d := MembershipDeclaration(branch, repository, repoID)
+	d, err := MembershipDeclaration(branch, repository, repoID)
+	if err != nil {
+		// A name the preset refuses (too long, a branch the ledger never follows) will not change.
+		return s.declared(err, addedBy, branch, repository)
+	}
 	agent, err := s.q.FindActiveAgentByTokenSubject(ctx, addedBy)
 	switch {
 	case err == nil:

@@ -253,6 +253,25 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
   `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
   ticket of that project); at most 8 open waits per agent and item. Cancel answers 204.
 
+**Presets (qits-3651).** Instead of a `selection`, the create body may name what to wait on and
+let the service compose the selection, so the CLI, the MCP server and the platform's own membership
+wait declare the same thing by the same rules (`internal/waits/presets.go`):
+
+- `branch` (with `repository`, and `until`: joined, released, live (the default) or failed):
+  `qits wait branch`'s BranchDeliveryChanged groups, the target steps of `until` and FAILED,
+  CONFLICTED and WITHDRAWN to close it early. A project agent's branch wait on ticket/<id> or
+  epic/<id> is held for that item when the body names no `work`. A branch's membership wait (qits-3636) is
+  this preset with `until` live and a 24-hour timeout.
+- `releaseRequest` (its id or whole uuid): the request's outcome, FINALIZED, REJECTED, CONFLICTED or
+  FAILED; never an intermediate state such as PENDING or FOLDED. WITHDRAWN or OBSOLETE breaks it.
+
+A preset wait (`agent_wait.preset`, V0005) never fires on an outcome that predates it: a REJECTED,
+CONFLICTED or FAILED that its lookup or its look-back finds at its declaration is old news, and the
+wait fires on the next one; a lookup that later finds the subject moved into one is news. A final
+target (FINALIZED, LIVE) still answers at once. Its turn names the outcome (`Outcome: <subject> is
+<STATE>[ in <repository> (<request>)]: <what it means>.`), and ProjectAgentWaitClosed carries it as
+`outcome`. A wait declared by its selection keeps the old semantics.
+
 How a closed wait reaches its waiter:
 
 - **An agent**: the closing transaction adds the turn to the agent's `pending_text`. After the

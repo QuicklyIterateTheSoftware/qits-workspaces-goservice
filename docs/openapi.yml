@@ -306,11 +306,43 @@ components:
           type: string
           description: "The work item the wait is held for, by qualified id or uuid:\
             \ an EPIC or a TICKET of the caller's project. The item reads `waiting\
-            \ on <label>` while the wait is open."
+            \ on <label>` while the wait is open. Required, but for a `branch` wait\
+            \ on ticket/<id> or epic/<id>, which is held for that item when it names\
+            \ none."
           examples:
           - qits-123
-      required:
-      - work
+        branch:
+          type: string
+          description: "Instead of a selection (qits-3651): wait on this branch's delivery,\
+            \ by its whole name, as `qits wait branch` does. The service composes the\
+            \ BranchDeliveryChanged selection: one group per target step of `until`,\
+            \ and FAILED, CONFLICTED and WITHDRAWN to close it early (but for `until`\
+            \ failed). A preset wait never fires on an outcome that predates it (a\
+            \ FAILED or CONFLICTED its lookup or look-back finds), and its close names\
+            \ the outcome."
+          examples:
+          - ticket/qits-123
+        repository:
+          type: string
+          description: "With `branch`: only this repository's delivery, by name. Default:\
+            \ every repository that knows the branch, by their least advanced step\
+            \ (`everywhere`)."
+        until:
+          type: string
+          description: "With `branch`: joined, released, live (the default) or failed."
+          examples:
+          - live
+        releaseRequest:
+          type: string
+          description: "Instead of a selection (qits-3651): wait on this release request's\
+            \ outcome, by its id (qits-ci-service-rr-12) or its whole uuid: FINALIZED\
+            \ (success: after the deployment for a deployable, at the release otherwise),\
+            \ REJECTED, CONFLICTED or FAILED; never an intermediate state. A REJECTED,\
+            \ CONFLICTED or FAILED the request is already in is old news: the wait\
+            \ fires on the next outcome after a refold. WITHDRAWN or OBSOLETE breaks\
+            \ it."
+          examples:
+          - qits-ci-service-rr-12
     CreateWaitRequest:
       type: object
       properties:
@@ -329,6 +361,38 @@ components:
             \ waking its holder, when the timeout passes. A timer needs a timeout."
           examples:
           - PT2H
+        branch:
+          type: string
+          description: "Instead of a selection (qits-3651): wait on this branch's delivery,\
+            \ by its whole name, as `qits wait branch` does. The service composes the\
+            \ BranchDeliveryChanged selection: one group per target step of `until`,\
+            \ and FAILED, CONFLICTED and WITHDRAWN to close it early (but for `until`\
+            \ failed). A preset wait never fires on an outcome that predates it (a\
+            \ FAILED or CONFLICTED its lookup or look-back finds), and its close names\
+            \ the outcome."
+          examples:
+          - ticket/qits-123
+        repository:
+          type: string
+          description: "With `branch`: only this repository's delivery, by name. Default:\
+            \ every repository that knows the branch, by their least advanced step\
+            \ (`everywhere`)."
+        until:
+          type: string
+          description: "With `branch`: joined, released, live (the default) or failed."
+          examples:
+          - live
+        releaseRequest:
+          type: string
+          description: "Instead of a selection (qits-3651): wait on this release request's\
+            \ outcome, by its id (qits-ci-service-rr-12) or its whole uuid: FINALIZED\
+            \ (success: after the deployment for a deployable, at the release otherwise),\
+            \ REJECTED, CONFLICTED or FAILED; never an intermediate state. A REJECTED,\
+            \ CONFLICTED or FAILED the request is already in is old news: the wait\
+            \ fires on the next outcome after a refold. WITHDRAWN or OBSOLETE breaks\
+            \ it."
+          examples:
+          - qits-ci-service-rr-12
     DeliverTurnRequest:
       type: object
       required:

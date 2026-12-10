@@ -220,6 +220,9 @@ type Declaration struct {
 	// inactive agents, a dropped item's project agent). No API declares
 	// one: a waiter's own wait always ends. It takes no timeout.
 	Lifetime bool
+	// Preset is the preset that composed it (qits-3651): PresetBranch or
+	// PresetReleaseRequest; "" for a wait declared by its selection.
+	Preset string
 }
 
 // validated is the label a wait is stored under, once its selection and
@@ -309,7 +312,7 @@ func insertParams(id uuid.UUID, label string, d Declaration, subject Subject, de
 	}
 	return store.InsertWaitParams{ID: id, Label: label, Selection: selectionJSON(d.Selection), EventName: eventOf(d.Selection),
 		CreatedAt: declaredAt, ExpiresAt: expires, ExpiryIsCeiling: d.Timeout == nil && !d.Lifetime, SubjectKind: ptr(subject.Kind),
-		SubjectRef: optional(subject.Ref), TargetStates: targetStatesJSON(subject.TargetStates)}
+		SubjectRef: optional(subject.Ref), TargetStates: targetStatesJSON(subject.TargetStates), Preset: optional(d.Preset)}
 }
 
 // --- an agent's APIs -----------------------------------------------------------------------
@@ -1230,8 +1233,17 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 				if !selection.Matches(*sel, name, tree) {
 					return false, nil
 				}
+				if staleMatch(w, *sel, occurredAt, tree) {
+					s.log().Info("a preset wait's look-back skipped an outcome from before it", "holder", holderOf(w),
+						"label", w.Label, "event", name, "id", eventID)
+					return false, nil
+				}
 				s.log().Info("a wait matched", "holder", holderOf(w), "label", w.Label, "event", name, "id", eventID)
-				return true, s.closeMatched(ctx, q, &w, ptr(eventID), matchedTurn(w.Label, *sel, eventID, occurredAt, tree), c)
+				turn := matchedTurn(w.Label, *sel, eventID, occurredAt, tree)
+				if isPreset(w) {
+					turn = s.namedOutcome(&w, *sel, tree, turn)
+				}
+				return true, s.closeMatched(ctx, q, &w, ptr(eventID), turn, c)
 			}()
 			if err != nil {
 				return err
@@ -1487,13 +1499,18 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if kind == KindBranch && found.Branch != nil {
 			read = BranchReading(subjectOfWait(w), targetStatesOf(w.TargetStates), found.Branch)
 		}
+		before := w.SubjectState
 		if changed := s.applyResolution(&w, kind, read, now); changed != nil && w.AgentID != nil {
 			c.announced = append(c.announced, *changed)
 		}
-		if reachedTarget(w, kind, read) {
+		if reachedTarget(w, kind, read) && !staleLookup(w, kind, before) {
 			s.log().Info("a wait matched on its lookup", "wait", w.ID, "label", w.Label, "kind", kind, "ref", ref,
 				"state", deref(w.SubjectState))
-			return s.closeMatched(ctx, q, &w, nil, lookedUpTurn(w, kind), c)
+			turn := lookedUpTurn(w, kind)
+			if isPreset(w) {
+				turn = withOutcome(turn, outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), lookedUpIn(w, read)))
+			}
+			return s.closeMatched(ctx, q, &w, nil, turn, c)
 		}
 		if b := breaks(w, kind, read, now); b != nil {
 			return s.closeBroken(ctx, q, &w, *b, c)

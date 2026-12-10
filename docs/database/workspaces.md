@@ -51,6 +51,7 @@ erDiagram
     boolean expiry_is_ceiling "not null"
     text label "not null"
     text matched_event_id
+    varchar preset "length 32"
     uuid project_agent_project_id
     varchar project_agent_subject "length 128"
     text selection

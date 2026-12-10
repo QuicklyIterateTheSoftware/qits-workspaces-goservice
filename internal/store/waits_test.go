@@ -65,7 +65,15 @@ func TestAgentWaitQueries(t *testing.T) {
 	if first.State != store.WaitOpen || first.ExpiryIsCeiling || first.ClosedAt != nil || *first.EventName != "CiRunFinished" {
 		t.Fatalf("a new wait: %+v", first)
 	}
-	second := insertWait(t, q, agentWait(a.ID, "ReleaseRequestChanged", 2))
+	if first.Preset != nil {
+		t.Fatalf("a wait declared by its selection has no preset: %+v", first)
+	}
+	preset := agentWait(a.ID, "ReleaseRequestChanged", 2)
+	preset.Preset = ptr("RELEASE_REQUEST") // qits-3651
+	second := insertWait(t, q, preset)
+	if second.Preset == nil || *second.Preset != "RELEASE_REQUEST" {
+		t.Fatalf("the preset is stored: %+v", second)
+	}
 	other := insertWait(t, q, agentWait(b.ID, "CiRunFinished", 3))
 	timer := agentWait(b.ID, "", 4)
 	timer.Selection, timer.EventName, timer.SubjectKind = nil, nil, ptr("TIMER")
