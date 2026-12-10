@@ -14,18 +14,18 @@ host: workspaces
 # /workspaces/agent.
 routes: /workspaces
 
-# PRIVATE, as the Java service: served by the private edges only.
+# PRIVATE, as the Java service: on qits-private only, reached directly at its own address.
 exposure: private
 
 health_path: /workspaces/q/health/ready
 
 # TLS OF ITS OWN (qits-3260). The deployer hands the service the platform certificate and names it
 # in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. With both set, the service serves TLS on 443 and
-# checks every caller itself, as the edge does, on 443 and on 8080: Bearer JWT, Bearer or Basic
+# checks every caller itself, on 443 and on 8080: Bearer JWT, Bearer or Basic
 # qits_tok_ (the daemons' and agents' QITS_TOKEN), a Basic client id and secret, which it spends at
 # idp, and a browser WebSocket's bearer subprotocol. Health, the API document and the daemon's
-# stream tunnel stay open (README, "Direct ingress"). The edge still owns the name and proxies to
-# 8080 with a bearer, so callers see no change.
+# stream tunnel stay open (README, "Direct ingress"). Callers reach 443 directly
+# (`ingress: direct`, below).
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false (all of it off) or
 # QITS_INGRESS_AUTH_ENABLED=false (the gate off) with `qits deployments settings set`.
 #
@@ -33,9 +33,6 @@ health_path: /workspaces/q/health/ready
 # fetches each new certificate from qits-certificates (on its events and before the held one
 # expires) and serves it on the next handshake, so the deployer does not redeploy it for a new
 # certificate. Back to a redeploy per certificate: set `restart` and release.
-#
-# The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
-# this service's VIP. It needs these lines.
 tls: wildcard
 ingress: direct
 certificate_reload: memory

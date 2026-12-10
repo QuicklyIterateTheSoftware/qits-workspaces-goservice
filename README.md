@@ -49,11 +49,12 @@ answers 501 with the Java service's error body,
 
 With `tls: wildcard` in `.config/qits/deployments.yml` the deployer hands the service the platform
 certificate (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`) and its names (`QITS_SERVED_HOSTS`). With
-both files set, the service does what the edge did in front of it (qits-integrations-golib
+both files set, the service serves its own host, with no edge in front of it (qits-integrations-golib
 `tlsserve`, `auth.Normalizer`, `cors`; `internal/ingress`):
 
 - **TLS on 443**, HTTP/2 offered. A TLS request for a name not in `QITS_SERVED_HOSTS` gets 421.
-  Port 8080 stays and serves everything: the edge still proxies there until `ingress: direct`.
+  Port 8080 stays and serves everything. Callers reach 443 directly (`ingress: direct`, the only
+  mode), and qits-dns points the name at the service.
 - **The certificate in memory** (qits-3258, `certificate_reload: memory`, `internal/certificate`):
   the service starts from the deployer's files, so it starts while qits-certificates is away. Then
   qits-integrations-golib `tlscert` fetches each new certificate from qits-certificates with the
@@ -71,7 +72,7 @@ both files set, the service does what the edge did in front of it (qits-integrat
   and `/workspaces/q/openapi` (exact paths), and the daemon's stream tunnel under
   `/workspaces/daemon/stream/` (clean paths only; the nonce is its authentication). A credential
   that is presented is always checked.
-- **CORS** with the edge's rules: https pages under `QITS_DOMAIN` with credentials, loopback pages
+- **CORS** with the rules the retired edge used: https pages under `QITS_DOMAIN` with credentials, loopback pages
   without; a preflight is answered before the gate. It replaces the capture path's own `*`, as the
   edge did.
 
@@ -139,7 +140,7 @@ Who reaches what, beyond the roles:
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
   WebSocket.
 - **No Origin check** on the control socket or the tunnel, as in Java. The daemon sends Origin
-  `https://<the host it dialled>`, and behind the edge Host is the service's own address, so the
+  `https://<the host it dialled>`, and behind the edge Host was the service's own address, so the
   check refused every daemon (qits-3342).
 
 Every refusal on these four routes is one WARN line, `refused: <reason>`, with the route, path,
