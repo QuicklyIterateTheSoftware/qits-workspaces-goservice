@@ -90,6 +90,96 @@
       ]
     },
     {
+      "name": "a project agent declaring a wait on a branch in a release request",
+      "slug": "a-project-agent-declaring-a-wait-on-a-branch-in-a-release-request",
+      "params": {
+        "authorization": "Bearer contract-project-agent-token",
+        "branch": "ticket/qits-123",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "releaseRequest": "contract-qits-rr-7",
+        "work": "qits-123",
+        "workId": "00000000-0000-4000-8000-0000000000d2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createProjectAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/project-agent/waits",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "branch": "{branch}",
+            "until": "live",
+            "timeout": "PT2H"
+          },
+          "status": 201,
+          "file": "a-project-agent-declaring-a-wait-on-a-branch-in-a-release-request/createProjectAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.workId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project agent declaring a wait on a live branch",
+      "slug": "a-project-agent-declaring-a-wait-on-a-live-branch",
+      "params": {
+        "authorization": "Bearer contract-project-agent-token",
+        "branch": "ticket/qits-123",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "releaseRequest": "contract-qits-rr-7",
+        "work": "qits-123",
+        "workId": "00000000-0000-4000-8000-0000000000d2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createProjectAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/project-agent/waits",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "branch": "{branch}",
+            "until": "live",
+            "timeout": "PT2H"
+          },
+          "status": 201,
+          "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createProjectAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.workId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project agent with an open wait",
       "slug": "a-project-agent-with-an-open-wait",
       "params": {
@@ -1389,6 +1479,126 @@
             "instants": [
               "$.createdAt",
               "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a wait on a finalized release request",
+      "slug": "an-agent-declaring-a-wait-on-a-finalized-release-request",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequest": "contract-qits-rr-7",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "releaseRequest": "{releaseRequest}",
+            "timeout": "PT2H"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-finalized-release-request/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.subjectId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a wait on a pending release request",
+      "slug": "an-agent-declaring-a-wait-on-a-pending-release-request",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequest": "contract-qits-rr-7",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "releaseRequest": "{releaseRequest}",
+            "timeout": "PT2H"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.subjectId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent declaring a wait on a rejected release request",
+      "slug": "an-agent-declaring-a-wait-on-a-rejected-release-request",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequest": "contract-qits-rr-7",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "releaseRequest": "{releaseRequest}",
+            "timeout": "PT2H"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-rejected-release-request/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.subjectId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
             ],
             "strings": [],
             "numbers": [],

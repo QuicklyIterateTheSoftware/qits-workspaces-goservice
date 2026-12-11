@@ -57,9 +57,12 @@ const (
 	projectAgentProject = "00000000-0000-4000-8000-000000000001"
 	projectWorkID       = "00000000-0000-4000-8000-0000000000d2"
 	projectWork         = "qits-123"
-	imageVersion        = "2026.101.120000"
-	entity              = "contract-00000001-9"
-	onePixelPNG         = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	projectBranch       = "ticket/qits-123"
+	// The release request of the preset waits, by the id the CLI is given.
+	releaseRequestQualified = "contract-qits-rr-7"
+	imageVersion            = "2026.101.120000"
+	entity                  = "contract-00000001-9"
+	onePixelPNG             = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 
 // item is a work item of the Java fixtures.
@@ -220,6 +223,20 @@ var stateSetups = map[string]stateSetup{
 	}),
 	"a-project-agent-declaring-a-wait-for-a-work-item": seed(func(t testing.TB, b *backend) { projectAgentWait(t, b, false) }),
 	"a-project-agent-with-an-open-wait":                seed(func(t testing.TB, b *backend) { projectAgentWait(t, b, true) }),
+
+	// The preset waits (qits-3651): a branch or a release request named in the body, its
+	// subject looked up at the declaration.
+	"a-project-agent-declaring-a-wait-on-a-branch-in-a-release-request": seed(func(t testing.TB, b *backend) {
+		projectAgentWait(t, b, false)
+		b.lookups.add(waits.KindBranch, projectBranch, waits.Resolved{Branch: deliveredTo("JOINED")})
+	}),
+	"a-project-agent-declaring-a-wait-on-a-live-branch": seed(func(t testing.TB, b *backend) {
+		projectAgentWait(t, b, false)
+		b.lookups.add(waits.KindBranch, projectBranch, waits.Resolved{Branch: deliveredTo("LIVE")})
+	}),
+	"an-agent-declaring-a-wait-on-a-pending-release-request":   seed(func(t testing.TB, b *backend) { requestIn(t, b, "PENDING") }),
+	"an-agent-declaring-a-wait-on-a-rejected-release-request":  seed(func(t testing.TB, b *backend) { requestIn(t, b, "REJECTED") }),
+	"an-agent-declaring-a-wait-on-a-finalized-release-request": seed(func(t testing.TB, b *backend) { requestIn(t, b, "FINALIZED") }),
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -622,4 +639,18 @@ func projectAgentWait(t testing.TB, b *backend, open bool) {
 		WorkQualifiedID: ptr(projectWork), WaiterSubject: ptr(projectAgentSubject), Label: "release-request " + releaseRequestID,
 		Selection: &sel, EventName: ptr("ReleaseRequestStateChanged"), SubjectKind: ptr(waits.KindReleaseRequest),
 		SubjectRef: ptr(releaseRequestID), TargetStates: ptr(`["FINALIZED"]`)})
+}
+
+// deliveredTo is the project agent's branch in one repository at step, by the request
+// contract-qits-rr-7, and everywhere at that step.
+func deliveredTo(step string) *waits.Branch {
+	return &waits.Branch{Everywhere: step, Deliveries: []waits.Delivery{{Repository: "contract-qits", Step: step,
+		QualifiedID: releaseRequestQualified, ChangedAt: ptr(time.Now().Add(-time.Minute))}}}
+}
+
+// requestIn: the waiting agent, and the release request in state.
+func requestIn(t testing.TB, b *backend, state string) {
+	b.waitingAgent(t)
+	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{SubjectID: releaseRequestID,
+		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
 }

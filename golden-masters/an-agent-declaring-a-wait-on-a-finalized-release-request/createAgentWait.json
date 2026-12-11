@@ -1,0 +1,78 @@
+{
+  "id": "00000000-0000-4000-8000-000000000100",
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "label": "release request contract-qits-rr-7 to end",
+  "selection": {
+    "event": "ReleaseRequestStateChanged",
+    "when": [
+      [
+        {
+          "path": "releaseRequestQualifiedId",
+          "op": "exact",
+          "value": "contract-qits-rr-7"
+        },
+        {
+          "path": "state",
+          "op": "exact",
+          "value": "FINALIZED"
+        }
+      ],
+      [
+        {
+          "path": "releaseRequestQualifiedId",
+          "op": "exact",
+          "value": "contract-qits-rr-7"
+        },
+        {
+          "path": "state",
+          "op": "exact",
+          "value": "REJECTED"
+        }
+      ],
+      [
+        {
+          "path": "releaseRequestQualifiedId",
+          "op": "exact",
+          "value": "contract-qits-rr-7"
+        },
+        {
+          "path": "state",
+          "op": "exact",
+          "value": "CONFLICTED"
+        }
+      ],
+      [
+        {
+          "path": "releaseRequestQualifiedId",
+          "op": "exact",
+          "value": "contract-qits-rr-7"
+        },
+        {
+          "path": "state",
+          "op": "exact",
+          "value": "FAILED"
+        }
+      ]
+    ]
+  },
+  "state": "MATCHED",
+  "createdAt": "2026-01-01T00:00:00Z",
+  "expiresAt": "2026-01-01T00:00:00Z",
+  "matchedEventId": null,
+  "closedAt": "2026-01-01T00:00:00Z",
+  "subjectKind": "RELEASE_REQUEST",
+  "subjectRef": "contract-qits-rr-7",
+  "subjectId": "00000000-0000-4000-8000-0000000000c1",
+  "subjectQualifiedId": "contract-qits-rr-7",
+  "targetStates": [
+    "FINALIZED",
+    "REJECTED",
+    "CONFLICTED",
+    "FAILED"
+  ],
+  "subjectState": "FINALIZED",
+  "subjectStateAt": "2026-01-01T00:00:00Z",
+  "subjectExpectedBy": null,
+  "subjectError": null,
+  "brokenReason": null
+}

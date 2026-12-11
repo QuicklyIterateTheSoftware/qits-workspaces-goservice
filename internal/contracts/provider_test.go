@@ -206,6 +206,7 @@ type backend struct {
 	daemon  *fakeDaemon
 	items   *fakeProjects
 	work    *fakeItems
+	lookups *fakeLookups
 	bares   *bt.Bares
 	store   *transcripthost.Store
 	hub     *events.Hub
@@ -228,7 +229,7 @@ func quiet() *slog.Logger {
 func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 	t.Helper()
 	b := &backend{daemon: &fakeDaemon{live: map[int64]bool{}}, items: &fakeProjects{byID: map[string]agents.WorkItem{}},
-		work: &fakeItems{}, bares: &bt.Bares{}}
+		work: &fakeItems{}, lookups: &fakeLookups{}, bares: &bt.Bares{}}
 	var systemURL string
 	if systemDown {
 		systemURL = lt.DownURL(t)
@@ -280,7 +281,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 			Identity: gitmirror.Identity{Name: "qits", Email: "qits@local"}, Log: log},
 	}
 	d.Waits = waits.New(&waits.Service{DB: b.pool, Bus: b.life.Bus, Hints: b.hub, Repositories: repos, Agents: b.agents,
-		WorkItems: b.work, Settings: waits.DefaultSettings, Log: log})
+		WorkItems: b.work, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
 	b.agents.Waits = d.Waits
 	d.Daemons = daemonhost.New(b.pool, d.Config.DaemonAPIToken, log)
 	b.deps = d
@@ -389,4 +390,31 @@ func (f *fakeItems) FindWorkItem(_ context.Context, ref string) (waits.WorkItem,
 		}
 	}
 	return waits.WorkItem{}, false, nil
+}
+
+// fakeLookups is the waits' subject lookup (Java WaitSubjectResolver: qits-projects' release
+// requests and branch deliveries) as a state seeds it: a subject no state seeded is not looked
+// up (nil, nil), as no resolver at all would leave it.
+type fakeLookups struct {
+	mu       sync.Mutex
+	subjects map[string]waits.Resolved
+}
+
+func (f *fakeLookups) add(kind, ref string, r waits.Resolved) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subjects == nil {
+		f.subjects = map[string]waits.Resolved{}
+	}
+	f.subjects[kind+" "+ref] = r
+}
+
+func (f *fakeLookups) Resolve(_ context.Context, kind, ref, _ string) (*waits.Resolved, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.subjects[kind+" "+ref]
+	if !ok {
+		return nil, nil
+	}
+	return &r, nil
 }

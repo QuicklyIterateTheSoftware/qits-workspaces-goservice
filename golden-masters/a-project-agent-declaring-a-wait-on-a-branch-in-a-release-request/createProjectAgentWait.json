@@ -1,0 +1,80 @@
+{
+  "id": "00000000-0000-4000-8000-000000000100",
+  "agentId": null,
+  "label": "branch ticket/qits-123 live everywhere",
+  "selection": {
+    "event": "BranchDeliveryChanged",
+    "when": [
+      [
+        {
+          "path": "branch",
+          "op": "exact",
+          "value": "ticket/qits-123"
+        },
+        {
+          "path": "everywhere",
+          "op": "exact",
+          "value": "LIVE"
+        }
+      ],
+      [
+        {
+          "path": "branch",
+          "op": "exact",
+          "value": "ticket/qits-123"
+        },
+        {
+          "path": "step",
+          "op": "exact",
+          "value": "FAILED"
+        }
+      ],
+      [
+        {
+          "path": "branch",
+          "op": "exact",
+          "value": "ticket/qits-123"
+        },
+        {
+          "path": "step",
+          "op": "exact",
+          "value": "CONFLICTED"
+        }
+      ],
+      [
+        {
+          "path": "branch",
+          "op": "exact",
+          "value": "ticket/qits-123"
+        },
+        {
+          "path": "step",
+          "op": "exact",
+          "value": "WITHDRAWN"
+        }
+      ]
+    ]
+  },
+  "state": "OPEN",
+  "createdAt": "2026-01-01T00:00:00Z",
+  "expiresAt": "2026-01-01T00:00:00Z",
+  "matchedEventId": null,
+  "closedAt": null,
+  "subjectKind": "BRANCH",
+  "subjectRef": "ticket/qits-123",
+  "subjectId": null,
+  "subjectQualifiedId": null,
+  "targetStates": [
+    "LIVE",
+    "FAILED",
+    "CONFLICTED",
+    "WITHDRAWN"
+  ],
+  "subjectState": "JOINED",
+  "subjectStateAt": "2026-01-01T00:00:00Z",
+  "subjectExpectedBy": null,
+  "subjectError": null,
+  "brokenReason": null,
+  "work": "qits-123",
+  "workId": "00000000-0000-4000-8000-0000000000d2"
+}

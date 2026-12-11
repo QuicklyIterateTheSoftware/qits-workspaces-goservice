@@ -1643,7 +1643,11 @@ paths:
         required: true
       responses:
         "201":
-          description: "The wait, OPEN; a timer when the body named no selection."
+          description: "The wait, OPEN; a timer when the body named no selection.\
+            \ A wait whose subject its lookup finds already at a target answers MATCHED\
+            \ (a release request FINALIZED, a branch LIVE), or BROKEN when it can no\
+            \ longer get there. A `branch` or `releaseRequest` wait whose subject is\
+            \ already REJECTED, CONFLICTED or FAILED stays OPEN and says so in `subjectState`."
           content:
             application/json:
               schema:
@@ -2791,7 +2795,11 @@ paths:
         required: true
       responses:
         "201":
-          description: "The wait, OPEN; a timer when the body named no selection."
+          description: "The wait, OPEN; a timer when the body named no selection.\
+            \ A wait whose subject its lookup finds already at a target answers MATCHED\
+            \ (a release request FINALIZED, a branch LIVE), or BROKEN when it can no\
+            \ longer get there. A `branch` or `releaseRequest` wait whose subject is\
+            \ already REJECTED, CONFLICTED or FAILED stays OPEN and says so in `subjectState`."
           content:
             application/json:
               schema:
@@ -3154,8 +3162,11 @@ paths:
         required: true
       responses:
         "201":
-          description: "The wait, OPEN (or already closed by its lookup); a timer\
-            \ when the body named no selection."
+          description: "The wait, OPEN (or already closed by its lookup: MATCHED,\
+            \ such as a branch LIVE or a release request FINALIZED, or BROKEN); a timer\
+            \ when the body named no selection. A `branch` or `releaseRequest` wait whose\
+            \ subject is already REJECTED, CONFLICTED or FAILED stays OPEN and says so\
+            \ in `subjectState`."
           content:
             application/json:
               schema:
