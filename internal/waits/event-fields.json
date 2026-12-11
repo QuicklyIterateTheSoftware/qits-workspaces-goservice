@@ -700,6 +700,11 @@
       "closedAt": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
       "projectId": "scalar", "state": "scalar", "turn": "scalar", "waitId": "scalar"
     },
+    "ProjectAgentWaitNotice": {
+      "agentSubject": "scalar", "branch": "scalar", "kind": "scalar", "label": "scalar", "matchedEventId": "scalar",
+      "projectId": "scalar", "releaseRequestId": "scalar", "releaseRequestQualifiedId": "scalar",
+      "repository": "scalar", "waitId": "scalar", "workId": "scalar", "workQualifiedId": "scalar"
+    },
     "ProjectAgentWaitClosed": {
       "agentSubject": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
       "outcome": "scalar", "projectId": "scalar", "reason": "scalar", "state": "scalar", "waitId": "scalar",

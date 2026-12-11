@@ -61,7 +61,7 @@ func derives(name string) bool {
 
 // derive is what an event does to membership waits. Only a failure worth
 // another delivery is returned: a lookup or a write that may work next time.
-func (s *Service) derive(ctx context.Context, name string, occurredAt *time.Time, payload string) error {
+func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string) error {
 	obj, ok := selection.ParsePayload(payload).(map[string]any)
 	if !ok {
 		return nil
@@ -81,7 +81,12 @@ func (s *Service) derive(ctx context.Context, name string, occurredAt *time.Time
 		if javaBlank(addedBy) || javaBlank(branch) || javaBlank(repository) {
 			return nil
 		}
-		return s.declareMembership(ctx, javaTrim(addedBy), branch, repository, repoID)
+		err := s.declareMembership(ctx, javaTrim(addedBy), branch, repository, repoID)
+		// The other waits on the request this add joined hear of it (qits-3651).
+		if j, ok := readJoined(eventID, obj); ok {
+			err = errors.Join(err, s.announceJoin(ctx, j, occurredAt))
+		}
+		return err
 	case ReleaseRequestThreadCommented:
 		if occurredAt != nil && s.now().Sub(*occurredAt) > membershipFresh {
 			return nil

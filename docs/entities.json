@@ -805,6 +805,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WaitNotice",
+      "table": "wait_notice",
+      "marking": "technical",
+      "reason": "The joined branches each preset wait's holder was told of, so it is told once (qits-3651); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace",
       "table": "workspace",
       "marking": "domain",

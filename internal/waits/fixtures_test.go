@@ -142,6 +142,8 @@ func payloadWaitID(p any) string {
 		return v.WaitID
 	case projectAgentWaitClosed:
 		return v.WaitID
+	case projectAgentWaitNotice:
+		return v.WaitID
 	}
 	return ""
 }

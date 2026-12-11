@@ -223,6 +223,14 @@ func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstrea
 			}
 		}
 		e.Payload = p
+	case projectAgentWaitNotice:
+		p.ProjectID = slug(p.ProjectID)
+		if p.WorkQualifiedID == nil {
+			if q := qualified(p.WorkID); q != "" {
+				p.WorkQualifiedID = &q
+			}
+		}
+		e.Payload = p
 	}
 	return e
 }

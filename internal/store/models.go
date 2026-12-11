@@ -143,6 +143,14 @@ type TranscriptUsageMessage struct {
 	RecordedAt time.Time
 }
 
+type WaitNotice struct {
+	WaitID     uuid.UUID
+	Repository string
+	Branch     string
+	EventID    uuid.UUID
+	NoticedAt  time.Time
+}
+
 type Workspace struct {
 	ID                       int64
 	WorkspaceID              string

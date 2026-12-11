@@ -272,6 +272,17 @@ target (FINALIZED, LIVE) still answers at once. Its turn names the outcome (`Out
 <STATE>[ in <repository> (<request>)]: <what it means>.`), and ProjectAgentWaitClosed carries it as
 `outcome`. A wait declared by its selection keeps the old semantics.
 
+**Join notices (qits-3651).** When another branch is added to the release request an OPEN preset
+wait waits on, the holder is told once and the wait stays open (`internal/waits/joins.go`). An add is
+a BranchDeliveryChanged JOINED that names `addedBy`; a refold's JOINED and a MOVED are not adds. The
+waits told are a release request wait on that request, and a branch wait whose branch qits-projects
+has in that request in the same repository (its branch lookup). The wait's own branch, a branch its
+holder added itself, an add from before the wait, and desks are never told. `wait_notice` (V0006)
+claims each wait and joined branch once, so a refold, a redelivery, or a branch that leaves and
+comes back tells nobody twice. An agent gets `Your wait "<label>" is still open: <branch> joined
+<request>.` in its `pending_text`. A project agent gets `ProjectAgentWaitNotice` (`kind` JOINED,
+`branch`, `repository`, `releaseRequestQualifiedId`, ...), and qits-agents-service writes its turn.
+
 How a closed wait reaches its waiter:
 
 - **An agent**: the closing transaction adds the turn to the agent's `pending_text`. After the

@@ -1185,13 +1185,14 @@ func (s *Service) Run(ctx context.Context) {
 //
 // An add's JOINED then declares its branch's membership wait, and a dropped
 // item ends its project agents' (qits-3636): after the match, so a wait
-// declared here is never matched by the event that declared it.
+// declared here is never matched by the event that declared it. The add also
+// tells the other OPEN preset waits on its request (qits-3651, joins.go).
 func (s *Service) OnEvent(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string) (int, error) {
 	n, err := s.match(ctx, eventID, name, occurredAt, payload, nil)
 	if err != nil || !derives(name) {
 		return n, err
 	}
-	return n, s.derive(ctx, name, occurredAt, payload)
+	return n, s.derive(ctx, eventID, name, occurredAt, payload)
 }
 
 func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string, only *uuid.UUID) (int, error) {
@@ -1434,16 +1435,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	ref := *w.SubjectRef
 	projectID := ""
 	if kind == KindReleaseRequest || kind == KindBranch {
-		switch {
-		case w.DeskProjectID != nil:
-			projectID = w.DeskProjectID.String()
-		case w.ProjectAgentProjectID != nil:
-			projectID = w.ProjectAgentProjectID.String()
-		case w.AgentID != nil:
-			if a, err := s.q.GetAgent(ctx, *w.AgentID); err == nil {
-				projectID = s.projectOf(ctx, a.RepositoryID)
-			}
-		}
+		projectID = s.projectOfWait(ctx, w)
 	}
 	found, rerr := s.Resolver.Resolve(ctx, kind, ref, projectID)
 	if found == nil && rerr == nil {
@@ -1523,6 +1515,22 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	}
 	s.afterMatched(ctx, c)
 	return true
+}
+
+// projectOfWait is the project a wait's holder is in: the desk's, the project
+// agent's, or a workspace agent's repository's; "" when it cannot be read.
+func (s *Service) projectOfWait(ctx context.Context, w store.AgentWait) string {
+	switch {
+	case w.DeskProjectID != nil:
+		return w.DeskProjectID.String()
+	case w.ProjectAgentProjectID != nil:
+		return w.ProjectAgentProjectID.String()
+	case w.AgentID != nil:
+		if a, err := s.q.GetAgent(ctx, *w.AgentID); err == nil {
+			return s.projectOf(ctx, a.RepositoryID)
+		}
+	}
+	return ""
 }
 
 // applyResolution writes a lookup onto the wait: the ids, a run's expected
