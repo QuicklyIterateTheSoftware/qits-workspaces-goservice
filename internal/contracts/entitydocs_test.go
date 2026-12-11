@@ -63,6 +63,8 @@ var entityDocs = entitydocs.Options{
 			"as usage, so each counts once per session; bookkeeping no API hands out"),
 		"thread_notice": entitydocs.Technical("The review-thread comment revisions each agent was told " +
 			"of, so it is told once (qits-3639); bookkeeping no API hands out"),
+		"wait_notice": entitydocs.Technical("The joined branches each preset wait's holder was told " +
+			"of, so it is told once (qits-3651); bookkeeping no API hands out"),
 	},
 }
 
