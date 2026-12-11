@@ -30,7 +30,7 @@ func waitsService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentia
 		Reporter:     projects,
 		WorkItems:    projects,
 		Twins:        projects,
-		Resolver: &waits.HTTPResolver{ProjectsURL: cfg.Lifecycle.ProjectsURL, CIURL: s.CIURL, HTTP: client,
+		Resolver: &waits.HTTPResolver{ProjectsURL: cfg.Lifecycle.ProjectsURL, ReleaseURL: cfg.Lifecycle.ReleaseURL, CIURL: s.CIURL, HTTP: client,
 			OverdueFactor: s.RunOverdueFactor, OverdueGrace: s.RunOverdueGrace, UnpredictedAfter: s.RunUnpredictedAfter},
 		Recent: &waits.EventsLog{URL: s.EventsURL, HTTP: client},
 		Settings: waits.Settings{Lookback: s.Lookback, SubjectRetryEvery: s.SubjectRetryEvery,

@@ -28,6 +28,9 @@ type Lifecycle struct {
 	// ProjectsURL is qits-projects' origin (QITS_PROJECTS_URL, else
 	// https://projects.qits.$QITS_DOMAIN).
 	ProjectsURL string
+	// ReleaseURL is qits-release's origin when set (QITS_WORKSPACES_RELEASE_URL).
+	// Empty keeps release-request and branch-delivery waits on ProjectsURL.
+	ReleaseURL string
 	// DaemonHost is the host a workspace daemon dials home to, under
 	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces: this
 	// service's host).
@@ -79,6 +82,11 @@ func loadLifecycle() (Lifecycle, error) {
 	}
 	if l.ProjectsURL, err = origin("QITS_PROJECTS_URL", "projects", l.Domain); err != nil {
 		return l, err
+	}
+	if v := get("QITS_WORKSPACES_RELEASE_URL", ""); v != "" {
+		if l.ReleaseURL, err = origin("QITS_WORKSPACES_RELEASE_URL", "release", l.Domain); err != nil {
+			return l, err
+		}
 	}
 	if !hostLabel(l.DaemonHost) {
 		return l, fmt.Errorf("QITS_WORKSPACES_DAEMON_HOST: %q is not a host name label", l.DaemonHost)

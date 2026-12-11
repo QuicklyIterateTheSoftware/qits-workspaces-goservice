@@ -265,9 +265,11 @@ func (c *ProjectsClient) readSlugs(ctx context.Context) (map[string]string, erro
 }
 
 // HTTPResolver is Java HttpWaitSubjectResolver: release requests, work items
-// and branches in qits-projects, runs in qits-ci.
+// and branches in qits-projects (or qits-release when ReleaseURL is set), runs
+// in qits-ci.
 type HTTPResolver struct {
 	ProjectsURL string
+	ReleaseURL  string
 	CIURL       string
 	HTTP        *http.Client
 	// When a run should have finished.
@@ -353,9 +355,13 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 	if !pathRef(ref) {
 		return nil, NotFound("qits-projects knows no release request " + ref + ".")
 	}
-	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/projects/" + url.PathEscape(projectID) +
+	base, apiPrefix, provider := strings.TrimRight(r.ProjectsURL, "/"), "/projects/api", "qits-projects"
+	if r.ReleaseURL != "" {
+		base, apiPrefix, provider = strings.TrimRight(r.ReleaseURL, "/"), "/release/api", "qits-release"
+	}
+	u := base + apiPrefix + "/projects/" + url.PathEscape(projectID) +
 		"/release-requests/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-projects", "release request "+ref, u, &answer); err != nil {
+	if err := r.get(ctx, provider, "release request "+ref, u, &answer); err != nil {
 		return nil, err
 	}
 	q := answer.Request
@@ -459,8 +465,12 @@ func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Reso
 			ChangedAt   javaTime `json:"changedAt"`
 		} `json:"deliveries"`
 	}
-	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/branch-deliveries?" + q.Encode()
-	if err := r.get(ctx, "qits-projects", "deliveries of branch "+ref, u, &answer); err != nil {
+	base, apiPrefix, provider := strings.TrimRight(r.ProjectsURL, "/"), "/projects/api", "qits-projects"
+	if r.ReleaseURL != "" {
+		base, apiPrefix, provider = strings.TrimRight(r.ReleaseURL, "/"), "/release/api", "qits-release"
+	}
+	u := base + apiPrefix + "/branch-deliveries?" + q.Encode()
+	if err := r.get(ctx, provider, "deliveries of branch "+ref, u, &answer); err != nil {
 		return nil, err
 	}
 	if answer == nil {
