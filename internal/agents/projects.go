@@ -63,6 +63,9 @@ type Projects interface {
 type ProjectsClient struct {
 	// URL is qits-projects' origin.
 	URL string
+	// GithostURL is the githost's origin, where a project's repositories are
+	// listed (Repositories).
+	GithostURL string
 	// HTTP sends the requests with the service's bearer (httpx.NewClient).
 	HTTP *http.Client
 
@@ -190,31 +193,10 @@ func (c *ProjectsClient) Block(ctx context.Context, workID, reason string) (stri
 	return Commented, nil
 }
 
+// Repositories lists a project's repositories at the githost, which holds
+// the rows since qits-projects left them (epic qits-3368, qits-3839).
 func (c *ProjectsClient) Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error) {
-	if strings.TrimSpace(projectID) == "" {
-		return nil, nil
-	}
-	var answer struct {
-		Entries []struct {
-			Repository *struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				ProjectID  string `json:"projectId"`
-				MainBranch string `json:"mainBranch"`
-			} `json:"repository"`
-		} `json:"entries"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/projects/api/projects/"+url.PathEscape(projectID)+"/repositories", nil, &answer); err != nil {
-		return nil, err
-	}
-	var out []lifecycle.Repository
-	for _, e := range answer.Entries {
-		if e.Repository != nil {
-			out = append(out, lifecycle.Repository{ID: e.Repository.ID, Name: e.Repository.Name,
-				ProjectID: e.Repository.ProjectID, MainBranch: e.Repository.MainBranch})
-		}
-	}
-	return out, nil
+	return (&lifecycle.RepositoryClient{URL: c.GithostURL, HTTP: c.HTTP}).List(ctx, projectID)
 }
 
 func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, error) {

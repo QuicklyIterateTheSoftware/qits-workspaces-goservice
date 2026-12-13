@@ -169,33 +169,55 @@ func (c *TokenClient) log() *slog.Logger {
 	return slog.Default()
 }
 
-// RepositoryClient reads repositories at qits-projects
-// (GET /projects/api/repositories/{id}), as the Java RepositoryLookup does.
+// RepositoryClient reads the repository rows at the githost
+// (GET /githost/api/repository-records/{id} and
+// GET /githost/api/projects/{project}/repositories, qits-3383). qits-projects
+// served these reads as /projects/api/repositories/{id} and
+// /projects/api/projects/{id}/repositories until its Go service left them to
+// the githost (epic qits-3368); asking it there answers 404 for every
+// repository, the project's wrapper too (qits-3839). The answers keep
+// qits-projects' shape.
 type RepositoryClient struct {
-	// URL is qits-projects' origin.
+	// URL is the githost's origin (QITS_GITHOST_URL).
 	URL string
 	// HTTP sends the requests with the service's bearer (httpx.NewClient).
 	HTTP *http.Client
 }
 
-// Find reads one repository. 404 is found = false.
+// repositoryRow is a repository row as the githost answers it.
+type repositoryRow struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ProjectID  string `json:"projectId"`
+	MainBranch string `json:"mainBranch"`
+}
+
+func (r *repositoryRow) repository() Repository {
+	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, MainBranch: r.MainBranch}
+}
+
+func (c *RepositoryClient) client() *http.Client {
+	if c.HTTP == nil {
+		return http.DefaultClient
+	}
+	return c.HTTP
+}
+
+// Find reads one repository row, whatever its archetype: the project's
+// wrapper (PROJECT) is a row like any other. 404 is found = false.
 func (c *RepositoryClient) Find(ctx context.Context, id string) (Repository, bool, error) {
 	if strings.TrimSpace(id) == "" {
 		return Repository{}, false, nil
 	}
-	u := strings.TrimRight(c.URL, "/") + "/projects/api/repositories/" + url.PathEscape(id)
+	u := strings.TrimRight(c.URL, "/") + "/githost/api/repository-records/" + url.PathEscape(id)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return Repository{}, false, err
 	}
 	req.Header.Set("Accept", "application/json")
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	res, err := hc.Do(req)
+	res, err := c.client().Do(req)
 	if err != nil {
-		return Repository{}, false, fmt.Errorf("qits-projects could not be asked: %w", err)
+		return Repository{}, false, fmt.Errorf("qits-githost could not be asked: %w", err)
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
@@ -203,21 +225,52 @@ func (c *RepositoryClient) Find(ctx context.Context, id string) (Repository, boo
 	case res.StatusCode == http.StatusNotFound:
 		return Repository{}, false, nil
 	case res.StatusCode != http.StatusOK:
-		return Repository{}, false, fmt.Errorf("qits-projects answered %d: %s", res.StatusCode, firstLine(raw))
+		return Repository{}, false, fmt.Errorf("qits-githost answered %d: %s", res.StatusCode, firstLine(raw))
 	}
 	var out struct {
-		Repository *struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			ProjectID  string `json:"projectId"`
-			MainBranch string `json:"mainBranch"`
-		} `json:"repository"`
+		Repository *repositoryRow `json:"repository"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || out.Repository == nil || out.Repository.ID == "" {
-		return Repository{}, false, errors.New("qits-projects' answer names no repository")
+		return Repository{}, false, errors.New("qits-githost's answer names no repository")
 	}
-	r := out.Repository
-	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, MainBranch: r.MainBranch}, true, nil
+	return out.Repository.repository(), true, nil
+}
+
+// List reads a project's repository rows, the wrapper among them.
+func (c *RepositoryClient) List(ctx context.Context, projectID string) ([]Repository, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return nil, nil
+	}
+	u := strings.TrimRight(c.URL, "/") + "/githost/api/projects/" + url.PathEscape(projectID) + "/repositories"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := c.client().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("qits-githost could not be asked: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("qits-githost answered %d: %s", res.StatusCode, firstLine(raw))
+	}
+	var out struct {
+		Entries []struct {
+			Repository *repositoryRow `json:"repository"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("qits-githost's repository list is not JSON: %w", err)
+	}
+	var list []Repository
+	for _, e := range out.Entries {
+		if e.Repository != nil {
+			list = append(list, e.Repository.repository())
+		}
+	}
+	return list, nil
 }
 
 // firstLine is the start of an answer, for an error message.

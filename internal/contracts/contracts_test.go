@@ -112,6 +112,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		tokensPact(t),
 		lookbackPact(t),
 		projectsPact(t),
+		githostPact(t),
 		daemonPact(t),
 		ciPact(t),
 		certificatesPact(t),

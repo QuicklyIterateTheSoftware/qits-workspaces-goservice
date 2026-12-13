@@ -29,7 +29,7 @@ type Leases interface {
 	ListTargets(ctx context.Context) ([]leases.Target, error)
 }
 
-// Repository is a repository as qits-projects answers it.
+// Repository is a repository row as the githost answers it.
 type Repository struct {
 	ID         string
 	Name       string
@@ -37,8 +37,8 @@ type Repository struct {
 	MainBranch string
 }
 
-// Repositories looks repositories up at qits-projects. Find answers found =
-// false for an unknown id, and an error when qits-projects did not answer.
+// Repositories looks repositories up at the githost. Find answers found =
+// false for an unknown id, and an error when the githost did not answer.
 // *RepositoryClient is one.
 type Repositories interface {
 	Find(ctx context.Context, id string) (Repository, bool, error)

@@ -52,6 +52,13 @@ const (
 
 func newEnv(t *testing.T, change ...func(*config.Agents)) *env {
 	t.Helper()
+	return newEnvReading(t, nil, change...)
+}
+
+// newEnvReading is newEnv whose service looks repositories up in repos
+// instead of the fake (nil: the fake).
+func newEnvReading(t *testing.T, repos lifecycle.Repositories, change ...func(*config.Agents)) *env {
+	t.Helper()
 	settings := config.AgentDefaults()
 	// Passes run when a test asks for one (Reconcile) or a dispatch kicks.
 	settings.SweepInterval = time.Hour
@@ -67,12 +74,15 @@ func newEnv(t *testing.T, change ...func(*config.Agents)) *env {
 			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
 		}}}
 	e.life = &fakeLife{q: e.q}
+	if repos == nil {
+		repos = e.repos
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: e.life,
-		Repositories: e.repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: log})
+		Repositories: repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: log})
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.svc.Run(ctx)

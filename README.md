@@ -404,7 +404,7 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
   qits-idp, a wait's look-back at qits-events, a wait's CI run at qits-ci, the platform CA bundle
   read at qits-certificates (`trust.Anchors`; the PEM bodies in `internal/contracts/testdata/anchors`
-  are the provider's fixture bundles, held to the recorded `ETag`), every call to qits-projects, and every call into a workspace daemon (through a fake daemon's tunnel;
+  are the provider's fixture bundles, held to the recorded `ETag`), every call to qits-projects, the repository rows read at the githost (`lifecycle.RepositoryClient`, qits-3839: qits-projects no longer serves them), and every call into a workspace daemon (through a fake daemon's tunnel;
   `agents.DaemonClient` makes the agent calls as the service does). `TestOwnPacts` writes `pacts/`;
   `TestEveryCallHasAPact` fails on a call no pact covers.
 - **Entity docs**: see Database.

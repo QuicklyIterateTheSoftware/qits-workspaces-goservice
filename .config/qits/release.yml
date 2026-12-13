@@ -26,7 +26,8 @@ artifacts:
 #   @contracts/<application> by contract-docs.
 # - pacts: this service's own calls, packed as eu.wohlben.qits:qits-workspaces-goservice-pacts-<provider>:
 #   TestOwnPacts and the call guard TestEveryCallHasAPact (internal/contracts). Pact packages are
-#   named by repository, so they keep this repository's name.
+#   named by repository, so they keep this repository's name. The repository rows are read at
+#   the githost (qits-githost-goservice, qits-3839), from its Go golden masters.
 contracts:
   application: qits-workspaces
   provider: qits-workspaces-goservice
@@ -38,6 +39,7 @@ contracts:
     qits-events-service: { packages: [maven] }
     qits-system-service: { packages: [maven] }
     qits-projects-service: { packages: [maven] }
+    qits-githost-goservice: { packages: [maven] }
     qits-workspace-daemon: { packages: [maven] }
     qits-ci-service: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }

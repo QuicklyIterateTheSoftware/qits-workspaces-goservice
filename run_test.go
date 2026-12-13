@@ -79,16 +79,16 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 	sink := &otlp{paths: map[string]int{}}
 	telemetry := httptest.NewServer(sink)
 	t.Cleanup(telemetry.Close)
-	// qits-projects knows one repository; qits-system is not there, which the
+	// The githost holds one repository row (qits-3839); qits-system is not there, which the
 	// sweeps only log.
-	projects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/projects/api/repositories/"+repositoryID {
+	githost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/githost/api/repository-records/"+repositoryID {
 			http.NotFound(w, r)
 			return
 		}
 		_, _ = io.WriteString(w, `{"repository":{"id":"`+repositoryID+`","name":"invoices","projectId":"`+repositoryID+`","mainBranch":"main"}}`)
 	}))
-	t.Cleanup(projects.Close)
+	t.Cleanup(githost.Close)
 	for k, v := range map[string]string{
 		"QITS_DOMAIN":                     "",
 		"QITS_TELEMETRY_ENDPOINT":         telemetry.URL,
@@ -99,9 +99,9 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_RESOURCE_EVENTSTREAM_URL":   esDB,
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
 		"QITS_EVENTSTREAM_ENABLED":        "false",
-		"QITS_PROJECTS_URL":               projects.URL,
+		"QITS_PROJECTS_URL":               githost.URL,
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:1",
-		"QITS_GITHOST_URL":                "http://127.0.0.1:1",
+		"QITS_GITHOST_URL":                githost.URL,
 		"QITS_CI_URL":                     "http://127.0.0.1:1",
 		"QITS_EVENTS_URL":                 "http://127.0.0.1:1",
 		"QITS_WORKSPACES_DATA_DIR":        t.TempDir(),
@@ -111,7 +111,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 	return idp, sink
 }
 
-// repositoryID is the one repository the fake qits-projects knows.
+// repositoryID is the one repository row the fake githost holds.
 const repositoryID = "00000000-0000-4000-8000-000000000013"
 
 // serve runs the service until the test ends and returns its address.

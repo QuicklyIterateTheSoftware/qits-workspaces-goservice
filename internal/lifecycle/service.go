@@ -199,7 +199,7 @@ type Workspace struct {
 }
 
 // requireRepository is Java's RepositoryLookup.require: 404 for an unknown
-// repository, an error when qits-projects did not answer.
+// repository, an error when the githost did not answer.
 func (s *Service) requireRepository(ctx context.Context, id string) (Repository, error) {
 	repo, found, err := s.Repositories.Find(ctx, id)
 	if err != nil {

@@ -3,14 +3,18 @@ package agents_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -417,5 +421,42 @@ func TestAnInterruptReachesARunningHarnessAndNeverChangesItsRunState(t *testing.
 	_, err = e.svc.Interrupt(ctx, uuid.MustParse(q.Agent.AgentID), "alice")
 	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeNotStarted && r.Code != agents.CodeNotRunning {
 		t.Fatalf("a queued agent: %s", r.Code)
+	}
+}
+
+// TestADispatchResolvesTheWrapperRepositoryAtTheGithost (qits-3839): every
+// dispatch provisions its workspace on the project's wrapper (archetype
+// PROJECT), and the repository rows live at the githost, not at qits-projects,
+// which answers 404 for every one of them since it left them (epic qits-3368).
+// The real client reads the wrapper's row from a githost that holds it.
+func TestADispatchResolvesTheWrapperRepositoryAtTheGithost(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	paths := func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(asked) }
+	githost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		if r.Method != http.MethodGet || r.URL.Path != "/githost/api/repository-records/"+repoID {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"repository":{"id":"`+repoID+`","name":"qits-qits","mainBranch":"main",`+
+			`"archetype":"PROJECT","component":null,"projectId":"`+projectID+`","projectSlug":"qits","archived":false,`+
+			`"names":["qits-qits"],"namesRevision":0}}`)
+	}))
+	t.Cleanup(githost.Close)
+	e := newEnvReading(t, &lifecycle.RepositoryClient{URL: githost.URL, HTTP: githost.Client()})
+	d, err := e.dispatchErr("w-wrapper", "go")
+	if err != nil {
+		t.Fatalf("the dispatch onto the wrapper: %v (asked %v)", err, paths())
+	}
+	e.idle()
+	if !d.Fresh || d.Agent.RepositoryID != repoID {
+		t.Fatalf("dispatch %+v", d)
+	}
+	if !slices.Contains(paths(), "/githost/api/repository-records/"+repoID) {
+		t.Fatalf("the githost was asked %v", paths())
 	}
 }

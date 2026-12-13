@@ -14,7 +14,7 @@ import (
 )
 
 // lifecycleService builds the workspace lifecycle (qits-3341) over
-// qits-system, qits-idp and qits-projects. run wires the daemons in
+// qits-system, qits-idp and the githost's repository rows. run wires the daemons in
 // (UseDaemons); agentService plugs the agent machinery (qits-3344) in.
 func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, anchors func() string, log *slog.Logger) (*lifecycle.Service, error) {
 	l, err := leases.New(leases.Options{URL: cfg.Lifecycle.SystemURL, Tokens: tokens})
@@ -27,7 +27,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Leases:   l,
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
-		Repositories: &lifecycle.RepositoryClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)},
+		Repositories: &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens)},
 		TrustAnchors: anchors,
 		Log:          log,
 	}), nil

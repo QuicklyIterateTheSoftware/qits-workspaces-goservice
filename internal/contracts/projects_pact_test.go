@@ -16,16 +16,14 @@ import (
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 // The client sites of the calls to qits-projects, as the call guard names them.
 const (
-	repositoryClient = "internal/lifecycle.RepositoryClient.Find"
-	agentsProjects   = "internal/agents.ProjectsClient.do"
-	captureFiler     = "internal/capture.WorkFiler.File"
-	waitsProjects    = "internal/waits.doJSON"
+	agentsProjects = "internal/agents.ProjectsClient.do"
+	captureFiler   = "internal/capture.WorkFiler.File"
+	waitsProjects  = "internal/waits.doJSON"
 )
 
 // blockReason is the reason the agent reconcile blocks a ticket with (Java's pact row).
@@ -38,27 +36,6 @@ const blockReason = "Its workspace did not come up 3 times in a row with the sam
 func projectsPact(t *testing.T) contracts.ConsumerPact {
 	projects := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
 	work := []string{"id", "qualifiedId", "status", "archetype", "projectId"}
-	repository := []string{"repository.id", "repository.name", "repository.projectId", "repository.mainBranch"}
-	find := func(trigger contracts.Trigger, state, variant string, found bool) contracts.GoldenRow {
-		row := contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "getRepository", Variant: variant,
-			Client: repositoryClient,
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, ok, err := (&lifecycle.RepositoryClient{URL: base}).Find(ctx, op.Params["repositoryId"])
-				switch {
-				case err != nil:
-					return err
-				case ok != found:
-					return fmt.Errorf("found %v, want %v", ok, found)
-				case found && (r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID == "" || r.MainBranch == ""):
-					return fmt.Errorf("the repository reads %+v", r)
-				}
-				return nil
-			}}
-		if found {
-			row.Consumes = repository
-		}
-		return row
-	}
 	reported := func(trigger contracts.Trigger, client string, w waitingBody, call func(ctx context.Context, base, workID string) error) contracts.GoldenRow {
 		body, err := json.Marshal(w)
 		if err != nil {
@@ -75,16 +52,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			}}
 	}
 	reconcile := contracts.OnSchedule("AgentService.reconcile")
-	branchPushed := contracts.OnEvent("workspace-daemon:agent-branch-pushed")
 	waitCreated := contracts.OnOperation("createAgentWait")
 	return projects.Pact(t, "qits-workspaces-goservice", nil,
-		// The lifecycle's repository lookup.
-		find(contracts.OnOperation("createAgent"), "a repository exists", "", true),
-		find(contracts.OnOperation("dispatchAgent"), "a repository exists", "", true),
-		find(contracts.OnOperation("dispatchAgent"), "no repository with the given id", "(unknown)", false),
-		find(contracts.OnOperation("captureWork"), "a repository exists", "", true),
-		find(branchPushed, "a repository exists", "", true),
-
 		// The agent machinery (qits-3344).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("dispatchAgent"), State: "a bug ticket in detail", OperationID: "getWork",
 			Client: agentsProjects, Consumes: work,
@@ -119,16 +88,6 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				out, err := (&agents.ProjectsClient{URL: front}).Block(ctx, op.Params["qualifiedId"], blockReason)
 				if err == nil && out != agents.Commented {
 					err = fmt.Errorf("the block answered %s", out)
-				}
-				return err
-			}},
-		contracts.GoldenRow{Trigger: branchPushed, State: "a project with 3 repositories", OperationID: "listProjectRepositories",
-			Client: agentsProjects, Consumes: []string{"entries[].repository.id", "entries[].repository.name",
-				"entries[].repository.projectId", "entries[].repository.mainBranch"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				list, err := (&agents.ProjectsClient{URL: base}).Repositories(ctx, op.Params["projectId"])
-				if err == nil && (len(list) == 0 || list[0].ID == "" || list[0].Name == "") {
-					err = fmt.Errorf("the repositories read %+v", list)
 				}
 				return err
 			}},
