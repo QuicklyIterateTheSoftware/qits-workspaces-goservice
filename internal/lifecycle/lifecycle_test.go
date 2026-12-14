@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -101,6 +103,48 @@ func started(t *testing.T, e *lt.Env) (store.Workspace, leases.Lease) {
 	return row(t, e, w.ID), e.System.Lease(l.ID)
 }
 
+// pinnedImage is the image docker/Dockerfile's WORKSPACE_IMAGE line names,
+// read from the file as the bump train edits it, with the domain filled in.
+func pinnedImage(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../docker/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if ref, ok := strings.CutPrefix(line, "ARG WORKSPACE_IMAGE="); ok {
+			return strings.ReplaceAll(strings.TrimSpace(ref), "${QITS_DOMAIN}", lt.Domain)
+		}
+	}
+	t.Fatal("docker/Dockerfile has no ARG WORKSPACE_IMAGE line")
+	return ""
+}
+
+// A workspace launches the image docker/Dockerfile pins (qits-3931): the
+// version config.Load reads from the embedded pin is the one in the lease.
+func TestAWorkspaceLaunchesThePinnedImage(t *testing.T) {
+	for _, name := range config.Required {
+		t.Setenv(name, "x")
+	}
+	t.Setenv("QITS_DOMAIN", lt.Domain)
+	t.Setenv(config.ImageVersionOverride, "")
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := lt.New(t, "")
+	e.Service.Settings.ImageVersion = c.Lifecycle.ImageVersion
+	w := slot(t, e)
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	var req leases.CreateLease
+	e.System.Snapshot(func(s *lt.System) { req = s.Created[0] })
+	if want := pinnedImage(t); req.Spec.Image != want {
+		t.Fatalf("launched %q, want the pin %q", req.Spec.Image, want)
+	}
+}
+
 // A start asks qits-system for a WORKSPACE lease with the slot's spec, holds
 // a fresh token, and leaves the row QUEUED with the lease's detail.
 func TestStartAsksForALease(t *testing.T) {
@@ -136,7 +180,7 @@ func TestStartAsksForALease(t *testing.T) {
 			t.Errorf("%s is sent", k)
 		}
 	}
-	if req.Spec.Image != "registry.qits."+lt.Domain+"/qits/workspace:2026.1206.233553" || req.Spec.User != "1000" ||
+	if req.Spec.Image != pinnedImage(t) || req.Spec.User != "1000" ||
 		req.Spec.Limits.Memory != "6g" || *req.Spec.Limits.OOMScoreAdj != 600 {
 		t.Fatalf("spec: %+v %+v", req.Spec, req.Spec.Limits)
 	}

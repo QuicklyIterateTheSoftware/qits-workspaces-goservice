@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/docker"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -445,13 +446,23 @@ type Env struct {
 // Settings are the Java defaults, with short waits for tests.
 func Settings() config.Lifecycle {
 	return config.Lifecycle{
-		Domain: Domain, DaemonHost: "workspaces", ImageVersion: config.WorkspaceImageVersion,
+		Domain: Domain, DaemonHost: "workspaces", ImageVersion: pinned(),
 		Timezone: "UTC", DaemonAPIToken: "qits-workspace-daemon", AutoPush: true,
 		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, ProvisionTimeout: 5 * time.Second,
 	}
+}
+
+// pinned is the workspace image version docker/Dockerfile pins, which
+// config.Load hands the lifecycle when no override is set.
+func pinned() string {
+	v, err := docker.WorkspaceVersion()
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 // New is a lifecycle over the fakes. systemURL "" starts a fake qits-system.

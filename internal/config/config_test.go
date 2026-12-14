@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/docker"
 )
 
 // set gives every required setting a value.
@@ -79,6 +81,36 @@ func TestGitRefusesBadSettings(t *testing.T) {
 	}
 }
 
+// pinned is the workspace image version docker/Dockerfile pins.
+func pinned(t *testing.T) string {
+	t.Helper()
+	v, err := docker.WorkspaceVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// The workspace image's version is the pin, and the emergency override
+// replaces it only when set and well-formed (qits-3931).
+func TestTheImageVersionIsThePinUnlessOverridden(t *testing.T) {
+	set(t)
+	c, err := Load()
+	if err != nil || c.Lifecycle.ImageVersion != pinned(t) {
+		t.Fatalf("pinned: %q %v", c.Lifecycle.ImageVersion, err)
+	}
+	t.Setenv(ImageVersionOverride, " 2026.1201.1 ")
+	if c, err = Load(); err != nil || c.Lifecycle.ImageVersion != "2026.1201.1" {
+		t.Fatalf("override: %q %v", c.Lifecycle.ImageVersion, err)
+	}
+	for _, bad := range []string{"qits/workspace:1", "1@sha256:x", "${V}", "a b"} {
+		t.Setenv(ImageVersionOverride, bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), ImageVersionOverride) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 // The lifecycle's defaults are the Java service's; the addresses come from
 // QITS_DOMAIN when not set.
 func TestLifecycleDefaults(t *testing.T) {
@@ -89,7 +121,7 @@ func TestLifecycleDefaults(t *testing.T) {
 	}
 	l := c.Lifecycle
 	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
-		l.DaemonHost != "workspaces" || l.ImageVersion != WorkspaceImageVersion || l.Timezone != "UTC" ||
+		l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
 		!l.AutoPush || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second {

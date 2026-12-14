@@ -97,7 +97,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_DOMAIN` | The public domain. A workspace container dials home to `wss://<daemon host>.qits.<domain>`; with no public domain every start fails `EDGE_PLANE_UNCONFIGURED`. |
 | `QITS_SYSTEM_URL`, `QITS_PROJECTS_URL` | qits-system's and qits-projects' origins. Default `https://system.qits.<domain>`, `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces`. |
-| `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the pinned daemon protocol version), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
+| `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the `WORKSPACE_IMAGE` pin in `docker/Dockerfile`, bumped by qits-maintenance; the override is for emergencies only and is logged), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
 | `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_GIT_AUTHOR_NAME`, `QITS_GIT_AUTHOR_EMAIL` | Who merge commits are by. Default `qits`, `qits@local`. |

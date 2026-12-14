@@ -2,17 +2,22 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/docker"
 )
 
-// WorkspaceImageVersion is the workspace image a lease runs: the
-// qits-workspace-daemon-protocol version the Java service pins (its pom's
-// qits.workspace-daemon-protocol.version). QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE
-// replaces it.
-const WorkspaceImageVersion = "2026.1206.233553"
+// ImageVersionOverride is the emergency override of the workspace image's
+// version. The version is the WORKSPACE_IMAGE pin in docker/Dockerfile, which
+// qits-maintenance bumps when qits-workspace-daemon releases (qits-3931); this
+// setting replaces it only to roll workspaces to another image without a
+// release, and every start that honours it logs so. Delete it once the pin
+// has caught up, or no bump will ever reach the workspaces again.
+const ImageVersionOverride = "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE"
 
 // Lifecycle is what the workspace lifecycle reads (qits-3341): where
 // qits-system, qits-projects and the edge are, what a workspace container is
@@ -35,8 +40,8 @@ type Lifecycle struct {
 	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces: this
 	// service's host).
 	DaemonHost string
-	// ImageVersion is the workspace image's tag (QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE,
-	// default WorkspaceImageVersion).
+	// ImageVersion is the workspace image's tag: the WORKSPACE_IMAGE pin of
+	// docker/Dockerfile, unless ImageVersionOverride replaces it.
 	ImageVersion string
 	// Timezone is the container's TZ (QITS_WORKSPACES_TIMEZONE, default UTC).
 	Timezone string
@@ -70,13 +75,15 @@ func loadLifecycle() (Lifecycle, error) {
 	l := Lifecycle{
 		Domain:          get("QITS_DOMAIN", ""),
 		DaemonHost:      get("QITS_WORKSPACES_DAEMON_HOST", "workspaces"),
-		ImageVersion:    get("QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE", WorkspaceImageVersion),
 		Timezone:        get("QITS_WORKSPACES_TIMEZONE", "UTC"),
 		MemoryLimit:     get("QITS_WORKSPACES_MEMORY_LIMIT", "6g"),
 		MemorySwapLimit: get("QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "8g"),
 		CPUs:            get("QITS_WORKSPACES_CPUS", ""),
 	}
 	var err error
+	if l.ImageVersion, err = imageVersion(); err != nil {
+		return l, err
+	}
 	if l.SystemURL, err = origin("QITS_SYSTEM_URL", "system", l.Domain); err != nil {
 		return l, err
 	}
@@ -128,6 +135,28 @@ func loadLifecycle() (Lifecycle, error) {
 		}
 	}
 	return l, nil
+}
+
+// imageVersion is the pinned workspace image version, or the emergency
+// override when one is set. A missing or malformed pin stops the start even
+// under an override: the build file is broken, and the next bump would be too.
+func imageVersion() (string, error) {
+	pinned, err := docker.WorkspaceVersion()
+	if err != nil {
+		return "", fmt.Errorf("the workspace image pin: %w", err)
+	}
+	v := get(ImageVersionOverride, "")
+	if v == "" {
+		return pinned, nil
+	}
+	if strings.ContainsAny(v, " \t/:@$") {
+		return "", fmt.Errorf("%s: %q is not an image tag", ImageVersionOverride, v)
+	}
+	if v != pinned {
+		slog.Warn(ImageVersionOverride+" overrides the workspace image pin in docker/Dockerfile; workspaces launch the override, and no bump reaches them until the setting is deleted",
+			"override", v, "pinned", pinned)
+	}
+	return v, nil
 }
 
 // origin is the setting name's value, else https://<app>.qits.<domain>.

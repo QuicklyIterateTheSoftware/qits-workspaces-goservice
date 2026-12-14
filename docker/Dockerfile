@@ -14,6 +14,22 @@
 
 ARG QITS_DOMAIN=wohlben.eu
 
+# THE WORKSPACE IMAGE PIN (qits-3931). Not a build input: nothing below uses it. It is the
+# qits/workspace version this service starts every workspace container from, read from this line by
+# the code itself (docker/pin.go embeds this file), so the binary carries it.
+#
+# It sits HERE because this is a line qits-maintenance already moves: it reads ARG image defaults in
+# docker/ Dockerfiles and its bump train rewrites them when the image releases, exactly as it moves
+# qits-projects-goservice's PROJECT_AGENT_IMAGE (qits-3926). qits-workspace-daemon pushes
+# qits/workspace, so its release bumps this line, the bump goes through this repository's release
+# request, and the workspaces follow. It replaces the Go constant config.WorkspaceImageVersion, which
+# no bump ever moved. Do not hand-edit it to chase a release. QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE
+# still replaces it, as an emergency override only.
+#
+# Keep it one ARG with one registry-qualified reference ending in qits/workspace:<version>: that is
+# the shape both the bump train and docker/pin.go read.
+ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1213.221832
+
 # --- build: the static binary -----------------------------------------------------------------
 FROM mirror.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
 ARG QITS_DOMAIN
