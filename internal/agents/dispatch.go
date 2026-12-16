@@ -824,7 +824,7 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 		answer := s.checkCleanup(ctx, *a.WorkspaceID, id)
 		if !force {
 			switch {
-			case !answer.found && !answer.unknownAgent:
+			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
 				return Agent{}, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
@@ -842,6 +842,19 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
 	s.Kick()
 	return s.Get(ctx, id)
+}
+
+// leftOnAStoppedSlot: an OBSOLETE agent whose slot is down, which nothing
+// starts again for it (qits-3965), so no daemon is there to answer a check.
+func (s *Service) leftOnAStoppedSlot(ctx context.Context, a store.AgentWorktree) bool {
+	if a.State != store.AgentObsolete || a.WorkspaceID == nil || s.daemonLive(*a.WorkspaceID) {
+		return false
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	return w == nil || w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed
 }
 
 // markRemoved makes the agent REMOVED: its token, drafts and attachments go.

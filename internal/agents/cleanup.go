@@ -245,9 +245,9 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 			s.cleanUpOnFailedSlot(ctx, a, *w)
 			return
 		}
-		if w.RuntimeStatus == store.RuntimeStopped {
-			s.submitSlotStart(w.ID)
-		}
+		// A STOPPED slot is not started for the check: it would queue for a
+		// lease and take the next free one with nobody to work in it
+		// (qits-3965). The check runs once the slot is up for another reason.
 		s.skip(ctx, a, DeferredDaemonNotConnected, "workspace "+itoa(w.ID)+"'s daemon is not connected ("+w.RuntimeStatus+")", false)
 		return
 	}
@@ -374,8 +374,8 @@ func whereItsWorkIs(a store.AgentWorktree, slot int64) string {
 	return "slot " + itoa(slot) + ", agent " + a.ID.String() + ", item " + item + ", branch " + a.WrapperBranch
 }
 
-// releaseStoppedSlots: a live slot whose every agent is STOPPED gives its
-// lease back after StoppedSlotReleaseAfter (qits-3174).
+// releaseStoppedSlots: a live slot whose every agent is STOPPED or finished
+// gives its lease back after StoppedSlotReleaseAfter (qits-3174, qits-3965).
 func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	after := s.Settings.StoppedSlotReleaseAfter
 	if after < 0 {
@@ -392,7 +392,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	}
 	var candidates []store.Workspace
 	for _, w := range slots {
-		if s.onlyStoppedAgents(ctx, w) {
+		if s.onlyStoppedOrFinishedAgents(ctx, w) {
 			candidates = append(candidates, w)
 		}
 	}
@@ -419,7 +419,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 			continue
 		}
 		again, err := s.activeWorkspace(ctx, w.ID)
-		if err != nil || again == nil || !s.onlyStoppedAgents(ctx, *again) {
+		if err != nil || again == nil || !s.onlyStoppedOrFinishedAgents(ctx, *again) {
 			s.mu.Lock()
 			delete(s.stoppedSlotSince, w.ID)
 			s.mu.Unlock()
@@ -429,18 +429,18 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 			s.mu.Lock()
 			s.stoppedSlotSince[w.ID] = now
 			s.mu.Unlock()
-			s.log().Warn("could not give back the lease of a workspace whose agents are all STOPPED; tried again later",
+			s.log().Warn("could not give back the lease of a workspace whose agents are all STOPPED or finished; tried again later",
 				"workspace", w.ID, "error", err)
 			continue
 		}
 		s.mu.Lock()
 		delete(s.stoppedSlotSince, w.ID)
 		s.mu.Unlock()
-		s.log().Info("a workspace was stopped and its lease given back: every agent in it is STOPPED", "workspace", w.ID)
+		s.log().Info("a workspace was stopped and its lease given back: every agent in it is STOPPED or finished", "workspace", w.ID)
 	}
 }
 
-func (s *Service) onlyStoppedAgents(ctx context.Context, w store.Workspace) bool {
+func (s *Service) onlyStoppedOrFinishedAgents(ctx context.Context, w store.Workspace) bool {
 	if w.RuntimeStatus != store.RuntimeQueued && w.RuntimeStatus != store.RuntimeProvisioning && w.RuntimeStatus != store.RuntimeRunning {
 		return false
 	}
@@ -449,11 +449,24 @@ func (s *Service) onlyStoppedAgents(ctx context.Context, w store.Workspace) bool
 		return false
 	}
 	for _, a := range live {
-		if a.State != store.AgentActive || a.RunState != store.RunStopped {
+		if !(a.State == store.AgentActive && a.RunState == store.RunStopped) && !s.finishedAndIdle(a) {
 			return false
 		}
 	}
 	return true
+}
+
+// finishedAndIdle: an OBSOLETE agent, or one whose item is closed, with no
+// turn to hear and nothing running, needs no container (qits-3965).
+func (s *Service) finishedAndIdle(a store.AgentWorktree) bool {
+	if a.State != store.AgentObsolete && !(a.State == store.AgentActive && isClosed(a.EntityStatus)) {
+		return false
+	}
+	if !(a.RunState == store.RunStopped || (a.RunState == store.RunYielded && a.PendingText == nil)) {
+		return false
+	}
+	st, ok := s.activity.stateOf(a.ID.String())
+	return !ok || st != ActivityBusy
 }
 
 // removeEmptyWorkspaces: a slot with no live agent goes (D2), unless a queued

@@ -431,6 +431,98 @@ func TestAStoppedAgentFreesItsSlotAndTheSlotGivesItsLeaseBackAfterTheGrace(t *te
 	}
 }
 
+// finishedIn is an OBSOLETE, YIELDED agent of a DONE item in a RUNNING slot
+// whose cleanup check keeps deferring (its work is in a release), as
+// qits-3883's agent was (qits-3965).
+func (e *env) finishedIn(workID string) (string, int64) {
+	e.t.Helper()
+	id, slot := e.placed(workID, "go")
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunYielded, nil
+	})
+	e.cleanupAnswers(`{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/` + workID + `","commits":1}]}`)
+	e.idleLongAgo(id)
+	return id, slot
+}
+
+func (e *env) starts(slot int64) int {
+	n := 0
+	e.life.read(func(f *fakeLife) {
+		for _, id := range f.starts {
+			if id == slot {
+				n++
+			}
+		}
+	})
+	return n
+}
+
+// qits-3965: a stopped slot whose only agent is finished stayed stopped for
+// a pass at most; the cleanup sweep started it again for its check, it
+// queued for a lease and took the next free one, with nobody to work in it.
+func TestAStoppedSlotOfAFinishedAgentIsNeverStartedAgainAndItsAgentDiscardsWithoutForce(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.finishedIn("w-finished-stopped")
+	e.pass()
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("its work is in a release: the sweep waits")
+	}
+	// A person stops the slot: no lease, no daemon.
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID, w.TargetID = store.RuntimeStopped, nil, nil })
+	e.daemon.setLive(slot, false)
+	before := e.starts(slot)
+	for range 3 {
+		e.pass()
+	}
+	if n := e.starts(slot) - before; n != 0 {
+		t.Fatalf("the stopped slot of a finished agent was started again %d time(s)", n)
+	}
+	if w := e.workspace(slot); w.RuntimeStatus != store.RuntimeStopped || w.LeaseID != nil {
+		t.Fatalf("the slot queued for a lease: %+v", w)
+	}
+	a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, "alice")
+	if err != nil || a.State != store.AgentRemoved {
+		t.Fatalf("a plain discard of a finished agent on a stopped slot: %+v %v", a, err)
+	}
+}
+
+// qits-3965: a slot whose agents are all finished and idle gives its lease
+// back after the grace, as one whose agents are all STOPPED does.
+func TestAFinishedAgentsSlotGivesItsLeaseBackAfterTheGrace(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+	id, slot := e.finishedIn("w-finished-release")
+	e.pass()
+	var stops []int64
+	e.life.read(func(f *fakeLife) { stops = f.stops })
+	if len(stops) != 0 {
+		t.Fatal("stopped inside the grace")
+	}
+	time.Sleep(80 * time.Millisecond)
+	e.pass()
+	e.life.read(func(f *fakeLife) { stops = f.stops })
+	if !slices.Contains(stops, slot) {
+		t.Fatalf("a finished agent's slot did not give its lease back: %v", stops)
+	}
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("giving the lease back removes no agent")
+	}
+}
+
+// A finished agent with a turn to hear keeps its slot.
+func TestAFinishedAgentWithATurnToHearKeepsItsSlot(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+	id, slot := e.finishedIn("w-finished-turn")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr("clean up") })
+	e.pass()
+	time.Sleep(80 * time.Millisecond)
+	e.pass()
+	var stops []int64
+	e.life.read(func(f *fakeLife) { stops = f.stops })
+	if slices.Contains(stops, slot) {
+		t.Fatal("the slot of an agent with a turn to hear gave its lease back")
+	}
+}
+
 func TestDeskMentionsStampTheItemsAgents(t *testing.T) {
 	e := newEnv(t)
 	e.leaseWaits()
