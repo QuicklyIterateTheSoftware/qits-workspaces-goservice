@@ -61,15 +61,16 @@ func TestARequestNamedByItsUUIDIsARequestToo(t *testing.T) {
 	pEq(t, []string{s.Kind, s.Ref}, []string{KindReleaseRequest, "u-1"})
 }
 
-func TestTheCIRunPresetNamesTheRun(t *testing.T) {
-	pEq(t, ParseSubject(pPerState(t, BuildStatusChanged, "runId", "r-1", "status", "SUCCESS", "FAILED")),
-		Subject{Kind: KindCIRun, Ref: "r-1", TargetStates: []string{"SUCCESS", "FAILED"}})
+func TestAStepWaitNamesTheStepRunAndItsStates(t *testing.T) {
+	pEq(t, ParseSubject(pPerState(t, ReleaseRequestStepChanged, "stepRunId", "11", "state", "SUCCEEDED", "FAILED")),
+		Subject{Kind: KindCIRun, Ref: "11", TargetStates: []string{"SUCCEEDED", "FAILED"}})
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "11")})),
+		Subject{Kind: KindCIRun, Ref: "11", TargetStates: []string{}})
 }
 
-func TestABuildOutcomeEventNamesTheRunWithNoTargetState(t *testing.T) {
-	for _, e := range []string{BuildFailed, BuildSuccessful} {
-		pEq(t, ParseSubject(pSel(t, e, []selection.Condition{pEx("runId", "r-1")})),
-			Subject{Kind: KindCIRun, Ref: "r-1", TargetStates: []string{}})
+func TestTheRetiredQitsCIEventsNameNoSubject(t *testing.T) {
+	for _, e := range []string{"BuildStatusChanged", "BuildSuccessful", "BuildFailed"} {
+		pEq(t, ParseSubject(pSel(t, e, []selection.Condition{pEx("runId", "r-1")})).Kind, KindOther)
 	}
 }
 
@@ -84,27 +85,27 @@ func TestACommentWaitNamesItsItemsThread(t *testing.T) {
 }
 
 func TestGroupsNamingDifferentSubjectsAreOther(t *testing.T) {
-	s := ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{pEx("runId", "r-1"), pEx("status", "SUCCESS")},
-		[]selection.Condition{pEx("runId", "r-2"), pEx("status", "SUCCESS")}))
+	s := ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "1"), pEx("state", "SUCCEEDED")},
+		[]selection.Condition{pEx("stepRunId", "2"), pEx("state", "SUCCEEDED")}))
 	pEq(t, []string{s.Kind, s.Ref}, []string{KindOther, ""})
 }
 
 func TestAGroupWithoutTheRefIsOther(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{pEx("runId", "r-1")}, []selection.Condition{pEx("status", "SUCCESS")})).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "1")}, []selection.Condition{pEx("state", "SUCCEEDED")})).Kind, KindOther)
 }
 
 func TestAPrefixOnTheRefIsOther(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, BuildStatusChanged, []selection.Condition{{Path: "runId", Op: selection.Prefix, Value: "r-"}})).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{{Path: "stepRunId", Op: selection.Prefix, Value: "1"}})).Kind, KindOther)
 }
 
 func TestAnUnknownEventIsOther(t *testing.T) {
 	pEq(t, ParseSubject(pSel(t, "SCMRelease", []selection.Condition{pEx("repositoryName", "x")})).Kind, KindOther)
-	pEq(t, ParseSubject(pSel(t, BuildStatusChanged)).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged)).Kind, KindOther)
 	pEq(t, ParseSubject(nil).Kind, KindOther)
 }
 
 func TestAnEmptyRefIsStillTheRef(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, BuildFailed, []selection.Condition{pEx("runId", "")})).Kind, KindCIRun)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "")})).Kind, KindCIRun)
 }
 
 func TestARequestEventSaysItsStateWhenItNamesTheSubjectByEitherID(t *testing.T) {
@@ -114,11 +115,12 @@ func TestARequestEventSaysItsStateWhenItNamesTheSubjectByEitherID(t *testing.T) 
 	pEq(t, pState(t, nil, ReleaseRequestStateChanged, ev, "other"), "<none>")
 }
 
-func TestRunEventsSayTheRunsStatus(t *testing.T) {
-	pEq(t, pState(t, nil, BuildStatusChanged, `{"runId":"r-1","status":"RUNNING"}`, "r-1"), "RUNNING")
-	pEq(t, pState(t, nil, BuildSuccessful, `{"runId":"r-1"}`, "r-1"), "SUCCESS")
-	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-1"}`, "r-1"), "FAILED")
-	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-2"}`, "r-1"), "<none>")
+func TestStepEventsSayTheStepRunsState(t *testing.T) {
+	// qits-release sends the step run's id as a number.
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `{"stepRunId":11,"state":"RUNNING"}`, "11"), "RUNNING")
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `{"stepRunId":11,"state":"FAILED"}`, "11"), "FAILED")
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `{"stepRunId":12,"state":"FAILED"}`, "11"), "<none>")
+	pEq(t, pState(t, nil, "BuildFailed", `{"runId":"r-1","status":"FAILED"}`, "r-1"), "<none>")
 }
 
 func TestAnEntityTransitionSaysTheNamedEntitysStatus(t *testing.T) {
@@ -132,9 +134,9 @@ func TestACommentCarriesNoState(t *testing.T) {
 }
 
 func TestAPayloadThatIsNoObjectCarriesNoState(t *testing.T) {
-	pEq(t, pState(t, nil, BuildFailed, `["r-1"]`, "r-1"), "<none>")
-	pEq(t, pState(t, nil, BuildFailed, `garbage`, "r-1"), "<none>")
-	pEq(t, pState(t, nil, BuildFailed, `{"runId":"r-1"}`), "<none>")
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `["11"]`, "11"), "<none>")
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `garbage`, "11"), "<none>")
+	pEq(t, pState(t, nil, ReleaseRequestStepChanged, `{"stepRunId":11,"state":"FAILED"}`), "<none>")
 }
 
 func TestFinalStatesPerKind(t *testing.T) {
@@ -144,7 +146,10 @@ func TestFinalStatesPerKind(t *testing.T) {
 	}{
 		{KindReleaseRequest, "FINALIZED", true}, {KindReleaseRequest, "OBSOLETE", true},
 		{KindReleaseRequest, "REJECTED", false}, {KindReleaseRequest, "RELEASED", false},
-		{KindCIRun, "CANCELLED", true}, {KindCIRun, "QUEUED", false}, {KindCIRun, "RUNNING", false},
+		{KindCIRun, "SUCCEEDED", true}, {KindCIRun, "FAILED", true}, {KindCIRun, "SKIPPED", true},
+		{KindCIRun, "SUPERSEDED", true}, {KindCIRun, "OWED", true},
+		{KindCIRun, "QUEUED", false}, {KindCIRun, "STARTING", false}, {KindCIRun, "LEASED", false},
+		{KindCIRun, "RUNNING", false}, {KindCIRun, "ENDING", false},
 		{KindWorkItem, "DROPPED", true}, {KindWorkItem, "VERIFIED", false},
 		{KindComments, "DONE", false}, {KindOther, "DONE", false}, {KindReleaseRequest, "", false},
 		{KindBranch, "LIVE", true}, {KindBranch, "WITHDRAWN", true}, {KindBranch, "JOINED", false},
@@ -243,7 +248,7 @@ func TestGroupsDisagreeingOnTheRepositoryLeaveNoRepositoryFilter(t *testing.T) {
 }
 
 func TestOtherKindsCarryNoBranchReading(t *testing.T) {
-	s := ParseSubject(pPerState(t, BuildStatusChanged, "runId", "r-1", "status", "SUCCESS"))
+	s := ParseSubject(pPerState(t, ReleaseRequestStepChanged, "stepRunId", "11", "state", "SUCCEEDED"))
 	pEq(t, []string{s.StatePath, s.Repository}, []string{"", ""})
 }
 

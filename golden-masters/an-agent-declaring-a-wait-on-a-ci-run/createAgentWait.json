@@ -1,68 +1,32 @@
 {
   "id": "00000000-0000-4000-8000-000000000100",
   "agentId": "00000000-0000-4000-8000-0000000000a1",
-  "label": "CI run 00000000 to end",
+  "label": "CI step run 322 to end",
   "selection": {
-    "event": "BuildStatusChanged",
+    "event": "ReleaseRequestStepChanged",
     "when": [
       [
         {
-          "path": "runId",
+          "path": "stepRunId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c2"
+          "value": "322"
         },
         {
-          "path": "status",
+          "path": "state",
           "op": "exact",
-          "value": "SUCCESS"
+          "value": "SUCCEEDED"
         }
       ],
       [
         {
-          "path": "runId",
+          "path": "stepRunId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c2"
+          "value": "322"
         },
         {
-          "path": "status",
+          "path": "state",
           "op": "exact",
           "value": "FAILED"
-        }
-      ],
-      [
-        {
-          "path": "runId",
-          "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c2"
-        },
-        {
-          "path": "status",
-          "op": "exact",
-          "value": "CANCELLED"
-        }
-      ],
-      [
-        {
-          "path": "runId",
-          "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c2"
-        },
-        {
-          "path": "status",
-          "op": "exact",
-          "value": "CONFIG_ERROR"
-        }
-      ],
-      [
-        {
-          "path": "runId",
-          "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c2"
-        },
-        {
-          "path": "status",
-          "op": "exact",
-          "value": "TIMED_OUT"
         }
       ]
     ]
@@ -73,15 +37,12 @@
   "matchedEventId": null,
   "closedAt": null,
   "subjectKind": "CI_RUN",
-  "subjectRef": "00000000-0000-4000-8000-0000000000c2",
+  "subjectRef": "322",
   "subjectId": null,
   "subjectQualifiedId": null,
   "targetStates": [
-    "SUCCESS",
-    "FAILED",
-    "CANCELLED",
-    "CONFIG_ERROR",
-    "TIMED_OUT"
+    "SUCCEEDED",
+    "FAILED"
   ],
   "subjectState": null,
   "subjectStateAt": null,

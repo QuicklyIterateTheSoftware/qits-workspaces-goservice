@@ -34,7 +34,8 @@
     "On 2026-12-05 (qits-3226): the six events published but never catalogued, from their publishers' records on main and checked against live payloads: qits-projects' EntityCreated and EntityBlockChanged (bus package), qits-orchestrator's ProcessRunChanged and ProcessRunStepChanged (bus package), qits-system's TargetDeleted (targets events package) and qits-deployments' ApplicationRollbackRequested (deployments-events).",
     "Since qits-3226 the wait door does not take this file alone: LiveEventFields admits a condition it refuses when a payload of that event published within qits.workspaces.waits.field-witness-window carries the path, and logs a WARN ('admitted on live evidence') naming the entry missing here. That WARN is the drift signal; transcribe what it names.",
     "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared.",
-    "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject."
+    "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject.",
+    "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged)."
   ],
   "events": {
     "ReleaseRequestThreadCommented": {
@@ -76,46 +77,26 @@
       "revision": "scalar",
       "threadId": "scalar"
     },
-    "BuildStatusChanged": {
-      "branch": "scalar",
-      "commitSha": "scalar",
-      "phase": "scalar",
-      "previousStatus": "scalar",
-      "projectId": "scalar",
-      "releaseRequestId": "scalar",
-      "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
-      "repoName": "scalar",
-      "runId": "scalar",
-      "status": "scalar"
-    },
-    "BuildSuccessful": {
-      "branch": "scalar",
-      "commitSha": "scalar",
-      "finishedAt": "scalar",
-      "imageDigest": "scalar",
+    "ReleaseRequestStepChanged": {
+      "attempt": "scalar",
+      "changedAt": "scalar",
+      "detail": "scalar",
+      "exitCode": "scalar",
+      "generation": "scalar",
+      "leaseId": "scalar",
+      "memoryMb": "scalar",
+      "oomKilled": "scalar",
       "phase": "scalar",
       "projectId": "scalar",
       "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
-      "repoName": "scalar",
-      "retryOfRunId": "scalar",
-      "runId": "scalar"
-    },
-    "BuildFailed": {
-      "branch": "scalar",
-      "commitSha": "scalar",
-      "finishedAt": "scalar",
-      "outcome": "scalar",
-      "phase": "scalar",
-      "projectId": "scalar",
-      "releaseRequestId": "scalar",
-      "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
-      "repoName": "scalar",
-      "retryOfRunId": "scalar",
-      "runId": "scalar"
+      "sha": "scalar",
+      "state": "scalar",
+      "step": "scalar",
+      "stepRunId": "scalar",
+      "targetId": "scalar",
+      "worktreeId": "scalar"
     },
     "SoftwareRelease": {
       "deployHold": "scalar",

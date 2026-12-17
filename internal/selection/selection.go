@@ -152,7 +152,7 @@ func (c Condition) check() error {
 
 func checkEvent(event string) error {
 	if strings.TrimSpace(event) == "" {
-		return fail("the selection names no event; give the event's name, for example BuildStatusChanged.")
+		return fail("the selection names no event; give the event's name, for example ReleaseRequestStateChanged.")
 	}
 	if event == "*" {
 		return fail("'*' is not an event name; a selection names one event.")

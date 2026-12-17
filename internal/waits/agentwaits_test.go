@@ -30,9 +30,9 @@ func requestEnds(t *testing.T, qid string) *selection.Selection {
 }
 
 func runEnds(t *testing.T, run string) *selection.Selection {
-	return sel(t, "BuildStatusChanged",
-		group(exact("runId", run), exact("status", "SUCCESS")),
-		group(exact("runId", run), exact("status", "FAILED")))
+	return sel(t, "ReleaseRequestStepChanged",
+		group(exact("stepRunId", run), exact("state", "SUCCEEDED")),
+		group(exact("stepRunId", run), exact("state", "FAILED")))
 }
 
 func TestAMatchingEventClosesTheWaitAndWakesTheAgentWithATurn(t *testing.T) {
@@ -172,7 +172,7 @@ func TestOnlyTheAgentsOwnCredentialActsOnItsWaits(t *testing.T) {
 func TestAMatchRelaysTheAgentNotWaitingWithTheWaitsStillOpen(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-relay")
-	must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "BuildStatusChanged", group(exact("runId", "7"))), nil)))(t)
+	must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", "7"))), nil)))(t)
 	must(e.s.Create(e.ctx(), id, decl("ticket", entityVerified(t, "e-1"), nil)))(t)
 	must(e.s.OnEvent(e.ctx(), "ev", "EntityTransitioned", nil, transitioned("e-1", "VERIFIED")))(t)
 	last := e.reporter.last(t, e.row(id).WorkID)
@@ -184,7 +184,7 @@ func TestAMatchRelaysTheAgentNotWaitingWithTheWaitsStillOpen(t *testing.T) {
 func TestADeclarationWhileBusyRelaysNotWaitingWithTheLabel(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-busy")
-	must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "BuildStatusChanged", group(exact("runId", "7"))), nil)))(t)
+	must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", "7"))), nil)))(t)
 	last := e.reporter.last(t, e.row(id).WorkID)
 	eq(t, last.Waiting, false, "waitingSince is null")
 	eq(t, last.Cause, CauseWait)
@@ -194,7 +194,7 @@ func TestADeclarationWhileBusyRelaysNotWaitingWithTheLabel(t *testing.T) {
 func TestCancellingTheLastWaitRelaysCancelledWithNothingWaitedOn(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-cancel")
-	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "BuildStatusChanged", group(exact("runId", "7"))), nil)))(t)
+	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", "7"))), nil)))(t)
 	must(e.s.Cancel(e.ctx(), id, w.ID))(t)
 	last := e.reporter.last(t, e.row(id).WorkID)
 	eq(t, last.Cause, CauseCancelled)

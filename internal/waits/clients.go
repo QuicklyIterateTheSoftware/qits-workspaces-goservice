@@ -17,8 +17,8 @@ import (
 	"time"
 )
 
-// The HTTP clients of the ports: qits-projects, qits-ci and qits-events, as
-// the Java service's rest clients call them. Each sends with the service's
+// The HTTP clients of the ports: qits-projects, qits-release and qits-events,
+// as the Java service's rest clients call them. Each sends with the service's
 // bearer (httpx.NewClient).
 
 const maxAnswer = 4 << 20
@@ -40,27 +40,6 @@ func doJSON(ctx context.Context, hc *http.Client, method, u string, body any) (i
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if hc == nil {
-		hc = http.DefaultClient
-	}
-	res, err := hc.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
-	return res.StatusCode, raw, err
-}
-
-// getRun is the one call to qits-ci, a run (GET /ci/api/runs/{id}). It is apart from doJSON, which
-// calls qits-projects, so the call guard (internal/contracts) holds each provider's calls to its own
-// pact.
-func getRun(ctx context.Context, hc *http.Client, u string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Accept", "application/json")
 	if hc == nil {
 		hc = http.DefaultClient
 	}
@@ -264,14 +243,14 @@ func (c *ProjectsClient) readSlugs(ctx context.Context) (map[string]string, erro
 	return read, nil
 }
 
-// HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects,
-// release requests and branches in qits-release, runs in qits-ci.
+// HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects;
+// release requests, branches and CI step runs in qits-release (qits-4063:
+// qits-ci, which ran CI runs before, is retired).
 type HTTPResolver struct {
 	ProjectsURL string
 	ReleaseURL  string
-	CIURL       string
 	HTTP        *http.Client
-	// When a run should have finished.
+	// When a step run should have finished.
 	OverdueFactor    float64
 	OverdueGrace     time.Duration
 	UnpredictedAfter time.Duration
@@ -286,7 +265,7 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string)
 	case KindWorkItem, KindComments:
 		return r.workItem(ctx, kind, ref)
 	case KindCIRun:
-		return r.run(ctx, ref)
+		return r.stepRun(ctx, ref, projectID)
 	case KindBranch:
 		return r.branch(ctx, ref, projectID)
 	}
@@ -296,16 +275,7 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string)
 // get is one call with every failure as one sentence naming the provider
 // and the subject.
 func (r *HTTPResolver) get(ctx context.Context, provider, subject, u string, into any) error {
-	var (
-		status int
-		raw    []byte
-		err    error
-	)
-	if provider == "qits-ci" {
-		status, raw, err = getRun(ctx, r.HTTP, u)
-	} else {
-		status, raw, err = doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
-	}
+	status, raw, err := doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("%s did not answer for the %s: %s", provider, subject, describe(err))
 	}
@@ -385,62 +355,67 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 	return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID, State: w.Status, StateAt: w.UpdatedAt.t}, nil
 }
 
-type ciRun struct {
-	ID                          string   `json:"id"`
-	Status                      string   `json:"status"`
-	CreatedAt                   javaTime `json:"createdAt"`
-	StartedAt                   javaTime `json:"startedAt"`
-	FinishedAt                  javaTime `json:"finishedAt"`
-	ExpectedStepDurationsMillis []*int64 `json:"expectedStepDurationsMillis"`
+// stepRun is the part of qits-release's step run (getProjectReleaseStep)
+// a wait reads.
+type stepRun struct {
+	ID              *int64   `json:"id"`
+	State           string   `json:"state"`
+	QueuedAt        javaTime `json:"queuedAt"`
+	StartedAt       javaTime `json:"startedAt"`
+	FinishedAt      javaTime `json:"finishedAt"`
+	ExpectedSeconds *int64   `json:"expectedSeconds"`
 }
 
-func (r *HTTPResolver) run(ctx context.Context, ref string) (*Resolved, error) {
-	var run ciRun
-	if !pathRef(ref) {
-		return nil, NotFound("qits-ci knows no run " + ref + ".")
+// stepRun looks up a CI step run of the agent's project at qits-release.
+func (r *HTTPResolver) stepRun(ctx context.Context, ref, projectID string) (*Resolved, error) {
+	if javaBlank(projectID) || !pathRef(projectID) {
+		return nil, errors.New("The step run " + ref + " was not looked up: qits-projects did not name the agent's project.")
 	}
-	u := strings.TrimRight(r.CIURL, "/") + "/ci/api/runs/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-ci", "run "+ref, u, &run); err != nil {
+	if _, err := strconv.ParseInt(ref, 10, 64); err != nil || !pathRef(ref) {
+		return nil, NotFound("qits-release knows no step run " + ref + ".")
+	}
+	var answer struct {
+		Step *stepRun `json:"step"`
+	}
+	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
+		"/steps/" + url.PathEscape(ref)
+	if err := r.get(ctx, "qits-release", "step run "+ref, u, &answer); err != nil {
 		return nil, err
 	}
-	if run.ID == "" {
-		return nil, errors.New("qits-ci answered no run for " + ref + ".")
+	run := answer.Step
+	if run == nil || run.ID == nil {
+		return nil, errors.New("qits-release answered no step run for " + ref + ".")
 	}
 	at := run.FinishedAt.t
 	if at == nil {
 		at = run.StartedAt.t
 	}
 	if at == nil {
-		at = run.CreatedAt.t
+		at = run.QueuedAt.t
 	}
 	now := time.Now()
 	if r.Now != nil {
 		now = r.Now()
 	}
-	by := expectedBy(run, now, r.OverdueFactor, r.OverdueGrace, r.UnpredictedAfter)
-	return &Resolved{SubjectID: run.ID, State: run.Status, StateAt: at, ExpectedBy: &by}, nil
+	by := expectedBy(*run, now, r.OverdueFactor, r.OverdueGrace, r.UnpredictedAfter)
+	return &Resolved{SubjectID: strconv.FormatInt(*run.ID, 10), State: run.State, StateAt: at, ExpectedBy: &by}, nil
 }
 
-// expectedBy is when a run should have finished: with a prediction,
-// (startedAt or now) + factor × the steps + grace; without, (createdAt or
-// now) + unpredicted.
-func expectedBy(run ciRun, now time.Time, factor float64, grace, unpredicted time.Duration) time.Time {
-	if len(run.ExpectedStepDurationsMillis) > 0 {
-		var predicted int64
-		for _, s := range run.ExpectedStepDurationsMillis {
-			if s != nil {
-				predicted += *s
-			}
-		}
+// expectedBy is when a step run should have finished: with a prediction
+// (qits-release's expectedSeconds), (startedAt or now) + factor × the
+// prediction + grace; without, (queuedAt or now) + unpredicted.
+func expectedBy(run stepRun, now time.Time, factor float64, grace, unpredicted time.Duration) time.Time {
+	if run.ExpectedSeconds != nil {
 		from := now
 		if run.StartedAt.t != nil {
 			from = *run.StartedAt.t
 		}
-		return from.Add(time.Duration(math.Round(factor*float64(predicted))) * time.Millisecond).Add(grace)
+		predicted := float64(*run.ExpectedSeconds) * float64(time.Second)
+		return from.Add(time.Duration(math.Round(factor * predicted))).Add(grace)
 	}
 	from := now
-	if run.CreatedAt.t != nil {
-		from = *run.CreatedAt.t
+	if run.QueuedAt.t != nil {
+		from = *run.QueuedAt.t
 	}
 	return from.Add(unpredicted)
 }

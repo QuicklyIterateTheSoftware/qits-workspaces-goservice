@@ -293,8 +293,9 @@ How a closed wait reaches its waiter:
 The two announcements are an outbox: the event id is fixed on the row when the wait closes, and
 every sweep publishes again, under the same id, what the bus did not take. A durable listener
 (`qits-workspaces-goservice.AgentWaits`) reads every event and matches it to the open waits. A new
-wait also looks back in the event log, and its subject (a release request, a work item, a CI run, a
-branch) is looked up at qits-projects or qits-ci.
+wait also looks back in the event log, and its subject is looked up: a work item at qits-projects; a
+release request, a branch or a CI step run (`ReleaseRequestStepChanged` by `stepRunId`, kind
+`CI_RUN`) at qits-release. qits-ci, which ran CI runs before, is retired (qits-4063).
 
 Settings:
 
@@ -303,10 +304,9 @@ Settings:
 | `QITS_WORKSPACES_WAITS_LOOKBACK` | 15m | How far back a new wait looks for a matching event; `0` turns it off. |
 | `QITS_WORKSPACES_WAITS_SUBJECT_RETRY_EVERY` | 1m | How long a failed subject lookup waits before the next try. |
 | `QITS_WORKSPACES_WAITS_FIELD_WITNESS_WINDOW` | 7d | How far back a refused condition looks for an event that has its field; `0` turns it off. |
-| `QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR` | 2 | A CI run is late after this many times its predicted time ... |
+| `QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR` | 2 | A CI step run is late after this many times its expected time ... |
 | `QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_GRACE` | 15m | ... plus this. |
-| `QITS_WORKSPACES_ATTENTION_RUN_UNPREDICTED_AFTER` | 2h | A run with no prediction is late after this. |
-| `QITS_CI_URL` | `https://ci.qits.<domain>` | qits-ci. |
+| `QITS_WORKSPACES_ATTENTION_RUN_UNPREDICTED_AFTER` | 2h | A step run with no expected time is late this long after it was queued. |
 | `QITS_EVENTS_URL` | `https://events.qits.<domain>` | qits-events, for the look-back. |
 
 Durations take `15m`, `PT15M` or `P7D`.
@@ -402,7 +402,7 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   holds it to the routes.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
-  qits-idp, a wait's look-back at qits-events, a wait's CI run at qits-ci, the platform CA bundle
+  qits-idp, a wait's look-back at qits-events, a wait's release request, branch and CI step run at qits-release, the platform CA bundle
   read at qits-certificates (`trust.Anchors`; the PEM bodies in `internal/contracts/testdata/anchors`
   are the provider's fixture bundles, held to the recorded `ETag`), every call to qits-projects, the repository rows read at the githost (`lifecycle.RepositoryClient`, qits-3839: qits-projects no longer serves them), and every call into a workspace daemon (through a fake daemon's tunnel;
   `agents.DaemonClient` makes the agent calls as the service does). `TestOwnPacts` writes `pacts/`;

@@ -167,10 +167,10 @@ func TestAnInvalidSelectionOrTimeoutIsA400WithTheReason(t *testing.T) {
 	r := a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "*"}})
 	want(t, r, 400)
 	contains(t, r.message(t), "Invalid selection")
-	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("BuildStatusChanged", "runId", "near", "1")})
+	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("ReleaseRequestStepChanged", "stepRunId", "near", "1")})
 	want(t, r, 400)
 	contains(t, r.message(t), "not an operator")
-	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "BuildStatusChanged"},
+	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
 		"timeout": "2 hours"})
 	want(t, r, 400)
 	contains(t, r.message(t), "ISO-8601")
@@ -184,11 +184,11 @@ func TestAPathTheEventNeverCarriesIsA400NamingTheClosestField(t *testing.T) {
 	a := agentFixture(t)
 	admin := a.as(t, "alice", "qits:admin")
 	me := a.as(t, a.subject, "qits:agent")
-	r := a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("BuildStatusChanged", "repositoryName", "exact", "x")})
+	r := a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("ReleaseRequestStepChanged", "repositoryId", "exact", "x")})
 	want(t, r, 400)
-	contains(t, r.message(t), "Invalid selection: BuildStatusChanged carries no field 'repositoryName'")
-	contains(t, r.message(t), "did you mean 'repoName'?")
-	contains(t, r.message(t), "Its fields: branch, commitSha,")
+	contains(t, r.message(t), "Invalid selection: ReleaseRequestStepChanged carries no field 'repositoryId'")
+	contains(t, r.message(t), "did you mean 'repoId'?")
+	contains(t, r.message(t), "Its fields: attempt, changedAt,")
 	r = a.do(t, http.MethodPost, a.waits(), me, map[string]any{"selection": sel("EntityTransitioned", "entities.status", "exact", "DONE")})
 	want(t, r, 400)
 	contains(t, r.message(t), "write 'entities[].status'")
@@ -430,7 +430,7 @@ func TestAnInvalidSelectionTimeoutOrProjectIsA400(t *testing.T) {
 	s := startAPI(t)
 	project := uuid.NewString()
 	desk := asDesk(t, s, project)
-	build := map[string]any{"event": "BuildStatusChanged"}
+	build := map[string]any{"event": "ReleaseRequestStepChanged"}
 	want(t, s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "P31D"}), 400)
 	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "PT25H"})
 	want(t, r, 400)
@@ -471,10 +471,10 @@ func TestADeskPathTheEventNeverCarriesIsA400NamingTheClosestField(t *testing.T) 
 	s := startAPI(t)
 	project := uuid.NewString()
 	desk := asDesk(t, s, project)
-	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": sel("BuildStatusChanged", "repositoryName", "exact", "x")})
+	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": sel("ReleaseRequestStepChanged", "repositoryId", "exact", "x")})
 	want(t, r, 400)
-	contains(t, r.message(t), "Invalid selection: BuildStatusChanged carries no field 'repositoryName'")
-	contains(t, r.message(t), "did you mean 'repoName'?")
+	contains(t, r.message(t), "Invalid selection: ReleaseRequestStepChanged carries no field 'repositoryId'")
+	contains(t, r.message(t), "did you mean 'repoId'?")
 	if l := s.do(t, http.MethodGet, deskWaits(project), desk, nil); len(l.waits(t)) != 0 {
 		t.Fatalf("%s", l.body)
 	}
@@ -657,7 +657,7 @@ func TestTheAgentAPIsRulesHoldForAProjectAgent(t *testing.T) {
 	project := uuid.NewString()
 	ticket := item(s, project, "TICKET")
 	me := asProjectAgent(t, s, developer, project)
-	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "BuildStatusChanged"},
+	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
 		"timeout": "PT25H", "work": ticket.ID})
 	want(t, r, 400)
 	contains(t, r.message(t), "24 hours")

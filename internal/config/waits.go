@@ -22,13 +22,11 @@ type Waits struct {
 	// (QITS_WORKSPACES_WAITS_FIELD_WITNESS_WINDOW, 7d).
 	FieldWitnessWindow time.Duration
 	// RunOverdueFactor, RunOverdueGrace and RunUnpredictedAfter say when a CI
-	// run should have finished (QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR 2,
+	// step run should have finished (QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR 2,
 	// _RUN_OVERDUE_GRACE 15m, _RUN_UNPREDICTED_AFTER 2h).
 	RunOverdueFactor    float64
 	RunOverdueGrace     time.Duration
 	RunUnpredictedAfter time.Duration
-	// CIURL is qits-ci's origin (QITS_CI_URL, else https://ci.qits.$QITS_DOMAIN).
-	CIURL string
 	// EventsURL is qits-events' origin (QITS_EVENTS_URL, else
 	// https://events.qits.$QITS_DOMAIN).
 	EventsURL string
@@ -59,9 +57,6 @@ func loadWaits(domain string) (Waits, error) {
 			return w, fmt.Errorf("QITS_WORKSPACES_ATTENTION_RUN_OVERDUE_FACTOR: %q is not a positive number", v)
 		}
 		w.RunOverdueFactor = f
-	}
-	if w.CIURL, err = origin("QITS_CI_URL", "ci", domain); err != nil {
-		return w, err
 	}
 	if w.EventsURL, err = origin("QITS_EVENTS_URL", "events", domain); err != nil {
 		return w, err

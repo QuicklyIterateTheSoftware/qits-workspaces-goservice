@@ -1434,7 +1434,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	}
 	ref := *w.SubjectRef
 	projectID := ""
-	if kind == KindReleaseRequest || kind == KindBranch {
+	if kind == KindReleaseRequest || kind == KindBranch || kind == KindCIRun {
 		projectID = s.projectOfWait(ctx, w)
 	}
 	found, rerr := s.Resolver.Resolve(ctx, kind, ref, projectID)

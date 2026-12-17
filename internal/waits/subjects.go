@@ -14,31 +14,29 @@ import (
 // The subject kinds (Java WaitSubjects.Kind).
 const (
 	KindReleaseRequest = "RELEASE_REQUEST"
-	KindCIRun          = "CI_RUN"
-	KindWorkItem       = "WORK_ITEM"
-	KindComments       = "COMMENTS"
-	KindBranch         = "BRANCH"
-	KindOther          = "OTHER"
-	KindTimer          = "TIMER"
+	// KindCIRun is a CI step run of a release request at qits-release
+	// (qits-4063); the kind keeps the name it had when qits-ci ran them.
+	KindCIRun    = "CI_RUN"
+	KindWorkItem = "WORK_ITEM"
+	KindComments = "COMMENTS"
+	KindBranch   = "BRANCH"
+	KindOther    = "OTHER"
+	KindTimer    = "TIMER"
 )
 
 // The events a subject is read from.
 const (
 	ReleaseRequestStateChanged = "ReleaseRequestStateChanged"
-	BuildStatusChanged         = "BuildStatusChanged"
-	BuildSuccessful            = "BuildSuccessful"
-	BuildFailed                = "BuildFailed"
+	ReleaseRequestStepChanged  = "ReleaseRequestStepChanged"
 	EntityTransitioned         = "EntityTransitioned"
 	EntityCommented            = "EntityCommented"
 	BranchDeliveryChanged      = "BranchDeliveryChanged"
 )
 
 const (
-	stateSuccess = "SUCCESS"
-	stateFailed  = "FAILED"
-	pathStep     = "step"
-	pathEvery    = "everywhere"
-	pathRepo     = "repository"
+	pathStep  = "step"
+	pathEvery = "everywhere"
+	pathRepo  = "repository"
 )
 
 // Subject is a wait's parsed subject.
@@ -70,9 +68,7 @@ type rule struct {
 
 var rules = map[string]rule{
 	ReleaseRequestStateChanged: {KindReleaseRequest, []string{"releaseRequestQualifiedId", "releaseRequestId"}, []string{"state"}},
-	BuildStatusChanged:         {KindCIRun, []string{"runId"}, []string{"status"}},
-	BuildSuccessful:            {KindCIRun, []string{"runId"}, nil},
-	BuildFailed:                {KindCIRun, []string{"runId"}, nil},
+	ReleaseRequestStepChanged:  {KindCIRun, []string{"stepRunId"}, []string{"state"}},
 	EntityTransitioned:         {KindWorkItem, []string{"entities[].entityId"}, []string{"entities[].status"}},
 	EntityCommented:            {KindComments, []string{"entityId"}, nil},
 	BranchDeliveryChanged:      {KindBranch, []string{"branch"}, []string{pathStep, pathEvery}},
@@ -172,17 +168,9 @@ func StateIn(subject *Subject, name string, payload any, refs []string) (string,
 		if has("releaseRequestId") || has("releaseRequestQualifiedId") {
 			return text(obj, "state")
 		}
-	case BuildStatusChanged:
-		if has("runId") {
-			return text(obj, "status")
-		}
-	case BuildSuccessful:
-		if has("runId") {
-			return stateSuccess, true
-		}
-	case BuildFailed:
-		if has("runId") {
-			return stateFailed, true
+	case ReleaseRequestStepChanged:
+		if has("stepRunId") {
+			return text(obj, "state")
 		}
 	case EntityTransitioned:
 		entities, _ := obj["entities"].([]any)
@@ -231,6 +219,17 @@ func text(obj map[string]any, field string) (string, bool) {
 	return selection.AsString(v), true
 }
 
+// StepActive tells whether a release step run may still end: qits-release's
+// states before SUCCEEDED, FAILED, SKIPPED, SUPERSEDED and OWED
+// (queue.EndedStates there).
+func StepActive(state string) bool {
+	switch state {
+	case "QUEUED", "STARTING", "LEASED", "RUNNING", "ENDING":
+		return true
+	}
+	return false
+}
+
 // IsFinal tells whether state is final for kind; never for COMMENTS, OTHER,
 // TIMER or no state.
 func IsFinal(kind, state string) bool {
@@ -241,7 +240,7 @@ func IsFinal(kind, state string) bool {
 	case KindReleaseRequest:
 		return state == "FINALIZED" || state == "WITHDRAWN" || state == "OBSOLETE"
 	case KindCIRun:
-		return state != "QUEUED" && state != "RUNNING"
+		return !StepActive(state)
 	case KindWorkItem:
 		return state == "DONE" || state == "DROPPED"
 	case KindBranch:

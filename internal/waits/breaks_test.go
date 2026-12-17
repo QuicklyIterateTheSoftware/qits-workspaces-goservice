@@ -31,8 +31,8 @@ func TestAFinalStateThatIsNoTargetBreaksTheWait(t *testing.T) {
 		{KindReleaseRequest, "FINALIZED", "RELEASED", true}, {KindReleaseRequest, "WITHDRAWN", "FINALIZED", true},
 		{KindReleaseRequest, "OBSOLETE", "FINALIZED", true}, {KindReleaseRequest, "FINALIZED", "FINALIZED", false},
 		{KindReleaseRequest, "PENDING", "FINALIZED", false}, {KindReleaseRequest, "RELEASED", "FINALIZED", false},
-		{KindCIRun, "SUCCESS", "FAILED", true}, {KindCIRun, "CANCELLED", "SUCCESS", true},
-		{KindCIRun, "RUNNING", "SUCCESS", false}, {KindCIRun, "QUEUED", "SUCCESS", false},
+		{KindCIRun, "SUCCEEDED", "FAILED", true}, {KindCIRun, "SUPERSEDED", "SUCCEEDED", true},
+		{KindCIRun, "RUNNING", "SUCCEEDED", false}, {KindCIRun, "LEASED", "SUCCEEDED", false},
 		{KindWorkItem, "DONE", "VERIFIED", true}, {KindWorkItem, "DROPPED", "VERIFIED", true},
 		{KindWorkItem, "VERIFYING", "VERIFIED", false}, {KindBranch, "LIVE", "FAILED", true},
 		{KindBranch, "WITHDRAWN", "LIVE", true}, {KindBranch, "RELEASED", "LIVE", false},
@@ -46,7 +46,7 @@ func TestAFinalStateThatIsNoTargetBreaksTheWait(t *testing.T) {
 }
 
 func TestAWaitWithNoTargetBreaksOnAnyFinalState(t *testing.T) {
-	if b := bSeen(KindCIRun, "SUCCESS", &bNow); b == nil || b.Why != WhyFinal {
+	if b := bSeen(KindCIRun, "SUCCEEDED", &bNow); b == nil || b.Why != WhyFinal {
 		t.Fatal(b)
 	}
 	if b := bSeen(KindCIRun, "RUNNING", &bNow); b != nil {

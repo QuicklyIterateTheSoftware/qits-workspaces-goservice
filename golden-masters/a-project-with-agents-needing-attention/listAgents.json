@@ -199,11 +199,11 @@
           "agentId": "00000000-0000-4000-8000-0000000000a9",
           "label": "CI run 00000000 to end",
           "selection": {
-            "event": "BuildStatusChanged",
+            "event": "ReleaseRequestStepChanged",
             "when": [
               [
                 {
-                  "path": "runId",
+                  "path": "stepRunId",
                   "op": "exact",
                   "value": "00000000-0000-4000-8000-0000000000c2"
                 }
@@ -220,11 +220,11 @@
           "subjectId": "00000000-0000-4000-8000-0000000000c2",
           "subjectQualifiedId": null,
           "targetStates": [
-            "SUCCESS",
+            "SUCCEEDED",
             "FAILED",
-            "CANCELLED",
-            "CONFIG_ERROR",
-            "TIMED_OUT"
+            "SKIPPED",
+            "SUPERSEDED",
+            "OWED"
           ],
           "subjectState": "RUNNING",
           "subjectStateAt": "2026-01-01T00:00:00Z",

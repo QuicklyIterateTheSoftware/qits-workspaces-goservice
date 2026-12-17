@@ -121,7 +121,7 @@ func resolverOn(t *testing.T, routes map[string]func(*http.Request) (int, string
 		}
 		return h(r)
 	})
-	return &HTTPResolver{ProjectsURL: p.URL, ReleaseURL: p.URL, CIURL: p.URL + "/", HTTP: machine(), OverdueFactor: 2,
+	return &HTTPResolver{ProjectsURL: p.URL, ReleaseURL: p.URL + "/", HTTP: machine(), OverdueFactor: 2,
 		OverdueGrace: 15 * time.Minute, UnpredictedAfter: 2 * time.Hour, Now: func() time.Time { return rT0.Add(time.Hour) }}, p
 }
 
@@ -160,14 +160,14 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 		"/release/api/projects/p-1/release-requests/a": answer(200, `{"request":null}`),
 		"/release/api/projects/p-1/release-requests/b": answer(204, ``),
 		"/projects/api/work/c":                         answer(200, `{"qualifiedId":"x"}`),
-		"/ci/api/runs/d":                               answer(200, `{}`),
+		"/release/api/projects/p-1/steps/4":            answer(200, `{"step":null}`),
 		"/release/api/branch-deliveries":               answer(200, `null`),
 	})
 	for _, c := range []struct{ kind, ref, want string }{
 		{KindReleaseRequest, "a", "qits-release answered no release request for a."},
 		{KindReleaseRequest, "b", "qits-release answered no release request for b."},
 		{KindWorkItem, "c", "qits-projects answered no work item for c."},
-		{KindCIRun, "d", "qits-ci answered no run for d."},
+		{KindCIRun, "4", "qits-release answered no step run for 4."},
 		{KindBranch, "e", "qits-release answered no deliveries for branch e."},
 	} {
 		_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
@@ -188,35 +188,62 @@ func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
 	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702"})
 }
 
-func TestARunHasItsStatusSinceItsLatestInstantAndAnExpectedFinish(t *testing.T) {
-	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/ci/api/runs/r-1": answer(200, `{"id":"r-1","status":"RUNNING","createdAt":"2026-10-28T09:00:00Z",`+
-			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":null,"expectedStepDurationsMillis":[60000,120000]}`),
-		"/ci/api/runs/r-2": answer(200, `{"id":"r-2","status":"SUCCESS","createdAt":"2026-10-28T09:00:00Z",`+
-			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z"}`),
-		"/ci/api/runs/r-3": answer(200, `{"id":"r-3","status":"QUEUED","createdAt":1793178000,"expectedStepDurationsMillis":[]}`),
+func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.T) {
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/release/api/projects/p-1/steps/11": answer(200, `{"step":{"id":11,"state":"RUNNING","queuedAt":"2026-10-28T09:00:00Z",`+
+			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":null,"expectedSeconds":180,"other":1}}`),
+		"/release/api/projects/p-1/steps/12": answer(200, `{"step":{"id":12,"state":"SUCCEEDED","queuedAt":"2026-10-28T09:00:00Z",`+
+			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z","expectedSeconds":null}}`),
+		"/release/api/projects/p-1/steps/13": answer(200, `{"step":{"id":13,"state":"QUEUED","queuedAt":1793178000}}`),
 	})
-	r1, _ := r.Resolve(t.Context(), KindCIRun, "r-1", "")
+	r1, err := r.Resolve(t.Context(), KindCIRun, "11", "p-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.State, *r1.StateAt, *r1.ExpectedBy},
-		[]any{"r-1", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
-	r2, _ := r.Resolve(t.Context(), KindCIRun, "r-2", "")
+		[]any{"11", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
+	pEq(t, p.all()[0].bearer, "Bearer machine")
+	r2, _ := r.Resolve(t.Context(), KindCIRun, "12", "p-1")
 	pEq(t, []time.Time{*r2.StateAt, *r2.ExpectedBy}, []time.Time{*rAt(10 * time.Minute), *rAt(2 * time.Hour)})
-	r3, _ := r.Resolve(t.Context(), KindCIRun, "r-3", "")
+	r3, _ := r.Resolve(t.Context(), KindCIRun, "13", "p-1")
 	// Jackson reads a number as epoch seconds.
 	pEq(t, []time.Time{r3.StateAt.UTC(), r3.ExpectedBy.UTC()}, []time.Time{rT0, *rAt(2 * time.Hour)})
 }
 
+func TestAStepRunIsReadOnlyUnderTheAgentsProjectAndByItsNumber(t *testing.T) {
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/release/api/projects/p-1/steps/5": answer(404, ``),
+	})
+	for _, project := range []string{"", "  ", "a/b"} {
+		_, err := r.Resolve(t.Context(), KindCIRun, "5", project)
+		if err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+		has(t, err.Error(), "project")
+	}
+	for _, ref := range []string{"r-1", "00000000-0000-4000-8000-0000000000c2", "-1", "1.5"} {
+		if _, err := r.Resolve(t.Context(), KindCIRun, ref, "p-1"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v, want not found", ref, err)
+		}
+	}
+	pEq(t, len(p.all()), 0)
+	_, err := r.Resolve(t.Context(), KindCIRun, "5", "p-1")
+	if !errors.Is(err, ErrNotFound) || err.Error() != "qits-release knows no step run 5." {
+		t.Fatal(err)
+	}
+}
+
 func TestExpectedByCountsFromNowForAPredictedRunNotStartedYet(t *testing.T) {
 	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
-	ms := func(v int64) *int64 { return &v }
-	queued := ciRun{ID: "r", Status: "QUEUED", CreatedAt: javaTime{&rT0}, ExpectedStepDurationsMillis: []*int64{ms(30_000)}}
+	secs := func(v int64) *int64 { return &v }
+	queued := stepRun{State: "QUEUED", QueuedAt: javaTime{&rT0}, ExpectedSeconds: secs(30)}
 	pEq(t, expectedBy(queued, now, 2, 15*time.Minute, 2*time.Hour), now.Add(time.Minute+15*time.Minute))
 	pEq(t, expectedBy(queued, now, 3, 5*time.Minute, 2*time.Hour), now.Add(90*time.Second+5*time.Minute))
-	queued.ExpectedStepDurationsMillis = []*int64{ms(1000), nil}
+	queued.ExpectedSeconds = secs(1)
 	pEq(t, expectedBy(queued, now, 1.5, 0, 0), now.Add(1500*time.Millisecond))
-	unpredicted := ciRun{ID: "r", CreatedAt: javaTime{&rT0}}
+	unpredicted := stepRun{QueuedAt: javaTime{&rT0}}
 	pEq(t, expectedBy(unpredicted, now, 2, 15*time.Minute, 4*time.Hour), rT0.Add(4*time.Hour))
-	pEq(t, expectedBy(ciRun{}, now, 2, 0, time.Hour), now.Add(time.Hour))
+	pEq(t, expectedBy(stepRun{}, now, 2, 0, time.Hour), now.Add(time.Hour))
 }
 
 func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
@@ -251,11 +278,11 @@ func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
-		"/ci/api/runs/r-9":           answer(404, `{"message":"no"}`),
-		"/projects/api/work/garbled": answer(200, `{"id":`),
+		"/release/api/projects/p-1/steps/9":                      answer(404, `{"message":"no"}`),
+		"/projects/api/work/garbled":                             answer(200, `{"id":`),
 	})
-	_, missing := r.Resolve(t.Context(), KindCIRun, "r-9", "")
-	if missing == nil || missing.Error() != "qits-ci knows no run r-9." || !errors.Is(missing, ErrNotFound) {
+	_, missing := r.Resolve(t.Context(), KindCIRun, "9", "p-1")
+	if missing == nil || missing.Error() != "qits-release knows no step run 9." || !errors.Is(missing, ErrNotFound) {
 		t.Fatal(missing)
 	}
 	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")

@@ -10,13 +10,14 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
-// releasePact is a wait's reads of qits-release (qits-3398): the release request and the
-// branch deliveries it waits on, built from its golden masters
-// (qits.<domain>/qits-release-golden-masters). qits-projects served them until its Go service
-// left them to qits-release.
+// releasePact is a wait's reads of qits-release (qits-3398): the release request, the branch
+// deliveries and the CI step run it waits on, built from its golden masters
+// (qits.<domain>/qits-release-golden-masters). qits-projects served the first two until its Go
+// service left them to qits-release; qits-ci served CI runs until it was retired (qits-4063).
 //
-// Not consumed: a request's detail and a delivery's runId. Both are null in the recordings,
-// which the Go kit cannot bind yet; the client reads both as optional.
+// Not consumed: a request's detail, a delivery's runId and a step run's startedAt and
+// finishedAt. All are null in the recordings, which the Go kit cannot bind yet; the client reads
+// them as optional.
 func releasePact(t *testing.T) contracts.ConsumerPact {
 	release := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	waitCreated := contracts.OnOperation("createAgentWait")
@@ -39,6 +40,20 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"], "")
 				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
 					err = fmt.Errorf("the branch resolves to %+v", r)
+				}
+				return err
+			}},
+		// A step run waiting for its lease: its queuedAt is when its state began, and its
+		// expectedSeconds when it should end.
+		contracts.GoldenRow{Trigger: waitCreated, State: "a project with steps running, next and waiting",
+			OperationID: "getProjectReleaseStep", Client: waitsProjects,
+			Consumes: []string{"step.id", "step.state", "step.queuedAt", "step.expectedSeconds"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, waits.KindCIRun,
+					op.Params["stepRunId"], op.Params["projectId"])
+				if err == nil && (r == nil || r.SubjectID != op.Params["stepRunId"] || r.State == "" || r.StateAt == nil ||
+					r.ExpectedBy == nil) {
+					err = fmt.Errorf("the step run resolves to %+v", r)
 				}
 				return err
 			}},

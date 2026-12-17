@@ -115,7 +115,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		releasePact(t),
 		githostPact(t),
 		daemonPact(t),
-		ciPact(t),
 		certificatesPact(t),
 		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact
 		// file, since the same library makes both calls.

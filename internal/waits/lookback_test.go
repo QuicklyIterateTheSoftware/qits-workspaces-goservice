@@ -17,11 +17,11 @@ import (
 const otherEvent = "LookbackTestOtherHappened"
 
 func failedRun(t *testing.T, run string) *selection.Selection {
-	return sel(t, "BuildStatusChanged", group(exact("runId", run), exact("status", "FAILED")))
+	return sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", run), exact("state", "FAILED")))
 }
 
 func runPayload(run, status string) string {
-	return `{"runId":"` + run + `","status":"` + status + `"}`
+	return `{"stepRunId":"` + run + `","state":"` + status + `"}`
 }
 
 func requestFinals(t *testing.T, qid string) *selection.Selection {
@@ -41,15 +41,15 @@ func TestAWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
 	id := e.agent("w-lb")
 	run, other := "run-1-"+uuid.NewString(), "run-0-"+uuid.NewString()
 	failedAt := time.Now().Add(-31 * time.Second)
-	e.recent.add("ev-other", "BuildStatusChanged", failedAt.Add(-5*time.Second), runPayload(other, "FAILED"))
-	e.recent.add("ev-failed", "BuildStatusChanged", failedAt, runPayload(run, "FAILED"))
+	e.recent.add("ev-other", "ReleaseRequestStepChanged", failedAt.Add(-5*time.Second), runPayload(other, "FAILED"))
+	e.recent.add("ev-failed", "ReleaseRequestStepChanged", failedAt, runPayload(run, "FAILED"))
 	// Another run's later event does not supersede this one's.
-	e.recent.add("ev-later", "BuildStatusChanged", failedAt.Add(5*time.Second), runPayload(other, "RUNNING"))
+	e.recent.add("ev-later", "ReleaseRequestStepChanged", failedAt.Add(5*time.Second), runPayload(other, "RUNNING"))
 
 	w := must(e.s.Create(e.ctx(), id, decl("run-1 failed", failedRun(t, run), hours(1))))(t)
 	eq(t, w.State, store.WaitMatched)
 	eq(t, deref(w.MatchedEventID), "ev-failed")
-	contains(t, e.pending(id), `"run-1 failed" matched: BuildStatusChanged`)
+	contains(t, e.pending(id), `"run-1 failed" matched: ReleaseRequestStepChanged`)
 	eq(t, w.CreatedAt.Sub(e.recent.askedAt[0]), 15*time.Minute, "asked from the look-back")
 }
 
@@ -57,19 +57,19 @@ func TestAnEventOlderThanTheLookbackDoesNotFireTheWait(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-lb")
 	run := "run-2-" + uuid.NewString()
-	e.recent.add("ev-old", "BuildStatusChanged", time.Now().Add(-16*time.Minute), runPayload(run, "FAILED"))
+	e.recent.add("ev-old", "ReleaseRequestStepChanged", time.Now().Add(-16*time.Minute), runPayload(run, "FAILED"))
 	w := must(e.s.Create(e.ctx(), id, decl("", failedRun(t, run), hours(1))))(t)
 	eq(t, w.State, store.WaitOpen)
 	eq(t, e.pending(id), "")
 	now := time.Now()
-	eq(t, must(e.s.OnEvent(e.ctx(), "ev-new", "BuildStatusChanged", &now, runPayload(run, "FAILED")))(t), 1)
+	eq(t, must(e.s.OnEvent(e.ctx(), "ev-new", "ReleaseRequestStepChanged", &now, runPayload(run, "FAILED")))(t), 1)
 	eq(t, e.wait(w.ID).State, store.WaitMatched)
 }
 
 func TestADeskWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
 	e := newEnv(t)
 	run := "run-3-" + uuid.NewString()
-	e.recent.add("ev-desk", "BuildStatusChanged", time.Now().Add(-10*time.Second), runPayload(run, "FAILED"))
+	e.recent.add("ev-desk", "ReleaseRequestStepChanged", time.Now().Add(-10*time.Second), runPayload(run, "FAILED"))
 	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("run-3 failed", failedRun(t, run), nil), ""))(t)
 	eq(t, w.State, store.WaitMatched)
 	eq(t, deref(w.MatchedEventID), "ev-desk")
@@ -173,8 +173,8 @@ func TestARunsLatestEarlierEventFiresTheWaitAtOnce(t *testing.T) {
 	e := newEnv(t)
 	run := "run-5-" + uuid.NewString()
 	now := time.Now()
-	e.recent.add("r-running", "BuildStatusChanged", now.Add(-120*time.Second), runPayload(run, "RUNNING"))
-	e.recent.add("r-failed", "BuildStatusChanged", now.Add(-60*time.Second), runPayload(run, "FAILED"))
+	e.recent.add("r-running", "ReleaseRequestStepChanged", now.Add(-120*time.Second), runPayload(run, "RUNNING"))
+	e.recent.add("r-failed", "ReleaseRequestStepChanged", now.Add(-60*time.Second), runPayload(run, "FAILED"))
 	a := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", failedRun(t, run), hours(1))))(t)
 	d := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", failedRun(t, run), nil), ""))(t)
 	eq(t, a.State, store.WaitMatched)

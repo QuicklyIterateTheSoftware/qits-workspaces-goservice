@@ -53,18 +53,18 @@ func has(t *testing.T, s, part string) {
 // --- EventPayloadCatalogTest ---
 
 func TestAnUnknownFieldIsRefusedWithTheClosestAndEveryField(t *testing.T) {
-	pEq(t, cRefused(t, "BuildStatusChanged", pEx("repositoryName", "x")),
-		"BuildStatusChanged carries no field 'repositoryName'; did you mean 'repoName'? Its fields:"+
-			" branch, commitSha, phase, previousStatus, projectId, releaseRequestId,"+
-			" releaseRequestQualifiedId, repoId, repoName, runId, status.")
+	pEq(t, cRefused(t, "ReleaseRequestStepChanged", pEx("repositoryId", "x")),
+		"ReleaseRequestStepChanged carries no field 'repositoryId'; did you mean 'repoId'? Its fields:"+
+			" attempt, changedAt, detail, exitCode, generation, leaseId, memoryMb, oomKilled, phase, projectId,"+
+			" releaseRequestId, releaseRequestQualifiedId, repoId, sha, state, step, stepRunId, targetId, worktreeId.")
 }
 
 func TestTheHintPrefersACaseOnlyDifferenceThenTheSmallestEdit(t *testing.T) {
-	has(t, cRefused(t, "BuildStatusChanged", pEx("RunId", "1")), "did you mean 'runId'?")
-	has(t, cRefused(t, "BuildStatusChanged", pEx("stauts", "1")), "did you mean 'status'?")
-	has(t, cRefused(t, "BuildStatusChanged", pEx("sha", "1")), "did you mean 'commitSha'?")
+	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("StepRunId", "1")), "did you mean 'stepRunId'?")
+	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("stat", "1")), "did you mean 'state'?")
+	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("worktree", "1")), "did you mean 'worktreeId'?")
 	has(t, cRefused(t, "ReleaseRequestStateChanged", pEx("repositoryId", "1")), "did you mean 'repoId'?")
-	if r := cRefused(t, "BuildStatusChanged", pEx("zzzzzzzz", "1")); strings.Contains(r, "did you mean") {
+	if r := cRefused(t, "ReleaseRequestStepChanged", pEx("zzzzzzzz", "1")); strings.Contains(r, "did you mean") {
 		t.Fatal(r)
 	}
 }
@@ -85,11 +85,11 @@ func TestAnUnknownFieldInsideAListElementNamesThatElementsFields(t *testing.T) {
 }
 
 func TestBracketsOnAFieldThatIsNoListAreRefused(t *testing.T) {
-	has(t, cRefused(t, "BuildStatusChanged", pEx("status[]", "x")), "is not a list")
+	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("state[]", "x")), "is not a list")
 }
 
 func TestDescendingBelowASingleValueIsRefused(t *testing.T) {
-	has(t, cRefused(t, "BuildStatusChanged", pEx("status.x", "y")), "'status' is a single value")
+	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("state.x", "y")), "'state' is a single value")
 	has(t, cRefused(t, "ReleaseRequestStateChanged", pEx("branches[].name", "b")), "'branches[]' is a single value")
 }
 
@@ -109,7 +109,7 @@ func TestPresenceHoldsOnEveryDeclaredFieldIncludingABareList(t *testing.T) {
 	cAdmitted(t, "EntityTransitioned", cHas("entities[]"))
 	cAdmitted(t, "EntityTransitioned", cNo("entities[].parentId"))
 	cAdmitted(t, "AgentRemoved", cNo("discardedBy"))
-	cAdmitted(t, "BuildStatusChanged", cHas("releaseRequestQualifiedId"))
+	cAdmitted(t, "ReleaseRequestStepChanged", cHas("releaseRequestQualifiedId"))
 }
 
 func TestListElementsAreReachedWithBrackets(t *testing.T) {
@@ -122,9 +122,7 @@ func TestListElementsAreReachedWithBrackets(t *testing.T) {
 func TestThePresetPathsAreAdmitted(t *testing.T) {
 	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestQualifiedId", "qits-qits-rr-1"), pEx("state", "FINALIZED"))
 	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestId", "r"))
-	cAdmitted(t, "BuildStatusChanged", pEx("runId", "r"), pEx("status", "SUCCESS"))
-	cAdmitted(t, "BuildSuccessful", pEx("runId", "r"))
-	cAdmitted(t, "BuildFailed", pEx("runId", "r"))
+	cAdmitted(t, "ReleaseRequestStepChanged", pEx("stepRunId", "11"), pEx("state", "SUCCEEDED"))
 	cAdmitted(t, "EntityCommented", pEx("entityId", "e"), pEx("changedBy", "s"))
 	cAdmitted(t, "BranchDeliveryChanged", pEx("branch", "ticket/x"), pEx("repository", "r"), pEx("step", "LIVE"), pEx("everywhere", "LIVE"))
 	cAdmitted(t, "AgentRemoved", pEx("agentId", "a"))
@@ -132,7 +130,7 @@ func TestThePresetPathsAreAdmitted(t *testing.T) {
 }
 
 func TestEveryGroupIsChecked(t *testing.T) {
-	s := pSel(t, "BuildStatusChanged", []selection.Condition{pEx("runId", "r")}, []selection.Condition{pEx("runId", "r"), pEx("repositoryName", "x")})
+	s := pSel(t, "ReleaseRequestStepChanged", []selection.Condition{pEx("stepRunId", "11")}, []selection.Condition{pEx("stepRunId", "11"), pEx("repositoryName", "x")})
 	has(t, ShippedCatalog().Refusal(*s), "'repositoryName'")
 }
 
@@ -143,7 +141,11 @@ func TestAnEventTheCatalogDoesNotNameIsRefused(t *testing.T) {
 	if r := cRefused(t, "X"); strings.Contains(r, "did you mean") {
 		t.Fatal(r)
 	}
-	cAdmitted(t, "BuildStatusChanged")
+	cAdmitted(t, "ReleaseRequestStepChanged")
+	// qits-ci's run events went with it (qits-4063).
+	for _, gone := range []string{"BuildStatusChanged", "BuildSuccessful", "BuildFailed"} {
+		cRefused(t, gone, pEx("runId", "r"))
+	}
 }
 
 func TestAMisspelledEventNamesTheClosestEvent(t *testing.T) {
@@ -254,39 +256,39 @@ func lCheck(t *testing.T, log RecentEvents, event string, group ...selection.Con
 
 func TestAFieldTheCatalogueLacksIsAdmittedOnARecentPayloadCarryingIt(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("e1", "BuildStatusChanged", lNow.Add(-5*time.Minute), `{"repoName":"r","freshField":"x"}`)
-	pEq(t, lCheck(t, log, "BuildStatusChanged", pEx("freshField", "x")), "")
-	pEq(t, lCheck(t, log, "BuildStatusChanged", pEx("repoName", "r"), cHas("freshField")), "")
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoId":"r","freshField":"x"}`)
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("freshField", "x")), "")
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoId", "r"), cHas("freshField")), "")
 }
 
 func TestTheWindowsWidenUntilAWitnessIsFound(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("old", "BuildStatusChanged", lNow.Add(-72*time.Hour), `{"freshField":"x"}`)
-	pEq(t, lCheck(t, log, "BuildStatusChanged", cHas("freshField")), "")
+	log.add("old", "ReleaseRequestStepChanged", lNow.Add(-72*time.Hour), `{"freshField":"x"}`)
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", cHas("freshField")), "")
 	pEq(t, log.askedAt, []time.Time{lNow.Add(-time.Hour), lNow.Add(-24 * time.Hour), lNow.Add(-lCap)})
 }
 
 func TestAPayloadOlderThanTheWindowWitnessesNothing(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("ancient", "BuildStatusChanged", lNow.Add(-8*24*time.Hour), `{"freshField":"x"}`)
-	if lCheck(t, log, "BuildStatusChanged", cHas("freshField")) == "" {
+	log.add("ancient", "ReleaseRequestStepChanged", lNow.Add(-8*24*time.Hour), `{"freshField":"x"}`)
+	if lCheck(t, log, "ReleaseRequestStepChanged", cHas("freshField")) == "" {
 		t.Fatal()
 	}
 }
 
 func TestAnUnwitnessedPathKeepsTheCataloguesRefusal(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("e1", "BuildStatusChanged", lNow.Add(-5*time.Minute), `{"repoName":"r"}`)
-	s := one1(t, "BuildStatusChanged", pEx("repositoryName", "r"))
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoId":"r"}`)
+	s := one1(t, "ReleaseRequestStepChanged", pEx("repositoryName", "r"))
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, lCap, s, lNow, nil), ShippedCatalog().Refusal(s))
 }
 
 func TestTheRefusalNamesTheConditionStillWithoutAWitness(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("e1", "BuildStatusChanged", lNow.Add(-5*time.Minute), `{"freshField":"x"}`)
-	r := lCheck(t, log, "BuildStatusChanged", cHas("freshField"), pEx("stauts", "1"))
-	has(t, r, "'stauts'")
-	has(t, r, "did you mean 'status'?")
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"freshField":"x"}`)
+	r := lCheck(t, log, "ReleaseRequestStepChanged", cHas("freshField"), pEx("stat", "1"))
+	has(t, r, "'stat'")
+	has(t, r, "did you mean 'state'?")
 }
 
 func TestAnUncataloguedEventIsAdmittedWhenPublishedWithEverySelectedPath(t *testing.T) {
@@ -298,10 +300,10 @@ func TestAnUncataloguedEventIsAdmittedWhenPublishedWithEverySelectedPath(t *test
 }
 
 func TestAnUnpublishedUncataloguedEventIsRefusedAsBefore(t *testing.T) {
-	s := one1(t, "BuildStatusChangd")
+	s := one1(t, "ReleaseRequestStepChangd")
 	r := FieldRefusal(t.Context(), ShippedCatalog(), &fakeRecent{}, lCap, s, lNow, nil)
 	pEq(t, r, ShippedCatalog().Refusal(s))
-	has(t, r, "did you mean 'BuildStatusChanged'?")
+	has(t, r, "did you mean 'ReleaseRequestStepChanged'?")
 }
 
 func TestThePathIsWalkedAsTheMatcherWalksIt(t *testing.T) {
@@ -322,23 +324,23 @@ func TestThePathIsWalkedAsTheMatcherWalksIt(t *testing.T) {
 
 func TestAnUnreadableLogLeavesTheCataloguesRefusal(t *testing.T) {
 	log := &fakeRecent{failure: errors.New("qits-events is down")}
-	s := one1(t, "BuildStatusChanged", cHas("freshField"))
+	s := one1(t, "ReleaseRequestStepChanged", cHas("freshField"))
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, lCap, s, lNow, nil), ShippedCatalog().Refusal(s))
 }
 
 func TestNoLogIsTheCatalogueAlone(t *testing.T) {
-	s := one1(t, "BuildStatusChanged", cHas("freshField"))
+	s := one1(t, "ReleaseRequestStepChanged", cHas("freshField"))
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, s, lNow, nil), ShippedCatalog().Refusal(s))
-	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, one1(t, "BuildStatusChanged", pEx("repoName", "r")), lNow, nil), "")
+	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, one1(t, "ReleaseRequestStepChanged", pEx("repoId", "r")), lNow, nil), "")
 	// A zero window turns the live check off.
 	log := &fakeRecent{}
-	log.add("e1", "BuildStatusChanged", lNow.Add(-time.Minute), `{"freshField":"x"}`)
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-time.Minute), `{"freshField":"x"}`)
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, 0, s, lNow, nil), ShippedCatalog().Refusal(s))
 }
 
 func TestAnAdmittedSelectionNeverReadsTheLog(t *testing.T) {
 	log := &fakeRecent{}
-	pEq(t, lCheck(t, log, "BuildStatusChanged", pEx("repoName", "r")), "")
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoId", "r")), "")
 	if len(log.askedAt) != 0 {
 		t.Fatal(log.askedAt)
 	}

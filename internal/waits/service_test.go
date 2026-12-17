@@ -50,7 +50,7 @@ func TestAProjectAgentsSubjectFromAnEventNamesTheProjectAgent(t *testing.T) {
 	e := newEnv(t)
 	run := uuid.NewString()
 	must(e.paCreate(uuid.New(), item{uuid.New(), "qits-2573"}, decl("run r-1 ends", runEnds(t, run), nil)))(t)
-	must(e.s.OnEvent(e.ctx(), "b-1", "BuildStatusChanged", nil, runPayload(run, "RUNNING")))(t)
+	must(e.s.OnEvent(e.ctx(), "b-1", "ReleaseRequestStepChanged", nil, runPayload(run, "RUNNING")))(t)
 	contains(t, onlyLine(t, e, "a wait's subject moved"),
 		"holder=project-agent "+paSubject+" for qits-2573 label=run r-1 ends subject="+run+" state=RUNNING")
 }
@@ -69,24 +69,24 @@ func TestTheListenerSubscribesToEverythingAndSelectsOnlyWhatAnOpenWaitNames(t *t
 	if l.ReplayFromEpoch {
 		t.Fatal("a new consumer starts at the head of the log")
 	}
-	eq(t, l.Selects(frame("e-0", "BuildStatusChanged", "{}")), false, "no wait yet")
+	eq(t, l.Selects(frame("e-0", "ReleaseRequestStepChanged", "{}")), false, "no wait yet")
 
 	id := e.agent("w-listener")
-	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "BuildStatusChanged", group(exact("runId", "7"))), nil)))(t)
+	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", "7"))), nil)))(t)
 	eq(t, l.Selects(frame("e-0", "SomethingElse", "{}")), false)
-	eq(t, l.Selects(frame("e-1", "BuildStatusChanged", `{"runId":"6"}`)), true)
+	eq(t, l.Selects(frame("e-1", "ReleaseRequestStepChanged", `{"stepRunId":"6"}`)), true)
 
-	if err := l.Handle(e.ctx(), nil, frame("e-1", "BuildStatusChanged", `{"runId":"6"}`)); err != nil {
+	if err := l.Handle(e.ctx(), nil, frame("e-1", "ReleaseRequestStepChanged", `{"stepRunId":"6"}`)); err != nil {
 		t.Fatal(err)
 	}
 	eq(t, e.wait(w.ID).State, store.WaitOpen)
-	if err := l.Handle(e.ctx(), nil, frame("e-2", "BuildStatusChanged", `{"runId":"7","status":"SUCCESS"}`)); err != nil {
+	if err := l.Handle(e.ctx(), nil, frame("e-2", "ReleaseRequestStepChanged", `{"stepRunId":"7","state":"SUCCEEDED"}`)); err != nil {
 		t.Fatal(err)
 	}
 	m := must(e.s.Get(e.ctx(), id, w.ID))(t)
 	eq(t, m.State, store.WaitMatched)
 	eq(t, deref(m.MatchedEventID), "e-2")
-	eq(t, l.Selects(frame("e-3", "BuildStatusChanged", "{}")), false, "the name is no OPEN wait's any more")
+	eq(t, l.Selects(frame("e-3", "ReleaseRequestStepChanged", "{}")), false, "the name is no OPEN wait's any more")
 }
 
 func TestTheListenerMatchesADesksWaitAndMarksItAnnounced(t *testing.T) {
@@ -121,15 +121,15 @@ func TestAMatchWakesTheAgentExactlyOnceAcrossARedeliveryAndARestart(t *testing.T
 	e := newEnv(t)
 	id := e.agent("w-once")
 	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", runEnds(t, "7"), nil)))(t)
-	p := runPayload("7", "SUCCESS")
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, p))(t), 1)
+	p := runPayload("7", "SUCCEEDED")
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, p))(t), 1)
 	turn := e.pending(id)
 	eq(t, strings.Count(turn, "Your wait"), 1)
 	eq(t, e.agents.kicked(), 1)
 
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, p))(t), 0, "a redelivery")
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, p))(t), 0, "a redelivery")
 	restarted := e.service()
-	eq(t, must(restarted.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, p))(t), 0, "a redelivery after a restart")
+	eq(t, must(restarted.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, p))(t), 0, "a redelivery after a restart")
 	restarted.Sweep(e.ctx())
 	eq(t, e.pending(id), turn, "one turn")
 	eq(t, e.agents.kicked(), 1, "one kick")
@@ -162,11 +162,11 @@ func TestAProjectAgentsCloseTheBusRefusedIsPublishedOnceByTheNextSweepAfterARest
 	e := newEnv(t)
 	w := must(e.paCreate(uuid.New(), newItem("2573"), decl("x", runEnds(t, "7"), nil)))(t)
 	e.bus.failNext(1)
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, runPayload("7", "SUCCESS")))(t), 1)
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1)
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
 
 	restarted := e.service()
-	eq(t, must(restarted.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, runPayload("7", "SUCCESS")))(t), 0)
+	eq(t, must(restarted.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 0)
 	restarted.Sweep(e.ctx())
 	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
 	eq(t, len(evs), 1)
@@ -183,7 +183,7 @@ func TestTwoConcurrentDeliveriesCloseAWaitOnce(t *testing.T) {
 	results := make(chan int, 2)
 	for _, s := range []*Service{e.s, other} {
 		go func() {
-			n, _ := s.OnEvent(context.WithoutCancel(e.ctx()), "r-1", "BuildStatusChanged", nil, runPayload("7", "SUCCESS"))
+			n, _ := s.OnEvent(context.WithoutCancel(e.ctx()), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED"))
 			results <- n
 		}()
 	}
@@ -199,13 +199,13 @@ func TestHostilePayloadsNeitherCrashNorMatch(t *testing.T) {
 	id := e.agent("w-hostile")
 	w := must(e.s.Create(e.ctx(), id, decl("x", runEnds(t, "7"), nil)))(t)
 	deep := strings.Repeat(`{"a":`, 100_000) + `"7"` + strings.Repeat(`}`, 100_000)
-	huge := `{"runId":"7","status":"SUCCESS","pad":"` + strings.Repeat("x", 5<<20) + `"}`
-	for _, p := range []string{deep, huge, "not json", `{"runId":`, "", "null", "[]", `"7"`,
-		`{"runId":["7"],"status":["SUCCESS"]}`, `{"runId":{"x":"7"},"status":"SUCCESS"}`, "\x00\xff"} {
-		eq(t, must(e.s.OnEvent(e.ctx(), "h", "BuildStatusChanged", nil, p))(t), 0, p[:min(len(p), 40)])
+	huge := `{"stepRunId":"7","state":"SUCCEEDED","pad":"` + strings.Repeat("x", 5<<20) + `"}`
+	for _, p := range []string{deep, huge, "not json", `{"stepRunId":`, "", "null", "[]", `"7"`,
+		`{"stepRunId":["7"],"state":["SUCCEEDED"]}`, `{"stepRunId":{"x":"7"},"state":"SUCCEEDED"}`, "\x00\xff"} {
+		eq(t, must(e.s.OnEvent(e.ctx(), "h", "ReleaseRequestStepChanged", nil, p))(t), 0, p[:min(len(p), 40)])
 	}
 	eq(t, e.wait(w.ID).State, store.WaitOpen)
-	eq(t, must(e.s.OnEvent(e.ctx(), "ok", "BuildStatusChanged", nil, runPayload("7", "SUCCESS")))(t), 1, "it still matches")
+	eq(t, must(e.s.OnEvent(e.ctx(), "ok", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1, "it still matches")
 }
 
 func TestAHostileStoredSelectionIsSkippedAndTheOthersStillMatch(t *testing.T) {
@@ -213,14 +213,14 @@ func TestAHostileStoredSelectionIsSkippedAndTheOthersStillMatch(t *testing.T) {
 	id := e.agent("w-hostile")
 	good := must(e.s.Create(e.ctx(), id, decl("good", runEnds(t, "7"), nil)))(t)
 	var bad []uuid.UUID
-	for _, stored := range []string{"not json", `{"event":"BuildStatusChanged","when":"x"}`,
-		`{"event":"BuildStatusChanged","when":[[{"path":"","op":"exact","value":"7"}]]}`,
-		strings.Repeat("[", 100_000), `{"event":"BuildStatusChanged","when":[[{"path":"runId","op":"nope","value":"7"}]]}`} {
+	for _, stored := range []string{"not json", `{"event":"ReleaseRequestStepChanged","when":"x"}`,
+		`{"event":"ReleaseRequestStepChanged","when":[[{"path":"","op":"exact","value":"7"}]]}`,
+		strings.Repeat("[", 100_000), `{"event":"ReleaseRequestStepChanged","when":[[{"path":"stepRunId","op":"nope","value":"7"}]]}`} {
 		w := must(e.s.Create(e.ctx(), id, decl("bad", runEnds(t, "7"), nil)))(t)
 		e.exec("update agent_wait set selection = $2 where id = $1", w.ID, stored)
 		bad = append(bad, w.ID)
 	}
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, runPayload("7", "SUCCESS")))(t), 1)
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1)
 	eq(t, e.wait(good.ID).State, store.WaitMatched)
 	for _, id := range bad {
 		eq(t, e.wait(id).State, store.WaitOpen, "an unreadable selection never matches")

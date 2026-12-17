@@ -60,7 +60,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 	e := newEnv(t)
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("run 7", runEnds(t, "7"), nil)))(t)
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, `{"runId":"7","status":"SUCCESS"}`))(t), 1)
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 1)
 
 	row := e.wait(w.ID)
 	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
@@ -74,7 +74,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 	eq(t, deref(p.WorkQualifiedID), it.qid)
 	eq(t, p.Label, "run 7")
 	eq(t, p.State, store.WaitMatched)
-	eq(t, deref(p.EventName), "BuildStatusChanged")
+	eq(t, deref(p.EventName), "ReleaseRequestStepChanged")
 	eq(t, deref(p.MatchedEventID), "r-1")
 	if p.Reason != nil || row.ClosedTurn != nil {
 		t.Fatal("no reason, no turn")
@@ -86,7 +86,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 	if r.WaitingOn != nil {
 		t.Fatal("nothing waited on")
 	}
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, `{"runId":"7","status":"SUCCESS"}`))(t), 0)
+	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 0)
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
 }
 
@@ -95,7 +95,7 @@ func TestAMatchWithAnotherWaitOpenStaysWaiting(t *testing.T) {
 	project, it := uuid.New(), newItem("2573")
 	must(e.paCreate(project, it, decl("first", runEnds(t, "7"), nil)))(t)
 	must(e.paCreate(project, it, decl("second", runEnds(t, "8"), nil)))(t)
-	must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, `{"runId":"7","status":"SUCCESS"}`))(t)
+	must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t)
 	r := e.reporter.last(t, it.id.String())
 	eq(t, r.Waiting, true)
 	eq(t, r.Cause, CauseWait)
@@ -169,7 +169,7 @@ func TestTheSweepPublishesAnUnannouncedProjectAgentCloseAgain(t *testing.T) {
 	e := newEnv(t)
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)))(t)
-	must(e.s.OnEvent(e.ctx(), "r-1", "BuildStatusChanged", nil, `{"runId":"7","status":"SUCCESS"}`))(t)
+	must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t)
 	first := e.bus.of(NameProjectAgentWaitClosed, w.ID)[0]
 	e.exec("update agent_wait set announced_at = null where id = $1", w.ID)
 	e.s.Sweep(e.ctx())

@@ -22,7 +22,7 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 	}))
 	t.Cleanup(peer.Close)
 	projects := &ProjectsClient{URL: peer.URL, HTTP: peer.Client()}
-	resolver := &HTTPResolver{ProjectsURL: peer.URL, CIURL: peer.URL, HTTP: peer.Client()}
+	resolver := &HTTPResolver{ProjectsURL: peer.URL, ReleaseURL: peer.URL, HTTP: peer.Client()}
 	const project = "00000000-0000-4000-8000-00000000000e"
 	for _, bad := range []string{"", ".", "..", "a/b", "../projects", "%2e%2e", "a b", "a?x=1", "a#b", "-x", "a.b"} {
 		if _, found, err := projects.FindWorkItem(t.Context(), bad); found || err != nil {

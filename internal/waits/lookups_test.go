@@ -23,19 +23,19 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	id := e.agent("w-lookup")
 	run := uuid.NewString()
 	finished := time.Now().Add(-time.Hour).Truncate(time.Minute)
-	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCESS", StateAt: &finished})
+	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCEEDED", StateAt: &finished})
 	w := must(e.s.Create(e.ctx(), id, decl("run done", runEnds(t, run), hours(1))))(t)
 
 	eq(t, w.State, store.WaitMatched)
 	if w.MatchedEventID != nil || w.ClosedAt == nil {
 		t.Fatal("no event matched it; it is closed")
 	}
-	eq(t, deref(w.SubjectState), "SUCCESS")
+	eq(t, deref(w.SubjectState), "SUCCEEDED")
 	turn := e.pending(id)
 	if !strings.HasPrefix(turn, `Your wait "run done" matched when its subject was looked up`) {
 		t.Fatal(turn)
 	}
-	contains(t, turn, "run "+run[:8]+" is already SUCCESS since "+finished.UTC().Format("15:04")+" UTC")
+	contains(t, turn, "run "+run[:8]+" is already SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
 	if strings.Contains(turn, run[9:]) {
 		t.Fatalf("the run is named by its first eight characters: %s", turn)
 	}
@@ -50,7 +50,7 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	}
 	changed := e.bus.of(NameAgentWaitChanged, w.ID)
 	eq(t, len(changed), 1)
-	eq(t, deref(payloadOf[agentWaitChanged](t, changed[0].Payload).SubjectState), "SUCCESS")
+	eq(t, deref(payloadOf[agentWaitChanged](t, changed[0].Payload).SubjectState), "SUCCEEDED")
 	last := e.reporter.last(t, e.row(id).WorkID)
 	eq(t, last.Waiting, false)
 	eq(t, last.Cause, CauseMatched)
@@ -94,14 +94,14 @@ func TestAPassThatLooksUpAFailedLookupAgainMatchesTheWait(t *testing.T) {
 	eq(t, w.State, store.WaitOpen)
 	eq(t, deref(w.SubjectError), "qits-ci did not answer.")
 
-	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCESS"})
+	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCEEDED"})
 	e.s.ResolveUnresolved(e.ctx())
 	row := e.wait(w.ID)
 	eq(t, row.State, store.WaitMatched)
 	if row.SubjectError != nil {
 		t.Fatal("error kept")
 	}
-	contains(t, e.pending(id), "is already SUCCESS, as looked up.")
+	contains(t, e.pending(id), "is already SUCCEEDED, as looked up.")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 1)
 }
 
@@ -124,6 +124,18 @@ func TestAFinalStateTheWaitDoesNotWaitForBreaksItAndCommentsStayOpen(t *testing.
 	contains(t, e.pending(id), "(BROKEN): "+item+" is DROPPED")
 	eq(t, payloadOf[agentWaitClosed](t, e.bus.of(NameAgentWaitClosed, w.ID)[0].Payload).State, store.WaitBroken)
 	eq(t, len(e.bus.of(NameAgentWaitClosed, comments.ID)), 0)
+}
+
+func TestACIStepRunIsLookedUpUnderTheWaitsProject(t *testing.T) {
+	e := newEnv(t)
+	project := uuid.New()
+	run := "4242"
+	e.resolver.answer(run, Resolved{SubjectID: run, State: "RUNNING"})
+	w := must(e.s.CreateForDesk(e.ctx(), project, decl("run done", runEnds(t, run), nil), ""))(t)
+	eq(t, deref(w.SubjectKind), KindCIRun)
+	got := e.resolver.lookupsOf(run)
+	eq(t, len(got), 1)
+	eq(t, got[0], KindCIRun+" "+run+" "+project.String(), "qits-release reads a step run under its project")
 }
 
 func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testing.T) {
@@ -205,7 +217,7 @@ func TestAnAgentsLookupIsNotRepeatedByAConcurrentSchedulerPass(t *testing.T) {
 	e := newEnv(t)
 	run := uuid.NewString()
 	now := time.Now()
-	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCESS", StateAt: &now})
+	e.resolver.answer(run, Resolved{SubjectID: run, State: "SUCCEEDED", StateAt: &now})
 	pass := raceTheSchedulerOn(e, run)
 	w := must(e.s.Create(e.ctx(), e.agent("w-race"), decl("run done", runEnds(t, run), hours(1))))(t)
 	pass.Wait()

@@ -431,8 +431,10 @@ func agentsNeedingAttention(t testing.TB, b *backend) {
 
 	at("00000000-0000-4000-8000-0000000000a9", task, 4)
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b3", agent: "00000000-0000-4000-8000-0000000000a9",
-		label: "CI run 00000000 to end", event: "BuildStatusChanged", path: "runId", ref: ciRunID, kind: "CI_RUN",
-		targets: `["SUCCESS","FAILED","CANCELLED","CONFIG_ERROR","TIMED_OUT"]`, state: ptr("RUNNING"),
+		// A CI step run at qits-release (qits-4063), waited for to end. Its ref stays a uuid and
+		// its target states five: the consumers' pacts of this state bind them so.
+		label: "CI run 00000000 to end", event: "ReleaseRequestStepChanged", path: "stepRunId", ref: ciRunID, kind: "CI_RUN",
+		targets: `["SUCCEEDED","FAILED","SKIPPED","SUPERSEDED","OWED"]`, state: ptr("RUNNING"),
 		stateAt: ptr(now.Add(-(100*time.Minute + 5*time.Second))), created: now.Add(-110 * time.Minute),
 		subjectID: ptr(ciRunID), expectedBy: ptr(now.Add(-(65*time.Minute + 5*time.Second)))})
 

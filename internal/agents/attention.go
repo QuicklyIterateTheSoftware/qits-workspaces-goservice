@@ -48,7 +48,15 @@ func knownKind(k *string) (string, bool) {
 	return kindOther, true
 }
 
-func ciRunActive(state string) bool { return state == "QUEUED" || state == "RUNNING" }
+// ciRunActive tells whether a CI step run at qits-release may still end
+// (waits.StepActive).
+func ciRunActive(state string) bool {
+	switch state {
+	case "QUEUED", "STARTING", "LEASED", "RUNNING", "ENDING":
+		return true
+	}
+	return false
+}
 
 func isFinal(kind, state string) bool {
 	switch kind {
