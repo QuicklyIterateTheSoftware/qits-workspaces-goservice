@@ -248,11 +248,11 @@ func TestAttentionWaitSubjectPassed(t *testing.T) {
 	rr := attWait("RELEASE_REQUEST", ptr("rr-uuid"), ends, ptr("FINALIZED"), stateAt)
 	rr.SubjectQualifiedID = ptr("qits-projects-service-rr-368")
 	item := attWait("WORK_ITEM", ptr("item-uuid"), `["VERIFIED"]`, ptr("VERIFIED"), stateAt)
-	run := attWait("CI_RUN", ptr("9677c59a-0000-4000-8000-000000000001"), `["SUCCESS","FAILED"]`, ptr("FAILED"), stateAt)
+	run := attWait("CI_RUN", ptr("108974"), `["SUCCEEDED","FAILED"]`, ptr("FAILED"), stateAt)
 	for w, want := range map[*store.AgentWait]string{
 		&rr:   "Waits on qits-projects-service-rr-368 to end; it is FINALIZED since 10:42",
 		&item: "Waits on item-uuid to be VERIFIED; it is VERIFIED since 10:42",
-		&run:  "Waits on run 9677c59a to end; it is FAILED since 10:42",
+		&run:  "Waits on step run 108974 to end; it is FAILED since 10:42",
 	} {
 		if got := judge(attAgent(), *w); got == nil || got.reason != want {
 			t.Errorf("reason %+v, want %q", got, want)
@@ -355,16 +355,16 @@ func TestAttentionIdleNoWait(t *testing.T) {
 }
 
 func TestAttentionWaitOverdue(t *testing.T) {
-	run := attWait("CI_RUN", ptr("9677c59a-1111-4000-8000-000000000001"), `["SUCCESS"]`, ptr("RUNNING"), ptr(attNow.Add(-100*time.Minute)))
+	run := attWait("CI_RUN", ptr("108974123"), `["SUCCESS"]`, ptr("RUNNING"), ptr(attNow.Add(-100*time.Minute)))
 	run.SubjectExpectedBy = ptr(attNow.Add(-65 * time.Minute))
 	got := judge(attAgent(), run)
 	if code(got) != AttentionWaitOverdue || *got.waitID != run.ID || !got.since.Equal(*run.SubjectExpectedBy) ||
-		got.reason != "Run 9677c59a RUNNING for 1 h 40 min, expected about 35 min" {
+		got.reason != "Step run 108974123 RUNNING for 1 h 40 min, expected about 35 min" {
 		t.Errorf("%+v", got)
 	}
-	queued := attWait("CI_RUN", ptr("abcdef01-1111-4000-8000-000000000001"), `[]`, ptr("QUEUED"), ptr(attNow.Add(-130*time.Minute)))
+	queued := attWait("CI_RUN", ptr("108975"), `[]`, ptr("QUEUED"), ptr(attNow.Add(-130*time.Minute)))
 	queued.SubjectExpectedBy = ptr(time.Date(2026, 10, 28, 11, 50, 0, 0, time.UTC))
-	if r := judge(attAgent(), queued).reason; r != "Run abcdef01 QUEUED for 2 h 10 min, past its expected finish at 11:50" {
+	if r := judge(attAgent(), queued).reason; r != "Step run 108975 QUEUED for 2 h 10 min, past its expected finish at 11:50" {
 		t.Errorf("reason %q", r)
 	}
 	notYet := attWait("CI_RUN", ptr("r"), `[]`, ptr("RUNNING"), ptr(attNow.Add(-5*time.Minute)))

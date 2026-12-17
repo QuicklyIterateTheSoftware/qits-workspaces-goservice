@@ -195,8 +195,9 @@ func attentionDuration(d time.Duration) string {
 	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
-// nameOf is Java AgentAttention.nameOf: a run by its first eight characters,
-// else the qualified id, else the ref, else the label.
+// nameOf is Java AgentAttention.nameOf: a CI_RUN as "step run <id>", whole,
+// since a qits-release step run id is a number and its start names another
+// run (qits-4063); else the qualified id, else the ref, else the label.
 func nameOf(w store.AgentWait, kind string) string {
 	if kind == KindCIRun {
 		id := w.SubjectID
@@ -204,7 +205,7 @@ func nameOf(w store.AgentWait, kind string) string {
 			id = w.SubjectRef
 		}
 		if id != nil {
-			return "run " + javaPrefix(*id, 8)
+			return "step run " + *id
 		}
 	} else if w.SubjectQualifiedID != nil {
 		return *w.SubjectQualifiedID

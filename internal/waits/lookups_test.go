@@ -35,10 +35,7 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	if !strings.HasPrefix(turn, `Your wait "run done" matched when its subject was looked up`) {
 		t.Fatal(turn)
 	}
-	contains(t, turn, "run "+run[:8]+" is already SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
-	if strings.Contains(turn, run[9:]) {
-		t.Fatalf("the run is named by its first eight characters: %s", turn)
-	}
+	contains(t, turn, "step run "+run+" is already SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
 	eq(t, strings.Count(turn, "Your wait"), 1, "one wake")
 
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)

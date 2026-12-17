@@ -102,8 +102,8 @@ func TestADetailIsCutShortAndABlankOneIsNone(t *testing.T) {
 
 func TestA404BreaksEveryKindThatIsLookedUp(t *testing.T) {
 	for _, k := range []string{KindReleaseRequest, KindCIRun, KindWorkItem, KindComments, KindBranch} {
-		b := BreaksOnNotFound(k, "run 9677c59a", "qits-ci knows no run 9677c59a.")
-		if b == nil || b.Why != WhyNotFound || b.Reason != "run 9677c59a does not exist: qits-ci knows no run 9677c59a" {
+		b := BreaksOnNotFound(k, "step run 108974123", "qits-release knows no step run 108974123.")
+		if b == nil || b.Why != WhyNotFound || b.Reason != "step run 108974123 does not exist: qits-release knows no step run 108974123" {
 			t.Fatalf("%s: %+v", k, b)
 		}
 	}

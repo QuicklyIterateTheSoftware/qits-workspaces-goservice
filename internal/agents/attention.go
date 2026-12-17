@@ -181,7 +181,7 @@ func nameOf(w store.AgentWait, kind string) string {
 			id = w.SubjectRef
 		}
 		if id != nil {
-			return "run " + cut(*id, 8)
+			return "step run " + *id
 		}
 	} else if w.SubjectQualifiedID != nil {
 		return *w.SubjectQualifiedID

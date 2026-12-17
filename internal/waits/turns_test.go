@@ -116,16 +116,16 @@ func TestAnUnconditionalMatchHasNoBlock(t *testing.T) {
 }
 
 func TestALookedUpMatchNamesTheSubjectAndItsState(t *testing.T) {
-	run := "9677c59a-0000-4000-8000-000000000000"
+	run := "108974123"
 	since := time.Date(2026, 11, 8, 8, 20, 30, 0, time.UTC)
 	w := store.AgentWait{Label: "run done", SubjectRef: &run, SubjectState: ptr("SUCCESS"), SubjectStateAt: &since}
-	pEq(t, lookedUpTurn(w, KindCIRun), `Your wait "run done" matched when its subject was looked up: run 9677c59a is already`+
+	pEq(t, lookedUpTurn(w, KindCIRun), `Your wait "run done" matched when its subject was looked up: step run 108974123 is already`+
 		" SUCCESS since 08:20 UTC, as looked up. No event matched it, so there is none to read; the wait is closed.")
 	w.SubjectStateAt = nil
 	w.SubjectQualifiedID = ptr("qits-qits-rr-3")
 	has(t, lookedUpTurn(w, KindReleaseRequest), ": qits-qits-rr-3 is already SUCCESS, as looked up.")
 	w.SubjectID = ptr("abc")
-	has(t, lookedUpTurn(w, KindCIRun), ": run abc is already")
+	has(t, lookedUpTurn(w, KindCIRun), ": step run abc is already")
 	none := store.AgentWait{Label: "x", SubjectState: ptr("DONE")}
 	has(t, lookedUpTurn(none, KindWorkItem), ": x is already DONE")
 }
