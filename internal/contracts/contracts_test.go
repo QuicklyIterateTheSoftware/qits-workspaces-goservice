@@ -170,7 +170,7 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		sweep     = contracts.OnSchedule("StaleResolverSweep.sweep")
 		logins    = contracts.OnSchedule("TargetLoginEvents.reconcile")
 	)
-	return leasepact.Pact(t, systemgoldenmasters.FS,
+	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.CreateLease},
 		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.GetLease},
 		leasepact.Row{Trigger: reconcile, State: leasepact.QueuedWorkspaceLease, Call: leasepact.ListLeases},
@@ -185,6 +185,8 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.RefreshLease},
 		leasepact.Row{Trigger: logins, State: leasepact.DeclaredTarget, Call: leasepact.ListTargets},
 	)
+	p.Provider = "qits-system-goservice"
+	return p
 }
 
 // tokensPact is the lifecycle's own calls to qits-idp (TokenClient): the
@@ -322,7 +324,9 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	contracts.Libraries = append(contracts.Libraries, leasepact.Library(leaseCalls...))
+	systemLib := leasepact.Library(leaseCalls...)
+	systemLib.Provider = "qits-system-goservice"
+	contracts.Libraries = append(contracts.Libraries, systemLib)
 	// qits-integrations-golib names no operation for trust.NewAnchors yet; certificatesPact holds getAnchors.
 	for i := range contracts.Libraries {
 		if contracts.Libraries[i].Name == "trust.NewAnchors" && len(contracts.Libraries[i].Operations) == 0 {
