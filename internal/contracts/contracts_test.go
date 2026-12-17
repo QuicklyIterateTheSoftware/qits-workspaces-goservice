@@ -103,6 +103,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
 				// The review-thread notices (qits-3639).
 				{ConsumerID: agents.ThreadNoticesID, Names: []string{agents.NameThreadCommented}},
+				// The branch-delivery notices (qits-4036).
+				{ConsumerID: agents.DeliveryNoticesID, Names: []string{agents.NameBranchDeliveryChanged}},
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
 				// The certificate held in memory (qits-3258).
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},

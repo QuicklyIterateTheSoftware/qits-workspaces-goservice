@@ -50,7 +50,9 @@ const NameEntityCommented = "EntityCommented"
 
 // Listeners are the agent machinery's durable listeners: the desk mention
 // (Java DeskMentionListener) records when an item's thread asked @desk, and
-// the thread notices (qits-3639) tell agents of review-thread comments.
+// the thread notices (qits-3639) tell agents of review-thread comments, and
+// the branch-delivery notices (qits-4036) tell a branch's agent that it
+// failed, conflicted or moved.
 func (s *Service) Listeners() []eventstream.Listener {
 	return []eventstream.Listener{{
 		ConsumerID: DeskMentionsID,
@@ -59,7 +61,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 			s.onEntityCommented(ctx, f)
 			return nil
 		},
-	}, s.threadListener()}
+	}, s.threadListener(), s.deliveryListener()}
 }
 
 // maxMentions bounds the mentions read of one comment.

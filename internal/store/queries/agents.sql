@@ -189,3 +189,13 @@ select * from agent_worktree
 where commissioned_token_subject = @subject::text and state = 'ACTIVE'
 order by created_at desc
 limit 1;
+
+-- name: ListActiveAgentsOwningBranch :many
+-- The ACTIVE agents whose pushable refs hold the branch (qits-4036): their wrapper branch is the
+-- branch, or the branch starts with it and a '-' (refs/heads/<wrapper> and refs/heads/<wrapper>-*,
+-- as gitRefsFor grants them). The narrowest claim, the longest wrapper branch, first.
+select * from agent_worktree
+where state = 'ACTIVE' and wrapper_branch <> ''
+  and (wrapper_branch = @branch::text
+       or left(@branch::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
+order by length(wrapper_branch) desc, created_at;

@@ -334,6 +334,25 @@ every comment on a release request's review thread.
   `ReleaseRequestThreadUnattended` is published, once per revision, under an id the revision fixes.
 - `AgentRemoved` carries `tokenSubject`, the removed agent's credential subject.
 
+**Branch-delivery notices (qits-4036; Java `BranchDeliveryNotices`, qits-1722 / qits-1725).**
+Listener `qits-workspaces-goservice.BranchDeliveryNotices` (`internal/agents/deliveries.go`) reads
+qits-release-service's `BranchDeliveryChanged` and types a turn into the ACTIVE workspace agent
+that owns the branch: the one whose wrapper branch is the branch, or whose `<wrapper>-` the branch
+starts with (the refs it may push), the longest wrapper branch winning, in a repository of the
+event's project. No such agent is nobody told.
+
+- FAILED by a build (failure `CI` or `AUTOMATION`): `fyi: your <branch> failed its build in <request>`.
+  A `RELEASE`, `PUBLISH` or `DEPLOYMENT` failure is not said.
+- FAILED with failure `FOLD`, to the missing branch only: `fyi: your <branch> is missing on the git
+  host; <request> cannot fold`.
+- CONFLICTED: `fyi: your <branch> conflicts in <request>`.
+- MOVED: `fyi: your <branch> moved from <previous request> to <request>`.
+
+Each notice is said once: `branch_delivery_notice` (V0007) is claimed under the notice's key (step,
+request, fold sha or attempt, repository, branch; for a move both requests) in the transaction that
+appends the turn, so a redelivered event, or the same step announced again, tells nobody twice. A step
+older than a day is not said, and a STOPPED agent is not woken.
+
 The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
 and attention re-evaluation are the waits' `Agents` port (`waits.go`).
 

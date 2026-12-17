@@ -1,0 +1,244 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Branch-delivery notices (qits-4036; Java BranchDeliveryNotices, qits-1722
+// and qits-1725). qits-release-service publishes BranchDeliveryChanged when
+// a tracked branch takes a step in a release request. The ACTIVE agent that
+// owns the branch is told, as a turn, of the steps that need it:
+//
+//   - FAILED with failure CI or AUTOMATION: `fyi: your <branch> failed its
+//     build in <request>`. A RELEASE, PUBLISH or DEPLOYMENT failure is no
+//     build of the branch's and is not said, as Java did not say it.
+//   - FAILED with failure FOLD, to the branch the fold found missing only:
+//     `fyi: your <branch> is missing on the git host; <request> cannot fold`.
+//   - CONFLICTED: `fyi: your <branch> conflicts in <request>`. The event
+//     names no conflict paths, so they are not said; read them with `qits
+//     release-request steps`.
+//   - MOVED: `fyi: your <branch> moved from <previous request> to <request>`.
+//
+// The owner is read by the git refs the agent may push (gitRefsFor): the
+// ACTIVE agent whose wrapper branch is the branch, or whose `<wrapper>-` the
+// branch starts with, the longest wrapper branch winning, in a repository of
+// the event's project. None is nobody told.
+//
+// Each notice is given once: branch_delivery_notice is claimed under the
+// notice's key (the step, the request, the fold and the branch, not the
+// event's id) in the transaction that appends the turn, so a redelivered or
+// replayed event, or the same step announced again, tells nobody twice. As
+// every platform turn, it never wakes a STOPPED agent.
+
+// DeliveryNoticesID is the branch-delivery notice listener's consumer id:
+// storage, never change it.
+const DeliveryNoticesID = "qits-workspaces-goservice.BranchDeliveryNotices"
+
+// NameBranchDeliveryChanged is the event the branch-delivery notices read.
+const NameBranchDeliveryChanged = "BranchDeliveryChanged"
+
+// deliveryNoticeFresh is how old a step may be and still be said: news a day
+// late is noise (Java BranchDeliveryNotices.TOO_OLD).
+const deliveryNoticeFresh = 24 * time.Hour
+
+// The delivery steps and failures the notices say.
+const (
+	stepFailed     = "FAILED"
+	stepConflicted = "CONFLICTED"
+	stepMoved      = "MOVED"
+	failureCI      = "CI"
+	failureAuto    = "AUTOMATION"
+	failureFold    = "FOLD"
+)
+
+// BranchDeliveryChanged is the part of qits-release-service's
+// BranchDeliveryChanged the notices read.
+type BranchDeliveryChanged struct {
+	ProjectID           string  `json:"projectId"`
+	RepoID              string  `json:"repoId"`
+	Repository          string  `json:"repository"`
+	Branch              string  `json:"branch"`
+	RequestID           string  `json:"requestId"`
+	QualifiedID         string  `json:"qualifiedId"`
+	FoldSha             *string `json:"foldSha"`
+	FoldAttempt         *string `json:"foldAttempt"`
+	Step                string  `json:"step"`
+	PreviousRequestID   *string `json:"previousRequestId"`
+	PreviousQualifiedID *string `json:"previousQualifiedId"`
+	Failure             *string `json:"failure"`
+}
+
+// FailedText is `fyi: your <branch> failed its build in <request>`.
+func FailedText(branch, request string) string {
+	return "fyi: your " + branch + " failed its build in " + request
+}
+
+// MissingText is `fyi: your <branch> is missing on the git host; <request>
+// cannot fold`.
+func MissingText(branch, request string) string {
+	return "fyi: your " + branch + " is missing on the git host; " + request + " cannot fold"
+}
+
+// ConflictedText is `fyi: your <branch> conflicts in <request>`.
+func ConflictedText(branch, request string) string {
+	return "fyi: your " + branch + " conflicts in " + request
+}
+
+// MovedText is `fyi: your <branch> moved from <previous> to <request>`.
+func MovedText(branch, previous, request string) string {
+	return "fyi: your " + branch + " moved from " + previous + " to " + request
+}
+
+// DeliveryNotice is the notice a step owes the branch's agent, under the key
+// that says it once; ok = false for a step that owes none.
+func DeliveryNotice(e BranchDeliveryChanged) (key, text string, ok bool) {
+	branch, request := trimSpace(e.Branch), trimSpace(e.QualifiedID)
+	if branch == "" || trimSpace(e.RequestID) == "" || request == "" {
+		return "", "", false
+	}
+	tail := ":" + e.RepoID + ":" + branch
+	switch e.Step {
+	case stepFailed:
+		switch deref(e.Failure) {
+		case failureCI, failureAuto:
+			if deref(e.FoldSha) == "" {
+				return "", "", false
+			}
+			return "FAILED:" + e.RequestID + ":" + deref(e.FoldSha) + tail, FailedText(branch, request), true
+		case failureFold:
+			// qits-release-service's attempt is "missing:<detail>", the detail
+			// naming the missing branch: "… <branch> is not in the githost. …".
+			attempt := deref(e.FoldAttempt)
+			if !strings.HasPrefix(attempt, "missing:") || !strings.Contains(attempt, " "+branch+" is not in the githost") {
+				return "", "", false
+			}
+			return "FAILED:" + e.RequestID + ":" + attempt + tail, MissingText(branch, request), true
+		}
+	case stepConflicted:
+		if deref(e.FoldAttempt) == "" {
+			return "", "", false
+		}
+		return "CONFLICTED:" + e.RequestID + ":" + deref(e.FoldAttempt) + tail, ConflictedText(branch, request), true
+	case stepMoved:
+		from, previous := trimSpace(deref(e.PreviousRequestID)), trimSpace(deref(e.PreviousQualifiedID))
+		if from == "" || previous == "" || from == e.RequestID {
+			return "", "", false
+		}
+		return "MOVED:" + e.RepoID + ":" + branch + ":" + from + ":" + e.RequestID, MovedText(branch, previous, request), true
+	}
+	return "", "", false
+}
+
+// noticedStep tells whether a frame is a step a notice may be owed for, so
+// only those are claimed and stored.
+func noticedStep(f eventstream.Frame) bool {
+	var e struct {
+		Step string `json:"step"`
+	}
+	if json.Unmarshal([]byte(f.Payload), &e) != nil {
+		return true // Handle settles it.
+	}
+	return e.Step == stepFailed || e.Step == stepConflicted || e.Step == stepMoved
+}
+
+func (s *Service) deliveryListener() eventstream.Listener {
+	return eventstream.Listener{
+		ConsumerID: DeliveryNoticesID,
+		Names:      []string{NameBranchDeliveryChanged},
+		Selects:    noticedStep,
+		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+			var e BranchDeliveryChanged
+			if err := f.Decode(&e); err != nil {
+				// A payload that does not bind is settled, not retried.
+				s.log().Debug("a BranchDeliveryChanged did not bind; ignored", "event", f.ID, "error", err)
+				return nil
+			}
+			return s.OnBranchDeliveryChanged(ctx, f.ID, e, f.OccurredAt)
+		},
+	}
+}
+
+// OnBranchDeliveryChanged tells the branch's ACTIVE agent of the step, once.
+// A lookup or a write that failed is returned, so the event is delivered
+// again; what was told already is not told again.
+func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e BranchDeliveryChanged, occurredAt time.Time) error {
+	key, text, ok := DeliveryNotice(e)
+	if !ok {
+		return nil
+	}
+	if !occurredAt.IsZero() && s.now().Sub(occurredAt) > deliveryNoticeFresh {
+		return nil
+	}
+	owner, found, err := s.branchOwner(ctx, trimSpace(e.Branch), trimSpace(e.ProjectID))
+	if err != nil || !found {
+		if err == nil {
+			s.log().Debug("no ACTIVE agent owns the branch; nobody was told of its step", "branch", e.Branch,
+				"step", e.Step, "request", e.QualifiedID)
+		}
+		return err
+	}
+	return s.deliverDeliveryNotice(ctx, owner, key, eventID, text)
+}
+
+// branchOwner is the ACTIVE agent that may push the branch, in a repository
+// of the project: the longest wrapper branch that claims it.
+func (s *Service) branchOwner(ctx context.Context, branch, projectID string) (uuid.UUID, bool, error) {
+	if branch == "" {
+		return uuid.Nil, false, nil
+	}
+	candidates, err := s.q.ListActiveAgentsOwningBranch(ctx, branch)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	for _, a := range candidates {
+		if projectID != "" && s.Repositories != nil {
+			repo, found, err := s.Repositories.Find(ctx, a.RepositoryID)
+			if err != nil {
+				return uuid.Nil, false, err
+			}
+			if !found || !strings.EqualFold(repo.ProjectID, projectID) {
+				continue
+			}
+		}
+		return a.ID, true, nil
+	}
+	return uuid.Nil, false, nil
+}
+
+// deliverDeliveryNotice appends the turn to the agent's pending_text, once
+// per notice: the claim and the append commit together.
+func (s *Service) deliverDeliveryNotice(ctx context.Context, id uuid.UUID, key, eventID, text string) error {
+	var a store.AgentWorktree
+	said := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || row.State != store.AgentActive {
+			return err
+		}
+		n, err := q.ClaimBranchDeliveryNotice(ctx, store.ClaimBranchDeliveryNoticeParams{NoticeKey: key, AgentID: id,
+			EventID: eventID, NoticedAt: s.now()})
+		if err != nil || n == 0 {
+			return err
+		}
+		s.appendTurn(&row, text, false)
+		a, said = row, true
+		return update(ctx, q, row)
+	})
+	if err != nil || !said {
+		return err
+	}
+	s.log().Info("an agent was told of its branch's delivery", "agent", id, "notice", key)
+	if a.RunState != store.RunStopped {
+		s.bringUp(ctx, a)
+		s.Kick()
+	}
+	return nil
+}

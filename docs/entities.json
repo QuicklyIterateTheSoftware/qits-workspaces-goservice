@@ -785,6 +785,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.BranchDeliveryNotice",
+      "table": "branch_delivery_notice",
+      "marking": "technical",
+      "reason": "The branch-delivery notices each branch's agent was given, so each is given once (qits-4036); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ThreadNotice",
       "table": "thread_notice",
       "marking": "technical",

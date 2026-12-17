@@ -582,6 +582,89 @@ func (q *Queries) ListActiveAgentsByWrapperBranch(ctx context.Context, arg ListA
 	return items, nil
 }
 
+const listActiveAgentsOwningBranch = `-- name: ListActiveAgentsOwningBranch :many
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id from agent_worktree
+where state = 'ACTIVE' and wrapper_branch <> ''
+  and (wrapper_branch = $1::text
+       or left($1::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
+order by length(wrapper_branch) desc, created_at
+`
+
+// The ACTIVE agents whose pushable refs hold the branch (qits-4036): their wrapper branch is the
+// branch, or the branch starts with it and a '-' (refs/heads/<wrapper> and refs/heads/<wrapper>-*,
+// as gitRefsFor grants them). The narrowest claim, the longest wrapper branch, first.
+func (q *Queries) ListActiveAgentsOwningBranch(ctx context.Context, branch string) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveAgentsOwningBranch, branch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentWorktree
+	for rows.Next() {
+		var i AgentWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RepositoryID,
+			&i.WorkID,
+			&i.EntityID,
+			&i.TicketID,
+			&i.EpicID,
+			&i.WrapperBranch,
+			&i.Harness,
+			&i.State,
+			&i.RunState,
+			&i.SessionID,
+			&i.CommandID,
+			&i.EntityTitle,
+			&i.EntityStatus,
+			&i.EntityBlocked,
+			&i.BlockSource,
+			&i.BlockAuthor,
+			&i.PendingText,
+			&i.PendingCompact,
+			&i.CommissionedTokenID,
+			&i.CommissionedTokenSubject,
+			&i.CommissionedToken,
+			&i.GitRefs,
+			&i.WaitingSince,
+			&i.LastActivityAt,
+			&i.CleanupPromptedAt,
+			&i.ObsoleteAt,
+			&i.BranchConsumedAt,
+			&i.ConsumedVersion,
+			&i.ConsumedCommit,
+			&i.StartRefusal,
+			&i.StartRefusedAt,
+			&i.StartedWorkspaceID,
+			&i.NudgedAt,
+			&i.NudgeCount,
+			&i.BlockedAt,
+			&i.DeskAskedAt,
+			&i.AttentionCode,
+			&i.AttentionReason,
+			&i.AttentionSince,
+			&i.AttentionWaitID,
+			&i.PlacedAt,
+			&i.StartedAt,
+			&i.QueuedAt,
+			&i.ProvisionFailures,
+			&i.ProvisionFailureCause,
+			&i.ProvisionFailureSlots,
+			&i.CreatedAt,
+			&i.RemovedAt,
+			&i.CausationID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveConsumedAgentsByEntityStatuses = `-- name: ListActiveConsumedAgentsByEntityStatuses :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id from agent_worktree
 where state = 'ACTIVE' and branch_consumed_at is not null
