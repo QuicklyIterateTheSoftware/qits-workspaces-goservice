@@ -38,7 +38,9 @@ contracts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-system-service: { packages: [maven] }
-    qits-projects-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
+    # A wait's release-request and branch reads (qits-3398).
+    qits-release-service: { packages: [maven] }
     qits-githost-goservice: { packages: [maven] }
     qits-workspace-daemon: { packages: [maven] }
     qits-ci-service: { packages: [maven] }

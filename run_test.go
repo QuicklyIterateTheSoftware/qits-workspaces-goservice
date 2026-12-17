@@ -100,6 +100,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_PROJECTS_URL":               githost.URL,
+		"QITS_WORKSPACES_RELEASE_URL":     "http://127.0.0.1:1",
 		"QITS_SYSTEM_URL":                 "http://127.0.0.1:1",
 		"QITS_GITHOST_URL":                githost.URL,
 		"QITS_CI_URL":                     "http://127.0.0.1:1",
@@ -248,6 +249,9 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "no qits-projects address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_PROJECTS_URL": "", "QITS_DOMAIN": ""}
 		}, want: "QITS_PROJECTS_URL"},
+		{name: "no qits-release address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_WORKSPACES_RELEASE_URL": "", "QITS_DOMAIN": ""}
+		}, want: "QITS_WORKSPACES_RELEASE_URL"},
 		{name: "no git host address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_GITHOST_URL": "", "QITS_DOMAIN": ""}
 		}, want: "QITS_GITHOST_URL"},

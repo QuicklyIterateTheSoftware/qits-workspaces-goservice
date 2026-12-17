@@ -121,7 +121,7 @@ func resolverOn(t *testing.T, routes map[string]func(*http.Request) (int, string
 		}
 		return h(r)
 	})
-	return &HTTPResolver{ProjectsURL: p.URL, CIURL: p.URL + "/", HTTP: machine(), OverdueFactor: 2,
+	return &HTTPResolver{ProjectsURL: p.URL, ReleaseURL: p.URL, CIURL: p.URL + "/", HTTP: machine(), OverdueFactor: 2,
 		OverdueGrace: 15 * time.Minute, UnpredictedAfter: 2 * time.Hour, Now: func() time.Time { return rT0.Add(time.Hour) }}, p
 }
 
@@ -131,7 +131,7 @@ func answer(status int, body string) func(*http.Request) (int, string) {
 
 func TestAReleaseRequestIsReadUnderTheAgentsProject(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/projects/api/projects/p-1/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
+		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
 			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
 	})
 	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
@@ -157,18 +157,18 @@ func TestAReleaseRequestWithNoKnownProjectIsNotAsked(t *testing.T) {
 
 func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/projects/api/projects/p-1/release-requests/a": answer(200, `{"request":null}`),
-		"/projects/api/projects/p-1/release-requests/b": answer(204, ``),
-		"/projects/api/work/c":                          answer(200, `{"qualifiedId":"x"}`),
-		"/ci/api/runs/d":                                answer(200, `{}`),
-		"/projects/api/branch-deliveries":               answer(200, `null`),
+		"/release/api/projects/p-1/release-requests/a": answer(200, `{"request":null}`),
+		"/release/api/projects/p-1/release-requests/b": answer(204, ``),
+		"/projects/api/work/c":                         answer(200, `{"qualifiedId":"x"}`),
+		"/ci/api/runs/d":                               answer(200, `{}`),
+		"/release/api/branch-deliveries":               answer(200, `null`),
 	})
 	for _, c := range []struct{ kind, ref, want string }{
-		{KindReleaseRequest, "a", "qits-projects answered no release request for a."},
-		{KindReleaseRequest, "b", "qits-projects answered no release request for b."},
+		{KindReleaseRequest, "a", "qits-release answered no release request for a."},
+		{KindReleaseRequest, "b", "qits-release answered no release request for b."},
 		{KindWorkItem, "c", "qits-projects answered no work item for c."},
 		{KindCIRun, "d", "qits-ci answered no run for d."},
-		{KindBranch, "e", "qits-projects answered no deliveries for branch e."},
+		{KindBranch, "e", "qits-release answered no deliveries for branch e."},
 	} {
 		_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
 		if err == nil || err.Error() != c.want || errors.Is(err, ErrNotFound) {
@@ -221,7 +221,7 @@ func TestExpectedByCountsFromNowForAPredictedRunNotStartedYet(t *testing.T) {
 
 func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/projects/api/branch-deliveries": func(q *http.Request) (int, string) {
+		"/release/api/branch-deliveries": func(q *http.Request) (int, string) {
 			b := q.URL.Query().Get("branch")
 			if strings.HasPrefix(b, "maintenance/") {
 				return 200, `{"branch":"` + b + `","everywhere":null,"deliveries":[]}`
@@ -250,7 +250,7 @@ func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 
 func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/projects/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
+		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
 		"/ci/api/runs/r-9":           answer(404, `{"message":"no"}`),
 		"/projects/api/work/garbled": answer(200, `{"id":`),
 	})
@@ -259,7 +259,7 @@ func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 		t.Fatal(missing)
 	}
 	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
-	if refused == nil || refused.Error() != "qits-projects answered 503 for the release request qits-x-rr-3." || errors.Is(refused, ErrNotFound) {
+	if refused == nil || refused.Error() != "qits-release answered 503 for the release request qits-x-rr-3." || errors.Is(refused, ErrNotFound) {
 		t.Fatal(refused)
 	}
 	_, garbled := r.Resolve(t.Context(), KindWorkItem, "garbled", "")

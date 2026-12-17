@@ -24,7 +24,7 @@ func set(t *testing.T) {
 
 // lifecycleSettings are the lifecycle's settings (qits-3341), all optional.
 var lifecycleSettings = []string{
-	"QITS_SYSTEM_URL", "QITS_PROJECTS_URL", "QITS_WORKSPACES_DAEMON_HOST", "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE",
+	"QITS_SYSTEM_URL", "QITS_PROJECTS_URL", "QITS_WORKSPACES_RELEASE_URL", "QITS_WORKSPACES_DAEMON_HOST", "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE",
 	"QITS_WORKSPACES_TIMEZONE", "QITS_WORKSPACE_DAEMON_API_TOKEN", "QITS_WORKSPACES_AUTO_PUSH_ENABLED",
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
 	"QITS_WORKSPACES_PIDS_LIMIT", "QITS_WORKSPACES_OOM_SCORE_ADJ", "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL",
@@ -121,7 +121,7 @@ func TestLifecycleDefaults(t *testing.T) {
 	}
 	l := c.Lifecycle
 	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
-		l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
+		l.ReleaseURL != "https://release.qits.example.test" || l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
 		!l.AutoPush || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second {

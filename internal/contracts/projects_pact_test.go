@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
-	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
@@ -29,12 +29,13 @@ const (
 // blockReason is the reason the agent reconcile blocks a ticket with (Java's pact row).
 const blockReason = "Its workspace did not come up 3 times in a row with the same cause"
 
-// projectsPact is this service's calls to qits-projects, built from its golden masters
-// (qits.<domain>/qits-projects-golden-masters, qits-3362), the rows of the Java service's pact
-// (pacts/qits-workspaces-service_qits-projects-service.json). A request body is the one this
-// service sends.
+// projectsPact is this service's calls to qits-projects, built from qits-projects-goservice's
+// golden masters (qits.<domain>/qits-projects-goservice-golden-masters, qits-3398), the rows of
+// the Java service's pact (pacts/qits-workspaces-service_qits-projects-service.json). A request
+// body is the one this service sends. A wait's release-request and branch reads go to
+// qits-release (releasePact).
 func projectsPact(t *testing.T) contracts.ConsumerPact {
-	projects := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
+	projects := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	work := []string{"id", "qualifiedId", "status", "archetype", "projectId"}
 	reported := func(trigger contracts.Trigger, client string, w waitingBody, call func(ctx context.Context, base, workID string) error) contracts.GoldenRow {
 		body, err := json.Marshal(w)
@@ -149,29 +150,6 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 					return errors.New("no slug read for the project")
 				}
 				return nil
-			}},
-		contracts.GoldenRow{Trigger: waitCreated, State: "a project with release requests in every state", OperationID: "getProjectReleaseRequest",
-			Client: waitsProjects, Consumes: []string{"request.id", "request.qualifiedId", "request.state", "request.updatedAt", "request.detail"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindReleaseRequest, op.Params["requestQualifiedId"], op.Params["projectId"])
-				if err == nil && (r == nil || r.SubjectID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
-					err = fmt.Errorf("the release request resolves to %+v", r)
-				}
-				return err
-			}},
-		contracts.GoldenRow{Trigger: waitCreated, State: "branch ticket/qits-9001 is RELEASED in qits-demo-service", OperationID: "getBranchDeliveries",
-			// The recorded query, the branch alone: the state's project id is a fresh row on every run,
-			// so a literal project= binds an id the state never promised (the frozen example 404s at
-			// the provider, qits-3422). The resolver leaves project out when it has none.
-			Client: waitsProjects,
-			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].step", "deliveries[].qualifiedId",
-				"deliveries[].runId", "deliveries[].changedAt"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindBranch, "ticket/qits-9001", "")
-				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
-					err = fmt.Errorf("the branch resolves to %+v", r)
-				}
-				return err
 			}},
 	)
 }

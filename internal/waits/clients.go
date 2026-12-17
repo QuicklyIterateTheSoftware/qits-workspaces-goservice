@@ -264,9 +264,8 @@ func (c *ProjectsClient) readSlugs(ctx context.Context) (map[string]string, erro
 	return read, nil
 }
 
-// HTTPResolver is Java HttpWaitSubjectResolver: release requests, work items
-// and branches in qits-projects (or qits-release when ReleaseURL is set), runs
-// in qits-ci.
+// HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects,
+// release requests and branches in qits-release, runs in qits-ci.
 type HTTPResolver struct {
 	ProjectsURL string
 	ReleaseURL  string
@@ -355,18 +354,14 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 	if !pathRef(ref) {
 		return nil, NotFound("qits-projects knows no release request " + ref + ".")
 	}
-	base, apiPrefix, provider := strings.TrimRight(r.ProjectsURL, "/"), "/projects/api", "qits-projects"
-	if r.ReleaseURL != "" {
-		base, apiPrefix, provider = strings.TrimRight(r.ReleaseURL, "/"), "/release/api", "qits-release"
-	}
-	u := base + apiPrefix + "/projects/" + url.PathEscape(projectID) +
+	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
 		"/release-requests/" + url.PathEscape(ref)
-	if err := r.get(ctx, provider, "release request "+ref, u, &answer); err != nil {
+	if err := r.get(ctx, "qits-release", "release request "+ref, u, &answer); err != nil {
 		return nil, err
 	}
 	q := answer.Request
 	if q == nil || q.ID == "" {
-		return nil, errors.New("qits-projects answered no release request for " + ref + ".")
+		return nil, errors.New("qits-release answered no release request for " + ref + ".")
 	}
 	return &Resolved{SubjectID: q.ID, SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t,
 		Detail: q.Detail}, nil
@@ -465,16 +460,12 @@ func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Reso
 			ChangedAt   javaTime `json:"changedAt"`
 		} `json:"deliveries"`
 	}
-	base, apiPrefix, provider := strings.TrimRight(r.ProjectsURL, "/"), "/projects/api", "qits-projects"
-	if r.ReleaseURL != "" {
-		base, apiPrefix, provider = strings.TrimRight(r.ReleaseURL, "/"), "/release/api", "qits-release"
-	}
-	u := base + apiPrefix + "/branch-deliveries?" + q.Encode()
-	if err := r.get(ctx, provider, "deliveries of branch "+ref, u, &answer); err != nil {
+	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/branch-deliveries?" + q.Encode()
+	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, &answer); err != nil {
 		return nil, err
 	}
 	if answer == nil {
-		return nil, errors.New("qits-projects answered no deliveries for branch " + ref + ".")
+		return nil, errors.New("qits-release answered no deliveries for branch " + ref + ".")
 	}
 	b := &Branch{Everywhere: answer.Everywhere}
 	for _, d := range answer.Deliveries {
