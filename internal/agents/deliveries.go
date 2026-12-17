@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,7 +31,9 @@ import (
 // The owner is read by the git refs the agent may push (gitRefsFor): the
 // ACTIVE agent whose wrapper branch is the branch, or whose `<wrapper>-` the
 // branch starts with, the longest wrapper branch winning, in a repository of
-// the event's project. None is nobody told.
+// the event's project. A branch no agent may push but named for a work item
+// (external/<id>[-…], a person's push) is the item's ACTIVE agent's, as
+// qits-projects' desk counts it. None is nobody told.
 //
 // Each notice is given once: branch_delivery_notice is claimed under the
 // notice's key (the step, the request, the fold and the branch, not the
@@ -210,7 +213,35 @@ func (s *Service) branchOwner(ctx context.Context, branch, projectID string) (uu
 		}
 		return a.ID, true, nil
 	}
-	return uuid.Nil, false, nil
+	return s.itemOwner(ctx, branch, projectID)
+}
+
+// workBranch is a branch named for a work item, as qits-projects' desk reads
+// one: ticket/, epic/ or external/, the item's qualified id, then optionally
+// "-<anything>".
+var workBranch = regexp.MustCompile(`^(?:ticket|epic|external)/([A-Za-z][A-Za-z0-9-]*?-[0-9]+)(?:-.+)?$`)
+
+// itemOwner is the ACTIVE agent of the work item a branch no agent may push
+// is named for (an external/ branch a person pushed for the item): the
+// agent qits-projects' desk counts as owning the failure, so it does not
+// tell the desk either.
+func (s *Service) itemOwner(ctx context.Context, branch, projectID string) (uuid.UUID, bool, error) {
+	m := workBranch.FindStringSubmatch(branch)
+	if m == nil || s.Projects == nil {
+		return uuid.Nil, false, nil
+	}
+	item, found, err := s.Projects.WorkItem(ctx, m[1])
+	if err != nil || !found || item.ID == "" {
+		return uuid.Nil, false, err
+	}
+	if projectID != "" && item.ProjectID != "" && !strings.EqualFold(item.ProjectID, projectID) {
+		return uuid.Nil, false, nil
+	}
+	a, err := s.q.FindActiveAgentByWork(ctx, item.ID)
+	if isNoRows(err) {
+		return uuid.Nil, false, nil
+	}
+	return a.ID, err == nil, err
 }
 
 // deliverDeliveryNotice appends the turn to the agent's pending_text, once

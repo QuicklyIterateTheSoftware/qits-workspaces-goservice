@@ -213,3 +213,21 @@ func TestOnlyTheNoticedStepsAreSelected(t *testing.T) {
 		}
 	}
 }
+
+func TestAPersonsBranchForAnItemIsToldToTheItemsAgent(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.stoppedAgent("w-ext")
+	e.projects.mu.Lock()
+	e.projects.items["inv-41"] = agents.WorkItem{ID: "w-ext", QualifiedID: "inv-41", ProjectID: projectID, Archetype: "TICKET"}
+	e.projects.items["oth-42"] = agents.WorkItem{ID: "w-ext", QualifiedID: "oth-42", ProjectID: "another", Archetype: "TICKET"}
+	e.projects.mu.Unlock()
+	e.delivered(map[string]any{"branch": "external/inv-41-fix", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
+	if got := e.heard(id, "fyi: your external/inv-41-fix failed its build in invoices-service-rr-7"); got != 1 {
+		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
+	}
+	// An item of another project is not the event's.
+	e.delivered(map[string]any{"branch": "external/oth-42", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
+	if got := e.heard(id, "external/oth-42"); got != 0 {
+		t.Fatalf("told of another project's item: %q", deref(e.row(id).PendingText))
+	}
+}

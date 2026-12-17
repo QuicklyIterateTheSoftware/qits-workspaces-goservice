@@ -339,7 +339,9 @@ Listener `qits-workspaces-goservice.BranchDeliveryNotices` (`internal/agents/del
 qits-release-service's `BranchDeliveryChanged` and types a turn into the ACTIVE workspace agent
 that owns the branch: the one whose wrapper branch is the branch, or whose `<wrapper>-` the branch
 starts with (the refs it may push), the longest wrapper branch winning, in a repository of the
-event's project. No such agent is nobody told.
+event's project. A branch no agent may push but named for a work item (`external/<id>[-…]`, a
+person's push) goes to that item's ACTIVE agent, the agent qits-projects' desk counts as owning the
+failure. No such agent is nobody told.
 
 - FAILED by a build (failure `CI` or `AUTOMATION`): `fyi: your <branch> failed its build in <request>`.
   A `RELEASE`, `PUBLISH` or `DEPLOYMENT` failure is not said.
