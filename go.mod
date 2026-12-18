@@ -20,7 +20,7 @@ require (
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261218.131615
 	qits.wohlben.eu/qits-release-golden-masters v0.20261218.152614
 	qits.wohlben.eu/qits-system-golden-masters v0.20261218.104635
-	qits.wohlben.eu/qits-system-golib v0.20261218.10420
+	qits.wohlben.eu/qits-system-golib v0.20261218.180921
 	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261213.195456
 )
 
