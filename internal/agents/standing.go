@@ -1,0 +1,611 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Standing agent constants (qits-4213).
+const (
+	DefaultStandingSurface       = "project.agent"
+	DefaultStandingInitialPrompt = "Run qits help guide to pick up the platform's current guide, then qits work list --assigned-to-me to see the items you hold and resume them with fresh subagents."
+	DefaultStandingReconcile     = 2 * time.Minute
+
+	standingGitRefMaxEntries = 500
+	standingGitRefMaxLength  = 255
+	standingReconcileBy      = "qits-workspaces-reconcile"
+)
+
+// closedClaimStatuses matches qits-agents-service ClaimClosures.CLOSED.
+// VERIFIED is intentionally NOT closed: wrapper delivery is still running.
+var closedClaimStatuses = map[string]bool{
+	"DONE":     true,
+	"DROPPED":  true,
+	"RESOLVED": true,
+	"OBSOLETE": true,
+}
+
+func isStanding(a store.AgentWorktree) bool {
+	return a.Kind == store.KindStanding
+}
+
+func isClosedClaimStatus(status string) bool {
+	return closedClaimStatuses[strings.ToUpper(strings.TrimSpace(status))]
+}
+
+func surfaceOrDefault(s *string) string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return DefaultStandingSurface
+	}
+	return strings.TrimSpace(*s)
+}
+
+// StandingGitRefs is a pure function from a standing agent's claims to the
+// gitRefs qits-idp states on its token, matching qits-agents-service's
+// AgentGitRefs.of byte-for-byte:
+//   - Only open claims (released_at == nil) contribute.
+//   - TICKET grants refs/heads/ticket/<qid> and refs/heads/ticket/<qid>-*.
+//   - EPIC grants refs/heads/epic/<qid> and refs/heads/epic/<qid>-*.
+//   - Other archetypes grant nothing.
+//   - Blank or invalid qualified IDs (whitespace, control chars, *~^:?[\, .., @{) grant nothing.
+//   - Entries longer than 255 chars are skipped.
+//   - Sorted, distinct, at most 500 entries.
+func StandingGitRefs(claims []store.StandingAgentClaim) []string {
+	set := map[string]struct{}{}
+	for _, c := range claims {
+		if c.ReleasedAt != nil {
+			continue
+		}
+		space := claimBranchSpace(c.Archetype)
+		if space == "" || !usableRefSegment(c.QualifiedID) {
+			continue
+		}
+		exact := "refs/heads/" + space + "/" + c.QualifiedID
+		pattern := exact + "-*"
+		if len(pattern) > standingGitRefMaxLength {
+			continue
+		}
+		set[exact] = struct{}{}
+		set[pattern] = struct{}{}
+	}
+	refs := make([]string, 0, len(set))
+	for r := range set {
+		refs = append(refs, r)
+	}
+	sort.Strings(refs)
+	if len(refs) > standingGitRefMaxEntries {
+		refs = refs[:standingGitRefMaxEntries]
+	}
+	return refs
+}
+
+func claimBranchSpace(archetype string) string {
+	switch strings.ToUpper(strings.TrimSpace(archetype)) {
+	case "TICKET":
+		return "ticket"
+	case "EPIC":
+		return "epic"
+	default:
+		return ""
+	}
+}
+
+func usableRefSegment(qualifiedID string) bool {
+	if strings.TrimSpace(qualifiedID) == "" {
+		return false
+	}
+	if strings.Contains(qualifiedID, "..") || strings.Contains(qualifiedID, "@{") {
+		return false
+	}
+	for _, r := range qualifiedID {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) || strings.ContainsRune("*~^:?[\\", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// standingInitialPrompt returns the configured initialPrompt for surface,
+// falling back to DefaultStandingInitialPrompt when unavailable.
+func (s *Service) standingInitialPrompt(ctx context.Context, surface string) string {
+	if s.AgentConfigs != nil {
+		res, err := s.AgentConfigs.Fetch(ctx)
+		if err != nil {
+			s.log().Warn("could not fetch agent configuration for initial prompt; using fallback", "surface", surface, "error", err)
+		} else if p := strings.TrimSpace(res.Document.InitialPrompt(surface)); p != "" {
+			return p
+		}
+	}
+	return DefaultStandingInitialPrompt
+}
+
+// standingReconcileLoop runs ReconcileStandingAgents on startup and every interval.
+func (s *Service) standingReconcileLoop(ctx context.Context) {
+	if s.Projects == nil {
+		return
+	}
+	interval := s.Settings.StandingReconcileInterval
+	if interval <= 0 {
+		interval = DefaultStandingReconcile
+	}
+	// Startup pass (Wait: use s.StandingReconcileEvery if overridden in tests).
+	if s.StandingReconcileEvery > 0 {
+		interval = s.StandingReconcileEvery
+	}
+	s.ReconcileStandingAgents(ctx)
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.ReconcileStandingAgents(ctx)
+		}
+	}
+}
+
+// ReconcileStandingAgents aligns ACTIVE standing agent rows with project.yml
+// declarations from qits-projects, commissions missing project-agent tokens,
+// settles open claims against assigned work items, syncs dynamic git-refs to
+// qits-idp, and retires agents no longer declared.
+func (s *Service) ReconcileStandingAgents(ctx context.Context) {
+	if s.Projects == nil {
+		return
+	}
+	projects, err := s.Projects.ListProjects(ctx)
+	if err != nil {
+		s.log().Warn("standing agent reconcile: could not list projects", "error", err)
+		return
+	}
+	type agentKey struct {
+		projectID string
+		name      string
+	}
+	declared := map[agentKey]bool{}
+	anyChanged := false
+
+	for _, proj := range projects {
+		if strings.TrimSpace(proj.ID) == "" || strings.TrimSpace(proj.Slug) == "" {
+			continue
+		}
+		if len(proj.StandingAgents) == 0 {
+			continue
+		}
+		wrapperRepoID, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+		if err != nil || wrapperRepoID == "" {
+			s.log().Warn("standing agent reconcile: could not resolve wrapper repository",
+				"project", proj.Slug, "projectId", proj.ID, "error", err)
+			// Keep existing agents in this project alive rather than falsely retiring them.
+			for _, decl := range proj.StandingAgents {
+				declared[agentKey{strings.ToLower(proj.ID), strings.ToLower(strings.TrimSpace(decl.Name))}] = true
+			}
+			continue
+		}
+		for _, decl := range proj.StandingAgents {
+			name := strings.TrimSpace(decl.Name)
+			if name == "" {
+				continue
+			}
+			key := agentKey{strings.ToLower(proj.ID), strings.ToLower(name)}
+			declared[key] = true
+			changed, err := s.reconcileOneStanding(ctx, proj, wrapperRepoID, decl)
+			if err != nil {
+				s.log().Warn("standing agent reconcile failed", "project", proj.Slug, "agent", name, "error", err)
+				continue
+			}
+			anyChanged = anyChanged || changed
+		}
+	}
+
+	// Retire any ACTIVE standing agent no longer declared in any project.
+	existing, err := s.q.ListActiveStandingAgents(ctx)
+	if err != nil {
+		s.log().Warn("standing agent reconcile: could not list active standing agents", "error", err)
+		return
+	}
+	for _, a := range existing {
+		key := agentKey{strings.ToLower(deref(a.ProjectID)), strings.ToLower(deref(a.AgentName))}
+		if declared[key] {
+			continue
+		}
+		s.retireStandingAgent(ctx, a)
+		anyChanged = true
+	}
+	if anyChanged {
+		s.Kick()
+	}
+}
+
+func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string) (string, error) {
+	repos, err := s.Projects.Repositories(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	want := strings.ToLower(slug + "-" + slug)
+	for _, r := range repos {
+		if strings.ToLower(strings.TrimSpace(r.Name)) == want {
+			return r.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wrapperRepoID string, decl StandingAgentDecl) (bool, error) {
+	name := strings.TrimSpace(decl.Name)
+	surface := strings.TrimSpace(decl.Surface)
+	if surface == "" {
+		surface = DefaultStandingSurface
+	}
+	desc := strings.TrimSpace(decl.Description)
+	changed := false
+
+	row, err := s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
+		ProjectID: proj.ID,
+		AgentName: name,
+	})
+	if isNoRows(err) {
+		id := uuid.Must(uuid.NewV7())
+		now := s.now()
+		row, err = s.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
+			ID:           id,
+			RepositoryID: wrapperRepoID,
+			ProjectID:    ptr(proj.ID),
+			ProjectSlug:  ptr(proj.Slug),
+			AgentName:    ptr(name),
+			Surface:      ptr(surface),
+			Description:  ptr(desc),
+			Harness:      store.HarnessClaude,
+			CreatedAt:    now,
+			QueuedAt:     &now,
+		})
+		if err != nil {
+			if uniqueViolation(err) {
+				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
+					ProjectID: proj.ID,
+					AgentName: name,
+				})
+			}
+			if err != nil {
+				return false, err
+			}
+		} else {
+			changed = true
+			s.log().Info("created standing project agent", "agent", row.ID, "project", proj.Slug, "name", name, "surface", surface)
+		}
+	} else if err != nil {
+		return false, err
+	} else if deref(row.Description) != desc || deref(row.Surface) != surface || deref(row.ProjectSlug) != proj.Slug || row.RepositoryID != wrapperRepoID {
+		if _, err := s.q.UpdateStandingAgentMeta(ctx, store.UpdateStandingAgentMetaParams{
+			ID:           row.ID,
+			ProjectSlug:  ptr(proj.Slug),
+			Surface:      ptr(surface),
+			Description:  ptr(desc),
+			RepositoryID: wrapperRepoID,
+		}); err != nil {
+			return false, err
+		}
+		row.ProjectSlug = ptr(proj.Slug)
+		row.Surface = ptr(surface)
+		row.Description = ptr(desc)
+		row.RepositoryID = wrapperRepoID
+		changed = true
+	}
+
+	// Settle open claims against qits-projects before commissioning / syncing git-refs.
+	claimsChanged, err := s.settleStandingClaims(ctx, row, proj.ID, name)
+	if err != nil {
+		s.log().Warn("standing agent claim settle failed", "agent", row.ID, "project", proj.Slug, "name", name, "error", err)
+	}
+
+	// Commission project-agent token if absent.
+	openClaims, err := s.q.ListOpenStandingClaimsByAgent(ctx, row.ID)
+	if err != nil {
+		return changed, err
+	}
+	refs := StandingGitRefs(openClaims)
+	if !holdsToken(row) {
+		if s.mintStandingToken(ctx, row.ID, refs) {
+			changed = true
+		}
+	} else if claimsChanged || !sameGitRefsJSON(row.GitRefs, refs) {
+		s.syncStandingGitRefs(ctx, row, refs)
+	}
+	return changed, nil
+}
+
+func sameGitRefsJSON(stored *string, refs []string) bool {
+	if stored == nil {
+		return len(refs) == 0
+	}
+	var current []string
+	if json.Unmarshal([]byte(*stored), &current) != nil {
+		return false
+	}
+	if len(current) != len(refs) {
+		return false
+	}
+	for i := range current {
+		if current[i] != refs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, projectID, agentName string) (bool, error) {
+	items, err := s.Projects.ListAssignedWork(ctx, projectID, agentName)
+	if err != nil {
+		return false, err
+	}
+	now := s.now().Truncate(time.Microsecond)
+	openByEntity := map[string]store.StandingAgentClaim{}
+	existingOpen, err := s.q.ListOpenStandingClaimsByAgent(ctx, agent.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range existingOpen {
+		openByEntity[c.EntityID] = c
+	}
+
+	seenOpen := map[string]bool{}
+	changed := false
+	for _, item := range items {
+		if strings.TrimSpace(item.ID) == "" {
+			continue
+		}
+		if isClosedClaimStatus(item.Status) {
+			if open, ok := openByEntity[item.ID]; ok {
+				if _, err := s.q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{
+					ID:         open.ID,
+					ReleasedAt: &now,
+					ReleasedBy: ptr(standingReconcileBy),
+					ReleasedOn: ptr(strings.ToUpper(strings.TrimSpace(item.Status))),
+				}); err != nil {
+					return changed, err
+				}
+				changed = true
+			}
+			continue
+		}
+		seenOpen[item.ID] = true
+		if _, ok := openByEntity[item.ID]; !ok {
+			qid := strings.TrimSpace(item.QualifiedID)
+			if qid == "" {
+				qid = item.ID
+			}
+			arch := strings.TrimSpace(item.Archetype)
+			if arch == "" {
+				arch = "UNKNOWN"
+			}
+			_, err := s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
+				ID:          uuid.Must(uuid.NewV7()),
+				AgentID:     agent.ID,
+				EntityID:    item.ID,
+				QualifiedID: qid,
+				Archetype:   arch,
+				Title:       item.Title,
+				ClaimedBy:   ptr(standingReconcileBy),
+				ClaimedAt:   now,
+			})
+			if err != nil && !uniqueViolation(err) {
+				return changed, err
+			}
+			changed = true
+		}
+	}
+
+	// Release any open claim no longer assigned to this agent.
+	for entityID, open := range openByEntity {
+		if seenOpen[entityID] {
+			continue
+		}
+		if _, err := s.q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{
+			ID:         open.ID,
+			ReleasedAt: &now,
+			ReleasedBy: ptr(standingReconcileBy),
+			ReleasedOn: nil,
+		}); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// mintStandingToken commissions a project-agent token at qits-idp.
+func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs []string) bool {
+	if s.Tokens == nil || !edgeConfigured(s.Domain) {
+		return false
+	}
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved || !isStanding(a) {
+		return false
+	}
+	if gitRefs == nil {
+		gitRefs = []string{}
+	}
+	tok, err := s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), deref(a.ProjectID), deref(a.AgentName), gitRefs)
+	if err != nil {
+		s.log().Warn("could not mint standing agent token; will retry", "agent", id, "project", deref(a.ProjectSlug), "name", deref(a.AgentName), "error", err)
+		return false
+	}
+	refsJSON, _ := json.Marshal(gitRefs)
+	stored := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+			return err
+		}
+		row.CommissionedTokenID = &tok.ID
+		row.CommissionedTokenSubject = &tok.Subject
+		row.CommissionedToken = &tok.Value
+		row.GitRefs = ptr(string(refsJSON))
+		stored = true
+		return update(ctx, q, row)
+	})
+	if err != nil || !stored {
+		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
+		return false
+	}
+	return true
+}
+
+// syncStandingGitRefs pushes the agent's current claim-derived gitRefs to
+// qits-idp outside any DB transaction, logging a warning on failure.
+func (s *Service) syncStandingGitRefs(ctx context.Context, agent store.AgentWorktree, refs []string) {
+	if !holdsToken(agent) || s.Tokens == nil {
+		return
+	}
+	if refs == nil {
+		refs = []string{}
+	}
+	if err := s.Tokens.SyncTokenGitRefs(ctx, *agent.CommissionedTokenID, refs); err != nil {
+		s.log().Warn("could not sync standing agent git-refs to qits-idp", "agent", agent.ID, "token", *agent.CommissionedTokenID, "error", err)
+		return
+	}
+	refsJSON, _ := json.Marshal(refs)
+	s.warn("sync git refs", s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, agent.ID)
+		if err != nil || !found {
+			return err
+		}
+		row.GitRefs = ptr(string(refsJSON))
+		return update(ctx, q, row)
+	}))
+}
+
+func (s *Service) syncStandingAgentByID(ctx context.Context, agentID uuid.UUID) {
+	a, found, err := s.getAgent(ctx, agentID)
+	if err != nil || !found || !isStanding(a) || !holdsToken(a) {
+		return
+	}
+	open, err := s.q.ListOpenStandingClaimsByAgent(ctx, agentID)
+	if err != nil {
+		s.log().Warn("could not list open claims for git-refs sync", "agent", agentID, "error", err)
+		return
+	}
+	s.syncStandingGitRefs(ctx, a, StandingGitRefs(open))
+}
+
+// retireStandingAgent marks an undeclared standing agent REMOVED, stops its
+// dedicated slot, and revokes its IDP token.
+func (s *Service) retireStandingAgent(ctx context.Context, a store.AgentWorktree) {
+	s.log().Info("retiring undeclared standing agent", "agent", a.ID, "project", deref(a.ProjectSlug), "name", deref(a.AgentName))
+	var token string
+	var wsID *int64
+	now := s.now()
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || row.State == store.AgentRemoved {
+			return err
+		}
+		token = deref(row.CommissionedTokenID)
+		wsID = row.WorkspaceID
+		row.State = store.AgentRemoved
+		row.RunState = store.RunStopped
+		row.ObsoleteAt = &now
+		row.RemovedAt = &now
+		row.WaitingSince = nil
+		row.PendingText = nil
+		row.CommissionedTokenID = nil
+		row.CommissionedTokenSubject = nil
+		row.CommissionedToken = nil
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.log().Warn("could not retire standing agent", "agent", a.ID, "error", err)
+		return
+	}
+	s.forget(a.ID)
+	if wsID != nil && s.Lifecycle != nil {
+		if err := s.Lifecycle.Stop(ctx, *wsID, standingReconcileBy); err != nil {
+			s.log().Warn("could not stop retired standing agent's slot", "agent", a.ID, "workspace", *wsID, "error", err)
+		}
+	}
+	if token != "" && s.Tokens != nil {
+		s.Tokens.Delete(context.WithoutCancel(ctx), token)
+	}
+}
+
+// standingSlotFor finds the standing agent's own dedicated standing=true slot,
+// returning nil if it needs a new one created.
+func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
+	if a.StartedWorkspaceID != nil {
+		if w, err := s.activeWorkspace(ctx, *a.StartedWorkspaceID); err == nil && w != nil && w.Standing && w.RepositoryID == a.RepositoryID {
+			if s.standingSlotAvailable(ctx, w.ID, a.ID) {
+				return &w.ID
+			}
+		}
+	}
+	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
+	if err != nil {
+		return nil
+	}
+	for _, w := range all {
+		if !w.Standing || w.RuntimeStatus == store.RuntimeFailed {
+			continue
+		}
+		if s.standingSlotAvailable(ctx, w.ID, a.ID) {
+			return &w.ID
+		}
+	}
+	return nil
+}
+
+func (s *Service) standingSlotAvailable(ctx context.Context, slotID int64, agentID uuid.UUID) bool {
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, slotID)
+	if err != nil {
+		return false
+	}
+	for _, o := range live {
+		if o.ID != agentID {
+			return false
+		}
+	}
+	return true
+}
+
+// MeView is the response of GET /workspaces/api/agents/me.
+type MeView struct {
+	ID        string  `json:"id"`
+	Kind      string  `json:"kind"`
+	Project   *string `json:"project,omitempty"`
+	ProjectID *string `json:"projectId,omitempty"`
+	Name      *string `json:"name,omitempty"`
+	WorkID    *string `json:"workId,omitempty"`
+}
+
+// Me looks up the ACTIVE agent matching the caller's token subject.
+func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return MeView{}, notFound("No active agent matches this credential.")
+	}
+	a, err := s.q.FindActiveAgentByTokenSubject(ctx, subject)
+	if isNoRows(err) {
+		return MeView{}, notFound("No active agent matches this credential.")
+	}
+	if err != nil {
+		return MeView{}, err
+	}
+	kind := a.Kind
+	if kind == "" {
+		kind = store.KindWork
+	}
+	return MeView{
+		ID:        a.ID.String(),
+		Kind:      kind,
+		Project:   a.ProjectSlug,
+		ProjectID: a.ProjectID,
+		Name:      a.AgentName,
+		WorkID:    a.WorkID,
+	}, nil
+}

@@ -20,8 +20,9 @@ func service(t *testing.T) (*prompts.Service, uuid.UUID) {
 	t.Helper()
 	db := testkit.Database(t)
 	id := uuid.New()
-	if _, err := store.New(db).InsertAgent(t.Context(), store.InsertAgentParams{ID: id, RepositoryID: "repo-1", WorkID: "w",
-		WrapperBranch: "ticket/w", Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+	w, b := "w", "ticket/w"
+	if _, err := store.New(db).InsertAgent(t.Context(), store.InsertAgentParams{ID: id, RepositoryID: "repo-1", WorkID: &w,
+		WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	return &prompts.Service{DB: db, DraftMaxBytes: 64, AttachmentMaxBytes: 1 << 10}, id

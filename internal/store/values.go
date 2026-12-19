@@ -43,6 +43,12 @@ const (
 	HarnessKimi   = "KIMI"
 )
 
+// Agent kind (agent_worktree.kind).
+const (
+	KindWork     = "WORK"
+	KindStanding = "STANDING"
+)
+
 // Agent state (agent_worktree.state).
 const (
 	AgentActive   = "ACTIVE"

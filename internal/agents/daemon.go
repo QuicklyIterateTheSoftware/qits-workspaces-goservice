@@ -39,9 +39,10 @@ const (
 // StartRequest is the body of POST agent-worktrees (Java DaemonAgentClient.startBody).
 type StartRequest struct {
 	AgentID       string            `json:"agentId"`
-	WorkID        string            `json:"workId"`
+	Standing      bool              `json:"standing,omitempty"`
+	WorkID        string            `json:"workId,omitempty"`
 	EntityID      *string           `json:"entityId"`
-	WrapperBranch string            `json:"wrapperBranch"`
+	WrapperBranch string            `json:"wrapperBranch,omitempty"`
 	Harness       string            `json:"harness"`
 	Env           map[string]string `json:"env"`
 	Surface       string            `json:"surface"`

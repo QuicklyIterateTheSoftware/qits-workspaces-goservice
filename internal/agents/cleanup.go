@@ -39,12 +39,15 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 			return err
 		}
 		for _, a := range rows {
+			if isStanding(a) {
+				continue
+			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
 			if err := update(ctx, q, a); err != nil {
 				return err
 			}
-			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch})
+			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch)})
 		}
 		return nil
 	})
@@ -69,12 +72,15 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 			return err
 		}
 		for _, a := range rows {
+			if isStanding(a) {
+				continue
+			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
 			if err := update(ctx, q, a); err != nil {
 				return err
 			}
-			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch, Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit})
+			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch), Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit})
 		}
 		return nil
 	})
@@ -127,20 +133,20 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		if err != nil || !found {
 			continue
 		}
-		nothing, known := s.Branches.HoldsNothingBeyond(ctx, c.RepositoryID, c.WrapperBranch, defaultBranchOf(repo))
+		nothing, known := s.Branches.HoldsNothingBeyond(ctx, c.RepositoryID, deref(c.WrapperBranch), defaultBranchOf(repo))
 		if !known || !nothing {
 			continue
 		}
 		var event *Obsolete
 		err = s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
-				!isReleasedClosing(a.EntityStatus) || a.WrapperBranch != c.WrapperBranch {
+			if err != nil || !found || isStanding(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
+				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) {
 				return err
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, ptr(s.now())
-			event = &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: a.WrapperBranch}
+			event = &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch)}
 			return update(ctx, q, a)
 		})
 		if err != nil || event == nil {
@@ -166,19 +172,26 @@ func (s *Service) cleanUp(ctx context.Context) {
 	}
 	current := map[string]*string{}
 	for _, a := range obsolete {
-		if _, ok := current[a.WorkID]; ok || a.WorkID == "" {
+		if isStanding(a) {
+			continue
+		}
+		wid := deref(a.WorkID)
+		if _, ok := current[wid]; ok || wid == "" {
 			continue
 		}
 		live, err := s.q.ListLiveAgentsByWork(ctx, a.WorkID)
 		if err == nil && len(live) > 0 {
-			current[a.WorkID] = live[0].EntityStatus
+			current[wid] = live[0].EntityStatus
 		} else {
-			current[a.WorkID] = nil
+			current[wid] = nil
 		}
 	}
 	s.mu.Lock()
 	keep := map[uuid.UUID]bool{}
 	for _, a := range obsolete {
+		if isStanding(a) {
+			continue
+		}
 		keep[a.ID] = true
 	}
 	for id := range s.lastSkip {
@@ -189,7 +202,10 @@ func (s *Service) cleanUp(ctx context.Context) {
 	s.mu.Unlock()
 	idleBefore := s.now().Add(-s.Settings.CleanupIdle)
 	for _, a := range obsolete {
-		status := current[a.WorkID]
+		if isStanding(a) {
+			continue
+		}
+		status := current[deref(a.WorkID)]
 		if status == nil {
 			status = a.EntityStatus
 		}
@@ -330,8 +346,8 @@ func (s *Service) skip(ctx context.Context, a store.AgentWorktree, reason, detai
 	} else {
 		s.log().Info("cleanup leaves an agent for now: "+detail, "agent", a.ID)
 	}
-	s.announce(ctx, EventCleanupDeferred, s.now(), a.RepositoryID, a.WorkID, &CleanupDeferred{AgentID: a.ID.String(),
-		WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: reason, Detail: detail})
+	s.announce(ctx, EventCleanupDeferred, s.now(), a.RepositoryID, deref(a.WorkID), &CleanupDeferred{AgentID: a.ID.String(),
+		WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: reason, Detail: detail})
 }
 
 // cleanUpOnFailedSlot: the agent started on a slot that is FAILED with no
@@ -367,11 +383,11 @@ func nullText(s *string) string {
 }
 
 func whereItsWorkIs(a store.AgentWorktree, slot int64) string {
-	item := a.WorkID
+	item := deref(a.WorkID)
 	if a.EntityID != nil && strings.TrimSpace(*a.EntityID) != "" {
 		item = *a.EntityID
 	}
-	return "slot " + itoa(slot) + ", agent " + a.ID.String() + ", item " + item + ", branch " + a.WrapperBranch
+	return "slot " + itoa(slot) + ", agent " + a.ID.String() + ", item " + item + ", branch " + deref(a.WrapperBranch)
 }
 
 // releaseStoppedSlots: a live slot whose every agent is STOPPED or finished
@@ -392,6 +408,9 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	}
 	var candidates []store.Workspace
 	for _, w := range slots {
+		if w.Standing {
+			continue
+		}
 		if s.onlyStoppedOrFinishedAgents(ctx, w) {
 			candidates = append(candidates, w)
 		}
@@ -490,7 +509,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		return
 	}
 	for _, w := range slots {
-		if kept[w.ID] {
+		if w.Standing || kept[w.ID] {
 			continue
 		}
 		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)

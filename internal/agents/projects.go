@@ -22,6 +22,23 @@ type WorkItem struct {
 	Status      string `json:"status"`
 	Archetype   string `json:"archetype"`
 	ProjectID   string `json:"projectId"`
+	Title       string `json:"title,omitempty"`
+}
+
+// StandingAgentDecl is a standing agent declared in a project's project.yml
+// (returned inside GET /projects/api/projects).
+type StandingAgentDecl struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Surface     string `json:"surface"`
+}
+
+// ProjectDecl is a project with its declared standing agents.
+type ProjectDecl struct {
+	ID             string              `json:"id"`
+	Slug           string              `json:"slug"`
+	Name           string              `json:"name"`
+	StandingAgents []StandingAgentDecl `json:"standingAgents"`
 }
 
 // Waiting is the agent-waiting report of a work item
@@ -55,6 +72,10 @@ type Projects interface {
 	Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error)
 	// ProjectSlugs are every project's slug by its id, in lower case.
 	ProjectSlugs(ctx context.Context) (map[string]string, error)
+	// ListProjects lists every project with its declared standing agents.
+	ListProjects(ctx context.Context) ([]ProjectDecl, error)
+	// ListAssignedWork lists the work items assigned to assignee in project (id or slug).
+	ListAssignedWork(ctx context.Context, project, assignee string) ([]WorkItem, error)
 }
 
 // ProjectsClient calls qits-projects, as the Java HttpWorkItemLookup,
@@ -200,22 +221,50 @@ func (c *ProjectsClient) Repositories(ctx context.Context, projectID string) ([]
 }
 
 func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, error) {
+	projects, err := c.ListProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, p := range projects {
+		if p.ID != "" && strings.TrimSpace(p.Slug) != "" {
+			out[strings.ToLower(p.ID)] = p.Slug
+		}
+	}
+	return out, nil
+}
+
+// ListProjects lists every project and its declared standing agents (GET /projects/api/projects).
+func (c *ProjectsClient) ListProjects(ctx context.Context) ([]ProjectDecl, error) {
 	var answer struct {
 		Entries []struct {
-			Project *struct {
-				ID   string `json:"id"`
-				Slug string `json:"slug"`
-			} `json:"project"`
+			Project *ProjectDecl `json:"project"`
 		} `json:"entries"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/projects/api/projects", nil, &answer); err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
+	out := make([]ProjectDecl, 0, len(answer.Entries))
 	for _, e := range answer.Entries {
-		if e.Project != nil && e.Project.ID != "" && strings.TrimSpace(e.Project.Slug) != "" {
-			out[strings.ToLower(e.Project.ID)] = e.Project.Slug
+		if e.Project != nil && e.Project.ID != "" {
+			out = append(out, *e.Project)
 		}
 	}
 	return out, nil
+}
+
+// ListAssignedWork lists the work items assigned to assignee in project
+// (GET /projects/api/projects/{project}/work?assignee={name}).
+func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project, assignee string) ([]WorkItem, error) {
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(assignee) == "" {
+		return nil, nil
+	}
+	path := "/projects/api/projects/" + url.PathEscape(project) + "/work?assignee=" + url.QueryEscape(assignee)
+	var answer struct {
+		Entities []WorkItem `json:"entities"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &answer); err != nil {
+		return nil, err
+	}
+	return answer.Entities, nil
 }

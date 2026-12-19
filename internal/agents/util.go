@@ -51,6 +51,8 @@ const (
 	// CodeOtherRepository: the work item's agent works in another repository
 	// than the dispatch names (qits-3344 review; Java answers that agent).
 	CodeOtherRepository = "AGENT_IN_OTHER_REPOSITORY"
+	// CodeStandingAgent: refusing to discard an active standing agent without force=true.
+	CodeStandingAgent = "STANDING_AGENT"
 )
 
 // cut keeps the first n characters of s.

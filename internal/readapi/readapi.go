@@ -358,11 +358,9 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 				resolved = a.ObsoleteAt
 			}
 		}
-		workID := a.WorkID
-		branch := a.WrapperBranch
 		runtime := row.RuntimeStatus
-		out = append(out, WorkItemWorkspace{ID: row.ID, WorkID: &workID, QualifiedID: a.EntityID,
-			RepositoryID: a.RepositoryID, WorkspaceID: row.WorkspaceID, Branch: &branch, Status: status,
+		out = append(out, WorkItemWorkspace{ID: row.ID, WorkID: a.WorkID, QualifiedID: a.EntityID,
+			RepositoryID: a.RepositoryID, WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
 			RuntimeStatus: &runtime, CreatedAt: a.CreatedAt.UTC(), ResolvedAt: utc(resolved)})
 	}
 	return out, nil

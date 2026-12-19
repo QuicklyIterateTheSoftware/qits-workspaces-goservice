@@ -50,6 +50,11 @@ type Agent struct {
 	PhaseSince     *time.Time `json:"phaseSince"`
 	PhaseDetail    *string    `json:"phaseDetail"`
 	Slot           string     `json:"slot"`
+	Kind           string     `json:"kind,omitempty"`
+	Name           *string    `json:"name,omitempty"`
+	ProjectID      *string    `json:"projectId,omitempty"`
+	ProjectSlug    *string    `json:"projectSlug,omitempty"`
+	Surface        *string    `json:"surface,omitempty"`
 }
 
 // Branch is a branch the agent pushed.
@@ -312,8 +317,8 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		}
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
-			EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: deref(a.WorkID),
+			EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Harness: a.Harness, SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: reported, WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
@@ -321,6 +326,13 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt, Waits: waits[a.ID],
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
 			Phase: ph.phase, PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: slotOf(a, slot),
+		}
+		if isStanding(a) {
+			v.Kind = a.Kind
+			v.Name = a.AgentName
+			v.ProjectID = a.ProjectID
+			v.ProjectSlug = a.ProjectSlug
+			v.Surface = a.Surface
 		}
 		if v.Branches == nil {
 			v.Branches = []Branch{}

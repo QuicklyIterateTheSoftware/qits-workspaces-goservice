@@ -108,6 +108,37 @@ components:
           type: string
         slot:
           $ref: "#/components/schemas/AgentSlot"
+        kind:
+          type: string
+          enum:
+          - WORK
+          - STANDING
+        name:
+          type: string
+        projectId:
+          type: string
+        projectSlug:
+          type: string
+        surface:
+          type: string
+    MeDto:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - WORK
+          - STANDING
+        project:
+          type: string
+        projectId:
+          type: string
+        name:
+          type: string
+        workId:
+          type: string
     AgentHarness:
       type: string
       enum:
@@ -1580,6 +1611,36 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/agents/me:
+    get:
+      summary: Look up the calling agent by its token subject
+      operationId: getMe
+      responses:
+        "200":
+          description: The calling agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeDto"
+        "404":
+          description: No active agent matches this credential
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
   /workspaces/api/agents/{agentId}/waits:
     get:
       summary: "The agent's waits, optionally of one state"

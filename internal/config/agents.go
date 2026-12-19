@@ -36,6 +36,7 @@ type Agents struct {
 	AttentionIdleAfter        time.Duration // QITS_WORKSPACES_ATTENTION_IDLE_AFTER, 30m
 	AttentionBlockedAfter     time.Duration // QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER, 30m
 	AttentionRequestOverdue   time.Duration // QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER, 3h
+	StandingReconcileInterval time.Duration // QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL, 2m
 }
 
 // AgentDefaults are the Java defaults.
@@ -48,6 +49,7 @@ func AgentDefaults() Agents {
 		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, RequestTimeout: 30 * time.Second,
 		ActivityEndedTTL: 30 * time.Minute, ActivitySweepInterval: 60 * time.Second,
 		AttentionIdleAfter: 30 * time.Minute, AttentionBlockedAfter: 30 * time.Minute, AttentionRequestOverdue: 3 * time.Hour,
+		StandingReconcileInterval: 2 * time.Minute,
 	}
 }
 
@@ -74,6 +76,7 @@ func loadAgents() (Agents, error) {
 		{"QITS_WORKSPACES_ATTENTION_IDLE_AFTER", &a.AttentionIdleAfter},
 		{"QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER", &a.AttentionBlockedAfter},
 		{"QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER", &a.AttentionRequestOverdue},
+		{"QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL", &a.StandingReconcileInterval},
 	}
 	for _, d := range durations {
 		v, err := duration(d.name, *d.to)

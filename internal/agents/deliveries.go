@@ -227,21 +227,40 @@ var workBranch = regexp.MustCompile(`^(?:ticket|epic|external)/([A-Za-z][A-Za-z0
 // tell the desk either.
 func (s *Service) itemOwner(ctx context.Context, branch, projectID string) (uuid.UUID, bool, error) {
 	m := workBranch.FindStringSubmatch(branch)
-	if m == nil || s.Projects == nil {
+	if m == nil {
 		return uuid.Nil, false, nil
 	}
-	item, found, err := s.Projects.WorkItem(ctx, m[1])
-	if err != nil || !found || item.ID == "" {
-		return uuid.Nil, false, err
+	qualifiedID := m[1]
+	if s.Projects != nil {
+		item, found, err := s.Projects.WorkItem(ctx, qualifiedID)
+		if err != nil {
+			return uuid.Nil, false, err
+		}
+		if found && item.ID != "" {
+			if projectID == "" || item.ProjectID == "" || strings.EqualFold(item.ProjectID, projectID) {
+				a, err := s.q.FindActiveAgentByWork(ctx, &item.ID)
+				if err == nil {
+					return a.ID, true, nil
+				}
+				if !isNoRows(err) {
+					return uuid.Nil, false, err
+				}
+			}
+		}
 	}
-	if projectID != "" && item.ProjectID != "" && !strings.EqualFold(item.ProjectID, projectID) {
-		return uuid.Nil, false, nil
+	if projectID != "" {
+		claims, err := s.q.FindOpenStandingClaimByQualifiedIDInProject(ctx, store.FindOpenStandingClaimByQualifiedIDInProjectParams{
+			QualifiedID: qualifiedID,
+			Project:     projectID,
+		})
+		if err != nil {
+			return uuid.Nil, false, err
+		}
+		if len(claims) > 0 {
+			return claims[0].AgentID, true, nil
+		}
 	}
-	a, err := s.q.FindActiveAgentByWork(ctx, item.ID)
-	if isNoRows(err) {
-		return uuid.Nil, false, nil
-	}
-	return a.ID, err == nil, err
+	return uuid.Nil, false, nil
 }
 
 // deliverDeliveryNotice appends the turn to the agent's pending_text, once

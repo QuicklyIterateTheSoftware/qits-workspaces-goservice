@@ -155,7 +155,7 @@ func (s *server) agent(t *testing.T, a agent) {
 		status = &a.entityStatus
 	}
 	if _, err := store.New(s.pool).InsertAgent(ctx, store.InsertAgentParams{ID: uuid.MustParse(a.id), RepositoryID: wrapperRepo,
-		WorkID: a.workID, EntityID: &a.entity, WrapperBranch: a.branch, Harness: store.HarnessClaude, EntityStatus: status,
+		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: store.HarnessClaude, EntityStatus: status,
 		CreatedAt: a.created}); err != nil {
 		t.Fatal(err)
 	}

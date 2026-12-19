@@ -79,11 +79,11 @@ type AgentWorktree struct {
 	ID                       uuid.UUID
 	WorkspaceID              *int64
 	RepositoryID             string
-	WorkID                   string
+	WorkID                   *string
 	EntityID                 *string
 	TicketID                 *string
 	EpicID                   *string
-	WrapperBranch            string
+	WrapperBranch            *string
 	Harness                  string
 	State                    string
 	RunState                 string
@@ -127,6 +127,12 @@ type AgentWorktree struct {
 	CreatedAt                time.Time
 	RemovedAt                *time.Time
 	CausationID              *uuid.UUID
+	Kind                     string
+	ProjectID                *string
+	ProjectSlug              *string
+	AgentName                *string
+	Surface                  *string
+	Description              *string
 }
 
 type BranchDeliveryNotice struct {
@@ -134,6 +140,26 @@ type BranchDeliveryNotice struct {
 	AgentID   uuid.UUID
 	EventID   string
 	NoticedAt time.Time
+}
+
+type StandingAgentClaim struct {
+	ID          uuid.UUID
+	AgentID     uuid.UUID
+	EntityID    string
+	QualifiedID string
+	Archetype   string
+	Title       string
+	ClaimedBy   *string
+	ClaimedAt   time.Time
+	ReleasedAt  *time.Time
+	ReleasedBy  *string
+	ReleasedOn  *string
+}
+
+type StandingAgentNotice struct {
+	AgentID       uuid.UUID
+	SourceEventID string
+	NoticedAt     time.Time
 }
 
 type ThreadNotice struct {
@@ -178,6 +204,7 @@ type Workspace struct {
 	OomKills                 *int64
 	OomScope                 *string
 	QueuedAt                 *time.Time
+	Standing                 bool
 }
 
 type WorkspaceEvent struct {

@@ -163,7 +163,7 @@ func (s *server) agent(id string, slot *int64, state, run string, it item, repos
 	}
 	refs := `["refs/heads/` + branch + `","refs/heads/` + branch + `-*"]`
 	a, err := s.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(id), RepositoryID: repository,
-		WorkID: it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: branch, Harness: store.HarnessClaude,
+		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: store.HarnessClaude,
 		EntityTitle: &it.title, EntityStatus: &status, EntityBlocked: ptr(false), GitRefs: &refs, CreatedAt: created})
 	if err != nil {
 		s.t.Fatal(err)
@@ -252,6 +252,9 @@ func (f *fakeLife) Start(ctx context.Context, id int64) (string, error) {
 	return "", err
 }
 
+func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	return f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID})
+}
 func (f *fakeLife) Stop(context.Context, int64, string) error              { return nil }
 func (f *fakeLife) Discard(context.Context, int64, string) error           { return nil }
 func (f *fakeLife) AnnounceRemoved(context.Context, int64, string, string) {}
@@ -293,7 +296,11 @@ type fakeTokens struct{}
 func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string) (lifecycle.Token, error) {
 	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret", Subject: "tok-agent-" + agentID}, nil
 }
-func (fakeTokens) Delete(context.Context, string) {}
+func (fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, _ []string) (lifecycle.Token, error) {
+	return lifecycle.Token{ID: "tok-sa-" + slug + "-" + name, Value: "secret", Subject: "tok-project-agent-" + slug + "-" + name}, nil
+}
+func (fakeTokens) SyncTokenGitRefs(context.Context, string, []string) error { return nil }
+func (fakeTokens) Delete(context.Context, string)                           {}
 
 type fakeProjects struct {
 	mu   sync.Mutex
@@ -319,6 +326,10 @@ func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Reposi
 }
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
 	return map[string]string{projectID: "contract-qits"}, nil
+}
+func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) { return nil, nil }
+func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
+	return nil, nil
 }
 
 func mustUUID(s string) uuid.UUID { return uuid.MustParse(s) }

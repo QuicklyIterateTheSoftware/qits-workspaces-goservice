@@ -2604,6 +2604,48 @@
           }
         }
       ]
+    },
+    {
+      "name": "a running standing agent",
+      "slug": "a-running-standing-agent",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a0",
+        "authorization": "Bearer contract-project-agent-token"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getMe",
+          "method": "GET",
+          "path": "/workspaces/api/agents/me",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-running-standing-agent/getMe.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}",
+          "status": 200,
+          "file": "a-running-standing-agent/getAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

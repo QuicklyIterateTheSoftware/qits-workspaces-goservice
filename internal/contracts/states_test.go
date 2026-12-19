@@ -92,6 +92,41 @@ func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed
 
 // stateSetups are the states by their slug.
 var stateSetups = map[string]stateSetup{
+	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
+		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.exec(t, `update workspace set workspace_id = 'ws-standing', runtime_status = 'RUNNING',
+			lease_id = $1, target_id = $2, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
+			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace'
+			where id = $3`, leaseID, targetID, slot.ID)
+		b.rowIDs = append(b.rowIDs, slot.ID)
+		id := uuid.MustParse("00000000-0000-4000-8000-0000000000a0")
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		a, err := b.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
+			ID:           id,
+			RepositoryID: wrapperRepo,
+			ProjectID:    ptr(projectAgentProject),
+			ProjectSlug:  ptr("qits"),
+			AgentName:    ptr("developer"),
+			Surface:      ptr("project.agent"),
+			Description:  ptr("Standing developer agent"),
+			Harness:      store.HarnessClaude,
+			CreatedAt:    now,
+			QueuedAt:     &now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.WorkspaceID = &slot.ID
+		a.RunState = store.RunRunning
+		a.CommissionedTokenSubject = ptr(projectAgentSubject)
+		a.PlacedAt = &now
+		a.StartedAt = &now
+		a.StartedWorkspaceID = &slot.ID
+		b.update(t, a)
+	}),
 	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
@@ -297,7 +332,7 @@ func (b *backend) agent(t testing.TB, id string, slot *int64, state, run string,
 	}
 	refs := `["refs/heads/` + branch + `","refs/heads/` + branch + `-*"]`
 	a, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(id), RepositoryID: repository,
-		WorkID: it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: branch, Harness: store.HarnessClaude,
+		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: store.HarnessClaude,
 		EntityTitle: &it.title, EntityStatus: &status, EntityBlocked: ptr(false), GitRefs: &refs, CreatedAt: created})
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +588,7 @@ func (b *backend) readAgent(t testing.TB, a readAgent) {
 		status = &a.entityStatus
 	}
 	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(a.id), RepositoryID: wrapperRepo,
-		WorkID: a.workID, EntityID: &a.entity, WrapperBranch: a.branch, Harness: store.HarnessClaude, EntityStatus: status,
+		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: store.HarnessClaude, EntityStatus: status,
 		CreatedAt: a.created}); err != nil {
 		t.Fatal(err)
 	}
@@ -595,8 +630,9 @@ func boundToWorkItems(t testing.TB, b *backend) {
 func (b *backend) waitingAgent(t testing.TB) {
 	t.Helper()
 	id := uuid.MustParse(agentActive)
+	wid, br := "w-wait-access-"+id.String(), "ticket/w-wait-access"
 	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: wrapperRepo,
-		WorkID: "w-wait-access-" + id.String(), WrapperBranch: "ticket/w-wait-access", Harness: store.HarnessClaude,
+		WorkID: &wid, WrapperBranch: &br, Harness: store.HarnessClaude,
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

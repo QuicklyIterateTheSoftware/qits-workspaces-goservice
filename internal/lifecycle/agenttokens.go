@@ -1,8 +1,12 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -33,6 +37,68 @@ func (c *TokenClient) CommissionAgentWith(ctx context.Context, agentID, projectI
 		gitRefs = []string{}
 	}
 	return c.commissionPatiently(ctx, commissionBody{ContextKind: "workspace", ContextID: "agent-" + agentID, Claims: claims, GitRefs: gitRefs})
+}
+
+// CommissionStandingAgent mints a standing project agent's token (qits-4213):
+// contextKind "project-agent", contextId "<projectSlug>-<agentName>",
+// claims {"project": "<projectID>"}, and its current dynamic gitRefs.
+func (c *TokenClient) CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
+	tok, err := c.CommissionStandingAgentWith(ctx, projectSlug, projectID, agentName, gitRefs)
+	if err != nil && len(gitRefs) > 0 && strings.Contains(err.Error(), "answered 400") {
+		c.log().Error("qits-idp refused a standing agent's Git refs; its token is minted without any",
+			"project", projectSlug, "agent", agentName, "gitRefs", gitRefs, "error", err)
+		return c.CommissionStandingAgentWith(ctx, projectSlug, projectID, agentName, []string{})
+	}
+	return tok, err
+}
+
+// CommissionStandingAgentWith is CommissionStandingAgent with exactly these refs.
+func (c *TokenClient) CommissionStandingAgentWith(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
+	claims := map[string]string{}
+	if projectID != "" {
+		claims["project"] = projectID
+	}
+	if gitRefs == nil {
+		gitRefs = []string{}
+	}
+	return c.commissionPatiently(ctx, commissionBody{
+		ContextKind: "project-agent",
+		ContextID:   projectSlug + "-" + agentName,
+		Claims:      claims,
+		GitRefs:     gitRefs,
+	})
+}
+
+// SyncTokenGitRefs replaces a token's dynamic gitRefs at qits-idp
+// (PUT /idp/api/tokens/{tokenId}/git-refs).
+func (c *TokenClient) SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error {
+	if strings.TrimSpace(tokenID) == "" {
+		return nil
+	}
+	if gitRefs == nil {
+		gitRefs = []string{}
+	}
+	body, _ := json.Marshal(struct {
+		GitRefs []string `json:"gitRefs"`
+	}{GitRefs: gitRefs})
+	u := c.tokensURL(tokenID) + "/git-refs"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.SetBasicAuth(c.ClientID, c.ClientSecret)
+	res, err := c.client().Do(req)
+	if err != nil {
+		return fmt.Errorf("qits-idp git-refs sync could not be sent: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("qits-idp git-refs sync answered %d: %s", res.StatusCode, firstLine(raw))
+	}
+	return nil
 }
 
 func (c *TokenClient) commissionPatiently(ctx context.Context, body commissionBody) (Token, error) {

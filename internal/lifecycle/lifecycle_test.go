@@ -900,7 +900,7 @@ func TestPlaneAndDurations(t *testing.T) {
 			t.Errorf("%v: %s", d, got)
 		}
 	}
-	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, " ")
+	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, " ", "")
 	if _, ok := spec.Env["QITS_TOKEN"]; ok {
 		t.Fatal("a row without a token sends one")
 	}

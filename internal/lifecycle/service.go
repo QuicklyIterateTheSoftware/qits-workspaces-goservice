@@ -67,6 +67,9 @@ type Service struct {
 	// TrustAnchors, when set, is today's platform CA bundle (PEM), or "" while none is held: a new
 	// lease's QITS_TRUST_ANCHORS (Java RunnerWorkspaceSpecs, qits-2634).
 	TrustAnchors func() string
+	// AgentConfigurations, when set, fetches GET /projects/api/agent-configuration/document
+	// to inject into new workspace containers (qits-4213).
+	AgentConfigurations AgentConfigurations
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
@@ -350,13 +353,28 @@ func reason(verb, by string) string {
 // CreateSlot opens a new slot for a repository and starts it, unnarrated
 // (Java WorkspaceService.createSlot): the agent scheduler's call (qits-3344).
 func (s *Service) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	return s.createSlot(ctx, repositoryID, false)
+}
+
+// CreateStandingSlot opens a new dedicated slot for a standing project agent
+// and starts it, unnarrated (qits-4213).
+func (s *Service) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	return s.createSlot(ctx, repositoryID, true)
+}
+
+func (s *Service) createSlot(ctx context.Context, repositoryID string, standing bool) (store.Workspace, error) {
 	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
 		return store.Workspace{}, err
 	}
 	var row store.Workspace
 	err := s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		if row, err = q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)}); err != nil {
+		if standing {
+			row, err = q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+		} else {
+			row, err = q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+		}
+		if err != nil {
 			return err
 		}
 		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
@@ -365,7 +383,7 @@ func (s *Service) CreateSlot(ctx context.Context, repositoryID string) (store.Wo
 		return row, err
 	}
 	if _, err := s.beginStart(ctx, row, false); err != nil {
-		s.log().Debug("a new slot could not start yet", "workspace", row.ID, "error", err)
+		s.log().Debug("a new slot could not start yet", "workspace", row.ID, "standing", standing, "error", err)
 	}
 	return row, nil
 }
@@ -421,9 +439,18 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.decommission(ctx, row.ID)
 		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
 	}
+	var agentConfigJSON string
+	if s.AgentConfigurations != nil {
+		res, err := s.AgentConfigurations.Fetch(ctx)
+		if err != nil {
+			s.log().Warn("could not fetch agent configuration document; starting container without it", "workspace", row.ID, "error", err)
+		} else {
+			agentConfigJSON = res.Raw
+		}
+	}
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
-		TokenSubject: deref(current.CommissionedTokenSubject)}, repo, s.trustAnchors())
+		TokenSubject: deref(current.CommissionedTokenSubject)}, repo, s.trustAnchors(), agentConfigJSON)
 	var process *Process
 	if narrate {
 		process = s.Processes.Begin(row.ID)
@@ -1003,7 +1030,10 @@ func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
 func agentName(a store.AgentWorktree) string {
 	item := deref(a.EntityID)
 	if strings.TrimSpace(item) == "" {
-		item = a.WorkID
+		item = deref(a.WorkID)
+	}
+	if item == "" && a.AgentName != nil {
+		return "standing agent " + *a.AgentName
 	}
 	if item == "" {
 		return "agent " + a.ID.String()

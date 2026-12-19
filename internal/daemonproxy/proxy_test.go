@@ -61,8 +61,9 @@ func (f *fixture) exec(sql string, args ...any) {
 func (f *fixture) agent(workspace int64, runState, command, subject string) uuid.UUID {
 	f.t.Helper()
 	id := uuid.New()
+	w, b := id.String(), "ticket/x"
 	_, err := store.New(f.env.Deps.DB).InsertAgent(context.Background(), store.InsertAgentParams{
-		ID: id, RepositoryID: "wrapper", WorkID: id.String(), WrapperBranch: "ticket/x",
+		ID: id, RepositoryID: "wrapper", WorkID: &w, WrapperBranch: &b,
 		Harness: store.HarnessClaude, CreatedAt: time.Now(),
 	})
 	if err != nil {

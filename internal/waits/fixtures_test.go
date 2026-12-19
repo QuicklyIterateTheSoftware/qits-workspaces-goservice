@@ -404,8 +404,9 @@ func (e *env) ctx() context.Context { return e.t.Context() }
 func (e *env) agent(work string) uuid.UUID {
 	e.t.Helper()
 	id := uuid.New()
+	workID, branch := work+"-"+id.String()[:8], "ticket/"+work
 	a, err := e.q.InsertAgent(e.ctx(), store.InsertAgentParams{ID: id, RepositoryID: testRepo,
-		WorkID: work + "-" + id.String()[:8], WrapperBranch: "ticket/" + work, Harness: store.HarnessClaude,
+		WorkID: &workID, WrapperBranch: &branch, Harness: store.HarnessClaude,
 		CreatedAt: time.Now()})
 	if err != nil {
 		e.t.Fatal(err)

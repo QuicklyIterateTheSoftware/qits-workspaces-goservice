@@ -43,6 +43,7 @@ type DB interface {
 // *lifecycle.Service is one.
 type Lifecycle interface {
 	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
+	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	Start(ctx context.Context, id int64) (string, error)
 	Stop(ctx context.Context, id int64, by string) error
 	Discard(ctx context.Context, id int64, result string) error
@@ -71,6 +72,8 @@ func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request)
 // is one.
 type Tokens interface {
 	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string) (lifecycle.Token, error)
+	CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
+	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error
 	Delete(ctx context.Context, tokenID string)
 }
 
@@ -115,13 +118,15 @@ type Service struct {
 	DB           DB
 	Lifecycle    Lifecycle
 	Repositories lifecycle.Repositories
-	Projects     Projects
-	Daemon       Daemon
-	Tokens       Tokens
-	Bus          lifecycle.Publisher
-	Waits        Waits
-	Sessions     Sessions
-	Branches     Branches
+	Projects            Projects
+	Daemon              Daemon
+	Tokens              Tokens
+	AgentConfigs        lifecycle.AgentConfigurations
+	Bus                 lifecycle.Publisher
+	Waits               Waits
+	Sessions            Sessions
+	Branches            Branches
+	StandingReconcileEvery time.Duration
 	// ActiveProcess is the technical process narrating row id now, "" when none.
 	ActiveProcess func(rowID int64) string
 	// OnChange, when set, hears a change hint for the workspace event stream
@@ -407,7 +412,7 @@ func Params(a store.AgentWorktree) store.UpdateAgentParams {
 		AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
 		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures,
 		ProvisionFailureCause: a.ProvisionFailureCause, ProvisionFailureSlots: a.ProvisionFailureSlots,
-		RemovedAt: a.RemovedAt,
+		RemovedAt: a.RemovedAt, Surface: a.Surface, Description: a.Description,
 	}
 }
 

@@ -73,7 +73,9 @@ update agent_worktree set
   provision_failures = @provision_failures,
   provision_failure_cause = @provision_failure_cause,
   provision_failure_slots = @provision_failure_slots,
-  removed_at = @removed_at
+  removed_at = @removed_at,
+  surface = @surface,
+  description = @description
 where id = @id;
 
 -- name: FindActiveAgentByWork :one
@@ -130,7 +132,7 @@ order by created_at;
 
 -- name: ListObsoleteAgents :many
 -- The cleanup sweep's work list, oldest first.
-select * from agent_worktree where state = 'OBSOLETE' order by obsolete_at;
+select * from agent_worktree where state = 'OBSOLETE' and kind = 'WORK' order by obsolete_at;
 
 -- name: ListActiveAgentsByWrapperBranch :many
 select * from agent_worktree
@@ -140,21 +142,21 @@ order by created_at;
 -- name: ListActiveAgentsByEntityStatus :many
 -- ACTIVE agents whose item has this status, any case, oldest first (qits-1276).
 select * from agent_worktree
-where state = 'ACTIVE' and upper(entity_status) = upper(@status::text)
+where state = 'ACTIVE' and kind = 'WORK' and upper(entity_status) = upper(@status::text)
 order by created_at;
 
 -- name: ListActiveConsumedAgentsByEntityStatuses :many
 -- ACTIVE agents whose wrapper branch a release consumed and whose item has one of the statuses (in
 -- upper case), oldest first (qits-1605).
 select * from agent_worktree
-where state = 'ACTIVE' and branch_consumed_at is not null
+where state = 'ACTIVE' and kind = 'WORK' and branch_consumed_at is not null
   and upper(entity_status) = any(@statuses::text[])
 order by created_at;
 
 -- name: ListActiveUnconsumedAgentsByEntityStatuses :many
 -- As ListActiveConsumedAgentsByEntityStatuses, for branches no release consumed.
 select * from agent_worktree
-where state = 'ACTIVE' and branch_consumed_at is null
+where state = 'ACTIVE' and kind = 'WORK' and branch_consumed_at is null
   and upper(entity_status) = any(@statuses::text[])
 order by created_at;
 
@@ -195,7 +197,7 @@ limit 1;
 -- branch, or the branch starts with it and a '-' (refs/heads/<wrapper> and refs/heads/<wrapper>-*,
 -- as gitRefsFor grants them). The narrowest claim, the longest wrapper branch, first.
 select * from agent_worktree
-where state = 'ACTIVE' and wrapper_branch <> ''
+where state = 'ACTIVE' and kind = 'WORK' and wrapper_branch is not null and wrapper_branch <> ''
   and (wrapper_branch = @branch::text
        or left(@branch::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
 order by length(wrapper_branch) desc, created_at;

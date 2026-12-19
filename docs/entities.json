@@ -501,6 +501,12 @@
           "site": null
         },
         {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.MeView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Resolution",
           "kind": "declared",
           "via": null,
@@ -619,6 +625,14 @@
           "method": "GET",
           "path": "/workspaces/api/agents/{id}/active-process",
           "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getMe",
+          "method": "GET",
+          "path": "/workspaces/api/agents/me",
+          "dto": "MeDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -789,6 +803,26 @@
       "table": "branch_delivery_notice",
       "marking": "technical",
       "reason": "The branch-delivery notices each branch's agent was given, so each is given once (qits-4036); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentClaim",
+      "table": "standing_agent_claim",
+      "marking": "technical",
+      "reason": "Work items claimed by a standing project agent to drive its IDP token git-refs and event routing (qits-4213); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentNotice",
+      "table": "standing_agent_notice",
+      "marking": "technical",
+      "reason": "The operational events each standing agent was told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

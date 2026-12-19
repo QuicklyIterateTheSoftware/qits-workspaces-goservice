@@ -157,8 +157,9 @@ func (s *apiServer) do(t *testing.T, method, path, bearer string, body any) answ
 func (s *apiServer) agent(t *testing.T, id uuid.UUID, repo, subject string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo, WorkID: "w-wait-access-" + id.String(),
-		WrapperBranch: "ticket/w-wait-access", Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+	w, b := "w-wait-access-"+id.String(), "ticket/w-wait-access"
+	if _, err := s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo, WorkID: &w,
+		WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if subject != "" {

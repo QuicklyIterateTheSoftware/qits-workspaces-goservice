@@ -201,7 +201,7 @@ func (s *Service) requireRepository(ctx context.Context, id string) (lifecycle.R
 // did anything.
 func (s *Service) hasActiveAgent(ctx context.Context, repoID, branch string) (bool, error) {
 	agents, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
-		RepositoryID: repoID, WrapperBranch: branch})
+		RepositoryID: repoID, WrapperBranch: &branch})
 	return len(agents) > 0, err
 }
 
@@ -513,7 +513,7 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	}
 	at := s.now().UTC()
 	rows, err := s.q().ConsumeWrapperBranch(ctx, store.ConsumeWrapperBranchParams{
-		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repoID, Branch: branch})
+		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repoID, Branch: &branch})
 	if err != nil {
 		return Resolution{}, err
 	}
@@ -560,7 +560,7 @@ func (s *Service) announceObsolete(ctx context.Context, agents []store.AgentWork
 			}
 			names[a.RepositoryID] = name
 		}
-		p := obsoletePayload{AgentID: a.ID.String(), WorkID: a.WorkID, RepositoryID: a.RepositoryID, Branch: branch,
+		p := obsoletePayload{AgentID: a.ID.String(), WorkID: deref(a.WorkID), RepositoryID: a.RepositoryID, Branch: branch,
 			Version: deref(a.ConsumedVersion), CommitSha: deref(a.ConsumedCommit), RepoName: name,
 			WorkQualifiedID: deref(a.EntityID)}
 		if a.WorkspaceID != nil {

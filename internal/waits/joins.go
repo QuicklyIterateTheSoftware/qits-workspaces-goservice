@@ -190,6 +190,13 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 		switch {
 		case w.ProjectAgentSubject != nil:
 			told = &w
+			a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentJoinedTurn(w, j), &eventID)
+			if err != nil {
+				return err
+			}
+			if a != nil {
+				kick = true
+			}
 		case w.AgentID != nil:
 			a, err := s.wake(ctx, q, *w.AgentID, joinedTurn(w.Label, j))
 			if err != nil {

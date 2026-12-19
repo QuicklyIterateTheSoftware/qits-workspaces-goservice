@@ -210,15 +210,43 @@ func TestAnAnchorThatReachesNobodyIsAnnouncedUnattendedOnce(t *testing.T) {
 
 func TestAProjectAgentsAnchorBranchIsAttended(t *testing.T) {
 	e := newEnv(t)
+	// With no active standing agent matching the subject, it is unattended (qits-4213 removed the qits-agents-service skip).
 	e.commented(map[string]any{"anchorBranches": []any{
 		anchorBranch("ticket/qits-5", "tok-project-agent-qits-developer", "qits-5"), anchorBranch("feature/x", "alice", "")}})
-	if n := len(e.payloads(agents.NameThreadUnattended)); n != 0 {
-		t.Fatalf("qits-agents-service tells the project agent: %d announced", n)
+	if n := len(e.payloads(agents.NameThreadUnattended)); n != 1 {
+		t.Fatalf("no active standing agent matches: %d announced, want 1", n)
+	}
+	// With an active standing agent matching the subject, it is attended and receives a THREAD turn.
+	now := time.Now().Truncate(time.Microsecond)
+	slot, err := e.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: repoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
+		ID: uuid.New(), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+		AgentName: ptr("developer"), Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
+		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa.WorkspaceID, sa.RunState = &slot.ID, store.RunRunning
+	sa.CommissionedTokenSubject = ptr("tok-project-agent-qits-developer")
+	if _, err := e.q.UpdateAgent(context.Background(), agents.Params(sa)); err != nil {
+		t.Fatal(err)
+	}
+	e.commented(map[string]any{"commentId": "c-3", "anchorBranches": []any{
+		anchorBranch("ticket/qits-5", "tok-project-agent-qits-developer", "qits-5")}})
+	if n := len(e.payloads(agents.NameThreadUnattended)); n != 1 {
+		t.Fatalf("active standing agent should attend the anchor branch: %d announced, want 1", n)
+	}
+	if got, _ := e.q.GetAgent(context.Background(), sa.ID); got.PendingText == nil || !strings.Contains(*got.PendingText, "review thread") {
+		t.Fatalf("standing agent did not receive THREAD turn: %v", got.PendingText)
 	}
 	// No anchor: nothing to attend.
 	e.commented(map[string]any{"commentId": "c-2", "recipients": []any{recipient("alice", "starter")}})
-	if n := len(e.payloads(agents.NameThreadUnattended)); n != 0 {
-		t.Fatalf("%d announced", n)
+	if n := len(e.payloads(agents.NameThreadUnattended)); n != 1 {
+		t.Fatalf("%d announced, want 1", n)
 	}
 }
 

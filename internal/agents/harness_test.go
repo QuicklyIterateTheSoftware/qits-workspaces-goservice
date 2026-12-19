@@ -293,6 +293,22 @@ func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.W
 	return w, err
 }
 
+func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	f.mu.Lock()
+	err := f.createErr
+	f.mu.Unlock()
+	if err != nil {
+		return store.Workspace{}, err
+	}
+	w, err := f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID})
+	if err == nil {
+		f.mu.Lock()
+		f.created = append(f.created, w.ID)
+		f.mu.Unlock()
+	}
+	return w, err
+}
+
 func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -464,6 +480,33 @@ func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRe
 	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret-" + agentID, Subject: "agent-" + agentID}, nil
 }
 
+func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, gitRefs []string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return lifecycle.Token{}, errors.New("qits-idp answered 503")
+	}
+	if f.minted == nil {
+		f.minted = map[string][]string{}
+	}
+	key := slug + "-" + name
+	f.minted[key] = append([]string(nil), gitRefs...)
+	return lifecycle.Token{ID: "tok-sa-" + key, Value: "secret-sa-" + key, Subject: "tok-project-agent-" + key}, nil
+}
+
+func (f *fakeTokens) SyncTokenGitRefs(_ context.Context, tokenID string, gitRefs []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("qits-idp answered 503")
+	}
+	if f.minted == nil {
+		f.minted = map[string][]string{}
+	}
+	f.minted[tokenID] = append([]string(nil), gitRefs...)
+	return nil
+}
+
 func (f *fakeTokens) Delete(_ context.Context, id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -525,6 +568,14 @@ func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Reposi
 
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
 	return map[string]string{projectID: "qits"}, nil
+}
+
+func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
+	return nil, nil
+}
+
+func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
+	return nil, nil
 }
 
 func (f *fakeProjects) reports() []waitingReport {

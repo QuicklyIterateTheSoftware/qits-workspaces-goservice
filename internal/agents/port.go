@@ -61,7 +61,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 			s.onEntityCommented(ctx, f)
 			return nil
 		},
-	}, s.threadListener(), s.deliveryListener()}
+	}, s.threadListener(), s.deliveryListener(), s.standingListener()}
 }
 
 // maxMentions bounds the mentions read of one comment.

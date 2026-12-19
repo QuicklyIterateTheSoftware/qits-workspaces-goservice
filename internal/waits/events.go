@@ -280,7 +280,7 @@ func (s *Service) announceAll(ctx context.Context, ps []pending) {
 			rows[p.agentID] = nil
 			continue
 		}
-		ids := &agentIDs{agentID: a.ID.String(), workID: a.WorkID, repositoryID: a.RepositoryID,
+		ids := &agentIDs{agentID: a.ID.String(), workID: deref(a.WorkID), repositoryID: a.RepositoryID,
 			projectID: s.projectOf(ctx, a.RepositoryID)}
 		if a.WorkspaceID != nil {
 			ids.workspaceID = ptr(itoa(*a.WorkspaceID))

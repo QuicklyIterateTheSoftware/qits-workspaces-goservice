@@ -36,14 +36,14 @@ var entityDocs = entitydocs.Options{
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgent", "createAgentWait", "createDeskWait",
-			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "dispatchAgent", "getAgent",
+			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "dispatchAgent", "getAgent", "getMe",
 			"getAgentActiveProcess", "getWorkspaceActiveProcess", "interruptAgent",
 			"listAgentDispatchReferences", "listAgentPromptAttachments", "listAgentSessions",
 			"listAgentWaits", "listAgents", "listDeskWaits", "listOpenWorkspaces",
 			"listProjectAgentWaits", "listWorkItemWorkspaces", "listWorkspaceAgentSessions",
 			"listWorkspaceAgents", "markAgentDispatchBlocked", "markAgentDispatchEntity",
 			"promptAgent", "resolveReleasedBranch", "restartAgent", "stopAgent", "yieldAgent").Through(agents.Agent{}, agents.Delivery{}, agents.Dispatch{}, agents.EntityMark{},
-			agents.Interrupt{}, agents.Resolution{}, agents.WaitView{}, waits.View{}, waits.ProjectAgentView{}),
+			agents.Interrupt{}, agents.MeView{}, agents.Resolution{}, agents.WaitView{}, waits.View{}, waits.ProjectAgentView{}),
 		"agent_branch": entitydocs.Domain("cancelAgentWait", "cancelDeskWait", "createAgent",
 			"createAgentWait", "createDeskWait", "discardAgent", "dispatchAgent", "getAgent",
 			"getAgentActiveProcess", "getWorkspaceActiveProcess", "listAgentDispatchReferences",
@@ -67,6 +67,10 @@ var entityDocs = entitydocs.Options{
 			"of, so it is told once (qits-3639); bookkeeping no API hands out"),
 		"wait_notice": entitydocs.Technical("The joined branches each preset wait's holder was told " +
 			"of, so it is told once (qits-3651); bookkeeping no API hands out"),
+		"standing_agent_claim": entitydocs.Technical("Work items claimed by a standing project agent " +
+			"to drive its IDP token git-refs and event routing (qits-4213); bookkeeping no API hands out"),
+		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
+			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
 	},
 }
 

@@ -105,6 +105,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: agents.ThreadNoticesID, Names: []string{agents.NameThreadCommented}},
 				// The branch-delivery notices (qits-4036).
 				{ConsumerID: agents.DeliveryNoticesID, Names: []string{agents.NameBranchDeliveryChanged}},
+				// The standing project agent operational event listener (qits-4213).
+				{ConsumerID: agents.StandingAgentsID, Names: []string{agents.NameEntityAssigned, agents.NameEntityTransitioned, agents.NameEntityCommented, agents.NameEntityBlockChanged}},
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
 				// The certificate held in memory (qits-3258).
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
@@ -334,5 +336,11 @@ func TestEveryCallHasAPact(t *testing.T) {
 			contracts.Libraries[i].Operations = []string{"getAnchors"}
 		}
 	}
-	contracts.Guard(t, contracts.GuardOptions{Pacts: ownPacts(t)})
+	contracts.Guard(t, contracts.GuardOptions{
+		Pacts: ownPacts(t),
+		Excluded: map[string]string{
+			"internal/lifecycle.AgentConfigurationClient.Fetch": "qits-4213: GET /projects/api/agent-configuration/document golden master ships with Wave 1B (qprgs-rr-61); add pact row when go.mod pin is bumped",
+			"internal/lifecycle.TokenClient.SyncTokenGitRefs":   "qits-4213: PUT /idp/api/tokens/{tokenId}/git-refs golden master not yet pinned in go.mod; add pact row when qits-idp golden master pin is bumped",
+		},
+	})
 }

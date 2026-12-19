@@ -225,7 +225,7 @@ func blockedNoDesk(a store.AgentWorktree, now time.Time, c attentionConfig) *att
 }
 
 func idleNoWait(a store.AgentWorktree, open []store.AgentWait, now time.Time, c attentionConfig) *attention {
-	if a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
+	if isStanding(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
 		exemptingBlock(a) || isBetweenPhases(a.EntityStatus) || isClosed(a.EntityStatus) {
 		return nil
 	}
@@ -442,7 +442,7 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 			a.AttentionReason, a.AttentionSince = ptr(bounded(at.reason, maxReason)), micros(at.since)
 		}
 		if announced && a.State == store.AgentActive {
-			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: a.RepositoryID, Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince)}
 			if waitID != nil {
 				event.WaitID = ptr(waitID.String())
@@ -478,7 +478,7 @@ func (s *Service) OnDeskMention(ctx context.Context, entityID string, commentedA
 	var id uuid.UUID
 	found := false
 	err := s.tx(ctx, func(q *store.Queries) error {
-		active, err := q.FindActiveAgentByWork(ctx, entityID)
+		active, err := q.FindActiveAgentByWork(ctx, &entityID)
 		if isNoRows(err) {
 			return nil
 		}

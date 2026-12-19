@@ -18,11 +18,11 @@ import (
 // listener tells the workspace agents among them:
 //
 //   - every recipient principal that is the commissioned token subject of an
-//     ACTIVE workspace agent;
+//     ACTIVE agent (work or standing);
 //   - every anchorBranches[].addedBy that is one;
-//   - for an anchor branch whose addedBy is neither such an agent nor a
-//     project agent (tok-project-agent-…, which qits-agents-service tells),
-//     the live agent of the work item the branch names (workQualifiedId).
+//   - every @<name> mention matching an ACTIVE standing agent of the event's project;
+//   - for an anchor branch whose addedBy is not an active agent, the live
+//     agent of the work item the branch names (workQualifiedId).
 //
 // An agent hears one revision of one comment once, however many of these
 // rules name it, and never its own comment: thread_notice is claimed in the
@@ -39,10 +39,6 @@ const (
 	NameThreadCommented  = "ReleaseRequestThreadCommented"
 	NameThreadUnattended = "ReleaseRequestThreadUnattended"
 )
-
-// projectAgentPrefix starts a project agent's token subject, as qits-projects'
-// EntitiesPrincipal.PROJECT_AGENT_SUBJECT_PREFIX.
-const projectAgentPrefix = "tok-project-agent-"
 
 // unattendedNamespace makes a revision's ReleaseRequestThreadUnattended id:
 // the same revision is announced under the same id, which qits-events takes
@@ -77,6 +73,7 @@ type ThreadCommented struct {
 		AddedBy         string `json:"addedBy"`
 		WorkQualifiedID string `json:"workQualifiedId"`
 	} `json:"anchorBranches"`
+	Mentions []string `json:"mentions"`
 }
 
 // ThreadUnattended is ReleaseRequestThreadUnattended: a comment's anchor
@@ -167,9 +164,6 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 		case found:
 			reached = true
 			tell(a)
-		case strings.HasPrefix(addedBy, projectAgentPrefix):
-			// qits-agents-service tells its project agents.
-			reached = true
 		case trimSpace(b.WorkQualifiedID) != "":
 			a, found, err := s.liveOfItem(ctx, trimSpace(b.WorkQualifiedID))
 			if err != nil {
@@ -178,6 +172,23 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 			if found {
 				reached = true
 				tell(a)
+			}
+		}
+	}
+	if len(e.Mentions) > 0 && trimSpace(e.ProjectID) != "" {
+		roster, err := s.q.ListActiveStandingAgentsByProject(ctx, trimSpace(e.ProjectID))
+		if err != nil {
+			return err
+		}
+		for i, m := range e.Mentions {
+			if i == maxMentions {
+				break
+			}
+			mention := strings.ToLower(trimSpace(m))
+			for _, a := range roster {
+				if a.AgentName != nil && strings.ToLower(trimSpace(*a.AgentName)) == mention {
+					tell(a)
+				}
 			}
 		}
 	}
@@ -217,7 +228,7 @@ func (s *Service) liveOfItem(ctx context.Context, qualifiedID string) (store.Age
 	if err != nil || !found {
 		return store.AgentWorktree{}, false, err
 	}
-	live, err := s.q.ListLiveAgentsByWork(ctx, item.ID)
+	live, err := s.q.ListLiveAgentsByWork(ctx, &item.ID)
 	if err != nil || len(live) == 0 {
 		return store.AgentWorktree{}, false, err
 	}

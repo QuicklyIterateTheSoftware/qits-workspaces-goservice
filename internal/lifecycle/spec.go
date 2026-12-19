@@ -39,7 +39,7 @@ func workKey(rowID int64) string { return "ws-" + strconv.FormatInt(rowID, 10) }
 // store; without it the egress proxy stays off, and hosts that qits-egress
 // fronts with a platform-CA certificate fail TLS (qits-2525). It is read only
 // for a new lease, so a CA rotation never changes a held lease's spec.
-func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository, anchors string) leases.LeaseSpec {
+func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository, anchors, agentConfigJSON string) leases.LeaseSpec {
 	id := strconv.FormatInt(row.ID, 10)
 	env := map[string]string{
 		"TZ":                                      s.Timezone,
@@ -70,6 +70,10 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository,
 	}
 	if strings.TrimSpace(anchors) != "" {
 		env["QITS_TRUST_ANCHORS"] = anchors
+	}
+	if strings.TrimSpace(agentConfigJSON) != "" {
+		env["QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION"] = agentConfigJSON
+		env["QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION_PATH"] = AgentConfigurationPath
 	}
 	limits := &leases.Limits{Memory: s.MemoryLimit, MemorySwap: s.MemorySwapLimit, CPUs: s.CPUs, PidsLimit: s.PidsLimit}
 	adj := s.OOMScoreAdj

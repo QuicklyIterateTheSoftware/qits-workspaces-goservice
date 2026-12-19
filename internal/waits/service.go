@@ -389,7 +389,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	}
 	s.addName(eventOf(d.Selection))
 	s.log().Info("an agent waits", "agent", agentID, "label", label, "wait", id)
-	ids := agentIDs{agentID: agent.ID.String(), workID: agent.WorkID, repositoryID: agent.RepositoryID,
+	ids := agentIDs{agentID: agent.ID.String(), workID: deref(agent.WorkID), repositoryID: agent.RepositoryID,
 		projectID: s.projectOf(ctx, agent.RepositoryID)}
 	if agent.WorkspaceID != nil {
 		ids.workspaceID = ptr(itoa(*agent.WorkspaceID))
@@ -770,6 +770,11 @@ func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.Agen
 			c.deskClosed = append(c.deskClosed, *w)
 		} else {
 			c.projectAgentClosed = append(c.projectAgentClosed, *w)
+			if agent, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(*w), w.ClosedEventID); err != nil {
+				return err
+			} else if agent != nil {
+				c.woken = append(c.woken, woken{agent.ID, deref(agent.WorkID), agent.SessionID, cause})
+			}
 		}
 		return nil
 	}
@@ -792,7 +797,7 @@ func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.Agen
 		c.closedFor = append(c.closedFor, p)
 	}
 	if agent != nil {
-		c.woken = append(c.woken, woken{agent.ID, agent.WorkID, agent.SessionID, cause})
+		c.woken = append(c.woken, woken{agent.ID, deref(agent.WorkID), agent.SessionID, cause})
 	}
 	return nil
 }
@@ -926,6 +931,11 @@ func (s *Service) Sweep(ctx context.Context) {
 					c.deskClosed = append(c.deskClosed, w)
 				} else {
 					c.projectAgentClosed = append(c.projectAgentClosed, w)
+					if a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(w), w.ClosedEventID); err != nil {
+						return err
+					} else if a != nil {
+						timedOut = append(timedOut, woken{a.ID, deref(a.WorkID), a.SessionID, CauseTimedOut})
+					}
 				}
 				s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
 				continue
@@ -945,7 +955,7 @@ func (s *Service) Sweep(ctx context.Context) {
 				c.closedFor = append(c.closedFor, p)
 			}
 			if a != nil {
-				timedOut = append(timedOut, woken{a.ID, a.WorkID, a.SessionID, CauseTimedOut})
+				timedOut = append(timedOut, woken{a.ID, deref(a.WorkID), a.SessionID, CauseTimedOut})
 			}
 			s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
 		}
@@ -1058,11 +1068,14 @@ func (s *Service) relayWaits(ctx context.Context, a *store.AgentWorktree, cause 
 	if on != nil {
 		cause = CauseWait
 	}
-	s.relay(ctx, a.WorkID, a.WaitingSince != nil, cause, on, a.SessionID, s.now())
+	if a.WorkID == nil || *a.WorkID == "" {
+		return
+	}
+	s.relay(ctx, *a.WorkID, a.WaitingSince != nil, cause, on, a.SessionID, s.now())
 }
 
 func (s *Service) relay(ctx context.Context, workID string, waiting bool, cause string, on, sessionID *string, at time.Time) {
-	if s.Reporter == nil {
+	if s.Reporter == nil || strings.TrimSpace(workID) == "" {
 		return
 	}
 	if err := s.Reporter.ReportWaiting(ctx, workID, Waiting{Waiting: waiting, Cause: cause, SessionID: sessionID,
@@ -1766,6 +1779,84 @@ func targetStatesOf(stored *string) []string {
 // (qits-2668).
 func holderOf(w store.AgentWait) string { return waitHolder(w) }
 
+func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, subject, turn string, sourceEventID *uuid.UUID) (*store.AgentWorktree, error) {
+	if strings.TrimSpace(subject) == "" || strings.TrimSpace(turn) == "" {
+		return nil, nil
+	}
+	found, err := q.FindActiveAgentByTokenSubject(ctx, subject)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if found.Kind != store.KindStanding {
+		return nil, nil
+	}
+	a, err := q.LockAgent(ctx, found.ID)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.State != store.AgentActive {
+		return nil, nil
+	}
+	if sourceEventID != nil && *sourceEventID != uuid.Nil {
+		n, err := q.ClaimStandingNotice(ctx, store.ClaimStandingNoticeParams{
+			AgentID: a.ID, SourceEventID: sourceEventID.String(), NoticedAt: s.now(),
+		})
+		if err != nil || n == 0 {
+			return nil, err
+		}
+	}
+	if a.PendingText == nil {
+		a.PendingText = &turn
+	} else {
+		a.PendingText = ptr(*a.PendingText + "\n\n" + turn)
+	}
+	a.NudgeCount = 0
+	if _, err := q.UpdateAgent(ctx, agentUpdate(a)); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func projectAgentClosedTurn(w store.AgentWait) string {
+	item := deref(w.WorkQualifiedID)
+	if w.State == store.WaitMatched {
+		what := " matched on lookup"
+		if w.MatchedEventID != nil {
+			what = " matched " + deref(w.EventName) + " " + *w.MatchedEventID
+		}
+		tail := ")"
+		if isPreset(w) && w.SubjectState != nil {
+			out := strings.TrimSpace(*w.SubjectState)
+			if strings.HasPrefix(out, "Outcome:") {
+				tail = ") " + out
+			} else if out != "" {
+				tail = ": " + out + ")"
+			}
+		}
+		return `(wait "` + w.Label + `" for ` + item + what + tail
+	}
+	if w.State == store.WaitTimedOut {
+		if w.EventName == nil {
+			return `(timer "` + w.Label + `" for ` + item + ` is up)`
+		}
+		return `(wait "` + w.Label + `" for ` + item + ` timed out)`
+	}
+	if w.State == store.WaitBroken {
+		return `(wait "` + w.Label + `" for ` + item + ` broke: ` + deref(w.BrokenReason) + `)`
+	}
+	return ""
+}
+
+func projectAgentJoinedTurn(w store.AgentWait, j joined) string {
+	return `(wait "` + w.Label + `" for ` + deref(w.WorkQualifiedID) + `: ` + j.branch + ` joined ` + j.request() + `)`
+}
+
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 	return store.UpdateAgentParams{WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch, Harness: a.Harness,
@@ -1780,7 +1871,8 @@ func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 		DeskAskedAt: a.DeskAskedAt, AttentionCode: a.AttentionCode, AttentionReason: a.AttentionReason,
 		AttentionSince: a.AttentionSince, AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
 		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures, ProvisionFailureCause: a.ProvisionFailureCause,
-		ProvisionFailureSlots: a.ProvisionFailureSlots, RemovedAt: a.RemovedAt, ID: a.ID}
+		ProvisionFailureSlots: a.ProvisionFailureSlots, RemovedAt: a.RemovedAt, Surface: a.Surface,
+		Description: a.Description, ID: a.ID}
 }
 
 func waitUpdate(w store.AgentWait) store.UpdateWaitParams {

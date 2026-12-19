@@ -28,11 +28,12 @@ func (s *Service) Run(ctx context.Context) {
 	s.base = ctx
 	s.mu.Unlock()
 	s.activity.now = s.now
-	s.wg.Add(4)
+	s.wg.Add(5)
 	go func() { defer s.wg.Done(); s.sink.run(ctx) }()
 	go func() { defer s.wg.Done(); s.passes(ctx) }()
 	go func() { defer s.wg.Done(); s.slotStarter(ctx) }()
 	go func() { defer s.wg.Done(); s.activitySweep(ctx) }()
+	go func() { defer s.wg.Done(); s.standingReconcileLoop(ctx) }()
 	s.Kick()
 }
 
@@ -158,7 +159,7 @@ func (s *Service) resumeYielded(ctx context.Context) {
 			}
 			a.RunState = store.RunRunning
 			placedIfNot(&a, now)
-			resumed = append(resumed, &Resumed{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+			resumed = append(resumed, &Resumed{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: a.RepositoryID, Reason: ResumedTurnPending})
 			return update(ctx, q, a)
 		})
@@ -199,35 +200,47 @@ func (s *Service) placeQueued(ctx context.Context) {
 			continue
 		}
 		var slot *int64
-		if own := s.ownFailedSlot(ctx, agent); own != nil {
-			if own.RuntimeStatus == store.RuntimeFailed {
-				s.restartInPlace(agent, *own)
-				continue
-			}
-			if s.free(ctx, own.ID, agent) {
-				s.mu.Lock()
-				delete(s.slotStarts, own.ID)
-				s.mu.Unlock()
-				slot = &own.ID
-			}
-		}
-		if slot == nil {
-			slot = s.emptySlotFor(ctx, agent)
-		}
 		var waiting int64 = -1
-		if slot == nil {
-			waiting, err = s.q.CountWaitingForTarget(ctx)
-			if err == nil && waiting == 0 {
-				w, err := s.Lifecycle.CreateSlot(ctx, agent.RepositoryID)
+		if isStanding(agent) {
+			slot = s.standingSlotFor(ctx, agent)
+			if slot == nil {
+				w, err := s.Lifecycle.CreateStandingSlot(ctx, agent.RepositoryID)
 				if err != nil {
-					s.log().Warn("could not create a workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
+					s.log().Warn("could not create a dedicated standing workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
 				} else {
 					slot = &w.ID
 				}
 			}
-		}
-		if slot == nil {
-			slot = s.yieldedSlotFor(ctx, agent)
+		} else {
+			if own := s.ownFailedSlot(ctx, agent); own != nil {
+				if own.RuntimeStatus == store.RuntimeFailed {
+					s.restartInPlace(agent, *own)
+					continue
+				}
+				if s.free(ctx, own.ID, agent) {
+					s.mu.Lock()
+					delete(s.slotStarts, own.ID)
+					s.mu.Unlock()
+					slot = &own.ID
+				}
+			}
+			if slot == nil {
+				slot = s.emptySlotFor(ctx, agent)
+			}
+			if slot == nil {
+				waiting, err = s.q.CountWaitingForTarget(ctx)
+				if err == nil && waiting == 0 {
+					w, err := s.Lifecycle.CreateSlot(ctx, agent.RepositoryID)
+					if err != nil {
+						s.log().Warn("could not create a workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
+					} else {
+						slot = &w.ID
+					}
+				}
+			}
+			if slot == nil {
+				slot = s.yieldedSlotFor(ctx, agent)
+			}
 		}
 		if slot == nil {
 			if waiting > 0 {
@@ -250,8 +263,17 @@ func (s *Service) placeQueued(ctx context.Context) {
 				return err
 			}
 			live, err := q.ListLiveAgentsByWorkspace(ctx, chosen)
-			if err != nil || !allYielded(live) || holdsBranchOf(live, row) {
+			if err != nil {
 				return err
+			}
+			if isStanding(row) {
+				for _, o := range live {
+					if o.ID != row.ID {
+						return nil
+					}
+				}
+			} else if !allYielded(live) || holdsBranchOf(live, row) {
+				return nil
 			}
 			row.WorkspaceID = &chosen
 			row.RunState = store.RunRunning
@@ -268,8 +290,8 @@ func (s *Service) placeQueued(ctx context.Context) {
 		delete(s.waitingForCapacity, agent.ID)
 		s.mu.Unlock()
 		s.log().Info("an agent was placed", "agent", agent.ID, "workspace", chosen)
-		s.announce(ctx, EventPlaced, s.now(), agent.RepositoryID, agent.WorkID, &Placed{AgentID: agent.ID.String(),
-			WorkID: agent.WorkID, WorkspaceID: ptr(itoa(chosen)), RepositoryID: agent.RepositoryID})
+		s.announce(ctx, EventPlaced, s.now(), agent.RepositoryID, deref(agent.WorkID), &Placed{AgentID: agent.ID.String(),
+			WorkID: deref(agent.WorkID), WorkspaceID: ptr(itoa(chosen)), RepositoryID: agent.RepositoryID})
 		s.changed(agent.RepositoryID, &chosen, TopicAgents)
 	}
 }
@@ -335,7 +357,7 @@ func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
 	s.submitSlotStart(slot.ID)
 }
 
-// slotsOf are the ACTIVE, not FAILED slots of the agent's repository.
+// slotsOf are the ACTIVE, not FAILED, non-standing slots of the agent's repository.
 func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Workspace {
 	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
 	if err != nil {
@@ -344,7 +366,7 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	}
 	var out []store.Workspace
 	for _, w := range all {
-		if w.RuntimeStatus != store.RuntimeFailed {
+		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing {
 			out = append(out, w)
 		}
 	}
@@ -390,8 +412,11 @@ func allYielded(live []store.AgentWorktree) bool {
 // holdsBranchOf: another live agent there holds the agent's wrapper branch
 // (git checks a branch out in one worktree at a time).
 func holdsBranchOf(live []store.AgentWorktree, a store.AgentWorktree) bool {
+	if deref(a.WrapperBranch) == "" {
+		return false
+	}
 	for _, o := range live {
-		if o.ID != a.ID && o.State != store.AgentRemoved && o.RepositoryID == a.RepositoryID && o.WrapperBranch == a.WrapperBranch {
+		if o.ID != a.ID && o.State != store.AgentRemoved && o.RepositoryID == a.RepositoryID && deref(o.WrapperBranch) == deref(a.WrapperBranch) {
 			return true
 		}
 	}
@@ -455,7 +480,7 @@ func (s *Service) yieldBlocked(ctx context.Context) {
 	for _, row := range order {
 		live := by[row]
 		for _, a := range live {
-			if a.RunState != store.RunRunning || a.WaitingSince == nil || !quietLongEnough(a, before, onAWait[a.ID]) || a.PendingText != nil {
+			if isStanding(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || !quietLongEnough(a, before, onAWait[a.ID]) || a.PendingText != nil {
 				continue
 			}
 			wanted := false
@@ -465,7 +490,7 @@ func (s *Service) yieldBlocked(ctx context.Context) {
 				}
 			}
 			for _, q := range queued {
-				if q.RepositoryID == a.RepositoryID {
+				if !isStanding(q) && q.RepositoryID == a.RepositoryID {
 					wanted = true
 				}
 			}
@@ -479,7 +504,7 @@ func (s *Service) yieldBlocked(ctx context.Context) {
 			continue
 		}
 		s.log().Info("an agent yielded its workspace", "agent", a.ID, "workspace", deref(idOf(a.WorkspaceID)))
-		s.announce(ctx, EventYielded, s.now(), a.RepositoryID, a.WorkID, &Placed{AgentID: a.ID.String(), WorkID: a.WorkID,
+		s.announce(ctx, EventYielded, s.now(), a.RepositoryID, deref(a.WorkID), &Placed{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
 			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID})
 		s.resumeYielded(ctx)
 		s.placeQueued(ctx)
@@ -535,7 +560,7 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 		}
 		s.log().Info("an agent read idle with no frame and no turn-ended report: treated as waiting", "agent", c.ID,
 			"since", *written.LastActivityAt)
-		s.relayActivity(ctx, written.WorkID, c.ID, true, causeStaleIdle, written.SessionID, *written.LastActivityAt)
+		s.relayActivity(ctx, deref(written.WorkID), c.ID, true, causeStaleIdle, written.SessionID, *written.LastActivityAt)
 		repaired = true
 	}
 	if repaired {
@@ -605,13 +630,13 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 			self := selfBlocked(a)
 			reason := NudgedIdle
 			if self {
-				a.PendingText, reason = ptr(SelfBlockedNudgeText(a.WorkID)), NudgedSelfBlocked
+				a.PendingText, reason = ptr(SelfBlockedNudgeText(deref(a.WorkID))), NudgedSelfBlocked
 			} else {
-				a.PendingText = ptr(NudgeText(a.WorkID))
+				a.PendingText = ptr(NudgeText(deref(a.WorkID)))
 			}
 			a.NudgedAt = &now
 			a.NudgeCount++
-			event = &Nudged{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+			event = &Nudged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: a.RepositoryID, NudgeCount: a.NudgeCount, Reason: reason}
 			return update(ctx, q, a)
 		})
@@ -630,8 +655,8 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 }
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
-	if a.State != store.AgentActive || (a.RunState != store.RunRunning && a.RunState != store.RunYielded) ||
-		a.StartRefusal != nil || a.WorkID == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
+	if isStanding(a) || a.State != store.AgentActive || (a.RunState != store.RunRunning && a.RunState != store.RunYielded) ||
+		a.StartRefusal != nil || deref(a.WorkID) == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false
 	}

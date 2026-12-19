@@ -98,8 +98,9 @@ func (f *fixture) agent(t *testing.T, branch, state, entityStatus string) uuid.U
 	t.Helper()
 	ctx := context.Background()
 	entity := "contract-00000001-9"
+	wid := uuid.NewString()
 	a, err := store.New(f.pool).InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: repoID,
-		WorkID: uuid.NewString(), EntityID: &entity, WrapperBranch: branch, Harness: store.HarnessClaude,
+		WorkID: &wid, EntityID: &entity, WrapperBranch: &branch, Harness: store.HarnessClaude,
 		EntityStatus: &entityStatus, CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

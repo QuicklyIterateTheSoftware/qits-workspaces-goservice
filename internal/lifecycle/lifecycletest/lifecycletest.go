@@ -510,8 +510,9 @@ func (e *Env) Names() []string {
 func (e *Env) Agent(t testing.TB, id uuid.UUID, rowID int64, entity string, withCommand bool) uuid.UUID {
 	t.Helper()
 	q := store.New(e.Service.DB)
+	workID, branch := uuid.NewString(), "ticket/"+entity
 	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: RepoID,
-		WorkID: uuid.NewString(), EntityID: &entity, WrapperBranch: "ticket/" + entity, Harness: store.HarnessClaude,
+		WorkID: &workID, EntityID: &entity, WrapperBranch: &branch, Harness: store.HarnessClaude,
 		CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

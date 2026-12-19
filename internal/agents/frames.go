@@ -179,7 +179,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 			a.RunState = store.RunRunning
 			placedIfNot(&a, when)
 			busyAgain = true
-			woke = &Resumed{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+			woke = &Resumed{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: a.RepositoryID, Reason: ResumedWorksAgain}
 			s.log().Info("an agent works again", "agent", a.ID, "workspace", rowID)
 		}
@@ -208,8 +208,8 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	}
 	if relay != nil {
 		waiting := *awaitingInput
-		s.relayActivity(ctx, relay.WorkID, id, waiting, hookEvent, sessionID, when)
-		e := &ActivityChanged{AgentID: id.String(), WorkID: relay.WorkID, WorkspaceID: idOf(relay.WorkspaceID),
+		s.relayActivity(ctx, deref(relay.WorkID), id, waiting, hookEvent, sessionID, when)
+		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(relay.WorkID), WorkspaceID: idOf(relay.WorkspaceID),
 			RepositoryID: relay.RepositoryID, Activity: s.activityWord(id, waiting), At: instant(when)}
 		if p := s.projectOf(ctx, relay.RepositoryID); p != "" {
 			e.ProjectID = &p
@@ -217,7 +217,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		if waiting {
 			e.WaitingSince = ptr(instant(when))
 		}
-		s.announce(ctx, EventActivityChanged, when, relay.RepositoryID, relay.WorkID, e)
+		s.announce(ctx, EventActivityChanged, when, relay.RepositoryID, deref(relay.WorkID), e)
 		s.reevaluate(ctx, id)
 	}
 	if (awaitingInput != nil && *awaitingInput) || busyAgain {
@@ -261,8 +261,8 @@ func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonprot
 		at = *m.At
 	}
 	stoppedBy := nonBlank(m.StoppedBy)
-	s.announce(ctx, EventHarnessExited, at, a.RepositoryID, a.WorkID, &HarnessExited{
-		AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID,
+	s.announce(ctx, EventHarnessExited, at, a.RepositoryID, deref(a.WorkID), &HarnessExited{
+		AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID,
 		CommandID: nonBlank(m.CommandID), Status: nonBlank(m.Status), ExitCode: m.ExitCode, StoppedBy: stoppedBy,
 		RemoteSession: nonBlank(m.RemoteSession), RemoteArchive: nonBlank(m.RemoteArchive)})
 	if a.RunState == store.RunRunning && a.State != store.AgentRemoved && a.WorkspaceID != nil &&
@@ -295,7 +295,12 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		}
 		s.unaskedExits[id] = unaskedExit{sessionID: deref(a.SessionID), at: now}
 		s.mu.Unlock()
-		a.RunState = store.RunYielded
+		if isStanding(a) {
+			// Standing agents stay RUNNING so the scheduler automatically restarts and resumes.
+			a.RunState = store.RunRunning
+		} else {
+			a.RunState = store.RunYielded
+		}
 		if a.WaitingSince != nil {
 			a.WaitingSince = nil
 			wasWaiting = true
@@ -307,15 +312,15 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		return
 	}
 	s.forget(id)
-	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", store.RunRunning, store.RunYielded)
+	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", store.RunRunning, row.RunState)
 	if wasWaiting {
-		s.relayActivity(ctx, row.WorkID, id, false, causeHarnessDied, row.SessionID, now)
-		e := &ActivityChanged{AgentID: id.String(), WorkID: row.WorkID, WorkspaceID: idOf(row.WorkspaceID),
+		s.relayActivity(ctx, deref(row.WorkID), id, false, causeHarnessDied, row.SessionID, now)
+		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
 			RepositoryID: row.RepositoryID, Activity: s.activityWord(id, false), At: instant(now)}
 		if p := s.projectOf(ctx, row.RepositoryID); p != "" {
 			e.ProjectID = &p
 		}
-		s.announce(ctx, EventActivityChanged, now, row.RepositoryID, row.WorkID, e)
+		s.announce(ctx, EventActivityChanged, now, row.RepositoryID, deref(row.WorkID), e)
 	}
 	s.settled(ctx, *row)
 	s.Kick()
@@ -446,7 +451,7 @@ func (s *Service) relayEnded(ctx context.Context, workID, cause string, sessionI
 }
 
 func (s *Service) relay(ctx context.Context, workID string, waiting bool, cause string, on, sessionID *string, at time.Time) {
-	if s.Projects == nil {
+	if s.Projects == nil || strings.TrimSpace(workID) == "" {
 		return
 	}
 	if err := s.Projects.ReportWaiting(ctx, workID, Waiting{Waiting: waiting, Cause: cause, SessionID: sessionID,

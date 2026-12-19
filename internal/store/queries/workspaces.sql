@@ -10,6 +10,15 @@ select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'S
 from next
 returning *;
 
+-- name: InsertStandingSlot :one
+-- A dedicated ACTIVE, STOPPED slot for a standing project agent (qits-4213).
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, standing, causation_id)
+select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
+       sqlc.narg(causation_id)::uuid
+from next
+returning *;
+
 -- name: GetWorkspace :one
 select * from workspace where id = $1;
 

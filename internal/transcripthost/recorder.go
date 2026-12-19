@@ -134,12 +134,14 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 				projectID = &slug
 			}
 		}
-		if q := r.Twins.WorkQualifiedID(ctx, workID); q != "" {
-			qualified = &q
+		if workID != nil && *workID != "" {
+			if q := r.Twins.WorkQualifiedID(ctx, *workID); q != "" {
+				qualified = &q
+			}
 		}
 	}
 	for _, k := range order {
-		p := usageRecorded{AgentID: agent.ID.String(), WorkID: &workID, WorkspaceID: workspaceID, ProjectID: projectID,
+		p := usageRecorded{AgentID: agent.ID.String(), WorkID: workID, WorkspaceID: workspaceID, ProjectID: projectID,
 			SessionID: session, WorkQualifiedID: qualified}
 		if k.named {
 			m := k.model

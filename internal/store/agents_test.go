@@ -16,8 +16,8 @@ import (
 func newAgent(t *testing.T, q *store.Queries, work string, minute int) store.AgentWorktree {
 	t.Helper()
 	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{
-		ID: uuid.New(), RepositoryID: "wrapper", WorkID: work, EntityID: ptr("qits-" + work),
-		WrapperBranch: "ticket/" + work, Harness: store.HarnessClaude, PendingText: ptr("go"),
+		ID: uuid.New(), RepositoryID: "wrapper", WorkID: ptr(work), EntityID: ptr("qits-" + work),
+		WrapperBranch: ptr("ticket/" + work), Harness: store.HarnessClaude, PendingText: ptr("go"),
 		CreatedAt: at(minute), QueuedAt: ptr(at(minute)),
 	})
 	must(t, "insert agent "+work, err)
@@ -45,14 +45,18 @@ func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 		AttentionWaitID: a.AttentionWaitID, PlacedAt: a.PlacedAt, StartedAt: a.StartedAt,
 		QueuedAt: a.QueuedAt, ProvisionFailures: a.ProvisionFailures,
 		ProvisionFailureCause: a.ProvisionFailureCause, ProvisionFailureSlots: a.ProvisionFailureSlots,
-		RemovedAt: a.RemovedAt,
+		RemovedAt: a.RemovedAt, Surface: a.Surface, Description: a.Description,
 	}
 }
 
 func save(t *testing.T, q *store.Queries, a store.AgentWorktree) {
 	t.Helper()
 	if n, err := q.UpdateAgent(context.Background(), agentUpdate(a)); err != nil || n != 1 {
-		t.Fatalf("update agent %s: %d %v", a.WorkID, n, err)
+		wid := ""
+		if a.WorkID != nil {
+			wid = *a.WorkID
+		}
+		t.Fatalf("update agent %s: %d %v", wid, n, err)
 	}
 }
 
@@ -93,7 +97,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	running.ProvisionFailures, running.ProvisionFailureSlots = 2, ptr("1,2")
 	save(t, q, running)
 	obsolete := newAgent(t, q, "w2-old", 0)
-	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = "w2", store.AgentObsolete, ptr(at(9))
+	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = ptr("w2"), store.AgentObsolete, ptr(at(9))
 	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, store.RunYielded
 	obsolete.StartedWorkspaceID = &slot.ID
 	obsolete.CommandID = ptr("cmd-old")
@@ -101,7 +105,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	obsolete.BranchConsumedAt = ptr(at(8))
 	save(t, q, obsolete)
 	removed := newAgent(t, q, "w2-gone", 3)
-	removed.WorkID, removed.State, removed.RemovedAt = "w2", store.AgentRemoved, ptr(at(10))
+	removed.WorkID, removed.State, removed.RemovedAt = ptr("w2"), store.AgentRemoved, ptr(at(10))
 	removed.WorkspaceID, removed.RunState = &slot.ID, store.RunStopped
 	removed.CommissionedTokenID, removed.CommissionedTokenSubject = ptr("tok-gone"), ptr("tok-agent-gone")
 	save(t, q, removed)
@@ -122,13 +126,13 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 		t.Fatalf("an unknown agent: %v", err)
 	}
 
-	if a, err := q.FindActiveAgentByWork(ctx, "w2"); err != nil || a.ID != running.ID {
+	if a, err := q.FindActiveAgentByWork(ctx, ptr("w2")); err != nil || a.ID != running.ID {
 		t.Fatalf("active by work: %v %v", a.ID, err)
 	}
-	live, err := q.ListLiveAgentsByWork(ctx, "w2")
+	live, err := q.ListLiveAgentsByWork(ctx, ptr("w2"))
 	must(t, "live by work", err)
 	sameAgents(t, "live by work, ACTIVE first", live, running, obsolete)
-	gone, err := q.ListRemovedAgentsByWork(ctx, "w2")
+	gone, err := q.ListRemovedAgentsByWork(ctx, ptr("w2"))
 	must(t, "removed by work", err)
 	sameAgents(t, "removed by work", gone, removed)
 	byWorks, err := q.ListAgentsByWorks(ctx, []string{"w1", "w2"})
@@ -168,7 +172,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	obsoleteList, err := q.ListObsoleteAgents(ctx)
 	must(t, "obsolete", err)
 	sameAgents(t, "obsolete", obsoleteList, obsolete)
-	onBranch, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: "wrapper", WrapperBranch: "ticket/w2"})
+	onBranch, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: "wrapper", WrapperBranch: ptr("ticket/w2")})
 	must(t, "by wrapper branch", err)
 	sameAgents(t, "by wrapper branch", onBranch, running)
 	byStatus, err := q.ListActiveAgentsByEntityStatus(ctx, "implementing")
@@ -211,10 +215,10 @@ func TestAgentChecks(t *testing.T) {
 	a := newAgent(t, q, "w1", 1)
 
 	_, err := q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
-		WorkID: "w1", WrapperBranch: "b", Harness: store.HarnessKimi, CreatedAt: at(2)})
+		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: store.HarnessKimi, CreatedAt: at(2)})
 	refused(t, "a second ACTIVE agent of a work item", err, uniqueViolation, "uq_agent_worktree_active_work")
 	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
-		WorkID: "w9", WrapperBranch: "b", Harness: "CODEX", CreatedAt: at(2)})
+		WorkID: ptr("w9"), WrapperBranch: ptr("b"), Harness: "CODEX", CreatedAt: at(2)})
 	refused(t, "an unknown harness", err, checkViolation, "ck_agent_worktree_harness")
 
 	bad := a

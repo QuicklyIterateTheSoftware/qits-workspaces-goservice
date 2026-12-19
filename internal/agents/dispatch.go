@@ -117,9 +117,9 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	now := s.now()
 	a := store.AgentWorktree{}
 	s.applyFacts(&a, r.Facts, nil, nil)
-	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID, WorkID: workID,
+	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID, WorkID: &workID,
 		EntityID: trimmed(r.EntityID), TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
-		WrapperBranch: branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
+		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx)})
 	if err != nil {
@@ -211,7 +211,7 @@ type foundAgent struct {
 // not revived. Java answers either: a caller bound to the repository's
 // project would reach another project's agent through its work id.
 func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositoryID string) (foundAgent, bool, error) {
-	active, err := s.q.FindActiveAgentByWork(ctx, workID)
+	active, err := s.q.FindActiveAgentByWork(ctx, &workID)
 	if err == nil {
 		if active.RepositoryID != repositoryID {
 			return foundAgent{}, false, otherRepository(workID)
@@ -223,12 +223,12 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositor
 	}
 	var revived *uuid.UUID
 	err = s.tx(ctx, func(q *store.Queries) error {
-		live, err := q.ListLiveAgentsByWork(ctx, workID)
+		live, err := q.ListLiveAgentsByWork(ctx, &workID)
 		if err != nil || len(live) == 0 {
 			return err
 		}
 		a, found, err := lockAgent(ctx, q, live[0].ID)
-		if err != nil || !found || a.State != store.AgentObsolete || a.WrapperBranch != branch || a.RepositoryID != repositoryID {
+		if err != nil || !found || a.State != store.AgentObsolete || deref(a.WrapperBranch) != branch || a.RepositoryID != repositoryID {
 			return err
 		}
 		a.State = store.AgentActive
@@ -241,7 +241,7 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositor
 		return update(ctx, q, a)
 	})
 	if err != nil {
-		winner, again := s.q.FindActiveAgentByWork(ctx, workID)
+		winner, again := s.q.FindActiveAgentByWork(ctx, &workID)
 		if again != nil {
 			return foundAgent{}, false, err
 		}
@@ -273,7 +273,7 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 			return err
 		}
 		s.applyFacts(&a, r.Facts, nil, nil)
-		if b := trimSpace(r.WrapperBranch); b != "" && b == a.WrapperBranch {
+		if b := trimSpace(r.WrapperBranch); b != "" && b == deref(a.WrapperBranch) {
 			clearConsumed(&a)
 		}
 		if isDropped(a.EntityStatus) {
@@ -376,7 +376,7 @@ func (s *Service) DeliverToWork(ctx context.Context, workID, text string, compac
 	if trimSpace(text) == "" {
 		return Delivery{}, badRequest("A turn needs text.")
 	}
-	live, err := s.q.ListLiveAgentsByWork(ctx, workID)
+	live, err := s.q.ListLiveAgentsByWork(ctx, &workID)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -476,7 +476,7 @@ func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, err
 	}
 	s.audit(a, "stopped", by, before, store.RunStopped)
 	if before != store.RunStopped {
-		s.announce(ctx, EventStopped, s.now(), a.RepositoryID, a.WorkID, &Stopped{AgentID: id.String(), WorkID: a.WorkID,
+		s.announce(ctx, EventStopped, s.now(), a.RepositoryID, deref(a.WorkID), &Stopped{AgentID: id.String(), WorkID: deref(a.WorkID),
 			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: by, Previous: before})
 		s.settled(ctx, a)
 	}
@@ -558,7 +558,7 @@ func (s *Service) Yield(ctx context.Context, id uuid.UUID, by string) (Agent, er
 		return Agent{}, conflict(CodeNotRunning, "Only a running agent yields; this one is "+state+".")
 	}
 	s.audit(a, "yielded", by, store.RunRunning, store.RunYielded)
-	s.announce(ctx, EventYielded, s.now(), a.RepositoryID, a.WorkID, &Placed{AgentID: id.String(), WorkID: a.WorkID,
+	s.announce(ctx, EventYielded, s.now(), a.RepositoryID, deref(a.WorkID), &Placed{AgentID: id.String(), WorkID: deref(a.WorkID),
 		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID})
 	s.settled(ctx, a)
 	s.Kick()
@@ -676,11 +676,11 @@ func (s *Service) MarkBlocked(ctx context.Context, workID string, blocked bool, 
 func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string, blockedOnly bool) (EntityMark, error) {
 	var live []store.AgentWorktree
 	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListLiveAgentsByWork(ctx, workID)
+		rows, err := q.ListLiveAgentsByWork(ctx, &workID)
 		if err != nil {
 			return err
 		}
-		removed, err := q.ListRemovedAgentsByWork(ctx, workID)
+		removed, err := q.ListRemovedAgentsByWork(ctx, &workID)
 		if err != nil {
 			return err
 		}
@@ -765,7 +765,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 	var open []string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repositoryID, WrapperBranch: branch})
+		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repositoryID, WrapperBranch: &branch})
 		if err != nil {
 			return err
 		}
@@ -782,7 +782,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 				open = append(open, a.ID.String())
 			} else {
 				a.State, a.ObsoleteAt = store.AgentObsolete, &now
-				obsolete = append(obsolete, &Obsolete{AgentID: a.ID.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID),
+				obsolete = append(obsolete, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 					RepositoryID: a.RepositoryID, Branch: branch, Version: version, CommitSha: sha})
 			}
 			if err := update(ctx, q, a); err != nil {
@@ -818,6 +818,9 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	}
 	if a.State == store.AgentRemoved {
 		return s.view(ctx, a)
+	}
+	if isStanding(a) && a.State == store.AgentActive && !force {
+		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
 	harnessStopped := false
 	if a.WorkspaceID != nil && s.Daemon != nil {
@@ -871,7 +874,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		}
 		token = deref(a.CommissionedTokenID)
 		subject := deref(a.CommissionedTokenSubject)
-		if a.WaitingSince != nil {
+		if a.WaitingSince != nil && a.WorkID != nil {
 			others, err := q.ListLiveAgentsByWork(ctx, a.WorkID)
 			if err != nil {
 				return err
@@ -896,7 +899,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 			return err
 		}
 		sessionID = a.SessionID
-		event = &Removed{AgentID: id.String(), WorkID: a.WorkID, WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID,
+		event = &Removed{AgentID: id.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID,
 			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by, TokenSubject: subject}
 		return update(ctx, q, a)
 	})

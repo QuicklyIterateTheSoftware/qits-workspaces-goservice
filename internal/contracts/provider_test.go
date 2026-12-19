@@ -344,7 +344,11 @@ type fakeTokens struct{}
 func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string) (lifecycle.Token, error) {
 	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret", Subject: "tok-agent-" + agentID}, nil
 }
-func (fakeTokens) Delete(context.Context, string) {}
+func (fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, _ []string) (lifecycle.Token, error) {
+	return lifecycle.Token{ID: "tok-sa-" + slug + "-" + name, Value: "secret", Subject: "tok-project-agent-" + slug + "-" + name}, nil
+}
+func (fakeTokens) SyncTokenGitRefs(context.Context, string, []string) error { return nil }
+func (fakeTokens) Delete(context.Context, string)                           {}
 
 // fakeProjects is qits-projects as the agents ask it.
 type fakeProjects struct {
@@ -367,6 +371,10 @@ func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Reposi
 }
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
 	return map[string]string{projectID: "contract-qits"}, nil
+}
+func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) { return nil, nil }
+func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
+	return nil, nil
 }
 
 // fakeItems is qits-projects' work items as the waits read them (Java FakeWorkItemLookup).

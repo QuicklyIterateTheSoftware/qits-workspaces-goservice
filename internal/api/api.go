@@ -158,6 +158,7 @@ var workspaceEventsController = Table{"WorkspaceEventsController", []Route{
 // AgentController: /agents. Class: people.
 var agentController = Table{"AgentController", []Route{
 	{Method: "GET", Path: prefix + "/agents", Roles: readersAndSystem, Task: taskAgents},
+	{Method: "GET", Path: prefix + "/agents/me", Roles: readersAndSystem, Task: taskAgents},
 	{Method: "GET", Path: prefix + "/agents/{id}", Roles: readersAndSystem, Task: taskAgents},
 	{Method: "POST", Path: prefix + "/agents", Roles: people, Task: taskAgents},
 	{Method: "POST", Path: prefix + "/agents/{id}/discard", Roles: people, Task: taskAgents},

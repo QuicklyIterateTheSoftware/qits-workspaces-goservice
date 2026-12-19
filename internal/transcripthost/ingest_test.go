@@ -72,8 +72,9 @@ func slot(t *testing.T, db store.DBTX) int64 {
 func agent(t *testing.T, db store.DBTX, row int64, command string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
+	w, b := "w-"+id.String(), "ticket/w-"+id.String()
 	if _, err := store.New(db).InsertAgent(t.Context(), store.InsertAgentParams{ID: id, RepositoryID: "repo-transcripts",
-		WorkID: "w-" + id.String(), WrapperBranch: "ticket/w-" + id.String(), Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+		WorkID: &w, WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	var cmd *string
