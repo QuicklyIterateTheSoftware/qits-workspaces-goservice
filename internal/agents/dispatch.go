@@ -452,12 +452,27 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 
 // Stop stops the agent: its harness stops, its worktree and slot stay.
 func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
+	if _, err := s.stopWhen(ctx, id, by, nil); err != nil {
+		return Agent{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// stopWhen stops the agent's harness and writes it STOPPED, when may (nil:
+// always) still holds for its row under the lock. It tells whether the agent
+// was stopped.
+func (s *Service) stopWhen(ctx context.Context, id uuid.UUID, by string, may func(store.AgentWorktree) bool) (bool, error) {
 	var before string
 	var a store.AgentWorktree
+	refused := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, id)
 		if err != nil {
 			return err
+		}
+		if may != nil && !may(row) {
+			refused = true
+			return nil
 		}
 		before = row.RunState
 		row.RunState = store.RunStopped
@@ -465,8 +480,8 @@ func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, err
 		a = row
 		return update(ctx, q, row)
 	})
-	if err != nil {
-		return Agent{}, err
+	if err != nil || refused {
+		return false, err
 	}
 	s.forget(id)
 	if before != store.RunStopped && before != store.RunQueued && a.WorkspaceID != nil {
@@ -480,7 +495,7 @@ func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, err
 			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: by, Previous: before})
 		s.settled(ctx, a)
 	}
-	return s.Get(ctx, id)
+	return true, nil
 }
 
 // Restart starts the agent's harness again.

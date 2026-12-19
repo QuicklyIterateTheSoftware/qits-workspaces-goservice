@@ -264,7 +264,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		// A STOPPED slot is not started for the check: it would queue for a
 		// lease and take the next free one with nobody to work in it
 		// (qits-3965). The check runs once the slot is up for another reason.
-		s.skip(ctx, a, DeferredDaemonNotConnected, "workspace "+itoa(w.ID)+"'s daemon is not connected ("+w.RuntimeStatus+")", false)
+		s.deferIdle(ctx, a, idleBefore, DeferredDaemonNotConnected, "workspace "+itoa(w.ID)+"'s daemon is not connected ("+w.RuntimeStatus+")", false)
 		return
 	}
 	answer := s.checkCleanup(ctx, w.ID, a.ID)
@@ -273,7 +273,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		return
 	}
 	if !answer.found {
-		s.skip(ctx, a, DeferredCheckUnanswered, "its cleanup check went unanswered: "+answer.detail, true)
+		s.deferIdle(ctx, a, idleBefore, DeferredCheckUnanswered, "its cleanup check went unanswered: "+answer.detail, true)
 		return
 	}
 	check := answer.check
@@ -282,7 +282,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		return
 	}
 	if check.clean && !check.delivered && !isDropped(status) {
-		s.skip(ctx, a, DeferredInRelease, "its work is in a release that has not reached the default branch: "+
+		s.deferIdle(ctx, a, idleBefore, DeferredInRelease, "its work is in a release that has not reached the default branch: "+
 			describeInRelease(check), false)
 		return
 	}
@@ -301,7 +301,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 			return
 		case outcomeRefused:
 		default:
-			s.skip(ctx, a, DeferredRemovalUnanswered, "its removal was answered "+string(removed), removed == outcomeUnreachable)
+			s.deferIdle(ctx, a, idleBefore, DeferredRemovalUnanswered, "its removal was answered "+string(removed), removed == outcomeUnreachable)
 			return
 		}
 	}
@@ -312,7 +312,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 	}
 	promptAgain := a.CleanupPromptedAt == nil || (a.LastActivityAt != nil && a.LastActivityAt.After(*a.CleanupPromptedAt))
 	if !promptAgain {
-		s.skip(ctx, a, DeferredLeftoverWorkPrompted, "it holds leftover work, was prompted to clean up and has not worked since", false)
+		s.deferIdle(ctx, a, idleBefore, DeferredLeftoverWorkPrompted, "it holds leftover work, was prompted to clean up and has not worked since", false)
 		return
 	}
 	prompt := CleanupPrompt
@@ -329,6 +329,44 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		return update(ctx, q, row)
 	}))
 	s.log().Info("an agent has leftover work; it is prompted to clean up", "agent", a.ID)
+}
+
+// cleanupStoppedBy names the cleanup sweep as who stopped an agent.
+const cleanupStoppedBy = "the cleanup sweep"
+
+// deferIdle is skip for an idle OBSOLETE agent the sweep leaves in place with
+// nothing more to do: its harness is stopped too, so its slot can give its
+// lease back through releaseStoppedSlots (qits-4223). An agent whose harness
+// is busy, that has a turn to hear or that was active within CleanupIdle
+// keeps running.
+func (s *Service) deferIdle(ctx context.Context, a store.AgentWorktree, idleBefore time.Time, reason, detail string, warn bool) {
+	s.skip(ctx, a, reason, detail, warn)
+	if a.RunState != store.RunRunning {
+		return
+	}
+	stopped, err := s.stopWhen(ctx, a.ID, cleanupStoppedBy, func(row store.AgentWorktree) bool {
+		return s.idleObsolete(row, idleBefore)
+	})
+	if err != nil {
+		s.warn("cleanup stop", err)
+		return
+	}
+	if stopped {
+		s.log().Info("cleanup stopped an idle obsolete agent it leaves in place ("+reason+"): "+detail, "agent", a.ID)
+	}
+}
+
+// idleObsolete: an OBSOLETE, RUNNING agent with no turn to hear, no busy
+// harness (background work counts as busy) and no activity since idleBefore.
+func (s *Service) idleObsolete(a store.AgentWorktree, idleBefore time.Time) bool {
+	if a.State != store.AgentObsolete || isStanding(a) || a.RunState != store.RunRunning || a.PendingText != nil {
+		return false
+	}
+	if a.LastActivityAt != nil && a.LastActivityAt.After(idleBefore) {
+		return false
+	}
+	st, ok := s.activity.reportedOf(a.ID.String())
+	return !ok || st != ActivityBusy
 }
 
 // skip says why the sweep left an OBSOLETE agent alone, once per agent and

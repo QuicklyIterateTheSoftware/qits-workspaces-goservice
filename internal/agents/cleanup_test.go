@@ -561,3 +561,155 @@ func TestTheLifecyclePortKicksAndReevaluates(t *testing.T) {
 	port.LoginsChanged()
 	e.idle()
 }
+
+// obsoleteRunningIn is an OBSOLETE but still RUNNING agent of a DONE item,
+// idle long enough, whose cleanup check answers body: qits-4159's agent
+// (qits-4223).
+func (e *env) obsoleteRunningIn(workID, body string) (string, int64) {
+	e.t.Helper()
+	id, slot := e.placed(workID, "go")
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunRunning, nil
+	})
+	e.cleanupAnswers(body)
+	e.idleLongAgo(id)
+	return id, slot
+}
+
+func (e *env) stoppedSlots() []int64 {
+	var stops []int64
+	e.life.read(func(f *fakeLife) { stops = slices.Clone(f.stops) })
+	return stops
+}
+
+// qits-4223: an idle OBSOLETE agent the sweep leaves in place, its work in a
+// release that will never reach main, is stopped, and its slot gives its
+// lease back after the grace. Every pass covers it, so one already stuck
+// OBSOLETE and RUNNING is caught the same way.
+func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeaseBack(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+	id, slot := e.obsoleteRunningIn("w-obsolete-in-release",
+		`{"clean":true,"delivered":false,"inRelease":[{"repository":"qits-release-service","branch":"ticket/w-obsolete-in-release","commits":1}]}`)
+	e.daemon.forget()
+	e.pass()
+	r := e.row(id)
+	if r.State != store.AgentObsolete || r.RunState != store.RunStopped {
+		t.Fatalf("an idle obsolete agent left in place keeps running: %+v", r)
+	}
+	if len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)) != 1 {
+		t.Fatal("its harness was not stopped on its daemon")
+	}
+	if len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+		t.Fatal("work in a release was deleted")
+	}
+	stopped := e.payloads(agents.EventStopped)
+	if len(stopped) != 1 || stopped[0]["agentId"] != id || stopped[0]["by"] != "the cleanup sweep" ||
+		stopped[0]["previous"] != store.RunRunning {
+		t.Fatalf("AgentStopped %v", stopped)
+	}
+	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) == 0 ||
+		deferred[len(deferred)-1]["reason"] != agents.DeferredInRelease {
+		t.Fatalf("AgentCleanupDeferred %v", deferred)
+	}
+	if slices.Contains(e.stoppedSlots(), slot) {
+		t.Fatal("stopped inside the grace")
+	}
+	time.Sleep(80 * time.Millisecond)
+	e.pass()
+	if !slices.Contains(e.stoppedSlots(), slot) {
+		t.Fatalf("the slot did not give its lease back: %v", e.stoppedSlots())
+	}
+	if e.row(id).State != store.AgentObsolete {
+		t.Fatal("giving the lease back removes no agent")
+	}
+	if n := len(e.payloads(agents.EventStopped)); n != 1 {
+		t.Fatalf("stopped %d times", n)
+	}
+}
+
+// qits-4223: an agent prompted to clean up its leftover work that has not
+// worked since is stopped, not left running for good.
+func TestAnIdleObsoleteAgentPromptedForLeftoverWorkIsStoppedOnceIdle(t *testing.T) {
+	e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+	id, slot := e.obsoleteRunningIn("w-obsolete-leftover",
+		`{"clean":false,"dirty":["qits-ci-service"],"unpushed":[]}`)
+	e.setAgent(id, func(a *store.AgentWorktree) { a.CleanupPromptedAt = ptr(time.Now().Add(-30 * time.Minute)) })
+	e.daemon.forget()
+	e.pass()
+	r := e.row(id)
+	if r.State != store.AgentObsolete || r.RunState != store.RunStopped {
+		t.Fatalf("a prompted, idle obsolete agent keeps running: %+v", r)
+	}
+	if len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+		t.Fatal("prompted again or its leftover work deleted")
+	}
+	if s := e.payloads(agents.EventStopped); len(s) != 1 || s[0]["by"] != "the cleanup sweep" {
+		t.Fatalf("AgentStopped %v", s)
+	}
+	time.Sleep(80 * time.Millisecond)
+	e.pass()
+	if !slices.Contains(e.stoppedSlots(), slot) {
+		t.Fatalf("the slot did not give its lease back: %v", e.stoppedSlots())
+	}
+}
+
+// qits-4223: a first leftover-work prompt is a turn to hear: the agent gets
+// it and is not stopped while it is pending.
+func TestAnObsoleteAgentWithLeftoverWorkGetsItsPromptBeforeAnyStop(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.obsoleteRunningIn("w-obsolete-first-prompt", `{"clean":false,"dirty":["qits-ci-service"],"unpushed":[]}`)
+	e.daemon.forget()
+	e.pass()
+	r := e.row(id)
+	if r.CleanupPromptedAt == nil || r.RunState == store.RunStopped {
+		t.Fatalf("not prompted first: %+v", r)
+	}
+	if len(e.payloads(agents.EventStopped)) != 0 {
+		t.Fatal("stopped before it heard its prompt")
+	}
+}
+
+// qits-4223: an OBSOLETE agent that is busy, has a turn to hear or was
+// active lately keeps running, and its slot keeps its lease.
+func TestAnObsoleteAgentThatIsBusyOrHasATurnToHearIsNotStopped(t *testing.T) {
+	inRelease := func(w string) string {
+		return `{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/` + w + `","commits":1}]}`
+	}
+	cases := map[string]func(e *env, id string, slot int64) string{
+		"harness busy": func(e *env, id string, slot int64) string {
+			e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+			e.idleLongAgo(id)
+			return inRelease("w-busy-harness")
+		},
+		"busy in the background": func(e *env, id string, slot int64) string {
+			return `{"clean":false,"busy":true,"dirty":["x"]}`
+		},
+		"turn pending": func(e *env, id string, slot int64) string {
+			e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr("clean up") })
+			return inRelease("w-turn-pending")
+		},
+		"recently active": func(e *env, id string, slot int64) string {
+			e.setAgent(id, func(a *store.AgentWorktree) { a.LastActivityAt = ptr(time.Now()) })
+			return inRelease("w-recently-active")
+		},
+	}
+	for name, setUp := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *configAgents) { c.StoppedSlotReleaseAfter = 50 * time.Millisecond })
+			id, slot := e.obsoleteRunningIn("w-not-stopped", inRelease("w-not-stopped"))
+			e.cleanupAnswers(setUp(e, id, slot))
+			e.pass()
+			time.Sleep(80 * time.Millisecond)
+			e.pass()
+			if r := e.row(id); r.RunState != store.RunRunning || r.State != store.AgentObsolete {
+				t.Fatalf("touched: %+v", r)
+			}
+			if len(e.payloads(agents.EventStopped)) != 0 {
+				t.Fatal("announced stopped")
+			}
+			if slices.Contains(e.stoppedSlots(), slot) {
+				t.Fatal("its slot gave its lease back")
+			}
+		})
+	}
+}
