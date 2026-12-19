@@ -360,27 +360,6 @@ func TestARestartOfARunningAgentStartsItsHarnessAgainOnItsSession(t *testing.T) 
 	}
 }
 
-func TestOnlyARunningAgentYieldsAndItsHarnessKeepsRunning(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	e.leaseWaits()
-	id, _ := e.placedOn(t, "w-yield")
-	queued := e.dispatch("w-yield-queued", "go")
-	_, err := e.svc.Yield(ctx, uuid.MustParse(queued.Agent.AgentID), "alice")
-	refusal(t, err, http.StatusConflict)
-	e.daemon.forget()
-	a, err := e.svc.Yield(ctx, uuid.MustParse(id), "alice")
-	if err != nil || a.RunState != store.RunYielded {
-		t.Fatalf("%+v %v", a, err)
-	}
-	if len(e.daemon.callsTo(http.MethodPost, "/yield")) != 0 {
-		t.Fatal("a yield frees the slot only; the harness keeps running")
-	}
-	if !slices.Contains(e.events(), agents.EventYielded) {
-		t.Fatalf("events %v", e.events())
-	}
-}
-
 // placedOn places an agent while a lease waits elsewhere: on a slot made
 // for it by hand.
 func (e *env) placedOn(t *testing.T, workID string) (string, int64) {

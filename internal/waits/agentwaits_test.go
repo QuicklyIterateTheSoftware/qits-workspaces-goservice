@@ -1,8 +1,7 @@
 package waits
 
 // Java AgentWaitsTest, case by case, on the embedded Postgres. The cases that
-// need the agent machinery of qits-3344 (resumeYielded, yieldBlocked,
-// onActivity, the agent view's waitingOn, resolveReleasedBranch) are not here.
+// need the agent machinery of qits-3344 (onActivity, the agent view's waitingOn, resolveReleasedBranch) are not here.
 
 import (
 	"encoding/json"

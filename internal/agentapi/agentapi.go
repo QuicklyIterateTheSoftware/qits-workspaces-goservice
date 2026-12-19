@@ -44,7 +44,6 @@ func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
 		"POST " + prefix + "/agents/{id}/interrupt":      h.agent(h.bound(h.interrupt)),
 		"POST " + prefix + "/agents/{id}/stop":           h.agent(h.bound(h.stop)),
 		"POST " + prefix + "/agents/{id}/restart":        h.agent(h.bound(h.restart)),
-		"POST " + prefix + "/agents/{id}/yield":          h.agent(h.yield),
 		"GET " + prefix + "/agents/{id}/active-process":  h.agent(h.activeProcess),
 		"POST " + prefix + "/agent-dispatches":           http.HandlerFunc(h.dispatch),
 		"POST " + prefix + "/agent-dispatches/delivery":  http.HandlerFunc(h.delivery),
@@ -473,22 +472,6 @@ func (h *handlers) stop(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 
 func (h *handlers) restart(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	a, err := h.s.Restart(r.Context(), id, principal(r))
-	h.answer(w, a, err)
-}
-
-// yield: an agent may yield only its own slot; anyone else is the desk's.
-func (h *handlers) yield(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	var err error
-	if agentOnly(r) {
-		err = h.s.RequireOwnAgent(r.Context(), id, subject(r))
-	} else {
-		err = h.requireAgent(r, id)
-	}
-	if err != nil {
-		h.fail(w, err)
-		return
-	}
-	a, err := h.s.Yield(r.Context(), id, principal(r))
 	h.answer(w, a, err)
 }
 

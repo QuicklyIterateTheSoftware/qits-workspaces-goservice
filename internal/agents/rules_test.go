@@ -94,7 +94,6 @@ func TestSlots(t *testing.T) {
 		{"no workspace, not queued", agent(store.RunStopped, false), nil, SlotNone},
 		{"placed in a queued workspace", agent(store.RunRunning, true), ws(store.RuntimeQueued, true), SlotQueued},
 		{"a target workspace holding its lease", agent(store.RunRunning, true), ws(store.RuntimeRunning, true), SlotHeld},
-		{"a yielded agent while the lease is held", agent(store.RunYielded, true), ws(store.RuntimeRunning, true), SlotHeld},
 		{"a failed workspace", agent(store.RunRunning, true), ws(store.RuntimeFailed, true), SlotNone},
 		{"stopped with no lease", agent(store.RunRunning, true), ws(store.RuntimeStopped, false), SlotNone},
 		{"gone", agent(store.RunRunning, true), nil, SlotNone},
@@ -127,7 +126,7 @@ func TestPhases(t *testing.T) {
 			t.Errorf("%s: %v %v %v", name, deref(r.phase), r.since, deref(r.detail))
 		}
 	}
-	for _, run := range []string{store.RunRunning, store.RunQueued, store.RunYielded, store.RunStopped} {
+	for _, run := range []string{store.RunRunning, store.RunQueued, store.RunStopped} {
 		a := running()
 		a.State, a.RunState = store.AgentRemoved, run
 		if phaseOf(a, nil, true, true, nil).phase != nil {
@@ -152,6 +151,12 @@ func TestPhases(t *testing.T) {
 
 	is("slot gone", phaseOf(running(), nil, false, false, nil), PhaseProvisioning, &placed, nil)
 	is("daemon not connected", phaseOf(running(), slot(store.RuntimeRunning, nil), false, false, nil), PhaseProvisioning, &placed, nil)
+	if r := phaseOf(running(), slot(store.RuntimeStopped, nil), false, false, nil); r.phase != nil {
+		t.Errorf("an agent whose workspace stopped under it has a phase: %v", deref(r.phase))
+	}
+	turn := running()
+	turn.PendingText = ptr("your answer")
+	is("a turn starts the stopped workspace", phaseOf(turn, slot(store.RuntimeStopped, nil), false, false, nil), PhaseProvisioning, &placed, nil)
 	is("provisioning carries the error", phaseOf(running(), slot(store.RuntimeProvisioning, ptr("pulling")), false, false, nil),
 		PhaseProvisioning, &placed, ptr("pulling"))
 
@@ -327,11 +332,11 @@ func TestAttentionIdleNoWait(t *testing.T) {
 	}
 	pending := attIdle(90)
 	pending.PendingText = ptr("You ended your turn with no open wait")
-	yielded, stopped := attIdle(90), attIdle(90)
-	yielded.RunState, stopped.RunState = store.RunYielded, store.RunStopped
+	stopped := attIdle(90)
+	stopped.RunState = store.RunStopped
 	noSource := attIdle(90)
 	noSource.EntityBlocked = ptr(true)
-	for name, a := range map[string]store.AgentWorktree{"pending": pending, "yielded": yielded, "stopped": stopped,
+	for name, a := range map[string]store.AgentWorktree{"pending": pending, "stopped": stopped,
 		"working": attAgent(), "a block with no source": noSource} {
 		if judge(a) != nil {
 			t.Errorf("%s needs attention", name)
@@ -422,7 +427,7 @@ func TestAttentionTargetLoginAbsent(t *testing.T) {
 		!got.since.Equal(out.Since) || got.waitID != nil {
 		t.Fatalf("%+v", got)
 	}
-	for _, run := range []string{store.RunQueued, store.RunYielded, store.RunStopped} {
+	for _, run := range []string{store.RunQueued, store.RunStopped} {
 		a := attAgent()
 		a.RunState = run
 		if evaluateAttention(a, nil, out, attNow, attConfig) != nil {

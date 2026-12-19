@@ -592,18 +592,9 @@
       "detail": "scalar", "reason": "scalar",
       "repoName": "scalar", "workQualifiedId": "scalar"
     },
-    "AgentYielded": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
-    },
     "AgentNudged": {
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
       "nudgeCount": "scalar", "reason": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
-    },
-    "AgentResumed": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "reason": "scalar",
       "repoName": "scalar", "workQualifiedId": "scalar"
     },
     "AgentStopped": {

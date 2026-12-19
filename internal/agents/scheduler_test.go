@@ -2,7 +2,6 @@ package agents_test
 
 import (
 	"context"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +14,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// Ported from Java AgentServiceTest: yields, turns, the daemon's frames,
+// Ported from Java AgentServiceTest: turns, the daemon's frames,
 // harness exits, nudges and the stale-idle repair.
 
 // frame sends an activity frame of agent from row's daemon.
@@ -34,7 +33,7 @@ func (e *env) quiet(id string, ago time.Duration) {
 	e.setAgent(id, func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = &at, &at })
 }
 
-func TestStoppingTheContainerYieldsItsRunningAgentAndATurnStartsTheSlotAgain(t *testing.T) {
+func TestStoppingTheContainerLeavesItsAgentRunningAndATurnStartsTheSlotAgain(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-stopped-slot", "go")
 	var before int
@@ -43,17 +42,15 @@ func TestStoppingTheContainerYieldsItsRunningAgentAndATurnStartsTheSlotAgain(t *
 	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
 	e.daemon.setLive(slot, false)
 	e.idle()
-	if r := e.row(id); r.RunState != store.RunYielded || e.svc.IsStarted(uuid.MustParse(id)) {
-		t.Fatalf("not yielded: %+v", r)
+	if r := e.row(id); r.RunState != store.RunRunning || e.svc.IsStarted(uuid.MustParse(id)) {
+		t.Fatalf("not left RUNNING and forgotten as started: %+v", r)
 	}
-	if len(e.payloads(agents.EventYielded)) != 1 {
-		t.Fatalf("events %v", e.events())
-	}
+	e.pass()
 	e.pass()
 	var starts int
 	e.life.read(func(f *fakeLife) { starts = len(f.starts) })
 	if starts != before {
-		t.Fatal("a yielded agent with nothing to hear starts no slot")
+		t.Fatal("a RUNNING agent with nothing to hear starts no stopped slot")
 	}
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr(`Your wait "ci" timed out.`) })
 	e.pass()
@@ -63,9 +60,8 @@ func TestStoppingTheContainerYieldsItsRunningAgentAndATurnStartsTheSlotAgain(t *
 	}
 }
 
-func TestAYieldOnlyFreesTheSlotAndTheHarnessKeepsRunning(t *testing.T) {
+func TestAWaitingAgentKeepsItsSlotToItselfAndAQueuedAgentGetsItsOwn(t *testing.T) {
 	e := newEnv(t)
-	ctx := context.Background()
 	id, slot := e.placed("w-first", "go")
 	e.leaseWaits()
 	queued := e.dispatch("w-second", "go")
@@ -73,88 +69,19 @@ func TestAYieldOnlyFreesTheSlotAndTheHarnessKeepsRunning(t *testing.T) {
 		t.Fatalf("the second agent was placed: %+v", queued.Agent)
 	}
 	e.quiet(id, time.Hour)
-	e.daemon.forget()
 	e.pass()
-	if r := e.row(id); r.RunState != store.RunYielded || !e.svc.IsStarted(uuid.MustParse(id)) {
+	e.pass()
+	if r := e.row(id); r.RunState != store.RunRunning || *r.WorkspaceID != slot {
 		t.Fatalf("first %+v", r)
 	}
-	if len(e.daemon.callsTo(http.MethodPost, "/yield")) != 0 {
-		t.Fatal("a yield makes no daemon call")
-	}
-	if r := e.row(queued.Agent.AgentID); r.RunState != store.RunRunning || *r.WorkspaceID != slot {
-		t.Fatalf("the queued agent did not take the yielded slot: %+v", r)
-	}
-	d, err := e.svc.DeliverToWork(ctx, "w-first", "your answer", false)
-	if err != nil || !d.Resumed || d.Detail != "The agent had yielded its workspace slot while it waited for input; it runs again "+
-		"and hears this now." {
-		t.Fatalf("%+v %v", d, err)
-	}
-	e.pass()
-	if e.row(id).RunState != store.RunRunning || !slices.Contains(e.daemon.turns(), "your answer") {
-		t.Fatalf("not resumed: %v", e.daemon.turns())
-	}
-	if !slices.Contains(e.events(), agents.EventResumed) {
-		t.Fatalf("events %v", e.events())
+	if r := e.row(queued.Agent.AgentID); r.RunState != store.RunQueued || r.WorkspaceID != nil {
+		t.Fatalf("the queued agent was put beside a waiting one: %+v", r)
 	}
 }
 
-func TestATurnJustTypedIntoAWaitingAgentIsNotYieldedFromUnderIt(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	id, _ := e.placed("w-typed-yield", "go")
-	e.quiet(id, time.Hour)
-	if _, err := e.svc.DeliverToWork(ctx, "w-typed-yield", "your answer", false); err != nil {
-		t.Fatal(err)
-	}
-	e.pass()
-	if r := e.row(id); r.PendingText != nil || r.WaitingSince == nil {
-		t.Fatalf("said, and typed is not taken: %+v", r)
-	}
-	e.leaseWaits()
-	e.dispatch("w-queued-behind", "go")
-	e.pass()
-	if e.row(id).RunState != store.RunRunning {
-		t.Fatal("yielded right after its turn")
-	}
-	e.setAgent(id, func(a *store.AgentWorktree) { a.LastActivityAt = ptr(time.Now().Add(-time.Hour)) })
-	e.pass()
-	if e.row(id).RunState != store.RunYielded {
-		t.Fatal("not yielded once quiet again")
-	}
-}
-
-func TestAYieldedAgentWithATurnRunsAgainBesideAnotherRunningAgent(t *testing.T) {
-	e := newEnv(t)
-	id, slot := e.placed("w-beside", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = store.RunYielded })
-	e.leaseWaits()
-	other := e.dispatch("w-other", "go")
-	if other.Agent.WorkspaceRowID == nil || *other.Agent.WorkspaceRowID != slot {
-		t.Fatalf("the other agent was not placed in the all-yielded slot: %+v", other.Agent)
-	}
-	e.pass()
-	if _, err := e.svc.DeliverToWork(context.Background(), "w-beside", "your answer", false); err != nil {
-		t.Fatal(err)
-	}
-	e.pass()
-	if e.row(id).RunState != store.RunRunning || e.row(other.Agent.AgentID).RunState != store.RunRunning {
-		t.Fatal("both run")
-	}
-	n := 0
-	for _, c := range e.daemon.starts() {
-		if c.body["agentId"] == id {
-			n++
-		}
-	}
-	if n != 1 || !slices.Contains(e.daemon.turns(), "your answer") {
-		t.Fatalf("it hears the turn in the harness it kept: %d starts, turns %v", n, e.daemon.turns())
-	}
-}
-
-func TestAYieldedAgentIsStartedAgainAfterAReconnectAndIsNeverStartedTwice(t *testing.T) {
+func TestARunningAgentIsStartedAgainAfterAReconnectAndIsNeverStartedTwice(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-reconnect", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = store.RunYielded })
 	e.daemon.forget()
 	e.svc.Listener().DaemonDisconnected(slot)
 	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
@@ -166,28 +93,12 @@ func TestAYieldedAgentIsStartedAgainAfterAReconnectAndIsNeverStartedTwice(t *tes
 		if c.body["agentId"] == id {
 			n++
 			if _, ok := c.body["instruction"]; ok {
-				t.Fatal("a yielded agent is started with no turn")
+				t.Fatal("an agent with nothing to hear is started with no turn")
 			}
 		}
 	}
-	if n != 1 || e.row(id).RunState != store.RunYielded {
+	if n != 1 || e.row(id).RunState != store.RunRunning {
 		t.Fatalf("%d starts, %+v", n, e.row(id))
-	}
-}
-
-func TestAYieldIsWrittenOnlyOverARunningAgentAndAWorkFrameResumesIt(t *testing.T) {
-	e := newEnv(t)
-	id, slot := e.placed("w-works-again", "go")
-	_, err := e.svc.Yield(context.Background(), uuid.MustParse(id), "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.svc.Yield(context.Background(), uuid.MustParse(id), "alice"); err == nil {
-		t.Fatal("a yielded agent yields again")
-	}
-	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
-	if e.row(id).RunState != store.RunRunning {
-		t.Fatal("a yielded agent that works again is RUNNING")
 	}
 }
 
@@ -250,7 +161,7 @@ func TestAKilledHarnessOfARunningAgentIsResumedOnItsSessionOnceWithinTheWindow(t
 	e.daemon.forget()
 	exit(agents.StoppedByKilled, 137)
 	e.pass()
-	if r := e.row(id); r.RunState != store.RunYielded {
+	if r := e.row(id); r.RunState != store.RunRunning {
 		t.Fatalf("a killed harness is put back: %+v", r)
 	}
 	if s := e.daemon.starts(); len(s) != 1 || s[0].body["sessionId"] != "session-1" {
@@ -472,5 +383,27 @@ func TestAPlatformDeliveryNeverWakesAStoppedAgent(t *testing.T) {
 	e.svc.Port().Deliver(context.Background(), id, "Your harness ran out of memory.")
 	if r := e.row(id); r.RunState != store.RunStopped || r.PendingText == nil || !strings.Contains(*r.PendingText, "memory") {
 		t.Fatalf("row %+v", r)
+	}
+}
+
+// qits-4237: a restart of an agent whose workspace stopped under it starts
+// that workspace again, with no daemon to stop a harness on.
+func TestRestartingAnAgentWhoseWorkspaceStoppedStartsTheWorkspace(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.placed("w-restart-parked", "go")
+	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "alice", "stop-container by alice")
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.daemon.setLive(slot, false)
+	e.idle()
+	var before int
+	e.life.read(func(f *fakeLife) { before = len(f.starts) })
+	a, err := e.svc.Restart(context.Background(), uuid.MustParse(id), "alice")
+	if err != nil || a.RunState != store.RunRunning {
+		t.Fatalf("%+v %v", a, err)
+	}
+	var starts int
+	e.life.read(func(f *fakeLife) { starts = len(f.starts) })
+	if starts == before {
+		t.Fatal("the restart did not start the workspace")
 	}
 }

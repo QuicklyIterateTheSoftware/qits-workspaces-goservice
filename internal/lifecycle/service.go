@@ -895,8 +895,8 @@ func (s *Service) abandonStart(rowID int64, message string, forgetProvision bool
 	s.Agents.Unqueued(rowID, message)
 }
 
-// containerStopped is Java's WorkspaceContainerStopped: the agents yield,
-// and WorkspaceStopped names every live agent the slot hosted.
+// containerStopped is Java's WorkspaceContainerStopped: the agents stay
+// RUNNING until a turn restarts the slot, and WorkspaceStopped names every live agent the slot hosted.
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, why string) {
 	s.Agents.ContainerStopped(ctx, rowID, repositoryID, by, why)
 	agents, err := s.LiveAgentIDs(ctx, rowID)

@@ -162,7 +162,6 @@ components:
       enum:
       - QUEUED
       - RUNNING
-      - YIELDED
       - STOPPED
     AgentSlot:
       type: string
@@ -1397,8 +1396,8 @@ paths:
           description: "Answered. `agentId: null` means no agent works on the item:\
             \ nothing was said and nothing created — a normal outcome. Otherwise one\
             \ of `delivered` (queued for the running agent: said once it is not busy,\
-            \ or after the launch window), `launched` (its first turn, once it starts)\
-            \ or `resumed` (a yielded agent resumes to hear it). A STOPPED agent is\
+            \ or after the launch window) or `launched` (its first turn once it starts,\
+            \ or a turn that starts its stopped workspace again). A STOPPED agent is\
             \ not started by this door (qits-1970): the turn waits on it until a person\
             \ prompts or restarts it or the item is dispatched again (qits-1973),\
             \ answered `delivered` and neither `launched` nor `resumed`."
@@ -2001,8 +2000,8 @@ paths:
         "200":
           description: "Answered, as the work-item delivery door answers: `delivered`\
             \ (queued for the running agent), `launched` (its first turn, once it\
-            \ starts) or `resumed` (a yielded or stopped agent runs again to hear\
-            \ it)."
+            \ starts) or `resumed` (a stopped agent runs again to hear it). An agent\
+            \ whose workspace stopped starts that workspace again to hear it."
           content:
             application/json:
               schema:
@@ -2416,8 +2415,8 @@ paths:
       responses:
         "200":
           description: A RUNNING agent's harness is stopped and started again on its
-            session; a STOPPED or YIELDED one is handed back to the scheduler as YIELDED
-            (QUEUED without a workspace).
+            session, or its workspace is started again if it stopped; a STOPPED one
+            is handed back to the scheduler as RUNNING (QUEUED without a workspace).
           content:
             application/json:
               schema:
@@ -2595,56 +2594,6 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:desk
-  /workspaces/api/agents/{id}/yield:
-    post:
-      summary: Give up the agent's workspace slot
-      description: An agent may yield its own slot.
-      operationId: yieldAgent
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          description: "YIELDED: the slot is free at once and the harness keeps running.\
-            \ Anything the agent should hear brings it back."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AgentDto"
-        "404":
-          description: No such agent.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "409":
-          description: "AGENT_NOT_RUNNING: only a running agent yields."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "403":
-          description: "A `qits:agent` caller that is not this agent, or a desk caller\
-            \ of another project."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Not Authorized
-      tags:
-      - Agent Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:system
-        - qits:desk
-        - qits:agent
   /workspaces/api/branches/cleanup:
     post:
       operationId: cleanupBranch

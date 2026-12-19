@@ -20,7 +20,7 @@ import (
 var wantCounts = map[string]int{
 	"WorkspaceController":                 9,
 	"WorkspaceEventsController":           1,
-	"AgentController":                     13,
+	"AgentController":                     12,
 	"AgentDispatchController":             5,
 	"AgentWaitController":                 3,
 	"DeskWaitController":                  3,
@@ -68,8 +68,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 64 {
-		t.Errorf("%d tables and %d routes, want %d and 64", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 63 {
+		t.Errorf("%d tables and %d routes, want %d and 63", len(api.Tables), total, len(wantCounts))
 	}
 }
 

@@ -166,7 +166,6 @@ var agentController = Table{"AgentController", []Route{
 	{Method: "POST", Path: prefix + "/agents/{id}/interrupt", Roles: peopleAndSystem, Task: taskAgents},
 	{Method: "POST", Path: prefix + "/agents/{id}/stop", Roles: peopleAndSystem, Task: taskAgents},
 	{Method: "POST", Path: prefix + "/agents/{id}/restart", Roles: peopleAndSystem, Task: taskAgents},
-	{Method: "POST", Path: prefix + "/agents/{id}/yield", Roles: everyone, Task: taskAgents},
 	{Method: "GET", Path: prefix + "/agents/{id}/sessions", Roles: everyone, Task: taskSessions},
 	{Method: "GET", Path: prefix + "/agents/{id}/sessions/{sessionId}/transcript", Roles: everyone, Task: taskSessions},
 	{Method: "GET", Path: prefix + "/agents/{id}/active-process", Roles: everyone, Task: taskAgents},

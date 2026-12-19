@@ -10,8 +10,7 @@ import (
 )
 
 // driveRunning starts the RUNNING agents and says what they have still to
-// hear; it starts the placed YIELDED agents not started on their daemon's
-// current connection (qits-1212).
+// hear.
 func (s *Service) driveRunning(ctx context.Context) {
 	placed, err := s.q.ListPlacedLiveAgents(ctx)
 	if err != nil {
@@ -19,27 +18,10 @@ func (s *Service) driveRunning(ctx context.Context) {
 		return
 	}
 	for _, a := range placed {
-		switch {
-		case a.RunState == store.RunRunning:
+		if a.RunState == store.RunRunning {
 			s.drive(ctx, a)
-		case a.RunState == store.RunYielded && !s.isStarted(a.ID):
-			s.ensureStarted(ctx, a)
 		}
 	}
-}
-
-func (s *Service) ensureStarted(ctx context.Context, a store.AgentWorktree) {
-	w, err := s.workspace(ctx, *a.WorkspaceID)
-	if err != nil || w == nil || w.Status != store.WorkspaceActive {
-		return
-	}
-	if !s.daemonLive(w.ID) {
-		if fresh, found, err := s.getAgent(ctx, a.ID); err == nil && found && fresh.PendingText != nil {
-			s.startSlotForTurn(ctx, a, *w)
-		}
-		return
-	}
-	s.start(ctx, a, *w, false)
 }
 
 func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
@@ -439,9 +421,23 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 	}
 }
 
-// startSlotForTurn: a slot with no daemon, whose RUNNING agent (or YIELDED
-// one with a turn) is to be started there, is started under the per-slot
-// backoff (qits-2265).
+// parked: a RUNNING agent whose slot stopped or failed under it, with no
+// daemon there, waits for a turn or a restart to bring that slot up.
+func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
+	if a.RunState != store.RunRunning || a.WorkspaceID == nil {
+		return false
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || s.daemonLive(w.ID) {
+		return false
+	}
+	return w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed
+}
+
+// startSlotForTurn: a slot with no daemon, whose RUNNING agent has a turn to
+// hear there, is started under the per-slot backoff (qits-2265). A stopped
+// slot's agent with nothing to hear stays RUNNING and lease-less until a turn
+// arrives (qits-4237); a standing agent restarts its slot regardless (qits-4213).
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == store.RuntimeStopped && w.LeaseID == nil
 	if !stopped && w.RuntimeStatus != store.RuntimeFailed {
@@ -449,7 +445,7 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)
 	if err != nil || !found || halted(fresh) || !sameInt(fresh.WorkspaceID, &w.ID) ||
-		!(fresh.RunState == store.RunRunning || (fresh.RunState == store.RunYielded && fresh.PendingText != nil)) {
+		fresh.RunState != store.RunRunning || (fresh.PendingText == nil && !isStanding(fresh)) {
 		return
 	}
 	if !s.askSlotStart(w.ID) {
@@ -478,38 +474,30 @@ func (s *Service) askSlotStart(rowID int64) bool {
 	return true
 }
 
-// containerStopped: a live slot's container stopped; its RUNNING work agents
-// yield, and are forgotten as started (qits-2265). Standing agents stay
-// RUNNING so the scheduler restarts their slot and resumes their session (qits-4213).
+// containerStopped: a live slot's container stopped; its RUNNING agents stay
+// RUNNING and are forgotten as started (qits-2265). A work agent waits there,
+// lease-less, until a turn restarts its slot; a standing agent's slot is
+// restarted by the scheduler, which resumes its session (qits-4213, qits-4237).
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, reason string) {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
-		s.log().Warn("could not yield the agents of a stopped workspace", "workspace", rowID, "error", err)
+		s.log().Warn("could not forget the agents of a stopped workspace", "workspace", rowID, "error", err)
 		return
 	}
-	yielded := false
+	forgot := false
 	for _, a := range live {
 		if a.RunState != store.RunRunning {
 			continue
 		}
-		if isStanding(a) {
-			s.forget(a.ID)
-			s.log().Info("standing agent stays RUNNING for auto-resume after workspace stopped", "agent", a.ID, "workspace", rowID, "reason", reason)
-			continue
-		}
-		if !s.writeYield(ctx, a.ID) {
-			continue
-		}
-		yielded = true
+		forgot = true
 		s.forget(a.ID)
-		s.log().Info("an agent yielded: its workspace was stopped", "agent", a.ID, "workspace", rowID, "reason", reason)
-		s.announce(ctx, EventYielded, s.now(), a.RepositoryID, deref(a.WorkID), &Placed{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-			WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID})
+		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn restarts it", "agent", a.ID, "workspace", rowID,
+			"standing", isStanding(a), "reason", reason)
 	}
 	s.mu.Lock()
 	delete(s.slotStarts, rowID)
 	s.mu.Unlock()
-	if yielded {
+	if forgot {
 		s.changed(repositoryID, &rowID, TopicAgents)
 	}
 	s.Kick()

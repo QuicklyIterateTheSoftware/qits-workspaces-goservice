@@ -13,7 +13,6 @@ import (
 // QITS_WORKSPACES_ name below.
 type Agents struct {
 	SweepInterval           time.Duration // QITS_WORKSPACES_AGENT_SWEEP_INTERVAL, 5s
-	YieldAfter              time.Duration // QITS_WORKSPACES_AGENT_YIELD_AFTER, 30s
 	StoppedSlotReleaseAfter time.Duration // QITS_WORKSPACES_AGENT_STOPPED_SLOT_RELEASE_AFTER, 2m
 	NudgeAfter              time.Duration // QITS_WORKSPACES_AGENT_NUDGE_AFTER, 20m
 	NudgeLimit              int           // QITS_WORKSPACES_AGENT_NUDGE_LIMIT, 3
@@ -42,7 +41,7 @@ type Agents struct {
 // AgentDefaults are the Java defaults.
 func AgentDefaults() Agents {
 	return Agents{
-		SweepInterval: 5 * time.Second, YieldAfter: 30 * time.Second, StoppedSlotReleaseAfter: 2 * time.Minute,
+		SweepInterval: 5 * time.Second, StoppedSlotReleaseAfter: 2 * time.Minute,
 		NudgeAfter: 20 * time.Minute, NudgeLimit: 3, StaleIdleAfter: 65 * time.Minute,
 		UnaskedExitWindow: 10 * time.Minute, ClosedBranchCheckEvery: 5 * time.Minute, CleanupIdle: 30 * time.Second,
 		FailedSlotCleanupAfter: 24 * time.Hour, ProvisionFailureLimit: 3, ProvisionAlarmCount: 5,
@@ -60,7 +59,6 @@ func loadAgents() (Agents, error) {
 		to   *time.Duration
 	}{
 		{"QITS_WORKSPACES_AGENT_SWEEP_INTERVAL", &a.SweepInterval},
-		{"QITS_WORKSPACES_AGENT_YIELD_AFTER", &a.YieldAfter},
 		{"QITS_WORKSPACES_AGENT_STOPPED_SLOT_RELEASE_AFTER", &a.StoppedSlotReleaseAfter},
 		{"QITS_WORKSPACES_AGENT_NUDGE_AFTER", &a.NudgeAfter},
 		{"QITS_WORKSPACES_AGENT_STALE_IDLE_AFTER", &a.StaleIdleAfter},

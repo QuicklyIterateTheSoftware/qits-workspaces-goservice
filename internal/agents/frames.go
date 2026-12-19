@@ -166,23 +166,13 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	if at > 0 {
 		when = time.UnixMilli(at)
 	}
-	var woke *Resumed
 	var relay *store.AgentWorktree
-	busyAgain := false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == store.AgentRemoved || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
 			return err
 		}
 		a.LastActivityAt = &when
-		if awaitingInput != nil && !*awaitingInput && a.RunState == store.RunYielded {
-			a.RunState = store.RunRunning
-			placedIfNot(&a, when)
-			busyAgain = true
-			woke = &Resumed{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Reason: ResumedWorksAgain}
-			s.log().Info("an agent works again", "agent", a.ID, "workspace", rowID)
-		}
 		if sessionID != nil {
 			a.SessionID = sessionID
 		}
@@ -203,9 +193,6 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.log().Warn("could not record an agent's activity", "agent", id, "workspace", rowID, "error", err)
 		return
 	}
-	if woke != nil {
-		s.announce(ctx, EventResumed, when, woke.RepositoryID, woke.WorkID, woke)
-	}
 	if relay != nil {
 		waiting := *awaitingInput
 		s.relayActivity(ctx, deref(relay.WorkID), id, waiting, hookEvent, sessionID, when)
@@ -220,7 +207,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.announce(ctx, EventActivityChanged, when, relay.RepositoryID, deref(relay.WorkID), e)
 		s.reevaluate(ctx, id)
 	}
-	if (awaitingInput != nil && *awaitingInput) || busyAgain {
+	if awaitingInput != nil && *awaitingInput {
 		s.Kick()
 	}
 }
@@ -231,7 +218,7 @@ func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
 	if hookEvent == "" || !strings.Contains(" "+harnessEndCauses+" ", " "+hookEvent+" ") {
 		return false
 	}
-	return a.RunState == store.RunStopped || a.RunState == store.RunYielded
+	return a.RunState == store.RunStopped
 }
 
 // activityWord is what AgentActivityChanged says the agent does.
@@ -295,12 +282,6 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		}
 		s.unaskedExits[id] = unaskedExit{sessionID: deref(a.SessionID), at: now}
 		s.mu.Unlock()
-		if isStanding(a) {
-			// Standing agents stay RUNNING so the scheduler automatically restarts and resumes.
-			a.RunState = store.RunRunning
-		} else {
-			a.RunState = store.RunYielded
-		}
 		if a.WaitingSince != nil {
 			a.WaitingSince = nil
 			wasWaiting = true

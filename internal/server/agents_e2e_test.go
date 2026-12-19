@@ -71,8 +71,8 @@ func (c *daemonCalls) said(text string) bool {
 // An agent's whole life through the real routes, the lifecycle and the daemon's control socket:
 // a dispatch creates a slot and asks qits-system for a lease; the lease runs; the daemon dials
 // home and provisions; the agent is placed and started with its instruction; it ends its turn;
-// a prompt is said to it; it yields its slot and is stopped. Each step publishes its event.
-func TestAnAgentIsDispatchedPlacedPromptedYieldedAndStopped(t *testing.T) {
+// a prompt is said to it; it is stopped. Each step publishes its event.
+func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 	env := lt.New(t, "")
 	idp := testkit.NewIdp(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -216,15 +216,11 @@ func TestAnAgentIsDispatchedPlacedPromptedYieldedAndStopped(t *testing.T) {
 	}
 	eventually(t, "the prompt said", func() bool { return daemonAPI.said("Add the tests.") })
 
-	code, body = call(http.MethodPost, "/agents/"+agent.AgentID+"/yield", nil)
-	if code != http.StatusOK || !strings.Contains(string(body), `"runState":"YIELDED"`) {
-		t.Fatalf("yield: %d %s", code, body)
-	}
 	code, body = call(http.MethodPost, "/agents/"+agent.AgentID+"/stop", nil)
 	if code != http.StatusOK || !strings.Contains(string(body), `"runState":"STOPPED"`) {
 		t.Fatalf("stop: %d %s", code, body)
 	}
-	for _, name := range []string{agents.EventPlaced, agents.EventStarted, agents.EventActivityChanged, agents.EventYielded, agents.EventStopped} {
+	for _, name := range []string{agents.EventPlaced, agents.EventStarted, agents.EventActivityChanged, agents.EventStopped} {
 		if !published(name) {
 			t.Fatalf("no %s: %v", name, env.Names())
 		}

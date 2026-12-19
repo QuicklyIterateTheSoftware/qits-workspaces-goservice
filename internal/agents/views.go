@@ -178,6 +178,11 @@ func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, star
 		}
 		return phaseReading{phase: ptr(PhaseQueued), since: since, detail: slotDetail(slot)}
 	}
+	if slot != nil && slot.RuntimeStatus == store.RuntimeStopped && slot.LeaseID == nil && !daemonConnected &&
+		a.PendingText == nil && !isStanding(a) {
+		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237).
+		return phaseReading{}
+	}
 	if slot == nil || slot.RuntimeStatus != store.RuntimeRunning || !daemonConnected {
 		r := phaseReading{phase: ptr(PhaseProvisioning), since: a.PlacedAt}
 		if slot != nil {

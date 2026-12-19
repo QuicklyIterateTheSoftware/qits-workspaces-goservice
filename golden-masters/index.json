@@ -940,7 +940,8 @@
             ],
             "instants": [
               "$.lastActivityAt",
-              "$.createdAt"
+              "$.createdAt",
+              "$.phaseSince"
             ],
             "strings": [],
             "numbers": [
@@ -2426,30 +2427,6 @@
           "path": "/workspaces/api/agents/{agentId}/stop",
           "status": 200,
           "file": "an-agent-working-on-a-ticket/stopAgent.json",
-          "frozen": {
-            "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId",
-              "$.ticketId"
-            ],
-            "instants": [
-              "$.lastActivityAt",
-              "$.createdAt"
-            ],
-            "strings": [],
-            "numbers": [
-              "$.workspaceRowId"
-            ],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "yieldAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents/{agentId}/yield",
-          "status": 200,
-          "file": "an-agent-working-on-a-ticket/yieldAgent.json",
           "frozen": {
             "ids": [
               "$.agentId",

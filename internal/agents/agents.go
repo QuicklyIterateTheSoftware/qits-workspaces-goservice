@@ -4,7 +4,7 @@
 // the daemon registry and DaemonAgentClient, without their class layout:
 //
 //   - dispatch.go: dispatch, deliver and the person's controls (stop,
-//     restart, yield, interrupt, discard, the entity marks);
+//     restart, interrupt, discard, the entity marks);
 //   - scheduler.go, placement.go, drive.go, cleanup.go: the scheduler pass
 //     and its steps;
 //   - frames.go, activity.go: what the daemons report;
@@ -367,9 +367,14 @@ func unplaced(a *store.AgentWorktree) {
 	a.StartedAt = nil
 }
 
-func (s *Service) queuedIfSo(a *store.AgentWorktree) {
-	if a.RunState == store.RunQueued {
+// resumedAt stamps the clock of the state a stopped agent resumes to
+// (resumeState): queued now, or placed now in its slot.
+func (s *Service) resumedAt(a *store.AgentWorktree) {
+	switch a.RunState {
+	case store.RunQueued:
 		a.QueuedAt = ptr(s.now())
+	case store.RunRunning:
+		placedIfNot(a, s.now())
 	}
 }
 

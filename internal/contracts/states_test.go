@@ -137,8 +137,8 @@ var stateSetups = map[string]stateSetup{
 	}),
 	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-		b.byState(t, agentRemoved, &slot, store.AgentRemoved, store.RunYielded)
-		b.byState(t, agentObsolete, &slot, store.AgentObsolete, store.RunYielded)
+		b.byState(t, agentRemoved, &slot, store.AgentRemoved, store.RunStopped)
+		b.byState(t, agentObsolete, &slot, store.AgentObsolete, store.RunStopped)
 		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 		sha := "0123456789abcdef0123456789abcdef01234567"
 		if err := b.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentActive),
@@ -191,15 +191,15 @@ var stateSetups = map[string]stateSetup{
 	}),
 	"a-stopped-workspace-slot": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 	}),
 	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped, lease: leaseID})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 	}},
 	"a-workspace-slot-running-on-a-target": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunYielded)
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotWorkspace, OwnerApp: lifecycle.OwnerApp,
 			OwnerRef: fmt.Sprint(slot), State: leases.StateRunning, TargetID: targetID, RequestedAt: time.Now()})
 		b.system.Ending = -1
@@ -220,7 +220,7 @@ var stateSetups = map[string]stateSetup{
 			result: ptr("Removed: its last agent was removed (qits-1152, D2)."), resolved: true})
 		b.life.Agent(t, uuid.MustParse(agentActive), slot, entity, false)
 		b.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
-			agentActive, store.AgentRemoved, store.RunYielded)
+			agentActive, store.AgentRemoved, store.RunStopped)
 		branch := "ticket/" + entity
 		turn := func(typ, text, at string) string {
 			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`
@@ -422,7 +422,7 @@ func (b *backend) openWait(t testing.TB) {
 func slotsHostingAgents(t testing.TB, b *backend) {
 	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
 	// Each created as it is written, so newest first is the reverse order.
-	b.agent(t, agentEpic, &slot, store.AgentActive, store.RunYielded, epic, wrapperRepo, time.Now())
+	b.agent(t, agentEpic, &slot, store.AgentActive, store.RunStopped, epic, wrapperRepo, time.Now())
 	b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 	b.openWait(t)
 	b.agent(t, agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())

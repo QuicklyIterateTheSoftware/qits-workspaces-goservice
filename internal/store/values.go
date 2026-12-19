@@ -60,7 +60,6 @@ const (
 const (
 	RunQueued  = "QUEUED"
 	RunRunning = "RUNNING"
-	RunYielded = "YIELDED"
 	RunStopped = "STOPPED"
 )
 

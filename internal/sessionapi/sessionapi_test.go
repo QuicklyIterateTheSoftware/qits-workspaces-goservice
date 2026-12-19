@@ -185,7 +185,7 @@ var states = map[string]func(t *testing.T, s *server){
 		s.exec(t, `update workspace set status = $2, resolved_at = now(), runtime_status = $3 where id = $1`,
 			w.ID, store.WorkspaceAbandoned, store.RuntimeStopped)
 		s.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
-			agentID, store.AgentRemoved, store.RunYielded)
+			agentID, store.AgentRemoved, store.RunStopped)
 		branch := "ticket/" + entity
 		turn := func(typ, text, at string) string {
 			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`

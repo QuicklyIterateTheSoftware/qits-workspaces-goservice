@@ -123,7 +123,7 @@
       "wrapperBranch": "epic/contract-00000001-1",
       "branches": [],
       "state": "ACTIVE",
-      "runState": "YIELDED",
+      "runState": "STOPPED",
       "admin": false,
       "harness": "CLAUDE",
       "sessionId": null,

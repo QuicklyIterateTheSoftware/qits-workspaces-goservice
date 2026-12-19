@@ -431,14 +431,14 @@ func TestAStoppedAgentFreesItsSlotAndTheSlotGivesItsLeaseBackAfterTheGrace(t *te
 	}
 }
 
-// finishedIn is an OBSOLETE, YIELDED agent of a DONE item in a RUNNING slot
+// finishedIn is an OBSOLETE, idle RUNNING agent of a DONE item in a RUNNING slot
 // whose cleanup check keeps deferring (its work is in a release), as
 // qits-3883's agent was (qits-3965).
 func (e *env) finishedIn(workID string) (string, int64) {
 	e.t.Helper()
 	id, slot := e.placed(workID, "go")
 	e.setAgent(id, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunYielded, nil
+		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunRunning, nil
 	})
 	e.cleanupAnswers(`{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/` + workID + `","commits":1}]}`)
 	e.idleLongAgo(id)

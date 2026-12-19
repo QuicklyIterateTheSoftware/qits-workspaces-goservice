@@ -58,10 +58,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			}
 		}
 	}
-	if n != 17 {
-		t.Fatalf("%d built routes, want 17", n)
+	if n != 16 {
+		t.Fatalf("%d built routes, want 16", n)
 	}
-	if len(built) != 17 {
+	if len(built) != 16 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
@@ -72,7 +72,7 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
 	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
 	other := s.desk(otherProjectID)
-	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard", "yield"} {
+	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard"} {
 		code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/"+verb, other, []byte(`{"text":"hi"}`))
 		expect(t, "another project's desk: "+verb, code, body, http.StatusForbidden, ownProjectRefusal)
 	}
@@ -163,20 +163,16 @@ func TestAWorkItemRouteIsCheckedAgainstEveryAgentItTouches(t *testing.T) {
 	expect(t, "the agent's own project's desk", code, out, http.StatusOK, `"applied":false`)
 }
 
-// An agent credential reaches only its own agent; the yield is its one
-// control.
-func TestAnAgentYieldsOnlyItself(t *testing.T) {
+// An agent credential has no control of its own agent: the yield is gone
+// (qits-4237) and the person's controls are refused it.
+func TestAnAgentHasNoControlOfItself(t *testing.T) {
 	s := start(t)
 	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
 	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
 	self := s.idp.MintWith(t, map[string]any{"sub": contractCaller}, api.Agent)
-	other := s.idp.MintWith(t, map[string]any{"sub": "agent-someone-else"}, api.Agent)
-	code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", other, nil)
-	if code != http.StatusForbidden {
-		t.Fatalf("another agent: %d %s", code, body)
+	if code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", self, nil); code != http.StatusNotFound {
+		t.Fatalf("the yield answers: %d %s", code, body)
 	}
-	code, body = s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", self, nil)
-	expect(t, "the agent itself", code, body, http.StatusOK, `"runState":"YIELDED"`)
 	if code, _ := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", self, nil); code != http.StatusForbidden {
 		t.Fatalf("an agent stopping: %d", code)
 	}

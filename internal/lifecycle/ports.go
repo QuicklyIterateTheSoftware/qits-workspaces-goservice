@@ -147,7 +147,7 @@ type Agents interface {
 	// Kick asks the agent scheduler for a pass: a lease moved.
 	Kick()
 	// ContainerStopped says a live slot's container stopped: its RUNNING
-	// agents yield. The lifecycle announces WorkspaceStopped itself.
+	// agents stay RUNNING until a turn restarts it. The lifecycle announces WorkspaceStopped itself.
 	ContainerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string)
 	// Deliver hands text to an agent as a turn (the OOM notice).
 	Deliver(ctx context.Context, agentID, text string)

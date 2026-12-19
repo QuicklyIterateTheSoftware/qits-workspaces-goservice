@@ -98,7 +98,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	save(t, q, running)
 	obsolete := newAgent(t, q, "w2-old", 0)
 	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = ptr("w2"), store.AgentObsolete, ptr(at(9))
-	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, store.RunYielded
+	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, store.RunRunning
 	obsolete.StartedWorkspaceID = &slot.ID
 	obsolete.CommandID = ptr("cmd-old")
 	obsolete.EntityStatus = ptr("VERIFIED")
@@ -231,12 +231,14 @@ func TestAgentChecks(t *testing.T) {
 	bad.RunState, bad.WorkspaceID = "PAUSED", &slot.ID
 	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
 	refused(t, "an unknown run state", err, checkViolation, "ck_agent_worktree_run_state")
-	for _, run := range []string{store.RunRunning, store.RunYielded} {
-		bad = a
-		bad.RunState = run
-		_, err = q.UpdateAgent(ctx, agentUpdate(bad))
-		refused(t, run+" with no slot", err, checkViolation, "ck_agent_worktree_placed")
-	}
+	bad = a
+	bad.RunState, bad.WorkspaceID = "YIELDED", &slot.ID
+	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+	refused(t, "the retired YIELDED run state (qits-4237)", err, checkViolation, "ck_agent_worktree_run_state")
+	bad = a
+	bad.RunState = store.RunRunning
+	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
+	refused(t, "RUNNING with no slot", err, checkViolation, "ck_agent_worktree_placed")
 	bad = a
 	bad.RunState = store.RunStopped
 	if _, err := q.UpdateAgent(ctx, agentUpdate(bad)); err != nil {

@@ -26,11 +26,9 @@ const (
 	EventPlaced           = "AgentPlaced"
 	EventRemoved          = "AgentRemoved"
 	EventRequeued         = "AgentRequeued"
-	EventResumed          = "AgentResumed"
 	EventStarted          = "AgentStarted"
 	EventStartRefused     = "AgentStartRefused"
 	EventStopped          = "AgentStopped"
-	EventYielded          = "AgentYielded"
 )
 
 // The events' reasons and codes, as the Java records name them.
@@ -47,9 +45,6 @@ const (
 	// AgentRequeued
 	RequeuedWorkspaceFailed = "WORKSPACE_FAILED"
 	RequeuedWorkspaceGone   = "WORKSPACE_GONE"
-	// AgentResumed
-	ResumedTurnPending = "TURN_PENDING"
-	ResumedWorksAgain  = "WORKS_AGAIN"
 	// AgentNudged
 	NudgedIdle        = "IDLE"
 	NudgedSelfBlocked = "SELF_BLOCKED"
@@ -154,7 +149,7 @@ type Obsolete struct {
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 }
 
-// Placed is AgentPlaced, and AgentYielded's fields too.
+// Placed is AgentPlaced.
 type Placed struct {
 	AgentID         string  `json:"agentId"`
 	WorkID          string  `json:"workId,omitempty"`
@@ -189,17 +184,6 @@ type Requeued struct {
 	RepositoryID    string  `json:"repositoryId,omitempty"`
 	Reason          string  `json:"reason"`
 	Detail          string  `json:"detail,omitempty"`
-	RepoName        string  `json:"repoName,omitempty"`
-	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
-}
-
-// Resumed is AgentResumed.
-type Resumed struct {
-	AgentID         string  `json:"agentId"`
-	WorkID          string  `json:"workId,omitempty"`
-	WorkspaceID     *string `json:"workspaceId,omitempty"`
-	RepositoryID    string  `json:"repositoryId,omitempty"`
-	Reason          string  `json:"reason"`
 	RepoName        string  `json:"repoName,omitempty"`
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 }
@@ -275,7 +259,6 @@ func (e *Obsolete) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoNa
 func (e *Placed) twin(t twinValues)   { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 func (e *Removed) twin(t twinValues)  { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 func (e *Requeued) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
-func (e *Resumed) twin(t twinValues)  { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 func (e *StartRefused) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 }

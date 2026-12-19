@@ -286,7 +286,7 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 				s.appendTurn(&a, *instruction, false)
 			}
 			a.RunState = resumeState(a)
-			s.queuedIfSo(&a)
+			s.resumedAt(&a)
 		case f.revived:
 			if instruction != nil {
 				s.appendTurn(&a, *instruction, false)
@@ -335,13 +335,14 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 	return Dispatch{Agent: v, Fresh: false, AgentLaunch: launch, AgentIdentity: a.CommissionedTokenSubject}, nil
 }
 
-// resumeState is where a stopped agent goes back to: YIELDED in its slot,
-// else QUEUED.
+// resumeState is where a stopped agent goes back to: RUNNING in its slot,
+// else QUEUED. A RUNNING agent whose slot is stopped waits there until a
+// turn restarts it (startSlotForTurn).
 func resumeState(a store.AgentWorktree) string {
 	if a.WorkspaceID == nil {
 		return store.RunQueued
 	}
-	return store.RunYielded
+	return store.RunRunning
 }
 
 func (s *Service) appendTurn(a *store.AgentWorktree, said string, compactFirst bool) {
@@ -410,7 +411,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		s.appendTurn(&row, said, compactFirst)
 		if row.RunState == store.RunStopped && by != "" {
 			row.RunState = resumeState(row)
-			s.queuedIfSo(&row)
+			s.resumedAt(&row)
 		}
 		a = row
 		return update(ctx, q, row)
@@ -429,7 +430,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	s.bringUp(ctx, a)
 	s.Kick()
 	if before == store.RunStopped {
-		return Delivery{AgentID: agentID, Launched: a.RunState == store.RunQueued, Resumed: a.RunState == store.RunYielded,
+		return Delivery{AgentID: agentID, Launched: a.RunState == store.RunQueued, Resumed: a.RunState == store.RunRunning,
 			Detail: "The agent was stopped; it starts again with this turn."}, nil
 	}
 	switch a.RunState {
@@ -440,9 +441,6 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		}
 		return Delivery{AgentID: agentID, Launched: true,
 			Detail: "The agent starts with this as its turn once its workspace's daemon answers."}, nil
-	case store.RunYielded:
-		return Delivery{AgentID: agentID, Resumed: true, Detail: "The agent had yielded its workspace slot while it waited " +
-			"for input; it runs again and hears this now."}, nil
 	case store.RunQueued:
 		return Delivery{AgentID: agentID, Launched: true,
 			Detail: "The agent waits for a workspace slot; this is part of its first turn."}, nil
@@ -511,6 +509,14 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	case store.RunQueued:
 		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
 	case store.RunRunning:
+		if s.parked(ctx, a) {
+			// Its workspace stopped under it (qits-4237): the restart brings that workspace up.
+			s.forget(id)
+			s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+			s.bringUp(ctx, a)
+			s.settled(ctx, a)
+			break
+		}
 		if a.WorkspaceID == nil || s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
 			return Agent{}, unreachable(a)
 		}
@@ -537,9 +543,9 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 				return err
 			}
 			before = locked.RunState
-			if locked.RunState == store.RunStopped || locked.RunState == store.RunYielded {
+			if locked.RunState == store.RunStopped {
 				locked.RunState = resumeState(locked)
-				s.queuedIfSo(&locked)
+				s.resumedAt(&locked)
 			}
 			row = locked
 			return update(ctx, q, locked)
@@ -550,32 +556,6 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 		s.bringUp(ctx, row)
 		s.settled(ctx, row)
 	}
-	s.Kick()
-	return s.Get(ctx, id)
-}
-
-// Yield gives up the agent's slot: its harness stops until a turn brings it
-// back.
-func (s *Service) Yield(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
-	a, err := s.require(ctx, id)
-	if err != nil {
-		return Agent{}, err
-	}
-	if a.State == store.AgentRemoved || a.RunState != store.RunRunning || !s.writeYield(ctx, id) {
-		now, err := s.require(ctx, id)
-		if err != nil {
-			return Agent{}, err
-		}
-		state := now.RunState
-		if now.State == store.AgentRemoved {
-			state = store.AgentRemoved
-		}
-		return Agent{}, conflict(CodeNotRunning, "Only a running agent yields; this one is "+state+".")
-	}
-	s.audit(a, "yielded", by, store.RunRunning, store.RunYielded)
-	s.announce(ctx, EventYielded, s.now(), a.RepositoryID, deref(a.WorkID), &Placed{AgentID: id.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID})
-	s.settled(ctx, a)
 	s.Kick()
 	return s.Get(ctx, id)
 }
@@ -608,18 +588,6 @@ func (s *Service) Interrupt(ctx context.Context, id uuid.UUID, by string) (Inter
 	}
 	s.audit(a, "interrupted", by, a.RunState, a.RunState)
 	return Interrupt{AgentID: id.String(), Interrupted: true, Detail: ptr("ESC was sent to the agent's harness.")}, nil
-}
-
-// RequireOwnAgent refuses a caller whose token is not the agent's own.
-func (s *Service) RequireOwnAgent(ctx context.Context, id uuid.UUID, subject string) error {
-	a, err := s.require(ctx, id)
-	if err != nil {
-		return err
-	}
-	if subject == "" || a.CommissionedTokenSubject == nil || subject != *a.CommissionedTokenSubject {
-		return forbidden("An agent may yield only its own slot; this credential is not agent " + id.String() + "'s.")
-	}
-	return nil
 }
 
 func lockedLive(ctx context.Context, q *store.Queries, id uuid.UUID) (store.AgentWorktree, error) {
@@ -659,21 +627,6 @@ func (s *Service) audit(a store.AgentWorktree, verb, by, before, after string) {
 		by = "an unnamed caller"
 	}
 	s.log().Info("Agent "+a.ID.String()+" "+verb+" by "+by, "agent", a.ID, "workspace", deref(idOf(a.WorkspaceID)), "before", before, "after", after)
-}
-
-// writeYield moves a RUNNING agent to YIELDED.
-func (s *Service) writeYield(ctx context.Context, id uuid.UUID) bool {
-	yielded := false
-	err := s.tx(ctx, func(q *store.Queries) error {
-		a, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || a.RunState != store.RunRunning {
-			return err
-		}
-		a.RunState = store.RunYielded
-		yielded = true
-		return update(ctx, q, a)
-	})
-	return err == nil && yielded
 }
 
 // --- the entity marks ------------------------------------------------------------------------
@@ -904,7 +857,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		a.WaitingSince = nil
 		a.State, a.RemovedAt = store.AgentRemoved, &now
 		if a.RunState == store.RunRunning {
-			a.RunState = store.RunYielded
+			a.RunState = store.RunStopped
 		}
 		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken, a.PendingText = nil, nil, nil, nil
 		if err := q.DeletePromptAttachmentsOfAgent(ctx, id); err != nil {

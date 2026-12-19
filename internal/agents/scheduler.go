@@ -115,10 +115,8 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.retryPushes(ctx)
 	s.Waits.Sweep(ctx)
 	s.Waits.ResolveUnresolved(ctx)
-	s.resumeYielded(ctx)
 	s.placeQueued(ctx)
 	s.repairStaleIdle(ctx)
-	s.yieldBlocked(ctx)
 	s.nudgeIdle(ctx)
 	s.driveRunning(ctx)
 	s.obsoleteDropped(ctx)
@@ -133,41 +131,6 @@ func (s *Service) warn(step string, err error) {
 	// A step cut short by the shutdown is no failure.
 	if err != nil && !errors.Is(err, context.Canceled) {
 		s.log().Warn("an agent scheduler step failed", "step", step, "error", err)
-	}
-}
-
-// resumeYielded: every yielded agent with something to hear is RUNNING
-// again, before anyone new is placed.
-func (s *Service) resumeYielded(ctx context.Context) {
-	s.placeLock.Lock()
-	defer s.placeLock.Unlock()
-	placed, err := s.q.ListPlacedLiveAgents(ctx)
-	if err != nil {
-		s.warn("resume", err)
-		return
-	}
-	now := s.now()
-	var resumed []*Resumed
-	for _, c := range placed {
-		if c.RunState != store.RunYielded || c.PendingText == nil {
-			continue
-		}
-		err := s.tx(ctx, func(q *store.Queries) error {
-			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || a.State == store.AgentRemoved || a.RunState != store.RunYielded || a.PendingText == nil {
-				return err
-			}
-			a.RunState = store.RunRunning
-			placedIfNot(&a, now)
-			resumed = append(resumed, &Resumed{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Reason: ResumedTurnPending})
-			return update(ctx, q, a)
-		})
-		s.warn("resume", err)
-	}
-	for _, e := range resumed {
-		s.log().Info("an agent resumes", "agent", e.AgentID, "workspace", deref(e.WorkspaceID))
-		s.announce(ctx, EventResumed, now, e.RepositoryID, e.WorkID, e)
 	}
 }
 
@@ -228,6 +191,9 @@ func (s *Service) placeQueued(ctx context.Context) {
 				slot = s.emptySlotFor(ctx, agent)
 			}
 			if slot == nil {
+				slot = s.stoppedSlotFor(ctx, agent)
+			}
+			if slot == nil {
 				waiting, err = s.q.CountWaitingForTarget(ctx)
 				if err == nil && waiting == 0 {
 					w, err := s.Lifecycle.CreateSlot(ctx, agent.RepositoryID)
@@ -237,9 +203,6 @@ func (s *Service) placeQueued(ctx context.Context) {
 						slot = &w.ID
 					}
 				}
-			}
-			if slot == nil {
-				slot = s.yieldedSlotFor(ctx, agent)
 			}
 		}
 		if slot == nil {
@@ -272,7 +235,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 						return nil
 					}
 				}
-			} else if !allYielded(live) || holdsBranchOf(live, row) {
+			} else if !allStopped(live) || holdsBranchOf(live, row) {
 				return nil
 			}
 			row.WorkspaceID = &chosen
@@ -383,10 +346,12 @@ func (s *Service) emptySlotFor(ctx context.Context, a store.AgentWorktree) *int6
 	return nil
 }
 
-func (s *Service) yieldedSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
+// stoppedSlotFor is a slot of the agent's repository whose live agents are
+// all STOPPED: they hold no slot, so the agent joins them there.
+func (s *Service) stoppedSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
 	for _, w := range s.slotsOf(ctx, a) {
 		live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
-		if err == nil && len(live) > 0 && allYielded(live) && !holdsBranchOf(live, a) {
+		if err == nil && len(live) > 0 && allStopped(live) && !holdsBranchOf(live, a) {
 			return &w.ID
 		}
 	}
@@ -395,14 +360,14 @@ func (s *Service) yieldedSlotFor(ctx context.Context, a store.AgentWorktree) *in
 
 func (s *Service) free(ctx context.Context, rowID int64, a store.AgentWorktree) bool {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
-	return err == nil && allYielded(live) && !holdsBranchOf(live, a)
+	return err == nil && allStopped(live) && !holdsBranchOf(live, a)
 }
 
-// allYielded: a STOPPED agent holds no slot; a YIELDED one with nothing to
-// hear gives it up.
-func allYielded(live []store.AgentWorktree) bool {
+// allStopped: a STOPPED agent holds no slot; any other live agent keeps it,
+// so a queued agent never shares a busy agent's workspace (qits-4237).
+func allStopped(live []store.AgentWorktree) bool {
 	for _, a := range live {
-		if !(a.RunState == store.RunStopped || (a.RunState == store.RunYielded && a.PendingText == nil)) {
+		if a.RunState != store.RunStopped {
 			return false
 		}
 	}
@@ -423,21 +388,6 @@ func holdsBranchOf(live []store.AgentWorktree, a store.AgentWorktree) bool {
 	return false
 }
 
-func placedByWorkspace(placed []store.AgentWorktree) (map[int64][]store.AgentWorktree, []int64) {
-	by := map[int64][]store.AgentWorktree{}
-	var order []int64
-	for _, a := range placed {
-		if a.WorkspaceID == nil {
-			continue
-		}
-		if _, ok := by[*a.WorkspaceID]; !ok {
-			order = append(order, *a.WorkspaceID)
-		}
-		by[*a.WorkspaceID] = append(by[*a.WorkspaceID], a)
-	}
-	return by, order
-}
-
 func (s *Service) openWaitAgents(ctx context.Context, ids []uuid.UUID) map[uuid.UUID]bool {
 	out := map[uuid.UUID]bool{}
 	if len(ids) == 0 {
@@ -454,76 +404,6 @@ func (s *Service) openWaitAgents(ctx context.Context, ids []uuid.UUID) map[uuid.
 		}
 	}
 	return out
-}
-
-// yieldBlocked: a RUNNING agent waiting for input yields to an agent that
-// wants its slot (D14, D16). The yield writes the row only.
-func (s *Service) yieldBlocked(ctx context.Context) {
-	before := s.now().Add(-s.Settings.YieldAfter)
-	queued, err := s.q.ListQueuedAgents(ctx)
-	if err != nil {
-		s.warn("yield", err)
-		return
-	}
-	placed, err := s.q.ListPlacedLiveAgents(ctx)
-	if err != nil {
-		s.warn("yield", err)
-		return
-	}
-	by, order := placedByWorkspace(placed)
-	ids := make([]uuid.UUID, 0, len(placed))
-	for _, a := range placed {
-		ids = append(ids, a.ID)
-	}
-	onAWait := s.openWaitAgents(ctx, ids)
-	var candidates []store.AgentWorktree
-	for _, row := range order {
-		live := by[row]
-		for _, a := range live {
-			if isStanding(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || !quietLongEnough(a, before, onAWait[a.ID]) || a.PendingText != nil {
-				continue
-			}
-			wanted := false
-			for _, o := range live {
-				if o.RunState == store.RunYielded && o.PendingText != nil {
-					wanted = true
-				}
-			}
-			for _, q := range queued {
-				if !isStanding(q) && q.RepositoryID == a.RepositoryID {
-					wanted = true
-				}
-			}
-			if wanted {
-				candidates = append(candidates, a)
-			}
-		}
-	}
-	for _, a := range candidates {
-		if !s.writeYield(ctx, a.ID) {
-			continue
-		}
-		s.log().Info("an agent yielded its workspace", "agent", a.ID, "workspace", deref(idOf(a.WorkspaceID)))
-		s.announce(ctx, EventYielded, s.now(), a.RepositoryID, deref(a.WorkID), &Placed{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID})
-		s.resumeYielded(ctx)
-		s.placeQueued(ctx)
-	}
-}
-
-// quietLongEnough is Java's: the later of waitingSince and lastActivityAt is
-// the clock; an agent on a declared wait yields at once unless something
-// came since it stopped.
-func quietLongEnough(a store.AgentWorktree, before time.Time, onAWait bool) bool {
-	since := a.LastActivityAt != nil && a.LastActivityAt.After(*a.WaitingSince)
-	if onAWait && !since {
-		return true
-	}
-	quiet := *a.WaitingSince
-	if since {
-		quiet = *a.LastActivityAt
-	}
-	return !quiet.After(before)
 }
 
 // repairStaleIdle: an agent whose turn ended but whose row never heard it is
@@ -569,7 +449,7 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 }
 
 func staleIdle(a store.AgentWorktree, now time.Time, after time.Duration) bool {
-	return a.State == store.AgentActive && (a.RunState == store.RunRunning || a.RunState == store.RunYielded) &&
+	return a.State == store.AgentActive && a.RunState == store.RunRunning &&
 		a.WorkspaceID != nil && a.StartRefusal == nil && a.WaitingSince == nil && a.PendingText == nil &&
 		a.LastActivityAt != nil && !a.LastActivityAt.Add(after).After(now)
 }
@@ -655,7 +535,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 }
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
-	if isStanding(a) || a.State != store.AgentActive || (a.RunState != store.RunRunning && a.RunState != store.RunYielded) ||
+	if isStanding(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
 		a.StartRefusal != nil || deref(a.WorkID) == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false

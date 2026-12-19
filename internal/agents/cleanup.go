@@ -519,7 +519,7 @@ func (s *Service) finishedAndIdle(a store.AgentWorktree) bool {
 	if a.State != store.AgentObsolete && !(a.State == store.AgentActive && isClosed(a.EntityStatus)) {
 		return false
 	}
-	if !(a.RunState == store.RunStopped || (a.RunState == store.RunYielded && a.PendingText == nil)) {
+	if a.RunState != store.RunStopped {
 		return false
 	}
 	st, ok := s.activity.stateOf(a.ID.String())

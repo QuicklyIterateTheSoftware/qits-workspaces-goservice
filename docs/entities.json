@@ -159,14 +159,6 @@
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
-        },
-        {
-          "operationId": "yieldAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents/{id}/yield",
-          "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
         }
       ]
     },
@@ -448,14 +440,6 @@
           "operationId": "stopAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/stop",
-          "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "yieldAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents/{id}/yield",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
@@ -784,14 +768,6 @@
           "operationId": "stopAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/stop",
-          "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "yieldAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents/{id}/yield",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
@@ -1187,14 +1163,6 @@
           "method": "PATCH",
           "path": "/workspaces/api/history/{id}",
           "dto": "Response13",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "yieldAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents/{id}/yield",
-          "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
         }

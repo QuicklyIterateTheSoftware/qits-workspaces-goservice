@@ -49,27 +49,27 @@ func TestAgentRoutesFollowTheAgentsState(t *testing.T) {
 	f.connect(ws)
 	f.connect(moved)
 	stopped := f.agent(ws, "STOPPED", "c-9", "")
-	yielded := f.agent(ws, "YIELDED", "c-8", "")
+	parked := f.agent(ws, "STOPPED", "c-8", "")
 	queued := f.agent(0, "QUEUED", "", "")
 	noCommand := f.agent(ws, "RUNNING", "", "")
 	relocated := f.agent(moved, "RUNNING", "c-7", "")
 	at := func(a uuid.UUID, sub string) string { return fmt.Sprintf("/workspaces/agent/%s/%s", a, sub) }
 
-	// A stopped or yielded agent's last log is still read.
-	for _, a := range []uuid.UUID{stopped, yielded} {
+	// A stopped agent's last log is still read.
+	for _, a := range []uuid.UUID{stopped, parked} {
 		if r := f.do("GET", at(a, "log"), f.system(), ""); r.status != 200 {
 			t.Errorf("log of %s: %d %s", a, r.status, r.body)
 		}
 	}
 	// A prompt refinement is the container's, whatever the run state.
-	if r := f.do("POST", at(yielded, "prompt-refinements"), f.system(), "{}"); r.status != 200 ||
+	if r := f.do("POST", at(parked, "prompt-refinements"), f.system(), "{}"); r.status != 200 ||
 		r.echo["uri"] != fmt.Sprintf("/workspaces/container/%d/prompt-refinements", ws) {
 		t.Errorf("refinement: %d %s", r.status, r.body)
 	}
 	// The sockets need a running session, and the refusal names the run state.
-	if _, status, body := f.dial(at(yielded, "terminal"), f.system()); status != 409 ||
-		body != `{"message":"The agent has no running session (runState YIELDED)"}`+"\n" {
-		t.Errorf("terminal of a yielded agent: %d %s", status, body)
+	if _, status, body := f.dial(at(parked, "terminal"), f.system()); status != 409 ||
+		body != `{"message":"The agent has no running session (runState STOPPED)"}`+"\n" {
+		t.Errorf("terminal of a stopped agent: %d %s", status, body)
 	}
 	if _, status, _ := f.dial(at(noCommand, "chat"), f.system()); status != 409 {
 		t.Errorf("chat with no command: %d", status)
