@@ -258,6 +258,19 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return nil
 			},
 		},
+		contracts.GoldenRow{
+			Trigger: contracts.OnSchedule("StandingAgentReconciler.syncGitRefs"), State: "a commissioned token",
+			OperationID: "replaceTokenGitRefs", Client: "internal/lifecycle.TokenClient.SyncTokenGitRefs",
+			RequestHeaders: basic, Body: mustJSON(t, map[string]any{"gitRefs": []string{"refs/heads/contract/run-1"}}), BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				return c.SyncTokenGitRefs(ctx, op.Params["tokenId"], []string{"refs/heads/contract/run-1"})
+			},
+		},
 		deleted("(a held token)", "a commissioned token"),
 		deleted("(a token already gone)", "no commissioned token with the given id"),
 		contracts.GoldenRow{
@@ -338,9 +351,5 @@ func TestEveryCallHasAPact(t *testing.T) {
 	}
 	contracts.Guard(t, contracts.GuardOptions{
 		Pacts: ownPacts(t),
-		Excluded: map[string]string{
-			"internal/lifecycle.AgentConfigurationClient.Fetch": "qits-4213: GET /projects/api/agent-configuration/document golden master ships with Wave 1B (qprgs-rr-61); add pact row when go.mod pin is bumped",
-			"internal/lifecycle.TokenClient.SyncTokenGitRefs":   "qits-4213: PUT /idp/api/tokens/{tokenId}/git-refs golden master not yet pinned in go.mod; add pact row when qits-idp golden master pin is bumped",
-		},
 	})
 }

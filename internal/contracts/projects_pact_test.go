@@ -16,6 +16,7 @@ import (
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
@@ -89,6 +90,16 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				out, err := (&agents.ProjectsClient{URL: front}).Block(ctx, op.Params["qualifiedId"], blockReason)
 				if err == nil && out != agents.Commented {
 					err = fmt.Errorf("the block answered %s", out)
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "every agent surface at its shipped default",
+			OperationID: "getAgentConfigurationDocument", Client: "internal/lifecycle.AgentConfigurationClient.Fetch",
+			Consumes: []string{"version", "surfaces[].configuration.surface", "surfaces[].configuration.initialPrompt"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				res, err := (&lifecycle.AgentConfigurationClient{URL: base}).Fetch(ctx)
+				if err == nil && (res.Document.Version < 2 || len(res.Document.Surfaces) == 0 || res.Document.Surfaces[0].Configuration.Surface == "") {
+					err = fmt.Errorf("agent configuration document missing surfaces: %+v", res.Document)
 				}
 				return err
 			}},

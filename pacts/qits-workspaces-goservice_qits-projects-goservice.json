@@ -984,6 +984,217 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
+            "operationId": "getAgentConfigurationDocument"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
+      "description": "ensureWorkspaceContainer: getAgentConfigurationDocument",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "every agent surface at its shipped default",
+          "params": {
+            "surface": "project.work"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/projects/api/agent-configuration/document"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "surfaces": [
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              },
+              {
+                "configuration": {
+                  "initialPrompt": "",
+                  "surface": "project.work"
+                }
+              }
+            ],
+            "version": 2
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.surfaces": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 10,
+                  "min": 10
+                }
+              ]
+            },
+            "$.surfaces[*].configuration.initialPrompt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.surfaces[*].configuration.surface": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
             "operationId": "reportWorkAgentWaiting"
           },
           "qits-trigger": {
