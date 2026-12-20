@@ -418,6 +418,40 @@ func TestAKeptPrefixSurvivesTheSweep(t *testing.T) {
 	}
 }
 
+// qits-4245: rel/ branches belong to qits-release; a fold at main's head reads
+// as merged and must survive the sweep without any keepPrefixes.
+func TestAReleaseFoldBranchSurvivesARealSweep(t *testing.T) {
+	f := sweepOrigin(t)
+	bt.Git(t, f.bare, "branch", "-f", "rel/qx-rr-1/fold", "master")
+	bt.Git(t, f.bare, "branch", "-f", "rel/qx-rr-1/auto/dependency-bump", "master")
+	code, body := f.sweep(t, f.admin, false, nil)
+	got := removed(body)
+	if code != 200 || len(body["errors"].([]any)) != 0 || !slices.Contains(got, "merged-work") || f.has(t, "merged-work") {
+		t.Fatalf("%d %v", code, body)
+	}
+	for _, b := range []string{"rel/qx-rr-1/fold", "rel/qx-rr-1/auto/dependency-bump"} {
+		if slices.Contains(got, b) || !f.has(t, b) {
+			t.Fatalf("%s: %v", b, body)
+		}
+	}
+	_, dry := f.sweep(t, f.admin, true, nil)
+	for _, b := range removed(dry) {
+		if strings.HasPrefix(b, "rel/") {
+			t.Fatalf("a dry run reports %s: %v", b, dry)
+		}
+	}
+}
+
+func TestCleanupRefusesAReleaseBranch(t *testing.T) {
+	f := start(t)
+	bt.Git(t, f.bare, "branch", "-f", "rel/qx-rr-1/fold", "master")
+	code, body := f.post(t, "/branches/cleanup?repositoryId="+repoID, f.admin, map[string]any{"branch": "rel/qx-rr-1/fold"})
+	want := "Branch 'rel/qx-rr-1/fold' cannot be cleaned up: release branches belong to qits-release, which deletes them when their request ends."
+	if code != http.StatusBadRequest || errorText(body) != want || !f.has(t, "rel/qx-rr-1/fold") {
+		t.Fatalf("%d %v", code, body)
+	}
+}
+
 func TestACallerMayWidenTheProtectionButNeverNarrowIt(t *testing.T) {
 	f := sweepOrigin(t)
 	_, body := f.sweep(t, f.admin, true, []string{"merged-", "environment/"})

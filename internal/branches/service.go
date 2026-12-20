@@ -205,12 +205,20 @@ func (s *Service) hasActiveAgent(ctx context.Context, repoID, branch string) (bo
 	return len(agents) > 0, err
 }
 
+// ownedElsewhere are the branch prefixes this service never deletes, whatever
+// a caller's keepPrefixes say. rel/ holds the release fold branches
+// (rel/<request>/fold, rel/<request>/auto/<kind>): qits-release-service owns
+// them and deletes them itself when a request ends. A maintenance bump's first
+// fold sits exactly at main's head, so the sweep would read it as merged and
+// delete it seconds after creation (qits-4245).
+var ownedElsewhere = []string{"rel/"}
+
 // CanCleanup is Java's canCleanupBranch for a plain branch: a valid name,
-// no ACTIVE agent's wrapper branch, not the main branch, and nothing ahead
+// not a branch owned elsewhere (rel/), no ACTIVE agent's wrapper branch, not the main branch, and nothing ahead
 // of the main branch after a forced refresh. A refresh that fails leaves the
 // count unknown, and unknown refuses.
 func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch string) (bool, error) {
-	if !validBranch(branch) {
+	if !validBranch(branch) || hasPrefix(branch, ownedElsewhere) {
 		return false, nil
 	}
 	active, err := s.hasActiveAgent(ctx, repoID, branch)
@@ -329,8 +337,13 @@ func (s *Service) mergeIntoTarget(ctx context.Context, repoID, source, target st
 // --- cleanup ---
 
 // Cleanup deletes a branch on the git host when that loses nothing
-// (CanCleanup), else 400.
+// (CanCleanup), else 400. A release branch (rel/) is refused outright: it
+// belongs to qits-release (qits-4245).
 func (s *Service) Cleanup(ctx context.Context, repoID, branch string) error {
+	if hasPrefix(branch, ownedElsewhere) {
+		return badRequest("Branch '%s' cannot be cleaned up: release branches belong to qits-release, which deletes"+
+			" them when their request ends.", echo(branch))
+	}
 	repo, err := s.requireRepository(ctx, repoID)
 	if err != nil {
 		return err
@@ -395,8 +408,9 @@ type SweepReport struct {
 
 // Sweep removes every plain branch that is fully merged into its
 // repository's main branch, across the repositories the caller names. It
-// never touches the main branch, a branch under a kept prefix, or an ACTIVE
-// agent's wrapper branch. What it cannot judge is reported, and the sweep
+// never touches the main branch, a branch under a kept prefix, a branch under
+// rel/ (release fold branches, owned by qits-release whatever the caller keeps;
+// qits-4245), or an ACTIVE agent's wrapper branch. What it cannot judge is reported, and the sweep
 // goes on.
 func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, keep []string, dryRun bool) SweepReport {
 	report := SweepReport{DryRun: dryRun, Removed: []SweptBranch{}, Errors: []SweepError{}}
@@ -419,7 +433,8 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 		report.RepositoriesExamined++
 		for _, branch := range branches {
 			report.BranchesExamined++
-			if strings.TrimSpace(branch) == "" || branch == repo.MainBranch || hasPrefix(branch, keep) {
+			if strings.TrimSpace(branch) == "" || branch == repo.MainBranch || hasPrefix(branch, keep) ||
+				hasPrefix(branch, ownedElsewhere) {
 				continue
 			}
 			active, err := s.hasActiveAgent(ctx, repo.ID, branch)

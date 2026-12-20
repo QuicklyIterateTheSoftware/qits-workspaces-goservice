@@ -2617,7 +2617,8 @@ paths:
                 $ref: "#/components/schemas/Response6"
         "400":
           description: "The branch is not eligible: uncommitted changes, unmerged\
-            \ commits, or dependents."
+            \ commits, or dependents; or it is a `rel/` release branch, which belongs\
+            \ to qits-release and is never deleted here (qits-4245)."
           content:
             application/json:
               schema:
@@ -2899,7 +2900,9 @@ paths:
         required: true
       responses:
         "200":
-          description: The sweep's report; a dry run deleted nothing.
+          description: "The sweep's report; a dry run deleted nothing. Branches under\
+            \ `rel/` are never deleted, whatever keepPrefixes says: qits-release owns\
+            \ them and deletes them when their request ends (qits-4245)."
           content:
             application/json:
               schema:
