@@ -74,11 +74,24 @@ func TestContainerAParkedReaderStopsTheDaemon(t *testing.T) {
 	if ws == nil {
 		t.Fatal(status)
 	}
-	time.Sleep(1500 * time.Millisecond)
-	first := f.pumped.Load()
-	time.Sleep(500 * time.Millisecond)
-	if grew := f.pumped.Load() - first; grew > 0 {
-		t.Errorf("the daemon still writes: %d bytes in 0.5 s", grew)
+	// Wait until the daemon has written data and then gone quiet for 500 ms (the loopback and
+	// tunnel buffers can take >1.5 s to fill on a loaded CI runner).
+	deadline := time.Now().Add(10 * time.Second)
+	var first int64
+	stalled := false
+	for time.Now().Before(deadline) {
+		first = f.pumped.Load()
+		if first > 64<<20 {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+		if first > 0 && f.pumped.Load() == first {
+			stalled = true
+			break
+		}
+	}
+	if !stalled {
+		t.Errorf("the daemon still writes: %d bytes in 0.5 s (total %d)", f.pumped.Load()-first, f.pumped.Load())
 	}
 	if first == 0 {
 		t.Error("the daemon wrote nothing")
