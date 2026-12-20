@@ -22,8 +22,7 @@
     "On 2026-11-11 (qits-1979): qits-network-access's events (PeerRegistered, PeerRevoked) and qits-edge's",
     "PrivateEdgeAnnounced.",
     "On 2026-11-16 (qits-2235): qits-projects' NamedAgentStateChanged (bus package).",
-    "On 2026-11-25 (qits-2603): qits-agents-service's ProjectAgentChanged (service events package) and",
-    "qits-projects' EntityAssigned (bus package).",
+    "On 2026-11-25 (qits-2603): qits-projects' EntityAssigned (bus package).",
     "On 2026-11-27 (qits-2707): qits-observability's telemetry events (ErrorIssueOpened, ErrorIssueRegressed).",
     "An event named nowhere here is refused (qits-1964): a new event needs its entry before a wait can name it.",
     "On 2026-12-01 (epic qits-2909): the readable twins, qits-workspaces' repoName and workQualifiedId (qits-2953) and qits-system's TargetLeaseChanged targetName (qits-2956).",
@@ -541,16 +540,6 @@
       "qualifiedId": "scalar",
       "status": "scalar",
       "title": "scalar"
-    },
-    "ProjectAgentChanged": {
-      "agentName": "scalar",
-      "changedAt": "scalar",
-      "declarationHash": "scalar",
-      "desiredState": "scalar",
-      "generation": "scalar",
-      "projectId": "scalar",
-      "projectSlug": "scalar",
-      "reportedState": "scalar"
     },
     "ErrorIssueOpened": {
       "exceptionType": "scalar",

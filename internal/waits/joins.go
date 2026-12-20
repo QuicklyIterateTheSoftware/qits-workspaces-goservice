@@ -28,8 +28,8 @@ import (
 //   - Once per wait and joined branch (wait_notice), however often it refolds,
 //     leaves or comes back, and however often the event is delivered.
 //   - A workspace agent hears it as a turn appended to its pending_text in the
-//     claiming transaction; a project agent through ProjectAgentWaitNotice,
-//     under the id the claim recorded, whose turn qits-agents-service writes.
+//     claiming transaction; a project agent through ProjectAgentWaitNotice
+//     and direct standing-agent delivery in qits-workspaces (qits-4213).
 
 // The notice events.
 const (
@@ -40,7 +40,7 @@ const (
 )
 
 // projectAgentWaitNotice is a project agent's notice on an OPEN wait
-// (qits-3651): qits-agents-service turns it into the agent's turn.
+// (qits-3651, folded into qits-workspaces by qits-4213).
 type projectAgentWaitNotice struct {
 	WaitID                    string  `json:"waitId"`
 	ProjectID                 string  `json:"projectId"`

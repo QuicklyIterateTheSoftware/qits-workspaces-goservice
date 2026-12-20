@@ -15,8 +15,8 @@
 //     (Agents.Kick). The scheduler (qits-3344) says it to the agent.
 //   - a desk: DeskWaitClosed, with the turn, under an id fixed on the row in
 //     the closing transaction; qits-projects hands the turn to the desk.
-//   - a project agent: ProjectAgentWaitClosed, the same way;
-//     qits-agents-service writes the turn.
+//   - a project agent: ProjectAgentWaitClosed, the same way; delivered
+//     directly to the standing agent in qits-workspaces (qits-4213).
 //
 // The desk's and the project agent's announcements are an outbox: a row
 // whose announcement the bus never took is published again, under the same

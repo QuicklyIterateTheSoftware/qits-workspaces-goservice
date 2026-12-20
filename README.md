@@ -281,14 +281,14 @@ holder added itself, an add from before the wait, and desks are never told. `wai
 claims each wait and joined branch once, so a refold, a redelivery, or a branch that leaves and
 comes back tells nobody twice. An agent gets `Your wait "<label>" is still open: <branch> joined
 <request>.` in its `pending_text`. A project agent gets `ProjectAgentWaitNotice` (`kind` JOINED,
-`branch`, `repository`, `releaseRequestQualifiedId`, ...), and qits-agents-service writes its turn.
+`branch`, `repository`, `releaseRequestQualifiedId`, ...), and qits-workspaces delivers its turn to the standing agent.
 
 How a closed wait reaches its waiter:
 
 - **An agent**: the closing transaction adds the turn to the agent's `pending_text`. After the
   commit, the service kicks the agent scheduler, which says the turn to the agent (qits-3344).
 - **A desk**: `DeskWaitClosed`, with the turn. qits-projects gives the turn to the desk.
-- **A project agent**: `ProjectAgentWaitClosed`, with the turn. qits-agents-service writes it.
+- **A project agent**: `ProjectAgentWaitClosed`, with the turn (delivered directly by qits-workspaces to the standing agent, qits-4213).
 
 The two announcements are an outbox: the event id is fixed on the row when the wait closes, and
 every sweep publishes again, under the same id, what the bus did not take. A durable listener
@@ -330,7 +330,7 @@ every comment on a release request's review thread.
   for an anchor branch added by anybody else but a project agent, to the live agent of the item it
   names. Each agent hears one revision of one comment once, never its own: `thread_notice` is
   claimed in the transaction that appends the turn. When a comment has anchor branches and none of
-  them reached an agent (a project agent counts: qits-agents-service tells it),
+  them reached an agent (a project agent counts: qits-workspaces delivers it),
   `ReleaseRequestThreadUnattended` is published, once per revision, under an id the revision fixes.
 - `AgentRemoved` carries `tokenSubject`, the removed agent's credential subject.
 
