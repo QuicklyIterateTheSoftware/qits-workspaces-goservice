@@ -86,13 +86,15 @@ func newFront(t *testing.T) *front {
 	return p
 }
 
-// prepare gives a request the bearer its interaction names: a project agent's waits are its
-// own token's, an agent's waits its credential's (the golden masters' callerRole qits:agent),
+// prepare gives a request the bearer its interaction names: a project agent's waits and getMe
+// are its own token's, an agent's waits its credential's (the golden masters' callerRole qits:agent),
 // everything else the consumers' caller.
 func (p *front) prepare(r *http.Request) {
 	bearer := p.consumer
 	switch path := r.URL.Path; {
-	case strings.HasPrefix(path, "/workspaces/api/project-agent/waits"):
+	case strings.HasPrefix(path, "/workspaces/api/project-agent/waits"), path == "/workspaces/api/agents/me":
+		// getMe answers for the caller's own credential: the standing agent's token, as the
+		// golden master's Authorization param gives it.
 		bearer = p.projectAgent
 	case strings.HasPrefix(path, "/workspaces/api/agents/") && strings.Contains(path, "/waits"):
 		bearer = p.agent
