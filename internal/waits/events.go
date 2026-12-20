@@ -81,8 +81,8 @@ type deskWaitClosed struct {
 	ClosedAt       string  `json:"closedAt"`
 }
 
-// projectAgentWaitClosed is a project agent's close (qits-2596):
-// qits-agents-service turns it into the agent's turn.
+// projectAgentWaitClosed is a project agent's close (qits-2596, folded into
+// qits-workspaces by qits-4213).
 type projectAgentWaitClosed struct {
 	WaitID          string  `json:"waitId"`
 	ProjectID       string  `json:"projectId"`

@@ -181,13 +181,6 @@ func TestNamedAgentStateChangedIsChecked(t *testing.T) {
 	has(t, cRefused(t, "NamedAgentStateChanged", pEx("name", "ui-builder")), "did you mean 'state'?")
 }
 
-func TestProjectAgentChangedIsChecked(t *testing.T) {
-	cAdmitted(t, "ProjectAgentChanged", pEx("agentName", "developer"), pEx("reportedState", "IDLE"))
-	cAdmitted(t, "ProjectAgentChanged", pEx("generation", "2"))
-	cAdmitted(t, "ProjectAgentChanged", pEx("projectSlug", "qits"))
-	has(t, cRefused(t, "ProjectAgentChanged", pEx("name", "developer")), "did you mean 'agentName'?")
-}
-
 func TestEntityAssignedIsChecked(t *testing.T) {
 	cAdmitted(t, "EntityAssigned", pEx("assignee", "a"))
 	cAdmitted(t, "EntityAssigned", cHas("previousAssignee"))
