@@ -23,6 +23,7 @@ var wantCounts = map[string]int{
 	"AgentController":                     13,
 	"AdhocController":                     6, // not a Java one (qits-4755)
 	"AgentDispatchController":             5,
+	"WaitController":                      3, // not a Java one (qits-4517)
 	"AgentWaitController":                 3,
 	"DeskWaitController":                  3,
 	"ProjectAgentWaitController":          3,
@@ -69,8 +70,8 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 70 {
-		t.Errorf("%d tables and %d routes, want %d and 70", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 73 {
+		t.Errorf("%d tables and %d routes, want %d and 73", len(api.Tables), total, len(wantCounts))
 	}
 }
 

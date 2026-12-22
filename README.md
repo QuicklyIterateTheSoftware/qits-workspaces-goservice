@@ -13,7 +13,7 @@ It serves `workspaces.qits.<domain>` and answers every route itself (qits-3352).
 
 ## Routes
 
-Every route of the Java service, under the same path. `internal/api` holds them as one table per
+Every route of the Java service, under the same path, and a few of its own. `internal/api` holds them as one table per
 Java controller, each route with the roles of its `@RolesAllowed` and the task that implements it.
 
 | Routes | Count | Task |
@@ -23,6 +23,7 @@ Java controller, each route with the roles of its `@RolesAllowed` and the task t
 | `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
+| `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 (done; see "Branches, reads and event streams") |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
 
@@ -197,6 +198,9 @@ token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
 
+- **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its
+  environment picks the guide that sends it to no work by itself. It works on what it is asked to, on
+  the items assigned to it and on the item it was started for.
 - **The lease** is of slot type `ADHOC` with the leader as its holder. The CLI claims it at
   qits-system, starts the container and reports it. This service ends an EXITED or FAILED one itself.
   A stopped workspace keeps its files on the leader's machine; the next start asks for a new lease
@@ -299,6 +303,14 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
 - `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
   `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
   ticket of that project); at most 8 open waits per agent and item. Cancel answers 204.
+
+`/workspaces/api/waits` (qits-4517) is these APIs as one, for the `qits wait` commands. The holder
+is `agent` or `desk` (in the body of the `POST`, a query parameter elsewhere), else the one the
+caller's token belongs to: its `agent` claim, a desk's `project` claim, or a project's long-running
+agent. The rules of the holder's own API then decide (`internal/waits/holder.go`). Three things
+differ: `POST` also takes `workItem` with `statuses`, its answer has a `note` that says what to do
+now, and a wait that is BROKEN at once is HTTP 409 `WAIT_BROKEN` (the row stays). Cancel answers the
+wait for every holder.
 
 **Presets (qits-3651).** Instead of a `selection`, the create body may name what to wait on and
 let the service compose the selection, so the CLI, the MCP server and the platform's own membership

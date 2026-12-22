@@ -46,6 +46,10 @@ func (f *fakeItems) FindWorkItem(_ context.Context, ref string) (waits.WorkItem,
 	return waits.WorkItem{}, false, nil
 }
 
+func (f *fakeItems) Lifecycles(context.Context) (map[string][]string, error) {
+	return map[string][]string{"TICKET": {"REPORTED", "VERIFIED", "DONE", "DROPPED"}, "ISSUE": {"OPEN", "RESOLVED", "OBSOLETE"}}, nil
+}
+
 // api is the wait routes over a fresh database, behind the route table's role
 // checks and a fake idp.
 type apiServer struct {
@@ -63,7 +67,7 @@ func startAPI(t *testing.T) *apiServer {
 	repos := &lifecycletest.Repos{Byid: map[string]lifecycle.Repository{
 		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, MainBranch: "master"}}}
 	items := &fakeItems{}
-	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items,
+	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items,
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()

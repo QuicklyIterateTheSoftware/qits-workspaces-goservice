@@ -120,6 +120,7 @@ type Service struct {
 	Agents       Agents
 	Reporter     Reporter
 	WorkItems    WorkItems
+	Lifecycles   Lifecycles
 	Twins        Twins
 	Resolver     Resolver
 	Recent       RecentEvents

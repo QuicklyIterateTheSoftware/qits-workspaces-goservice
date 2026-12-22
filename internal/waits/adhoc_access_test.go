@@ -11,9 +11,9 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// A wait's label is said to the agent, so only those who may prompt an ad-hoc agent change its waits.
-func TestOnlyItsLeaderThePlatformAndItselfChangeAnAdhocAgentsWaits(t *testing.T) {
-	s := startAPI(t)
+// adhocAgent inserts an ad-hoc agent that alice leads; its credential's subject is tok-fox.
+func (s *apiServer) adhocAgent(t *testing.T) uuid.UUID {
+	t.Helper()
 	ctx := t.Context()
 	now := time.Now().Truncate(time.Microsecond)
 	slot, err := s.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: lifecycletest.RepoID, Leader: "alice"})
@@ -27,7 +27,14 @@ func TestOnlyItsLeaderThePlatformAndItselfChangeAnAdhocAgentsWaits(t *testing.T)
 		t.Fatal(err)
 	}
 	s.exec(t, "update agent_worktree set commissioned_token_subject = $2 where id = $1", a.ID, "tok-fox")
-	path := "/workspaces/api/agents/" + a.ID.String() + "/waits"
+	return a.ID
+}
+
+// A wait's label is said to the agent, so only those who may prompt an ad-hoc agent change its waits.
+func TestOnlyItsLeaderThePlatformAndItselfChangeAnAdhocAgentsWaits(t *testing.T) {
+	s := startAPI(t)
+	a := s.adhocAgent(t)
+	path := "/workspaces/api/agents/" + a.String() + "/waits"
 	created := s.do(t, http.MethodPost, path, s.bearer(t, "alice", nil, "qits:admin"), aWait())
 	want(t, created, 201)
 	id := created.json(t)["id"].(string)

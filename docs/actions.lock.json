@@ -212,6 +212,212 @@
         }
       ]
     },
+    "wait branch": {
+      "args": [
+        {
+          "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--desk"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--label"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--timeout"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--until"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "wait cancel": {
+      "args": [
+        {
+          "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--desk"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "wait list": {
+      "args": [
+        {
+          "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--desk"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "wait release-request": {
+      "args": [
+        {
+          "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--desk"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--label"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--timeout"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "wait work": {
+      "args": [
+        {
+          "names": [
+            "--agent"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--desk"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--label"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--status"
+          ],
+          "type": "array",
+          "required": true
+        },
+        {
+          "names": [
+            "--timeout"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "workspaces active-process": {
       "args": [
         {

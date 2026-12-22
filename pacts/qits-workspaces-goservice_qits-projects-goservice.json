@@ -1016,6 +1016,170 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
+            "operationId": "listWorkArchetypes"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "createWait"
+          }
+        }
+      },
+      "description": "createWait: listWorkArchetypes (a wait on a work item)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "the archetype registry"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/projects/api/work/archetypes"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "archetypes": [
+              {
+                "archetype": "EPIC",
+                "lifecycle": [
+                  "REPORTED"
+                ]
+              },
+              {
+                "archetype": "EPIC",
+                "lifecycle": [
+                  "REPORTED"
+                ]
+              },
+              {
+                "archetype": "EPIC",
+                "lifecycle": [
+                  "REPORTED"
+                ]
+              },
+              {
+                "archetype": "EPIC",
+                "lifecycle": [
+                  "REPORTED"
+                ]
+              },
+              {
+                "archetype": "EPIC",
+                "lifecycle": [
+                  "REPORTED"
+                ]
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.archetypes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 5,
+                  "min": 5
+                }
+              ]
+            },
+            "$.archetypes[*].archetype": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.archetypes[*].lifecycle": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                },
+                {
+                  "match": "type",
+                  "min": 0
+                },
+                {
+                  "match": "type",
+                  "min": 0
+                },
+                {
+                  "match": "type",
+                  "min": 0
+                },
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.archetypes[*].lifecycle[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
             "operationId": "getWork"
           },
           "qits-trigger": {

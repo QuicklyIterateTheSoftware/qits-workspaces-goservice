@@ -86,6 +86,39 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "createWait",
+          "method": "POST",
+          "path": "/workspaces/api/waits",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "workItem": "{work}",
+            "statuses": [
+              "VERIFIED"
+            ]
+          },
+          "status": 201,
+          "file": "a-project-agent-declaring-a-wait-for-a-work-item/createWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value",
+              "$.subjectRef",
+              "$.workId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -176,6 +209,36 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "createWait",
+          "method": "POST",
+          "path": "/workspaces/api/waits",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "branch": "{branch}",
+            "until": "live",
+            "timeout": "2h"
+          },
+          "status": 201,
+          "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.workId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -210,6 +273,30 @@
           }
         },
         {
+          "operationId": "cancelWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/waits/{waitId}",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-project-agent-with-an-open-wait/cancelWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "listProjectAgentWaits",
           "method": "GET",
           "path": "/workspaces/api/project-agent/waits",
@@ -227,6 +314,32 @@
               "$.waits[*].selection.when[*][*].value",
               "$.waits[*].subjectRef",
               "$.waits[*].workId"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWaits",
+          "method": "GET",
+          "path": "/workspaces/api/waits",
+          "query": {
+            "work": "{work}"
+          },
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-project-agent-with-an-open-wait/listWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].selection.when[*][*].value"
             ],
             "instants": [
               "$.waits[*].createdAt",
@@ -255,6 +368,30 @@
           "path": "/workspaces/api/desks/{projectId}/waits/{waitId}",
           "status": 200,
           "file": "a-project-desk-with-an-open-wait/cancelDeskWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "cancelWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/waits/{waitId}",
+          "query": {
+            "desk": "{projectId}"
+          },
+          "status": 200,
+          "file": "a-project-desk-with-an-open-wait/cancelWait.json",
           "frozen": {
             "ids": [
               "$.id",
@@ -321,6 +458,30 @@
           },
           "status": 200,
           "file": "a-project-desk-with-an-open-wait/listDeskWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWaits",
+          "method": "GET",
+          "path": "/workspaces/api/waits",
+          "query": {
+            "desk": "{projectId}",
+            "state": "OPEN"
+          },
+          "status": 200,
+          "file": "a-project-desk-with-an-open-wait/listWaits.json",
           "frozen": {
             "ids": [
               "$.waits[*].id",
@@ -1529,6 +1690,35 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "createWait",
+          "method": "POST",
+          "path": "/workspaces/api/waits",
+          "body": {
+            "agent": "{agentId}",
+            "releaseRequest": "{releaseRequest}",
+            "timeout": "2h"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId",
+              "$.subjectId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt",
+              "$.subjectStateAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2170,6 +2360,32 @@
           }
         },
         {
+          "operationId": "cancelWait",
+          "method": "DELETE",
+          "path": "/workspaces/api/waits/{waitId}",
+          "query": {
+            "agent": "{agentId}"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait/cancelWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.selection.when[*][*].value",
+              "$.agentId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt",
+              "$.closedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -2228,6 +2444,32 @@
               "$.waits[*].id",
               "$.waits[*].agentId",
               "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWaits",
+          "method": "GET",
+          "path": "/workspaces/api/waits",
+          "query": {
+            "agent": "{agentId}",
+            "state": "OPEN"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait/listWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].selection.when[*][*].value",
+              "$.waits[*].agentId"
             ],
             "instants": [
               "$.waits[*].createdAt",

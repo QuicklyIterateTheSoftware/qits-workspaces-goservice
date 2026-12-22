@@ -248,6 +248,78 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HarnessCapabilities"
+    DeclareWaitRequest:
+      type: object
+      properties:
+        label:
+          type: string
+          description: "What the holder waits on, in a few words: the platform shows it as `waiting on <label>`.
+            Default: a text made from what the wait is on."
+        selection:
+          $ref: "#/components/schemas/EventSelection"
+          type: object
+        timeout:
+          type: string
+          description: "Close the wait and wake the holder after this long, if nothing fitted: 30m, 2h, 1h30m, 1d or
+            ISO-8601 (PT2H). Default: 8h; at most 24h. A timer needs one."
+          examples:
+          - 2h
+        branch:
+          type: string
+          description: "Wait on this branch's delivery, by its whole name: ticket/qits-123."
+          examples:
+          - ticket/qits-123
+        repository:
+          type: string
+          description: "With `branch`: only this repository's delivery, by name. Default:\
+            \ every repository that knows the branch, by their least advanced step\
+            \ (`everywhere`)."
+        until:
+          type: string
+          enum: [joined, released, live, failed]
+          description: "With `branch`, what to wait for: joined (in a release request), released (tagged), live (deployed,
+            or released for a library; the default) or failed (a red fold or a conflict)."
+          examples:
+          - live
+        releaseRequest:
+          type: string
+          description: "Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12) or its whole uuid."
+          examples:
+          - qits-ci-service-rr-12
+        workItem:
+          type: string
+          description: "Wait on this work item to reach one of `statuses`: its id (qits-123)."
+          examples:
+          - qits-123
+        statuses:
+          type: array
+          items:
+            type: string
+          description: "With `workItem`, a status to wait for: a word of the item's lifecycle, such as VERIFIED, DONE or
+            DROPPED for a ticket, RESOLVED or OBSOLETE for an issue. The wait fires on whichever is reached first."
+        agent:
+          type: string
+          description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+        desk:
+          type: string
+          description: "The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default: the holder the caller's token belongs to."
+        work:
+          type: string
+          description: "The work item the wait is held for (qits-123, or its id): an EPIC or a TICKET. Only a project's
+            long-running agent holds a wait for an item, and always for one. Default: `workItem`, or the <id> of a
+            `branch` ticket/<id> or epic/<id>."
+        project:
+          type: string
+          deprecated: true
+          description: "Ignored: a branch wait is not scoped by project. Narrow it with `repository`."
+    DeclaredWait:
+      allOf:
+      - $ref: "#/components/schemas/ProjectAgentWaitView"
+      - type: object
+        properties:
+          note:
+            type: string
+            description: "What the holder does now, and where the wait's subject stands"
     HarnessCapabilities:
       type: object
       required: [harness, harnessVersion, models, modelsEnumerated, effortSupported,
@@ -911,7 +983,7 @@ components:
           description: Why the wait is BROKEN; null in every other state
         work:
           type: string
-          description: "The work item the wait is held for, by its qualified id"
+          description: "The work item the wait is held for, by its qualified id; only of a project's agent"
           examples:
           - qits-123
         workId:
@@ -4383,6 +4455,316 @@ paths:
         - qits:admin
         - qits:admin-agent
         - qits:desk-admin
+        - qits:agent
+  /workspaces/api/waits:
+    get:
+      summary: "The holder's waits, newest first, optionally of one state"
+      description: "The holder is the named agent or project's desk, else the one the caller's token belongs to.
+        The caller needs the rights that the holder's own API asks for."
+      operationId: listWaits
+      x-qits-action:
+        version: 1
+        command: wait list
+        summary: "The holder's waits: id, state, event (none for a timer), label, when it was declared, when it
+          times out and, for a BROKEN wait, why. WORK is the item a project's long-running agent holds it for."
+        notes:
+        - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
+          agent, a project's desk, or a project's long-running agent. Any other caller names one."
+        examples:
+        - qits wait list
+        - qits wait list --state OPEN -o json
+        - qits wait list --work qits-123
+        args:
+          state: {}
+          agent: { completes: agents list }
+          desk: { completes: projects list }
+          work: {}
+        output:
+          rows: waits
+          columns: [id, state, work, selection.event, label, createdAt, expiresAt, brokenReason]
+      parameters:
+      - name: agent
+        in: query
+        description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+        schema:
+          type: string
+      - name: desk
+        in: query
+        description: "The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default: the holder the caller's token belongs to."
+        schema:
+          type: string
+      - name: work
+        in: query
+        description: "Only the waits held for this work item (qits-123, or its id). Only a project's long-running
+          agent holds waits for an item; any other holder's list is not narrowed."
+        schema:
+          type: string
+      - name: state
+        in: query
+        description: "Only the waits in this state. Default: all."
+        schema:
+          type: string
+          enum: [OPEN, MATCHED, TIMED_OUT, BROKEN, CANCELLED]
+      responses:
+        "200":
+          description: "The holder's waits, newest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectAgentWaitList"
+        "400":
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; or no such state."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "The caller may not act for that holder; ADHOC_NOT_LEADER for an ad-hoc agent that another person leads."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such agent, or no such work item."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+    post:
+      summary: Declare what a holder waits on
+      description: "The holder is the named agent or project's desk, else the one the caller's token belongs to.
+        The caller needs the rights that the holder's own API asks for. The wait is on one thing: `workItem`,
+        `branch`, `releaseRequest` or `selection`. With none and a `timeout` it is a timer."
+      operationId: createWait
+      x-qits-action:
+      - version: 1
+        command: wait branch
+        summary: "Waits until a branch is joined, released or live, or fails, in one repository or in every
+          repository that knows it. Prefer this to `wait release-request` for your own work: a request id goes
+          stale when the request refolds or is superseded, the branch does not."
+        notes:
+        - "With --repository the target is the repository's step: joined is JOINED or MOVED, released is RELEASED
+          or LIVE, live is LIVE. Without it the target is the least advanced step across the branch's
+          repositories. Every target also fires early on a step FAILED, CONFLICTED or WITHDRAWN, so a broken
+          delivery wakes you. failed waits for a step FAILED or CONFLICTED."
+        - "A target already reached answers at once: MATCHED, exit 0. A branch already FAILED or CONFLICTED is old
+          news: the wait stays open for the next outcome."
+        - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
+        - "Give the branch's whole name, as you pushed it: the wait matches it exactly."
+        - "For a project's long-running agent the wait is held for the item that ticket/<id> or epic/<id> names,
+          unless --work names another."
+        - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
+          agent, a project's desk, or a project's long-running agent. Any other caller names one."
+        examples:
+        - qits wait branch ticket/qits-123 --until released
+        - qits wait branch ticket/qits-123 --until joined --repository qits-ci-service
+        - qits wait branch ticket/qits-123 --until live --timeout 1d
+        - qits wait branch ticket/qits-123 --until failed --repository qits-ci-service
+        args:
+          body.branch: { position: 1, required: true, label: branch }
+          body.until: { required: true }
+          body.repository: {}
+          body.project: {}
+          body.timeout: {}
+          body.label: {}
+          body.agent: { completes: agents list }
+          body.desk: { completes: projects list }
+          body.work: {}
+        output:
+          columns: [id, state, selection.event, label, createdAt, expiresAt]
+          text: note
+      - version: 1
+        command: wait release-request
+        summary: "Waits for a release request's outcome: FINALIZED (success: released, and deployed where it
+          deploys), REJECTED, CONFLICTED or FAILED. Nothing else fires it."
+        notes:
+        - "A request already REJECTED, CONFLICTED or FAILED is old news: the wait stays open and fires on its next
+          outcome, after a push folds it again or a rerun. One already FINALIZED answers at once: MATCHED, exit 0."
+        - "A request WITHDRAWN or OBSOLETE, or one that does not exist, can have no outcome."
+        - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
+        - "Prefer `wait branch` for your own work: a request id goes stale when it refolds or is superseded."
+        - Give the whole id, in the case `qits release-request list` shows, or the whole uuid.
+        - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
+          agent, a project's desk, or a project's long-running agent. Any other caller names one."
+        examples:
+        - qits wait release-request qits-ci-service-rr-12
+        - qits wait release-request qits-ci-service-rr-12 --timeout 3h
+        - qits wait release-request qits-ci-service-rr-12 --desk qits
+        args:
+          body.releaseRequest: { position: 1, required: true, label: id }
+          body.timeout: {}
+          body.label: {}
+          body.agent: { completes: agents list }
+          body.desk: { completes: projects list }
+          body.work: {}
+        output:
+          columns: [id, state, selection.event, label, createdAt, expiresAt]
+          text: note
+      - version: 1
+        command: wait work
+        summary: Waits until a work item reaches a status.
+        notes:
+        - "Each --status is checked against the item's own lifecycle before anything is declared: an issue walks
+          OPEN, RESOLVED and OBSOLETE, the other archetypes REPORTED to DONE and DROPPED. A status outside it is
+          refused with the legal ones. Give --status again to wait for whichever comes first."
+        - "An item already at that status fires it at once: MATCHED, exit 0."
+        - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
+        - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
+          agent, a project's desk, or a project's long-running agent. Any other caller names one."
+        examples:
+        - qits wait work qits-123 --status VERIFIED
+        - qits wait work qits-123 --status DONE --timeout 1d --label 'qits-123 to be done'
+        - qits wait work qits-456 --status RESOLVED --status OBSOLETE
+        args:
+          body.workItem: { position: 1, required: true, label: entity }
+          body.statuses: { option: --status, required: true }
+          body.timeout: {}
+          body.label: {}
+          body.agent: { completes: agents list }
+          body.desk: { completes: projects list }
+          body.work: {}
+        output:
+          columns: [id, state, selection.event, label, createdAt, expiresAt]
+          text: note
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeclareWaitRequest"
+        required: true
+      responses:
+        "201":
+          description: "The wait, OPEN; or MATCHED, when its subject is already where the wait wants it (a release
+            request FINALIZED, a branch LIVE). `note` says so."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeclaredWait"
+        "400":
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; nothing to wait on, or two things; an invalid selection; a status the item's archetype does not have; or a bad timeout."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "The caller may not act for that holder; ADHOC_NOT_LEADER for an ad-hoc agent that another person leads."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such agent, or no such work item."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "WAIT_BROKEN (declared, but it can never fire; it is kept as BROKEN), AGENT_NOT_ACTIVE (the agent is OBSOLETE or REMOVED) or TOO_MANY_WAITS (8 are OPEN)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/waits/{waitId}:
+    delete:
+      summary: Cancel one of the holder's waits
+      description: "The holder is the named agent or project's desk, else the one the caller's token belongs to.
+        Another holder's wait is HTTP 404."
+      operationId: cancelWait
+      x-qits-action:
+        version: 1
+        command: wait cancel
+        summary: "Ends one of the holder's open waits. The holder gets no turn for it."
+        notes:
+        - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
+          agent, a project's desk, or a project's long-running agent. Any other caller names one."
+        examples:
+        - qits wait cancel 7c1e2d3f-0000-4000-8000-000000000001
+        args:
+          waitId: { position: 1, label: wait id }
+          agent: { completes: agents list }
+          desk: { completes: projects list }
+          work: {}
+        output:
+          columns: [id, state, selection.event, label, createdAt, closedAt]
+      parameters:
+      - name: waitId
+        in: path
+        required: true
+        description: "The wait's id, as `qits wait list` shows it."
+        schema:
+          type: string
+      - name: agent
+        in: query
+        description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+        schema:
+          type: string
+      - name: desk
+        in: query
+        description: "The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default: the holder the caller's token belongs to."
+        schema:
+          type: string
+      - name: work
+        in: query
+        description: "Ignored: the wait's id is enough."
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The wait: CANCELLED, or as it was when already closed. No turn is given."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectAgentWaitView"
+        "400":
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "The caller may not act for that holder; ADHOC_NOT_LEADER for an ad-hoc agent that another person leads."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such agent, or no such wait of the holder."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Wait Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
         - qits:agent
   /workspaces/api/work/workspaces:
     get:

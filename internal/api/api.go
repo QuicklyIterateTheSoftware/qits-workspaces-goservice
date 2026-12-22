@@ -113,6 +113,7 @@ var Tables = []Table{
 	agentController,
 	adhocController,
 	agentDispatchController,
+	waitController,
 	agentWaitController,
 	deskWaitController,
 	projectAgentWaitController,
@@ -193,6 +194,14 @@ var agentDispatchController = Table{"AgentDispatchController", []Route{
 	{Method: "POST", Path: prefix + "/agent-dispatches/blocked", Roles: peopleAndSystem, Task: taskAgents},
 	{Method: "POST", Path: prefix + "/agent-dispatches/entity", Roles: peopleAndSystem, Task: taskAgents},
 	{Method: "GET", Path: prefix + "/agent-dispatches/references", Roles: readersAndSystem, Task: taskAgents},
+}}
+
+// waitController: /waits, which Java has not. The handler applies the roles of
+// the holder's own table below.
+var waitController = Table{"WaitController", []Route{
+	{Method: "POST", Path: prefix + "/waits", Roles: readersAndSystem, Task: taskWaits},
+	{Method: "GET", Path: prefix + "/waits", Roles: readersAndSystem, Task: taskWaits},
+	{Method: "DELETE", Path: prefix + "/waits/{waitId}", Roles: readersAndSystem, Task: taskWaits},
 }}
 
 // AgentWaitController: /agents/{agentId}/waits.
