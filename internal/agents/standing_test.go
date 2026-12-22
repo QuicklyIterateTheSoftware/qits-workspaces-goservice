@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -481,6 +482,43 @@ func TestStandingOperationalEvents(t *testing.T) {
 	}
 	if !slices.Equal(e.tokens.minted["tok-dev"], []string{"refs/heads/ticket/qits-100", "refs/heads/ticket/qits-100-*"}) {
 		t.Fatalf("unexpected gitRefs after assign: %v", e.tokens.minted["tok-dev"])
+	}
+
+	// An assignment that does not say to whom releases nothing (qits-4382); one that says null does,
+	// further down.
+	var standing eventstream.Listener
+	for _, l := range e.svc.Listeners() {
+		if l.ConsumerID == agents.StandingAgentsID {
+			standing = l
+		}
+	}
+	assigned := func(id, assignee string) {
+		t.Helper()
+		if err := standing.Handle(ctx, nil, eventstream.Frame{ID: id, Name: agents.NameEntityAssigned, OccurredAt: assignAt.Add(time.Millisecond),
+			Payload: `{"entityId":"ent-1","projectId":"` + projectID + `","number":100,"qualifiedId":"qits-100","changedBy":"tok-project-agent-qits-developer","previousAssignee":"developer"` +
+				assignee + `}`}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() int {
+		t.Helper()
+		claims, err := e.q.ListOpenStandingClaimsByEntity(ctx, "ent-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(claims)
+	}
+	assigned("ev-assign-unsaid", "")
+	if open() != 1 {
+		t.Fatal("an assignment without an assignee released the claim")
+	}
+	assigned("ev-assign-null", `,"assignee":null`)
+	if open() != 0 {
+		t.Fatal("an unassigned item kept its claim")
+	}
+	assigned("ev-assign-again", `,"assignee":"developer"`)
+	if open() != 1 {
+		t.Fatal("the item was not claimed again")
 	}
 
 	// Self-assignment opens claim silently.

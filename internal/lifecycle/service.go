@@ -652,10 +652,30 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 		}
 		l, found, err = s.Leases.GetLease(ctx, id)
 	}
+	if err == nil && !found {
+		err = s.confirmGone(ctx, id)
+	}
 	if err != nil {
 		return unavailable(rowID, verb, refusalText(err))
 	}
 	s.observe(ctx, ended(id), false)
+	return nil
+}
+
+// confirmGone checks that a lease one call answered 404 for is not among the
+// live leases qits-system lists: the lease client reads every 404 as "no such
+// lease", a wrong path's too (qits-4382). An error says the lease is not known
+// to be gone.
+func (s *Service) confirmGone(ctx context.Context, id string) error {
+	listed, err := s.Leases.ListLeases(ctx, leases.ListFilter{})
+	if err != nil {
+		return err
+	}
+	for _, l := range listed {
+		if l.ID == id && l.State.Live() {
+			return fmt.Errorf("qits-system answered 404 for the lease %s, which it still lists as %s", id, l.State)
+		}
+	}
 	return nil
 }
 
@@ -671,6 +691,9 @@ func (s *Service) Stop(ctx context.Context, id int64, by string) error {
 	if row.LeaseID != nil {
 		leaseID := *row.LeaseID
 		l, found, err := s.Leases.EndLease(ctx, leaseID.String(), why)
+		if err == nil && !found {
+			err = s.confirmGone(ctx, leaseID.String())
+		}
 		if err != nil {
 			return unavailable(row.ID, "stop", refusalText(err))
 		}
@@ -844,9 +867,12 @@ func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 	s.abandonStart(row.ID, "The workspace was resolved.", true)
 	if row.LeaseID != nil {
 		l, found, err := s.Leases.EndLease(ctx, row.LeaseID.String(), releasedReason)
+		if err == nil && !found {
+			err = s.confirmGone(ctx, row.LeaseID.String())
+		}
 		switch {
 		case err != nil:
-			s.log().Debug("could not release a resolved workspace's lease; the reconcile will", "workspace", row.ID, "error", err)
+			s.log().Warn("could not release a resolved workspace's lease; the reconcile will", "workspace", row.ID, "error", err)
 		case !found:
 			s.observe(ctx, ended(row.LeaseID.String()), true)
 		case !l.State.Live():

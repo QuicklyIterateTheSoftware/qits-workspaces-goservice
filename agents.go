@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -80,7 +81,7 @@ func (r sessionRestore) Restore(ctx context.Context, rowID int64, agentID uuid.U
 
 // mirrorBranches is the agents' Branches port over the Git mirrors
 // (qits-3347), Java WorkspaceService.branchHoldsNothingBeyond: true when the
-// git host has no such branch, or when its tip there is reachable from the
+// git host lists its branches without this one, or when its tip there is reachable from the
 // mirror's main after a refresh. ok = false whenever it cannot tell.
 type mirrorBranches struct{ mirrors branches.Mirrors }
 
@@ -98,6 +99,13 @@ func (b mirrorBranches) HoldsNothingBeyond(ctx context.Context, repositoryID, br
 		return false, false
 	}
 	if tip == "" {
+		// Gone only when the host lists the others: an empty list tells nothing (qits-4382).
+		all, err := m.RemoteBranches(ctx)
+		if err != nil || !slices.Contains(all, main) || slices.Contains(all, branch) {
+			slog.Warn("a branch was not found, but the git host's branch list does not show it is gone; it is asked again",
+				"repository", repositoryID, "branch", branch, "listed", len(all), "error", err)
+			return false, false
+		}
 		return true, true
 	}
 	_ = m.RefreshNow(ctx) // a stale mirror can only answer false

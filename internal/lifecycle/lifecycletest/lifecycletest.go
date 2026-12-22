@@ -59,6 +59,23 @@ type System struct {
 	// before it is ENDED; -1 keeps it ENDING.
 	Ending int
 	reads  map[string]int
+	// misroute answers 404 to every read and end of one lease, as a wrong
+	// path does; the list still works.
+	misroute bool
+}
+
+// Misroute makes every read and end of one lease answer a 404 that names no
+// lease, while the list still works.
+func (s *System) Misroute(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.misroute = on
+}
+
+// noLease is qits-system's answer for a lease it does not hold: a message
+// and no code.
+func noLease(w http.ResponseWriter, id string) {
+	answer(w, 404, map[string]string{"message": "No lease " + id})
 }
 
 // NewSystem starts a fake qits-system for the test.
@@ -145,9 +162,13 @@ func (s *System) list(w http.ResponseWriter, _ *http.Request) {
 func (s *System) get(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.misroute {
+		http.NotFound(w, r)
+		return
+	}
 	l := s.find(r.PathValue("id"))
 	if l == nil {
-		answer(w, 404, map[string]string{"code": "LEASE_NOT_FOUND", "message": "no such lease"})
+		noLease(w, r.PathValue("id"))
 		return
 	}
 	if l.State == leases.StateEnding && s.Ending >= 0 {
@@ -163,10 +184,14 @@ func (s *System) end(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := r.PathValue("id")
+	if s.misroute {
+		http.NotFound(w, r)
+		return
+	}
 	s.Ends = append(s.Ends, End{id, r.URL.Query().Get("reason")})
 	l := s.find(id)
 	if l == nil {
-		answer(w, 404, map[string]string{"code": "LEASE_NOT_FOUND", "message": "no such lease"})
+		noLease(w, id)
 		return
 	}
 	switch {

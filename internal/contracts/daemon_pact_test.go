@@ -147,9 +147,9 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 
 		// The agent verbs.
 		turn(agentRunning, daemonhost.OutcomeOK, nil),
-		turn(signedIn, daemonhost.OutcomeUnknownAgent, nil),
+		turn(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
 		entity(agentRunning, daemonhost.OutcomeOK, nil),
-		entity(signedIn, daemonhost.OutcomeUnknownAgent, nil),
+		entity(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
 		call(contracts.OnOperation("interruptAgent"), agentRunning, "interruptAgent", "", nil,
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
 				o, detail := c.Interrupt(ctx, row, agent)
@@ -161,7 +161,7 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		yield(contracts.OnOperation("stopAgent")),
 		yield(contracts.OnOperation("restartAgent")),
 		remove(reconcile, agentRunning, "", false, daemonhost.OutcomeOK, nil),
-		remove(reconcile, signedIn, "", false, daemonhost.OutcomeUnknownAgent, nil),
+		remove(reconcile, signedIn, "", false, daemonhost.OutcomeUnknownAgent, unknown),
 		remove(reconcile, agentBusy, "", false, daemonhost.OutcomeBusy, cleanupCheck),
 		remove(reconcile, uncommittedWork, "", false, daemonhost.OutcomeRefused, cleanupCheck),
 		remove(contracts.OnOperation("discardAgent"), worktreeFiles, "(forced)", true, daemonhost.OutcomeOK, nil),

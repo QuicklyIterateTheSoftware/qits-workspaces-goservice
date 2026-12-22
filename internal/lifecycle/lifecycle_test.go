@@ -508,6 +508,70 @@ func TestStopEndsTheLease(t *testing.T) {
 	}
 }
 
+// A 404 for a lease that qits-system still lists is no end of it: a wrong path, or another version. The
+// workspace keeps its state, its lease and its token, and the stop works once qits-system does (qits-4382).
+func TestA404ForAListedLeaseEndsNothing(t *testing.T) {
+	e := lt.New(t, "")
+	lifecycle.SetPause(e.Service, 10*time.Millisecond)
+	w, l := started(t, e)
+	before := row(t, e, w.ID)
+	e.System.Misroute(true)
+	if r := refusal(t, e.Service.Stop(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE"); !strings.Contains(r.Message, "still lists") {
+		t.Fatalf("message %q", r.Message)
+	}
+	refusal(t, e.Service.Delete(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE")
+	got := row(t, e, w.ID)
+	if got.RuntimeStatus != store.RuntimeRunning || got.LeaseID == nil || got.LeaseID.String() != l.ID ||
+		got.CommissionedTokenID == nil || *got.CommissionedTokenID != *before.CommissionedTokenID {
+		t.Fatalf("row: %+v", got)
+	}
+	e.System.Misroute(false)
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped {
+		t.Fatalf("row: %+v", got)
+	}
+}
+
+// A resolved workspace's lease that answered such a 404 is let go by the reconcile, not forgotten.
+func TestADiscardedWorkspacesListedLeaseIsEndedLater(t *testing.T) {
+	e := lt.New(t, "")
+	w, l := started(t, e)
+	e.System.Misroute(true)
+	if err := e.Service.Discard(ctx, w.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, e, w.ID); got.LeaseID == nil {
+		t.Fatal("a lease qits-system still lists was taken as ended")
+	}
+	e.System.Misroute(false)
+	e.Service.ReconcileLeases(ctx)
+	e.Service.ReconcileLeases(ctx)
+	if got := e.System.Lease(l.ID); got.State.Live() && got.State != leases.StateEnding {
+		t.Fatalf("the lease was never ended: %+v", got)
+	}
+}
+
+// A lease qits-system does not hold any more ends the workspace, as before.
+func TestAStopOfAForgottenLeaseStops(t *testing.T) {
+	for name, do := range map[string]func(*lt.Env, int64) error{
+		"stop":   func(e *lt.Env, id int64) error { return e.Service.Stop(ctx, id, "alice") },
+		"delete": func(e *lt.Env, id int64) error { return e.Service.Delete(ctx, id, "alice") },
+	} {
+		e := lt.New(t, "")
+		w, _ := started(t, e)
+		e.System.Snapshot(func(s *lt.System) { s.Leases = nil })
+		if err := do(e, w.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := row(t, e, w.ID)
+		if got.RuntimeStatus != store.RuntimeStopped || got.LeaseID != nil || got.CommissionedTokenID != nil {
+			t.Fatalf("%s: row %+v", name, got)
+		}
+	}
+}
+
 // A stop qits-system cannot be asked about is 409 "cannot stop".
 func TestStopWithoutSystemIs409(t *testing.T) {
 	e := lt.New(t, lt.DownURL(t))
@@ -926,7 +990,11 @@ func TestCleanupAnswers(t *testing.T) {
 		unknown bool
 		detail  string
 	}{
-		{404, `{"message":"no agent"}`, true, "the daemon does not know the agent"},
+		{404, `{"message":"No such agent"}`, true, "the daemon does not know the agent"},
+		{404, `{"message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"}`, true,
+			"the daemon does not know the agent"},
+		{404, `404 page not found`, false, "the daemon answered 404"},
+		{404, `{"message":"no agent"}`, false, "the daemon answered 404"},
 		{404, `{"message":"No such endpoint"}`, false, "the daemon has no cleanup check (404 No such endpoint)"},
 		{500, ``, false, "the daemon answered 500"},
 		{409, `{"clean":true}`, false, "the daemon answered 409"},

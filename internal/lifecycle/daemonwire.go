@@ -95,10 +95,13 @@ func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID strin
 	return cleanupAnswerOf(a.Status, a.Body)
 }
 
-// cleanupAnswerOf reads a cleanup check's answer (Java cleanupAnswerOf): 404
-// is an unknown agent unless the daemon has no such route; anything but a
-// 200 that is a check reads as unreachable, with what happened.
+// cleanupAnswerOf reads a cleanup check's answer: a 404 that names the agent
+// (daemonhost.UnknownAgent) is an unknown agent; anything else but a 200 that
+// is a check reads as unreachable, with what happened.
 func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
+	if daemonhost.UnknownAgent(&daemonhost.Answer{Status: status, Body: body}) {
+		return CleanupAnswer{UnknownAgent: true, Detail: "the daemon does not know the agent"}
+	}
 	if status == http.StatusNotFound {
 		var e struct {
 			Message string `json:"message"`
@@ -106,7 +109,6 @@ func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
 		if json.Unmarshal(body, &e) == nil && e.Message == noSuchEndpoint {
 			return CleanupAnswer{Detail: "the daemon has no cleanup check (404 No such endpoint)"}
 		}
-		return CleanupAnswer{UnknownAgent: true, Detail: "the daemon does not know the agent"}
 	}
 	if status != http.StatusOK {
 		return CleanupAnswer{Detail: "the daemon answered " + strconv.Itoa(status)}

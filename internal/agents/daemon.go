@@ -229,10 +229,9 @@ func (s *Service) interruptOn(ctx context.Context, rowID int64, id uuid.UUID) (o
 	switch {
 	case a.Status >= 200 && a.Status < 300:
 		return outcomeOK, ""
-	case a.Status == http.StatusNotFound:
-		if messageOf(a.Body) == noSuchEndpoint {
-			return outcomeRefused, noInterrupt
-		}
+	case a.Status == http.StatusNotFound && messageOf(a.Body) == noSuchEndpoint:
+		return outcomeRefused, noInterrupt
+	case daemonhost.UnknownAgent(a):
 		return outcomeUnknownAgent, "the daemon does not know the agent"
 	case a.Status == http.StatusConflict:
 		if e := strings.TrimSpace(errorOf(a.Body)); e != "" {
@@ -294,11 +293,11 @@ func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) c
 	if err != nil || a == nil {
 		return cleanupAnswer{detail: "the daemon did not answer"}
 	}
-	if a.Status == http.StatusNotFound {
-		if messageOf(a.Body) == noSuchEndpoint {
-			return cleanupAnswer{detail: "the daemon has no cleanup check (404 No such endpoint)"}
-		}
+	if daemonhost.UnknownAgent(a) {
 		return cleanupAnswer{unknownAgent: true}
+	}
+	if a.Status == http.StatusNotFound && messageOf(a.Body) == noSuchEndpoint {
+		return cleanupAnswer{detail: "the daemon has no cleanup check (404 No such endpoint)"}
 	}
 	if a.Status != http.StatusOK {
 		return cleanupAnswer{detail: "the daemon answered " + itoa(int64(a.Status))}
