@@ -55,6 +55,9 @@ var routes = map[string]fields{
 	"POST " + prefix + "/branches/merge":             {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/cleanup":           {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/resolution":        {query: map[string]kind{"repositoryId": repository}},
+	"POST " + prefix + "/waits":                      {body: map[string]kind{"agent": agent, "desk": project}},
+	"GET " + prefix + "/waits":                       {query: map[string]kind{"agent": agent, "desk": project}},
+	"DELETE " + prefix + "/waits/{waitId}":           {query: map[string]kind{"agent": agent, "desk": project}},
 }
 
 func fieldsOf(pattern string) (fields, bool) {

@@ -172,6 +172,16 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		missing(waitCreated, "(a wait's subject)", waitsProjects, func(ctx context.Context, base, id string) error {
 			return noSubject((&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindWorkItem, id, ""))
 		}),
+		contracts.GoldenRow{Trigger: contracts.OnOperation("createWait"), State: "the archetype registry", OperationID: "listWorkArchetypes",
+			Variant: "(a wait on a work item)", Client: waitsProjects, Consumes: []string{"archetypes[].archetype", "archetypes[].lifecycle"},
+			AnyLength: []string{"archetypes[].lifecycle"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				all, err := (&waits.ProjectsClient{URL: base}).Lifecycles(ctx)
+				if err == nil && len(all["EPIC"]) == 0 {
+					err = fmt.Errorf("the lifecycles read %v", all)
+				}
+				return err
+			}},
 		reported(waitCreated, waitsProjects,
 			waitingBody{Waiting: true, Cause: "Wait", SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("ci-run 7")},
 			func(ctx context.Context, base, workID string) error {

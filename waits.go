@@ -29,6 +29,7 @@ func waitsService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentia
 		Repositories: life.Repositories,
 		Reporter:     projects,
 		WorkItems:    projects,
+		Lifecycles:   projects,
 		Twins:        projects,
 		Resolver: &waits.HTTPResolver{ProjectsURL: cfg.Lifecycle.ProjectsURL, ReleaseURL: cfg.Lifecycle.ReleaseURL, HTTP: client,
 			OverdueFactor: s.RunOverdueFactor, OverdueGrace: s.RunOverdueGrace, UnpredictedAfter: s.RunUnpredictedAfter},

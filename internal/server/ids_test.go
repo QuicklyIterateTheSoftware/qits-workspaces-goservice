@@ -288,6 +288,7 @@ func TestAReadableIDOpensNothing(t *testing.T) {
 	f := startIDs(t)
 	desk := f.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
 	agent := f.idp.MintSubject(t, "tok-"+f.mine.ID.String(), api.Agent)
+	admin := f.idp.Mint(t, api.Admin)
 	for _, ref := range []string{"ledger-2", workTwo, f.theirs.ID.String()} {
 		f.want(desk, "POST", ws+"/agents/"+ref+"/stop", "", 403, "only within its own project")
 		f.want(desk, "PUT", ws+"/agents/"+ref+"/prompt-draft", `{"text":"x"}`, 403, "only within its own project")
@@ -306,9 +307,27 @@ func TestAReadableIDOpensNothing(t *testing.T) {
 	for _, project := range []string{"ledger", otherProject} {
 		f.want(desk, "GET", ws+"/desks/"+project+"/waits", "", 403, "only its own project's waits")
 	}
-	f.want(desk, "GET", ws+"/desks/billing/waits", "", 200, `"waits":[]`)
-	f.want(desk, "GET", ws+"/agents/qits-1/waits", "", 200, `"waits":[]`)
-	f.want(agent, "GET", ws+"/agents/qits-1/waits", "", 200, `"waits":[]`)
+	for _, theirs := range []string{"agent=ledger-2", "agent=" + f.theirs.ID.String(), "desk=ledger"} {
+		f.want(desk, "GET", ws+"/waits?"+theirs, "", 403, "only")
+		f.want(agent, "GET", ws+"/waits?"+theirs, "", 403, "")
+		key, name, _ := strings.Cut(theirs, "=")
+		body := `{"` + key + `":"` + name + `","timeout":"1h"}`
+		f.want(desk, "POST", ws+"/waits", body, 403, "only")
+		f.want(agent, "POST", ws+"/waits", body, 403, "")
+		f.want(desk, "DELETE", ws+"/waits/"+f.mine.ID.String()+"?"+theirs, "", 403, "only")
+		f.want(agent, "DELETE", ws+"/waits/"+f.mine.ID.String()+"?"+theirs, "", 403, "")
+	}
+	f.want(agent, "GET", ws+"/waits?desk=billing", "", 403, "do not allow a desk's waits")
+	f.want(desk, "GET", ws+"/waits?desk=billing", "", 200, `"waits":[]`)
+	f.want(desk, "GET", ws+"/waits?agent=qits-1", "", 200, `"waits":[]`)
+	f.want(agent, "GET", ws+"/waits?agent=QITS-1", "", 200, `"waits":[]`)
+	f.want(agent, "POST", ws+"/waits", `{"agent":"qits-1","timeout":"1h"}`, 201, `"agentId":"`+f.mine.ID.String()+`"`)
+	f.want(desk, "POST", ws+"/waits", `{"desk":"billing","timeout":"1h"}`, 201, `"state":"OPEN"`)
+	f.want(admin, "GET", ws+"/waits?agent=qits-9", "", 404, "")
+	f.want(admin, "GET", ws+"/waits?desk=nowhere", "", 404, "")
+	f.want(desk, "GET", ws+"/desks/billing/waits", "", 200, `"state":"OPEN"`)
+	f.want(desk, "GET", ws+"/agents/qits-1/waits", "", 200, `"state":"OPEN"`)
+	f.want(agent, "GET", ws+"/agents/qits-1/waits", "", 200, `"state":"OPEN"`)
 	f.want("no-token", "GET", ws+"/agents/qits-1", "", 401, "")
 }
 

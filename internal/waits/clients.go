@@ -168,6 +168,31 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: w.ProjectID}, true, nil
 }
 
+// Lifecycles reads qits-projects' registry of archetypes.
+func (c *ProjectsClient) Lifecycles(ctx context.Context) (map[string][]string, error) {
+	status, raw, err := doJSON(ctx, c.HTTP, http.MethodGet, c.base()+"/projects/api/work/archetypes", nil)
+	if err != nil {
+		return nil, err
+	}
+	var registry struct {
+		Archetypes []struct {
+			Archetype string   `json:"archetype"`
+			Lifecycle []string `json:"lifecycle"`
+		} `json:"archetypes"`
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("qits-projects answered %d for its archetypes.", status)
+	}
+	if err := json.Unmarshal(raw, &registry); err != nil {
+		return nil, fmt.Errorf("qits-projects' answer is no registry of archetypes: %w", err)
+	}
+	out := map[string][]string{}
+	for _, a := range registry.Archetypes {
+		out[a.Archetype] = a.Lifecycle
+	}
+	return out, nil
+}
+
 // ReportWaiting is Java HttpAgentWaitingReporter: a 404 that names the item
 // and a 405 are a qits-projects that does not know the item or the API, and no
 // failure. Any other 404 is one (qits-4385).

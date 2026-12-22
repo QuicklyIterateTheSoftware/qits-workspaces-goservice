@@ -293,7 +293,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 			Identity: gitmirror.Identity{Name: "qits", Email: "qits@local"}, Log: log},
 	}
 	d.Waits = waits.New(&waits.Service{DB: b.pool, Bus: b.life.Bus, Hints: b.hub, Repositories: repos, Agents: b.agents,
-		WorkItems: b.work, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
+		WorkItems: b.work, Lifecycles: b.work, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
 	b.agents.Waits = d.Waits
 	d.Daemons = daemonhost.New(b.pool, d.Config.DaemonAPIToken, log)
 	b.deps = d
@@ -405,6 +405,10 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 }
 func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
 	return nil, nil
+}
+
+func (f *fakeItems) Lifecycles(context.Context) (map[string][]string, error) {
+	return map[string][]string{"TICKET": {"REPORTED", "IMPLEMENTED", "VERIFIED", "DONE", "DROPPED"}}, nil
 }
 
 // fakeItems is qits-projects' work items as the waits read them (Java FakeWorkItemLookup).

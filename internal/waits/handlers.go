@@ -47,9 +47,12 @@ const (
 	onlyProjectAgents = "only a project's long-running agent holds these waits"
 )
 
-// Handlers are the nine built routes, by their ServeMux pattern.
+// Handlers are the wait routes, by their ServeMux pattern.
 func (s *Service) Handlers() map[string]http.Handler {
 	return map[string]http.Handler{
+		"POST " + anyWaits:                          http.HandlerFunc(s.createWait),
+		"GET " + anyWaits:                           http.HandlerFunc(s.listWaits),
+		"DELETE " + anyWaits + "/{waitId}":          http.HandlerFunc(s.cancelWait),
 		"POST " + agentWaits:                        http.HandlerFunc(s.createAgentWait),
 		"GET " + agentWaits:                         http.HandlerFunc(s.listAgentWaits),
 		"DELETE " + agentWaits + "/{waitId}":        http.HandlerFunc(s.cancelAgentWait),
@@ -152,6 +155,11 @@ type createBody struct {
 	Repository     json.RawMessage `json:"repository"`
 	Until          json.RawMessage `json:"until"`
 	ReleaseRequest json.RawMessage `json:"releaseRequest"`
+	// Of /waits only: the holder, and the work item to wait on.
+	Agent    json.RawMessage `json:"agent"`
+	Desk     json.RawMessage `json:"desk"`
+	WorkItem json.RawMessage `json:"workItem"`
+	Statuses []string        `json:"statuses"`
 }
 
 // scalar is a JSON scalar as Jackson binds it to a String; nil for null or
@@ -195,7 +203,8 @@ func readBody(w http.ResponseWriter, r *http.Request) (createBody, bool) {
 		apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
 		return b, false
 	}
-	for _, f := range []json.RawMessage{b.Label, b.Timeout, b.Work, b.Branch, b.Repository, b.Until, b.ReleaseRequest} {
+	for _, f := range []json.RawMessage{b.Label, b.Timeout, b.Work, b.Branch, b.Repository, b.Until, b.ReleaseRequest,
+		b.Agent, b.Desk, b.WorkItem} {
 		if _, ok := scalar(f); !ok {
 			apijson.Write(w, http.StatusBadRequest, apijson.Problem{Message: "The request body is not valid JSON for this request."})
 			return b, false
@@ -250,9 +259,9 @@ func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, e
 		d.Selection = &parsed
 	}
 	if t, _ := scalar(b.Timeout); t != nil && !javaBlank(*t) {
-		parsed, ok := parseISODuration(javaTrim(*t))
+		parsed, ok := parseDuration(javaTrim(*t))
 		if !ok {
-			return d, badRequest("'" + bounded(*t, maxEcho) + "' is not an ISO-8601 duration such as PT2H or P1D.")
+			return d, badRequest("'" + bounded(*t, maxEcho) + "' is not an ISO-8601 duration such as PT2H or P1D, nor a short one such as 2h or 1h30m.")
 		}
 		d.Timeout = &parsed
 	}
@@ -640,14 +649,9 @@ func (s *Service) createProjectAgentWait(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, err)
 		return
 	}
-	item, err := s.RequireProjectAgentWork(r.Context(), project, *work)
+	item, workID, err := s.workOfProjectAgent(r.Context(), project, *work)
 	if err != nil {
 		s.fail(w, r, err)
-		return
-	}
-	workID, err := uuid.Parse(item.ID)
-	if err != nil {
-		s.fail(w, r, errors.New("qits-projects named work item "+*work+" by '"+item.ID+"'."))
 		return
 	}
 	created, err := s.CreateForProjectAgent(r.Context(), subject, project, workID, item.QualifiedID, d)
@@ -687,14 +691,9 @@ func (s *Service) listProjectAgentWaits(w http.ResponseWriter, r *http.Request) 
 		if id, ok := uuidOf(javaTrim(work)); ok {
 			workID = &id
 		} else {
-			item, err := s.RequireProjectAgentWork(r.Context(), project, work)
+			_, id, err := s.workOfProjectAgent(r.Context(), project, work)
 			if err != nil {
 				s.fail(w, r, err)
-				return
-			}
-			id, err := uuid.Parse(item.ID)
-			if err != nil {
-				s.fail(w, r, errors.New("qits-projects named work item "+work+" by '"+item.ID+"'."))
 				return
 			}
 			workID = &id

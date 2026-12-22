@@ -53,6 +53,11 @@ type WorkItems interface {
 	FindWorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
 }
 
+// Lifecycles are the statuses each archetype of work walks, by its name.
+type Lifecycles interface {
+	Lifecycles(ctx context.Context) (map[string][]string, error)
+}
+
 // Twins name an event's ids for people (Java EventTwins): the work item's
 // qualified id and the project's slug; "" when it cannot be had.
 type Twins interface {

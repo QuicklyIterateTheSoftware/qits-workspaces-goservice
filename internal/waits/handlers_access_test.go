@@ -174,7 +174,7 @@ func TestAnInvalidSelectionOrTimeoutIsA400WithTheReason(t *testing.T) {
 		"timeout": "2 hours"})
 	want(t, r, 400)
 	contains(t, r.message(t), "ISO-8601")
-	if r.message(t) != "'2 hours' is not an ISO-8601 duration such as PT2H or P1D." {
+	if r.message(t) != "'2 hours' is not an ISO-8601 duration such as PT2H or P1D, nor a short one such as 2h or 1h30m." {
 		t.Errorf("%s", r.body)
 	}
 	want(t, a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"label": "x"}), 400)
