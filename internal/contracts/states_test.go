@@ -133,6 +133,7 @@ var stateSetups = map[string]stateSetup{
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),
 
 	"a-wrapper-repository-and-a-ticket-to-dispatch": seed(func(t testing.TB, b *backend) {
+		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
 	}),
 	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {

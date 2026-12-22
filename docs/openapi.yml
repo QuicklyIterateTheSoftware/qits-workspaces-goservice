@@ -372,6 +372,7 @@ components:
           pattern: \S
         entityId:
           type: string
+          description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
         kind:
           type: string
         wrapperBranch:
@@ -561,6 +562,7 @@ components:
           pattern: \S
         entityId:
           type: string
+          description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
         entityTitle:
           type: string
         entityStatus:
@@ -1768,7 +1770,8 @@ paths:
           state: {}
         output:
           rows: agents
-          columns: [agentId, entityId, workspaceRowId, runState, phase, waitingOn, attention.reason]
+          columns: [agentId, workspaceRowId, entityId, name, runState, phase, waitingOn, attention.reason,
+            entityTitle]
       parameters:
       - name: projectId
         description: "The project: its slug (qits) or name. Only the agents whose repository is
@@ -2067,7 +2070,7 @@ paths:
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, entityTitle, entityStatus, state, runState, phase, phaseDetail,
+          columns: [agentId, entityId, name, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, workspaceRowId, slot, repositoryName, wrapperBranch, harness, sessionId, activity,
             waitingOn, attention.reason, createdAt, lastActivityAt]
       parameters:
@@ -2166,7 +2169,7 @@ paths:
           id: { option: --work, position: 1, label: agent, completes: agents list }
           body.force: { default: false }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -2802,7 +2805,7 @@ paths:
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -2982,7 +2985,7 @@ paths:
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as

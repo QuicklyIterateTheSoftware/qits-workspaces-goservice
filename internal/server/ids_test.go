@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -46,6 +47,7 @@ type owners struct {
 	agents.Projects
 	down      bool
 	lists     int
+	lookups   int // of work items
 	extra     []agents.ProjectDecl
 	reposDown bool
 }
@@ -53,6 +55,7 @@ type owners struct {
 var errDown = errors.New("connection refused")
 
 func (o *owners) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
+	o.lookups++
 	if o.down {
 		return agents.WorkItem{}, false, errDown
 	}
@@ -205,17 +208,60 @@ func TestAnAgentIsNamedByItsWorkItem(t *testing.T) {
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents/qits-1", "", 503, "qits-projects could not be asked for work item qits-1")
 	f.want(admin, "GET", ws+"/agents/"+f.mine.ID.String(), "", 200, mine)
-	f.want(admin, "GET", ws+"/agents/ledger-2", "", 200, f.theirs.ID.String())
+	f.want(admin, "GET", ws+"/agents/ledger-2", "", 503, "qits-projects could not be asked for work item ledger-2")
 }
 
-func TestSeveralAgentsOnOneItemAreNamed(t *testing.T) {
+// The qualified id an agent carries selects nothing: only its item's id does.
+func TestAnAgentThatCarriesAForeignQualifiedIDReceivesNothingOfIt(t *testing.T) {
 	f := startIDs(t)
-	second := f.agent(lt.RepoID, workIdle, "qits-1")
-	code, body := f.do(f.idp.Mint(t, api.Admin), "POST", ws+"/agents/qits-1/stop", "")
-	if code != 409 || !strings.Contains(body, "2 active agents work on qits-1") || !strings.Contains(body, f.mine.ID.String()) ||
-		!strings.Contains(body, second.ID.String()) {
-		t.Errorf("%d %s", code, body)
+	admin := f.idp.Mint(t, api.Admin)
+	f.agent(lt.RepoID, workIdle, "ledger-2")
+	f.want(admin, "GET", ws+"/agents/ledger-2", "", 200, `"agentId":"`+f.theirs.ID.String()+`"`)
+	f.want(admin, "POST", ws+"/agents/ledger-2/discard", `{"force":true}`, 200, `"agentId":"`+f.theirs.ID.String()+`"`)
+	f.want(admin, "GET", ws+"/agents/ledger-2", "", 404, "No active agent works on ledger-2.")
+}
+
+// A dispatch cannot give its agent another item's qualified id.
+func TestADispatchKeepsTheQualifiedIDOfItsItem(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	for _, work := range []string{workIdle, "qits-3"} {
+		f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/x","workId":"`+work+`","entityId":"ledger-2"}`,
+			400, "is qits-3, not ledger-2")
+		f.want(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"`+work+`","entityId":"ledger-2"}`, 400, "is qits-3, not ledger-2")
 	}
+	f.owners.down = true
+	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`","entityId":"qits-3"}`,
+		503, "qits-projects could not be asked for work item "+workIdle)
+	f.owners.down = false
+	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`"}`, 200, `"entityId":"qits-3"`)
+	unknown := uuid.NewString()
+	if code, body := f.do(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/y","workId":"`+unknown+
+		`","entityId":"ledger-2"}`); code != 200 || strings.Contains(body, "ledger-2") {
+		t.Errorf("an unknown item: %d %s", code, body)
+	}
+}
+
+// One request costs a bounded number of lookups.
+func TestTheLookupsOfARequestAreBounded(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	lookups := func(path string, status, want int) {
+		t.Helper()
+		before := f.owners.lookups
+		f.want(admin, "GET", ws+path, "", status, "")
+		if got := f.owners.lookups - before; got != want {
+			t.Errorf("%.80s: %d lookups, want %d", path, got, want)
+		}
+	}
+	lookups("/agents?workId=qits-1&workId=qits-3&workId=qits-99", 200, 1)
+	lookups("/agent-dispatches/references?"+strings.Repeat("workId=qits-1&epicId=qits-1&", 100), 200, 1)
+	many := ""
+	for i := range 51 {
+		many += fmt.Sprintf("workId=no-%d&", i)
+	}
+	lookups("/agent-dispatches/references?"+many, 400, 0)
+	lookups("/agent-dispatches/references?"+strings.Repeat("workId="+uuid.NewString()+"&", 60), 200, 0)
 }
 
 // A work item passes no check that the agent's id fails: both forms are answered alike.

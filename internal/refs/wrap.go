@@ -23,8 +23,15 @@ const (
 	repository
 )
 
-// fields are the ids of one route, by where they are.
-type fields struct{ path, query, body map[string]kind }
+// fields are the ids of one route, by where they are. A query field holds one id, and only its first
+// value counts, unless the route takes lists.
+type fields struct {
+	path, query, body map[string]kind
+	lists             bool
+}
+
+// maxNames bounds the readable ids of one request: each costs a lookup. Technical ids cost none.
+const maxNames = 50
 
 const prefix = "/workspaces/api"
 
@@ -42,7 +49,7 @@ var routes = map[string]fields{
 	"POST " + prefix + "/agent-dispatches/delivery":  {body: map[string]kind{"workId": work}},
 	"POST " + prefix + "/agent-dispatches/blocked":   {body: map[string]kind{"workId": work}},
 	"POST " + prefix + "/agent-dispatches/entity":    {body: map[string]kind{"workId": work}},
-	"GET " + prefix + "/agent-dispatches/references": {query: map[string]kind{"workId": work, "ticketId": work, "epicId": work}},
+	"GET " + prefix + "/agent-dispatches/references": {query: map[string]kind{"workId": work, "ticketId": work, "epicId": work}, lists: true},
 	"GET " + prefix + "/workspaces":                  {query: map[string]kind{"repositoryId": repository}},
 	"GET " + prefix + "/history":                     {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/merge":             {query: map[string]kind{"repositoryId": repository}},
@@ -114,14 +121,36 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 	}
 	if len(f.query) > 0 {
 		q, changed := req.URL.Query(), false
+		type named struct {
+			kind kind
+			ref  string
+		}
+		ids := map[named]string{} // each looked up once
+		for name, k := range f.query {
+			if !f.lists && len(q[name]) > 1 {
+				q[name], changed = q[name][:1], true
+			}
+			for _, ref := range q[name] {
+				if ref = strings.TrimSpace(ref); ref != "" && !isUUID(ref) {
+					ids[named{k, ref}] = ""
+				}
+			}
+		}
+		if len(ids) > maxNames {
+			return req, refuse(http.StatusBadRequest, "The request names %d things; at most %d are looked up at once.", len(ids), maxNames)
+		}
+		for n := range ids {
+			id, err := r.resolve(ctx, n.kind, q.Get(projectQuery), n.ref)
+			if err != nil {
+				return req, err
+			}
+			ids[n] = id
+		}
 		for name, k := range f.query {
 			for i, ref := range q[name] {
-				id, err := r.resolve(ctx, k, q.Get(projectQuery), ref)
-				if err != nil {
-					return req, err
+				if id := ids[named{k, strings.TrimSpace(ref)}]; id != "" && id != ref {
+					q[name][i], changed = id, true
 				}
-				changed = changed || id != ref
-				q[name][i] = id
 			}
 		}
 		if changed {

@@ -70,56 +70,35 @@ func (r *Resolver) unreachable(service, what, ref string, err error) error {
 }
 
 // Agent is the id of the agent ref names: an agent's own id, or a work item, by its qualified id or
-// its id, for the one ACTIVE agent that works on it. A UUID that names neither passes as it is: the
-// handler answers it as an unknown agent.
+// its id, for the one ACTIVE agent that works on it. The agent is selected by the item's id alone:
+// the qualified id an agent carries came with its dispatch and proves nothing. A UUID that names
+// neither passes as it is: the handler answers it as an unknown agent.
 func (r *Resolver) Agent(ctx context.Context, ref string) (string, error) {
-	if isUUID(ref) {
+	work := ref
+	switch {
+	case isUUID(ref):
 		if _, err := r.Queries.GetAgent(ctx, uuid.MustParse(ref)); !errors.Is(err, pgx.ErrNoRows) {
 			return ref, nil // an agent; or the handler meets the same error
 		}
-		found, err := r.Queries.ListActiveAgentsByWorkRef(ctx, strings.ToLower(ref))
-		if err != nil || len(found) == 0 {
-			return ref, err
-		}
-		return one(ref, found)
-	}
-	found, err := r.Queries.ListActiveAgentsByWorkRef(ctx, ref)
-	if err != nil {
-		return "", err
-	}
-	if len(found) == 0 && r.Projects == nil {
+		work = strings.ToLower(ref)
+	case r.Projects == nil:
 		return ref, nil // the handler answers it as an unknown agent
-	}
-	if len(found) == 0 {
-		// An agent need not know its item's qualified id.
-		work, err := r.Work(ctx, ref)
-		if err != nil {
-			return "", err
-		}
-		if found, err = r.Queries.ListActiveAgentsByWorkRef(ctx, work); err != nil {
+	default:
+		var err error
+		if work, err = r.Work(ctx, ref); err != nil {
 			return "", err
 		}
 	}
-	return one(ref, found)
-}
-
-func one(ref string, found []store.AgentWorktree) (string, error) {
-	switch len(found) {
-	case 0:
-		return "", refuse(http.StatusNotFound, "No active agent works on %s.", short(ref))
-	case 1:
-		return found[0].ID.String(), nil
+	found, err := r.Queries.FindActiveAgentByWork(ctx, &work)
+	switch {
+	case err == nil:
+		return found.ID.String(), nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return "", err
+	case isUUID(ref):
+		return ref, nil
 	}
-	var names []string
-	for _, a := range found {
-		slot := "no slot"
-		if a.WorkspaceID != nil {
-			slot = fmt.Sprintf("slot %d", *a.WorkspaceID)
-		}
-		names = append(names, fmt.Sprintf("%s (%s, %s)", a.ID, slot, a.RunState))
-	}
-	return "", refuse(http.StatusConflict, "%d active agents work on %s: %s. Name one by its id.",
-		len(found), short(ref), strings.Join(names, ", "))
+	return "", refuse(http.StatusNotFound, "No active agent works on %s.", short(ref))
 }
 
 // Work is the id of a work item, by its qualified id.
