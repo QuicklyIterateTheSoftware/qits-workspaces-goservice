@@ -72,9 +72,12 @@ type Projects interface {
 	Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error)
 	// ProjectSlugs are every project's slug by its id, in lower case.
 	ProjectSlugs(ctx context.Context) (map[string]string, error)
-	// ListProjects lists every project with its declared standing agents.
+	// ListProjects lists every project with its declared standing agents. A
+	// list that is not whole is an error: what it leaves out is retired.
 	ListProjects(ctx context.Context) ([]ProjectDecl, error)
-	// ListAssignedWork lists the work items assigned to assignee in project (id or slug).
+	// ListAssignedWork lists the work items assigned to assignee in project
+	// (id or slug). A list that is not whole is an error: the claims on what
+	// it leaves out are released.
 	ListAssignedWork(ctx context.Context, project, assignee string) ([]WorkItem, error)
 }
 
@@ -227,34 +230,65 @@ func (c *ProjectsClient) Repositories(ctx context.Context, projectID string) ([]
 }
 
 func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, error) {
-	projects, err := c.ListProjects(ctx)
+	projects, err := c.projects(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
 	for _, p := range projects {
-		if p.ID != "" && strings.TrimSpace(p.Slug) != "" {
+		if strings.TrimSpace(p.Slug) != "" {
 			out[strings.ToLower(p.ID)] = p.Slug
 		}
 	}
 	return out, nil
 }
 
-// ListProjects lists every project and its declared standing agents (GET /projects/api/projects).
+// ListProjects lists every project and its declared standing agents (GET
+// /projects/api/projects, which answers every project at once). The reconcile
+// retires an agent this list does not declare, so a project without its
+// standingAgents, or with one it cannot name, is an error (qits-4380).
 func (c *ProjectsClient) ListProjects(ctx context.Context) ([]ProjectDecl, error) {
+	projects, err := c.projects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projects {
+		if p.StandingAgents == nil {
+			return nil, fmt.Errorf("qits-projects listed project %s without its standingAgents", p.ID)
+		}
+		if len(p.StandingAgents) > 0 && strings.TrimSpace(p.Slug) == "" {
+			return nil, fmt.Errorf("qits-projects listed project %s with standing agents and without its slug", p.ID)
+		}
+		for _, a := range p.StandingAgents {
+			if strings.TrimSpace(a.Name) == "" {
+				return nil, fmt.Errorf("qits-projects listed a standing agent of project %s without its name", p.ID)
+			}
+		}
+	}
+	return projects, nil
+}
+
+// projects reads the project list. An answer without its entries (an empty
+// body too), or an entry without its project's id, is an error and not a
+// shorter list.
+func (c *ProjectsClient) projects(ctx context.Context) ([]ProjectDecl, error) {
 	var answer struct {
 		Entries []struct {
-			Project *ProjectDecl `json:"project"`
+			Project ProjectDecl `json:"project"`
 		} `json:"entries"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/projects/api/projects", nil, &answer); err != nil {
 		return nil, err
 	}
+	if answer.Entries == nil {
+		return nil, errors.New("qits-projects answered the project list without its entries")
+	}
 	out := make([]ProjectDecl, 0, len(answer.Entries))
 	for _, e := range answer.Entries {
-		if e.Project != nil && e.Project.ID != "" {
-			out = append(out, *e.Project)
+		if strings.TrimSpace(e.Project.ID) == "" {
+			return nil, errors.New("qits-projects listed a project without its id")
 		}
+		out = append(out, e.Project)
 	}
 	return out, nil
 }
@@ -271,6 +305,14 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project, assignee
 	}
 	if err := c.do(ctx, http.MethodGet, path, nil, &answer); err != nil {
 		return nil, err
+	}
+	if answer.Entities == nil {
+		return nil, errors.New("qits-projects answered the assigned work without its entities")
+	}
+	for _, w := range answer.Entities {
+		if strings.TrimSpace(w.ID) == "" {
+			return nil, errors.New("qits-projects listed an assigned work item without its id")
+		}
 	}
 	return answer.Entities, nil
 }

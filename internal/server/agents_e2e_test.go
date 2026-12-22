@@ -89,7 +89,7 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(agents.WorkItem{ID: workID, QualifiedID: "qits-3344", Status: "IMPLEMENTING",
 				Archetype: "TASK", ProjectID: lt.ProjectID})
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/api/projects":
-			_, _ = io.WriteString(w, `{"entries":[{"project":{"id":"`+lt.ProjectID+`","slug":"qits"}}]}`)
+			_, _ = io.WriteString(w, `{"entries":[{"project":{"id":"`+lt.ProjectID+`","slug":"qits","standingAgents":[]}}]}`)
 		case r.Method == http.MethodPost:
 			w.WriteHeader(http.StatusNoContent)
 		default:

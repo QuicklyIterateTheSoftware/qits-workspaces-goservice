@@ -233,7 +233,9 @@ func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch str
 		return false, err
 	}
 	if err := mirror.RefreshNow(ctx); err != nil {
-		s.log().Debug("could not refresh a mirror", "repository", repoID, "error", err)
+		// The mirror may lack what was pushed since, which a deletion would lose.
+		s.log().Warn("could not refresh a mirror; the branch stays", "repository", repoID, "branch", branch, "error", err)
+		return false, nil
 	}
 	ab, err := mirror.AheadBehind(ctx, "refs/heads/"+mainBranch, "refs/heads/"+branch)
 	if err != nil || !ab.Known() {
