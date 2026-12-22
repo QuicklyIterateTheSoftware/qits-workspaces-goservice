@@ -205,11 +205,46 @@ func TestCreatingAndDeletingABranchAreBothPushes(t *testing.T) {
 	if refIn(t, bare, "main") != refIn(t, bare, "task/one") {
 		t.Fatal("the new branch is in the served repository, put there by receive-pack")
 	}
-	if !must(m.DeleteBranch(ctx, "task/one")).Accepted {
+	if !must(m.DeleteBranch(ctx, "task/one", refIn(t, bare, "task/one"))).Accepted {
 		t.Fatal("delete refused")
 	}
 	if strings.Contains(refsOf(t, bare), "refs/heads/task/one") {
 		t.Fatal("the branch is still there")
+	}
+}
+
+// A delete holds only at the commit it names, whether git sees the move in the host's ref list or the
+// host finds it while deleting (qits-4381).
+func TestADeleteIsRefusedWhenTheBranchMoved(t *testing.T) {
+	ctx := context.Background()
+	bare, _, mirrors := setUp(t)
+	m := must(mirrors.Of(repoID))
+	ok(t, m.RefreshNow(ctx))
+	checked := refIn(t, bare, "feature")
+	commitOnBranch(t, bare, "feature", "late.txt", "late\n", "pushed after the check")
+	late := refIn(t, bare, "feature")
+
+	out := must(m.DeleteBranch(ctx, "feature", checked))
+	if out.Accepted || !out.SaysMoved() || refIn(t, bare, "feature") != late {
+		t.Fatalf("a branch that moved before the push: %+v", out)
+	}
+
+	// The host's update hook moves the branch after it told git where it is.
+	hook := "#!/bin/sh\nexec git update-ref \"$1\" " + checked + "\n"
+	ok(t, os.MkdirAll(filepath.Join(bare, "hooks"), 0o755))
+	ok(t, os.WriteFile(filepath.Join(bare, "hooks", "update"), []byte(hook), 0o755))
+	out = must(m.DeleteBranch(ctx, "feature", late))
+	if out.Accepted || !out.SaysMoved() || refIn(t, bare, "feature") != checked {
+		t.Fatalf("a branch that moved during the push: %+v", out)
+	}
+	ok(t, os.Remove(filepath.Join(bare, "hooks", "update")))
+
+	// Gone already is a refusal, and no move.
+	if !must(m.DeleteBranch(ctx, "feature", checked)).Accepted {
+		t.Fatal("the delete at the branch's own commit was refused")
+	}
+	if out = must(m.DeleteBranch(ctx, "feature", checked)); out.Accepted {
+		t.Fatalf("a branch that is gone: %+v", out)
 	}
 }
 

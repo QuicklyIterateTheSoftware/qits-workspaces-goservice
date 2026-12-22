@@ -162,7 +162,7 @@ func TestWithNoBearerNoRequestIsMade(t *testing.T) {
 	if _, err := m.RemoteBranches(context.Background()); err == nil {
 		t.Fatal("ls-remote went without a bearer")
 	}
-	if _, err := m.Push(context.Background(), Push(DeleteBranch("feature"))); err == nil {
+	if _, err := m.Push(context.Background(), Push(DeleteBranch("feature", strings.Repeat("a", 40)))); err == nil {
 		t.Fatal("a push went without a bearer")
 	}
 	if auths, _ := host.seen(); len(auths) != 0 {

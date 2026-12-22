@@ -387,6 +387,11 @@ func (m *Mirror) push(ctx context.Context, dir string, spec PushSpec) (PushOutco
 	if spec.Atomic {
 		args = append(args, "--atomic")
 	}
+	for _, ref := range spec.Refs {
+		if ref.Expected != "" {
+			args = append(args, "--force-with-lease="+ref.Destination+":"+ref.Expected)
+		}
+	}
 	args = append(args, "--end-of-options", url)
 	for _, ref := range spec.Refs {
 		args = append(args, ref.refspec())
@@ -414,12 +419,14 @@ func (m *Mirror) CreateBranch(ctx context.Context, branch, from string) (PushOut
 	return m.Push(ctx, Push(Branch("refs/heads/"+from, branch)))
 }
 
-// DeleteBranch deletes a branch on the git host.
-func (m *Mirror) DeleteBranch(ctx context.Context, branch string) (PushOutcome, error) {
+// DeleteBranch deletes a branch on the git host while it is at commit, the
+// full sha the caller checked. A branch that moved stays: the outcome is not
+// Accepted and SaysMoved.
+func (m *Mirror) DeleteBranch(ctx context.Context, branch, commit string) (PushOutcome, error) {
 	if err := checkRefName("branch", branch); err != nil {
 		return PushOutcome{}, err
 	}
-	return m.Push(ctx, Push(DeleteBranch(branch)))
+	return m.Push(ctx, Push(DeleteBranch(branch, commit)))
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

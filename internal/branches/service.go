@@ -216,32 +216,38 @@ var ownedElsewhere = []string{"rel/"}
 // CanCleanup is Java's canCleanupBranch for a plain branch: a valid name,
 // not a branch owned elsewhere (rel/), no ACTIVE agent's wrapper branch, not the main branch, and nothing ahead
 // of the main branch after a forced refresh. A refresh that fails leaves the
-// count unknown, and unknown refuses.
-func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch string) (bool, error) {
+// count unknown, and unknown refuses. The answer is the commit that was
+// judged, the only one the branch may be deleted at (qits-4381), or "" when
+// the branch stays.
+func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch string) (string, error) {
 	if !validBranch(branch) || hasPrefix(branch, ownedElsewhere) {
-		return false, nil
+		return "", nil
 	}
 	active, err := s.hasActiveAgent(ctx, repoID, branch)
 	if err != nil || active {
-		return false, err
+		return "", err
 	}
 	if strings.TrimSpace(mainBranch) == "" || mainBranch == branch || !validBranch(mainBranch) {
-		return false, nil
+		return "", nil
 	}
 	mirror, err := s.Mirrors.Of(repoID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if err := mirror.RefreshNow(ctx); err != nil {
 		// The mirror may lack what was pushed since, which a deletion would lose.
 		s.log().Warn("could not refresh a mirror; the branch stays", "repository", repoID, "branch", branch, "error", err)
-		return false, nil
+		return "", nil
 	}
-	ab, err := mirror.AheadBehind(ctx, "refs/heads/"+mainBranch, "refs/heads/"+branch)
-	if err != nil || !ab.Known() {
-		return false, nil
+	commit, err := mirror.Resolve(ctx, "refs/heads/"+branch)
+	if err != nil || commit == "" {
+		return "", nil
 	}
-	return *ab.Ahead == 0, nil
+	ab, err := mirror.AheadBehind(ctx, "refs/heads/"+mainBranch, commit)
+	if err != nil || !ab.Known() || *ab.Ahead != 0 {
+		return "", nil
+	}
+	return commit, nil
 }
 
 // --- merge ---
@@ -287,15 +293,16 @@ func (s *Service) Merge(ctx context.Context, repoID, source, target, result stri
 		return MergeResult{}, err
 	}
 	if !merged.HasConflicts {
-		ok, err := s.CanCleanup(ctx, repoID, source, repo.MainBranch)
+		commit, err := s.CanCleanup(ctx, repoID, source, repo.MainBranch)
 		if err != nil {
 			return MergeResult{}, err
 		}
-		if ok {
-			if err := s.deleteBranch(ctx, repoID, source); err != nil {
+		if commit != "" {
+			err := s.deleteBranch(ctx, repoID, source, commit)
+			if err != nil && !errors.Is(err, errMoved) {
 				return MergeResult{}, err
 			}
-			merged.CleanedUp = true
+			merged.CleanedUp = err == nil
 		}
 	}
 	return merged, nil
@@ -350,25 +357,38 @@ func (s *Service) Cleanup(ctx context.Context, repoID, branch string) error {
 	if err != nil {
 		return err
 	}
-	ok, err := s.CanCleanup(ctx, repoID, branch, repo.MainBranch)
+	commit, err := s.CanCleanup(ctx, repoID, branch, repo.MainBranch)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if commit == "" {
 		return badRequest("Branch '%s' cannot be cleaned up: it has uncommitted changes, unmerged commits, or dependent"+
 			" workspaces", echo(branch))
 	}
-	return s.deleteBranch(ctx, repoID, branch)
+	err = s.deleteBranch(ctx, repoID, branch, commit)
+	if errors.Is(err, errMoved) {
+		return badRequest("Branch '%s' cannot be cleaned up: it moved after it was checked", echo(branch))
+	}
+	return err
 }
 
-func (s *Service) deleteBranch(ctx context.Context, repoID, branch string) error {
+// errMoved is a delete the git host refused because the branch is no longer at
+// the commit that was checked.
+var errMoved = errors.New("the branch moved after it was checked")
+
+// deleteBranch deletes the branch while it is at commit, else errMoved.
+func (s *Service) deleteBranch(ctx context.Context, repoID, branch, commit string) error {
 	mirror, err := s.Mirrors.Of(repoID)
 	if err != nil {
 		return serverError("Failed to delete branch '%s': %s", branch, err)
 	}
-	out, err := mirror.DeleteBranch(ctx, branch)
+	out, err := mirror.DeleteBranch(ctx, branch, commit)
 	if err != nil {
 		return serverError("Failed to delete branch '%s': %s", branch, err)
+	}
+	if out.SaysMoved() {
+		s.log().Info("a branch moved after it was checked; it stays", "repository", repoID, "branch", branch, "checked", commit)
+		return errMoved
 	}
 	if !out.Accepted {
 		return serverError("Failed to delete branch '%s': %s", branch, out.Output)
@@ -447,15 +467,15 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 			if active {
 				continue
 			}
-			ok, err := s.CanCleanup(ctx, repo.ID, branch, repo.MainBranch)
-			if err == nil && ok && !dryRun {
+			commit, err := s.CanCleanup(ctx, repo.ID, branch, repo.MainBranch)
+			if err == nil && commit != "" && !dryRun {
 				err = s.Cleanup(ctx, repo.ID, branch)
 			}
 			if err != nil {
 				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Branch: &branch, Error: err.Error()})
 				continue
 			}
-			if ok {
+			if commit != "" {
 				report.Removed = append(report.Removed, SweptBranch{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Branch: branch})
 			}
 		}

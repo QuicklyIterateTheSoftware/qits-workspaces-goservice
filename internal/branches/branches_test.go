@@ -347,14 +347,88 @@ func TestCleanupKeepsABranchWhoseMirrorCouldNotBeRefreshed(t *testing.T) {
 	}
 	f.server.Mirrors = mirrors
 	ctx := context.Background()
-	if ok, err := f.server.CanCleanup(ctx, repoID, "merged-work", "master"); err != nil || !ok {
-		t.Fatalf("a merged branch: %v %v", ok, err)
+	if commit, err := f.server.CanCleanup(ctx, repoID, "merged-work", "master"); err != nil || commit != bt.Sha(t, f.bare, "merged-work") {
+		t.Fatalf("a merged branch: %q %v", commit, err)
 	}
 	bt.CommitOn(t, f.bare, "merged-work", "master", "late.txt", "pushed after the refresh\n")
 	host.down.Store(true)
 	code, body := f.post(t, "/branches/cleanup?repositoryId="+repoID, f.admin, map[string]any{"branch": "merged-work"})
 	if code != http.StatusBadRequest || !f.has(t, "merged-work") {
 		t.Fatalf("a branch the mirror holds stale: %d %v", code, body)
+	}
+}
+
+// latePush is a git host that takes one more commit on merged-work after the check, just before the
+// delete's push reaches it.
+type latePush struct {
+	*bt.Bares
+	before int // the push of the service it goes before, from 1
+	pushes int
+	push   func()
+}
+
+func (l *latePush) PushURL(ctx context.Context, repoID string) (string, error) {
+	if l.pushes++; l.pushes == l.before {
+		l.push()
+	}
+	return l.Bares.PushURL(ctx, repoID)
+}
+
+// pushLate makes the service's nth push lose the race to a commit on merged-work.
+func (f *fixture) pushLate(t *testing.T, nth int) {
+	t.Helper()
+	host := &latePush{Bares: f.bares, before: nth, push: func() {
+		bt.CommitOn(t, f.bare, "merged-work", "master", "late.txt", "pushed after the check\n")
+	}}
+	mirrors, err := gitmirror.New(gitmirror.Options{Root: t.TempDir(), Remotes: host, NetworkTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server.Mirrors = mirrors
+}
+
+func (f *fixture) keepsTheLateCommit(t *testing.T) {
+	t.Helper()
+	if !f.has(t, "merged-work") {
+		t.Fatal("the branch was deleted with the commit nobody checked")
+	}
+	if bt.Sha(t, f.bare, "merged-work") == bt.Sha(t, f.bare, "master") {
+		t.Fatal("the late commit never landed; the test proves nothing")
+	}
+}
+
+// A commit pushed between the check and the delete keeps the branch (qits-4381).
+func TestCleanupKeepsABranchThatMovedAfterTheCheck(t *testing.T) {
+	f := start(t)
+	f.pushLate(t, 1)
+	code, body := f.post(t, "/branches/cleanup?repositoryId="+repoID, f.admin, map[string]any{"branch": "merged-work"})
+	f.keepsTheLateCommit(t)
+	if code != http.StatusBadRequest || !strings.Contains(errorText(body), "it moved after it was checked") {
+		t.Fatalf("%d %v", code, body)
+	}
+}
+
+func TestTheSweepReportsABranchThatMovedAfterTheCheck(t *testing.T) {
+	f := start(t)
+	f.pushLate(t, 1)
+	code, body := f.sweep(t, f.admin, false, nil)
+	f.keepsTheLateCommit(t)
+	errs, _ := body["errors"].([]any)
+	if code != http.StatusOK || slices.Contains(removed(body), "merged-work") || len(errs) != 1 ||
+		errs[0].(map[string]any)["branch"] != "merged-work" {
+		t.Fatalf("%d %v", code, body)
+	}
+}
+
+// The merge is pushed already, so a source that moved is only not cleaned up: no error.
+func TestAMergeStandsWhenItsSourceMovedAfterTheCheck(t *testing.T) {
+	f := start(t)
+	bt.CommitOn(t, f.bare, "integration", "feature", "integration.txt", "integration\n")
+	f.pushLate(t, 2) // the merge's own push comes first
+	code, body := f.post(t, "/branches/merge?repositoryId="+repoID, f.admin, map[string]any{"source": "merged-work", "target": "integration"})
+	f.keepsTheLateCommit(t)
+	if code != http.StatusOK || body["cleanedUp"] != false || body["commitHash"] == nil {
+		t.Fatalf("%d %v", code, body)
 	}
 }
 
@@ -518,6 +592,29 @@ func TestTheDeskMayOnlyDryRunTheSweep(t *testing.T) {
 	}
 	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusOK || !f.has(t, "merged-work") {
 		t.Fatalf("a desk's dry run: %d", code)
+	}
+}
+
+// A caller that forgets dryRun is refused and deletes nothing (qits-4381).
+func TestASweepWithoutDryRunIsRefusedAndDeletesNothing(t *testing.T) {
+	f := sweepOrigin(t)
+	repos := []any{map[string]any{"id": repoID, "name": "test-repo", "mainBranch": "master"}}
+	for name, body := range map[string]any{
+		"no dryRun":   map[string]any{"repositories": repos},
+		"dryRun null": map[string]any{"dryRun": nil, "repositories": repos},
+	} {
+		code, out := f.post(t, "/gc/branches", f.admin, body)
+		if !f.has(t, "merged-work") {
+			t.Fatalf("%s: the sweep deleted a branch", name)
+		}
+		if code != http.StatusBadRequest || !strings.HasPrefix(errorText(out), "dryRun is required") {
+			t.Fatalf("%s: %d %v", name, code, out)
+		}
+	}
+	// The desk's refusal is as before.
+	desk := f.idp.MintWith(t, map[string]any{"project": projectID}, api.DeskAdmin)
+	if code, _ := f.post(t, "/gc/branches", desk, map[string]any{"repositories": repos}); code != http.StatusForbidden {
+		t.Fatalf("a desk without dryRun: %d", code)
 	}
 }
 

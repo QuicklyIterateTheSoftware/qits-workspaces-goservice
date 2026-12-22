@@ -934,6 +934,7 @@ components:
           items:
             type: string
       required:
+      - dryRun
       - repositories
     SweepError:
       type: object

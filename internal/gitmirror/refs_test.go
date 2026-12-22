@@ -123,7 +123,7 @@ func TestNamesThatLookLikeOptionsAreRefusedEverywhere(t *testing.T) {
 	if _, err := m.CreateBranch(ctx, "-x", "main"); err == nil {
 		t.Fatal("create took a branch starting with '-'")
 	}
-	if _, err := m.DeleteBranch(ctx, "-x"); err == nil {
+	if _, err := m.DeleteBranch(ctx, "-x", refIn(t, bare, "main")); err == nil {
 		t.Fatal("delete took a branch starting with '-'")
 	}
 	for _, spec := range []PushSpec{
@@ -131,6 +131,9 @@ func TestNamesThatLookLikeOptionsAreRefusedEverywhere(t *testing.T) {
 		Push(Ref{Source: "a:b", Destination: "refs/heads/x"}),
 		Push(Ref{Source: "HEAD", Destination: "main"}),
 		Push(Branch("--mirror", "x")),
+		Push(DeleteBranch("feature", "")),
+		Push(DeleteBranch("feature", "main")),
+		Push(Ref{Source: "refs/heads/feature", Destination: "refs/heads/main", Expected: refIn(t, bare, "main")}),
 		Push(Branch("HEAD", "x")).WithOption("a\nb"),
 		Push(),
 	} {

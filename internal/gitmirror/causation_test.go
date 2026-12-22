@@ -77,7 +77,7 @@ func TestAPushOutcomeIsReadForWhichRefusalItWas(t *testing.T) {
 	spec := Push(Branch("HEAD", "main"))
 	with := spec.WithOption("qits.release").AsAtomic()
 	if len(spec.Options) != 0 || spec.Atomic || !with.Atomic || with.Options[0] != "qits.release" ||
-		Update("a", "refs/x").refspec() != "a:refs/x" || DeleteBranch("b").refspec() != ":refs/heads/b" {
+		Update("a", "refs/x").refspec() != "a:refs/x" || DeleteBranch("b", "").refspec() != ":refs/heads/b" {
 		t.Fatal("the spec builders changed what they were given")
 	}
 	if !InStep().Known() || *InStep().Ahead != 0 || Unknown().Known() {

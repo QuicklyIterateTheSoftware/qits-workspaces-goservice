@@ -2,6 +2,7 @@ package gitmirror
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -63,15 +64,25 @@ func checkRevs(revs ...string) error {
 	return nil
 }
 
+var fullSha = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
 // checkSpec refuses a push that could do more than its refs say: a source
 // starting with '+' (a forced update) or holding ':', a destination that is
-// not a valid full ref, or an option with a control character.
+// not a valid full ref, a delete that names no commit, an update that names
+// one (git would read it as leave to force), or an option with a control
+// character.
 func checkSpec(spec PushSpec) error {
 	if len(spec.Refs) == 0 {
 		return fail("A push needs at least one ref", nil)
 	}
 	for _, ref := range spec.Refs {
+		if ref.Source == "" && !fullSha.MatchString(ref.Expected) {
+			return fail(fmt.Sprintf("The delete of %q names no full commit sha it expects, but %q", ref.Destination, ref.Expected), nil)
+		}
 		if ref.Source != "" {
+			if ref.Expected != "" {
+				return fail(fmt.Sprintf("The push to %q names an expected commit; only a delete may", ref.Destination), nil)
+			}
 			if strings.HasPrefix(ref.Source, "+") || strings.Contains(ref.Source, ":") {
 				return fail(fmt.Sprintf("%q is not a push source: a '+' would force it", ref.Source), nil)
 			}

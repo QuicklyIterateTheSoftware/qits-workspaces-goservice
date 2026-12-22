@@ -122,29 +122,41 @@ func (p PushOutcome) SaysNotFastForward() bool {
 		strings.Contains(lower, "[rejected]")
 }
 
-// Ref is one refspec. An empty Source deletes Destination.
+// SaysMoved reports a delete refused because the branch is no longer at the
+// commit it named: "stale info" when git saw it in the host's ref list, "but
+// expected" when the host found it while deleting.
+func (p PushOutcome) SaysMoved() bool {
+	return !p.Accepted && (strings.Contains(p.Output, "(stale info)") || strings.Contains(p.Output, "but expected"))
+}
+
+// Ref is one refspec. An empty Source deletes Destination, and only while it
+// is at Expected, which a delete must name and nothing else may.
 type Ref struct {
 	Source      string
 	Destination string
+	Expected    string
 }
 
 // Update moves destination to source.
-func Update(source, destination string) Ref { return Ref{source, destination} }
+func Update(source, destination string) Ref { return Ref{Source: source, Destination: destination} }
 
 // Branch moves refs/heads/<branch> to source.
-func Branch(source, branch string) Ref { return Ref{source, "refs/heads/" + branch} }
+func Branch(source, branch string) Ref { return Update(source, "refs/heads/"+branch) }
 
 // Tag moves refs/tags/<tag> to source.
-func Tag(source, tag string) Ref { return Ref{source, "refs/tags/" + tag} }
+func Tag(source, tag string) Ref { return Update(source, "refs/tags/"+tag) }
 
-// DeleteBranch removes refs/heads/<branch>.
-func DeleteBranch(branch string) Ref { return Ref{"", "refs/heads/" + branch} }
+// DeleteBranch removes refs/heads/<branch> while it is at commit, a full sha.
+func DeleteBranch(branch, commit string) Ref {
+	return Ref{Destination: "refs/heads/" + branch, Expected: commit}
+}
 
 func (r Ref) refspec() string { return r.Source + ":" + r.Destination }
 
 // PushSpec is one `git push`: its refs, its push options and whether it is
 // all or nothing. There is no force flag, on purpose: every push is a
-// fast-forward compare-and-swap, so no caller can overwrite a release.
+// fast-forward compare-and-swap, so no caller can overwrite a release. A
+// delete names the commit it expects (Ref.Expected).
 type PushSpec struct {
 	Refs    []Ref
 	Options []string

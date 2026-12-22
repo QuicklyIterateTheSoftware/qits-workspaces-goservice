@@ -150,16 +150,22 @@ func (h *handlers) deskRows(w http.ResponseWriter, r *http.Request, rows []Sweep
 
 func (h *handlers) sweep(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		DryRun       bool               `json:"dryRun"`
+		DryRun       *bool              `json:"dryRun"`
 		Repositories *[]SweepRepository `json:"repositories"`
 		KeepPrefixes []string           `json:"keepPrefixes"`
 	}
 	if _, ok := reqbody.Decode(w, r, reqbody.Max, &body); !ok {
 		return
 	}
-	if !body.DryRun && desk.Bound(r) {
+	if (body.DryRun == nil || !*body.DryRun) && desk.Bound(r) {
 		apijson.Write(w, http.StatusForbidden, apijson.Problem{
 			Message: "The delivery desk may only dry-run the branch sweep: deleting a branch is a push."})
+		return
+	}
+	if body.DryRun == nil {
+		// Never a guess: a sweep deletes, and a caller that meant one would not see a silent dry run (qits-4381).
+		apijson.Write(w, http.StatusBadRequest, apijson.Problem{
+			Message: "dryRun is required: true only reports the merged branches, false deletes them."})
 		return
 	}
 	if body.Repositories == nil {
@@ -183,7 +189,7 @@ func (h *handlers) sweep(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	apijson.Write(w, http.StatusOK, h.s.Sweep(r.Context(), rows, body.KeepPrefixes, body.DryRun))
+	apijson.Write(w, http.StatusOK, h.s.Sweep(r.Context(), rows, body.KeepPrefixes, *body.DryRun))
 }
 
 // refusalBody is the Java error envelope: message, then code and reason

@@ -183,7 +183,9 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   agent whose wrapper branch it is. Merging into the default branch is 409 `RELEASE_REQUIRED`. A
   branch is deleted only when nothing on it is missing from the main branch, and never a `rel/`
   branch: release fold branches belong to qits-release, which deletes them when their request ends
-  (the sweep skips them whatever `keepPrefixes` says, cleanup answers 400; qits-4245). The resolution marks the agents of a
+  (the sweep skips them whatever `keepPrefixes` says, cleanup answers 400; qits-4245). The delete names the
+  commit that was checked, so a branch that moved since stays. The sweep requires `dryRun`: without it, 400
+  (qits-4381). The resolution marks the agents of a
   closed item OBSOLETE and publishes `AgentObsolete`.
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
