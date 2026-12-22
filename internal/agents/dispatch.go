@@ -1040,6 +1040,9 @@ func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 			env["QITS_TOKEN_SUBJECT"] = *a.CommissionedTokenSubject
 		}
 	}
+	if isAdhoc(a) {
+		env[guideVariantEnv] = guideVariant
+	}
 	domain := "local"
 	if d := trimSpace(s.Domain); edgeConfigured(d) {
 		domain = "qits." + d

@@ -197,6 +197,9 @@ token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
 
+- **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its
+  environment picks the guide that sends it to no work by itself. It works on what it is asked to, on
+  the items assigned to it and on the item it was started for.
 - **The lease** is of slot type `ADHOC` with the leader as its holder. The CLI claims it at
   qits-system, starts the container and reports it. This service ends an EXITED or FAILED one itself.
   A stopped workspace keeps its files on the leader's machine; the next start asks for a new lease

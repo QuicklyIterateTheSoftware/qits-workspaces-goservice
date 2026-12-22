@@ -303,6 +303,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		surface = ""
 		workID, qualified = s.adhocWork(ctx, fresh)
 		entityID = trimmed(&qualified)
+		if withTurn && deref(nonBlank(fresh.SessionID)) == "" {
+			// The guide comes first; a text that waits stays pending and is said next.
+			instruction = ptr(adhocFirstTurn(qualified))
+		}
 	}
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,

@@ -132,6 +132,22 @@ var adhocNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[0-9]*[a-z][a-z0-9]*
 
 const adhocNameMax = 50
 
+// adhocFirstTurn is the first turn of a new ad-hoc agent: it reads the guide of guideVariant, which
+// sends it to no work by itself. item is the one it was made for: that is a request to work on it.
+func adhocFirstTurn(item string) string {
+	const guide = "Run `qits help guide` to pick up the platform's current guide for you. "
+	if item != "" {
+		return guide + "Then start on " + item + ", which you were started for."
+	}
+	return guide + "Then say in one line that you are ready. Start on work only when you are asked to."
+}
+
+// guideVariantEnv tells the CLI which guide `qits help guide` prints: no token says that its agent is ad-hoc.
+const (
+	guideVariantEnv = "QITS_GUIDE_VARIANT"
+	guideVariant    = "adhoc"
+)
+
 var (
 	adhocColours = []string{"amber", "azure", "coral", "cyan", "ebony", "green", "indigo", "ivory", "jade", "lilac",
 		"olive", "pearl", "plum", "rose", "ruby", "rusty", "silver", "teal", "umber", "violet"}

@@ -123,7 +123,13 @@ func TestAnAdhocAgentIsCreatedAndStarted(t *testing.T) {
 			t.Errorf("the start names %s: %v", k, v)
 		}
 	}
-	for _, k := range []string{"instruction", "workId", "entityId"} {
+	if said := fmt.Sprint(b["instruction"]); !strings.Contains(said, "qits help guide") || !strings.Contains(said, "only when you are asked") {
+		t.Errorf("the first turn: %q", said)
+	}
+	if env, _ := b["env"].(map[string]any); env["QITS_GUIDE_VARIANT"] != "adhoc" {
+		t.Errorf("the guide of env %v", b["env"])
+	}
+	for _, k := range []string{"workId", "entityId"} {
 		if v := b[k]; v != nil && v != "" {
 			t.Errorf("the start names %s: %v", k, v)
 		}
@@ -283,7 +289,8 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 	e.claimed(a.Workspace.ID)
 	e.pass()
 	starts := e.daemon.starts()
-	if len(starts) != 2 || starts[1].body["adhoc"] != true || starts[1].body["sessionId"] != "session-1" {
+	if len(starts) != 2 || starts[1].body["adhoc"] != true || starts[1].body["sessionId"] != "session-1" ||
+		starts[1].body["instruction"] != nil {
 		t.Fatalf("starts %+v", starts)
 	}
 }
@@ -695,6 +702,24 @@ func TestAnAdhocAgentFollowsTheWorkAssignedToItsName(t *testing.T) {
 	}
 }
 
+func TestANewAdhocAgentReadsTheGuideBeforeATextThatWaits(t *testing.T) {
+	e := newAdhocEnv(t)
+	a := e.adhoc("fox")
+	if _, err := e.svc.Deliver(context.Background(), uuid.MustParse(a.AgentID), "the build is green", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.idle()
+	e.claimed(a.Workspace.ID)
+	e.pass()
+	e.pass()
+	if first := fmt.Sprint(e.daemon.starts()[0].body["instruction"]); !strings.Contains(first, "qits help guide") || strings.Contains(first, "green") {
+		t.Fatalf("first turn %q", first)
+	}
+	if n := strings.Count(strings.Join(e.daemon.turns(), "\n"), "the build is green"); n != 1 {
+		t.Fatalf("the text that waited was said %d times", n)
+	}
+}
+
 func TestAnAdhocAgentCreatedForAnItem(t *testing.T) {
 	e := newAdhocEnv(t)
 	e.projects.assigned["fox"] = []agents.WorkItem{adhocItem}
@@ -702,7 +727,8 @@ func TestAnAdhocAgentCreatedForAnItem(t *testing.T) {
 	if a.EntityID == nil || *a.EntityID != "qits-101" || a.WorkID != "" || len(a.WorkItems) != 1 {
 		t.Fatalf("agent %+v", a)
 	}
-	if b := e.daemon.starts()[0].body; b["workId"] != adhocItem.ID || b["entityId"] != "qits-101" {
+	if b := e.daemon.starts()[0].body; b["workId"] != adhocItem.ID || b["entityId"] != "qits-101" ||
+		!strings.Contains(fmt.Sprint(b["instruction"]), "start on qits-101") {
 		t.Fatalf("start %v", b)
 	}
 	// It is not the item's own agent: a dispatch still makes one.
