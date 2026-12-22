@@ -1,6 +1,5 @@
-# The API of qits-workspaces: the Java qits-workspaces-service's document, unchanged. The routes Java
-# hides from it (the capture library's endpoint and the three event streams) are left out here too
-# (api.Route.Hidden). contracts.CheckOpenAPI (internal/contracts) holds it to the routes.
+# The API of qits-workspaces. Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the
+# routes and to the roles they enforce.
 ---
 openapi: 3.1.0
 components:
@@ -1322,7 +1321,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             repository's project. Nothing was created.
           content:
             application/json:
@@ -1365,7 +1364,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was marked.
           content:
             application/json:
@@ -1413,7 +1412,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was said.
           content:
             application/json:
@@ -1457,7 +1456,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was stored.
           content:
             application/json:
@@ -1594,7 +1593,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "A `qits:desk` caller asking for an ADMIN agent, or whose token's\
+          description: "A `qits:desk` or `qits:desk-admin` caller asking for an ADMIN agent, or whose token's\
             \ `project` claim is not the repository's project. Nothing was created."
           content:
             application/json:
@@ -1902,7 +1901,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             agent's project. Nothing was removed.
           content:
             application/json:
@@ -2732,7 +2731,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
             repository's project. Nothing was resolved.
           content:
             application/json:
@@ -2749,6 +2748,67 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:system
+        - qits:desk
+  /workspaces/api/capture:
+    post:
+      summary: File a page capture as a ticket of the repository's project
+      operationId: captureWork
+      requestBody:
+        description: "The capture library's payload, plain or gzip. `identity` names the
+          repository in `qits.repository.id`."
+        content:
+          application/json:
+            schema:
+              type: object
+        required: true
+      responses:
+        "201":
+          description: The ticket that was filed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  work:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      qualifiedId:
+                        type: string
+        "400":
+          description: The payload cannot be read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: The delivery desk may act only within its own project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: The payload names no known repository.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The payload is too large.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Capture Resource
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
         - qits:desk
   /workspaces/api/desks/{projectId}/waits:
     get:
@@ -2890,6 +2950,35 @@ paths:
         - qits:admin
         - qits:system
         - qits:desk-admin
+  /workspaces/api/events:
+    get:
+      summary: Hints of every workspace (Server-Sent Events)
+      operationId: streamEvents
+      responses:
+        "200":
+          description: The stream. It stays open.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "503":
+          description: Too many event streams are open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Global Events Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
   /workspaces/api/gc/branches:
     post:
       operationId: sweepBranches
@@ -2909,7 +2998,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/BranchSweepReport"
         "403":
-          description: "A `qits:desk` caller asking for a real sweep: deleting a branch\
+          description: "A `qits:desk` or `qits:desk-admin` caller asking for a real sweep: deleting a branch\
             \ is a push, and the delivery desk may only dry-run. Nothing was deleted."
           content:
             application/json:
@@ -3253,6 +3342,51 @@ paths:
       security:
       - SecurityScheme:
         - qits:agent
+  /workspaces/api/technical-processes/{id}/events:
+    get:
+      summary: "The log of one technical process, from its first frame until it is done (Server-Sent Events)"
+      operationId: streamTechnicalProcess
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The stream. It stays open.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Not Authorized
+        "403":
+          description: The delivery desk may act only within its own project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such technical process.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Too many event streams are open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Technical Process Events Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
   /workspaces/api/work/workspaces:
     get:
       operationId: listOpenWorkspaces
@@ -3503,10 +3637,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/Response11"
         "403":
-          description: "A `qits:desk` caller whose token's `project` claim is not\
-            \ the workspace's project, or a workspace that stands on a branch: discarding\
-            \ it deletes that branch on the git host, a push the delivery desk may\
-            \ not make. Nothing was changed."
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the workspace's project (a workspace of no resolvable project
+            counts as another's). Nothing was changed.
           content:
             application/json:
               schema:
@@ -3568,6 +3701,52 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/workspaces/{id}/events:
+    get:
+      summary: Hints of one workspace (Server-Sent Events)
+      operationId: streamWorkspaceEvents
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: The stream. It stays open.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Not Authorized
+        "403":
+          description: The delivery desk may act only within its own project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Too many event streams are open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Workspace Events Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
   /workspaces/api/workspaces/{id}/recreate-container:
     post:
       operationId: recreateWorkspaceContainer
@@ -3640,6 +3819,66 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/daemon/{id}:
+    get:
+      summary: The control socket of a workspace's daemon (WebSocket)
+      operationId: connectDaemon
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "101":
+          description: The socket is open.
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed. A `qits:agent` caller reaches only the workspace its
+            token is bound to."
+      tags:
+      - Daemon
+      security:
+      - SecurityScheme:
+        - qits:system
+        - qits:agent
+x-qits-subtrees:
+  /workspaces/q/:
+    get:
+      operationId: probes
+      x-qits-open: Health probes and this document.
+  /workspaces/daemon/stream/:
+    get:
+      operationId: dialBackDaemonStream
+      x-qits-open: A daemon's WebSocket for one stream. The single-use nonce in the path
+        admits it. The daemon of a workspace that holds a token must send that token too.
+  # A qits:agent caller reaches only a workspace it is bound to (403).
+  /workspaces/container/:
+    get:
+      operationId: readContainer
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
+    post:
+      operationId: writeContainer
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
+    delete:
+      operationId: deleteInContainer
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
+  # A qits:agent caller reaches only its own agent (403). The desk only reads, and opens
+  # no WebSocket.
+  /workspaces/agent/:
+    get:
+      operationId: readAgentDaemon
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:desk-admin, qits:system, qits:desk, qits:agent]
+    post:
+      operationId: writeAgentDaemon
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
 info:
   title: qits-workspaces API
   version: "0"

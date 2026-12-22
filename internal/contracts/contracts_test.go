@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,6 +42,7 @@ import (
 
 func TestMain(m *testing.M) {
 	bt.IsolateGit()
+	contracts.RoleFindingsFail = true
 	testkit.Main(m)
 }
 
@@ -76,12 +78,46 @@ func TestConsumerPacts(t *testing.T) {
 	}})
 }
 
-// TestOpenAPI keeps docs/openapi.yml in step with the routes. The routes Java
-// hides from its document (api.Route.Hidden) are left out of it here too.
+// TestOpenAPI keeps docs/openapi.yml in step with every route, also those Java hid from its
+// document (api.Route.Hidden): they name their callers there.
 func TestOpenAPI(t *testing.T) {
 	b := newBackend(t, testkit.NewIdp(t), false)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
-		Register: func(m contracts.Mux) { server.Register(api.Documented(m), b.deps, &health.Registry{}, api.Tables...) },
+		Register: func(m contracts.Mux) { server.Register(m, b.deps, &health.Registry{}, api.Tables...) },
+	})
+}
+
+// TestRoles holds the roles docs/openapi.yml names to the running service. A role alone is minted
+// with what its real token carries: the desk's its project, an agent's the subject the states
+// commission.
+func TestRoles(t *testing.T) {
+	p := newFront(t)
+	// The refusals are asked before the check sets a state up.
+	if _, err := p.setUp(t, "a configured workspace image"); err != nil {
+		t.Fatal(err)
+	}
+	contracts.CheckRoles(t, contracts.RolesOptions{
+		Golden: contracts.GoldenOptions{BaseURL: p.url, Setup: func(t *testing.T, state string) map[string]any {
+			params, err := p.setUp(t, state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return params
+		}},
+		Authorization: func(t *testing.T, roles ...string) string {
+			claims := map[string]any{"sub": contractCaller, "project": projectID}
+			if slices.Equal(roles, []string{api.Agent}) {
+				claims["context_kind"], claims["project"] = "project-agent", projectAgentProject
+			}
+			return "Bearer " + p.idp.MintWith(t, claims, roles...)
+		},
+		Exceptions: map[string]string{
+			// The route admits the desk for its reads; the handler refuses the rest, once it found the agent.
+			"writeAgentDaemon qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"writeAgentDaemon qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"sweepBranches qits:desk":          "the desk may only rehearse the sweep, and the recorded one deletes",
+			"sweepBranches qits:desk-admin":    "the desk may only rehearse the sweep, and the recorded one deletes",
+		},
 	})
 }
 

@@ -421,10 +421,10 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   published any more. A recording the Java service never made (the preset waits, qits-3651) is
   this service's answer frozen by the same rules; a peer the states fake for it, such as the
   waits' subject lookup (`fakeLookups`), answers only what the state seeded.
-- **The OpenAPI document**, `docs/openapi.yml`: the Java document. The four routes Java hides
-  (`captureWork` and the three event streams) are left out (`api.Route.Hidden`). Served at
-  `/workspaces/q/openapi` and published as `@apidocs/qits-workspaces` (qits-3336). `TestOpenAPI`
-  holds it to the routes.
+- **The OpenAPI document**, `docs/openapi.yml`, is edited by hand. Served at `/workspaces/q/openapi`
+  and published as `@apidocs/qits-workspaces` (qits-3336). `TestOpenAPI` holds it to the routes, also
+  to those Java hid from it, and `TestRoles` holds the roles it names to the running service. Routes
+  without a method (the proxies, the daemon's stream tunnel) are under `x-qits-subtrees`.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
   qits-idp, a wait's look-back at qits-events, a wait's release request, branch and CI step run at qits-release, the platform CA bundle
