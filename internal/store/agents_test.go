@@ -32,7 +32,8 @@ func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
 		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
 		EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
-		PendingText: a.PendingText, PendingCompact: a.PendingCompact,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact, SaidID: a.SaidID, SaidText: a.SaidText,
+		SaidAt: a.SaidAt, SaidFirstAt: a.SaidFirstAt, SaidTries: a.SaidTries,
 		CommissionedTokenID: a.CommissionedTokenID, CommissionedTokenSubject: a.CommissionedTokenSubject,
 		CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs, WaitingSince: a.WaitingSince,
 		LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
@@ -95,6 +96,9 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	running.EntityStatus = ptr("Implementing")
 	running.AttentionCode, running.AttentionReason = ptr("IDLE"), ptr("quiet")
 	running.ProvisionFailures, running.ProvisionFailureSlots = 2, ptr("1,2")
+	said := uuid.New()
+	running.SaidID, running.SaidText, running.SaidTries = &said, ptr("go"), 2
+	running.SaidFirstAt, running.SaidAt = ptr(at(4)), ptr(at(5))
 	save(t, q, running)
 	obsolete := newAgent(t, q, "w2-old", 0)
 	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = ptr("w2"), store.AgentObsolete, ptr(at(9))
@@ -115,6 +119,9 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	if *got.WorkspaceID != slot.ID || got.RunState != store.RunRunning || *got.CommandID != "cmd-2" ||
 		got.ProvisionFailures != 2 || *got.ProvisionFailureSlots != "1,2" || *got.AttentionCode != "IDLE" {
 		t.Fatalf("after the update: %+v", got)
+	}
+	if *got.SaidID != said || *got.SaidText != "go" || got.SaidTries != 2 || !got.SaidFirstAt.Equal(at(4)) || !got.SaidAt.Equal(at(5)) {
+		t.Fatalf("the message after the update: %+v", got)
 	}
 	tx, err := pool.Begin(ctx)
 	must(t, "begin", err)

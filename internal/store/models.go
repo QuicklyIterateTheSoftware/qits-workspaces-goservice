@@ -133,6 +133,11 @@ type AgentWorktree struct {
 	AgentName                *string
 	Surface                  *string
 	Description              *string
+	SaidID                   *uuid.UUID
+	SaidText                 *string
+	SaidAt                   *time.Time
+	SaidFirstAt              *time.Time
+	SaidTries                int32
 }
 
 type BranchDeliveryNotice struct {

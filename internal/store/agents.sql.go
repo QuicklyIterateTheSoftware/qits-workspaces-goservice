@@ -34,7 +34,7 @@ func (q *Queries) ExistsLiveAgentWithTokenSubject(ctx context.Context, arg Exist
 }
 
 const findActiveAgentByTokenSubject = `-- name: FindActiveAgentByTokenSubject :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where commissioned_token_subject = $1::text and state = 'ACTIVE'
 order by created_at desc
 limit 1
@@ -103,12 +103,17 @@ func (q *Queries) FindActiveAgentByTokenSubject(ctx context.Context, subject str
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
 
 const findActiveAgentByWork = `-- name: FindActiveAgentByWork :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where work_id = $1 and state = 'ACTIVE'
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where work_id = $1 and state = 'ACTIVE'
 `
 
 // The ACTIVE agent of a work item (at most one).
@@ -173,12 +178,17 @@ func (q *Queries) FindActiveAgentByWork(ctx context.Context, workID *string) (Ag
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
 
 const findAgentByCommandInWorkspace = `-- name: FindAgentByCommandInWorkspace :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where command_id = $1::text
   and (workspace_id = $2::bigint or started_workspace_id = $2::bigint)
 order by created_at desc
@@ -252,12 +262,17 @@ func (q *Queries) FindAgentByCommandInWorkspace(ctx context.Context, arg FindAge
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
 
 const getAgent = `-- name: GetAgent :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where id = $1
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where id = $1
 `
 
 func (q *Queries) GetAgent(ctx context.Context, id uuid.UUID) (AgentWorktree, error) {
@@ -321,6 +336,11 @@ func (q *Queries) GetAgent(ctx context.Context, id uuid.UUID) (AgentWorktree, er
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
@@ -336,7 +356,7 @@ insert into agent_worktree (
   $9, $10, $11, $12, $13, $14,
   $15, $16, $17, $18, $19
 )
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries
 `
 
 type InsertAgentParams struct {
@@ -446,12 +466,17 @@ func (q *Queries) InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
 
 const listActiveAgentsByEntityStatus = `-- name: ListActiveAgentsByEntityStatus :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where state = 'ACTIVE' and kind = 'WORK' and upper(entity_status) = upper($1::text)
 order by created_at
 `
@@ -524,6 +549,11 @@ func (q *Queries) ListActiveAgentsByEntityStatus(ctx context.Context, status str
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -536,7 +566,7 @@ func (q *Queries) ListActiveAgentsByEntityStatus(ctx context.Context, status str
 }
 
 const listActiveAgentsByWrapperBranch = `-- name: ListActiveAgentsByWrapperBranch :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where repository_id = $1 and wrapper_branch = $2 and state = 'ACTIVE'
 order by created_at
 `
@@ -613,6 +643,11 @@ func (q *Queries) ListActiveAgentsByWrapperBranch(ctx context.Context, arg ListA
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -625,7 +660,7 @@ func (q *Queries) ListActiveAgentsByWrapperBranch(ctx context.Context, arg ListA
 }
 
 const listActiveAgentsOwningBranch = `-- name: ListActiveAgentsOwningBranch :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where state = 'ACTIVE' and kind in ('WORK', 'ADHOC') and wrapper_branch is not null and wrapper_branch <> ''
   and (wrapper_branch = $1::text
        or left($1::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
@@ -702,6 +737,11 @@ func (q *Queries) ListActiveAgentsOwningBranch(ctx context.Context, branch strin
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -714,7 +754,7 @@ func (q *Queries) ListActiveAgentsOwningBranch(ctx context.Context, branch strin
 }
 
 const listActiveConsumedAgentsByEntityStatuses = `-- name: ListActiveConsumedAgentsByEntityStatuses :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where state = 'ACTIVE' and kind = 'WORK' and branch_consumed_at is not null
   and upper(entity_status) = any($1::text[])
 order by created_at
@@ -789,6 +829,11 @@ func (q *Queries) ListActiveConsumedAgentsByEntityStatuses(ctx context.Context, 
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -801,7 +846,7 @@ func (q *Queries) ListActiveConsumedAgentsByEntityStatuses(ctx context.Context, 
 }
 
 const listActiveUnconsumedAgentsByEntityStatuses = `-- name: ListActiveUnconsumedAgentsByEntityStatuses :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where state = 'ACTIVE' and kind = 'WORK' and branch_consumed_at is null
   and upper(entity_status) = any($1::text[])
 order by created_at
@@ -875,6 +920,11 @@ func (q *Queries) ListActiveUnconsumedAgentsByEntityStatuses(ctx context.Context
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -887,7 +937,7 @@ func (q *Queries) ListActiveUnconsumedAgentsByEntityStatuses(ctx context.Context
 }
 
 const listAgentsByWorks = `-- name: ListAgentsByWorks :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where work_id = any($1::text[]) order by created_at desc
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where work_id = any($1::text[]) order by created_at desc
 `
 
 // Every agent of these work items, whatever its state, newest first.
@@ -958,6 +1008,11 @@ func (q *Queries) ListAgentsByWorks(ctx context.Context, workIds []string) ([]Ag
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -970,7 +1025,7 @@ func (q *Queries) ListAgentsByWorks(ctx context.Context, workIds []string) ([]Ag
 }
 
 const listAgentsByWorkspace = `-- name: ListAgentsByWorkspace :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where workspace_id = $1::bigint order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where workspace_id = $1::bigint order by created_at
 `
 
 func (q *Queries) ListAgentsByWorkspace(ctx context.Context, workspaceID int64) ([]AgentWorktree, error) {
@@ -1040,6 +1095,11 @@ func (q *Queries) ListAgentsByWorkspace(ctx context.Context, workspaceID int64) 
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1052,7 +1112,7 @@ func (q *Queries) ListAgentsByWorkspace(ctx context.Context, workspaceID int64) 
 }
 
 const listAttentionCandidates = `-- name: ListAttentionCandidates :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where state = 'ACTIVE' or attention_code is not null order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where state = 'ACTIVE' or attention_code is not null order by created_at
 `
 
 // Every ACTIVE agent, and every other that still stores an attention (epic qits-1681).
@@ -1123,6 +1183,11 @@ func (q *Queries) ListAttentionCandidates(ctx context.Context) ([]AgentWorktree,
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1135,7 +1200,7 @@ func (q *Queries) ListAttentionCandidates(ctx context.Context) ([]AgentWorktree,
 }
 
 const listLiveAgentsByWork = `-- name: ListLiveAgentsByWork :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where work_id = $1 and state in ('ACTIVE', 'OBSOLETE')
 order by (state = 'ACTIVE') desc, created_at desc
 `
@@ -1209,6 +1274,11 @@ func (q *Queries) ListLiveAgentsByWork(ctx context.Context, workID *string) ([]A
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1221,7 +1291,7 @@ func (q *Queries) ListLiveAgentsByWork(ctx context.Context, workID *string) ([]A
 }
 
 const listLiveAgentsByWorkspace = `-- name: ListLiveAgentsByWorkspace :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where workspace_id = $1::bigint and state <> 'REMOVED'
 order by created_at
 `
@@ -1293,6 +1363,11 @@ func (q *Queries) ListLiveAgentsByWorkspace(ctx context.Context, workspaceID int
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1305,7 +1380,7 @@ func (q *Queries) ListLiveAgentsByWorkspace(ctx context.Context, workspaceID int
 }
 
 const listObsoleteAgents = `-- name: ListObsoleteAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where state = 'OBSOLETE' and kind = 'WORK' order by obsolete_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where state = 'OBSOLETE' and kind = 'WORK' order by obsolete_at
 `
 
 // The cleanup sweep's work list, oldest first.
@@ -1376,6 +1451,11 @@ func (q *Queries) ListObsoleteAgents(ctx context.Context) ([]AgentWorktree, erro
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1388,7 +1468,7 @@ func (q *Queries) ListObsoleteAgents(ctx context.Context) ([]AgentWorktree, erro
 }
 
 const listPlacedAgentsByWorkRef = `-- name: ListPlacedAgentsByWorkRef :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where workspace_id is not null and (work_id = $1::text or entity_id = $1::text)
 order by created_at desc
 `
@@ -1461,6 +1541,11 @@ func (q *Queries) ListPlacedAgentsByWorkRef(ctx context.Context, ref string) ([]
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1473,7 +1558,7 @@ func (q *Queries) ListPlacedAgentsByWorkRef(ctx context.Context, ref string) ([]
 }
 
 const listPlacedLiveAgents = `-- name: ListPlacedLiveAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where workspace_id is not null and state <> 'REMOVED'
 order by created_at
 `
@@ -1545,6 +1630,11 @@ func (q *Queries) ListPlacedLiveAgents(ctx context.Context) ([]AgentWorktree, er
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1557,7 +1647,7 @@ func (q *Queries) ListPlacedLiveAgents(ctx context.Context) ([]AgentWorktree, er
 }
 
 const listQueuedAgents = `-- name: ListQueuedAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where state = 'ACTIVE' and run_state = 'QUEUED' order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where state = 'ACTIVE' and run_state = 'QUEUED' order by created_at
 `
 
 // ACTIVE agents waiting for a slot, oldest first.
@@ -1628,6 +1718,11 @@ func (q *Queries) ListQueuedAgents(ctx context.Context) ([]AgentWorktree, error)
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1640,7 +1735,7 @@ func (q *Queries) ListQueuedAgents(ctx context.Context) ([]AgentWorktree, error)
 }
 
 const listRemovedAgentsByWork = `-- name: ListRemovedAgentsByWork :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where work_id = $1 and state = 'REMOVED' order by created_at desc
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where work_id = $1 and state = 'REMOVED' order by created_at desc
 `
 
 // Every REMOVED agent of a work item, newest first (qits-1779).
@@ -1711,6 +1806,11 @@ func (q *Queries) ListRemovedAgentsByWork(ctx context.Context, workID *string) (
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1750,7 +1850,7 @@ func (q *Queries) LiveAgentTokenIDs(ctx context.Context) ([]string, error) {
 }
 
 const lockAgent = `-- name: LockAgent :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree where id = $1 for update
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree where id = $1 for update
 `
 
 // GetAgent, locked for the rest of the transaction.
@@ -1815,12 +1915,17 @@ func (q *Queries) LockAgent(ctx context.Context, id uuid.UUID) (AgentWorktree, e
 		&i.AgentName,
 		&i.Surface,
 		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
 	)
 	return i, err
 }
 
 const searchAgents = `-- name: SearchAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries from agent_worktree
 where ($1::text is null or work_id = $1::text)
   and ($2::bigint is null or workspace_id = $2::bigint)
   and ($3::text is null or state = $3::text)
@@ -1901,6 +2006,11 @@ func (q *Queries) SearchAgents(ctx context.Context, arg SearchAgentsParams) ([]A
 			&i.AgentName,
 			&i.Surface,
 			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
 		); err != nil {
 			return nil, err
 		}
@@ -1933,38 +2043,43 @@ update agent_worktree set
   block_author = $17,
   pending_text = $18,
   pending_compact = $19,
-  commissioned_token_id = $20,
-  commissioned_token_subject = $21,
-  commissioned_token = $22,
-  git_refs = $23,
-  waiting_since = $24,
-  last_activity_at = $25,
-  cleanup_prompted_at = $26,
-  obsolete_at = $27,
-  branch_consumed_at = $28,
-  consumed_version = $29,
-  consumed_commit = $30,
-  start_refusal = $31,
-  start_refused_at = $32,
-  started_workspace_id = $33,
-  nudged_at = $34,
-  nudge_count = $35,
-  blocked_at = $36,
-  desk_asked_at = $37,
-  attention_code = $38,
-  attention_reason = $39,
-  attention_since = $40,
-  attention_wait_id = $41,
-  placed_at = $42,
-  started_at = $43,
-  queued_at = $44,
-  provision_failures = $45,
-  provision_failure_cause = $46,
-  provision_failure_slots = $47,
-  removed_at = $48,
-  surface = $49,
-  description = $50
-where id = $51
+  said_id = $20,
+  said_text = $21,
+  said_at = $22,
+  said_first_at = $23,
+  said_tries = $24,
+  commissioned_token_id = $25,
+  commissioned_token_subject = $26,
+  commissioned_token = $27,
+  git_refs = $28,
+  waiting_since = $29,
+  last_activity_at = $30,
+  cleanup_prompted_at = $31,
+  obsolete_at = $32,
+  branch_consumed_at = $33,
+  consumed_version = $34,
+  consumed_commit = $35,
+  start_refusal = $36,
+  start_refused_at = $37,
+  started_workspace_id = $38,
+  nudged_at = $39,
+  nudge_count = $40,
+  blocked_at = $41,
+  desk_asked_at = $42,
+  attention_code = $43,
+  attention_reason = $44,
+  attention_since = $45,
+  attention_wait_id = $46,
+  placed_at = $47,
+  started_at = $48,
+  queued_at = $49,
+  provision_failures = $50,
+  provision_failure_cause = $51,
+  provision_failure_slots = $52,
+  removed_at = $53,
+  surface = $54,
+  description = $55
+where id = $56
 `
 
 type UpdateAgentParams struct {
@@ -1987,6 +2102,11 @@ type UpdateAgentParams struct {
 	BlockAuthor              *string
 	PendingText              *string
 	PendingCompact           bool
+	SaidID                   *uuid.UUID
+	SaidText                 *string
+	SaidAt                   *time.Time
+	SaidFirstAt              *time.Time
+	SaidTries                int32
 	CommissionedTokenID      *string
 	CommissionedTokenSubject *string
 	CommissionedToken        *string
@@ -2044,6 +2164,11 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (int64
 		arg.BlockAuthor,
 		arg.PendingText,
 		arg.PendingCompact,
+		arg.SaidID,
+		arg.SaidText,
+		arg.SaidAt,
+		arg.SaidFirstAt,
+		arg.SaidTries,
 		arg.CommissionedTokenID,
 		arg.CommissionedTokenSubject,
 		arg.CommissionedToken,

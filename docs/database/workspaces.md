@@ -117,6 +117,11 @@ erDiagram
     timestamptz removed_at
     varchar repository_id "not null, length 255"
     varchar run_state "not null, length 16"
+    timestamptz said_at
+    timestamptz said_first_at
+    uuid said_id
+    text said_text
+    integer said_tries "not null"
     text session_id
     text start_refusal
     timestamptz start_refused_at
