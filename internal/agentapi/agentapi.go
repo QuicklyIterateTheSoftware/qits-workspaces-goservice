@@ -44,6 +44,7 @@ func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
 		"POST " + prefix + "/agents/{id}/interrupt":      h.agent(h.bound(h.interrupt)),
 		"POST " + prefix + "/agents/{id}/stop":           h.agent(h.bound(h.stop)),
 		"POST " + prefix + "/agents/{id}/restart":        h.agent(h.bound(h.restart)),
+		"POST " + prefix + "/agents/{id}/renew-token":    h.agent(h.bound(h.renewToken)),
 		"GET " + prefix + "/agents/{id}/active-process":  h.agent(h.activeProcess),
 		"POST " + prefix + "/agent-dispatches":           http.HandlerFunc(h.dispatch),
 		"POST " + prefix + "/agent-dispatches/delivery":  http.HandlerFunc(h.delivery),
@@ -472,6 +473,28 @@ func (h *handlers) stop(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 
 func (h *handlers) restart(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	a, err := h.s.Restart(r.Context(), id, principal(r))
+	h.answer(w, a, err)
+}
+
+// noSystemRenewal refuses a token renewal to the system credential, which the
+// role check admits on every route: a renewal is a person's (qits-4742).
+const noSystemRenewal = "A token renewal is a person's: the platform's system credential renews no agent's token."
+
+// renewToken renews the agent's qits-idp token (qits-4742); the body, optional,
+// is {"force": bool}.
+func (h *handlers) renewToken(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+	if c := auth.ClaimsFrom(r.Context()); c == nil || c.HasRole(auth.RoleSystem) {
+		h.fail(w, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noSystemRenewal})
+		return
+	}
+	var b struct {
+		Force bool `json:"force"`
+	}
+	if err := read(w, r, &b); err != nil {
+		h.fail(w, err)
+		return
+	}
+	a, err := h.s.RenewToken(r.Context(), id, b.Force, principal(r))
 	h.answer(w, a, err)
 }
 

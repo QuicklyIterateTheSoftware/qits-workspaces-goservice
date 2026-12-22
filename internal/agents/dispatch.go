@@ -509,31 +509,9 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	case store.RunQueued:
 		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
 	case store.RunRunning:
-		if s.parked(ctx, a) {
-			// Its workspace stopped under it (qits-4237): the restart brings that workspace up.
-			s.forget(id)
-			s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
-			s.bringUp(ctx, a)
-			s.settled(ctx, a)
-			break
-		}
-		if a.WorkspaceID == nil || s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
-			return Agent{}, unreachable(a)
-		}
-		s.mu.Lock()
-		delete(s.started, id)
-		s.mu.Unlock()
-		if err := s.tx(ctx, func(q *store.Queries) error {
-			row, found, err := lockAgent(ctx, q, id)
-			if err != nil || !found {
-				return err
-			}
-			row.StartedAt = nil
-			return update(ctx, q, row)
-		}); err != nil {
+		if err := s.restartRunning(ctx, a, by); err != nil {
 			return Agent{}, err
 		}
-		s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
 	default:
 		var before string
 		var row store.AgentWorktree
@@ -558,6 +536,40 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	}
 	s.Kick()
 	return s.Get(ctx, id)
+}
+
+// restartRunning starts a RUNNING agent's harness again on its session: the
+// daemon stops it and the scheduler's next start, which reads the row again
+// (its session and its token), starts it. A parked agent's workspace is
+// brought up instead. An unreachable daemon is the refusal, nothing changed.
+func (s *Service) restartRunning(ctx context.Context, a store.AgentWorktree, by string) error {
+	id := a.ID
+	if s.parked(ctx, a) {
+		// Its workspace stopped under it (qits-4237): the restart brings that workspace up.
+		s.forget(id)
+		s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+		s.bringUp(ctx, a)
+		s.settled(ctx, a)
+		return nil
+	}
+	if a.WorkspaceID == nil || s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
+		return unreachable(a)
+	}
+	s.mu.Lock()
+	delete(s.started, id)
+	s.mu.Unlock()
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found {
+			return err
+		}
+		row.StartedAt = nil
+		return update(ctx, q, row)
+	}); err != nil {
+		return err
+	}
+	s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+	return nil
 }
 
 // Interrupt sends ESC to the agent's harness.
@@ -907,13 +919,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved {
 		return
 	}
-	var refs []string
-	if a.GitRefs != nil {
-		if err := json.Unmarshal([]byte(*a.GitRefs), &refs); err != nil {
-			refs = []string{}
-		}
-	}
-	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), refs)
+	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a))
 	if err != nil {
 		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
 		return
@@ -931,6 +937,18 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	if err != nil || !stored {
 		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
 	}
+}
+
+// gitRefsOf is the Git refs an ordinary agent's token states: its row's
+// gitRefs, none when they cannot be read.
+func gitRefsOf(a store.AgentWorktree) []string {
+	var refs []string
+	if a.GitRefs != nil {
+		if err := json.Unmarshal([]byte(*a.GitRefs), &refs); err != nil {
+			refs = []string{}
+		}
+	}
+	return refs
 }
 
 // edgeConfigured: a blank or local domain has no edge, so no agent can use a

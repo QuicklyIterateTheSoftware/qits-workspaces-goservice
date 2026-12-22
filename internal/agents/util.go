@@ -53,6 +53,12 @@ const (
 	CodeOtherRepository = "AGENT_IN_OTHER_REPOSITORY"
 	// CodeStandingAgent: refusing to discard an active standing agent without force=true.
 	CodeStandingAgent = "STANDING_AGENT"
+	// CodeNoToken: a token renewal of an agent that holds no token (qits-4742).
+	CodeNoToken = "AGENT_NO_TOKEN"
+	// CodeTokenChanged: the agent's token changed while a renewal minted its new one.
+	CodeTokenChanged = "AGENT_TOKEN_CHANGED"
+	// CodeTokenUnavailable: qits-idp did not mint a renewal's token (502).
+	CodeTokenUnavailable = "AGENT_TOKEN_UNAVAILABLE"
 )
 
 // cut keeps the first n characters of s.

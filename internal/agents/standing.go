@@ -341,11 +341,10 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 	}
 
 	// Commission project-agent token if absent.
-	openClaims, err := s.q.ListOpenStandingClaimsByAgent(ctx, row.ID)
+	refs, err := s.standingRefs(ctx, row.ID)
 	if err != nil {
 		return changed, err
 	}
-	refs := StandingGitRefs(openClaims)
 	if !holdsToken(row) {
 		if s.mintStandingToken(ctx, row.ID, refs) {
 			changed = true
@@ -522,12 +521,22 @@ func (s *Service) syncStandingAgentByID(ctx context.Context, agentID uuid.UUID) 
 	if err != nil || !found || !isStanding(a) || !holdsToken(a) {
 		return
 	}
-	open, err := s.q.ListOpenStandingClaimsByAgent(ctx, agentID)
+	refs, err := s.standingRefs(ctx, agentID)
 	if err != nil {
 		s.log().Warn("could not list open claims for git-refs sync", "agent", agentID, "error", err)
 		return
 	}
-	s.syncStandingGitRefs(ctx, a, StandingGitRefs(open))
+	s.syncStandingGitRefs(ctx, a, refs)
+}
+
+// standingRefs is the Git refs a standing agent's token states: those of its
+// open claims (StandingGitRefs). nil with the error when they cannot be read.
+func (s *Service) standingRefs(ctx context.Context, agentID uuid.UUID) ([]string, error) {
+	open, err := s.q.ListOpenStandingClaimsByAgent(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return StandingGitRefs(open), nil
 }
 
 // markRetired marks an undeclared standing agent REMOVED in q's transaction

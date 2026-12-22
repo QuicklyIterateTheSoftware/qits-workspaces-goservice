@@ -75,6 +75,9 @@ type Tokens interface {
 	CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
 	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error
 	Delete(ctx context.Context, tokenID string)
+	// Revoke deletes a token and answers whether it could: nil when qits-idp
+	// deleted it or knows no such token.
+	Revoke(ctx context.Context, tokenID string) error
 }
 
 // Waits is the declared waits' part of a scheduler pass (qits-3346). Until it

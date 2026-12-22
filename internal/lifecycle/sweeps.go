@@ -23,6 +23,11 @@ const (
 // start mints it before the row names it.
 const tokenGrace = 10 * time.Minute
 
+// reapedKinds are the token context kinds the commission reconcile reaps:
+// the workspaces', the agents' (workspace, agent-<id>) and the standing
+// agents' (project-agent).
+var reapedKinds = map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true}
+
 // Listeners are the lifecycle's durable listeners, for eventstream.Options:
 // qits-system's TargetLeaseChanged of this service's WORKSPACE leases and
 // every TargetLoginChanged. A handler never fails the claim: what it could
@@ -384,7 +389,9 @@ func (s *Service) awaitDaemonGone(ctx context.Context, rowID int64) {
 
 // ReapTokens is Java CommissionReconciler.reapWorkspaceTokens: every
 // workspace token this service minted that no live row or agent holds, and
-// that is older than tokenGrace, is deleted. It answers how many.
+// that is older than tokenGrace, is deleted. It answers how many. A standing
+// agent's project-agent token is reaped the same way once no live agent holds
+// it (qits-4742): a retired agent's, or one a failed revocation left.
 func (s *Service) ReapTokens(ctx context.Context) int {
 	if ctx.Err() != nil {
 		return 0
@@ -411,13 +418,13 @@ func (s *Service) ReapTokens(ctx context.Context) int {
 	cutoff := s.now().Add(-tokenGrace)
 	reaped := 0
 	for _, t := range held {
-		if (t.ContextKind != "workspace" && t.ContextKind != "workspace-admin") || t.TokenID == "" || claimed[t.TokenID] {
+		if !reapedKinds[t.ContextKind] || t.TokenID == "" || claimed[t.TokenID] {
 			continue
 		}
 		if t.CreatedAt == nil || t.CreatedAt.After(cutoff) { // undated, it may be young
 			continue
 		}
-		s.log().Info("deleting a workspace token no live container holds", "token", t.TokenID, "context", t.ContextID)
+		s.log().Info("deleting a token no live container or agent holds", "token", t.TokenID, "kind", t.ContextKind, "context", t.ContextID)
 		s.Tokens.Delete(ctx, t.TokenID)
 		reaped++
 	}

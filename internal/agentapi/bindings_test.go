@@ -58,10 +58,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			}
 		}
 	}
-	if n != 16 {
-		t.Fatalf("%d built routes, want 16", n)
+	if n != 17 {
+		t.Fatalf("%d built routes, want 17", n)
 	}
-	if len(built) != 16 {
+	if len(built) != 17 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
@@ -72,7 +72,7 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
 	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
 	other := s.desk(otherProjectID)
-	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard"} {
+	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard", "renew-token"} {
 		code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/"+verb, other, []byte(`{"text":"hi"}`))
 		expect(t, "another project's desk: "+verb, code, body, http.StatusForbidden, ownProjectRefusal)
 	}
@@ -84,6 +84,28 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 	s.repos.Down = true
 	code, body = s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", own, nil)
 	expect(t, "a project that cannot be read", code, body, http.StatusForbidden, ownProjectRefusal)
+}
+
+// A token renewal is a person's (qits-4742): neither an agent nor the
+// platform's own system credential renews a token, and a desk renews only its
+// own project's agents' tokens.
+func TestOnlyAPersonRenewsAToken(t *testing.T) {
+	s := start(t)
+	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
+	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	path := "/workspaces/api/agents/" + agentActive + "/renew-token"
+	for _, role := range []string{api.Agent, api.System} {
+		code, body := s.do(http.MethodPost, path, s.idp.Mint(t, role), nil)
+		if code != http.StatusForbidden {
+			t.Errorf("%s: %d %s", role, code, body)
+		}
+	}
+	code, body := s.do(http.MethodPost, path, s.desk(otherProjectID), []byte(`{"force":true}`))
+	expect(t, "another project's desk", code, body, http.StatusForbidden, ownProjectRefusal)
+	code, body = s.do(http.MethodPost, path, s.desk(projectID), nil)
+	if code == http.StatusForbidden || code == http.StatusUnauthorized {
+		t.Fatalf("its own project's desk: %d %s", code, body)
+	}
 }
 
 // qits-3344 review, finding 1: a dispatch is checked against what it acts

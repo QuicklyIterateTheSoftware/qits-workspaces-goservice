@@ -274,10 +274,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	}
 	if !holdsToken(fresh) {
 		if isStanding(fresh) {
-			var refs []string
-			if open, err := s.q.ListOpenStandingClaimsByAgent(ctx, fresh.ID); err == nil {
-				refs = StandingGitRefs(open)
-			}
+			refs, _ := s.standingRefs(ctx, fresh.ID)
 			s.mintStandingToken(ctx, a.ID, refs)
 		} else {
 			s.mintToken(ctx, a.ID)

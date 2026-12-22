@@ -101,26 +101,35 @@ func (c *TokenClient) commissionOnce(ctx context.Context, body []byte) (Token, b
 }
 
 // Delete deletes a token (DELETE /idp/api/tokens/{id}). 404 is the outcome
-// that was asked for.
+// that was asked for. A failure is logged: the commission reconcile deletes
+// the token later.
 func (c *TokenClient) Delete(ctx context.Context, tokenID string) {
+	if err := c.Revoke(ctx, tokenID); err != nil {
+		c.log().Warn("could not delete workspace token; the commission reconcile will", "token", tokenID, "error", err)
+	}
+}
+
+// Revoke is Delete that answers its failure: nil when qits-idp deleted the
+// token or knows no such token (404).
+func (c *TokenClient) Revoke(ctx context.Context, tokenID string) error {
 	if tokenID == "" {
-		return
+		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.tokensURL(tokenID), nil)
 	if err != nil {
-		return
+		return err
 	}
 	req.SetBasicAuth(c.ClientID, c.ClientSecret)
 	res, err := c.client().Do(req)
 	if err != nil {
-		c.log().Warn("could not delete workspace token; the commission reconcile will", "token", tokenID, "error", err)
-		return
+		return fmt.Errorf("qits-idp could not be asked: %w", err)
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxAnswer))
 	if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
-		c.log().Warn("qits-idp refused to delete workspace token; the commission reconcile will", "token", tokenID, "status", res.StatusCode)
+		return fmt.Errorf("qits-idp refused to delete the token: it answered %d", res.StatusCode)
 	}
+	return nil
 }
 
 // List lists the tokens this service minted (GET /idp/api/tokens).

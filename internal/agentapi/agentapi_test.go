@@ -301,6 +301,7 @@ func (fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name strin
 }
 func (fakeTokens) SyncTokenGitRefs(context.Context, string, []string) error { return nil }
 func (fakeTokens) Delete(context.Context, string)                           {}
+func (fakeTokens) Revoke(context.Context, string) error                     { return nil }
 
 type fakeProjects struct {
 	mu   sync.Mutex

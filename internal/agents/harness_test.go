@@ -468,12 +468,29 @@ func answer(status int, body string) *daemonhost.Answer {
 	return &daemonhost.Answer{Status: status, Body: []byte(body)}
 }
 
-// fakeTokens is qits-idp's agent tokens.
+// fakeTokens is qits-idp's agent tokens. As qits-idp does, a second
+// commission of an agent's token is a new token with a new id, and one of a
+// standing agent's rotates its token in place: the same id, a new value.
 type fakeTokens struct {
-	mu      sync.Mutex
-	minted  map[string][]string
-	deleted []string
-	fail    bool
+	mu         sync.Mutex
+	minted     map[string][]string
+	commission map[string]int
+	deleted    []string
+	revoked    []string
+	fail       bool
+	revokeFail bool
+}
+
+// nth counts the commissions of key: "" for the first, "-2" for the second.
+func (f *fakeTokens) nth(key string) string {
+	if f.commission == nil {
+		f.commission = map[string]int{}
+	}
+	f.commission[key]++
+	if n := f.commission[key]; n > 1 {
+		return fmt.Sprintf("-%d", n)
+	}
+	return ""
 }
 
 func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRefs []string) (lifecycle.Token, error) {
@@ -486,7 +503,8 @@ func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRe
 		f.minted = map[string][]string{}
 	}
 	f.minted[agentID] = gitRefs
-	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret-" + agentID, Subject: "agent-" + agentID}, nil
+	n := f.nth(agentID)
+	return lifecycle.Token{ID: "tok-" + agentID + n, Value: "secret-" + agentID + n, Subject: "agent-" + agentID}, nil
 }
 
 func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, gitRefs []string) (lifecycle.Token, error) {
@@ -500,7 +518,7 @@ func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name st
 	}
 	key := slug + "-" + name
 	f.minted[key] = append([]string(nil), gitRefs...)
-	return lifecycle.Token{ID: "tok-sa-" + key, Value: "secret-sa-" + key, Subject: "tok-project-agent-" + key}, nil
+	return lifecycle.Token{ID: "tok-sa-" + key, Value: "secret-sa-" + key + f.nth(key), Subject: "tok-project-agent-" + key}, nil
 }
 
 func (f *fakeTokens) SyncTokenGitRefs(_ context.Context, tokenID string, gitRefs []string) error {
@@ -520,6 +538,22 @@ func (f *fakeTokens) Delete(_ context.Context, id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, id)
+}
+
+func (f *fakeTokens) Revoke(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.revokeFail {
+		return errors.New("qits-idp answered 503")
+	}
+	f.revoked = append(f.revoked, id)
+	return nil
+}
+
+func (f *fakeTokens) revokedIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.revoked...)
 }
 
 func (f *fakeTokens) deletedIDs() []string {

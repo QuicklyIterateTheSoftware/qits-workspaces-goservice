@@ -1,0 +1,148 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// RenewedToken is a token renewal's answer (qits-4742): the agent as Get
+// answers it, its fields top level, and whether its old token is gone at
+// qits-idp.
+type RenewedToken struct {
+	Agent
+	// OldTokenDeleted: qits-idp no longer holds the old token. For a standing
+	// agent, whose token qits-idp rotates in place, the old value died with
+	// the rotation, so it is always true.
+	OldTokenDeleted bool `json:"oldTokenDeleted"`
+}
+
+// RenewToken gives a live agent a new qits-idp token without ending it: a
+// token with the same claims and Git refs is minted and stored, the old one
+// is revoked, and a RUNNING agent's harness is started again on its session,
+// so it reads the new QITS_TOKEN. A QUEUED or STOPPED agent is not started:
+// its next start carries the new token. Without force, an agent with a turn
+// running (or harness work in the background) is refused, as the restart
+// would stop it.
+func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by string) (RenewedToken, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return RenewedToken{}, err
+	}
+	if a.State == store.AgentRemoved {
+		return RenewedToken{}, conflict(CodeRemoved, "The agent was removed.")
+	}
+	if !holdsToken(a) || s.Tokens == nil || !edgeConfigured(s.Domain) {
+		return RenewedToken{}, conflict(CodeNoToken, "The agent holds no token; it gets one on its next start.")
+	}
+	if !force && s.turnRunning(ctx, a) {
+		return RenewedToken{}, conflict(CodeBusy, "The agent has a turn running; renew with force to stop it.")
+	}
+	old := *a.CommissionedTokenID
+
+	var tok lifecycle.Token
+	var refs []string
+	standing := isStanding(a)
+	if standing {
+		if refs, err = s.standingRefs(ctx, id); err != nil {
+			return RenewedToken{}, err
+		}
+		if refs == nil {
+			refs = []string{}
+		}
+		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), deref(a.ProjectID), deref(a.AgentName), refs)
+	} else {
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a))
+	}
+	if err != nil {
+		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)
+		return RenewedToken{}, &lifecycle.Refusal{Status: http.StatusBadGateway, Code: CodeTokenUnavailable,
+			Message: "qits-idp did not mint the agent's new token; nothing changed. Try again."}
+	}
+	// qits-idp rotates a project-agent token in place: the same id holds the
+	// new value, and the old value is refused already. That id is never
+	// deleted here, or the new token would go with it.
+	rotated := tok.ID == old
+
+	var row store.AgentWorktree
+	err = s.tx(ctx, func(q *store.Queries) error {
+		locked, err := lockedLive(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if deref(locked.CommissionedTokenID) != old {
+			return conflict(CodeTokenChanged, "The agent's token changed while it was renewed; renew it again.")
+		}
+		locked.CommissionedTokenID, locked.CommissionedTokenSubject, locked.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
+		if standing {
+			refsJSON, _ := json.Marshal(refs)
+			locked.GitRefs = ptr(string(refsJSON))
+		}
+		row = locked
+		return update(ctx, q, locked)
+	})
+	if err != nil {
+		if rotated {
+			// The old value is dead at qits-idp and the new one is not stored: the row
+			// keeps a refused token until a second renewal stores one.
+			s.log().Error("an agent's token was rotated at qits-idp, but the new one could not be stored; renew it again",
+				"agent", id, "token", old, "error", err)
+		} else {
+			s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
+		}
+		return RenewedToken{}, err
+	}
+	s.audit(row, "token-renewed", by, row.RunState, row.RunState)
+	s.log().Info("an agent's token was renewed", "agent", id, "oldToken", old, "newToken", tok.ID, "rotated", rotated)
+
+	// A RUNNING agent's harness holds the old token in its environment: it is
+	// started again on its session, as Restart does. When its daemon does not
+	// answer, the new token stays stored and the old one is revoked all the
+	// same (a renewal is asked for because the old one must go); the refusal
+	// is answered, and a restart once the daemon is back starts the harness
+	// with the new token.
+	var restartErr error
+	if row.RunState == store.RunRunning && (s.isStarted(id) || row.StartedAt != nil || s.parked(ctx, row)) {
+		restartErr = s.restartRunning(ctx, row, by)
+	}
+
+	deleted := rotated
+	if !rotated {
+		if err := s.Tokens.Revoke(context.WithoutCancel(ctx), old); err != nil {
+			s.log().Error("could not delete an agent's old token at qits-idp; the commission reconcile deletes it",
+				"agent", id, "token", old, "error", err)
+		} else {
+			deleted = true
+		}
+	}
+	s.Kick()
+	s.settled(ctx, row)
+	if restartErr != nil {
+		return RenewedToken{}, restartErr
+	}
+	v, err := s.Get(ctx, id)
+	if err != nil {
+		return RenewedToken{}, err
+	}
+	return RenewedToken{Agent: v, OldTokenDeleted: deleted}, nil
+}
+
+// turnRunning: the agent's harness is in a turn, or its daemon reports it
+// busy in the background (a subagent, a monitor or a background shell).
+func (s *Service) turnRunning(ctx context.Context, a store.AgentWorktree) bool {
+	if a.RunState != store.RunRunning || !s.isStarted(a.ID) {
+		return false
+	}
+	if a.WaitingSince == nil {
+		return true
+	}
+	if a.WorkspaceID == nil || s.Daemon == nil {
+		return false
+	}
+	answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID)
+	return answer.found && answer.check.busy
+}

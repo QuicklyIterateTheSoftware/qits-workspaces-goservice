@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -121,7 +123,7 @@ func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 	}
 }
 
-func TestCreateStandingSlotAndReapIgnoresProjectAgentTokens(t *testing.T) {
+func TestCreateStandingSlot(t *testing.T) {
 	sys := lt.NewSystem(t)
 	e := lt.New(t, sys.URL)
 	w, err := e.Service.CreateStandingSlot(context.Background(), lt.RepoID)
@@ -135,9 +137,36 @@ func TestCreateStandingSlotAndReapIgnoresProjectAgentTokens(t *testing.T) {
 	if err != nil || !got.Standing {
 		t.Fatalf("persisted slot standing=%v err=%v", got.Standing, err)
 	}
-	old := time.Now().Add(-time.Hour)
-	e.Tokens.Held = append(e.Tokens.Held, lifecycle.TokenView{TokenID: "tok-pa-1", ContextKind: "project-agent", ContextID: "qits-dev", CreatedAt: &old})
-	if reaped := e.Service.ReapTokens(context.Background()); reaped != 0 {
-		t.Fatalf("ReapTokens reaped %d project-agent token(s), want 0", reaped)
+}
+
+// The commission reconcile reaps a project-agent token no live agent holds
+// (qits-4742): a retired standing agent's, or one a failed renewal left. The
+// token a live standing agent holds stays, however old, and so does a young
+// orphan, which a commission may not have stored yet.
+func TestReapTokensReapsOrphanProjectAgentTokensOnly(t *testing.T) {
+	e := lt.New(t, "")
+	ctx := context.Background()
+	q := store.New(e.Service.DB)
+	now := time.Now().Truncate(time.Microsecond)
+	held, err := q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
+		ID: uuid.Must(uuid.NewV7()), RepositoryID: lt.RepoID, ProjectID: ptrTo(lt.ProjectID), ProjectSlug: ptrTo("qits"),
+		AgentName: ptrTo("developer"), Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Service.DB.Exec(ctx, `update agent_worktree set commissioned_token_id = 'tok-pa-held' where id = $1`, held.ID); err != nil {
+		t.Fatal(err)
+	}
+	old, young := time.Now().Add(-time.Hour), time.Now()
+	e.Tokens.Held = []lifecycle.TokenView{
+		{TokenID: "tok-pa-held", ContextKind: "project-agent", ContextID: "developer", CreatedAt: &old},
+		{TokenID: "tok-pa-orphan", ContextKind: "project-agent", ContextID: "retired", CreatedAt: &old},
+		{TokenID: "tok-pa-young", ContextKind: "project-agent", ContextID: "reviewer", CreatedAt: &young},
+	}
+	if n := e.Service.ReapTokens(ctx); n != 1 || !slices.Equal(e.Tokens.DeletedIDs(), []string{"tok-pa-orphan"}) {
+		t.Fatalf("reaped %d: %v", n, e.Tokens.DeletedIDs())
 	}
 }
+
+func ptrTo[T any](v T) *T { return &v }
