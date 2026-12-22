@@ -578,3 +578,22 @@ func TestDaemonUploadPostsToTheSessionFilesAPI(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A chunk the daemon answered 2xx is written, also when the answer's body breaks off (qits-4372).
+func TestAnUnreadChunkAnswerDoesNotFailTheRestore(t *testing.T) {
+	env := testkit.Start(t)
+	row := slot(t, env.Deps.DB)
+	st, a := restoreStore(t)
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+	})
+	d := &daemontest.Daemon{Base: env.URL, WorkspaceID: strconv.FormatInt(row, 10), Bearer: env.Idp.Mint(t, "qits:system"), API: api}
+	d.Connect(t)
+	helloAcked(t, d)
+	out := transcripthost.Restore(t.Context(), st, a.String(), session, transcripthost.DaemonUpload(env.Deps.Daemons.Client, row, a), 1<<20)
+	if out.Result != transcripthost.Restored {
+		t.Fatalf("%+v", out)
+	}
+}

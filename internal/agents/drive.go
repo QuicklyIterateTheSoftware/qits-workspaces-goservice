@@ -306,7 +306,17 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
 		}
 	}
+	s.mu.Lock()
+	asked, askedBefore := s.asked[a.ID]
+	if !askedBefore {
+		s.asked[a.ID] = instruction
+	}
+	s.mu.Unlock()
 	answer := s.startOnDaemon(ctx, w.ID, req)
+	if answer.unread {
+		s.startUnread(ctx, a, w, answer.detail)
+		return
+	}
 	if answer.outcome != outcomeOK {
 		if answer.outcome == outcomeRefused {
 			s.recordRefusal(ctx, w.ID, a, answer.detail)
@@ -318,7 +328,6 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	delete(s.requeued, a.ID)
 	delete(s.slotStarts, w.ID)
 	s.mu.Unlock()
-	told := withTurn && answer.launched
 	live := false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
@@ -329,6 +338,13 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.started[a.ID] = w.ID
 		s.mu.Unlock()
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
+		told, text := withTurn && answer.launched, instruction
+		if askedBefore && !answer.launched && answer.commandID != nil && !sameString(answer.commandID, row.CommandID) {
+			// Attached to a harness the row does not name: an earlier start
+			// whose answer was not read launched it. It heard what it was
+			// asked first; a turn that differs by now is said to it.
+			told, text = asked != nil, asked
+		}
 		if answer.commandID != nil {
 			row.CommandID = answer.commandID
 		}
@@ -342,7 +358,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		row.StartRefusal, row.StartRefusedAt = nil, nil
 		if told {
 			row.LastActivityAt = ptr(s.now())
-			if sameString(row.PendingText, instruction) {
+			if sameString(row.PendingText, text) {
 				row.PendingText = nil
 			}
 		}
@@ -353,11 +369,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.warn("start", err)
 		return
 	}
+	s.mu.Lock()
+	delete(s.asked, a.ID)
+	s.mu.Unlock()
 	if !live {
-		s.log().Info("an agent was stopped while its workspace launched it; its harness is stopped again", "agent", a.ID, "workspace", w.ID)
-		if s.yieldOn(ctx, w.ID, a.ID) == outcomeUnreachable {
-			s.log().Warn("an agent is stopped, but its daemon did not stop the harness it just launched", "agent", a.ID, "workspace", w.ID)
-		}
+		s.yieldLaunched(ctx, a, w)
 		return
 	}
 	verb := "started"
@@ -375,6 +391,43 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		WorkID: deref(fresh.WorkID), WorkspaceID: ptr(itoa(w.ID)), RepositoryID: fresh.RepositoryID, CommandID: commandID,
 		Launched: answer.launched, Resumed: answer.resumed})
 	s.changed(a.RepositoryID, &w.ID, TopicAgents)
+}
+
+// startUnread: the daemon took the agent's start and its answer could not be
+// read, so the harness may run. The agent is not counted as started, so the
+// next pass asks the same daemon again, which attaches to a harness that runs
+// and never launches a second one. The row says that the slot may hold the
+// agent's worktree, so it is neither queued for another slot nor removed
+// unchecked.
+func (s *Service) startUnread(ctx context.Context, a store.AgentWorktree, w store.Workspace, detail string) {
+	live := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || halted(row) {
+			return err
+		}
+		live = true
+		row.StartedWorkspaceID = &w.ID
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.warn("start", err)
+		return
+	}
+	if !live {
+		s.yieldLaunched(ctx, a, w)
+		return
+	}
+	s.recordRefusal(ctx, w.ID, a, "The agent may be running, but it is not known: "+detail+". Its daemon is asked again.")
+}
+
+// yieldLaunched stops the harness of an agent that was stopped while its
+// workspace launched it.
+func (s *Service) yieldLaunched(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	s.log().Info("an agent was stopped while its workspace launched it; its harness is stopped again", "agent", a.ID, "workspace", w.ID)
+	if s.yieldOn(ctx, w.ID, a.ID) == outcomeUnreachable {
+		s.log().Warn("an agent is stopped, but its daemon did not stop the harness it just launched", "agent", a.ID, "workspace", w.ID)
+	}
 }
 
 // recordRefusal stores why a start was refused, once per distinct text.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -437,5 +438,157 @@ func TestADispatchResolvesTheWrapperRepositoryAtTheGithost(t *testing.T) {
 	}
 	if !slices.Contains(paths(), "/githost/api/repository-records/"+repoID) {
 		t.Fatalf("the githost was asked %v", paths())
+	}
+}
+
+// unread is the error of an answer whose status arrived and whose body did not.
+func unread(status int) error {
+	return &daemonhost.Unread{Method: "POST", Path: daemonhost.AgentWorktrees, Status: status, Err: io.ErrUnexpectedEOF}
+}
+
+// A 2xx to a start that cannot be read is not started, but the harness may run by then: the
+// agent keeps its slot, the reason is on its row, and the next pass asks the same daemon again,
+// which attaches. What the harness was started with is not said to it twice (qits-4372).
+func TestAStartWhoseAnswerCannotBeReadIsAskedAgainAndAttached(t *testing.T) {
+	cases := map[string]func() (*daemonhostAnswer, error){
+		"cut":       func() (*daemonhostAnswer, error) { return answer(200, `{"commandId":"cmd-9","sess`), nil },
+		"empty":     func() (*daemonhostAnswer, error) { return answer(200, ``), nil },
+		"wrong":     func() (*daemonhostAnswer, error) { return answer(200, `{"commandId":7}`), nil },
+		"not whole": func() (*daemonhostAnswer, error) { return nil, unread(200) },
+	}
+	for name, first := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			d := e.dispatch("w-unread", "go")
+			id, slot := d.Agent.AgentID, *d.Agent.WorkspaceRowID
+			n := 0
+			e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+				if c.path != daemonhost.AgentWorktrees {
+					return nil, nil
+				}
+				if n++; n == 1 {
+					return first()
+				}
+				return answer(200, `{"commandId":"cmd-9","sessionId":"session-9","launched":false}`), nil
+			})
+			e.up(slot)
+			e.svc.Reconcile(context.Background())
+			row := e.row(id)
+			if e.svc.IsStarted(uuid.MustParse(id)) || row.CommandID != nil || row.PendingText == nil {
+				t.Fatalf("counted as started: %+v", row)
+			}
+			if row.StartedWorkspaceID == nil || *row.StartedWorkspaceID != slot || row.RunState != store.RunRunning {
+				t.Fatalf("its worktree is not known: %+v", row)
+			}
+			if row.StartRefusal == nil || !strings.Contains(*row.StartRefusal, "could not be read") {
+				t.Fatalf("no reason: %+v", row.StartRefusal)
+			}
+			e.pass()
+			row = e.row(id)
+			if !e.svc.IsStarted(uuid.MustParse(id)) || *row.CommandID != "cmd-9" || *row.SessionID != "session-9" ||
+				row.StartRefusal != nil || row.PendingText != nil || *row.WorkspaceID != slot {
+				t.Fatalf("not attached: %+v", row)
+			}
+			e.pass()
+			if starts := e.daemon.starts(); len(starts) != 2 || starts[1].row != slot || len(e.daemon.turns()) != 0 {
+				t.Fatalf("starts %v, turns %v", starts, e.daemon.turns())
+			}
+		})
+	}
+}
+
+// A harness that ran before the unread start was attached to by it, so it has not heard the
+// turn; and what was added after the unread start is never lost.
+func TestATurnTheHarnessDidNotHearIsSaidAfterAnUnreadStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		unread              bool
+		command, more, said string
+	}{
+		"attached before": {true, "cmd-old", "", "next"},
+		"added to":        {true, "cmd-new", "more", "next\n\nmore"},
+		// The service restarted and does not know what that harness was asked.
+		"unknown harness": {false, "cmd-new", "", "next"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id, slot := e.placed("w-heard", "go")
+			e.setAgent(id, func(a *store.AgentWorktree) { a.CommandID, a.PendingText = ptr("cmd-old"), ptr("next") })
+			n := 0
+			e.daemon.on(func(k call) (*daemonhostAnswer, error) {
+				if k.path != daemonhost.AgentWorktrees {
+					return nil, nil
+				}
+				if n++; n == 1 && c.unread {
+					return nil, unread(200)
+				}
+				return answer(200, `{"commandId":"`+c.command+`","launched":false}`), nil
+			})
+			e.svc.Listener().DaemonDisconnected(slot) // it is no longer known as started
+			e.idle()
+			if n != 1 {
+				t.Fatalf("%d starts", n)
+			}
+			if c.more != "" {
+				e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr(c.said) })
+			}
+			e.pass()
+			e.pass()
+			if turns := e.daemon.turns(); !slices.Equal(turns, []string{c.said}) {
+				t.Fatalf("turns %q", turns)
+			}
+		})
+	}
+}
+
+// An agent stopped while its start is on its way has its harness stopped, also when the start's
+// answer cannot be read.
+func TestAnAgentStoppedDuringAnUnreadStartIsYielded(t *testing.T) {
+	e := newEnv(t)
+	d := e.dispatch("w-stopped-unread", "go")
+	id := d.Agent.AgentID
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if c.path != daemonhost.AgentWorktrees {
+			return nil, nil
+		}
+		e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = store.RunStopped })
+		return nil, unread(200)
+	})
+	e.up(*d.Agent.WorkspaceRowID)
+	e.pass()
+	if n := len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)); n != 1 {
+		t.Fatalf("%d yields", n)
+	}
+}
+
+// Another status whose body cannot be read is what its status says: refused, with the reason.
+func TestARefusedStartThatCannotBeReadIsRefused(t *testing.T) {
+	d := newDaemon()
+	d.setLive(1, true)
+	for status, want := range map[int]daemonhost.Outcome{400: daemonhost.OutcomeRefused, 409: daemonhost.OutcomeRefused,
+		500: daemonhost.OutcomeUnreachable} {
+		d.on(func(call) (*daemonhostAnswer, error) { return nil, unread(status) })
+		got, detail := agents.NewDaemonClient(d).Start(context.Background(), 1, agents.StartRequest{AgentID: uuid.NewString()})
+		if got != want || !strings.Contains(detail, "could not be read") {
+			t.Errorf("%d: %s %q", status, got, detail)
+		}
+	}
+}
+
+// A turn, a yield or an interrupt is done when the daemon said so, whatever became of the body.
+func TestAnUnreadBodyDoesNotUndoWhatTheStatusSays(t *testing.T) {
+	d := newDaemon()
+	d.setLive(1, true)
+	d.on(func(call) (*daemonhostAnswer, error) { return nil, unread(200) })
+	c, ctx, id := agents.NewDaemonClient(d), context.Background(), uuid.New()
+	interrupted, _ := c.Interrupt(ctx, 1, id)
+	for name, got := range map[string]daemonhost.Outcome{"turn": c.Turn(ctx, 1, id, "hi"), "yield": c.Yield(ctx, 1, id),
+		"interrupt": interrupted, "remove": c.Remove(ctx, 1, id, false)} {
+		if got != daemonhost.OutcomeOK {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	d.on(func(call) (*daemonhostAnswer, error) { return nil, unread(409) })
+	if got := c.Remove(ctx, 1, id, false); got != daemonhost.OutcomeUnreachable {
+		t.Errorf("a removal refused for a reason nobody read: %s", got)
 	}
 }

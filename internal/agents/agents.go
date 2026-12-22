@@ -153,6 +153,7 @@ type Service struct {
 	started                map[uuid.UUID]int64
 	pendingSince           map[uuid.UUID]time.Time
 	lastRefusal            map[uuid.UUID]string
+	asked                  map[uuid.UUID]*string // the instruction of the first start since one whose answer was read
 	lastSkip               map[uuid.UUID]string
 	requeued               map[uuid.UUID]backoff
 	slotStarts             map[int64]backoff
@@ -216,6 +217,7 @@ func New(s *Service) *Service {
 	s.started = map[uuid.UUID]int64{}
 	s.pendingSince = map[uuid.UUID]time.Time{}
 	s.lastRefusal = map[uuid.UUID]string{}
+	s.asked = map[uuid.UUID]*string{}
 	s.lastSkip = map[uuid.UUID]string{}
 	s.requeued = map[uuid.UUID]backoff{}
 	s.slotStarts = map[int64]backoff{}
@@ -295,6 +297,7 @@ func (s *Service) forget(id uuid.UUID) {
 	defer s.mu.Unlock()
 	delete(s.started, id)
 	delete(s.pendingSince, id)
+	delete(s.asked, id)
 }
 
 // uniqueViolation tells whether err is a unique-constraint failure (23505).

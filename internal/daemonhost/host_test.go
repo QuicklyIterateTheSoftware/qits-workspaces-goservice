@@ -1,6 +1,7 @@
 package daemonhost_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -672,5 +673,63 @@ func TestADaemonBehindTheEdgeConnects(t *testing.T) {
 	ans, err := env.Deps.Daemons.Client.Do(ctx, id, daemonhost.Request{Method: "GET", Path: "x"})
 	if err != nil || ans.Status != http.StatusOK {
 		t.Fatalf("through the tunnel: %+v %v", ans, err)
+	}
+}
+
+// An answer of exactly the limit is read whole; one byte more, or one that breaks off, is an
+// Unread error that names what happened, never a cut answer (qits-4372).
+func TestAnAnswerIsReadWholeOrNotAtAll(t *testing.T) {
+	const limit = 16 << 20
+	env := testkit.Start(t)
+	id := slot(t, env, "")
+	d := daemon(env, id, env.Idp.Mint(t, "qits:system"))
+	at := bytes.Repeat([]byte("x"), limit)
+	mux := http.NewServeMux()
+	serve := func(name string, status int, parts ...[]byte) {
+		mux.HandleFunc(daemonhost.ContainerBase(id)+name, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			for _, p := range parts {
+				_, _ = w.Write(p)
+			}
+		})
+	}
+	serve("at", 200, at)
+	serve("over", 200, at, []byte("\n"))
+	serve("refused", 409, at, []byte("\n"))
+	mux.HandleFunc(daemonhost.ContainerBase(id)+"broken", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte(`{"clean":true}`))
+	})
+	d.API = mux
+	d.Connect(t)
+	d.Next(t)
+	client := env.Deps.Daemons.Client
+	get := func(path string) (*daemonhost.Answer, error) {
+		return client.Do(context.Background(), id, daemonhost.Request{Method: "GET", Path: path})
+	}
+	if a, err := get("at"); err != nil || a.Status != 200 || !bytes.Equal(a.Body, at) {
+		t.Fatalf("at the limit: %v", err)
+	}
+	for _, c := range []struct {
+		path    string
+		status  int
+		says    string
+		outcome daemonhost.Outcome
+	}{
+		{"over", 200, "the daemon's answer 200 to GET over could not be read: it is over the limit of 16777216 bytes", daemonhost.OutcomeOK},
+		{"refused", 409, "the daemon's answer 409 to GET refused could not be read: it is over the limit of 16777216 bytes", daemonhost.OutcomeUnreachable},
+		{"broken", 200, "the daemon's answer 200 to GET broken could not be read: unexpected EOF", daemonhost.OutcomeOK},
+	} {
+		a, err := get(c.path)
+		var unread *daemonhost.Unread
+		if a != nil || !errors.As(err, &unread) || unread.Status != c.status || err.Error() != c.says {
+			t.Errorf("%s: %v", c.path, err)
+		}
+		if got := daemonhost.OutcomeOf(a, err); got != c.outcome {
+			t.Errorf("%s: outcome %s", c.path, got)
+		}
+	}
+	if a, err := get("at"); err != nil || len(a.Body) != limit {
+		t.Fatalf("the call after them: %v", err)
 	}
 }

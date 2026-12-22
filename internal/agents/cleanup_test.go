@@ -713,3 +713,40 @@ func TestAnObsoleteAgentThatIsBusyOrHasATurnToHearIsNotStopped(t *testing.T) {
 		})
 	}
 }
+
+// A cleanup check that cannot be read never cleans up, and the reason is named (qits-4372).
+func TestACleanupCheckThatCannotBeReadLeavesTheAgent(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-unread-check", "go")
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck) {
+			return nil, &daemonhost.Unread{Method: "GET", Path: c.path, Status: 200, Err: daemonhost.ErrTooLarge}
+		}
+		return nil, nil
+	})
+	const reason = "over the limit of 16777216 bytes"
+	_, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+	if r := refusal(t, err, 409); r.Code != agents.CodeUnreachable || !strings.Contains(r.Message, reason) {
+		t.Fatalf("%+v", r)
+	}
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus, a.ObsoleteAt = store.AgentObsolete, ptr("VERIFIED"), ptr(time.Now())
+	})
+	e.idleLongAgo(id)
+	e.pass()
+	if row := e.row(id); row.State != store.AgentObsolete || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+		t.Fatalf("cleaned up: %+v", row)
+	}
+	deferred := e.payloads(agents.EventCleanupDeferred)
+	if len(deferred) == 0 || !strings.Contains(deferred[len(deferred)-1]["detail"].(string), reason) {
+		t.Fatalf("%v", deferred)
+	}
+	// The force the refusal names stops the harness: its daemon is there.
+	if _, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.row(id); row.State != store.AgentRemoved || len(e.daemon.callsTo(http.MethodDelete, id)) != 1 {
+		t.Fatalf("not removed: %+v", row)
+	}
+}

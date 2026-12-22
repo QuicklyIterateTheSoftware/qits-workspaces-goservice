@@ -795,6 +795,9 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 		answer := s.checkCleanup(ctx, *a.WorkspaceID, id)
 		if !force {
 			switch {
+			case answer.unread:
+				return Agent{}, conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
+					". Discard with force to remove the agent anyway.")
 			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
 				return Agent{}, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
@@ -806,7 +809,7 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 					describe(answer.check)+". Discard with force to throw it away.")
 			}
 		}
-		if answer.found {
+		if answer.found || answer.unread {
 			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true) == outcomeOK
 		}
 	}

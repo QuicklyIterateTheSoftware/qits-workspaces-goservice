@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -84,6 +85,10 @@ func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID strin
 	}
 	a, err := w.Host.Client.Do(ctx, rowID, daemonhost.Request{Method: http.MethodGet,
 		Path: daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck)})
+	var unread *daemonhost.Unread
+	if errors.As(err, &unread) {
+		return CleanupAnswer{Detail: err.Error()}
+	}
 	if err != nil || a == nil {
 		return CleanupAnswer{Detail: "the daemon did not answer"}
 	}

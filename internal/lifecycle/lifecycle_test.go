@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -934,5 +936,24 @@ func TestCleanupAnswers(t *testing.T) {
 		if a.Found || a.UnknownAgent != c.unknown || a.Detail != c.detail {
 			t.Errorf("%d %s: %+v", c.status, c.body, a)
 		}
+	}
+}
+
+// A cleanup check over the daemon client's limit is unanswered, with the limit as its reason:
+// never a check of half the list (qits-4372).
+func TestACleanupCheckOverTheLimitIsUnanswered(t *testing.T) {
+	env := testkit.Start(t)
+	w, err := store.New(env.Deps.DB).InsertSlot(t.Context(), store.InsertSlotParams{RepositoryID: lt.RepoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"clean":true}` + strings.Repeat(" ", 16<<20))
+	d := &daemontest.Daemon{Base: env.URL, WorkspaceID: strconv.FormatInt(w.ID, 10), Bearer: env.Idp.Mint(t, "qits:system"),
+		API: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { _, _ = rw.Write(body) })}
+	d.Connect(t)
+	d.Next(t)
+	a := lifecycle.DaemonWire{Host: env.Deps.Daemons}.CleanupCheck(t.Context(), w.ID, uuid.NewString())
+	if a.Found || a.UnknownAgent || !strings.Contains(a.Detail, "over the limit of 16777216 bytes") {
+		t.Fatalf("%+v", a)
 	}
 }

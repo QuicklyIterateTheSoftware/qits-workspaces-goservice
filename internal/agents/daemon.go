@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -79,7 +80,10 @@ type AgentConfig struct {
 
 // started is the daemon's answer to a start.
 type started struct {
-	outcome   outcome
+	outcome outcome
+	// unread: the daemon took the start and its answer could not be read, so
+	// the harness may run. The outcome is then outcomeUnreachable.
+	unread    bool
 	detail    string
 	commandID *string
 	sessionID *string
@@ -117,6 +121,13 @@ func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartReque
 		if err == daemonhost.ErrNoTunnel {
 			return started{outcome: outcomeUnreachable, detail: "the daemon is not connected"}
 		}
+		var unread *daemonhost.Unread
+		if errors.As(err, &unread) {
+			if unread.Status >= 400 && unread.Status < 500 {
+				return started{outcome: outcomeRefused, detail: err.Error()}
+			}
+			return started{outcome: outcomeUnreachable, unread: unread.Done(), detail: err.Error()}
+		}
 		return started{outcome: outcomeUnreachable, detail: "the daemon did not answer"}
 	}
 	body := cut(string(a.Body), 2000)
@@ -136,7 +147,10 @@ func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartReque
 		Resumed   *bool   `json:"resumed"`
 		Launched  *bool   `json:"launched"`
 	}
-	_ = json.Unmarshal(a.Body, &out)
+	if err := json.Unmarshal(a.Body, &out); err != nil {
+		return started{outcome: outcomeUnreachable, unread: true,
+			detail: "the daemon's answer " + itoa(int64(a.Status)) + " to the start could not be read: " + err.Error()}
+	}
 	return started{outcome: outcomeOK, commandID: nonBlank(out.CommandID), sessionID: nonBlank(out.SessionID),
 		resumed: out.Resumed != nil && *out.Resumed, launched: out.Launched == nil || *out.Launched}
 }
@@ -173,6 +187,10 @@ func (s *Service) simple(ctx context.Context, rowID int64, method string, id uui
 	if o == outcomeUnreachable && a != nil {
 		s.log().Warn("a daemon failed an agent call", "workspace", rowID, "agent", id, "verb", verb, "status", a.Status)
 	}
+	var unread *daemonhost.Unread
+	if errors.As(err, &unread) {
+		s.log().Warn("only the status of a daemon's answer was read", "workspace", rowID, "agent", id, "verb", verb, "error", err)
+	}
 	return o
 }
 
@@ -202,6 +220,9 @@ func (s *Service) entity(ctx context.Context, rowID int64, id uuid.UUID, title, 
 // refused, why.
 func (s *Service) interruptOn(ctx context.Context, rowID int64, id uuid.UUID) (outcome, string) {
 	a, err := s.call(ctx, rowID, http.MethodPost, daemonhost.AgentPath(id, daemonhost.VerbInterrupt), nil, map[string]any{})
+	if err != nil && daemonhost.OutcomeOf(a, err) == outcomeOK {
+		return outcomeOK, ""
+	}
 	if err != nil || a == nil {
 		return outcomeUnreachable, "the daemon did not answer"
 	}
@@ -254,8 +275,10 @@ type leftover struct {
 
 type cleanupAnswer struct {
 	found, unknownAgent bool
-	detail              string
-	check               cleanupCheck
+	// unread: the daemon answered, but not a check that could be read.
+	unread bool
+	detail string
+	check  cleanupCheck
 }
 
 // checkCleanup asks the daemon about the agent's worktrees.
@@ -263,6 +286,10 @@ func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) c
 	a, err := s.call(ctx, rowID, http.MethodGet, daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck), nil, nil)
 	if err == daemonhost.ErrNoTunnel {
 		return cleanupAnswer{detail: "the daemon is not connected"}
+	}
+	var unread *daemonhost.Unread
+	if errors.As(err, &unread) {
+		return cleanupAnswer{unread: true, detail: err.Error()}
 	}
 	if err != nil || a == nil {
 		return cleanupAnswer{detail: "the daemon did not answer"}
@@ -278,7 +305,7 @@ func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) c
 	}
 	c, ok := cleanupCheckOf(a.Body)
 	if !ok {
-		return cleanupAnswer{detail: "the daemon's answer is no cleanup check"}
+		return cleanupAnswer{unread: true, detail: "the daemon's answer is no cleanup check"}
 	}
 	return cleanupAnswer{found: true, check: c}
 }

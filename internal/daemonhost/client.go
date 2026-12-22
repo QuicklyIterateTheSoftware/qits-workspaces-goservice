@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +20,7 @@ import (
 // request-timeout-ms).
 const DefaultRequestTimeout = 30 * time.Second
 
-// maxAnswer bounds the body of a daemon's answer this client reads.
+// maxAnswer bounds the body of a daemon's answer this client reads; a longer one is Unread.
 const maxAnswer = 16 << 20
 
 // Client calls a workspace daemon's own API through its tunnel (DaemonAgentClient's transport).
@@ -62,8 +63,8 @@ func (c *Client) Reachable(workspaceID int64) bool {
 // query.
 var segment = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 
-// Do calls the workspace's daemon. ErrNoTunnel means it is not connected; any other error that
-// it did not answer.
+// Do calls the workspace's daemon. ErrNoTunnel means it is not connected; an *Unread that it
+// answered and only the status is known; any other error that it did not answer.
 func (c *Client) Do(ctx context.Context, workspaceID int64, req Request) (*Answer, error) {
 	for _, s := range strings.Split(req.Path, "/") {
 		if !segment.MatchString(s) {
@@ -103,9 +104,12 @@ func (c *Client) Do(ctx context.Context, workspaceID int64, req Request) (*Answe
 		return nil, err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	if err == nil && len(b) > maxAnswer {
+		err = ErrTooLarge
+	}
 	if err != nil {
-		return nil, err
+		return nil, &Unread{Method: req.Method, Path: req.Path, Status: res.StatusCode, Err: err}
 	}
 	return &Answer{Status: res.StatusCode, Body: b}, nil
 }
@@ -144,9 +148,14 @@ const (
 )
 
 // OutcomeOf reads an answer as DaemonAgentClient.outcomeOf does: no answer or a 5xx is
-// unreachable, 2xx OK, 404 an unknown agent, anything else a refusal.
+// unreachable, 2xx OK, 404 an unknown agent, anything else a refusal. An unread 2xx is OK too: the
+// daemon did what was asked, and doing it again would say a turn twice. A caller that needs the
+// body looks at err itself.
 func OutcomeOf(a *Answer, err error) Outcome {
+	var unread *Unread
 	switch {
+	case errors.As(err, &unread) && unread.Done():
+		return OutcomeOK
 	case err != nil || a == nil || a.Status >= 500:
 		return OutcomeUnreachable
 	case a.Status >= 200 && a.Status < 300:
@@ -156,3 +165,23 @@ func OutcomeOf(a *Answer, err error) Outcome {
 	}
 	return OutcomeRefused
 }
+
+// ErrTooLarge is why an answer longer than the client reads is Unread.
+var ErrTooLarge = fmt.Errorf("it is over the limit of %d bytes", maxAnswer)
+
+// Unread is an answer whose status arrived and whose body could not be read whole. None of the
+// body is passed on; the status is what the daemon did.
+type Unread struct {
+	Method, Path string
+	Status       int
+	Err          error
+}
+
+func (e *Unread) Error() string {
+	return fmt.Sprintf("the daemon's answer %d to %s %s could not be read: %v", e.Status, e.Method, e.Path, e.Err)
+}
+
+func (e *Unread) Unwrap() error { return e.Err }
+
+// Done tells whether the daemon said it did what was asked.
+func (e *Unread) Done() bool { return e.Status >= 200 && e.Status < 300 }

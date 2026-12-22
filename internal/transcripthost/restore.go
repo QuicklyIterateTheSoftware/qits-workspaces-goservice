@@ -2,6 +2,7 @@ package transcripthost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -103,6 +104,10 @@ func DaemonUpload(c *daemonhost.Client, workspaceID int64, agent uuid.UUID) Uplo
 	return func(ctx context.Context, chunk SessionFilesChunk) int {
 		a, err := c.Do(ctx, workspaceID, daemonhost.Request{Method: http.MethodPost,
 			Path: daemonhost.AgentPath(agent, daemonhost.VerbSessionFiles), Body: chunk})
+		var unread *daemonhost.Unread
+		if errors.As(err, &unread) {
+			return unread.Status
+		}
 		if err != nil || a == nil {
 			return -1
 		}

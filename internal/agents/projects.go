@@ -135,11 +135,17 @@ func (c *ProjectsClient) do(ctx context.Context, method, path string, body, out 
 		return fmt.Errorf("qits-projects could not be asked: %w", err)
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return &statusError{status: res.StatusCode, body: firstLine(raw)}
 	}
-	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
+	if out == nil {
+		return nil // the status is the answer
+	}
+	if readErr != nil {
+		return fmt.Errorf("qits-projects' answer could not be read: %w", readErr)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
