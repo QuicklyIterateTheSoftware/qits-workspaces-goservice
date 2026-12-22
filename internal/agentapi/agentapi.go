@@ -498,7 +498,7 @@ func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		h.fail(w, err)
 		return
 	}
-	if err := h.mayPrompt(r, id); err != nil {
+	if err := h.s.MayPrompt(r.Context(), id, auth.ClaimsFrom(r.Context())); err != nil {
 		h.fail(w, err)
 		return
 	}

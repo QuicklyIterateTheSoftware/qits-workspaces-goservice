@@ -12,8 +12,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -32,7 +34,7 @@ import (
 // The codes of the ad-hoc API's refusals.
 const (
 	CodeAdhocAgent       = "ADHOC_AGENT"
-	CodeAdhocNotLeader   = "ADHOC_NOT_LEADER"
+	CodeAdhocNotLeader   = leader.CodeNotLeader
 	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
 	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
@@ -54,24 +56,23 @@ func refuseAdhoc(a store.AgentWorktree) error {
 	return conflict(CodeAdhocAgent, "A person leads this agent on their own machine; only that person starts, stops or removes it.")
 }
 
-// MayPrompt refuses a person's turn to an ad-hoc agent that another person
-// leads. subject is the caller's; "" for one who is not a person.
-func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, subject string) error {
+// MayPrompt refuses a turn to an ad-hoc agent from anyone but its leader and
+// the platform. Deliver answers for an agent that is not there.
+func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, c *auth.Claims) error {
+	if leader.Platform(c) {
+		return nil
+	}
 	a, found, err := s.getAgent(ctx, id)
 	if err != nil || !found || !isAdhoc(a) {
-		return err // Deliver answers for an agent that is not there
-	}
-	if a.WorkspaceID == nil || subject == "" {
-		return notLeader("this agent")
-	}
-	w, err := s.workspace(ctx, *a.WorkspaceID)
-	if err != nil {
 		return err
 	}
-	if w == nil || deref(w.Leader) != subject {
-		return notLeader("this agent")
+	if a.WorkspaceID != nil {
+		w, err := s.workspace(ctx, *a.WorkspaceID)
+		if err != nil || (w != nil && leader.Leads(c, *w)) {
+			return err
+		}
 	}
-	return nil
+	return notLeader("this agent")
 }
 
 // AdhocRequest creates an ad-hoc agent.
@@ -336,9 +337,7 @@ func (s *Service) adhocWorkspace(ctx context.Context, ref, leader string) (store
 	return *w, nil
 }
 
-func notLeader(what string) error {
-	return &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocNotLeader, Message: "Another person leads " + what + "."}
-}
+func notLeader(what string) error { return leader.Refused(what) }
 
 // AdhocAgents are the leader's own live agents, newest first.
 func (s *Service) AdhocAgents(ctx context.Context, leader string) ([]AdhocAgent, error) {

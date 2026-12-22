@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -20,7 +21,7 @@ import (
 // qits:system, qits:admin and qits:admin-agent reach any workspace. A qits:agent caller reaches
 // a workspace it is bound to: its subject is the ACTIVE row's bound subject, or the token
 // subject of a live agent placed in it. Anyone else is 403; the desk never gets here. An ad-hoc
-// workspace opens only for its leader, qits:system and its own agents (leads).
+// workspace opens only for its leader, qits:system and its own agents (leader.Leads).
 func (p *Proxies) Container() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.EscapedPath(), daemonhost.ContainerPrefix)
@@ -45,7 +46,7 @@ func (p *Proxies) Container() http.Handler {
 		}
 		anyone, notYours := hasAny(claims, anyRoles), msgNotYours
 		if row.Adhoc {
-			anyone, notYours = platform(claims) || leads(claims, row), msgLeaderOnly
+			anyone, notYours = leader.Platform(claims) || leader.Leads(claims, row), msgLeaderOnly
 		}
 		if !anyone {
 			if !claims.HasRole(auth.RoleAgent) || strings.TrimSpace(claims.Subject) == "" {

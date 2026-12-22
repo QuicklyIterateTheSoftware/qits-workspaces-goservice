@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -351,13 +352,13 @@ func (s *Service) authorizedAgent(w http.ResponseWriter, r *http.Request) (uuid.
 		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Agent not found: " + bounded(raw, maxEcho)})
 		return id, false
 	}
-	if hasRole(r, roleAdmin, roleSystem) {
-		return id, true
-	}
-	var err error
-	if hasRole(r, roleDeskAdmin) && desk.Bound(r) {
+	err := s.requireLeader(r, id)
+	switch {
+	case err != nil:
+	case hasRole(r, roleAdmin, roleSystem):
+	case hasRole(r, roleDeskAdmin) && desk.Bound(r):
 		err = s.requireDeskAgent(r, id)
-	} else {
+	default:
 		err = s.RequireOwnAgent(r.Context(), id, principal(r))
 	}
 	if err != nil {
@@ -365,6 +366,36 @@ func (s *Service) authorizedAgent(w http.ResponseWriter, r *http.Request) (uuid.
 		return id, false
 	}
 	return id, true
+}
+
+// requireLeader keeps everyone but its leader, the platform and the agent
+// itself from an ad-hoc agent's waits: a wait's label is said to the agent,
+// so declaring one is a way to prompt it. Reading them stays as for any agent.
+func (s *Service) requireLeader(r *http.Request, id uuid.UUID) error {
+	claims := auth.ClaimsFrom(r.Context())
+	if r.Method == http.MethodGet || leader.Platform(claims) {
+		return nil
+	}
+	a, err := s.q.GetAgent(r.Context(), id)
+	if isNoRows(err) || (err == nil && a.Kind != store.KindAdhoc) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a.CommissionedTokenSubject != nil && principal(r) == *a.CommissionedTokenSubject {
+		return nil
+	}
+	if a.WorkspaceID != nil {
+		w, err := s.q.GetWorkspace(r.Context(), *a.WorkspaceID)
+		if err != nil && !isNoRows(err) {
+			return err
+		}
+		if err == nil && leader.Leads(claims, w) {
+			return nil
+		}
+	}
+	return &Error{Status: http.StatusForbidden, Code: leader.CodeNotLeader, Message: "Another person leads this agent."}
 }
 
 // requireDeskAgent is Java DeskBinding.requireAgent: an unknown agent is left

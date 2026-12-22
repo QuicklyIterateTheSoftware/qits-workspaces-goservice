@@ -2382,7 +2382,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: An agent's credential acting on another agent's waits.
+          description: "An agent's credential acting on another agent's waits; or ADHOC_NOT_LEADER, for an
+            ad-hoc agent that another person leads."
           content:
             application/json:
               schema:
@@ -2437,7 +2438,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/WaitView"
         "403":
-          description: An agent's credential cancelling another agent's wait.
+          description: "An agent's credential cancelling another agent's wait; or ADHOC_NOT_LEADER, for an
+            ad-hoc agent that another person leads."
           content:
             application/json:
               schema:

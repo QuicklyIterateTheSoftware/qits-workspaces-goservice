@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -57,20 +56,6 @@ func (h *handlers) leader(next func(w http.ResponseWriter, r *http.Request, lead
 		}
 		next(w, r, p)
 	})
-}
-
-// mayPrompt keeps everyone but the leader and the platform from prompting an
-// ad-hoc agent: what it is told, it does on the leader's own machine.
-func (h *handlers) mayPrompt(r *http.Request, id uuid.UUID) error {
-	c := auth.ClaimsFrom(r.Context())
-	if c != nil && c.HasRole(auth.RoleSystem) {
-		return nil
-	}
-	subject := ""
-	if c != nil && c.ContextKind == "" && len(c.Act) == 0 {
-		subject = strings.TrimSpace(c.Subject)
-	}
-	return h.s.MayPrompt(r.Context(), id, subject)
 }
 
 type adhocList struct {

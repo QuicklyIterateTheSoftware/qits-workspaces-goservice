@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -119,7 +120,7 @@ func (p *Proxies) Agent() http.Handler {
 		}
 		if agent.Kind == store.KindAdhoc {
 			// Its machine is a person's: that person, the platform and the agent itself only.
-			anyAgent, deskMayRead = platform(claims), false
+			anyAgent, deskMayRead = leader.Platform(claims), false
 			if agent.WorkspaceID != nil {
 				row, err := p.queries.GetWorkspace(r.Context(), *agent.WorkspaceID)
 				if err != nil {
@@ -127,7 +128,7 @@ func (p *Proxies) Agent() http.Handler {
 					respond(w, http.StatusBadGateway, msgAgentLookup)
 					return
 				}
-				anyAgent = anyAgent || leads(claims, row)
+				anyAgent = anyAgent || leader.Leads(claims, row)
 			}
 		}
 		if !anyAgent {
