@@ -104,9 +104,8 @@ func (c fakeAgentConfigs) Fetch(context.Context) (lifecycle.AgentConfigurationRe
 }
 
 func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
-	e := newEnv(t)
 	sp := &standingProjects{
-		fakeProjects: e.projects,
+		fakeProjects: newProjects(),
 		projects: []agents.ProjectDecl{{
 			ID:   projectID,
 			Slug: "qits",
@@ -128,8 +127,11 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 			},
 		},
 	}
-	e.svc.Projects = sp
-	e.svc.AgentConfigs = fakeAgentConfigs{prompt: "configured initial prompt"}
+	// Set before the service runs: its startup pass reads the same declarations as the test's passes.
+	e := newEnvWith(t, func(s *agents.Service) {
+		s.Projects = sp
+		s.AgentConfigs = fakeAgentConfigs{prompt: "configured initial prompt"}
+	})
 
 	ctx := context.Background()
 	e.svc.ReconcileStandingAgents(ctx)
@@ -276,6 +278,165 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	}
 	if !slices.Contains(e.tokens.deletedIDs(), tokID) {
 		t.Fatalf("expected token %s to be deleted on retirement", tokID)
+	}
+}
+
+// heldProjects answers one ListProjects with what sp declares when it is
+// asked, but only once release is closed; read is closed when the list is taken.
+type heldProjects struct {
+	*standingProjects
+	read, release chan struct{}
+}
+
+func (p *heldProjects) ListProjects(ctx context.Context) ([]agents.ProjectDecl, error) {
+	list, err := p.standingProjects.ListProjects(ctx)
+	close(p.read)
+	<-p.release
+	return list, err
+}
+
+// stalePass is a standing reconcile pass of one process that has read a
+// project list declaring nobody and is held before it acts on it.
+type stalePass struct {
+	e *env
+	// declared are the declarations a pass reads from now on: "developer".
+	declared *standingProjects
+	held     *heldProjects
+	done     chan struct{}
+}
+
+func newStalePass(t *testing.T, before func(e *env)) *stalePass {
+	t.Helper()
+	// The env's own service runs no standing pass: the test runs them all.
+	e := newEnvWith(t, func(s *agents.Service) { s.Projects = nil })
+	if before != nil {
+		before(e)
+	}
+	repos := map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", ProjectID: projectID, MainBranch: "main"}}}
+	project := agents.ProjectDecl{ID: projectID, Slug: "qits", Name: "Qits"}
+	old := &standingProjects{fakeProjects: e.projects, repos: repos, projects: []agents.ProjectDecl{project}}
+	project.StandingAgents = []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}
+	p := &stalePass{e: e, done: make(chan struct{}),
+		declared: &standingProjects{fakeProjects: e.projects, repos: repos, projects: []agents.ProjectDecl{project}},
+		held:     &heldProjects{standingProjects: old, read: make(chan struct{}), release: make(chan struct{})}}
+	svc := e.process(p.held)
+	go func() { defer close(p.done); svc.ReconcileStandingAgents(context.Background()) }()
+	await(t, p.held.read, "the pass never read the project list")
+	return p
+}
+
+// finish lets the held pass act on its old list and waits for its end.
+func (p *stalePass) finish(t *testing.T) {
+	t.Helper()
+	close(p.held.release)
+	await(t, p.done, "the held pass never ended")
+}
+
+// process is another process of the service on the same database, as during a
+// start-first deploy; it runs no loops.
+func (e *env) process(projects agents.Projects) *agents.Service {
+	return agents.New(&agents.Service{Settings: e.svc.Settings, Domain: e.svc.Domain, DB: e.db, Lifecycle: e.life,
+		Repositories: e.repos, Projects: projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: e.svc.Log})
+}
+
+func await(t *testing.T, done <-chan struct{}, failure string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal(failure)
+	}
+}
+
+// standingLock is the key of the passes' advisory lock in the test's schema, as pg_locks shows it.
+const standingLock = `locktype = 'advisory' and database = (select oid from pg_database where datname = current_database())
+	and (classid::bigint << 32 | objid::bigint) = hashtextextended('standing-reconcile:' || current_schema(), 0)`
+
+func (e *env) onlyStanding() store.AgentWorktree {
+	e.t.Helper()
+	active, err := e.q.ListActiveStandingAgents(context.Background())
+	if err != nil || len(active) != 1 {
+		e.t.Fatalf("expected 1 active standing agent, got %d (err=%v)", len(active), err)
+	}
+	if len(e.life.stops) != 0 || len(e.tokens.deletedIDs()) != 0 {
+		e.t.Fatalf("slots %v stopped, tokens %v deleted", e.life.stops, e.tokens.deletedIDs())
+	}
+	return active[0]
+}
+
+func (e *env) insertStanding() store.AgentWorktree {
+	e.t.Helper()
+	now := time.Now().Truncate(time.Microsecond)
+	a, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
+		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
+		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
+		Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
+		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return a
+}
+
+// qits-4377: a pass that read the project list before an agent was declared
+// retired the agent the next pass created. Now the next pass waits for it.
+func TestStandingPassesOfTwoProcessesDoNotOverlap(t *testing.T) {
+	p := newStalePass(t, nil)
+	next := p.e.process(p.declared)
+	done := make(chan struct{})
+	go func() { defer close(done); next.ReconcileStandingAgents(context.Background()) }()
+
+	// Until the next pass waits for the lock, or, without one, is through.
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(20 * time.Second)
+	overlapped := false
+	for waiting := false; !waiting && !overlapped; {
+		select {
+		case <-done:
+			overlapped = true
+		case <-deadline:
+			t.Fatal("the next pass neither waits nor ends")
+		case <-tick.C:
+			if err := p.e.db.QueryRow(context.Background(),
+				"select exists (select from pg_locks where not granted and "+standingLock+")").Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	p.finish(t)
+	await(t, done, "the next pass never ended")
+	p.e.onlyStanding()
+	if overlapped {
+		t.Error("a pass ran while another was under way")
+	}
+}
+
+// An agent that appears after a pass read its project list is not judged by
+// that list, whoever created it.
+func TestAStandingPassSparesAnAgentNewerThanItsProjectList(t *testing.T) {
+	p := newStalePass(t, nil)
+	a := p.e.insertStanding()
+	p.finish(t)
+	if got := p.e.onlyStanding(); got.ID != a.ID {
+		t.Fatalf("agent %s is ACTIVE, want %s", got.ID, a.ID)
+	}
+}
+
+// A pass that lost its lock (its connection broke) retires nobody: another
+// pass may have confirmed the agent since.
+func TestAStandingPassThatLostItsLockRetiresNobody(t *testing.T) {
+	var a store.AgentWorktree
+	p := newStalePass(t, func(e *env) { a = e.insertStanding() })
+	if _, err := p.e.db.Exec(context.Background(),
+		"select pg_terminate_backend(pid, 10000) from pg_locks where granted and "+standingLock); err != nil {
+		t.Fatal(err)
+	}
+	p.e.process(p.declared).ReconcileStandingAgents(context.Background()) // confirms the agent
+	p.finish(t)
+	if got := p.e.onlyStanding(); got.ID != a.ID {
+		t.Fatalf("agent %s is ACTIVE, want %s", got.ID, a.ID)
 	}
 }
 

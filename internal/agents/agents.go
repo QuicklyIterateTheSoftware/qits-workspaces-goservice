@@ -145,6 +145,9 @@ type Service struct {
 	startQ    chan int64
 	pass      passState
 
+	// standingLock is held for a whole standing reconcile pass.
+	standingLock sync.Mutex
+
 	activity *activity
 	sink     *sink
 	twins    *twins

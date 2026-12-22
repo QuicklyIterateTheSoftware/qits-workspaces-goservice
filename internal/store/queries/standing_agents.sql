@@ -36,6 +36,11 @@ update agent_worktree set
   repository_id = @repository_id
 where id = @id;
 
+-- name: LockStandingReconcile :exec
+-- One standing reconcile pass at a time, over every process on this schema: held until the
+-- transaction ends.
+select pg_advisory_xact_lock(hashtextextended('standing-reconcile:' || current_schema(), 0));
+
 -- --- claims -----------------------------------------------------------------------------------
 
 -- name: InsertStandingClaim :one

@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -156,21 +157,58 @@ func (s *Service) standingReconcileLoop(ctx context.Context) {
 // declarations from qits-projects, commissions missing project-agent tokens,
 // settles open claims against assigned work items, syncs dynamic git-refs to
 // qits-idp, and retires agents no longer declared.
+//
+// One pass runs at a time, in this process (standingLock) and across the two
+// of a start-first deploy (LockStandingReconcile): a pass waits for the one
+// before it and reads the project list only then (qits-4377). The retirements
+// are written in the transaction that holds the database lock, so a pass that
+// lost it retires nobody.
 func (s *Service) ReconcileStandingAgents(ctx context.Context) {
 	if s.Projects == nil {
 		return
 	}
+	s.standingLock.Lock()
+	defer s.standingLock.Unlock()
+	var retired []store.AgentWorktree
+	changed := false
+	err := s.tx(ctx, func(locked *store.Queries) error {
+		if err := locked.LockStandingReconcile(ctx); err != nil {
+			return err
+		}
+		var err error
+		changed, retired, err = s.standingPass(ctx, locked)
+		return err
+	})
+	if err != nil {
+		s.log().Warn("standing agent reconcile failed; nothing was retired", "error", err)
+		retired = nil
+	}
+	for _, a := range retired {
+		s.releaseRetired(ctx, a)
+	}
+	if changed || len(retired) > 0 {
+		s.Kick()
+	}
+}
+
+// standingPass is one pass under the lock locked's transaction holds. It
+// answers whether an agent changed, and the agents it marked REMOVED as they
+// were before: the caller releases what they hold once that is committed.
+func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyChanged bool, retired []store.AgentWorktree, err error) {
+	// Read before the project list: a row that appears later is not judged by it.
+	existing, err := s.q.ListActiveStandingAgents(ctx)
+	if err != nil {
+		return false, nil, fmt.Errorf("could not list active standing agents: %w", err)
+	}
 	projects, err := s.Projects.ListProjects(ctx)
 	if err != nil {
-		s.log().Warn("standing agent reconcile: could not list projects", "error", err)
-		return
+		return false, nil, fmt.Errorf("could not list projects: %w", err)
 	}
 	type agentKey struct {
 		projectID string
 		name      string
 	}
 	declared := map[agentKey]bool{}
-	anyChanged := false
 
 	for _, proj := range projects {
 		if strings.TrimSpace(proj.ID) == "" || strings.TrimSpace(proj.Slug) == "" {
@@ -205,23 +243,20 @@ func (s *Service) ReconcileStandingAgents(ctx context.Context) {
 		}
 	}
 
-	// Retire any ACTIVE standing agent no longer declared in any project.
-	existing, err := s.q.ListActiveStandingAgents(ctx)
-	if err != nil {
-		s.log().Warn("standing agent reconcile: could not list active standing agents", "error", err)
-		return
-	}
+	// Retire the ACTIVE standing agents no project declares any more.
 	for _, a := range existing {
-		key := agentKey{strings.ToLower(deref(a.ProjectID)), strings.ToLower(deref(a.AgentName))}
-		if declared[key] {
+		if declared[agentKey{strings.ToLower(deref(a.ProjectID)), strings.ToLower(deref(a.AgentName))}] {
 			continue
 		}
-		s.retireStandingAgent(ctx, a)
-		anyChanged = true
+		was, ok, err := s.markRetired(ctx, locked, a)
+		if err != nil {
+			return anyChanged, nil, fmt.Errorf("could not retire standing agent %s: %w", a.ID, err)
+		}
+		if ok {
+			retired = append(retired, was)
+		}
 	}
-	if anyChanged {
-		s.Kick()
-	}
+	return anyChanged, retired, nil
 }
 
 func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string) (string, error) {
@@ -495,42 +530,38 @@ func (s *Service) syncStandingAgentByID(ctx context.Context, agentID uuid.UUID) 
 	s.syncStandingGitRefs(ctx, a, StandingGitRefs(open))
 }
 
-// retireStandingAgent marks an undeclared standing agent REMOVED, stops its
-// dedicated slot, and revokes its IDP token.
-func (s *Service) retireStandingAgent(ctx context.Context, a store.AgentWorktree) {
-	s.log().Info("retiring undeclared standing agent", "agent", a.ID, "project", deref(a.ProjectSlug), "name", deref(a.AgentName))
-	var token string
-	var wsID *int64
+// markRetired marks an undeclared standing agent REMOVED in q's transaction
+// and answers its row as it was; ok = false when it is REMOVED already.
+func (s *Service) markRetired(ctx context.Context, q *store.Queries, a store.AgentWorktree) (was store.AgentWorktree, ok bool, err error) {
+	row, found, err := lockAgent(ctx, q, a.ID)
+	if err != nil || !found || row.State == store.AgentRemoved {
+		return row, false, err
+	}
+	was = row
 	now := s.now()
-	err := s.tx(ctx, func(q *store.Queries) error {
-		row, found, err := lockAgent(ctx, q, a.ID)
-		if err != nil || !found || row.State == store.AgentRemoved {
-			return err
-		}
-		token = deref(row.CommissionedTokenID)
-		wsID = row.WorkspaceID
-		row.State = store.AgentRemoved
-		row.RunState = store.RunStopped
-		row.ObsoleteAt = &now
-		row.RemovedAt = &now
-		row.WaitingSince = nil
-		row.PendingText = nil
-		row.CommissionedTokenID = nil
-		row.CommissionedTokenSubject = nil
-		row.CommissionedToken = nil
-		return update(ctx, q, row)
-	})
-	if err != nil {
-		s.log().Warn("could not retire standing agent", "agent", a.ID, "error", err)
-		return
-	}
+	row.State = store.AgentRemoved
+	row.RunState = store.RunStopped
+	row.ObsoleteAt = &now
+	row.RemovedAt = &now
+	row.WaitingSince = nil
+	row.PendingText = nil
+	row.CommissionedTokenID = nil
+	row.CommissionedTokenSubject = nil
+	row.CommissionedToken = nil
+	return was, true, update(ctx, q, row)
+}
+
+// releaseRetired stops a retired standing agent's dedicated slot and revokes
+// its IDP token. a is its row from before it was retired.
+func (s *Service) releaseRetired(ctx context.Context, a store.AgentWorktree) {
+	s.log().Info("retired undeclared standing agent", "agent", a.ID, "project", deref(a.ProjectSlug), "name", deref(a.AgentName))
 	s.forget(a.ID)
-	if wsID != nil && s.Lifecycle != nil {
-		if err := s.Lifecycle.Stop(ctx, *wsID, standingReconcileBy); err != nil {
-			s.log().Warn("could not stop retired standing agent's slot", "agent", a.ID, "workspace", *wsID, "error", err)
+	if a.WorkspaceID != nil && s.Lifecycle != nil {
+		if err := s.Lifecycle.Stop(ctx, *a.WorkspaceID, standingReconcileBy); err != nil {
+			s.log().Warn("could not stop retired standing agent's slot", "agent", a.ID, "workspace", *a.WorkspaceID, "error", err)
 		}
 	}
-	if token != "" && s.Tokens != nil {
+	if token := deref(a.CommissionedTokenID); token != "" && s.Tokens != nil {
 		s.Tokens.Delete(context.WithoutCancel(ctx), token)
 	}
 }

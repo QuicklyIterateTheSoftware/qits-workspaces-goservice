@@ -771,6 +771,17 @@ func (q *Queries) ListOpenStandingClaimsByEntityAndAgents(ctx context.Context, a
 	return items, nil
 }
 
+const lockStandingReconcile = `-- name: LockStandingReconcile :exec
+select pg_advisory_xact_lock(hashtextextended('standing-reconcile:' || current_schema(), 0))
+`
+
+// One standing reconcile pass at a time, over every process on this schema: held until the
+// transaction ends.
+func (q *Queries) LockStandingReconcile(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockStandingReconcile)
+	return err
+}
+
 const releaseStandingClaim = `-- name: ReleaseStandingClaim :execrows
 update standing_agent_claim set
   released_at = $1,
