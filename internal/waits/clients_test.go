@@ -224,7 +224,7 @@ func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.
 
 func TestAStepRunIsReadOnlyUnderTheAgentsProjectAndByItsNumber(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/steps/5": answer(404, ``),
+		"/release/api/projects/p-1/steps/5": answer(404, `{"message":"No step run 5 here."}`),
 	})
 	for _, project := range []string{"", "  ", "a/b"} {
 		_, err := r.Resolve(t.Context(), KindCIRun, "5", project)
@@ -287,10 +287,10 @@ func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 	pEq(t, []string{calls[0].query, calls[1].query}, []string{"branch=ticket%2Fqits-1961&project=p-1", "branch=maintenance%2Fx"})
 }
 
-func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
+func TestA404ThatNamesTheSubjectIsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
-		"/release/api/projects/p-1/steps/9":                      answer(404, `{"message":"no"}`),
+		"/release/api/projects/p-1/steps/9":                      answer(404, `{"message":"No step run 9 here."}`),
 		"/projects/api/work/garbled":                             answer(200, `{"id":`),
 	})
 	_, missing := r.Resolve(t.Context(), KindCIRun, "9", "p-1")
@@ -310,6 +310,37 @@ func TestA404IsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	_, timeout := timed.Resolve(t.Context(), KindWorkItem, "qits-1702", "")
 	if timeout == nil || !strings.HasPrefix(timeout.Error(), "qits-projects did not answer for the work item qits-1702: ") || errors.Is(timeout, ErrNotFound) {
 		t.Fatal(timeout)
+	}
+}
+
+// A wait ends on a 404 only when the provider names the subject as missing, in the words qits-projects
+// and qits-release answer with; any other 404 is a failure, asked again (qits-4382).
+func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
+	for _, c := range []struct{ kind, ref, path, gone string }{
+		{KindWorkItem, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7"},
+		{KindComments, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7"},
+		{KindReleaseRequest, "qx-rr-3", "/release/api/projects/p-1/release-requests/qx-rr-3", "No release request qx-rr-3 in project p-1."},
+		{KindCIRun, "9", "/release/api/projects/p-1/steps/9", "No step run 9 here."},
+		// qits-release answers a branch it does not follow with no deliveries, never with a 404.
+		{KindBranch, "ticket/qits-7", "/release/api/branch-deliveries", ""},
+	} {
+		body := ""
+		r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
+			c.path: func(*http.Request) (int, string) { return 404, body },
+		})
+		for _, body = range []string{"", "404 page not found\n", `{"message":"Not Found"}`, `{"message":"Entity not found: qits-70"}`, `{"message":7}`} {
+			_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
+			if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), " answered 404 for the ") {
+				t.Errorf("%s %q: %v", c.kind, body, err)
+			}
+		}
+		if c.gone == "" {
+			continue
+		}
+		body = `{"message":"` + c.gone + `"}`
+		if _, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s %q: %v, want not found", c.kind, body, err)
+		}
 	}
 }
 

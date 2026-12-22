@@ -337,7 +337,7 @@ func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*da
 		return &daemonhost.Answer{Status: 200, Body: []byte(`{"clean":false,"dirty":["qits-ci-service"],"unpushed":[{"repository":"wrapper",` +
 			`"branch":"ticket/contract-00000001-9","commits":1}],"busy":false}`)}, nil
 	}
-	return &daemonhost.Answer{Status: 404, Body: []byte(`{"message":"Unknown agent"}`)}, nil
+	return &daemonhost.Answer{Status: 404, Body: []byte(`{"message":"No such agent"}`)}, nil
 }
 
 // fakeTokens is qits-idp's token API as the agents ask it.

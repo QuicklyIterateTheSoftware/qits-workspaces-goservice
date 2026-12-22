@@ -273,14 +273,23 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string)
 }
 
 // get is one call with every failure as one sentence naming the provider
-// and the subject.
-func (r *HTTPResolver) get(ctx context.Context, provider, subject, u string, into any) error {
+// and the subject. gone is the message the provider names the subject as
+// missing with: qits-projects and qits-release send no code for it. Only a 404
+// that says it is NotFound, which ends the wait; any other 404 (a wrong path,
+// a proxy) is a failure that is asked again (qits-4382). "" when the provider
+// never says so.
+func (r *HTTPResolver) get(ctx context.Context, provider, subject, u, gone string, into any) error {
 	status, raw, err := doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("%s did not answer for the %s: %s", provider, subject, describe(err))
 	}
-	if status == http.StatusNotFound {
-		return NotFound(provider + " knows no " + subject + ".")
+	if status == http.StatusNotFound && gone != "" {
+		var said struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &said) == nil && said.Message == gone {
+			return NotFound(provider + " knows no " + subject + ".")
+		}
 	}
 	if status/100 != 2 {
 		return fmt.Errorf("%s answered %d for the %s.", provider, status, subject)
@@ -326,7 +335,8 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 	}
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
 		"/release-requests/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-release", "release request "+ref, u, &answer); err != nil {
+	if err := r.get(ctx, "qits-release", "release request "+ref, u,
+		"No release request "+ref+" in project "+projectID+".", &answer); err != nil {
 		return nil, err
 	}
 	q := answer.Request
@@ -343,7 +353,7 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 		return nil, NotFound("qits-projects knows no work item " + ref + ".")
 	}
 	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/work/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-projects", "work item "+ref, u, &w); err != nil {
+	if err := r.get(ctx, "qits-projects", "work item "+ref, u, "Entity not found: "+ref, &w); err != nil {
 		return nil, err
 	}
 	if w.ID == "" {
@@ -379,7 +389,7 @@ func (r *HTTPResolver) stepRun(ctx context.Context, ref, projectID string) (*Res
 	}
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
 		"/steps/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-release", "step run "+ref, u, &answer); err != nil {
+	if err := r.get(ctx, "qits-release", "step run "+ref, u, "No step run "+ref+" here.", &answer); err != nil {
 		return nil, err
 	}
 	run := answer.Step
@@ -436,7 +446,8 @@ func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Reso
 		} `json:"deliveries"`
 	}
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/branch-deliveries?" + q.Encode()
-	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, &answer); err != nil {
+	// A branch it does not follow is a 200 with no deliveries, never a 404.
+	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, "", &answer); err != nil {
 		return nil, err
 	}
 	if answer == nil || answer.Deliveries == nil {

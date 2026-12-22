@@ -86,13 +86,13 @@ type Delivery struct {
 	ChangedAt   *time.Time
 }
 
-// ErrNotFound marks a lookup whose provider knows no such subject (a 404): the
+// ErrNotFound marks a lookup whose provider names the subject as missing: the
 // one failure that breaks a wait. Wrap it; the message is the sentence stored.
 var ErrNotFound = errors.New("no such subject")
 
 // Resolver looks a wait's subject up (Java WaitSubjectResolver): nil, nil when
 // it does not look that kind up; an error whose message is one sentence for
-// subject_error, wrapping ErrNotFound for a 404.
+// subject_error, wrapping ErrNotFound when the provider names the subject as missing.
 type Resolver interface {
 	Resolve(ctx context.Context, kind, ref, projectID string) (*Resolved, error)
 }
@@ -111,11 +111,11 @@ type RecentEvents interface {
 	Since(ctx context.Context, name string, since time.Time) ([]Frame, error)
 }
 
-// notFoundError is a lookup's 404.
+// notFoundError is a lookup whose provider names the subject as missing.
 type notFoundError struct{ msg string }
 
 func (e *notFoundError) Error() string { return e.msg }
 func (e *notFoundError) Unwrap() error { return ErrNotFound }
 
-// NotFound is a lookup's 404 with its sentence.
+// NotFound is such a lookup with its sentence.
 func NotFound(msg string) error { return &notFoundError{msg} }

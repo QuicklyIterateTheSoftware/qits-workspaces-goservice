@@ -212,7 +212,7 @@ func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
 	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
 	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
 		if strings.HasSuffix(c.path, "/cleanup-check") {
-			return answer(404, `{"message":"Unknown agent"}`), nil
+			return answer(404, `{"message":"No such agent"}`), nil
 		}
 		return nil, nil
 	})
@@ -220,6 +220,36 @@ func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
 	e.pass()
 	if p := e.payloads(agents.EventRemoved); e.row(id).State != store.AgentRemoved || p[0]["reason"] != agents.RemovedUnknownToDaemon {
 		t.Fatalf("removed %v", p)
+	}
+}
+
+// Any other 404 says nothing of the agent: it stays, the check is made again, and once the daemon
+// names the agent as unknown it is removed (qits-4382).
+func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
+	for _, body := range []string{"404 page not found\n", `{"message":"No such endpoint"}`, ""} {
+		e := newEnv(t)
+		id, _ := e.placed("w-misrouted", "go")
+		e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+		said := body
+		e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+			if strings.HasSuffix(c.path, "/cleanup-check") {
+				return answer(404, said), nil
+			}
+			return nil, nil
+		})
+		e.idleLongAgo(id)
+		e.pass()
+		if e.row(id).State != store.AgentObsolete || len(e.payloads(agents.EventRemoved)) != 0 {
+			t.Fatalf("%q removed the agent unchecked", body)
+		}
+		if p := e.payloads(agents.EventCleanupDeferred); len(p) != 1 || p[0]["reason"] != agents.DeferredCheckUnanswered {
+			t.Fatalf("%q: deferred %v", body, p)
+		}
+		said = `{"message":"No such agent"}`
+		e.pass()
+		if e.row(id).State != store.AgentRemoved {
+			t.Fatalf("%q: an agent its daemon does not know was not removed after", body)
+		}
 	}
 }
 
@@ -301,7 +331,7 @@ func TestAPersonsDiscardOfAnAgentItsDaemonForgotNeedsNoForce(t *testing.T) {
 	id, _ := e.placed("w-forgot", "go")
 	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
 		if strings.HasSuffix(c.path, "/cleanup-check") {
-			return answer(404, `{"message":"Unknown agent"}`), nil
+			return answer(404, `{"message":"No such agent"}`), nil
 		}
 		return nil, nil
 	})

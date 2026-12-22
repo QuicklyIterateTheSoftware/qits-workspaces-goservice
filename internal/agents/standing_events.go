@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -96,6 +97,15 @@ func (s *Service) standingListener() eventstream.Listener {
 				var e EntityAssignedEvent
 				if err := f.Decode(&e); err != nil {
 					s.log().Debug("EntityAssigned did not bind; ignored", "event", f.ID, "error", err)
+					return nil
+				}
+				// null is unassigned; no assignee at all says nothing, and releases no claim. The
+				// reconcile reads the item itself (qits-4382).
+				var said struct {
+					Assignee json.RawMessage `json:"assignee"`
+				}
+				if err := f.Decode(&said); err != nil || said.Assignee == nil {
+					s.log().Warn("an EntityAssigned names no assignee; ignored, the reconcile settles the claims", "event", f.ID, "entity", e.EntityID)
 					return nil
 				}
 				return s.OnStandingEntityAssigned(ctx, f.ID, e, f.OccurredAt)

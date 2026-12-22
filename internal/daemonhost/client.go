@@ -147,8 +147,26 @@ const (
 	OutcomeBusy         Outcome = "BUSY"
 )
 
-// OutcomeOf reads an answer as DaemonAgentClient.outcomeOf does: no answer or a 5xx is
-// unreachable, 2xx OK, 404 an unknown agent, anything else a refusal. An unread 2xx is OK too: the
+// notStarted is what a daemon says of an agent it holds no worktree or no launch of.
+var notStarted = regexp.MustCompile(`^Agent \S+ is not started in this workspace\b`)
+
+// UnknownAgent tells whether an answer says the daemon does not know the agent. The daemon's 404s
+// carry no code, only a message, so its two messages for it are what is read: every released daemon,
+// the Java one too, sends them. Any other 404 (no such endpoint, a proxy's) says nothing of the agent
+// (qits-4382).
+func UnknownAgent(a *Answer) bool {
+	if a == nil || a.Status != http.StatusNotFound {
+		return false
+	}
+	var e struct {
+		Message string `json:"message"`
+	}
+	return json.Unmarshal(a.Body, &e) == nil && (e.Message == "No such agent" || notStarted.MatchString(e.Message))
+}
+
+// OutcomeOf reads an answer, close to DaemonAgentClient.outcomeOf: no answer, a 5xx or a 404 that
+// does not name the agent is unreachable, 2xx OK, UnknownAgent's 404 an unknown agent, anything else
+// a refusal. An unread 2xx is OK too: the
 // daemon did what was asked, and doing it again would say a turn twice. A caller that needs the
 // body looks at err itself.
 func OutcomeOf(a *Answer, err error) Outcome {
@@ -160,8 +178,10 @@ func OutcomeOf(a *Answer, err error) Outcome {
 		return OutcomeUnreachable
 	case a.Status >= 200 && a.Status < 300:
 		return OutcomeOK
-	case a.Status == http.StatusNotFound:
+	case UnknownAgent(a):
 		return OutcomeUnknownAgent
+	case a.Status == http.StatusNotFound:
+		return OutcomeUnreachable
 	}
 	return OutcomeRefused
 }

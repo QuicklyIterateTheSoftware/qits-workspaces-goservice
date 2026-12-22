@@ -374,7 +374,7 @@ func TestTheClientSendsOnlyPlainPaths(t *testing.T) {
 }
 
 func TestOutcomes(t *testing.T) {
-	for status, want := range map[int]daemonhost.Outcome{200: "OK", 204: "OK", 404: "UNKNOWN_AGENT",
+	for status, want := range map[int]daemonhost.Outcome{200: "OK", 204: "OK",
 		409: "REFUSED", 400: "REFUSED", 500: "UNREACHABLE", 503: "UNREACHABLE"} {
 		if got := daemonhost.OutcomeOf(&daemonhost.Answer{Status: status}, nil); got != want {
 			t.Errorf("%d: %s", status, got)
@@ -382,6 +382,29 @@ func TestOutcomes(t *testing.T) {
 	}
 	if daemonhost.OutcomeOf(nil, errors.New("x")) != daemonhost.OutcomeUnreachable {
 		t.Error("no answer")
+	}
+}
+
+// Only the daemon's own words for an agent it does not hold are UNKNOWN_AGENT; any other 404 (a wrong
+// path, a proxy, another version) is a failure, tried again (qits-4382).
+func TestOnlyA404ThatNamesTheAgentIsAnUnknownAgent(t *testing.T) {
+	for body, want := range map[string]daemonhost.Outcome{
+		`{"message":"No such agent"}`: "UNKNOWN_AGENT",
+		`{"message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"}`: "UNKNOWN_AGENT",
+		`{"message":"No such endpoint"}`:          "UNREACHABLE",
+		`{"message":"No such command: c-1"}`:      "UNREACHABLE",
+		`{"error":"no such agent route"}`:         "UNREACHABLE",
+		`{"message":["No such agent"]}`:           "UNREACHABLE",
+		"404 page not found\n":                    "UNREACHABLE",
+		`<html><body>No such agent</body></html>`: "UNREACHABLE",
+		"": "UNREACHABLE",
+	} {
+		if got := daemonhost.OutcomeOf(&daemonhost.Answer{Status: 404, Body: []byte(body)}, nil); got != want {
+			t.Errorf("%s: %s, want %s", body, got, want)
+		}
+	}
+	if daemonhost.UnknownAgent(&daemonhost.Answer{Status: 409, Body: []byte(`{"message":"No such agent"}`)}) || daemonhost.UnknownAgent(nil) {
+		t.Error("only a 404 is an unknown agent")
 	}
 }
 
