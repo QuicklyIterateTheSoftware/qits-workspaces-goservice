@@ -177,6 +177,18 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 	}
 }
 
+// Read as "no delivery", an answer without its deliveries would end the wait as unfollowed
+// (qits-4380).
+func TestABranchAnswerWithoutItsDeliveriesIsNoAnswer(t *testing.T) {
+	for _, body := range []string{``, `{}`, `{"everywhere":"JOINED","deliveries":null}`} {
+		r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){"/release/api/branch-deliveries": answer(200, body)})
+		_, err := r.Resolve(t.Context(), KindBranch, "e", "p-1")
+		if err == nil || err.Error() != "qits-release answered no deliveries for branch e." || errors.Is(err, ErrNotFound) {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
+
 func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/projects/api/work/qits-1702": answer(200, `{"id":"u-7","qualifiedId":"qits-1702","status":"IMPLEMENTING",`+

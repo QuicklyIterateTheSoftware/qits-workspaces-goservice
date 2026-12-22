@@ -439,7 +439,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Reso
 	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, &answer); err != nil {
 		return nil, err
 	}
-	if answer == nil {
+	if answer == nil || answer.Deliveries == nil {
 		return nil, errors.New("qits-release answered no deliveries for branch " + ref + ".")
 	}
 	b := &Branch{Everywhere: answer.Everywhere}

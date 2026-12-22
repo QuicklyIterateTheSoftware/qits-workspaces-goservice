@@ -414,7 +414,7 @@ func (s *Service) ReapTokens(ctx context.Context) int {
 		if (t.ContextKind != "workspace" && t.ContextKind != "workspace-admin") || t.TokenID == "" || claimed[t.TokenID] {
 			continue
 		}
-		if t.CreatedAt != nil && t.CreatedAt.After(cutoff) {
+		if t.CreatedAt == nil || t.CreatedAt.After(cutoff) { // undated, it may be young
 			continue
 		}
 		s.log().Info("deleting a workspace token no live container holds", "token", t.TokenID, "context", t.ContextID)

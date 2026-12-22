@@ -47,3 +47,58 @@ func TestABrokenAnswerOfQitsProjectsIsAnError(t *testing.T) {
 		t.Error("a refused block is said as a comment", calls, err)
 	}
 }
+
+// A list that is not whole is an error, never a shorter list: what it leaves out would be retired
+// or released (qits-4380). A real empty list is an empty list.
+func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &agents.ProjectsClient{URL: srv.URL}
+	ctx := context.Background()
+	const whole = `{"project":{"id":"p-1","slug":"qits","standingAgents":[]}}`
+	for _, body = range []string{"", "  ", "null", `{}`, `{"entries":null}`, `{"entries":[` + whole + `,null]}`,
+		`{"entries":[` + whole + `,{}]}`, `{"entries":[` + whole + `,{"project":null}]}`,
+		`{"entries":[` + whole + `,{"project":{"slug":"other","standingAgents":[]}}]}`} {
+		if got, err := c.ListProjects(ctx); err == nil {
+			t.Errorf("projects %q: %v", body, got)
+		}
+		if got, err := c.ProjectSlugs(ctx); err == nil {
+			t.Errorf("slugs %q: %v", body, got)
+		}
+	}
+	// Only the reconcile reads the declarations; the slugs are read without them.
+	for _, body = range []string{`{"entries":[{"project":{"id":"p-1","slug":"qits"}}]}`,
+		`{"entries":[{"project":{"id":"p-1","slug":"qits","standingAgents":null}}]}`,
+		`{"entries":[{"project":{"id":"p-1","slug":"qits","standingAgents":[{"surface":"project.agent"}]}}]}`} {
+		if got, err := c.ListProjects(ctx); err == nil {
+			t.Errorf("projects %q: %v", body, got)
+		}
+		if got, err := c.ProjectSlugs(ctx); err != nil || got["p-1"] != "qits" {
+			t.Errorf("slugs %q: %v %v", body, got, err)
+		}
+	}
+	body = `{"entries":[{"project":{"id":"p-1","standingAgents":[{"name":"developer"}]}}]}`
+	if got, err := c.ListProjects(ctx); err == nil {
+		t.Errorf("projects %q: %v", body, got)
+	}
+	for _, body = range []string{"", "null", `{}`, `{"entities":null}`, `{"entities":[{"id":"w-1"},null]}`,
+		`{"entities":[{"id":"w-1"},{"qualifiedId":"qits-2"}]}`} {
+		if got, err := c.ListAssignedWork(ctx, "qits", "developer"); err == nil {
+			t.Errorf("work %q: %v", body, got)
+		}
+	}
+	body = `{"entries":[],"entities":[]}`
+	if got, err := c.ListProjects(ctx); err != nil || len(got) != 0 {
+		t.Errorf("no projects: %v %v", got, err)
+	}
+	if got, err := c.ListAssignedWork(ctx, "qits", "developer"); err != nil || len(got) != 0 {
+		t.Errorf("no work: %v %v", got, err)
+	}
+	body = `{"entries":[` + whole + `]}`
+	if got, err := c.ListProjects(ctx); err != nil || len(got) != 1 {
+		t.Errorf("a project without agents: %v %v", got, err)
+	}
+}

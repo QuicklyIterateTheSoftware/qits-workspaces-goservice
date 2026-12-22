@@ -813,6 +813,7 @@ func TestReapTokens(t *testing.T) {
 		{TokenID: "stray", ContextKind: "workspace", CreatedAt: &old},
 		{TokenID: "fresh", ContextKind: "workspace", CreatedAt: &young},
 		{TokenID: "other", ContextKind: "ci-run", CreatedAt: &old},
+		{TokenID: "undated", ContextKind: "workspace"}, // it may be a start's, not on its row yet (qits-4380)
 	}
 	if n := e.Service.ReapTokens(ctx); n != 1 || !slices.Contains(e.Tokens.DeletedIDs(), "stray") {
 		t.Fatalf("reaped %d: %v", n, e.Tokens.DeletedIDs())

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -319,6 +320,41 @@ func TestCleanupRefuses(t *testing.T) {
 	code, _ := f.post(t, "/branches/cleanup?repositoryId=00000000-0000-4000-8000-000000000099", f.admin, map[string]any{"branch": "merged-work"})
 	if code != http.StatusNotFound {
 		t.Fatalf("an unknown repository: %d", code)
+	}
+}
+
+// noFetch is a git host that still takes a push and no longer answers a fetch.
+type noFetch struct {
+	*bt.Bares
+	down atomic.Bool
+}
+
+func (n *noFetch) FetchURL(ctx context.Context, repoID string) (string, error) {
+	if n.down.Load() {
+		return "", errors.New("the git host does not answer")
+	}
+	return n.Bares.FetchURL(ctx, repoID)
+}
+
+// A mirror that could not be refreshed does not know what was pushed since: the branch it holds as
+// merged stays (qits-4380).
+func TestCleanupKeepsABranchWhoseMirrorCouldNotBeRefreshed(t *testing.T) {
+	f := start(t)
+	host := &noFetch{Bares: f.bares}
+	mirrors, err := gitmirror.New(gitmirror.Options{Root: t.TempDir(), Remotes: host, NetworkTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server.Mirrors = mirrors
+	ctx := context.Background()
+	if ok, err := f.server.CanCleanup(ctx, repoID, "merged-work", "master"); err != nil || !ok {
+		t.Fatalf("a merged branch: %v %v", ok, err)
+	}
+	bt.CommitOn(t, f.bare, "merged-work", "master", "late.txt", "pushed after the refresh\n")
+	host.down.Store(true)
+	code, body := f.post(t, "/branches/cleanup?repositoryId="+repoID, f.admin, map[string]any{"branch": "merged-work"})
+	if code != http.StatusBadRequest || !f.has(t, "merged-work") {
+		t.Fatalf("a branch the mirror holds stale: %d %v", code, body)
 	}
 }
 
