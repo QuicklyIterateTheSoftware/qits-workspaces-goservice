@@ -138,6 +138,13 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 			respond(w, http.StatusBadGateway, msgUnreachable)
 		},
 	}
+	// Without full duplex the server closes the request body when the answer starts. The transport
+	// may still be reading that body's end; the failed read makes it close the tunnel under the
+	// answer (qits-4371). HTTP/2 is always full duplex. It fails only behind a middleware whose
+	// writer has no Unwrap: the request still goes out, but its answer can be cut.
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+		p.log.Warn("workspace daemon proxy has no full duplex: an answer can be cut", "workspace", workspaceID, "error", err)
+	}
 	proxy.ServeHTTP(w, r)
 }
 
