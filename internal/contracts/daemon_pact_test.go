@@ -30,6 +30,7 @@ const (
 	uncommittedWork  = "a workspace daemon with an agent whose worktree holds uncommitted work"
 	worktreeFiles    = "a workspace daemon with an agent whose worktree holds files"
 	sessionFilesGone = "a workspace daemon with an agent whose session files are gone"
+	messageTaken     = "a workspace daemon with an agent that took a message"
 	daemonClient     = "internal/daemonhost.Client.Do"
 )
 
@@ -178,6 +179,15 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		// The agent verbs.
 		turn(agentRunning, daemonhost.OutcomeOK, nil),
 		turn(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
+		// A message with an id, whose answer says that the session took it (qits-4749).
+		call(reconcile, messageTaken, "deliverAgentTurn", "", []string{"state", "takenAt"},
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				o, state, at := c.Say(ctx, row, agent, uuid.MustParse("00000000-0000-4000-8000-0000000000b1"), "Carry on.")
+				if o != daemonhost.OutcomeOK || state != "TAKEN" || at.IsZero() {
+					return fmt.Errorf("the message came to %s, %q at %s", o, state, at)
+				}
+				return nil
+			}),
 		entity(agentRunning, daemonhost.OutcomeOK, nil),
 		entity(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
 		call(contracts.OnOperation("interruptAgent"), agentRunning, "interruptAgent", "", nil,
