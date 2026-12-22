@@ -232,3 +232,26 @@ func TestARenewalOfAStandingAgentRotatesItsTokenInPlace(t *testing.T) {
 		t.Fatalf("run state %s", a.RunState)
 	}
 }
+
+// A RUNNING agent whose daemon does not answer keeps its new token, and its
+// old one is revoked all the same; the renewal answers the daemon's 503.
+func TestARenewalWhoseDaemonDoesNotAnswerStillRevokesTheOldToken(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-renew-unreachable", "go")
+	e.idleTurn(id)
+	old := deref(e.row(id).CommissionedTokenID)
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/"+daemonhost.VerbYield) {
+			return nil, daemonhost.ErrNoTunnel
+		}
+		return nil, nil
+	})
+	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), false, "alice")
+	if r := refusal(t, err, http.StatusServiceUnavailable); r.Code != agents.CodeUnreachable {
+		t.Fatalf("code %q", r.Code)
+	}
+	if deref(e.row(id).CommissionedToken) != "secret-"+id+"-2" || !slices.Equal(e.tokens.revokedIDs(), []string{old}) {
+		t.Fatalf("token %v, revoked %v", deref(e.row(id).CommissionedTokenID), e.tokens.revokedIDs())
+	}
+}
