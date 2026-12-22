@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -131,5 +132,33 @@ func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
 	body = `{"entries":[` + whole + `]}`
 	if got, err := c.ListProjects(ctx); err != nil || len(got) != 1 {
 		t.Errorf("a project without agents: %v %v", got, err)
+	}
+}
+
+// A caller's text reaches the path of a call only as an id; "." and ".." are not escaped.
+func TestTextThatIsNoIDIsNotAskedFor(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.String())
+		_, _ = w.Write([]byte(`{"id":"x"}`))
+	}))
+	defer srv.Close()
+	c := &agents.ProjectsClient{URL: srv.URL}
+	for _, ref := range []string{"", ".", "..", "../projects", "a/b", "a%2fb", "a b", "a?b", "-a", "qits-1\n", strings.Repeat("a", 201)} {
+		if _, found, err := c.WorkItem(t.Context(), ref); found || err != nil {
+			t.Errorf("item %q: %v %v", ref, found, err)
+		}
+		if err := c.ReportWaiting(t.Context(), ref, agents.Waiting{}); err != nil {
+			t.Errorf("report %q: %v", ref, err)
+		}
+		if _, err := c.Block(t.Context(), ref, "why"); err == nil {
+			t.Errorf("block %q was taken", ref)
+		}
+	}
+	if len(asked) != 0 {
+		t.Error("asked", asked)
+	}
+	if _, found, err := c.WorkItem(t.Context(), "qits-1"); !found || err != nil || len(asked) != 1 {
+		t.Error("a qualified id", found, err, asked)
 	}
 }

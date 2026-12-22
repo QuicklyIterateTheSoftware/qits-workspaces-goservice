@@ -122,10 +122,46 @@ func TestADispatchIsCheckedAgainstTheAgentItReaches(t *testing.T) {
 	expect(t, "its own project's item", code, out, http.StatusOK, `"fresh":true`)
 	unknown := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/x-9","workId":"00000000-0000-4000-8000-0000000000d9"}`)
 	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, unknown)
-	expect(t, "an item qits-projects does not know, in its own repository", code, out, http.StatusOK, `"fresh":true`)
+	expect(t, "an item qits-projects does not know, in its own repository", code, out, http.StatusNotFound, "Work item not found")
+	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, bytes.ReplaceAll(body, []byte(wrapperRepo), []byte("no-such")))
+	expect(t, "an unknown repository", code, out, http.StatusNotFound, "Repository not found: no-such")
 	other := []byte(`{"repositoryId":"` + otherRepo + `","wrapperBranch":"ticket/x-10","workId":"00000000-0000-4000-8000-0000000000da"}`)
 	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, other)
 	expect(t, "another project's repository", code, out, http.StatusForbidden, ownProjectRefusal)
+}
+
+// The check and the dispatch see one value of a work id, whatever its form.
+func TestADeskPassesNoCheckWithAnotherFormOfAnID(t *testing.T) {
+	s := start(t)
+	const foreign, mine = "00000000-0000-4000-8000-0000000000da", "00000000-0000-4000-8000-0000000000db"
+	s.items.byID[foreign] = agents.WorkItem{ID: foreign, QualifiedID: "ledger-7", ProjectID: otherProjectID}
+	s.items.byID[mine] = agents.WorkItem{ID: mine, QualifiedID: "qits-7", ProjectID: projectID}
+	s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
+	own := s.desk(projectID)
+	post := func(work, more string) (int, []byte) {
+		return s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own,
+			[]byte(`{"repositoryId":"`+wrapperRepo+`","wrapperBranch":"ticket/x","workId":"`+work+`"`+more+`}`))
+	}
+	for _, form := range []string{foreign, " " + foreign, foreign + `\n`, `\u00a0` + foreign, strings.ToUpper(foreign)} {
+		code, out := post(form, "")
+		expect(t, "another project's item as "+form, code, out, http.StatusForbidden, ownProjectRefusal)
+		code, out = s.do(http.MethodPost, "/workspaces/api/agents", own, []byte(`{"repositoryId":"`+wrapperRepo+`","workId":"`+form+`"}`))
+		expect(t, "create for "+form, code, out, http.StatusForbidden, ownProjectRefusal)
+	}
+	for _, field := range []string{"ticketId", "epicId"} {
+		code, out := post(mine, `,"`+field+`":" `+foreign+`"`)
+		expect(t, "another project's item as "+field, code, out, http.StatusForbidden, ownProjectRefusal)
+	}
+	for _, malformed := range []string{"../" + mine, mine + "/..", "a b", "."} {
+		code, out := post(malformed, "")
+		expect(t, "malformed "+malformed, code, out, http.StatusNotFound, "Work item not found")
+		for _, route := range []string{"delivery", "blocked", "entity"} {
+			code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches/"+route, own, []byte(`{"workId":"`+malformed+`","text":"x","blocked":true}`))
+			expect(t, route+" for "+malformed, code, out, http.StatusNotFound, "Work item not found")
+		}
+	}
+	code, out := post(" "+strings.ToUpper(mine), `,"ticketId":"`+mine+`"`)
+	expect(t, "its own item", code, out, http.StatusOK, `"workId":"`+mine+`"`)
 }
 
 // qits-3344 review, finding 2: a delivery or a mark is checked against

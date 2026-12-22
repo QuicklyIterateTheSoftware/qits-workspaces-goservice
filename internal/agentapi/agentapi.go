@@ -117,10 +117,10 @@ func requireProject(r *http.Request, project, message string) error {
 	return nil
 }
 
-// requireRepository: an unknown repository is left to the API's 404; one
-// qits-projects cannot be asked about counts as another project's.
+// requireRepository refuses a repository of another project; one that cannot
+// be looked up counts as such, and an unknown one is the API's 404.
 func (h *handlers) requireRepository(r *http.Request, repositoryID string) error {
-	if !boundDesk(r) || strings.TrimSpace(repositoryID) == "" {
+	if !boundDesk(r) {
 		return nil
 	}
 	project, found, err := h.s.ProjectOfRepository(r.Context(), repositoryID)
@@ -128,7 +128,7 @@ func (h *handlers) requireRepository(r *http.Request, repositoryID string) error
 		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
 	}
 	if !found {
-		return nil
+		return notFound("Repository not found: ", repositoryID)
 	}
 	return requireProject(r, project, ownProject)
 }
@@ -182,11 +182,10 @@ func (h *handlers) requireWorkItem(r *http.Request, workID string) error {
 // requireDispatch checks a bound desk's dispatch against what it can act
 // on, not only the repository it names: every existing agent of the work
 // item (requireWorkItem; Dispatch also refuses an agent in another
-// repository) and the work item's own project at qits-projects. An item
-// qits-projects does not know gets a new agent in the named repository,
-// which the repository check covers; one it cannot be asked about is
-// refused.
-func (h *handlers) requireDispatch(r *http.Request, repositoryID, workID string) error {
+// repository) and the own project, at qits-projects, of the work item and of
+// each item in also. An item qits-projects does not know, or cannot be asked
+// about, is refused.
+func (h *handlers) requireDispatch(r *http.Request, repositoryID, workID string, also ...*string) error {
 	if !boundDesk(r) {
 		return nil
 	}
@@ -196,14 +195,34 @@ func (h *handlers) requireDispatch(r *http.Request, repositoryID, workID string)
 	if err := h.requireWorkItem(r, workID); err != nil {
 		return err
 	}
-	project, found, err := h.s.ProjectOfWorkItem(r.Context(), workID)
-	if err != nil {
-		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
+	ids := []string{workID}
+	for _, v := range also {
+		if id := str(v); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
-	if !found {
-		return nil
+	for _, id := range ids {
+		project, found, err := h.s.ProjectOfWorkItem(r.Context(), id)
+		if err != nil {
+			return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
+		}
+		if !found {
+			return notFound("Work item not found: ", id)
+		}
+		if err := requireProject(r, project, ownProject); err != nil {
+			return err
+		}
 	}
-	return requireProject(r, project, ownProject)
+	return nil
+}
+
+func trimmedPtr(v *string) *string {
+	t := strings.TrimSpace(str(v))
+	return &t
+}
+
+func notFound(what, id string) error {
+	return &lifecycle.Refusal{Status: http.StatusNotFound, Message: what + cut(id, 100)}
 }
 
 // claimMatches tells whether the validated token's claim name is value, or
@@ -277,6 +296,28 @@ func required(name string, v *string) error {
 	return nil
 }
 
+// workItem normalizes the id of a work item in place, before any check, so
+// that every check, the call and the database see one value: without spaces
+// around it, and a uuid in lower case. A text that cannot be an id is no item.
+func workItem(v *string) error {
+	*v = strings.TrimSpace(*v)
+	if !lifecycle.PathRef(*v) {
+		return notFound("Work item not found: ", *v)
+	}
+	if id, err := uuid.Parse(*v); err == nil && len(*v) == 36 {
+		*v = id.String()
+	}
+	return nil
+}
+
+// requiredWorkItem is workItem for the field workId, which must be there.
+func requiredWorkItem(v *string) error {
+	if err := required("workId", v); err != nil {
+		return err
+	}
+	return workItem(v)
+}
+
 func harnessOf(v *string) (string, error) {
 	if v == nil {
 		return "", nil
@@ -317,9 +358,10 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 		workspaceID = &n
 	}
 	if v := q.Get("state"); v != "" {
-		switch v {
+		upper := strings.ToUpper(v)
+		switch upper {
 		case store.AgentActive, store.AgentObsolete, store.AgentRemoved:
-			state = &v
+			state = &upper
 		default:
 			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Not an agent state: " + cut(v, 64)})
 			return
@@ -424,7 +466,7 @@ func firstRefusal(b createRequest) error {
 	if err := required("repositoryId", b.RepositoryID); err != nil {
 		return err
 	}
-	return required("workId", b.WorkID)
+	return requiredWorkItem(b.WorkID)
 }
 
 func (h *handlers) discard(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
@@ -516,6 +558,15 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for _, v := range []*string{b.WorkID, b.TicketID, b.EpicID} {
+		if v == nil || strings.TrimSpace(*v) == "" {
+			continue
+		}
+		if err := workItem(v); err != nil {
+			h.fail(w, err)
+			return
+		}
+	}
 	if b.Admin != nil && *b.Admin {
 		h.fail(w, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: dispatchNoAdmin})
 		return
@@ -525,7 +576,7 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID); err != nil {
+	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID, trimmedPtr(b.TicketID), trimmedPtr(b.EpicID)); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -548,7 +599,7 @@ func (h *handlers) delivery(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := required("workId", b.WorkID); err != nil {
+	if err := requiredWorkItem(b.WorkID); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -575,7 +626,7 @@ func (h *handlers) blocked(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := required("workId", b.WorkID); err != nil {
+	if err := requiredWorkItem(b.WorkID); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -600,7 +651,7 @@ func (h *handlers) entity(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if err := required("workId", b.WorkID); err != nil {
+	if err := requiredWorkItem(b.WorkID); err != nil {
 		h.fail(w, err)
 		return
 	}

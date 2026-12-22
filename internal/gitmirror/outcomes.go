@@ -124,9 +124,11 @@ func (p PushOutcome) SaysNotFastForward() bool {
 
 // SaysMoved reports a delete refused because the branch is no longer at the
 // commit it named: "stale info" when git saw it in the host's ref list, "but
-// expected" when the host found it while deleting.
+// expected" (newer git: "incorrect old value") when the host found it while
+// deleting.
 func (p PushOutcome) SaysMoved() bool {
-	return !p.Accepted && (strings.Contains(p.Output, "(stale info)") || strings.Contains(p.Output, "but expected"))
+	return !p.Accepted && (strings.Contains(p.Output, "(stale info)") || strings.Contains(p.Output, "but expected") ||
+		strings.Contains(p.Output, "(incorrect old value provided)"))
 }
 
 // Ref is one refspec. An empty Source deletes Destination, and only while it

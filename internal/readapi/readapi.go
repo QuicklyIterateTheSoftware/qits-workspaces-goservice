@@ -228,16 +228,17 @@ func (s *Reads) row(next rowHandler) http.Handler {
 // WorkItemWorkspaceDto): one per agent, with the agent's work item and
 // wrapper branch and its workspace's row.
 type WorkItemWorkspace struct {
-	ID            int64      `json:"id"`
-	WorkID        *string    `json:"workId"`
-	QualifiedID   *string    `json:"qualifiedId"`
-	RepositoryID  string     `json:"repositoryId"`
-	WorkspaceID   string     `json:"workspaceId"`
-	Branch        *string    `json:"branch"`
-	Status        string     `json:"status"`
-	RuntimeStatus *string    `json:"runtimeStatus"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	ResolvedAt    *time.Time `json:"resolvedAt"`
+	ID             int64      `json:"id"`
+	WorkID         *string    `json:"workId"`
+	QualifiedID    *string    `json:"qualifiedId"`
+	RepositoryID   string     `json:"repositoryId"`
+	RepositoryName string     `json:"repositoryName,omitempty"`
+	WorkspaceID    string     `json:"workspaceId"`
+	Branch         *string    `json:"branch"`
+	Status         string     `json:"status"`
+	RuntimeStatus  *string    `json:"runtimeStatus"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ResolvedAt     *time.Time `json:"resolvedAt"`
 }
 
 type workEntry struct {
@@ -332,6 +333,17 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 			rows[row.ID] = row
 		}
 	}
+	names := map[string]string{}
+	for _, a := range agents {
+		if _, asked := names[a.RepositoryID]; asked || s.Repositories == nil {
+			continue
+		}
+		repo, _, err := s.Repositories.Find(ctx, a.RepositoryID)
+		if err != nil {
+			break // the names are left out; the next ones would fail too
+		}
+		names[a.RepositoryID] = repo.Name
+	}
 	out := []WorkItemWorkspace{}
 	for _, a := range agents {
 		if a.WorkspaceID == nil {
@@ -360,7 +372,7 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 		}
 		runtime := row.RuntimeStatus
 		out = append(out, WorkItemWorkspace{ID: row.ID, WorkID: a.WorkID, QualifiedID: a.EntityID,
-			RepositoryID: a.RepositoryID, WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
+			RepositoryID: a.RepositoryID, RepositoryName: names[a.RepositoryID], WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
 			RuntimeStatus: &runtime, CreatedAt: a.CreatedAt.UTC(), ResolvedAt: utc(resolved)})
 	}
 	return out, nil

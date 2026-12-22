@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -313,6 +314,8 @@ type twins struct {
 	slugs   map[string]string
 	slugsAt time.Time
 	triedAt time.Time
+	// reposFailedAt is when a repository's name for an answer could last not be read.
+	reposFailedAt time.Time
 }
 
 // lookup is Java EventTwins.held: the cached value, else a fresh one; a
@@ -340,6 +343,27 @@ func (t *twins) lookup(ctx context.Context, key, id string, find func(context.Co
 	}
 	t.held[key] = heldTwin{value: v, until: now.Add(twinTTL)}
 	return v
+}
+
+// repository is a repository's name for an answer, "" when it cannot be had. A githost that fails
+// is not asked again for slugsFloor, so that it does not slow every read down.
+func (t *twins) repository(ctx context.Context, id string) string {
+	return t.lookup(ctx, "repo:"+id, id, func(ctx context.Context, id string) (string, bool, error) {
+		now := t.s.now()
+		t.mu.Lock()
+		wait := now.Before(t.reposFailedAt.Add(slugsFloor))
+		t.mu.Unlock()
+		if wait {
+			return "", false, errors.New("qits-githost failed a moment ago")
+		}
+		name, found, err := t.s.repoName(ctx, id)
+		if err != nil && ctx.Err() == nil {
+			t.mu.Lock()
+			t.reposFailedAt = now
+			t.mu.Unlock()
+		}
+		return name, found, err
+	})
 }
 
 var uuidShaped = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

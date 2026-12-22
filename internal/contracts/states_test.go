@@ -133,6 +133,7 @@ var stateSetups = map[string]stateSetup{
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),
 
 	"a-wrapper-repository-and-a-ticket-to-dispatch": seed(func(t testing.TB, b *backend) {
+		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
 	}),
 	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {
@@ -197,6 +198,10 @@ var stateSetups = map[string]stateSetup{
 		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
 	}),
 	"a-workspace-slot-with-its-daemon-connected": seed(func(t testing.TB, b *backend) {
+		b.connectDaemon(t, agentInARunningSlot(t, b))
+	}),
+	"an-agent-named-by-its-work-item": seed(func(t testing.TB, b *backend) {
+		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 		b.connectDaemon(t, agentInARunningSlot(t, b))
 	}),
 	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
