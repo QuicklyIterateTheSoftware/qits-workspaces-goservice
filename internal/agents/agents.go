@@ -166,6 +166,7 @@ type Service struct {
 	mu                     sync.Mutex
 	started                map[uuid.UUID]int64
 	pendingSince           map[uuid.UUID]time.Time
+	factsAt                map[uuid.UUID]time.Time // when a daemon last got an agent's entity facts
 	lastRefusal            map[uuid.UUID]string
 	asked                  map[uuid.UUID]*string // the instruction of the first start since one whose answer was read
 	lastSkip               map[uuid.UUID]string
@@ -233,6 +234,7 @@ func New(s *Service) *Service {
 	s.twins = &twins{s: s, held: map[string]heldTwin{}}
 	s.started = map[uuid.UUID]int64{}
 	s.pendingSince = map[uuid.UUID]time.Time{}
+	s.factsAt = map[uuid.UUID]time.Time{}
 	s.lastRefusal = map[uuid.UUID]string{}
 	s.asked = map[uuid.UUID]*string{}
 	s.lastSkip = map[uuid.UUID]string{}
@@ -315,6 +317,7 @@ func (s *Service) forget(id uuid.UUID) {
 	defer s.mu.Unlock()
 	delete(s.started, id)
 	delete(s.pendingSince, id)
+	delete(s.factsAt, id)
 	delete(s.asked, id)
 }
 

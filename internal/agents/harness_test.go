@@ -74,6 +74,8 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 	// Passes run when a test asks for one (Reconcile) or a dispatch kicks.
 	settings.SweepInterval = time.Hour
 	settings.ActivitySweepInterval = time.Hour
+	// A turn goes out in the pass that finds it (settle_test.go has the wait).
+	settings.SettleBeforeTurn = 0
 	for _, c := range change {
 		c(&settings)
 	}

@@ -748,8 +748,10 @@ func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource,
 	a := live[0]
 	applied := false
 	if a.WorkspaceID != nil && s.isStarted(a.ID) && s.Daemon != nil {
+		s.noteFacts(a.ID) // before and after: the daemon may type the /rename during the call
 		applied = s.entity(ctx, *a.WorkspaceID, a.ID, a.EntityTitle, a.EntityStatus,
 			a.EntityBlocked != nil && *a.EntityBlocked, a.BlockSource) == outcomeOK
+		s.noteFacts(a.ID)
 	}
 	s.Kick()
 	return EntityMark{AgentID: ptr(a.ID.String()), Applied: applied}, nil

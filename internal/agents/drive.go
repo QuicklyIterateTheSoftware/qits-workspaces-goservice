@@ -78,6 +78,10 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now) {
 		return
 	}
+	if wait := s.unsettledFor(a, now); wait > 0 {
+		time.AfterFunc(wait, s.Kick)
+		return
+	}
 	text := *fresh.PendingText
 	if fresh.PendingCompact {
 		s.turn(ctx, w.ID, a.ID, "/compact")
@@ -109,6 +113,28 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		row.LastActivityAt = &said
 		return update(ctx, q, row)
 	}))
+}
+
+// noteFacts: the agent's daemon gets its entity facts.
+func (s *Service) noteFacts(id uuid.UUID) {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.factsAt[id] = now
+}
+
+// unsettledFor is how long the agent's daemon may still be typing a /rename, which it does when the
+// agent gets idle and when an idle agent gets new facts. A daemon older than qits-4749 types a turn
+// into the same line, and the harness takes both as one command. The times are in memory only: after
+// a restart of this service the agent is attached to again, which counts as new facts.
+func (s *Service) unsettledFor(a store.AgentWorktree, now time.Time) time.Duration {
+	last := s.activity.idleAt(a)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at := s.factsAt[a.ID]; at.After(last) {
+		last = at
+	}
+	return last.Add(s.Settings.SettleBeforeTurn).Sub(now)
 }
 
 // requeueGone: the agent's slot is gone, and its worktree with it.
@@ -329,6 +355,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			s.recordRefusal(ctx, w.ID, a, answer.detail)
 		}
 		return
+	}
+	if !answer.launched {
+		s.noteFacts(a.ID)
 	}
 	s.mu.Lock()
 	delete(s.lastRefusal, a.ID)

@@ -69,6 +69,7 @@ type agentEntry struct {
 	activityEntry
 	backgroundWork bool
 	awaitingInput  *bool
+	idleAt         time.Time // when its last IDLE frame came
 }
 
 func newActivity(ttl time.Duration) *activity {
@@ -102,8 +103,12 @@ func (a *activity) record(rowID int64, commandID, agentID, state string, backgro
 		a.byCommand[command] = e
 	}
 	if agentID != "" {
-		if _, ok := a.byAgent[agent]; ok || room(a.byAgent, rowID) {
-			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput}
+		if last, ok := a.byAgent[agent]; ok || room(a.byAgent, rowID) {
+			idleAt := last.idleAt
+			if state == ActivityIdle {
+				idleAt = now
+			}
+			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput, idleAt: idleAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
@@ -179,6 +184,13 @@ func (a *activity) stateOf(agent store.AgentWorktree) (string, bool) {
 		return "", false
 	}
 	return e.state, true
+}
+
+// idleAt is when the agent's last IDLE frame came, zero when none is known.
+func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.byAgent[keyOf(agent)].idleAt
 }
 
 // reportedOf is the state as people read it (qits-1601): an idle agent whose
