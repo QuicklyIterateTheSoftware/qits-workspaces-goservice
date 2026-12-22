@@ -3520,7 +3520,7 @@ paths:
         examples:
         - qits workspaces history qits-123
         args:
-          workRef: { position: 1 }
+          workRef: { position: 1, label: work }
         output:
           rows: entries
           columns: [workspace.id, workspace.status, workspace.branch, workspace.createdAt,
@@ -3631,7 +3631,7 @@ paths:
         examples:
         - qits workspaces active-process 1
         args:
-          id: { position: 1 }
+          id: { position: 1, label: workspace }
         output:
           columns: [technicalProcessId]
       parameters:
@@ -3808,7 +3808,7 @@ paths:
         examples:
         - qits workspaces start 1
         args:
-          id: { position: 1 }
+          id: { position: 1, label: workspace }
         output:
           columns: [workspace.id, workspace.runtimeStatus, technicalProcessId]
       parameters:
@@ -3925,7 +3925,7 @@ paths:
         examples:
         - qits workspaces recreate 1
         args:
-          id: { position: 1 }
+          id: { position: 1, label: workspace }
         output:
           columns: [workspace.id, workspace.runtimeStatus, technicalProcessId]
       parameters:
@@ -4005,7 +4005,7 @@ paths:
         examples:
         - qits workspaces stop 1
         args:
-          id: { position: 1 }
+          id: { position: 1, label: workspace }
         output:
           columns: [id, runtimeStatus]
       parameters:
@@ -4157,7 +4157,7 @@ paths:
         - qits workspaces agents plugins install pyright-lsp --workspace 1
         args:
           workspaceId: { option: --workspace }
-          pluginId: { position: 1 }
+          pluginId: { position: 1, label: plugin }
         timeout: 130s
         output:
           rows: installed
@@ -4328,7 +4328,7 @@ paths:
           the login fails when the name has spaces'"
         args:
           workspaceId: { option: --workspace }
-          body.transcript: { position: 1 }
+          body.transcript: { position: 1, label: notes }
           body.preamble: {}
         timeout: 130s
         output:
