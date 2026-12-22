@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -254,11 +255,19 @@ func (h *handlers) saveDraft(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Content          *string `json:"content"`
 		SerializedPrompt *string `json:"serializedPrompt"`
+		Text             *string `json:"text"`
 	}
 	// The cap counts UTF-8 bytes of the two strings; JSON escaping can make them up to six times
 	// longer on the wire.
 	if !h.read(w, r, &body, 6*h.o.Prompts.DraftMax()+64<<10) {
 		return
+	}
+	if body.Text != nil {
+		if body.Content != nil || body.SerializedPrompt != nil {
+			problem(w, http.StatusBadRequest, "text stands for content and serializedPrompt: give it alone")
+			return
+		}
+		body.Content, body.SerializedPrompt = plainDraft(*body.Text)
 	}
 	if body.Content == nil {
 		problem(w, http.StatusBadRequest, "content must not be null")
@@ -274,6 +283,20 @@ func (h *handlers) saveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.JSON(w, http.StatusOK, viewOf(d))
+}
+
+// plainDraft is the draft of a plain text: the text of the editor with nothing picked, and the
+// prompt it stands for.
+func plainDraft(text string) (content, serialized *string) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(struct { // a string does not fail
+		Text   string   `json:"text"`
+		Picked []string `json:"picked"`
+	}{text, []string{}})
+	c, s := strings.TrimSuffix(b.String(), "\n"), strings.TrimSpace(text)
+	return &c, &s
 }
 
 func (h *handlers) deleteDraft(w http.ResponseWriter, r *http.Request) {

@@ -261,6 +261,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		}
 		repos.Byid[id] = r
 	}
+	b.items.repos = repos.Byid
 	b.hub = events.NewHub()
 	b.hub.Heartbeat = time.Hour
 
@@ -358,25 +359,42 @@ func (fakeTokens) Revoke(context.Context, string) error                     { re
 type fakeProjects struct {
 	mu   sync.Mutex
 	byID map[string]agents.WorkItem
+	// repos are the githost's rows by their id.
+	repos map[string]lifecycle.Repository
 }
 
 func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	w, ok := f.byID[ref]
-	return w, ok, nil
+	if w, ok := f.byID[ref]; ok {
+		return w, true, nil
+	}
+	for _, w := range f.byID {
+		if w.QualifiedID == ref {
+			return w, true, nil
+		}
+	}
+	return agents.WorkItem{}, false, nil
 }
 func (f *fakeProjects) ReportWaiting(context.Context, string, agents.Waiting) error { return nil }
 func (f *fakeProjects) Block(context.Context, string, string) (string, error) {
 	return agents.Blocked, nil
 }
-func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return nil, nil
+func (f *fakeProjects) Repositories(_ context.Context, project string) ([]lifecycle.Repository, error) {
+	var out []lifecycle.Repository
+	for _, r := range f.repos {
+		if r.ProjectID == project {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
 	return map[string]string{projectID: "contract-qits"}, nil
 }
-func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) { return nil, nil }
+func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
+	return []agents.ProjectDecl{{ID: projectID, Slug: "contract-qits", Name: "Contract"}}, nil
+}
 func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }

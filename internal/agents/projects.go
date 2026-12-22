@@ -191,8 +191,8 @@ func firstLine(raw []byte) string {
 }
 
 func (c *ProjectsClient) WorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
-	if strings.TrimSpace(ref) == "" {
-		return WorkItem{}, false, nil
+	if !lifecycle.PathRef(ref) {
+		return WorkItem{}, false, nil // no item has such an id
 	}
 	var w WorkItem
 	err := c.do(ctx, http.MethodGet, "/projects/api/work/"+url.PathEscape(ref), nil, &w)
@@ -206,7 +206,7 @@ func (c *ProjectsClient) WorkItem(ctx context.Context, ref string) (WorkItem, bo
 }
 
 func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Waiting) error {
-	if strings.TrimSpace(workID) == "" {
+	if !lifecycle.PathRef(workID) {
 		return nil
 	}
 	err := c.do(ctx, http.MethodPost, "/projects/api/work/"+url.PathEscape(workID)+"/agent-waiting", w, nil)
@@ -219,6 +219,9 @@ func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Wai
 }
 
 func (c *ProjectsClient) Block(ctx context.Context, workID, reason string) (string, error) {
+	if !lifecycle.PathRef(workID) {
+		return "", errors.New("not a work item's id: " + cut(workID, 200))
+	}
 	var blocked struct {
 		Block *struct {
 			Blocked bool `json:"blocked"`

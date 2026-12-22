@@ -28,7 +28,7 @@ ARG QITS_DOMAIN=wohlben.eu
 #
 # Keep it one ARG with one registry-qualified reference ending in qits/workspace:<version>: that is
 # the shape both the bump train and docker/pin.go read.
-ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1222.180223
+ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1222.182722
 
 # --- build: the static binary -----------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build

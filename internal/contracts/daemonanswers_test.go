@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,7 +18,8 @@ import (
 )
 
 // The daemon states whose recordings connectDaemon's daemon answers with.
-var proxiedStates = []string{signedIn, "a workspace daemon with plugins installed"}
+var proxiedStates = []string{signedIn, "a workspace daemon with plugins installed",
+	"a workspace daemon with an agent whose worktree holds files"}
 
 // connectDaemon connects a workspace daemon to the slot, for the operations of docs/openapi.yml that
 // the container proxy only passes on. The daemon answers with its own golden masters, so an answer
@@ -69,7 +71,14 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 				if err != nil {
 					t.Fatal(err)
 				}
-				path := strings.ReplaceAll(op.Path, "{workspaceRowId}", strconv.FormatInt(row, 10))
+				path := strings.NewReplacer("{workspaceRowId}", strconv.FormatInt(row, 10), "{agentId}", agentActive).Replace(op.Path)
+				q := url.Values{}
+				for key, v := range op.Query {
+					q.Set(key, fmt.Sprint(v))
+				}
+				if len(q) > 0 {
+					path += "?" + q.Encode()
+				}
 				recorded[op.Method+" "+path] = recording{op.Body, answer}
 			}
 		}
@@ -78,7 +87,7 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec, ok := recorded[r.Method+" "+r.URL.Path]
+		rec, ok := recorded[r.Method+" "+r.URL.RequestURI()]
 		body, _ := io.ReadAll(r.Body)
 		if !ok || !sameJSON(rec.body, body) {
 			http.Error(w, fmt.Sprintf(`{"message":"the daemon records no %s %s with this body"}`, r.Method, r.URL.Path), http.StatusNotFound)

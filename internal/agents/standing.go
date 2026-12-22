@@ -621,6 +621,7 @@ type MeView struct {
 	ProjectID *string `json:"projectId,omitempty"`
 	Name      *string `json:"name,omitempty"`
 	WorkID    *string `json:"workId,omitempty"`
+	EntityID  *string `json:"entityId,omitempty"`
 }
 
 // Me looks up the ACTIVE agent matching the caller's token subject.
@@ -647,5 +648,6 @@ func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
 		ProjectID: a.ProjectID,
 		Name:      a.AgentName,
 		WorkID:    a.WorkID,
+		EntityID:  a.EntityID,
 	}, nil
 }

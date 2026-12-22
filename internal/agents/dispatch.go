@@ -102,11 +102,20 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if branch == main {
 		return Dispatch{}, badRequest("'" + branch + "' is the repository's default branch; an agent never works on it.")
 	}
+	entityID, unverified := s.qualifiedID(ctx, workID, trimmed(r.EntityID))
+	if _, refused := lifecycle.AsRefusal(unverified); refused {
+		return Dispatch{}, unverified
+	}
 	if found, ok, err := s.activeOrRevived(ctx, workID, branch, repo.ID); err != nil || ok {
 		if err != nil {
 			return Dispatch{}, err
 		}
 		return s.found(ctx, found, r)
+	}
+	if unverified != nil {
+		s.log().Warn("an agent was not created: its item's qualified id could not be checked", "work", workID, "error", unverified)
+		return Dispatch{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
+			Message: "qits-projects could not be asked for work item " + cut(workID, 64) + "; try again shortly."}
 	}
 	id := uuid.Must(uuid.NewV7())
 	harness := r.Harness
@@ -118,7 +127,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	a := store.AgentWorktree{}
 	s.applyFacts(&a, r.Facts, nil, nil)
 	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID, WorkID: &workID,
-		EntityID: trimmed(r.EntityID), TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
+		EntityID: entityID, TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
 		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx)})
@@ -150,6 +159,30 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		launch = LaunchQueued
 	}
 	return Dispatch{Agent: v, Fresh: true, AgentLaunch: launch, AgentIdentity: placed.CommissionedTokenSubject}, nil
+}
+
+// qualifiedID is the qualified id qits-projects gives the work item. A
+// dispatch that names another one is refused: its agent would pass as the
+// other item's. One for an item qits-projects does not know is left out, and
+// one that cannot be checked is an error.
+func (s *Service) qualifiedID(ctx context.Context, workID string, given *string) (*string, error) {
+	if s.Projects == nil {
+		return nil, nil
+	}
+	item, found, err := s.Projects.WorkItem(ctx, workID)
+	if err != nil {
+		if given == nil {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !found || item.QualifiedID == "" {
+		return nil, nil
+	}
+	if given != nil && !strings.EqualFold(*given, item.QualifiedID) {
+		return nil, badRequest("Work item " + cut(workID, 64) + " is " + item.QualifiedID + ", not " + cut(*given, 200) + ".")
+	}
+	return &item.QualifiedID, nil
 }
 
 func causation(ctx context.Context) *uuid.UUID { return nil }

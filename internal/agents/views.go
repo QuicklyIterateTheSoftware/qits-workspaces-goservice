@@ -18,6 +18,7 @@ type Agent struct {
 	AgentID        string     `json:"agentId"`
 	WorkspaceRowID *int64     `json:"workspaceRowId"`
 	RepositoryID   string     `json:"repositoryId"`
+	RepositoryName *string    `json:"repositoryName,omitempty"`
 	WorkID         string     `json:"workId"`
 	EntityID       *string    `json:"entityId"`
 	TicketID       *string    `json:"ticketId"`
@@ -59,10 +60,11 @@ type Agent struct {
 
 // Branch is a branch the agent pushed.
 type Branch struct {
-	RepositoryID string     `json:"repositoryId"`
-	Branch       string     `json:"branch"`
-	SHA          *string    `json:"sha"`
-	PushedAt     *time.Time `json:"pushedAt"`
+	RepositoryID   string     `json:"repositoryId"`
+	RepositoryName *string    `json:"repositoryName,omitempty"`
+	Branch         string     `json:"branch"`
+	SHA            *string    `json:"sha"`
+	PushedAt       *time.Time `json:"pushedAt"`
 }
 
 // Attention is what an agent needs a person for.
@@ -273,13 +275,24 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			slotIDs = append(slotIDs, *a.WorkspaceID)
 		}
 	}
+	names := map[string]*string{}
+	repoName := func(id string) *string {
+		name, known := names[id]
+		if !known {
+			if v := s.twins.repository(ctx, id); v != "" {
+				name = &v
+			}
+			names[id] = name
+		}
+		return name
+	}
 	pushed := map[uuid.UUID][]Branch{}
 	branches, err := s.q.ListAgentBranchesOfAgents(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	for _, b := range branches {
-		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: b.RepositoryID, Branch: b.Branch, SHA: b.Sha, PushedAt: ptr(b.PushedAt)})
+		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: b.RepositoryID, RepositoryName: repoName(b.RepositoryID), Branch: b.Branch, SHA: b.Sha, PushedAt: ptr(b.PushedAt)})
 	}
 	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
 	if err != nil {
@@ -322,7 +335,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		}
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: deref(a.WorkID),
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: repoName(a.RepositoryID), WorkID: deref(a.WorkID),
 			EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Harness: a.Harness, SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
