@@ -391,12 +391,16 @@ func TestOnlyA404ThatNamesTheAgentIsAnUnknownAgent(t *testing.T) {
 	for body, want := range map[string]daemonhost.Outcome{
 		`{"message":"No such agent"}`: "UNKNOWN_AGENT",
 		`{"message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"}`: "UNKNOWN_AGENT",
-		`{"message":"No such endpoint"}`:          "UNREACHABLE",
-		`{"message":"No such command: c-1"}`:      "UNREACHABLE",
-		`{"error":"no such agent route"}`:         "UNREACHABLE",
-		`{"message":["No such agent"]}`:           "UNREACHABLE",
-		"404 page not found\n":                    "UNREACHABLE",
-		`<html><body>No such agent</body></html>`: "UNREACHABLE",
+		`{"code":"NO_SUCH_AGENT","message":"reworded"}`:        "UNKNOWN_AGENT",
+		`{"code":"AGENT_NOT_STARTED","message":"reworded"}`:    "UNKNOWN_AGENT",
+		`{"code":"NO_SUCH_SESSION","message":"No such agent"}`: "UNREACHABLE",
+		`{"code":7,"message":"No such agent"}`:                 "UNREACHABLE",
+		`{"message":"No such endpoint"}`:                       "UNREACHABLE",
+		`{"message":"No such command: c-1"}`:                   "UNREACHABLE",
+		`{"error":"no such agent route"}`:                      "UNREACHABLE",
+		`{"message":["No such agent"]}`:                        "UNREACHABLE",
+		"404 page not found\n":                                 "UNREACHABLE",
+		`<html><body>No such agent</body></html>`:              "UNREACHABLE",
 		"": "UNREACHABLE",
 	} {
 		if got := daemonhost.OutcomeOf(&daemonhost.Answer{Status: 404, Body: []byte(body)}, nil); got != want {
@@ -405,6 +409,32 @@ func TestOnlyA404ThatNamesTheAgentIsAnUnknownAgent(t *testing.T) {
 	}
 	if daemonhost.UnknownAgent(&daemonhost.Answer{Status: 409, Body: []byte(`{"message":"No such agent"}`)}) || daemonhost.UnknownAgent(nil) {
 		t.Error("only a 404 is an unknown agent")
+	}
+}
+
+// An agent is gone when the daemon holds nothing of it: NO_SUCH_AGENT, or, from a daemon that sends no
+// code, one of its two sentences. AGENT_NOT_STARTED never says so: its worktrees may hold unsaved work
+// (qits-4385).
+func TestAnAgentThatIsOnlyNotStartedIsNotGone(t *testing.T) {
+	const notStarted = `"message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"`
+	for body, want := range map[string]bool{
+		`{"code":"NO_SUCH_AGENT",` + notStarted + `}`:     true,
+		`{"code":"NO_SUCH_AGENT","message":"reworded"}`:   true,
+		`{"message":"No such agent"}`:                     true,
+		`{` + notStarted + `}`:                            true,
+		`{"code":null,` + notStarted + `}`:                true,
+		`{"code":"AGENT_NOT_STARTED",` + notStarted + `}`: false,
+		`{"code":"AGENT_NOT_STARTED"}`:                    false,
+		`{"code":"OTHER","message":"No such agent"}`:      false,
+		`{"message":"No such endpoint"}`:                  false,
+		"404 page not found\n":                            false,
+	} {
+		if got := daemonhost.AgentGone(&daemonhost.Answer{Status: 404, Body: []byte(body)}); got != want {
+			t.Errorf("%s: gone %v, want %v", body, got, want)
+		}
+	}
+	if daemonhost.AgentGone(&daemonhost.Answer{Status: 409, Body: []byte(`{"code":"NO_SUCH_AGENT"}`)}) || daemonhost.AgentGone(nil) {
+		t.Error("only a 404 is an agent that is gone")
 	}
 }
 

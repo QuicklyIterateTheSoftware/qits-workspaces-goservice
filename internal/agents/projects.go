@@ -104,6 +104,8 @@ var errStatus = errors.New("qits-projects answered")
 type statusError struct {
 	status int
 	body   string
+	// code and message are the error body's; "" when it has none.
+	code, message string
 }
 
 func (e *statusError) Error() string {
@@ -140,7 +142,15 @@ func (c *ProjectsClient) do(ctx context.Context, method, path string, body, out 
 	defer res.Body.Close()
 	raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return &statusError{status: res.StatusCode, body: firstLine(raw)}
+		refused := &statusError{status: res.StatusCode, body: firstLine(raw)}
+		var said struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &said) == nil {
+			refused.code, refused.message = said.Code, said.Message
+		}
+		return refused
 	}
 	if out == nil {
 		return nil // the status is the answer
@@ -162,6 +172,16 @@ func statusOf(err error) int {
 	return 0
 }
 
+// noSuchItem tells whether err is qits-projects' 404 that names the work item
+// ref as missing: by its code, or, from a qits-projects that sends none, by
+// its exact sentence. Any other 404 (a wrong path, a proxy) says nothing of
+// the item (qits-4385).
+func noSuchItem(err error, ref string) bool {
+	var s *statusError
+	return errors.As(err, &s) && s.status == http.StatusNotFound &&
+		(s.code == "NO_SUCH_ENTITY" || s.code == "" && s.message == "Entity not found: "+ref)
+}
+
 func firstLine(raw []byte) string {
 	s := strings.TrimSpace(string(raw))
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -176,7 +196,7 @@ func (c *ProjectsClient) WorkItem(ctx context.Context, ref string) (WorkItem, bo
 	}
 	var w WorkItem
 	err := c.do(ctx, http.MethodGet, "/projects/api/work/"+url.PathEscape(ref), nil, &w)
-	if statusOf(err) == http.StatusNotFound {
+	if noSuchItem(err, ref) {
 		return WorkItem{}, false, nil
 	}
 	if err != nil {
@@ -190,8 +210,8 @@ func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Wai
 		return nil
 	}
 	err := c.do(ctx, http.MethodPost, "/projects/api/work/"+url.PathEscape(workID)+"/agent-waiting", w, nil)
-	if st := statusOf(err); st == http.StatusNotFound || st == http.StatusMethodNotAllowed {
-		// An older qits-projects, or an item it does not know: not retried.
+	if noSuchItem(err, workID) || statusOf(err) == http.StatusMethodNotAllowed {
+		// An item it does not know, or a qits-projects without the report: not retried.
 		c.absenceLogged.Store(true)
 		return nil
 	}

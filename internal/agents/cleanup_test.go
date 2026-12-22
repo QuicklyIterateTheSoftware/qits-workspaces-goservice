@@ -226,7 +226,8 @@ func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
 // Any other 404 says nothing of the agent: it stays, the check is made again, and once the daemon
 // names the agent as unknown it is removed (qits-4382).
 func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
-	for _, body := range []string{"404 page not found\n", `{"message":"No such endpoint"}`, ""} {
+	for _, body := range []string{"404 page not found\n", `{"message":"No such endpoint"}`, "",
+		`{"code":"AGENT_NOT_STARTED","message":"Agent x is not started in this workspace; POST agent-worktrees starts it"}`} {
 		e := newEnv(t)
 		id, _ := e.placed("w-misrouted", "go")
 		e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
@@ -249,6 +250,39 @@ func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
 		e.pass()
 		if e.row(id).State != store.AgentRemoved {
 			t.Fatalf("%q: an agent its daemon does not know was not removed after", body)
+		}
+	}
+}
+
+// A removal answered AGENT_NOT_STARTED removed nothing, and says the worktrees may be there: the agent
+// stays. NO_SUCH_AGENT, or the sentence of a daemon that sends no code, says there is nothing left to
+// remove (qits-4385).
+func TestARemovalOfAnAgentThatIsOnlyNotStartedRemovesNothing(t *testing.T) {
+	const notStarted = `"message":"Agent x is not started in this workspace; POST agent-worktrees starts it"}`
+	for body, removed := range map[string]bool{
+		`{"code":"AGENT_NOT_STARTED",` + notStarted: false,
+		`{"code":"NO_SUCH_AGENT",` + notStarted:     true,
+		`{` + notStarted:                            true,
+	} {
+		e := newEnv(t)
+		id, _ := e.placed("w-not-started", "go")
+		e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+		e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+			switch {
+			case strings.HasSuffix(c.path, "/cleanup-check"):
+				return answer(200, `{"clean":true}`), nil
+			case c.method == http.MethodDelete:
+				return answer(404, body), nil
+			}
+			return nil, nil
+		})
+		e.idleLongAgo(id)
+		e.pass()
+		if got := e.row(id).State == store.AgentRemoved; got != removed {
+			t.Errorf("%s: removed %v, want %v", body, got, removed)
+		}
+		if p := e.payloads(agents.EventCleanupDeferred); !removed && (len(p) != 1 || p[0]["reason"] != agents.DeferredRemovalUnanswered) {
+			t.Errorf("%s: deferred %v", body, p)
 		}
 	}
 }

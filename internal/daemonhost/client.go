@@ -147,21 +147,50 @@ const (
 	OutcomeBusy         Outcome = "BUSY"
 )
 
+// The codes of a daemon's 404 about an agent (qits-4385). Daemons before it send only a message.
+const (
+	// codeNoSuchAgent: the daemon holds no worktree and no standing record of the agent.
+	codeNoSuchAgent = "NO_SUCH_AGENT"
+	// codeAgentNotStarted: the daemon has not started the agent since it came up. The agent's
+	// worktrees may be there all the same, with unsaved work.
+	codeAgentNotStarted = "AGENT_NOT_STARTED"
+)
+
 // notStarted is what a daemon says of an agent it holds no worktree or no launch of.
 var notStarted = regexp.MustCompile(`^Agent \S+ is not started in this workspace\b`)
 
-// UnknownAgent tells whether an answer says the daemon does not know the agent. The daemon's 404s
-// carry no code, only a message, so its two messages for it are what is read: every released daemon,
-// the Java one too, sends them. Any other 404 (no such endpoint, a proxy's) says nothing of the agent
-// (qits-4382).
-func UnknownAgent(a *Answer) bool {
+// missingAgent reads a 404 about an agent: its code, and whether, without a code, its message is one of
+// the daemon's two for it. A code is believed before the message.
+func missingAgent(a *Answer) (code string, said bool) {
 	if a == nil || a.Status != http.StatusNotFound {
-		return false
+		return "", false
 	}
 	var e struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
-	return json.Unmarshal(a.Body, &e) == nil && (e.Message == "No such agent" || notStarted.MatchString(e.Message))
+	if json.Unmarshal(a.Body, &e) != nil {
+		return "", false
+	}
+	return e.Code, e.Code == "" && (e.Message == "No such agent" || notStarted.MatchString(e.Message))
+}
+
+// UnknownAgent tells whether an answer says the daemon cannot act on the agent: it holds nothing of it,
+// or has not started it. That is no word on its worktrees: AgentGone is. Any other 404 (no such
+// endpoint, a proxy's) says nothing of the agent (qits-4382).
+func UnknownAgent(a *Answer) bool {
+	code, said := missingAgent(a)
+	return said || code == codeNoSuchAgent || code == codeAgentNotStarted
+}
+
+// AgentGone tells whether an answer to a cleanup check or a removal says the daemon holds nothing of the
+// agent, so nothing can be lost with it. AGENT_NOT_STARTED never does. A daemon that sends no code says
+// "Agent <id> is not started in this workspace" for both; to these two calls, and to these only, every
+// released one, the Java one too, says it after it found no worktree and no standing record on disk.
+// Never ask this of a turn, an entity or an interrupt: there the sentence is only about the launch.
+func AgentGone(a *Answer) bool {
+	code, said := missingAgent(a)
+	return said || code == codeNoSuchAgent
 }
 
 // OutcomeOf reads an answer, close to DaemonAgentClient.outcomeOf: no answer, a 5xx or a 404 that

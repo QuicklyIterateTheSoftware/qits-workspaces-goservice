@@ -95,11 +95,11 @@ func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID strin
 	return cleanupAnswerOf(a.Status, a.Body)
 }
 
-// cleanupAnswerOf reads a cleanup check's answer: a 404 that names the agent
-// (daemonhost.UnknownAgent) is an unknown agent; anything else but a 200 that
+// cleanupAnswerOf reads a cleanup check's answer: a 404 that says the daemon
+// holds nothing of the agent (daemonhost.AgentGone) is an unknown agent; anything else but a 200 that
 // is a check reads as unreachable, with what happened.
 func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
-	if daemonhost.UnknownAgent(&daemonhost.Answer{Status: status, Body: body}) {
+	if daemonhost.AgentGone(&daemonhost.Answer{Status: status, Body: body}) {
 		return CleanupAnswer{UnknownAgent: true, Detail: "the daemon does not know the agent"}
 	}
 	if status == http.StatusNotFound {

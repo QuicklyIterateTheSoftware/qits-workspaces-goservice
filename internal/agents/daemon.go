@@ -243,7 +243,9 @@ func (s *Service) interruptOn(ctx context.Context, rowID int64, id uuid.UUID) (o
 }
 
 // removeOn removes the agent's worktrees; a 409 that says the harness is
-// busy is outcomeBusy.
+// busy is outcomeBusy. outcomeUnknownAgent is an agent the daemon holds
+// nothing of; one it has only not started may have worktrees, so its removal
+// is unanswered.
 func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force bool) outcome {
 	var q url.Values
 	if force {
@@ -255,6 +257,9 @@ func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force
 		if c, ok := cleanupCheckOf(a.Body); ok && c.busy {
 			return outcomeBusy
 		}
+	}
+	if o == outcomeUnknownAgent && !daemonhost.AgentGone(a) {
+		return outcomeUnreachable
 	}
 	return o
 }
@@ -293,7 +298,7 @@ func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) c
 	if err != nil || a == nil {
 		return cleanupAnswer{detail: "the daemon did not answer"}
 	}
-	if daemonhost.UnknownAgent(a) {
+	if daemonhost.AgentGone(a) {
 		return cleanupAnswer{unknownAgent: true}
 	}
 	if a.Status == http.StatusNotFound && messageOf(a.Body) == noSuchEndpoint {

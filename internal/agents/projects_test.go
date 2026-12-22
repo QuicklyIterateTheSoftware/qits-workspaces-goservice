@@ -38,13 +38,44 @@ func TestABrokenAnswerOfQitsProjectsIsAnError(t *testing.T) {
 	if err := c.ReportWaiting(ctx, "w", agents.Waiting{}); err != nil {
 		t.Error(err)
 	}
-	status = 404
-	if _, found, err := c.WorkItem(ctx, "qits-1"); err != nil || found {
-		t.Error("a 404 is a 404", found, err)
-	}
 	status, calls = 409, 0
 	if _, err := c.Block(ctx, "w", "why"); err == nil || calls != 2 {
 		t.Error("a refused block is said as a comment", calls, err)
+	}
+}
+
+// Only a 404 that names the item as missing, by its code or, from a qits-projects that sends none, by
+// its exact sentence, is an item that is not there. Any other 404 (a wrong path, a proxy) is an error,
+// for the item and for the waiting report (qits-4385).
+func TestOnlyA404ThatNamesTheWorkItemIsNoSuchItem(t *testing.T) {
+	status, body := 404, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &agents.ProjectsClient{URL: srv.URL}
+	for _, body = range []string{`{"message":"reworded","code":"NO_SUCH_ENTITY"}`, `{"code":"NO_SUCH_ENTITY"}`,
+		`{"message":"Entity not found: qits-1"}`} {
+		if _, found, err := c.WorkItem(t.Context(), "qits-1"); found || err != nil {
+			t.Errorf("item %q: found %v, %v", body, found, err)
+		}
+		if err := c.ReportWaiting(t.Context(), "qits-1", agents.Waiting{}); err != nil {
+			t.Errorf("report %q: %v", body, err)
+		}
+	}
+	for _, body = range []string{"", "404 page not found\n", `{"message":"Not Found"}`, `{"message":"Entity not found: qits-10"}`,
+		`{"message":"Entity not found: qits-1","code":"OTHER"}`} {
+		if _, found, err := c.WorkItem(t.Context(), "qits-1"); found || err == nil {
+			t.Errorf("item %q: found %v, no error", body, found)
+		}
+		if err := c.ReportWaiting(t.Context(), "qits-1", agents.Waiting{}); err == nil {
+			t.Errorf("report %q: no error", body)
+		}
+	}
+	status, body = 405, ""
+	if err := c.ReportWaiting(t.Context(), "qits-1", agents.Waiting{}); err != nil {
+		t.Error("a qits-projects without the report is tolerated", err)
 	}
 }
 

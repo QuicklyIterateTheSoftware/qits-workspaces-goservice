@@ -516,7 +516,7 @@ func TestA404ForAListedLeaseEndsNothing(t *testing.T) {
 	w, l := started(t, e)
 	before := row(t, e, w.ID)
 	e.System.Misroute(true)
-	if r := refusal(t, e.Service.Stop(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE"); !strings.Contains(r.Message, "still lists") {
+	if r := refusal(t, e.Service.Stop(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE"); !strings.Contains(r.Message, "qits-system answered 404") {
 		t.Fatalf("message %q", r.Message)
 	}
 	refusal(t, e.Service.Delete(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE")
@@ -993,6 +993,10 @@ func TestCleanupAnswers(t *testing.T) {
 		{404, `{"message":"No such agent"}`, true, "the daemon does not know the agent"},
 		{404, `{"message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"}`, true,
 			"the daemon does not know the agent"},
+		{404, `{"code":"NO_SUCH_AGENT","message":"reworded"}`, true, "the daemon does not know the agent"},
+		// Its worktrees may hold unsaved work, whatever the sentence (qits-4385).
+		{404, `{"code":"AGENT_NOT_STARTED","message":"Agent 0190f0a0-0000-7000-8000-000000000001 is not started in this workspace; POST agent-worktrees starts it"}`, false,
+			"the daemon answered 404"},
 		{404, `404 page not found`, false, "the daemon answered 404"},
 		{404, `{"message":"no agent"}`, false, "the daemon answered 404"},
 		{404, `{"message":"No such endpoint"}`, false, "the daemon has no cleanup check (404 No such endpoint)"},

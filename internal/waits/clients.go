@@ -114,12 +114,39 @@ var refGrammar = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$`)
 // pathRef tells whether ref may be a path segment of a lookup.
 func pathRef(ref string) bool { return refGrammar.MatchString(ref) }
 
+// The codes qits-projects and qits-release name a missing subject with
+// (qits-4385). Versions before it send only the sentence.
+const (
+	codeNoSuchEntity         = "NO_SUCH_ENTITY"
+	codeNoSuchReleaseRequest = "NO_SUCH_RELEASE_REQUEST"
+	codeNoSuchStepRun        = "NO_SUCH_STEP_RUN"
+)
+
+// noEntity is qits-projects' sentence for a work item it does not know.
+func noEntity(ref string) string { return "Entity not found: " + ref }
+
+// namesMissing tells whether a 404's body names the subject as missing: by
+// code, or, when it has no code, by the exact sentence. Any other 404 (a wrong
+// path, a proxy) says nothing of the subject (qits-4382).
+func namesMissing(raw []byte, code, sentence string) bool {
+	var said struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	return json.Unmarshal(raw, &said) == nil && (said.Code == code || said.Code == "" && said.Message == sentence)
+}
+
+// work reads a work item. Its status is 404 only for an item that is not
+// there; a 404 that does not name the item is an error.
 func (c *ProjectsClient) work(ctx context.Context, ref string) (int, *workItemAnswer, error) {
 	if !pathRef(ref) {
 		// No such item can exist: answered as qits-projects would, without a call.
 		return http.StatusNotFound, nil, nil
 	}
 	status, raw, err := doJSON(ctx, c.HTTP, http.MethodGet, c.base()+"/projects/api/work/"+url.PathEscape(ref), nil)
+	if err == nil && status == http.StatusNotFound && !namesMissing(raw, codeNoSuchEntity, noEntity(ref)) {
+		err = fmt.Errorf("qits-projects answered 404 for the work item %s.", ref)
+	}
 	if err != nil || status != http.StatusOK {
 		return status, nil, err
 	}
@@ -130,8 +157,8 @@ func (c *ProjectsClient) work(ctx context.Context, ref string) (int, *workItemAn
 	return status, &w, nil
 }
 
-// FindWorkItem is Java HttpWorkItemLookup: a 404 or an answer with no id is
-// not found.
+// FindWorkItem is Java HttpWorkItemLookup: a 404 that names the item as
+// missing, or an answer with no id, is not found.
 func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
 	status, w, err := c.work(ctx, ref)
 	if err != nil {
@@ -148,18 +175,22 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: w.ProjectID}, true, nil
 }
 
-// ReportWaiting is Java HttpAgentWaitingReporter: 404 and 405 are a
-// qits-projects that does not know the item or the API, and not retried.
+// ReportWaiting is Java HttpAgentWaitingReporter: a 404 that names the item
+// and a 405 are a qits-projects that does not know the item or the API, and no
+// failure. Any other 404 is one (qits-4385).
 func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Waiting) error {
 	if !pathRef(workID) {
 		return fmt.Errorf("%q is not a work item id; not reported", bounded(workID, maxEcho))
 	}
-	status, _, err := doJSON(ctx, c.HTTP, http.MethodPost,
+	status, raw, err := doJSON(ctx, c.HTTP, http.MethodPost,
 		c.base()+"/projects/api/work/"+url.PathEscape(workID)+"/agent-waiting", w)
 	if err != nil {
 		return err
 	}
-	if status/100 != 2 && status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+	if status == http.StatusNotFound && namesMissing(raw, codeNoSuchEntity, noEntity(workID)) {
+		return nil
+	}
+	if status/100 != 2 && status != http.StatusMethodNotAllowed {
 		return fmt.Errorf("qits-projects answered %d to work item %s's agent-waiting report", status, workID)
 	}
 	return nil
@@ -273,23 +304,18 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string)
 }
 
 // get is one call with every failure as one sentence naming the provider
-// and the subject. gone is the message the provider names the subject as
-// missing with: qits-projects and qits-release send no code for it. Only a 404
-// that says it is NotFound, which ends the wait; any other 404 (a wrong path,
-// a proxy) is a failure that is asked again (qits-4382). "" when the provider
-// never says so.
-func (r *HTTPResolver) get(ctx context.Context, provider, subject, u, gone string, into any) error {
+// and the subject. code and gone are the code and the sentence the provider
+// names the subject as missing with (namesMissing). Only a 404 that says it is
+// NotFound, which ends the wait; any other 404 (a wrong path, a proxy) is a
+// failure that is asked again (qits-4382). Both are "" when the provider never
+// says so.
+func (r *HTTPResolver) get(ctx context.Context, provider, subject, u, code, gone string, into any) error {
 	status, raw, err := doJSON(ctx, r.HTTP, http.MethodGet, u, nil)
 	if err != nil {
 		return fmt.Errorf("%s did not answer for the %s: %s", provider, subject, describe(err))
 	}
-	if status == http.StatusNotFound && gone != "" {
-		var said struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(raw, &said) == nil && said.Message == gone {
-			return NotFound(provider + " knows no " + subject + ".")
-		}
+	if status == http.StatusNotFound && code != "" && namesMissing(raw, code, gone) {
+		return NotFound(provider + " knows no " + subject + ".")
 	}
 	if status/100 != 2 {
 		return fmt.Errorf("%s answered %d for the %s.", provider, status, subject)
@@ -336,7 +362,7 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
 		"/release-requests/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-release", "release request "+ref, u,
-		"No release request "+ref+" in project "+projectID+".", &answer); err != nil {
+		codeNoSuchReleaseRequest, "No release request "+ref+" in project "+projectID+".", &answer); err != nil {
 		return nil, err
 	}
 	q := answer.Request
@@ -353,7 +379,7 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 		return nil, NotFound("qits-projects knows no work item " + ref + ".")
 	}
 	u := strings.TrimRight(r.ProjectsURL, "/") + "/projects/api/work/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-projects", "work item "+ref, u, "Entity not found: "+ref, &w); err != nil {
+	if err := r.get(ctx, "qits-projects", "work item "+ref, u, codeNoSuchEntity, noEntity(ref), &w); err != nil {
 		return nil, err
 	}
 	if w.ID == "" {
@@ -389,7 +415,7 @@ func (r *HTTPResolver) stepRun(ctx context.Context, ref, projectID string) (*Res
 	}
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
 		"/steps/" + url.PathEscape(ref)
-	if err := r.get(ctx, "qits-release", "step run "+ref, u, "No step run "+ref+" here.", &answer); err != nil {
+	if err := r.get(ctx, "qits-release", "step run "+ref, u, codeNoSuchStepRun, "No step run "+ref+" here.", &answer); err != nil {
 		return nil, err
 	}
 	run := answer.Step
@@ -447,7 +473,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Reso
 	}
 	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/branch-deliveries?" + q.Encode()
 	// A branch it does not follow is a 200 with no deliveries, never a 404.
-	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, "", &answer); err != nil {
+	if err := r.get(ctx, "qits-release", "deliveries of branch "+ref, u, "", "", &answer); err != nil {
 		return nil, err
 	}
 	if answer == nil || answer.Deliveries == nil {
