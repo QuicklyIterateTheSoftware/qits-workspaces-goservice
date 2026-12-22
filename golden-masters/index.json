@@ -1675,6 +1675,45 @@
       ]
     },
     {
+      "name": "an agent holding a commissioned token",
+      "slug": "an-agent-holding-a-commissioned-token",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/renew-token",
+          "body": {
+            "force": false
+          },
+          "status": 200,
+          "file": "an-agent-holding-a-commissioned-token/renewAgentToken.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "an agent in the middle of a turn",
       "slug": "an-agent-in-the-middle-of-a-turn",
       "params": {
