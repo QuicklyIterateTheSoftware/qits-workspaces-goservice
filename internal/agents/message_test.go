@@ -160,6 +160,8 @@ func (k *talk) hookAt(hook string, at time.Time) {
 		state, awaiting = agents.ActivityIdle, ptr(true)
 	case "dialog":
 		hook, state, awaiting = "Notification", agents.ActivityWaiting, ptr(true)
+	case "grace over": // the background work of an idle agent took too long
+		hook, state, awaiting = "Stop", agents.ActivityWaiting, ptr(true)
 	case "idle_prompt":
 		hook, state, awaiting = "Notification", agents.ActivityWaiting, nil
 	}
@@ -425,6 +427,15 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		k.on("Stop")
 		k.wantSaid("more")
 		k.wantTicket(true, unheardLabel)
+	})
+	t.Run("a grace that is over is no dialog", func(t *testing.T) {
+		k := newTalk(t, true)
+		k.on("idle_prompt")
+		k.on("grace over")
+		k.deliver("more")
+		k.wantSaid("more")
+		k.on("UserPromptSubmit")
+		k.wantPending("")
 	})
 	t.Run("a refusal is no try", func(t *testing.T) {
 		k := newTalk(t, true)

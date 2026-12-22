@@ -69,6 +69,7 @@ type agentEntry struct {
 	activityEntry
 	backgroundWork bool
 	awaitingInput  *bool
+	dialog         bool      // its last frame is the notice of an open dialog
 	idleAt         time.Time // when its last IDLE frame came
 }
 
@@ -92,7 +93,7 @@ func (a *activity) expired(e activityEntry, now time.Time) bool {
 }
 
 // record keeps a frame's state and tells whether the row's rollup flipped.
-func (a *activity) record(rowID int64, commandID, agentID, state string, backgroundWork bool, awaitingInput *bool) bool {
+func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool) bool {
 	now := a.now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -108,7 +109,8 @@ func (a *activity) record(rowID int64, commandID, agentID, state string, backgro
 			if state == ActivityIdle {
 				idleAt = now
 			}
-			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput, idleAt: idleAt}
+			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
+				dialog: isDialog(state, hook, awaitingInput), idleAt: idleAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
@@ -193,12 +195,18 @@ func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
 	return a.byAgent[keyOf(agent)].idleAt
 }
 
+// isDialog: the frame tells of a dialog. A daemon also reports a turn whose background work took too
+// long as a Stop that is WAITING and awaits input; there the prompt is open, and no dialog.
+func isDialog(state, hook string, awaitingInput *bool) bool {
+	return hook == hookNotification && state == ActivityWaiting && awaitingInput != nil && *awaitingInput
+}
+
 // dialog: the agent waits for an answer that only a person can give.
 func (a *activity) dialog(agent store.AgentWorktree) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e, ok := a.byAgent[keyOf(agent)]
-	return ok && e.state == ActivityWaiting && e.awaitingInput != nil && *e.awaitingInput
+	return ok && e.dialog
 }
 
 // reportedOf is the state as people read it (qits-1601): an idle agent whose

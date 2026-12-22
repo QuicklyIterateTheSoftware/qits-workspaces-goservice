@@ -71,7 +71,7 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 		if m.AwaitingInput != nil {
 			awaiting = ptr(*m.AwaitingInput)
 		}
-		flipped = s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, m.BackgroundWork != nil && *m.BackgroundWork, awaiting)
+		flipped = s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting)
 	}
 	if agentID != "" {
 		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken

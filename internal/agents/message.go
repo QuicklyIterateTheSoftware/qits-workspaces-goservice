@@ -43,6 +43,8 @@ const (
 
 	hookPrompt = "UserPromptSubmit"
 	hookStop   = "Stop"
+
+	hookNotification = "Notification"
 )
 
 // daemonSeen is what the current connection of a workspace's daemon showed.

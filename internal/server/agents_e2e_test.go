@@ -200,6 +200,12 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 		t.Fatalf("started: %+v", v)
 	}
 
+	// Its session takes the instruction, as a Claude session reports it.
+	working := false
+	daemon.Send(t, daemonproto.AgentActivity{CommandID: daemonproto.S("cmd-1"), SessionID: daemonproto.S("session-1"),
+		State: daemonproto.S(agents.ActivityBusy), HookEvent: daemonproto.S("UserPromptSubmit"), At: time.Now().UnixMilli(),
+		AgentID: daemonproto.S(agent.AgentID), AwaitingInput: &working})
+
 	// It ends its turn and waits for input.
 	waiting, at := true, time.Now().UnixMilli()
 	daemon.Send(t, daemonproto.AgentActivity{CommandID: daemonproto.S("cmd-1"), SessionID: daemonproto.S("session-1"),
