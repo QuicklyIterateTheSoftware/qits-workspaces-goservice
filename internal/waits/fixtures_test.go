@@ -162,7 +162,7 @@ func (a *fakeAgents) Reevaluate(_ context.Context, ids []uuid.UUID) {
 	a.mu.Unlock()
 }
 func (a *fakeAgents) UnheardLabel(store.AgentWorktree) string { return a.unheard }
-func (a *fakeAgents) kicked() int { a.mu.Lock(); defer a.mu.Unlock(); return a.kicks }
+func (a *fakeAgents) kicked() int                             { a.mu.Lock(); defer a.mu.Unlock(); return a.kicks }
 
 type report struct {
 	workID string

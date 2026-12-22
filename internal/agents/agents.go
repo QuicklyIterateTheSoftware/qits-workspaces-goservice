@@ -169,10 +169,10 @@ type Service struct {
 	pendingSince           map[uuid.UUID]time.Time
 	factsAt                map[uuid.UUID]time.Time // when a daemon last got an agent's entity facts
 	lastRefusal            map[uuid.UUID]string
-	daemons                map[int64]daemonSeen     // the connected daemons
-	told                   map[uuid.UUID]string     // what a daemon answered last of an agent's message
-	labelled               map[uuid.UUID]string     // the UnheardLabel qits-projects was told last
-	unheardRaised          map[uuid.UUID]uuid.UUID  // the message whose alarm was raised
+	daemons                map[int64]daemonSeen    // the connected daemons
+	told                   map[uuid.UUID]string    // what a daemon answered last of an agent's message
+	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
+	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
 	requeued               map[uuid.UUID]backoff
 	slotStarts             map[int64]backoff
