@@ -141,8 +141,11 @@ func (s *System) create(w http.ResponseWriter, r *http.Request) {
 	}
 	spec := req.Spec
 	l := &leases.Lease{ID: uuid.NewString(), SlotType: req.SlotType, OwnerApp: lifecycle.OwnerApp, OwnerRef: req.OwnerRef,
-		ProjectID: req.ProjectID, WorkKey: req.WorkKey, State: leases.StateQueued, Spec: &spec,
+		ProjectID: req.ProjectID, WorkKey: req.WorkKey, Holder: req.Holder, State: leases.StateQueued, Spec: &spec,
 		Detail: QueuedDetail, RequestedAt: time.Now().UTC(), Generation: 1}
+	if req.SlotType == leases.SlotAdhoc {
+		l.Detail = "" // it waits for its holder, not for a target
+	}
 	s.Leases = append(s.Leases, l)
 	answer(w, 201, l)
 }
@@ -362,6 +365,14 @@ type Daemons struct {
 	mu      sync.Mutex
 	Live    map[int64]lifecycle.DaemonInfo
 	Answers map[string]lifecycle.CleanupAnswer
+	Dropped []int64
+}
+
+func (d *Daemons) Drop(rowID int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Dropped = append(d.Dropped, rowID)
+	delete(d.Live, rowID)
 }
 
 func (d *Daemons) Connect(info lifecycle.DaemonInfo) {
@@ -476,7 +487,7 @@ func Settings() config.Lifecycle {
 		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
-		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, ProvisionTimeout: 5 * time.Second,
+		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, ProvisionTimeout: 5 * time.Second,
 	}
 }
 

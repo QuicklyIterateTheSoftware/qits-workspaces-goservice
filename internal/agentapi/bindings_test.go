@@ -52,16 +52,22 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			if code, _ := s.do(r.Method, path, stranger, nil); code != http.StatusForbidden {
 				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
 			}
+			if r.Task == "qits-4755" {
+				if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
+					t.Errorf("%s as an admin without a person's sign-in: %d", r.Pattern(), code)
+				}
+				continue
+			}
 			if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
 				code == http.StatusUnauthorized {
 				t.Errorf("%s as an admin: %d %s", r.Pattern(), code, body)
 			}
 		}
 	}
-	if n != 17 {
-		t.Fatalf("%d built routes, want 17", n)
+	if n != 23 {
+		t.Fatalf("%d built routes, want 23", n)
 	}
-	if len(built) != 17 {
+	if len(built) != 23 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }

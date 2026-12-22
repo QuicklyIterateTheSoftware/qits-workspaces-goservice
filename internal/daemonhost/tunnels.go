@@ -40,10 +40,12 @@ var ErrNoTunnel = errors.New("daemonhost: the workspace daemon has no tunnel")
 type DialBack struct {
 	TokenBound   bool
 	BoundSubject string
+	// Bearer is what every call through the tunnel presents to the daemon.
+	Bearer string
 }
 
-// DialBacks reads a workspace's DialBack off its row, when a tunnel opens.
-type DialBacks func(ctx context.Context, workspaceID int64) DialBack
+// DialBacks reads a workspace's DialBack off its row, when a tunnel opens. An error opens none.
+type DialBacks func(ctx context.Context, workspaceID int64) (DialBack, error)
 
 // Tunnels is the service's end of the reverse tunnel (WorkspaceTunnels).
 //
@@ -74,6 +76,15 @@ type parked struct {
 type tunnel struct {
 	connectedAt time.Time
 	transport   *http.Transport
+	bearer      string
+}
+
+// RoundTrip sends r with the daemon's bearer, whatever the caller put there: it is the only place
+// that knows which secret this workspace's daemon has.
+func (t *tunnel) RoundTrip(r *http.Request) (*http.Response, error) {
+	out := r.Clone(r.Context())
+	out.Header.Set("Authorization", "Bearer "+t.bearer)
+	return t.transport.RoundTrip(out)
 }
 
 // NewTunnels returns the tunnels of the registry's daemons.
@@ -95,8 +106,8 @@ func (t *Tunnels) capable(workspaceID int64) (Info, bool) {
 	return info, ok && info.CapabilityVersion >= daemonproto.TunnelCapabilityVersion
 }
 
-// Transport returns the round tripper that reaches the workspace's daemon through its tunnel,
-// or ErrNoTunnel. Use it for this workspace only: it is closed with the daemon connection.
+// Transport returns the round tripper that reaches the workspace's daemon through its tunnel and
+// presents its bearer, or ErrNoTunnel. Use it for this workspace only: it is closed with the daemon connection.
 func (t *Tunnels) Transport(ctx context.Context, workspaceID int64) (http.RoundTripper, error) {
 	info, ok := t.capable(workspaceID)
 	t.mu.Lock()
@@ -111,7 +122,7 @@ func (t *Tunnels) Transport(ctx context.Context, workspaceID int64) (http.RoundT
 	}
 	if existing != nil && existing.connectedAt.Equal(info.ConnectedAt) {
 		t.mu.Unlock()
-		return existing.transport, nil
+		return existing, nil
 	}
 	t.mu.Unlock()
 	if existing != nil {
@@ -119,9 +130,12 @@ func (t *Tunnels) Transport(ctx context.Context, workspaceID int64) (http.RoundT
 	}
 	dialBack := DialBack{}
 	if t.dialBacks != nil {
-		dialBack = t.dialBacks(ctx, workspaceID)
+		var err error
+		if dialBack, err = t.dialBacks(ctx, workspaceID); err != nil {
+			return nil, err
+		}
 	}
-	fresh := &tunnel{connectedAt: info.ConnectedAt}
+	fresh := &tunnel{connectedAt: info.ConnectedAt, bearer: dialBack.Bearer}
 	fresh.transport = &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -133,11 +147,11 @@ func (t *Tunnels) Transport(ctx context.Context, workspaceID int64) (http.RoundT
 	t.mu.Lock()
 	if cur := t.transports[workspaceID]; cur != nil && cur.connectedAt.Equal(info.ConnectedAt) {
 		t.mu.Unlock()
-		return cur.transport, nil // another request opened it first
+		return cur, nil // another request opened it first
 	}
 	t.transports[workspaceID] = fresh
 	t.mu.Unlock()
-	return fresh.transport, nil
+	return fresh, nil
 }
 
 // dial asks the daemon for a stream and waits for it to dial back.

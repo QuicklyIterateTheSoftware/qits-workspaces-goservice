@@ -284,6 +284,9 @@ type fakeLife struct {
 	discards  []int64
 	removed   []string
 	createErr error
+	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers.
+	adhocStarts, adhocStops, adhocDiscards []int64
+	startErr                               error
 }
 
 func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
@@ -356,6 +359,56 @@ func (f *fakeLife) AnnounceRemoved(_ context.Context, rowID int64, _, why string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removed = append(f.removed, fmt.Sprintf("%d:%s", rowID, why))
+}
+
+func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+}
+
+// StartAdhoc leaves a live lease alone, else gives the row a new one to claim.
+func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
+	f.mu.Lock()
+	f.adhocStarts = append(f.adhocStarts, id)
+	err := f.startErr
+	f.mu.Unlock()
+	if err != nil {
+		return store.Workspace{}, err
+	}
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil || (w.LeaseID != nil && w.RuntimeStatus != store.RuntimeFailed) {
+		return w, err
+	}
+	w.LeaseID, w.RuntimeStatus, w.QueuedAt = ptr(uuid.New()), store.RuntimeQueued, ptr(time.Now())
+	if _, err := f.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+		return w, err
+	}
+	return f.q.GetWorkspace(ctx, id)
+}
+
+func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
+	f.mu.Lock()
+	f.adhocStops = append(f.adhocStops, id)
+	f.mu.Unlock()
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil
+	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
+	return err
+}
+
+func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, result string) error {
+	f.mu.Lock()
+	f.adhocDiscards = append(f.adhocDiscards, id)
+	f.mu.Unlock()
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	w.Status, w.RuntimeStatus, w.LeaseID, w.ResolvedAt, w.Result = store.WorkspaceAbandoned, store.RuntimeStopped, nil, ptr(time.Now()), &result
+	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
+	return err
 }
 
 func (f *fakeLife) Logins() *lifecycle.Logins { return nil }
@@ -569,6 +622,10 @@ type fakeProjects struct {
 	waiting []waitingReport
 	blocks  []string
 	down    bool
+	// What ListProjects, Repositories and ListAssignedWork answer.
+	decls    []agents.ProjectDecl
+	repos    []lifecycle.Repository
+	assigned map[string][]agents.WorkItem
 }
 
 type waitingReport struct {
@@ -606,7 +663,7 @@ func (f *fakeProjects) Block(_ context.Context, workID, reason string) (string, 
 }
 
 func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return nil, nil
+	return f.repos, nil
 }
 
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
@@ -614,11 +671,15 @@ func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) 
 }
 
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
-	return nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.decls, nil
 }
 
-func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
-	return nil, nil
+func (f *fakeProjects) ListAssignedWork(_ context.Context, _, name string) ([]agents.WorkItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.assigned[name], nil
 }
 
 func (f *fakeProjects) reports() []waitingReport {

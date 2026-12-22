@@ -41,12 +41,13 @@ const (
 type StartRequest struct {
 	AgentID       string            `json:"agentId"`
 	Standing      bool              `json:"standing,omitempty"`
+	Adhoc         bool              `json:"adhoc,omitempty"`
 	WorkID        string            `json:"workId,omitempty"`
 	EntityID      *string           `json:"entityId"`
 	WrapperBranch string            `json:"wrapperBranch,omitempty"`
 	Harness       string            `json:"harness"`
 	Env           map[string]string `json:"env"`
-	Surface       string            `json:"surface"`
+	Surface       string            `json:"surface,omitempty"`
 	Mode          string            `json:"mode"`
 	SessionID     *string           `json:"sessionId,omitempty"`
 	Restorable    bool              `json:"restorable,omitempty"`

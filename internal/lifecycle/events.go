@@ -163,6 +163,9 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) string {
 	s.mu.Unlock()
 	defer s.forgetProvisionSlot(rowID, slot)
 	connect, total := s.Settings.ProvisionConnectTimeout, s.Settings.ProvisionTimeout
+	if row, err := s.q.GetWorkspace(ctx, rowID); err == nil && row.Adhoc && s.Settings.AdhocConnectTimeout > 0 {
+		connect = s.Settings.AdhocConnectTimeout
+	}
 	if s.Registry.Connected(rowID) {
 		slot.once.Do(func() { close(slot.connected) })
 	}

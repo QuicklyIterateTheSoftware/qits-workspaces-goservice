@@ -124,7 +124,7 @@ func TestLifecycleDefaults(t *testing.T) {
 		l.ReleaseURL != "https://release.qits.example.test" || l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
 		!l.AutoPush || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
-		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second {
+		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute {
 		t.Fatalf("defaults: %+v", l)
 	}
 	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")

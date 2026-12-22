@@ -8,6 +8,7 @@
 //   - scheduler.go, placement.go, drive.go, cleanup.go: the scheduler pass
 //     and its steps;
 //   - frames.go, activity.go: what the daemons report;
+//   - adhoc.go: the agents a person leads on their own machine;
 //   - attention.go: why an agent needs a person;
 //   - events.go: the Agent* events; views.go: the API's AgentDto;
 //   - daemon.go, projects.go, tokens.go: the calls to the daemon,
@@ -45,6 +46,11 @@ type Lifecycle interface {
 	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	Start(ctx context.Context, id int64) (string, error)
+	// The ad-hoc workspaces' own verbs (qits-4755): the ones beside refuse them.
+	CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error)
+	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
+	StopAdhoc(ctx context.Context, id int64, by string) error
+	DiscardAdhoc(ctx context.Context, id int64, result string) error
 	Stop(ctx context.Context, id int64, by string) error
 	Discard(ctx context.Context, id int64, result string) error
 	AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string)
@@ -150,6 +156,8 @@ type Service struct {
 
 	// standingLock is held for a whole standing reconcile pass.
 	standingLock sync.Mutex
+	// adhocLock is held while an ad-hoc workspace or its agents are changed.
+	adhocLock sync.Mutex
 
 	activity *activity
 	sink     *sink
@@ -171,6 +179,8 @@ type Service struct {
 	unresolvedPushes       []pendingPush
 	provisionFailures      map[string][]time.Time
 	provisionAlarmedAt     map[string]time.Time
+	// adhocExits is the last command of an ad-hoc agent that ended before its row named it.
+	adhocExits map[uuid.UUID]string
 }
 
 type backoff struct {
@@ -185,6 +195,7 @@ type unaskedExit struct {
 
 type pendingPush struct {
 	agentID                uuid.UUID
+	rowID                  int64
 	repositoryName, branch string
 	sha                    *string
 	pushedAt               time.Time
@@ -234,6 +245,7 @@ func New(s *Service) *Service {
 	s.lastSlotRemovalFailure = map[int64]string{}
 	s.provisionFailures = map[string][]time.Time{}
 	s.provisionAlarmedAt = map[string]time.Time{}
+	s.adhocExits = map[uuid.UUID]string{}
 	return s
 }
 

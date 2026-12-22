@@ -51,19 +51,20 @@ type Host struct {
 	Client   *Client
 
 	queries *store.Queries
+	token   string
 	log     *slog.Logger
 }
 
 // New builds the host on the service's database. token is the bearer every call into a daemon
-// presents (QITS_WORKSPACE_DAEMON_API_TOKEN).
+// presents (QITS_WORKSPACE_DAEMON_API_TOKEN). An ad-hoc workspace's daemon has its own instead.
 func New(db store.DBTX, token string, log *slog.Logger) *Host {
 	if log == nil {
 		log = slog.Default()
 	}
-	h := &Host{queries: store.New(db), log: log}
+	h := &Host{queries: store.New(db), token: token, log: log}
 	h.Registry = NewRegistry(log)
 	h.Tunnels = NewTunnels(h.Registry, h.dialBack, log)
-	h.Client = &Client{Tunnels: h.Tunnels, Token: token}
+	h.Client = &Client{Tunnels: h.Tunnels}
 	return h
 }
 
@@ -89,14 +90,35 @@ func BoundSubjectOf(w store.Workspace) string {
 	return *w.CommissionedTokenSubject
 }
 
-// dialBack reads who may dial back for a workspace's streams. A row that cannot be read is
-// nonce-only, as in Java.
-func (h *Host) dialBack(ctx context.Context, workspaceID int64) DialBack {
-	w, err := h.queries.FindActiveWorkspace(ctx, workspaceID)
-	if err != nil || w.CommissionedTokenID == nil || strings.TrimSpace(*w.CommissionedTokenID) == "" {
-		return DialBack{}
+// dialBack reads who may dial back for a workspace's streams, and the bearer its daemon wants. A
+// workspace with no row or no token is nonce-only, as in Java.
+//
+// An ad-hoc workspace's daemon runs on a person's machine (qits-4755): it is only called while the
+// row holds its token, and only with that workspace's own secret. A row that cannot be read may be
+// one, so it opens no tunnel: the service's token must not go there.
+func (h *Host) dialBack(ctx context.Context, workspaceID int64) (DialBack, error) {
+	w, err := h.queries.GetWorkspace(ctx, workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DialBack{Bearer: h.token}, nil
 	}
-	return DialBack{TokenBound: true, BoundSubject: daemonproto.V(w.CommissionedTokenSubject)}
+	if err != nil {
+		return DialBack{}, err
+	}
+	subject := ""
+	if w.Status == store.WorkspaceActive {
+		subject = BoundSubjectOf(w)
+	}
+	if w.Adhoc {
+		own := daemonproto.V(w.DaemonApiToken)
+		if subject == "" || own == "" {
+			return DialBack{}, ErrNoTunnel
+		}
+		return DialBack{TokenBound: true, BoundSubject: subject, Bearer: own}, nil
+	}
+	if w.Status != store.WorkspaceActive || strings.TrimSpace(daemonproto.V(w.CommissionedTokenID)) == "" {
+		return DialBack{Bearer: h.token}, nil
+	}
+	return DialBack{TokenBound: true, BoundSubject: subject, Bearer: h.token}, nil
 }
 
 // agentOnly reports whether the caller is judged as an agent: qits:agent without qits:system.

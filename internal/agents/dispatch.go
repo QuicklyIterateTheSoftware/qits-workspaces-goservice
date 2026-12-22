@@ -442,7 +442,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		}
 		before = row.RunState
 		s.appendTurn(&row, said, compactFirst)
-		if row.RunState == store.RunStopped && by != "" {
+		if row.RunState == store.RunStopped && by != "" && !isAdhoc(row) {
 			row.RunState = resumeState(row)
 			s.resumedAt(&row)
 		}
@@ -453,6 +453,10 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		return Delivery{}, err
 	}
 	agentID := ptr(id.String())
+	if a.RunState == store.RunStopped && isAdhoc(a) {
+		return Delivery{AgentID: agentID, Delivered: true, Detail: "A person leads this agent on their own machine and it is " +
+			"STOPPED; this turn waits until that person starts it."}, nil
+	}
 	if a.RunState == store.RunStopped {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "The agent is STOPPED; this turn waits on it until a person " +
 			"prompts or restarts it, or its item is dispatched again."}, nil
@@ -483,6 +487,11 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 
 // Stop stops the agent: its harness stops, its worktree and slot stay.
 func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
+	if a, found, err := s.getAgent(ctx, id); err != nil {
+		return Agent{}, err
+	} else if err := refuseAdhoc(a); found && err != nil {
+		return Agent{}, err
+	}
 	if _, err := s.stopWhen(ctx, id, by, nil); err != nil {
 		return Agent{}, err
 	}
@@ -537,6 +546,9 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	}
 	if a.State == store.AgentRemoved {
 		return Agent{}, conflict(CodeRemoved, "The agent was removed.")
+	}
+	if err := refuseAdhoc(a); err != nil {
+		return Agent{}, err
 	}
 	switch a.RunState {
 	case store.RunQueued:
@@ -609,6 +621,9 @@ func (s *Service) restartRunning(ctx context.Context, a store.AgentWorktree, by 
 func (s *Service) Interrupt(ctx context.Context, id uuid.UUID, by string) (Interrupt, error) {
 	a, err := s.require(ctx, id)
 	if err != nil {
+		return Interrupt{}, err
+	}
+	if err := refuseAdhoc(a); err != nil {
 		return Interrupt{}, err
 	}
 	if a.State == store.AgentRemoved || a.RunState != store.RunRunning || a.CommandID == nil || a.WorkspaceID == nil {
@@ -783,6 +798,9 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 			return err
 		}
 		for _, r := range rows {
+			if isAdhoc(r) {
+				continue // its person goes on with the branch, or removes it
+			}
 			a, found, err := lockAgent(ctx, q, r.ID)
 			if err != nil {
 				return err
@@ -835,22 +853,34 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if isStanding(a) && a.State == store.AgentActive && !force {
 		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
+	if err := refuseAdhoc(a); err != nil {
+		return Agent{}, err
+	}
+	if err := s.discard(ctx, a, force, by); err != nil {
+		return Agent{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// discard is Discard past its checks of who may.
+func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool, by string) error {
+	id := a.ID
 	harnessStopped := false
 	if a.WorkspaceID != nil && s.Daemon != nil {
 		answer := s.checkCleanup(ctx, *a.WorkspaceID, id)
 		if !force {
 			switch {
 			case answer.unread:
-				return Agent{}, conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
+				return conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
 					". Discard with force to remove the agent anyway.")
 			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
-				return Agent{}, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
+				return conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
-				return Agent{}, conflict(CodeBusy, "The agent's harness is still working in the background (a subagent, a monitor "+
+				return conflict(CodeBusy, "The agent's harness is still working in the background (a subagent, a monitor "+
 					"or a background shell); discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
-				return Agent{}, conflict(CodeLeftoverWork, "The agent's worktrees hold work that never reached the git host: "+
+				return conflict(CodeLeftoverWork, "The agent's worktrees hold work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")
 			}
 		}
@@ -860,7 +890,7 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	}
 	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
 	s.Kick()
-	return s.Get(ctx, id)
+	return nil
 }
 
 // leftOnAStoppedSlot: an OBSOLETE agent whose slot is down, which nothing
@@ -952,7 +982,16 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved {
 		return
 	}
-	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a))
+	refs, named := gitRefsOf(a), a.GitRefs
+	if isAdhoc(a) {
+		if refs, err = s.namedRefs(ctx, a); err != nil {
+			s.warn("mint", err)
+			return
+		}
+		raw, _ := json.Marshal(refs)
+		named = ptr(string(raw))
+	}
+	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), refs)
 	if err != nil {
 		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
 		return
@@ -964,6 +1003,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 			return err
 		}
 		row.CommissionedTokenID, row.CommissionedTokenSubject, row.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
+		row.GitRefs = named
 		stored = true
 		return update(ctx, q, row)
 	})

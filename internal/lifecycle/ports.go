@@ -93,6 +93,8 @@ type Registry interface {
 	Info(rowID int64) (DaemonInfo, bool)
 	// All are every connected daemon.
 	All() []DaemonInfo
+	// Drop closes row rowID's daemon socket, when one is open.
+	Drop(rowID int64)
 }
 
 // DaemonEvents is what the registry tells the lifecycle. *Service is one:
@@ -165,6 +167,7 @@ type NoDaemons struct{}
 func (NoDaemons) Connected(int64) bool          { return false }
 func (NoDaemons) Info(int64) (DaemonInfo, bool) { return DaemonInfo{}, false }
 func (NoDaemons) All() []DaemonInfo             { return nil }
+func (NoDaemons) Drop(int64)                    {}
 func (NoDaemons) CleanupCheck(context.Context, int64, string) CleanupAnswer {
 	return CleanupAnswer{Detail: "the daemon is not connected"}
 }

@@ -19,6 +19,26 @@ select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'S
 from next
 returning *;
 
+-- name: InsertAdhocSlot :one
+-- An ACTIVE, STOPPED workspace that runs on its leader's own machine (qits-4755).
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id)
+select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
+       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid
+from next
+returning *;
+
+-- name: SetWorkspaceDaemonAPIToken :execrows
+-- A start's fresh secret for an ad-hoc workspace's daemon API. The host is that of the lease to
+-- come, so it is empty until somebody claims it.
+update workspace set daemon_api_token = @token::text, host = null
+where id = @id and adhoc and status = 'ACTIVE' and lease_id is null;
+
+-- name: SetWorkspaceHost :execrows
+-- The machine an ad-hoc workspace's lease runs on.
+update workspace set host = @host::text
+where id = @id and adhoc and host is distinct from @host::text;
+
 -- name: GetWorkspace :one
 select * from workspace where id = $1;
 
@@ -83,9 +103,9 @@ where status = 'ACTIVE' and commissioned_token_id is not null
 order by id;
 
 -- name: CountWaitingForTarget :one
--- ACTIVE rows whose lease waits QUEUED for a slot.
+-- ACTIVE rows whose lease waits QUEUED for a slot. An ad-hoc one waits for its person, not a slot.
 select count(*) from workspace
-where status = 'ACTIVE' and runtime_status = 'QUEUED' and lease_id is not null;
+where status = 'ACTIVE' and not adhoc and runtime_status = 'QUEUED' and lease_id is not null;
 
 -- name: FindWorkspaceByLease :one
 select * from workspace where lease_id = @lease_id::uuid order by id limit 1;
@@ -125,3 +145,6 @@ update workspace set
 where id = @id and status = 'ACTIVE' and lease_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
   and commissioned_token_id = @token_id::varchar;
+
+-- name: ListActiveAdhocWorkspaceIDs :many
+select id from workspace where status = 'ACTIVE' and adhoc order by id;

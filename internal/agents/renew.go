@@ -36,6 +36,9 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	if a.State == store.AgentRemoved {
 		return RenewedToken{}, conflict(CodeRemoved, "The agent was removed.")
 	}
+	if err := refuseAdhoc(a); err != nil {
+		return RenewedToken{}, err
+	}
 	if !holdsToken(a) || s.Tokens == nil || !edgeConfigured(s.Domain) {
 		return RenewedToken{}, conflict(CodeNoToken, "The agent holds no token; it gets one on its next start.")
 	}

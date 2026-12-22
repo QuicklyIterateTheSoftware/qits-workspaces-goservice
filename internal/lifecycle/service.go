@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -199,6 +200,12 @@ type Workspace struct {
 	OomScope             *string    `json:"oomScope"`
 	QueuedAt             *time.Time `json:"queuedAt"`
 	AffectedAgentIDs     []string   `json:"affectedAgentIds"`
+	// Adhoc is true for a workspace on a person's own machine (qits-4755):
+	// Leader is that person's qits-idp subject and Host their machine, "" until
+	// its lease is claimed.
+	Adhoc  bool    `json:"adhoc,omitempty"`
+	Leader *string `json:"leader,omitempty"`
+	Host   *string `json:"host,omitempty"`
 }
 
 // requireRepository is Java's RepositoryLookup.require: 404 for an unknown
@@ -232,7 +239,10 @@ func (s *Service) List(ctx context.Context, repositoryID string) ([]Workspace, e
 	if err != nil {
 		return nil, err
 	}
-	latest := latestDaemon(s.Registry.All())
+	latest, err := s.latestDaemon(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Workspace, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, s.dto(row, repo, latest))
@@ -265,6 +275,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
 		Placement: store.Placement, LeaseID: row.LeaseID, TargetID: row.TargetID,
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
+		Adhoc: row.Adhoc, Leader: row.Leader, Host: row.Host,
 	}
 	if row.RuntimeStatus == store.RuntimeRunning {
 		if info, ok := s.Registry.Info(row.ID); ok {
@@ -280,6 +291,18 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		}
 	}
 	return w
+}
+
+// latestDaemon is the newest build among the daemons on nodes. An ad-hoc one
+// says what its leader's machine likes, so it never makes another outdated.
+func (s *Service) latestDaemon(ctx context.Context) (*DaemonInfo, error) {
+	adhoc, err := s.q.ListActiveAdhocWorkspaceIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return latestDaemon(slices.DeleteFunc(s.Registry.All(), func(d DaemonInfo) bool {
+		return slices.Contains(adhoc, d.RowID)
+	})), nil
 }
 
 // latestDaemon is the newest daemon build connected anywhere: build time
@@ -391,7 +414,7 @@ func (s *Service) createSlot(ctx context.Context, repositoryID string, standing 
 // Start starts the row's container (ensure-container) and answers the id of
 // the technical process narrating it, or of the start it joined.
 func (s *Service) Start(ctx context.Context, id int64) (string, error) {
-	row, err := s.requireActive(ctx, id)
+	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -451,6 +474,16 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
 		TokenSubject: deref(current.CommissionedTokenSubject)}, repo, s.trustAnchors(), agentConfigJSON)
+	slotType := leases.SlotWorkspace
+	if row.Adhoc {
+		slotType = leases.SlotAdhoc
+		token, err := s.newDaemonAPIToken(ctx, row.ID)
+		if err != nil {
+			s.decommission(ctx, row.ID)
+			return "", unavailable(row.ID, "start", err.Error())
+		}
+		spec = forPerson(spec, token)
+	}
 	var process *Process
 	if narrate {
 		process = s.Processes.Begin(row.ID)
@@ -461,8 +494,8 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.mu.Unlock()
 	}
 	slot := s.expectProvision(row.ID)
-	req := leases.CreateLease{SlotType: leases.SlotWorkspace, OwnerRef: strconv.FormatInt(row.ID, 10),
-		WorkKey: workKey(row.ID), Spec: spec}
+	req := leases.CreateLease{SlotType: slotType, OwnerRef: strconv.FormatInt(row.ID, 10),
+		WorkKey: workKey(row.ID), Spec: spec, Holder: deref(row.Leader)}
 	if p := parseUUID(repo.ProjectID); p != nil {
 		req.ProjectID = p.String()
 	}
@@ -640,6 +673,9 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 	}
 	id := row.LeaseID.String()
 	deadline := s.now().Add(endingDeadline)
+	if row.Adhoc {
+		deadline = s.now().Add(adhocEndingDeadline)
+	}
 	l, found, err := s.Leases.EndLease(ctx, id, why)
 	for err == nil && found && l.State.Live() {
 		if s.now().After(deadline) {
@@ -682,10 +718,14 @@ func (s *Service) confirmGone(ctx context.Context, id string) error {
 // Stop stops the row's container (stop-container): its lease is ended and
 // the row is STOPPED. The work volume stays.
 func (s *Service) Stop(ctx context.Context, id int64, by string) error {
-	row, err := s.requireActive(ctx, id)
+	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return err
 	}
+	return s.stop(ctx, row, by)
+}
+
+func (s *Service) stop(ctx context.Context, row store.Workspace, by string) error {
 	why := reason("stop-container", by)
 	var was string
 	if row.LeaseID != nil {
@@ -753,7 +793,7 @@ func (s *Service) Stop(ctx context.Context, id int64, by string) error {
 // and waited for, its work volume purged, and the row STOPPED with no lease
 // and no target. The row stays ACTIVE.
 func (s *Service) Delete(ctx context.Context, id int64, by string) error {
-	row, err := s.requireActive(ctx, id)
+	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -799,7 +839,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 // 400 while an agent on it could lose work, then deleted and started afresh
 // with a new lease on any target.
 func (s *Service) Recreate(ctx context.Context, id int64, by string) (string, error) {
-	row, err := s.requireActive(ctx, id)
+	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -820,21 +860,25 @@ func (s *Service) Recreate(ctx context.Context, id int64, by string) (string, er
 // lease ended once that is written. A TARGET row has no working tree here to
 // guard, so ignore-changes changes nothing.
 func (s *Service) Discard(ctx context.Context, id int64, result string) error {
-	row, err := s.requireActive(ctx, id)
+	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return err
 	}
+	return s.discard(ctx, row, result)
+}
+
+func (s *Service) discard(ctx context.Context, row store.Workspace, result string) error {
 	if _, err := s.requireRepository(ctx, row.RepositoryID); err != nil {
 		return err
 	}
 	var token string
-	err = s.tx(ctx, func(q *store.Queries) error {
+	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
 		if err != nil {
 			return err
 		}
 		if w.Status != store.WorkspaceActive {
-			return notFound("Workspace not found: %d", id)
+			return notFound("Workspace not found: %d", row.ID)
 		}
 		token = clearToken(&w)
 		now := s.now().UTC()
@@ -853,6 +897,9 @@ func (s *Service) Discard(ctx context.Context, id int64, result string) error {
 	}
 	s.Tokens.Delete(ctx, token)
 	s.releaseFromTarget(ctx, row)
+	if row.Adhoc {
+		s.Registry.Drop(row.ID)
+	}
 	if s.OnResolved != nil {
 		s.OnResolved(ctx, row.ID)
 	}
@@ -880,7 +927,9 @@ func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 		}
 		return
 	}
-	s.purgeQuietly(ctx, row.ID)
+	if !row.Adhoc {
+		s.purgeQuietly(ctx, row.ID)
+	}
 }
 
 func (s *Service) recordEvent(ctx context.Context, q *store.Queries, rowID int64, typ string) error {

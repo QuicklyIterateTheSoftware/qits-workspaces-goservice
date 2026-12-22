@@ -1790,7 +1790,7 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 	if err != nil {
 		return nil, err
 	}
-	if found.Kind != store.KindStanding {
+	if found.Kind != store.KindStanding && found.Kind != store.KindAdhoc {
 		return nil, nil
 	}
 	a, err := q.LockAgent(ctx, found.ID)

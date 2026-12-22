@@ -176,7 +176,7 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 		}
 	}
 	if len(e.Mentions) > 0 && trimSpace(e.ProjectID) != "" {
-		roster, err := s.q.ListActiveStandingAgentsByProject(ctx, trimSpace(e.ProjectID))
+		roster, err := s.q.ListActiveNamedAgentsByProject(ctx, trimSpace(e.ProjectID))
 		if err != nil {
 			return err
 		}

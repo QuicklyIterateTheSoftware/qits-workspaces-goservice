@@ -197,7 +197,7 @@ limit 1;
 -- branch, or the branch starts with it and a '-' (refs/heads/<wrapper> and refs/heads/<wrapper>-*,
 -- as gitRefsFor grants them). The narrowest claim, the longest wrapper branch, first.
 select * from agent_worktree
-where state = 'ACTIVE' and kind = 'WORK' and wrapper_branch is not null and wrapper_branch <> ''
+where state = 'ACTIVE' and kind in ('WORK', 'ADHOC') and wrapper_branch is not null and wrapper_branch <> ''
   and (wrapper_branch = @branch::text
        or left(@branch::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
 order by length(wrapper_branch) desc, created_at;

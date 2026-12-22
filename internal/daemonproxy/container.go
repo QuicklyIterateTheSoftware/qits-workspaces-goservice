@@ -19,7 +19,8 @@ import (
 //
 // qits:system, qits:admin and qits:admin-agent reach any workspace. A qits:agent caller reaches
 // a workspace it is bound to: its subject is the ACTIVE row's bound subject, or the token
-// subject of a live agent placed in it. Anyone else is 403; the desk never gets here.
+// subject of a live agent placed in it. Anyone else is 403; the desk never gets here. An ad-hoc
+// workspace opens only for its leader, qits:system and its own agents (leads).
 func (p *Proxies) Container() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.EscapedPath(), daemonhost.ContainerPrefix)
@@ -36,9 +37,19 @@ func (p *Proxies) Container() http.Handler {
 			respond(w, http.StatusUnauthorized, msgAuthRequired)
 			return
 		}
-		if !hasAny(claims, anyRoles) {
+		row, err := p.queries.FindActiveWorkspace(r.Context(), id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			p.log.Warn("workspace daemon proxy lookup failed", "workspace", id, "error", err)
+			respond(w, http.StatusBadGateway, msgLookupFailed)
+			return
+		}
+		anyone, notYours := hasAny(claims, anyRoles), msgNotYours
+		if row.Adhoc {
+			anyone, notYours = platform(claims) || leads(claims, row), msgLeaderOnly
+		}
+		if !anyone {
 			if !claims.HasRole(auth.RoleAgent) || strings.TrimSpace(claims.Subject) == "" {
-				p.refuse(w, r, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				p.refuse(w, r, http.StatusForbidden, notYours, claims, "workspace", id)
 				return
 			}
 			switch bound, err := p.bound(r, id, claims.Subject); {
@@ -50,11 +61,11 @@ func (p *Proxies) Container() http.Handler {
 				respond(w, http.StatusBadGateway, msgLookupFailed)
 				return
 			case !bound:
-				p.refuse(w, r, http.StatusForbidden, msgNotYours, claims, "workspace", id)
+				p.refuse(w, r, http.StatusForbidden, notYours, claims, "workspace", id)
 				return
 			}
 		}
-		p.forward(w, r, id)
+		p.forward(w, r, id, row.Adhoc)
 	})
 }
 

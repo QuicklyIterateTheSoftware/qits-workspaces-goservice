@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // The activity states a daemon reports (Java AgentActivityState).
@@ -21,6 +22,9 @@ const (
 // cannot grow them without end.
 const maxTracked = 10000
 
+// maxTrackedPerRow is one workspace's share of maxTracked.
+const maxTrackedPerRow = 1000
+
 // activity is the agent half of Java's WorkspaceDaemonRegistry: each harness
 // command's last state, for a workspace's rollup, and each agent's, for its
 // own reading. ENDED expires after its TTL.
@@ -29,8 +33,30 @@ type activity struct {
 	now func() time.Time
 
 	mu        sync.Mutex
-	byCommand map[string]activityEntry
-	byAgent   map[string]agentEntry
+	byCommand map[key]activityEntry
+	byAgent   map[key]agentEntry
+}
+
+// key names a command or an agent as one workspace's daemon does: what a
+// daemon says of a name counts only in its own workspace.
+type key struct {
+	rowID int64
+	name  string
+}
+
+// room tells whether row may add an entry: one daemon cannot fill the memory
+// all of them share.
+func room[V any](m map[key]V, rowID int64) bool {
+	if len(m) >= maxTracked {
+		return false
+	}
+	n := 0
+	for k := range m {
+		if k.rowID == rowID {
+			n++
+		}
+	}
+	return n < maxTrackedPerRow
 }
 
 type activityEntry struct {
@@ -49,7 +75,7 @@ func newActivity(ttl time.Duration) *activity {
 	if ttl <= 0 {
 		ttl = 30 * time.Minute
 	}
-	return &activity{ttl: ttl, now: time.Now, byCommand: map[string]activityEntry{}, byAgent: map[string]agentEntry{}}
+	return &activity{ttl: ttl, now: time.Now, byCommand: map[key]activityEntry{}, byAgent: map[key]agentEntry{}}
 }
 
 func knownState(s string) bool {
@@ -71,12 +97,13 @@ func (a *activity) record(rowID int64, commandID, agentID, state string, backgro
 	defer a.mu.Unlock()
 	before := a.rollupLocked(rowID, now)
 	e := activityEntry{rowID: rowID, state: state, at: now}
-	if _, ok := a.byCommand[commandID]; ok || len(a.byCommand) < maxTracked {
-		a.byCommand[commandID] = e
+	command, agent := key{rowID, commandID}, key{rowID, agentID}
+	if _, ok := a.byCommand[command]; ok || room(a.byCommand, rowID) {
+		a.byCommand[command] = e
 	}
 	if agentID != "" {
-		if _, ok := a.byAgent[agentID]; ok || len(a.byAgent) < maxTracked {
-			a.byAgent[agentID] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput}
+		if _, ok := a.byAgent[agent]; ok || room(a.byAgent, rowID) {
+			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
@@ -134,11 +161,20 @@ func (a *activity) rollupLocked(rowID int64, now time.Time) string {
 	return ""
 }
 
+// keyOf is the agent in the workspace it is placed in.
+func keyOf(a store.AgentWorktree) key {
+	k := key{name: a.ID.String()}
+	if a.WorkspaceID != nil {
+		k.rowID = *a.WorkspaceID
+	}
+	return k
+}
+
 // stateOf is the agent's raw last state.
-func (a *activity) stateOf(agentID string) (string, bool) {
+func (a *activity) stateOf(agent store.AgentWorktree) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	e, ok := a.byAgent[agentID]
+	e, ok := a.byAgent[keyOf(agent)]
 	if !ok || a.expired(e.activityEntry, a.now()) {
 		return "", false
 	}
@@ -147,10 +183,10 @@ func (a *activity) stateOf(agentID string) (string, bool) {
 
 // reportedOf is the state as people read it (qits-1601): an idle agent whose
 // own background work still runs, and that waits for no input, is BUSY.
-func (a *activity) reportedOf(agentID string) (string, bool) {
+func (a *activity) reportedOf(agent store.AgentWorktree) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	e, ok := a.byAgent[agentID]
+	e, ok := a.byAgent[keyOf(agent)]
 	if !ok || a.expired(e.activityEntry, a.now()) {
 		return "", false
 	}
@@ -201,13 +237,6 @@ func (s *Service) AgentActivity(rowID int64) *string {
 		return &r
 	}
 	return nil
-}
-
-// ActivityOf is an agent's reported activity, "" when unknown: what the waits
-// (qits-3346) read to tell a busy agent from an idle one.
-func (s *Service) ActivityOf(agentID string) string {
-	st, _ := s.activity.reportedOf(agentID)
-	return st
 }
 
 // sink runs the work the daemon frames call for in their order, off the

@@ -21,6 +21,7 @@ var wantCounts = map[string]int{
 	"WorkspaceController":                 9,
 	"WorkspaceEventsController":           1,
 	"AgentController":                     13,
+	"AdhocController":                     6, // not a Java one (qits-4755)
 	"AgentDispatchController":             5,
 	"AgentWaitController":                 3,
 	"DeskWaitController":                  3,
@@ -68,12 +69,12 @@ func TestTablesHoldEveryJavaRoute(t *testing.T) {
 		}
 		total += len(table.Routes)
 	}
-	if len(api.Tables) != len(wantCounts) || total != 64 {
-		t.Errorf("%d tables and %d routes, want %d and 64", len(api.Tables), total, len(wantCounts))
+	if len(api.Tables) != len(wantCounts) || total != 70 {
+		t.Errorf("%d tables and %d routes, want %d and 70", len(api.Tables), total, len(wantCounts))
 	}
 }
 
-var task = regexp.MustCompile(`^qits-33(4[0-9]|5[0-9])$`)
+var task = regexp.MustCompile(`^qits-33(4[0-9]|5[0-9])$|^qits-4755$`)
 
 // Every route has a task of the epic, roles the Java service knows (or is
 // the one anonymous route), and a pattern no other route has.

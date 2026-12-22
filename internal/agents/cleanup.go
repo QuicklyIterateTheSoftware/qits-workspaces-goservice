@@ -39,7 +39,7 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 			return err
 		}
 		for _, a := range rows {
-			if isStanding(a) {
+			if isNamed(a) {
 				continue
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
@@ -72,7 +72,7 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 			return err
 		}
 		for _, a := range rows {
-			if isStanding(a) {
+			if isNamed(a) {
 				continue
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
@@ -140,7 +140,7 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		var event *Obsolete
 		err = s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || isStanding(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
+			if err != nil || !found || isNamed(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
 				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) {
 				return err
 			}
@@ -172,7 +172,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	}
 	current := map[string]*string{}
 	for _, a := range obsolete {
-		if isStanding(a) {
+		if isNamed(a) {
 			continue
 		}
 		wid := deref(a.WorkID)
@@ -189,7 +189,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	s.mu.Lock()
 	keep := map[uuid.UUID]bool{}
 	for _, a := range obsolete {
-		if isStanding(a) {
+		if isNamed(a) {
 			continue
 		}
 		keep[a.ID] = true
@@ -202,7 +202,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	s.mu.Unlock()
 	idleBefore := s.now().Add(-s.Settings.CleanupIdle)
 	for _, a := range obsolete {
-		if isStanding(a) {
+		if isNamed(a) {
 			continue
 		}
 		status := current[deref(a.WorkID)]
@@ -252,7 +252,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		s.skip(ctx, a, DeferredTurnPending, "a turn is still to be said to it", false)
 		return
 	}
-	if st, ok := s.activity.stateOf(a.ID.String()); ok && st == ActivityBusy {
+	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy {
 		s.skip(ctx, a, DeferredHarnessBusy, "its harness is busy with a turn", false)
 		return
 	}
@@ -359,13 +359,13 @@ func (s *Service) deferIdle(ctx context.Context, a store.AgentWorktree, idleBefo
 // idleObsolete: an OBSOLETE, RUNNING agent with no turn to hear, no busy
 // harness (background work counts as busy) and no activity since idleBefore.
 func (s *Service) idleObsolete(a store.AgentWorktree, idleBefore time.Time) bool {
-	if a.State != store.AgentObsolete || isStanding(a) || a.RunState != store.RunRunning || a.PendingText != nil {
+	if a.State != store.AgentObsolete || isNamed(a) || a.RunState != store.RunRunning || a.PendingText != nil {
 		return false
 	}
 	if a.LastActivityAt != nil && a.LastActivityAt.After(idleBefore) {
 		return false
 	}
-	st, ok := s.activity.reportedOf(a.ID.String())
+	st, ok := s.activity.reportedOf(a)
 	return !ok || st != ActivityBusy
 }
 
@@ -446,7 +446,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	}
 	var candidates []store.Workspace
 	for _, w := range slots {
-		if w.Standing {
+		if w.Standing || w.Adhoc {
 			continue
 		}
 		if s.onlyStoppedOrFinishedAgents(ctx, w) {
@@ -522,7 +522,7 @@ func (s *Service) finishedAndIdle(a store.AgentWorktree) bool {
 	if a.RunState != store.RunStopped {
 		return false
 	}
-	st, ok := s.activity.stateOf(a.ID.String())
+	st, ok := s.activity.stateOf(a)
 	return !ok || st != ActivityBusy
 }
 
@@ -547,7 +547,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		return
 	}
 	for _, w := range slots {
-		if w.Standing || kept[w.ID] {
+		if w.Standing || w.Adhoc || kept[w.ID] {
 			continue
 		}
 		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)

@@ -225,7 +225,7 @@ func blockedNoDesk(a store.AgentWorktree, now time.Time, c attentionConfig) *att
 }
 
 func idleNoWait(a store.AgentWorktree, open []store.AgentWait, now time.Time, c attentionConfig) *attention {
-	if isStanding(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
+	if isNamed(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
 		exemptingBlock(a) || isBetweenPhases(a.EntityStatus) || isClosed(a.EntityStatus) {
 		return nil
 	}

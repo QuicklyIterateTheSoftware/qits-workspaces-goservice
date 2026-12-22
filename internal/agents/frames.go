@@ -48,7 +48,7 @@ func (f frames) DaemonFrame(rowID int64, m daemonproto.Message) {
 	case daemonproto.AgentBranchPushed:
 		agentID, repo, branch := daemonproto.V(m.AgentID), daemonproto.V(m.Repository), daemonproto.V(m.Branch)
 		sha := nonBlank(m.SHA)
-		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, agentID, repo, branch, sha) })
+		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, rowID, agentID, repo, branch, sha) })
 	case daemonproto.AgentHarnessExit:
 		if m.AgentID == nil {
 			return
@@ -197,7 +197,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		waiting := *awaitingInput
 		s.relayActivity(ctx, deref(relay.WorkID), id, waiting, hookEvent, sessionID, when)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(relay.WorkID), WorkspaceID: idOf(relay.WorkspaceID),
-			RepositoryID: relay.RepositoryID, Activity: s.activityWord(id, waiting), At: instant(when)}
+			RepositoryID: relay.RepositoryID, Activity: s.activityWord(*relay, waiting), At: instant(when)}
 		if p := s.projectOf(ctx, relay.RepositoryID); p != "" {
 			e.ProjectID = &p
 		}
@@ -222,8 +222,8 @@ func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
 }
 
 // activityWord is what AgentActivityChanged says the agent does.
-func (s *Service) activityWord(id uuid.UUID, awaitingInput bool) string {
-	if st, ok := s.activity.reportedOf(id.String()); ok {
+func (s *Service) activityWord(a store.AgentWorktree, awaitingInput bool) string {
+	if st, ok := s.activity.reportedOf(a); ok {
 		return st
 	}
 	if awaitingInput {
@@ -243,6 +243,10 @@ func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonprot
 	if err != nil || !found {
 		return
 	}
+	if !worksIn(a, rowID) {
+		s.notItsAgent(rowID, a, "a harness exit")
+		return
+	}
 	at := s.now()
 	if m.At != nil {
 		at = *m.At
@@ -252,10 +256,26 @@ func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonprot
 		AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID,
 		CommandID: nonBlank(m.CommandID), Status: nonBlank(m.Status), ExitCode: m.ExitCode, StoppedBy: stoppedBy,
 		RemoteSession: nonBlank(m.RemoteSession), RemoteArchive: nonBlank(m.RemoteArchive)})
+	if isAdhoc(a) {
+		if !halted(a) {
+			s.adhocExited(ctx, a, m)
+		}
+		return
+	}
 	if a.RunState == store.RunRunning && a.State != store.AgentRemoved && a.WorkspaceID != nil &&
 		*a.WorkspaceID == rowID && unasked(deref(stoppedBy), m.ExitCode) {
 		s.diedUnasked(ctx, id, rowID, deref(stoppedBy), m.ExitCode)
 	}
+}
+
+// worksIn: the agent is placed in the row, or last started there. A daemon is
+// believed about no other agent.
+func worksIn(a store.AgentWorktree, rowID int64) bool {
+	return (a.WorkspaceID != nil && *a.WorkspaceID == rowID) || (a.StartedWorkspaceID != nil && *a.StartedWorkspaceID == rowID)
+}
+
+func (s *Service) notItsAgent(rowID int64, a store.AgentWorktree, what string) {
+	s.log().Warn("a daemon reported "+what+" of an agent of another workspace; ignored", "workspace", rowID, "agent", a.ID)
 }
 
 func unasked(stoppedBy string, exitCode *int) bool {
@@ -297,7 +317,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	if wasWaiting {
 		s.relayActivity(ctx, deref(row.WorkID), id, false, causeHarnessDied, row.SessionID, now)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
-			RepositoryID: row.RepositoryID, Activity: s.activityWord(id, false), At: instant(now)}
+			RepositoryID: row.RepositoryID, Activity: s.activityWord(*row, false), At: instant(now)}
 		if p := s.projectOf(ctx, row.RepositoryID); p != "" {
 			e.ProjectID = &p
 		}
@@ -309,12 +329,12 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 
 // onBranchPushed records a branch an agent pushed, by the repository's name;
 // a name qits-projects cannot map yet is tried again for an hour.
-func (s *Service) onBranchPushed(ctx context.Context, agentID, repositoryName, branch string, sha *string) {
+func (s *Service) onBranchPushed(ctx context.Context, rowID int64, agentID, repositoryName, branch string, sha *string) {
 	id, err := uuid.Parse(agentID)
 	if err != nil || repositoryName == "" || strings.TrimSpace(branch) == "" {
 		return
 	}
-	p := pendingPush{agentID: id, repositoryName: cut(repositoryName, 200), branch: cut(branch, 255), sha: sha, pushedAt: s.now()}
+	p := pendingPush{agentID: id, rowID: rowID, repositoryName: cut(repositoryName, 200), branch: cut(branch, 255), sha: sha, pushedAt: s.now()}
 	if !s.recordPush(ctx, p) {
 		s.mu.Lock()
 		if len(s.unresolvedPushes) < maxQueued {
@@ -330,6 +350,10 @@ func (s *Service) recordPush(ctx context.Context, p pendingPush) bool {
 		return false
 	}
 	if !found {
+		return true
+	}
+	if !worksIn(a, p.rowID) {
+		s.notItsAgent(p.rowID, a, "a push")
 		return true
 	}
 	repositoryID, err := s.repositoryIDOf(ctx, a.RepositoryID, p.repositoryName)

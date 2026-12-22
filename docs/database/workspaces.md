@@ -182,11 +182,15 @@ erDiagram
   %% workspace: qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace (service)
   workspace {
     bigint id PK "not null"
+    boolean adhoc "not null"
     uuid causation_id
     text commissioned_token
     varchar commissioned_token_id "length 64"
     varchar commissioned_token_subject "length 255"
     timestamptz created_at "not null"
+    text daemon_api_token
+    text host
+    text leader
     uuid lease_id
     bigint oom_kills
     varchar oom_scope "length 8"

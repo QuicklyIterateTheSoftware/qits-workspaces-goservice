@@ -164,6 +164,8 @@ func replay(t *testing.T, p *front, dir, state string, params map[string]string,
 		req.Header.Set("Authorization", "Bearer "+p.agent)
 	case op.CallerRole != nil:
 		t.Fatalf("no bearer for the caller role %s", *op.CallerRole)
+	case strings.HasPrefix(op.Path, adhocAPI):
+		req.Header.Set("Authorization", "Bearer "+p.person)
 	default:
 		req.Header.Set("Authorization", "Bearer "+p.consumer)
 	}

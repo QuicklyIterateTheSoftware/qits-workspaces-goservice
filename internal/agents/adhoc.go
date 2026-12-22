@@ -1,0 +1,738 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// Ad-hoc agents (qits-4755): a person leads them from a terminal, in a
+// workspace container on their own machine. The agent is a named agent of its
+// project, as a standing one is: work items are assigned to its name, and its
+// claims, Git refs, notices and waits follow them on the same paths
+// (standing.go, standing_events.go, threads.go, deliveries.go).
+//
+// The scheduler never places, starts, restarts, nudges or removes one. Its
+// only steps here are: start the harness the person asked for once the
+// daemon is there, say the turns that wait, and write down that something
+// stopped.
+
+// The codes of the ad-hoc API's refusals.
+const (
+	CodeAdhocAgent       = "ADHOC_AGENT"
+	CodeAdhocNotLeader   = "ADHOC_NOT_LEADER"
+	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
+	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
+	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
+)
+
+// adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
+const adhocBranchSpace = "external/"
+
+func isAdhoc(a store.AgentWorktree) bool { return a.Kind == store.KindAdhoc }
+
+// isNamed: a standing or an ad-hoc agent, whose work is what its name is assigned.
+func isNamed(a store.AgentWorktree) bool { return isStanding(a) || isAdhoc(a) }
+
+// refuseAdhoc keeps the verbs of the agent API off a person's own agent.
+func refuseAdhoc(a store.AgentWorktree) error {
+	if !isAdhoc(a) {
+		return nil
+	}
+	return conflict(CodeAdhocAgent, "A person leads this agent on their own machine; only that person starts, stops or removes it.")
+}
+
+// AdhocRequest creates an ad-hoc agent.
+type AdhocRequest struct {
+	// Leader is the person's qits-idp subject, By their name for the log.
+	Leader, By string
+	ProjectID  string
+	// Name is the agent's; "" makes one up.
+	Name string
+	// Workspace is the leader's ad-hoc workspace to put it in, by its id or
+	// its label (ws-18); "" opens a new one.
+	Workspace string
+	WorkID    string
+	Harness   string
+}
+
+// AdhocAgent is an ad-hoc agent as its leader sees it.
+type AdhocAgent struct {
+	Agent
+	CommandID *string         `json:"commandId"`
+	WorkItems []AdhocWorkItem `json:"workItems"`
+	Workspace AdhocWorkspace  `json:"workspace"`
+}
+
+// AdhocWorkItem is an open work item assigned to the agent's name.
+type AdhocWorkItem struct {
+	ID          string `json:"id"`
+	QualifiedID string `json:"qualifiedId"`
+	Archetype   string `json:"archetype"`
+	Title       string `json:"title"`
+}
+
+// AdhocWorkspace is the workspace an ad-hoc agent is in. RuntimeStatus QUEUED
+// means its lease waits for the leader to claim it.
+type AdhocWorkspace struct {
+	ID              int64   `json:"id"`
+	WorkspaceID     string  `json:"workspaceId"`
+	LeaseID         *string `json:"leaseId"`
+	RuntimeStatus   string  `json:"runtimeStatus"`
+	RuntimeError    *string `json:"runtimeError"`
+	Host            *string `json:"host"`
+	DaemonConnected bool    `json:"daemonConnected"`
+}
+
+// AdhocRemoval is a removal's answer.
+type AdhocRemoval struct {
+	AgentID     string `json:"agentId"`
+	WorkspaceID string `json:"workspaceId"`
+	// WorkspaceRemoved: it was the last agent there, so its workspace is gone
+	// too and the leader's machine may drop the container and its volumes.
+	WorkspaceRemoved bool `json:"workspaceRemoved"`
+}
+
+// adhocNamePattern: lower-case words joined by "-". No word is only digits,
+// so external/<name> never reads as a work item's branch (workBranch).
+var adhocNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[0-9]*[a-z][a-z0-9]*)*$`)
+
+const adhocNameMax = 50
+
+var (
+	adhocColours = []string{"amber", "azure", "coral", "cyan", "ebony", "green", "indigo", "ivory", "jade", "lilac",
+		"olive", "pearl", "plum", "rose", "ruby", "rusty", "silver", "teal", "umber", "violet"}
+	adhocAnimals = []string{"badger", "bison", "crane", "falcon", "ferret", "fox", "gecko", "heron", "ibis", "lynx",
+		"marten", "newt", "otter", "owl", "panda", "raven", "seal", "stoat", "tapir", "wren"}
+)
+
+func madeUpAdhocName() string {
+	return "adhoc-" + adhocColours[rand.IntN(len(adhocColours))] + "-" + adhocAnimals[rand.IntN(len(adhocAnimals))]
+}
+
+// adhocClash says why name cannot be used beside the agent named other, ""
+// when it can. A name that continues another ("fox", "fox-red") is refused:
+// each agent may push external/<name>-*, so one could push the other's branch.
+func adhocClash(name, other string) string {
+	name, other = strings.ToLower(name), strings.ToLower(other)
+	switch {
+	case name == other:
+		return "An agent of this project is already named " + other + "."
+	case strings.HasPrefix(name, other+"-") || strings.HasPrefix(other, name+"-"):
+		return "The name " + name + " is too close to the agent " + other + ": one could push the other's branches."
+	}
+	return ""
+}
+
+// adhocName checks the name asked for, or makes one up that is free.
+func (s *Service) adhocName(ctx context.Context, proj ProjectDecl, asked string) (string, error) {
+	named, err := s.q.ListActiveNamedAgentsByProject(ctx, proj.ID)
+	if err != nil {
+		return "", err
+	}
+	clash := func(name string) string {
+		if name == "desk" {
+			return "The name desk is the project's delivery desk."
+		}
+		for _, d := range proj.StandingAgents {
+			if strings.EqualFold(trimSpace(d.Name), name) {
+				return "The project declares a standing agent named " + name + "."
+			}
+		}
+		for _, a := range named {
+			if isStanding(a) && !strings.EqualFold(deref(a.AgentName), name) {
+				continue
+			}
+			if why := adhocClash(name, deref(a.AgentName)); why != "" {
+				return why
+			}
+		}
+		return ""
+	}
+	if asked = trimSpace(asked); asked != "" {
+		if len(asked) > adhocNameMax || !adhocNamePattern.MatchString(asked) {
+			return "", badRequest(fmt.Sprintf("Invalid name: use lower-case letters, digits and '-', at most %d characters, "+
+				"with a letter in every part.", adhocNameMax))
+		}
+		if why := clash(asked); why != "" {
+			return "", conflict(CodeAdhocNameTaken, why)
+		}
+		return asked, nil
+	}
+	for range 200 {
+		if name := madeUpAdhocName(); clash(name) == "" {
+			return name, nil
+		}
+	}
+	return "", conflict(CodeAdhocNameTaken, "No free name was found; give the agent one.")
+}
+
+// CreateAdhoc creates an ad-hoc agent in the leader's named workspace or in a
+// new one, and makes sure that workspace has a lease for the leader to claim.
+func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, error) {
+	if r.Harness == "" {
+		r.Harness = store.HarnessClaude
+	}
+	proj, err := s.adhocProject(ctx, r.ProjectID)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	var item WorkItem
+	if ref := trimSpace(r.WorkID); ref != "" {
+		var found bool
+		if item, found, err = s.Projects.WorkItem(ctx, ref); err != nil {
+			return AdhocAgent{}, projectsAway(err)
+		}
+		if !found {
+			return AdhocAgent{}, notFound("Work item not found: " + cut(ref, 64))
+		}
+		if !strings.EqualFold(item.ProjectID, proj.ID) {
+			return AdhocAgent{}, badRequest("Work item " + item.QualifiedID + " is not of the project " + proj.Slug + ".")
+		}
+	}
+	repositoryID, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+	if err != nil {
+		return AdhocAgent{}, projectsAway(err)
+	}
+	if repositoryID == "" {
+		return AdhocAgent{}, notFound("The project " + proj.Slug + " has no wrapper repository " + proj.Slug + "-" + proj.Slug + ".")
+	}
+
+	s.adhocLock.Lock()
+	defer s.adhocLock.Unlock()
+	name, err := s.adhocName(ctx, proj, r.Name)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	var w store.Workspace
+	fresh := trimSpace(r.Workspace) == ""
+	if fresh {
+		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repositoryID, r.Leader)
+	} else {
+		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Leader)
+	}
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	undo := func() {
+		if fresh {
+			s.warn("undo an ad-hoc workspace", s.Lifecycle.DiscardAdhoc(context.WithoutCancel(ctx), w.ID, "Its agent could not be created."))
+		}
+	}
+	if w.RepositoryID != repositoryID {
+		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.Slug+".")
+	}
+	if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
+		undo()
+		return AdhocAgent{}, err
+	}
+	now := s.now()
+	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repositoryID,
+		ProjectID: &proj.ID, ProjectSlug: &proj.Slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
+		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx)}
+	if item.ID != "" {
+		in.EntityID = &item.QualifiedID
+		switch strings.ToUpper(item.Archetype) {
+		case "TICKET":
+			in.TicketID = &item.ID
+		case "EPIC":
+			in.EpicID = &item.ID
+		}
+	}
+	a, err := s.q.InsertAdhocAgent(ctx, in)
+	if err != nil {
+		undo()
+		if uniqueViolation(err) {
+			return AdhocAgent{}, conflict(CodeAdhocNameTaken, "An agent of this project is already named "+name+".")
+		}
+		return AdhocAgent{}, err
+	}
+	s.audit(a, "created", r.By, "", a.RunState)
+	// Items may be assigned to the name already. What fails here, the standing reconcile does.
+	if _, err := s.settleStandingClaims(ctx, a, proj.ID, name); err != nil {
+		s.log().Warn("could not read the work assigned to a new ad-hoc agent; the reconcile will", "agent", a.ID, "error", err)
+	}
+	s.mintToken(ctx, a.ID)
+	s.settled(ctx, a)
+	s.Kick()
+	return s.adhocByID(ctx, a.ID)
+}
+
+func projectsAway(err error) error {
+	return &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "The project could not be looked up; try again shortly: " + cut(err.Error(), 300)}
+}
+
+// adhocProject is the project named by its id, slug or name.
+func (s *Service) adhocProject(ctx context.Context, ref string) (ProjectDecl, error) {
+	ref = trimSpace(ref)
+	if ref == "" {
+		return ProjectDecl{}, badRequest("projectId must not be blank")
+	}
+	if s.Projects == nil {
+		return ProjectDecl{}, projectsAway(errors.New("qits-projects is not configured"))
+	}
+	all, err := s.Projects.ListProjects(ctx)
+	if err != nil {
+		return ProjectDecl{}, projectsAway(err)
+	}
+	for _, p := range all {
+		if strings.EqualFold(p.ID, ref) || strings.EqualFold(p.Slug, ref) {
+			return p, nil
+		}
+	}
+	return ProjectDecl{}, notFound("Project not found: " + cut(ref, 100))
+}
+
+// adhocWorkspace is the leader's own ad-hoc workspace, by its id or its label.
+func (s *Service) adhocWorkspace(ctx context.Context, ref, leader string) (store.Workspace, error) {
+	unknown := notFound("Ad-hoc workspace not found: " + cut(ref, 64))
+	var id int64
+	digits := strings.TrimPrefix(trimSpace(ref), "ws-")
+	if _, err := fmt.Sscanf(digits, "%d", &id); err != nil || itoa(id) != digits {
+		return store.Workspace{}, unknown
+	}
+	w, err := s.activeWorkspace(ctx, id)
+	if err != nil {
+		return store.Workspace{}, err
+	}
+	if w == nil || !w.Adhoc {
+		return store.Workspace{}, unknown
+	}
+	if leader == "" || deref(w.Leader) != leader {
+		return *w, notLeader("workspace " + w.WorkspaceID)
+	}
+	return *w, nil
+}
+
+func notLeader(what string) error {
+	return &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocNotLeader, Message: "Another person leads " + what + "."}
+}
+
+// AdhocAgents are the leader's own live agents, newest first.
+func (s *Service) AdhocAgents(ctx context.Context, leader string) ([]AdhocAgent, error) {
+	rows, err := s.q.ListLiveAdhocAgentsByLeader(ctx, leader)
+	if err != nil {
+		return nil, err
+	}
+	return s.adhocViews(ctx, rows)
+}
+
+// AdhocAgent is one of the leader's own agents, by its id or its name.
+func (s *Service) AdhocAgent(ctx context.Context, leader, ref string) (AdhocAgent, error) {
+	a, _, err := s.ownAdhoc(ctx, leader, ref)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	return s.adhocByID(ctx, a.ID)
+}
+
+// ownAdhoc is the leader's own live agent named by ref, and its workspace.
+func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.AgentWorktree, store.Workspace, error) {
+	none := func(err error) (store.AgentWorktree, store.Workspace, error) {
+		return store.AgentWorktree{}, store.Workspace{}, err
+	}
+	unknown := notFound("Ad-hoc agent not found: " + cut(ref, 64))
+	if leader == "" {
+		return none(notLeader("this agent"))
+	}
+	id, err := uuid.Parse(ref)
+	if err != nil {
+		own, err := s.q.ListLiveAdhocAgentsByLeader(ctx, leader)
+		if err != nil {
+			return none(err)
+		}
+		own = slices.DeleteFunc(own, func(a store.AgentWorktree) bool { return !strings.EqualFold(deref(a.AgentName), ref) })
+		switch len(own) {
+		case 0:
+			return none(unknown)
+		case 1:
+			id = own[0].ID
+		default:
+			return none(conflict(CodeAdhocNameUnclear, "You lead "+itoa(int64(len(own)))+" agents named "+cut(ref, 64)+
+				", each in another project; name one by its id."))
+		}
+	}
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil {
+		return none(err)
+	}
+	if !found || !isAdhoc(a) || a.State == store.AgentRemoved || a.WorkspaceID == nil {
+		return none(unknown)
+	}
+	w, err := s.workspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		return none(err)
+	}
+	if w == nil {
+		return none(unknown)
+	}
+	if deref(w.Leader) != leader {
+		return none(notLeader("this agent"))
+	}
+	return a, *w, nil
+}
+
+// liveRuntime: the workspace has a lease that is to be claimed or runs.
+func liveRuntime(w store.Workspace) bool {
+	switch w.RuntimeStatus {
+	case store.RuntimeQueued, store.RuntimeProvisioning, store.RuntimeRunning:
+		return w.LeaseID != nil
+	}
+	return false
+}
+
+// StartAdhoc brings an agent back: its workspace has a lease to claim or runs,
+// and its harness is started on its session once the daemon is there. An agent
+// that runs is left alone.
+func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (AdhocAgent, error) {
+	s.adhocLock.Lock()
+	defer s.adhocLock.Unlock()
+	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	if a.RunState == store.RunRunning && liveRuntime(w) {
+		return s.adhocByID(ctx, a.ID)
+	}
+	if _, err := s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
+		return AdhocAgent{}, err
+	}
+	s.forget(a.ID)
+	before := a.RunState
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := lockedLive(ctx, q, a.ID)
+		if err != nil {
+			return err
+		}
+		row.RunState = store.RunRunning
+		row.PlacedAt, row.StartedAt = ptr(s.now()), nil
+		row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
+		a = row
+		return update(ctx, q, row)
+	}); err != nil {
+		return AdhocAgent{}, err
+	}
+	s.audit(a, "started", by, before, a.RunState)
+	s.mintToken(ctx, a.ID)
+	s.settled(ctx, a)
+	s.Kick()
+	return s.adhocByID(ctx, a.ID)
+}
+
+// StopAdhoc stops an agent's harness; its worktree and session stay. The
+// workspace stops with its last running agent.
+func (s *Service) StopAdhoc(ctx context.Context, leader, ref, by string) (AdhocAgent, error) {
+	s.adhocLock.Lock()
+	defer s.adhocLock.Unlock()
+	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	if _, err := s.stopWhen(ctx, a.ID, by, nil); err != nil {
+		return AdhocAgent{}, err
+	}
+	if err := s.endAdhocWhenQuiet(ctx, w.ID, by); err != nil {
+		return AdhocAgent{}, err
+	}
+	return s.adhocByID(ctx, a.ID)
+}
+
+// RemoveAdhoc removes an agent, without force only when nothing in its
+// worktree would be lost. Its workspace goes with its last agent.
+func (s *Service) RemoveAdhoc(ctx context.Context, leader, ref string, force bool, by string) (AdhocRemoval, error) {
+	s.adhocLock.Lock()
+	defer s.adhocLock.Unlock()
+	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	if err != nil {
+		return AdhocRemoval{}, err
+	}
+	// Nothing was ever started there, so there is no worktree to ask about.
+	force = force || !mayHoldWorktree(a, w.ID)
+	if err := s.discard(ctx, a, force, by); err != nil {
+		return AdhocRemoval{}, err
+	}
+	out := AdhocRemoval{AgentID: a.ID.String(), WorkspaceID: w.WorkspaceID}
+	left, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+	if err != nil {
+		return AdhocRemoval{}, err
+	}
+	if len(left) > 0 {
+		return out, s.endAdhocWhenQuiet(ctx, w.ID, by)
+	}
+	out.WorkspaceRemoved = true
+	return out, s.removeAdhocWorkspace(ctx, w)
+}
+
+func (s *Service) removeAdhocWorkspace(ctx context.Context, w store.Workspace) error {
+	if err := s.Lifecycle.DiscardAdhoc(ctx, w.ID, removedNoAgentLeft); err != nil {
+		return err
+	}
+	s.log().Info("an ad-hoc workspace was removed: no agent left in it", "workspace", w.ID)
+	s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.RepositoryID, lifecycle.RemovedNoAgentLeft)
+	return nil
+}
+
+// endAdhocWhenQuiet ends the lease of an ad-hoc workspace no agent runs in.
+func (s *Service) endAdhocWhenQuiet(ctx context.Context, rowID int64, by string) error {
+	w, err := s.activeWorkspace(ctx, rowID)
+	if err != nil || w == nil || !liveRuntime(*w) {
+		return err
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil || len(live) == 0 || !allStopped(live) {
+		return err
+	}
+	s.log().Info("an ad-hoc workspace stops: no agent runs in it", "workspace", rowID)
+	return s.Lifecycle.StopAdhoc(ctx, rowID, by)
+}
+
+// sweepAdhoc is the scheduler's part for ad-hoc workspaces: one with no
+// running agent gives its lease back, one a failed create left empty goes. It
+// never starts one. While the API works on one, the next pass looks again.
+func (s *Service) sweepAdhoc(ctx context.Context) {
+	if !s.adhocLock.TryLock() {
+		return
+	}
+	defer s.adhocLock.Unlock()
+	slots, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		s.warn("ad-hoc", err)
+		return
+	}
+	for _, w := range slots {
+		if !w.Adhoc {
+			continue
+		}
+		live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+		switch {
+		case err != nil:
+		case len(live) > 0:
+			err = s.endAdhocWhenQuiet(ctx, w.ID, provisionFailedBy)
+		case w.CreatedAt.Before(s.now().Add(-orphanSlotGrace)):
+			err = s.removeAdhocWorkspace(ctx, w)
+		}
+		s.warn("ad-hoc", err)
+	}
+}
+
+// driveAdhoc is drive's look at an ad-hoc agent before its harness: false
+// when there is nothing to start or say now. It starts no workspace.
+func (s *Service) driveAdhoc(ctx context.Context, a store.AgentWorktree, w *store.Workspace) bool {
+	if w == nil || w.Status != store.WorkspaceActive || !liveRuntime(*w) {
+		s.adhocStopped(ctx, a, "its workspace is stopped")
+		return false
+	}
+	if !s.daemonLive(w.ID) {
+		return false
+	}
+	if s.isStarted(a.ID) || a.StartedAt == nil {
+		return true
+	}
+	// The daemon's connection is new. The harness is the person's: it is
+	// followed if it still runs, and never launched again without them.
+	h, o := s.harnessOn(ctx, w.ID, a.ID)
+	switch {
+	case o == outcomeUnknownAgent || (o == outcomeOK && !h.Running):
+		s.adhocStopped(ctx, a, "its harness is gone")
+	case o == outcomeOK:
+		s.warn("follow", s.tx(ctx, func(q *store.Queries) error {
+			row, found, err := lockAgent(ctx, q, a.ID)
+			if err != nil || !found || halted(row) {
+				return err
+			}
+			if c := nonBlank(h.CommandID); c != nil {
+				row.CommandID = c
+			}
+			if id := nonBlank(h.SessionID); id != nil {
+				row.SessionID = id
+			}
+			s.mu.Lock()
+			s.started[a.ID] = w.ID
+			s.mu.Unlock()
+			return update(ctx, q, row)
+		}))
+		s.changed(a.RepositoryID, &w.ID, TopicAgents)
+	}
+	return false
+}
+
+// harness is what a daemon says of an agent's worktree (GET agent-worktrees/<id>).
+type harness struct {
+	Running   bool    `json:"harnessRunning"`
+	CommandID *string `json:"commandId"`
+	SessionID *string `json:"sessionId"`
+}
+
+func (s *Service) harnessOn(ctx context.Context, rowID int64, id uuid.UUID) (harness, outcome) {
+	var h harness
+	a, err := s.call(ctx, rowID, http.MethodGet, daemonhost.AgentPath(id, ""), nil, nil)
+	if err != nil {
+		return h, outcomeUnreachable
+	}
+	o := daemonhost.OutcomeOf(a, nil)
+	if o == outcomeOK && json.Unmarshal(a.Body, &h) != nil {
+		return harness{}, outcomeUnreachable
+	}
+	return h, o
+}
+
+// adhocStopped writes an ad-hoc agent STOPPED: its harness ended, or its
+// workspace did. The next pass gives the lease back when it was the last.
+func (s *Service) adhocStopped(ctx context.Context, a store.AgentWorktree, why string) {
+	stopped := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || halted(row) {
+			return err
+		}
+		// A start since a was read: its workspace is live again and the harness is still to come.
+		if a.StartedAt != nil && row.StartedAt == nil {
+			return nil
+		}
+		if a.StartedAt == nil && row.WorkspaceID != nil {
+			w, err := q.GetWorkspace(ctx, *row.WorkspaceID)
+			if err != nil || liveRuntime(w) {
+				return err
+			}
+		}
+		row.RunState, row.WaitingSince = store.RunStopped, nil
+		unplaced(&row)
+		stopped, a = true, row
+		return update(ctx, q, row)
+	})
+	if err != nil || !stopped {
+		s.warn("ad-hoc stop", err)
+		return
+	}
+	s.forget(a.ID)
+	s.audit(a, "stopped: "+why, "their machine", store.RunRunning, a.RunState)
+	s.announce(ctx, EventStopped, s.now(), a.RepositoryID, "", &Stopped{AgentID: a.ID.String(),
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: provisionFailedBy, Previous: store.RunRunning})
+	s.settled(ctx, a)
+	s.Kick()
+}
+
+// adhocExited: a harness of an ad-hoc agent ended, however it ended. One the
+// row does not name yet is remembered for the start whose answer is on its way.
+func (s *Service) adhocExited(ctx context.Context, a store.AgentWorktree, m daemonproto.AgentHarnessExit) {
+	command := deref(nonBlank(m.CommandID))
+	if a.StartedAt == nil || deref(a.CommandID) != command {
+		s.mu.Lock()
+		s.adhocExits[a.ID] = command
+		s.mu.Unlock()
+		return
+	}
+	s.adhocStopped(ctx, a, "its harness ended")
+}
+
+// exitedAlready: the harness a start just answered for has ended since.
+func (s *Service) exitedAlready(id uuid.UUID, command *string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.adhocExits[id]
+	delete(s.adhocExits, id)
+	return ok && last != "" && last == deref(command)
+}
+
+// reconcileAdhocClaims settles the ad-hoc agents' claims, tokens and Git refs
+// as the standing reconcile does a standing agent's.
+func (s *Service) reconcileAdhocClaims(ctx context.Context) {
+	rows, err := s.q.ListActiveAdhocAgents(ctx)
+	if err != nil {
+		s.warn("ad-hoc claims", err)
+		return
+	}
+	for _, a := range rows {
+		if _, err := s.settleStandingClaims(ctx, a, deref(a.ProjectID), deref(a.AgentName)); err != nil {
+			s.log().Warn("ad-hoc agent claim settle failed", "agent", a.ID, "name", deref(a.AgentName), "error", err)
+			continue
+		}
+		refs, err := s.namedRefs(ctx, a)
+		if err != nil {
+			s.warn("ad-hoc claims", err)
+			continue
+		}
+		if !holdsToken(a) {
+			s.mintToken(ctx, a.ID)
+		} else if !sameGitRefsJSON(a.GitRefs, refs) {
+			s.syncStandingGitRefs(ctx, a, refs)
+		}
+	}
+}
+
+// adhocWork is the item a start names: the one the agent was created for, else
+// the only one assigned to it. Both "" when there is none or a choice.
+func (s *Service) adhocWork(ctx context.Context, a store.AgentWorktree) (id, qualifiedID string) {
+	if q := deref(a.EntityID); q != "" {
+		for _, v := range []*string{a.TicketID, a.EpicID, a.EntityID} {
+			if deref(v) != "" {
+				return *v, q
+			}
+		}
+	}
+	open, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
+	if err != nil || len(open) != 1 {
+		return "", ""
+	}
+	return open[0].EntityID, open[0].QualifiedID
+}
+
+func (s *Service) adhocByID(ctx context.Context, id uuid.UUID) (AdhocAgent, error) {
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	v, err := s.adhocViews(ctx, []store.AgentWorktree{a})
+	if err != nil {
+		return AdhocAgent{}, err
+	}
+	return v[0], nil
+}
+
+func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([]AdhocAgent, error) {
+	plain, err := s.views(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AdhocAgent, 0, len(rows))
+	for i, a := range rows {
+		v := AdhocAgent{Agent: plain[i], CommandID: a.CommandID, WorkItems: []AdhocWorkItem{}}
+		if a.RunState != store.RunRunning || a.StartedAt == nil {
+			v.CommandID = nil // nothing runs to attach to
+		}
+		claims, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range claims {
+			v.WorkItems = append(v.WorkItems, AdhocWorkItem{ID: c.EntityID, QualifiedID: c.QualifiedID, Archetype: c.Archetype, Title: c.Title})
+		}
+		if a.WorkspaceID != nil {
+			w, err := s.workspace(ctx, *a.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			if w != nil {
+				v.Workspace = AdhocWorkspace{ID: w.ID, WorkspaceID: w.WorkspaceID, RuntimeStatus: w.RuntimeStatus,
+					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID)}
+				if w.LeaseID != nil {
+					v.Workspace.LeaseID = ptr(w.LeaseID.String())
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

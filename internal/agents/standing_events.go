@@ -209,7 +209,7 @@ func microsTime(t *time.Time, fallback time.Time) time.Time {
 	return time.Now().Truncate(time.Microsecond)
 }
 
-// queueStandingTurn appends text to a standing agent's pending_text inside its
+// queueStandingTurn appends text to a standing or ad-hoc agent's pending_text inside its
 // own transaction, claiming sourceEventID in standing_agent_notice so
 // redeliveries never duplicate turns. Never wakes a STOPPED agent.
 func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sourceEventID, text string) (bool, error) {
@@ -220,7 +220,7 @@ func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sour
 	queued := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, agentID)
-		if err != nil || !found || a.State != store.AgentActive || !isStanding(a) {
+		if err != nil || !found || a.State != store.AgentActive || !isNamed(a) {
 			return err
 		}
 		if sourceEventID != "" {
@@ -248,7 +248,7 @@ func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sour
 	return true, nil
 }
 
-// heldNeeding returns active standing agents holding an open claim on any root
+// heldNeeding returns the active named agents holding an open claim on any root
 // in neededBy (excluding itemID itself and any agent holding itemID directly).
 func (s *Service) heldNeeding(ctx context.Context, itemID string, neededBy []string) (map[uuid.UUID][]string, []uuid.UUID, error) {
 	held := map[uuid.UUID][]string{}
@@ -309,7 +309,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		return nil
 	}
 	at := microsTime(e.AssignedAt, occurredAt)
-	roster, err := s.q.ListActiveStandingAgentsByProject(ctx, e.ProjectID)
+	roster, err := s.q.ListActiveNamedAgentsByProject(ctx, e.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -354,7 +354,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	who := standingActor(e.ChangedByName, e.ChangedBy)
 	for _, agentID := range order {
 		agent, found, err := s.getAgent(ctx, agentID)
-		if err != nil || !found || agent.State != store.AgentActive || !isStanding(agent) {
+		if err != nil || !found || agent.State != store.AgentActive || !isNamed(agent) {
 			continue
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -513,7 +513,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 				last, err := s.q.FindLatestStandingClaimByEntity(ctx, entityID)
 				if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
 					agent, found, err := s.getAgent(ctx, last.AgentID)
-					if err == nil && found && agent.State == store.AgentActive && isStanding(agent) {
+					if err == nil && found && agent.State == store.AgentActive && isNamed(agent) {
 						_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 							ID:          uuid.Must(uuid.NewV7()),
 							AgentID:     last.AgentID,
@@ -540,7 +540,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 		who := standingActor(ent.ChangedByName, ent.ChangedBy)
 		for _, agentID := range order {
 			agent, found, err := s.getAgent(ctx, agentID)
-			if err != nil || !found || agent.State != store.AgentActive || !isStanding(agent) {
+			if err != nil || !found || agent.State != store.AgentActive || !isNamed(agent) {
 				continue
 			}
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
@@ -584,7 +584,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 	who := commentWho(e)
 	told := map[uuid.UUID]bool{}
 	tell := func(agent store.AgentWorktree, qid string) error {
-		if agent.State != store.AgentActive || !isStanding(agent) || told[agent.ID] {
+		if agent.State != store.AgentActive || !isNamed(agent) || told[agent.ID] {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -613,7 +613,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 
 	// @<name> mentions in the project.
 	if len(e.Mentions) > 0 && strings.TrimSpace(e.ProjectID) != "" {
-		roster, err := s.q.ListActiveStandingAgentsByProject(ctx, e.ProjectID)
+		roster, err := s.q.ListActiveNamedAgentsByProject(ctx, e.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -677,7 +677,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		return err
 	}
 	tell := func(agent store.AgentWorktree, why string) error {
-		if agent.State != store.AgentActive || !isStanding(agent) {
+		if agent.State != store.AgentActive || !isNamed(agent) {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -717,7 +717,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 
 	if e.CreatedBy != nil && strings.TrimSpace(*e.CreatedBy) != "" {
 		filer, err := s.q.FindActiveAgentByTokenSubject(ctx, strings.TrimSpace(*e.CreatedBy))
-		if err == nil && isStanding(filer) && !holders[filer.ID] {
+		if err == nil && isNamed(filer) && !holders[filer.ID] {
 			if _, inHeld := held[filer.ID]; !inHeld {
 				sameProject := strings.TrimSpace(e.ProjectID) == "" ||
 					strings.EqualFold(deref(filer.ProjectID), e.ProjectID) ||

@@ -205,6 +205,10 @@ type Workspace struct {
 	OomScope                 *string
 	QueuedAt                 *time.Time
 	Standing                 bool
+	Adhoc                    bool
+	Leader                   *string
+	Host                     *string
+	DaemonApiToken           *string
 }
 
 type WorkspaceEvent struct {

@@ -27,8 +27,6 @@ const maxAnswer = 16 << 20
 // The agent tasks (qits-3344, qits-3345) build their per-worktree calls on Do.
 type Client struct {
 	Tunnels *Tunnels
-	// Token is the bearer the daemon requires of this service.
-	Token string
 	// Timeout bounds one call; DefaultRequestTimeout when zero.
 	Timeout time.Duration
 }
@@ -95,7 +93,6 @@ func (c *Client) Do(ctx context.Context, workspaceID int64, req Request) (*Answe
 	if err != nil {
 		return nil, err
 	}
-	hreq.Header.Set("Authorization", "Bearer "+c.Token)
 	if body != nil {
 		hreq.Header.Set("Content-Type", "application/json")
 	}

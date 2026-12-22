@@ -1,0 +1,115 @@
+package store_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+)
+
+func adhocAgent(workspace int64, project, name string, minute int) store.InsertAdhocAgentParams {
+	return store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &workspace, RepositoryID: "r1", ProjectID: &project,
+		ProjectSlug: ptr("qits"), AgentName: &name, WrapperBranch: ptr("external/" + name), Harness: store.HarnessClaude,
+		CreatedAt: at(minute), PlacedAt: ptr(at(minute))}
+}
+
+func TestAdhocWorkspaceQueries(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
+	must(t, "insert", err)
+	if !w.Adhoc || *w.Leader != "alice" || w.Standing || w.Host != nil || w.DaemonApiToken != nil || w.RuntimeStatus != store.RuntimeStopped {
+		t.Fatalf("slot %+v", w)
+	}
+	plain, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
+	must(t, "insert plain", err)
+	adhoc, err := q.ListActiveAdhocWorkspaceIDs(ctx)
+	must(t, "list", err)
+	sameIDs(t, "ad-hoc", adhoc, w.ID)
+
+	must(t, "host", errOf(q.SetWorkspaceHost(ctx, store.SetWorkspaceHostParams{ID: w.ID, Host: "laptop"})))
+	n, err := q.SetWorkspaceDaemonAPIToken(ctx, store.SetWorkspaceDaemonAPITokenParams{ID: w.ID, Token: "own"})
+	if err != nil || n != 1 {
+		t.Fatalf("token: %d %v", n, err)
+	}
+	got, err := q.GetWorkspace(ctx, w.ID)
+	if err != nil || *got.DaemonApiToken != "own" || got.Host != nil {
+		t.Fatalf("a new secret forgets the last machine: %+v %v", got, err)
+	}
+
+	// Both wait for a claim; only the one on a node waits for a target.
+	for _, row := range []store.Workspace{got, plain} {
+		row.LeaseID, row.RuntimeStatus, row.QueuedAt = ptr(uuid.New()), store.RuntimeQueued, ptr(at(1))
+		must(t, "queue", errOf(q.UpdateWorkspace(ctx, fullUpdate(row))))
+	}
+	if n, err := q.CountWaitingForTarget(ctx); err != nil || n != 1 {
+		t.Fatalf("waiting for a target: %d %v", n, err)
+	}
+	if n, err := q.SetWorkspaceDaemonAPIToken(ctx, store.SetWorkspaceDaemonAPITokenParams{ID: w.ID, Token: "other"}); err != nil || n != 0 {
+		t.Fatalf("a live lease's secret changed: %d %v", n, err)
+	}
+}
+
+func errOf[T any](_ T, err error) error { return err }
+
+func TestAdhocWorkspaceChecks(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	w, err := store.New(pool).InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
+	must(t, "insert", err)
+	for _, set := range []string{"adhoc = true", "leader = 'alice'", "daemon_api_token = 'x'"} {
+		_, err := pool.Exec(ctx, "update workspace set "+set+" where id = $1", w.ID)
+		refused(t, set, err, "23514", "ck_workspace_adhoc")
+	}
+}
+
+func TestAdhocAgentQueries(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	mine, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
+	must(t, "slot", err)
+	theirs, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "bob"})
+	must(t, "slot", err)
+	in := adhocAgent(mine.ID, "p1", "fox", 1)
+	in.EntityID, in.TicketID = ptr("qits-1"), ptr("t-1")
+	fox, err := q.InsertAdhocAgent(ctx, in)
+	must(t, "fox", err)
+	if fox.Kind != store.KindAdhoc || fox.State != store.AgentActive || fox.RunState != store.RunRunning || fox.WorkID != nil ||
+		*fox.TicketID != "t-1" || *fox.EntityID != "qits-1" {
+		t.Fatalf("fox %+v", fox)
+	}
+	owl, err := q.InsertAdhocAgent(ctx, adhocAgent(mine.ID, "p1", "owl", 2))
+	must(t, "owl", err)
+	// One name, two projects.
+	other, err := q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p2", "fox", 3))
+	must(t, "other fox", err)
+	// The name counts in any case, and beside the standing agents.
+	_, err = q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p1", "Fox", 4))
+	refused(t, "a taken name", err, "23505", "uq_agent_worktree_active_name")
+	_, err = q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), Surface: ptr("project.agent"), Harness: store.HarnessClaude, CreatedAt: at(5), QueuedAt: ptr(at(5))})
+	refused(t, "a standing agent of that name", err, "23505", "uq_agent_worktree_active_name")
+
+	all, err := q.ListActiveAdhocAgents(ctx)
+	must(t, "active", err)
+	sameAgents(t, "active", all, fox, owl, other)
+	own, err := q.ListLiveAdhocAgentsByLeader(ctx, "alice")
+	must(t, "alice's", err)
+	sameAgents(t, "alice's, newest first", own, owl, fox)
+	named, err := q.ListActiveNamedAgentsByProject(ctx, "p1")
+	must(t, "named", err)
+	if len(named) != 2 {
+		t.Fatalf("named %v", agentIDs(named))
+	}
+	owl.State = store.AgentRemoved
+	save(t, q, owl)
+	if own, _ = q.ListLiveAdhocAgentsByLeader(ctx, "alice"); len(own) != 1 {
+		t.Fatalf("a removed agent is listed: %v", agentIDs(own))
+	}
+	bad := adhocAgent(mine.ID, "p1", "crane", 6)
+	bad.WrapperBranch = nil
+	_, err = q.InsertAdhocAgent(ctx, bad)
+	refused(t, "no branch", err, "23514", "ck_agent_worktree_work_fields")
+}

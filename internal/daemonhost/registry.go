@@ -152,6 +152,14 @@ func (r *Registry) current(id int64) *conn {
 // Live reports whether a daemon is connected for the workspace.
 func (r *Registry) Live(workspaceID int64) bool { return r.current(workspaceID) != nil }
 
+// Drop closes the workspace's control socket, when one is open. Its daemon may dial again if its
+// token still admits it.
+func (r *Registry) Drop(workspaceID int64) {
+	if c := r.current(workspaceID); c != nil {
+		_ = c.ws.CloseNow()
+	}
+}
+
 // Lookup returns the connected daemon's Info.
 func (r *Registry) Lookup(workspaceID int64) (Info, bool) {
 	c := r.current(workspaceID)

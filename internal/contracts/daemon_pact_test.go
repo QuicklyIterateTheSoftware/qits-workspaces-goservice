@@ -104,6 +104,16 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 				return want(c.Entity(ctx, row, agent, ptr("Fix the login"), ptr("IMPLEMENTING"), false), outcome)
 			})
 	}
+	harness := func(state string, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
+		return call(reconcile, state, "getAgentWorktree", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				running, command, session, o := c.Harness(ctx, row, agent)
+				if found := outcome == daemonhost.OutcomeOK; running != found || (command != nil) != found || (session != nil) != found {
+					return fmt.Errorf("the harness read running %v, command %v, session %v", running, command, session)
+				}
+				return want(o, outcome)
+			})
+	}
 	yield := func(trigger contracts.Trigger) contracts.GoldenRow {
 		return call(trigger, agentRunning, "yieldAgent", "", nil,
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
@@ -160,6 +170,10 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return nil
 			}},
+
+		// An ad-hoc agent's harness, looked for after a new connection (qits-4755).
+		harness(agentRunning, daemonhost.OutcomeOK, []string{"harnessRunning", "commandId", "sessionId"}),
+		harness(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
 
 		// The agent verbs.
 		turn(agentRunning, daemonhost.OutcomeOK, nil),

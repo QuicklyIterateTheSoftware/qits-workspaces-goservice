@@ -119,6 +119,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.repairStaleIdle(ctx)
 	s.nudgeIdle(ctx)
 	s.driveRunning(ctx)
+	s.sweepAdhoc(ctx)
 	s.obsoleteDropped(ctx)
 	s.obsoleteReleasedClosed(ctx)
 	s.cleanUp(ctx)
@@ -156,6 +157,9 @@ func (s *Service) placeQueued(ctx context.Context) {
 	s.mu.Unlock()
 	now := s.now()
 	for _, agent := range queued {
+		if isAdhoc(agent) {
+			continue
+		}
 		s.mu.Lock()
 		held, ok := s.requeued[agent.ID]
 		s.mu.Unlock()
@@ -279,7 +283,7 @@ func (s *Service) ownFailedSlot(ctx context.Context, a store.AgentWorktree) *sto
 // keptFor: whether the slot where the agent's last provision failure was
 // counted is kept for it to start over again in place.
 func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
-	if slot.Status != store.WorkspaceActive || slot.RepositoryID != a.RepositoryID {
+	if slot.Adhoc || slot.Status != store.WorkspaceActive || slot.RepositoryID != a.RepositoryID {
 		return false
 	}
 	bound := int32(s.Settings.ProvisionFailureLimit)
@@ -320,7 +324,8 @@ func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
 	s.submitSlotStart(slot.ID)
 }
 
-// slotsOf are the ACTIVE, not FAILED, non-standing slots of the agent's repository.
+// slotsOf are the ACTIVE, not FAILED slots of the agent's repository, without
+// the standing agents' and the ones on a person's own machine.
 func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Workspace {
 	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
 	if err != nil {
@@ -329,7 +334,7 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	}
 	var out []store.Workspace
 	for _, w := range all {
-		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing {
+		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing && !w.Adhoc {
 			out = append(out, w)
 		}
 	}
@@ -421,13 +426,13 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 	}
 	repaired := false
 	for _, c := range placed {
-		if !staleIdle(c, now, after) || !s.readsIdle(c.ID) {
+		if !staleIdle(c, now, after) || !s.readsIdle(c) {
 			continue
 		}
 		var written *store.AgentWorktree
 		err := s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || !staleIdle(a, now, after) || !s.readsIdle(a.ID) {
+			if err != nil || !found || !staleIdle(a, now, after) || !s.readsIdle(a) {
 				return err
 			}
 			a.WaitingSince = a.LastActivityAt
@@ -454,8 +459,8 @@ func staleIdle(a store.AgentWorktree, now time.Time, after time.Duration) bool {
 		a.LastActivityAt != nil && !a.LastActivityAt.Add(after).After(now)
 }
 
-func (s *Service) readsIdle(id uuid.UUID) bool {
-	st, ok := s.activity.stateOf(id.String())
+func (s *Service) readsIdle(a store.AgentWorktree) bool {
+	st, ok := s.activity.stateOf(a)
 	return ok && (st == ActivityIdle || st == ActivityWaiting)
 }
 
@@ -535,7 +540,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 }
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
-	if isStanding(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
+	if isNamed(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
 		a.StartRefusal != nil || deref(a.WorkID) == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false

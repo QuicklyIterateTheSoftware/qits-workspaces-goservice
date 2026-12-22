@@ -30,6 +30,9 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		s.warn("drive", err)
 		return
 	}
+	if isAdhoc(a) && !s.driveAdhoc(ctx, a, w) {
+		return
+	}
 	if w == nil || w.Status != store.WorkspaceActive {
 		s.requeueGone(ctx, a)
 		return
@@ -72,7 +75,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		s.pendingSince[a.ID] = since
 	}
 	s.mu.Unlock()
-	if st, ok := s.activity.stateOf(a.ID.String()); ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now) {
+	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now) {
 		return
 	}
 	text := *fresh.PendingText
@@ -294,7 +297,14 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = ptr(s.standingInitialPrompt(ctx, surface))
 		}
 	}
-	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh), WorkID: deref(fresh.WorkID), EntityID: fresh.EntityID,
+	workID, entityID := deref(fresh.WorkID), fresh.EntityID
+	if isAdhoc(fresh) {
+		var qualified string
+		surface = ""
+		workID, qualified = s.adhocWork(ctx, fresh)
+		entityID = trimmed(&qualified)
+	}
+	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction,
 		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
@@ -371,6 +381,12 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	s.mu.Unlock()
 	if !live {
 		s.yieldLaunched(ctx, a, w)
+		return
+	}
+	if isAdhoc(a) && s.exitedAlready(a.ID, answer.commandID) {
+		if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
+			s.adhocStopped(ctx, row, "its harness ended at once")
+		}
 		return
 	}
 	verb := "started"
@@ -458,7 +474,7 @@ func (s *Service) recordRefusal(ctx context.Context, rowID int64, a store.AgentW
 // bringUp: a dispatch or a delivery wants the agent's slot up; a stopped or
 // failed one is started.
 func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
-	if a.WorkspaceID == nil {
+	if a.WorkspaceID == nil || isAdhoc(a) {
 		return
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
@@ -474,7 +490,7 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 // parked: a RUNNING agent whose slot stopped or failed under it, with no
 // daemon there, waits for a turn or a restart to bring that slot up.
 func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
-	if a.RunState != store.RunRunning || a.WorkspaceID == nil {
+	if a.RunState != store.RunRunning || a.WorkspaceID == nil || isAdhoc(a) {
 		return false
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
@@ -490,7 +506,7 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // arrives (qits-4237); a standing agent restarts its slot regardless (qits-4213).
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == store.RuntimeStopped && w.LeaseID == nil
-	if !stopped && w.RuntimeStatus != store.RuntimeFailed {
+	if isAdhoc(a) || (!stopped && w.RuntimeStatus != store.RuntimeFailed) {
 		return
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)
@@ -541,6 +557,9 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		}
 		forgot = true
 		s.forget(a.ID)
+		if isAdhoc(a) {
+			continue // the next pass writes it STOPPED
+		}
 		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn restarts it", "agent", a.ID, "workspace", rowID,
 			"standing", isStanding(a), "reason", reason)
 	}

@@ -100,6 +100,7 @@ const (
 	taskAgents    = "qits-3344" // agent API and state machine
 	taskSessions  = "qits-3345" // prompt drafts, attachments, sessions, transcripts
 	taskWaits     = "qits-3346" // waits
+	taskAdhoc     = "qits-4755" // ad-hoc agents
 	taskReads     = "qits-3347" // branches, garbage collection and the read APIs
 )
 
@@ -110,6 +111,7 @@ var Tables = []Table{
 	workspaceController,
 	workspaceEventsController,
 	agentController,
+	adhocController,
 	agentDispatchController,
 	agentWaitController,
 	deskWaitController,
@@ -171,6 +173,17 @@ var agentController = Table{"AgentController", []Route{
 	{Method: "GET", Path: prefix + "/agents/{id}/sessions", Roles: everyone, Task: taskSessions},
 	{Method: "GET", Path: prefix + "/agents/{id}/sessions/{sessionId}/transcript", Roles: everyone, Task: taskSessions},
 	{Method: "GET", Path: prefix + "/agents/{id}/active-process", Roles: everyone, Task: taskAgents},
+}}
+
+// adhocController: /adhoc/agents (qits-4755), which Java has not. The handler
+// admits only a person's own CLI sign-in, and only to their own agents.
+var adhocController = Table{"AdhocController", []Route{
+	{Method: "GET", Path: prefix + "/adhoc/agents", Roles: people, Task: taskAdhoc},
+	{Method: "POST", Path: prefix + "/adhoc/agents", Roles: people, Task: taskAdhoc},
+	{Method: "GET", Path: prefix + "/adhoc/agents/{id}", Roles: people, Task: taskAdhoc},
+	{Method: "POST", Path: prefix + "/adhoc/agents/{id}/start", Roles: people, Task: taskAdhoc},
+	{Method: "POST", Path: prefix + "/adhoc/agents/{id}/stop", Roles: people, Task: taskAdhoc},
+	{Method: "DELETE", Path: prefix + "/adhoc/agents/{id}", Roles: people, Task: taskAdhoc},
 }}
 
 // AgentDispatchController: /agent-dispatches. Class: peopleAndSystem.

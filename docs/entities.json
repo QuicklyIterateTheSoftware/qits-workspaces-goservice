@@ -41,6 +41,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "createAgent",
           "method": "POST",
           "path": "/workspaces/api/agents",
@@ -81,6 +89,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getAgent",
           "method": "GET",
           "path": "/workspaces/api/agents/{id}",
@@ -101,6 +117,14 @@
           "method": "GET",
           "path": "/workspaces/api/workspaces/{id}/active-process",
           "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -157,6 +181,22 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
           "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -317,6 +357,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "createAgent",
           "method": "POST",
           "path": "/workspaces/api/agents",
@@ -365,6 +413,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getAgent",
           "method": "GET",
           "path": "/workspaces/api/agents/{id}",
@@ -385,6 +441,14 @@
           "method": "GET",
           "path": "/workspaces/api/workspaces/{id}/active-process",
           "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -453,6 +517,22 @@
           "cardinality": "single"
         },
         {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "stopAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/stop",
@@ -470,6 +550,18 @@
       "projectionOf": null,
       "knownGap": null,
       "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocAgent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocRemoval",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
           "kind": "declared",
@@ -563,6 +655,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "createAgent",
           "method": "POST",
           "path": "/workspaces/api/agents",
@@ -619,6 +719,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getAgent",
           "method": "GET",
           "path": "/workspaces/api/agents/{id}",
@@ -655,6 +763,14 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/interrupt",
           "dto": "Interrupt",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -771,6 +887,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "removeAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocRemoval",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "renewAgentToken",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/renew-token",
@@ -791,6 +915,22 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
           "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -817,12 +957,60 @@
     {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentClaim",
       "table": "standing_agent_claim",
-      "marking": "technical",
-      "reason": "Work items claimed by a standing project agent to drive its IDP token git-refs and event routing (qits-4213); bookkeeping no API hands out",
+      "marking": "domain",
+      "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
-      "operations": []
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocWorkItem",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentNotice",
@@ -872,6 +1060,24 @@
       "projectionOf": null,
       "knownGap": null,
       "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocAgent",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocRemoval",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocWorkspace",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
           "kind": "declared",
@@ -933,6 +1139,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "createAgent",
           "method": "POST",
           "path": "/workspaces/api/agents",
@@ -989,6 +1203,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "getAgent",
           "method": "GET",
           "path": "/workspaces/api/agents/{id}",
@@ -1025,6 +1247,14 @@
           "method": "GET",
           "path": "/workspaces/api/history/{id}",
           "dto": "Response15",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1149,6 +1379,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "removeAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocRemoval",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "renewAgentToken",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/renew-token",
@@ -1169,6 +1407,22 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
           "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
           "kind": "schema",
           "cardinality": "single"
         },

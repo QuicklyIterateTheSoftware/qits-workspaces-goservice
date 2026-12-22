@@ -105,7 +105,7 @@ func TestRoles(t *testing.T) {
 			return params
 		}},
 		Authorization: func(t *testing.T, roles ...string) string {
-			claims := map[string]any{"sub": contractCaller, "project": projectID}
+			claims := map[string]any{"sub": contractCaller, "project": projectID, "credential_type": "cli"}
 			if slices.Equal(roles, []string{api.Agent}) {
 				claims["context_kind"], claims["project"] = "project-agent", projectAgentProject
 			}
@@ -208,6 +208,8 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		reconcile = contracts.OnSchedule("TargetLeaseEvents.reconcile")
 		sweep     = contracts.OnSchedule("StaleResolverSweep.sweep")
 		logins    = contracts.OnSchedule("TargetLoginEvents.reconcile")
+		adhoc     = contracts.OnOperation("createAdhocAgent")
+		adhocStop = contracts.OnOperation("stopAdhocAgent")
 	)
 	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.CreateLease},
@@ -225,6 +227,11 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: remove, State: leasepact.NoSuchWorkVolume, Call: leasepact.PurgeWorkVolume},
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.RefreshLease},
+		// A workspace on its leader's own machine (qits-4755).
+		leasepact.Row{Trigger: adhoc, State: leasepact.QueuedAdhocLease, Call: leasepact.CreateLease, Variant: "adhoc"},
+		leasepact.Row{Trigger: reconcile, State: leasepact.RunningAdhocLease, Call: leasepact.GetLease, Variant: "adhoc", Reads: []string{"id", "state", "host"}},
+		leasepact.Row{Trigger: adhocStop, State: leasepact.QueuedAdhocLease, Call: leasepact.EndLease, Variant: "adhoc, unclaimed", Reads: endReads},
+		leasepact.Row{Trigger: adhocStop, State: leasepact.RunningAdhocLease, Call: leasepact.EndLease, Variant: "adhoc, claimed", Reads: endReads},
 		leasepact.Row{Trigger: logins, State: leasepact.DeclaredTarget, Call: leasepact.ListTargets},
 	)
 	p.Provider = "qits-system-goservice"

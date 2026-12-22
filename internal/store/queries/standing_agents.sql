@@ -15,9 +15,10 @@ select * from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
 order by project_slug, agent_name, created_at;
 
--- name: ListActiveStandingAgentsByProject :many
+-- name: ListActiveNamedAgentsByProject :many
+-- The agents a work item's assignee may name: standing and ad-hoc ones.
 select * from agent_worktree
-where kind = 'STANDING' and state = 'ACTIVE'
+where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
   and (lower(project_id) = lower(@project::text) or lower(project_slug) = lower(@project::text))
 order by agent_name, created_at;
 
@@ -114,7 +115,7 @@ order by claimed_at, id;
 select c.* from standing_agent_claim c
 join agent_worktree a on a.id = c.agent_id
 where c.released_at is null
-  and a.kind = 'STANDING'
+  and a.kind in ('STANDING', 'ADHOC')
   and a.state = 'ACTIVE'
   and lower(c.qualified_id) = lower(@qualified_id::text)
   and (lower(a.project_id) = lower(@project::text) or lower(a.project_slug) = lower(@project::text))

@@ -255,6 +255,36 @@ func (f *fakeLife) Start(ctx context.Context, id int64) (string, error) {
 func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
 	return f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID})
 }
+
+// StartAdhoc is Start's; a slot whose lease lives keeps it.
+func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil || w.LeaseID != nil {
+		return w, err
+	}
+	if _, err := f.Start(ctx, id); err != nil {
+		return w, err
+	}
+	return f.q.GetWorkspace(ctx, id)
+}
+func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+}
+func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
+	return f.end(ctx, id, store.WorkspaceActive)
+}
+func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, _ string) error {
+	return f.end(ctx, id, store.WorkspaceAbandoned)
+}
+func (f *fakeLife) end(ctx context.Context, id int64, status string) error {
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: status, RuntimeStatus: store.RuntimeStopped,
+		Preamble: w.Preamble, OomKills: w.OomKills})
+	return err
+}
 func (f *fakeLife) Stop(context.Context, int64, string) error              { return nil }
 func (f *fakeLife) Discard(context.Context, int64, string) error           { return nil }
 func (f *fakeLife) AnnounceRemoved(context.Context, int64, string, string) {}
@@ -307,6 +337,9 @@ type fakeProjects struct {
 	mu   sync.Mutex
 	byID map[string]agents.WorkItem
 	down bool
+	// decls and repos are what ListProjects and Repositories answer.
+	decls []agents.ProjectDecl
+	repos []lifecycle.Repository
 }
 
 func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
@@ -323,12 +356,14 @@ func (f *fakeProjects) Block(context.Context, string, string) (string, error) {
 	return agents.Blocked, nil
 }
 func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return nil, nil
+	return f.repos, nil
 }
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
 	return map[string]string{projectID: "contract-qits"}, nil
 }
-func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) { return nil, nil }
+func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
+	return f.decls, nil
+}
 func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }

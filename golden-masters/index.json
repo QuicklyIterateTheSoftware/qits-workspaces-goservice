@@ -2939,6 +2939,283 @@
           }
         }
       ]
+    },
+    {
+      "name": "a project to run an adhoc agent in",
+      "slug": "a-project-to-run-an-adhoc-agent-in",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-00000000000e"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "body": {
+            "projectId": "{projectId}",
+            "name": "fox"
+          },
+          "status": 200,
+          "file": "a-project-to-run-an-adhoc-agent-in/createAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.projectId",
+              "$.workspace.leaseId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an adhoc agent whose lease waits for its claim",
+      "slug": "an-adhoc-agent-whose-lease-waits-for-its-claim",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "status": 200,
+          "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/listAdhocAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].projectId",
+              "$.agents[*].workspace.leaseId"
+            ],
+            "instants": [
+              "$.agents[*].createdAt",
+              "$.agents[*].phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId",
+              "$.agents[*].workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{agentId}",
+          "status": 200,
+          "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/getAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.projectId",
+              "$.workspace.leaseId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/start",
+          "status": 200,
+          "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/startAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.projectId",
+              "$.workspace.leaseId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/stop",
+          "status": 200,
+          "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/stopAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.projectId"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{agentId}",
+          "query": {
+            "force": "true"
+          },
+          "status": 200,
+          "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/removeAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a running adhoc agent",
+      "slug": "a-running-adhoc-agent",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{agentId}",
+          "status": 200,
+          "file": "a-running-adhoc-agent/getAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.sessionId",
+              "$.projectId",
+              "$.commandId",
+              "$.workspace.leaseId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "removeAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{agentId}",
+          "status": 409,
+          "file": "a-running-adhoc-agent/removeAdhocAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stopped adhoc agent",
+      "slug": "a-stopped-adhoc-agent",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{agentId}",
+          "status": 200,
+          "file": "a-stopped-adhoc-agent/getAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.sessionId",
+              "$.projectId"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/start",
+          "status": 200,
+          "file": "a-stopped-adhoc-agent/startAdhocAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.sessionId",
+              "$.projectId",
+              "$.workspace.leaseId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.phaseSince"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId",
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

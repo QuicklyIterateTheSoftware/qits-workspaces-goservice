@@ -56,6 +56,11 @@ type Agent struct {
 	ProjectID      *string    `json:"projectId,omitempty"`
 	ProjectSlug    *string    `json:"projectSlug,omitempty"`
 	Surface        *string    `json:"surface,omitempty"`
+	// Adhoc is true for an agent a person leads on their own machine (qits-4755):
+	// Leader is that person's qits-idp subject, Host their machine.
+	Adhoc  bool    `json:"adhoc,omitempty"`
+	Leader *string `json:"leader,omitempty"`
+	Host   *string `json:"host,omitempty"`
 }
 
 // Branch is a branch the agent pushed.
@@ -224,7 +229,7 @@ func slotOf(a store.AgentWorktree, w *store.Workspace) string {
 		return SlotNone
 	case w.RuntimeStatus == store.RuntimeQueued:
 		return SlotQueued
-	case w.LeaseID != nil && w.TargetID != nil:
+	case w.LeaseID != nil && (w.TargetID != nil || w.Adhoc):
 		return SlotHeld
 	}
 	return SlotNone
@@ -323,7 +328,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 	for _, a := range rows {
 		var reported *string
 		if a.State != store.AgentRemoved {
-			if st, ok := s.activity.reportedOf(a.ID.String()); ok {
+			if st, ok := s.activity.reportedOf(a); ok {
 				reported = &st
 			}
 		}
@@ -345,7 +350,13 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
 			Phase: ph.phase, PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: slotOf(a, slot),
 		}
-		if isStanding(a) {
+		if isAdhoc(a) {
+			v.Adhoc = true
+			if slot != nil {
+				v.Leader, v.Host = slot.Leader, slot.Host
+			}
+		}
+		if isNamed(a) {
 			v.Kind = a.Kind
 			v.Name = a.AgentName
 			v.ProjectID = a.ProjectID

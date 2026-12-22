@@ -52,6 +52,8 @@ const (
 	sessionID        = "00000000-0000-4000-8000-0000000000d1"
 	attachmentID     = "00000000-0000-4000-8000-0000000000f1"
 	contractCaller   = "contract-caller"
+	contractPerson   = contractCaller // who leads the ad-hoc agents
+	adhocRepo        = "00000000-0000-4000-8000-00000000001b"
 	// A project agent's credential: its subject, its token's project and the work item it waits on.
 	projectAgentSubject = "tok-project-agent-qits-developer"
 	projectAgentProject = "00000000-0000-4000-8000-000000000001"
@@ -126,6 +128,23 @@ var stateSetups = map[string]stateSetup{
 		a.StartedAt = &now
 		a.StartedWorkspaceID = &slot.ID
 		b.update(t, a)
+	}),
+	// The ad-hoc agents of contractPerson (qits-4755).
+	"a-project-to-run-an-adhoc-agent-in": seed(func(t testing.TB, b *backend) { b.adhocWrapper() }),
+	"an-adhoc-agent-whose-lease-waits-for-its-claim": seed(func(t testing.TB, b *backend) {
+		b.adhocAgent(t, store.RuntimeQueued, leases.StateQueued)
+	}),
+	"a-running-adhoc-agent": seed(func(t testing.TB, b *backend) {
+		slot := b.adhocAgent(t, store.RuntimeRunning, leases.StateRunning)
+		b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
+		b.change(t, agentActive, func(a *store.AgentWorktree) {
+			a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
+		})
+		b.daemon.serve(slot)
+	}),
+	"a-stopped-adhoc-agent": seed(func(t testing.TB, b *backend) {
+		b.adhocAgent(t, store.RuntimeStopped, "")
+		b.change(t, agentActive, func(a *store.AgentWorktree) { a.RunState, a.SessionID = store.RunStopped, ptr(sessionID) })
 	}),
 	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
@@ -710,4 +729,33 @@ func requestIn(t testing.TB, b *backend, state string) {
 	b.waitingAgent(t)
 	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{SubjectID: releaseRequestID,
 		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
+}
+
+func (b *backend) adhocWrapper() {
+	b.life.Repos.Byid[adhocRepo] = lifecycle.Repository{ID: adhocRepo, Name: "contract-qits-contract-qits", MainBranch: "main", ProjectID: projectID}
+}
+
+// adhocAgent is contractPerson's ad-hoc agent fox in a workspace with a lease in state, or with none.
+func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseState) int64 {
+	t.Helper()
+	ctx := context.Background()
+	b.adhocWrapper()
+	w, err := b.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: adhocRepo, Leader: contractPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.rowIDs = append(b.rowIDs, w.ID)
+	b.exec(t, `update workspace set workspace_id = 'ws-contract', runtime_status = $2 where id = $1`, w.ID, runtime)
+	if state != "" {
+		b.exec(t, `update workspace set lease_id = $2, queued_at = now(), daemon_api_token = 'contract' where id = $1`, w.ID, leaseID)
+		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotAdhoc, OwnerApp: lifecycle.OwnerApp, OwnerRef: fmt.Sprint(w.ID),
+			Holder: contractPerson, State: state, RequestedAt: time.Now()})
+	}
+	now := time.Now()
+	if _, err := b.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.MustParse(agentActive), WorkspaceID: &w.ID,
+		RepositoryID: adhocRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract-qits"), AgentName: ptr("fox"),
+		WrapperBranch: ptr("external/fox"), Harness: store.HarnessClaude, CreatedAt: now, PlacedAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	return w.ID
 }

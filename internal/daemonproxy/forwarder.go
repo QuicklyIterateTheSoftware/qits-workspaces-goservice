@@ -82,20 +82,20 @@ func respond(w http.ResponseWriter, status int, msg string) {
 }
 
 // forward carries r verbatim to the workspace's daemon.
-func (p *Proxies) forward(w http.ResponseWriter, r *http.Request, workspaceID int64) {
-	p.forwardTo(w, r, workspaceID, nil)
+func (p *Proxies) forward(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool) {
+	p.forwardTo(w, r, workspaceID, adhoc, nil)
 }
 
 // forwardMapped carries r to the daemon path a route mapped it to (path unescaped and escaped),
 // with the inbound query.
-func (p *Proxies) forwardMapped(w http.ResponseWriter, r *http.Request, workspaceID int64, path, rawPath string) {
-	p.forwardTo(w, r, workspaceID, &url.URL{Path: path, RawPath: rawPath, RawQuery: r.URL.RawQuery})
+func (p *Proxies) forwardMapped(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, path, rawPath string) {
+	p.forwardTo(w, r, workspaceID, adhoc, &url.URL{Path: path, RawPath: rawPath, RawQuery: r.URL.RawQuery})
 }
 
 // forwardTo carries r to the workspace's daemon, at target's path and query when set, or
 // answers why it cannot (DaemonForwarder.resolve and route). With no tunnel the row says which
 // absence it is: no ACTIVE workspace is 404, otherwise 503.
-func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID int64, target *url.URL) {
+func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, target *url.URL) {
 	transport, err := p.host.Tunnels.Transport(r.Context(), workspaceID)
 	if err != nil {
 		_, err := p.queries.FindActiveWorkspace(r.Context(), workspaceID)
@@ -110,7 +110,6 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 		}
 		return
 	}
-	token := p.host.Client.Token
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -122,8 +121,17 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 				pr.Out.URL.RawPath = target.RawPath
 				pr.Out.URL.RawQuery = target.RawQuery
 			}
-			// The daemon's bearer is this service's: set, never the caller's.
-			pr.Out.Header.Set("Authorization", "Bearer "+token)
+			// The daemon's bearer is the transport's to set, never the caller's.
+			pr.Out.Header.Del("Authorization")
+			if adhoc {
+				withoutCookies(pr.Out.Header)
+			}
+		},
+		ModifyResponse: func(res *http.Response) error {
+			if adhoc {
+				withoutCookies(res.Header)
+			}
+			return nil
 		},
 		// Streams (a command's log, a terminal) are written as they come. An upgrade is spliced
 		// with io.Copy, whose writes block until the kernel takes them, so a slow caller holds

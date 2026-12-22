@@ -67,7 +67,9 @@ type Lifecycle struct {
 	CommissionReconcile     time.Duration // QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL, 1h
 	CommissionPatience      time.Duration // QITS_WORKSPACES_COMMISSION_PATIENCE, 30s
 	ProvisionConnectTimeout time.Duration // QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT, 30s
-	ProvisionTimeout        time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
+	// AdhocConnectTimeout is the same wait for a workspace on a person's own machine (qits-4755).
+	AdhocConnectTimeout time.Duration // QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT, 5m
+	ProvisionTimeout    time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
 }
 
 // loadLifecycle reads the Lifecycle settings. An address that can be had
@@ -127,6 +129,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.CommissionReconcile, "QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL", time.Hour},
 		{&l.CommissionPatience, "QITS_WORKSPACES_COMMISSION_PATIENCE", 30 * time.Second},
 		{&l.ProvisionConnectTimeout, "QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", 30 * time.Second},
+		{&l.AdhocConnectTimeout, "QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT", 5 * time.Minute},
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {

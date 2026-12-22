@@ -87,10 +87,12 @@ func (f *fixture) agent(workspace int64, runState, command, subject string) uuid
 
 // connect connects a fake daemon for the workspace, serving the echo API. A workspace holding a
 // token dials back with that token's bearer, as through the edge.
-func (f *fixture) connect(id int64) *daemontest.Daemon {
+func (f *fixture) connect(id int64) *daemontest.Daemon { return f.connectWith(id, f.api()) }
+
+func (f *fixture) connectWith(id int64, api http.Handler) *daemontest.Daemon {
 	f.t.Helper()
 	d := &daemontest.Daemon{Base: f.env.URL, WorkspaceID: strconv.FormatInt(id, 10),
-		Bearer: f.env.Idp.Mint(f.t, "qits:system"), API: f.api()}
+		Bearer: f.env.Idp.Mint(f.t, "qits:system"), API: api}
 	if sub := f.subjects[id]; sub != "" {
 		d.DialBackBearer = f.env.Idp.MintSubject(f.t, sub, "qits:agent")
 	}

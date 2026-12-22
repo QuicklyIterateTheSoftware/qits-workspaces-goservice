@@ -115,6 +115,7 @@ components:
           enum:
           - WORK
           - STANDING
+          - ADHOC
         name:
           type: string
         projectId:
@@ -123,6 +124,110 @@ components:
           type: string
         surface:
           type: string
+        adhoc:
+          type: boolean
+          description: True for an agent a person leads on their own machine. Left out otherwise.
+        leader:
+          type: string
+          description: "The leading person's qits-idp subject. Ad-hoc agents only."
+        host:
+          type: string
+          description: "The leading person's machine, once it claimed the lease. Ad-hoc agents only."
+    AdhocAgentDto:
+      description: "An ad-hoc agent as its leader sees it: the agent, its workspace, and the open work items assigned to its name."
+      allOf:
+      - $ref: "#/components/schemas/AgentDto"
+      - type: object
+        properties:
+          commandId:
+            type: string
+            nullable: true
+            description: "The harness's command in the daemon, to attach to. Null while none runs."
+          workItems:
+            type: array
+            items:
+              $ref: "#/components/schemas/AdhocWorkItem"
+          workspace:
+            $ref: "#/components/schemas/AdhocWorkspace"
+        required: [workItems, workspace]
+    AdhocAgentList:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdhocAgentDto"
+    AdhocWorkItem:
+      type: object
+      required: [id, qualifiedId, archetype, title]
+      properties:
+        id:
+          type: string
+        qualifiedId:
+          type: string
+        archetype:
+          type: string
+        title:
+          type: string
+    AdhocWorkspace:
+      type: object
+      required: [id, workspaceId, runtimeStatus, daemonConnected]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: "The row id: the daemon's paths are /workspaces/container/<id>/."
+        workspaceId:
+          type: string
+          description: "The label, such as ws-18."
+        leaseId:
+          type: string
+          nullable: true
+          description: "The lease to claim at qits-system. Null while the workspace is stopped."
+        runtimeStatus:
+          $ref: "#/components/schemas/WorkspaceRuntimeStatus"
+          description: "QUEUED: the lease waits to be claimed. PROVISIONING: claimed, its daemon is not ready. RUNNING: ready. STOPPED or FAILED: start an agent to get a new lease."
+        runtimeError:
+          type: string
+          nullable: true
+        host:
+          type: string
+          nullable: true
+        daemonConnected:
+          type: boolean
+    AdhocRemoval:
+      type: object
+      required: [agentId, workspaceId, workspaceRemoved]
+      properties:
+        agentId:
+          type: string
+        workspaceId:
+          type: string
+        workspaceRemoved:
+          type: boolean
+          description: "True when it was the last agent there: the workspace is gone, and its container and volumes may go too."
+    CreateAdhocAgentRequest:
+      type: object
+      required: [projectId]
+      properties:
+        projectId:
+          type: string
+          pattern: \S
+          description: "The project, by its id or slug."
+        name:
+          type: string
+          maxLength: 50
+          pattern: "^[a-z][a-z0-9]*(-[0-9]*[a-z][a-z0-9]*)*$"
+          description: "The agent's name, unique in the project. Left out: one is made up."
+        workspaceId:
+          type: string
+          description: "Your ad-hoc workspace to put the agent in, by its id or label (ws-18). Left out: a new one."
+        workId:
+          type: string
+          description: "The work item the agent starts on, by its id or qualified id. It is not assigned to the agent."
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
     AvailableHarnesses:
       type: object
       required: [agents, defaultAgent, imageVersion, reportedBy, capabilities]
@@ -1397,6 +1502,15 @@ components:
           type: array
           items:
             type: string
+        adhoc:
+          type: boolean
+          description: "True for a workspace on a person's own machine. Left out otherwise."
+        leader:
+          type: string
+          description: "The leading person's qits-idp subject. Ad-hoc workspaces only."
+        host:
+          type: string
+          description: "The leading person's machine, once it claimed the lease. Ad-hoc workspaces only."
     WorkspaceEventDto:
       type: object
       properties:
@@ -1524,6 +1638,277 @@ components:
       openIdConnectUrl: http://dev-qits-idp:8080/idp/.well-known/openid-configuration
       description: Authentication
 paths:
+  /workspaces/api/adhoc/agents:
+    get:
+      summary: List your ad-hoc agents
+      description: "The live agents the caller leads, newest first, each with its workspace, session and open work items. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: listAdhocAgents
+      responses:
+        "200":
+          description: "The agents."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentList"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    post:
+      summary: Create an ad-hoc agent
+      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. While runtimeStatus is QUEUED the caller claims leaseId at qits-system and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: createAdhocAgent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAdhocAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: "The agent, and the lease to claim."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentDto"
+        "400":
+          description: "A field is missing or not valid."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such project, work item or workspace."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "The lease could not be asked for, or another service did not answer; try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/adhoc/agents/{id}:
+    get:
+      summary: Read one of your ad-hoc agents
+      description: "One agent the caller leads. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: getAdhocAgent
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentDto"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    delete:
+      summary: Remove an ad-hoc agent
+      description: "Removes the agent and its worktree; the workspace goes with its last agent. Without force it is refused while work would be lost, or while that cannot be checked. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: removeAdhocAgent
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: force
+        description: "Remove it even if work is lost."
+        in: query
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "The agent is removed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocRemoval"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "The worktree holds work that is not pushed, or the agent is busy, or its daemon cannot be asked. Send force=true to remove it anyway."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/adhoc/agents/{id}/start:
+    post:
+      summary: Start an ad-hoc agent again
+      description: "Brings a stopped agent back on its session, and makes sure its workspace has a lease to claim. An agent that runs is left alone. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: startAdhocAgent
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent, and the lease to claim."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentDto"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "ADHOC_STILL_STOPPING: the workspace's last container is still stopping; ask again in a moment."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "The lease could not be asked for, or another service did not answer; try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/adhoc/agents/{id}/stop:
+    post:
+      summary: Stop an ad-hoc agent
+      description: "Stops the agent's harness; its worktree and session stay. The workspace's lease ends with its last running agent. Only a person signed in with the qits CLI, and only for the agents they lead."
+      operationId: stopAdhocAgent
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent is stopped."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentDto"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
   /workspaces/api/agent-dispatches:
     post:
       operationId: dispatchAgent

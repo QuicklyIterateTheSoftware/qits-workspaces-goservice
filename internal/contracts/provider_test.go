@@ -43,6 +43,9 @@ import (
 // front server stays at one address and serves whichever is current, so the pact verifier and
 // the golden-master replay each talk to one URL.
 
+// adhocAPI is the ad-hoc agents' API, which only a person's own sign-in calls.
+const adhocAPI = "/workspaces/api/adhoc/"
+
 // front is the provider's address: the address the consumers' requests go to.
 type front struct {
 	t       *testing.T
@@ -57,6 +60,8 @@ type front struct {
 	// once), an agent's (callerRole qits:agent, Java ProviderStates.CONTRACT_CALLER) and a
 	// project agent's (its Authorization param).
 	consumer, agent, projectAgent string
+	// person is a person's own CLI sign-in, the only caller of the ad-hoc agents' API (qits-4755).
+	person string
 }
 
 func newFront(t *testing.T) *front {
@@ -83,6 +88,7 @@ func newFront(t *testing.T) *front {
 	p.agent = p.idp.MintWith(t, map[string]any{"sub": contractCaller, "preferred_username": contractCaller}, api.Agent)
 	p.projectAgent = p.idp.MintWith(t, map[string]any{"sub": projectAgentSubject, "preferred_username": projectAgentSubject,
 		"context_kind": "project-agent", "project": projectAgentProject}, api.Agent)
+	p.person = p.idp.MintWith(t, map[string]any{"sub": contractPerson, "credential_type": "cli"}, api.Admin)
 	return p
 }
 
@@ -96,6 +102,8 @@ func (p *front) prepare(r *http.Request) {
 		// getMe answers for the caller's own credential: the standing agent's token, as the
 		// golden master's Authorization param gives it.
 		bearer = p.projectAgent
+	case strings.HasPrefix(path, adhocAPI):
+		bearer = p.person
 	case strings.HasPrefix(path, "/workspaces/api/agents/") && strings.Contains(path, "/waits"):
 		bearer = p.agent
 	}

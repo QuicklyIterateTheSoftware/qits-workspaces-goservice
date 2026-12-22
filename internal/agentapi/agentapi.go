@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -33,7 +34,7 @@ func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
 		log = slog.Default()
 	}
 	h := &handlers{s: s, log: log}
-	return map[string]http.Handler{
+	routes := map[string]http.Handler{
 		"GET " + prefix + "/workspaces/{id}/agents":      http.HandlerFunc(h.workspaceAgents),
 		"GET " + prefix + "/agents":                      http.HandlerFunc(h.list),
 		"GET " + prefix + "/agents/me":                   http.HandlerFunc(h.me),
@@ -52,6 +53,8 @@ func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
 		"POST " + prefix + "/agent-dispatches/entity":    http.HandlerFunc(h.entity),
 		"GET " + prefix + "/agent-dispatches/references": http.HandlerFunc(h.references),
 	}
+	maps.Copy(routes, h.adhocRoutes())
+	return routes
 }
 
 type handlers struct {

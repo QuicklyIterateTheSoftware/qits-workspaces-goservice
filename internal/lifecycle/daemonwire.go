@@ -38,6 +38,8 @@ type DaemonWire struct {
 
 func (w DaemonWire) Connected(rowID int64) bool { return w.Host.Registry.Live(rowID) }
 
+func (w DaemonWire) Drop(rowID int64) { w.Host.Registry.Drop(rowID) }
+
 func (w DaemonWire) Info(rowID int64) (DaemonInfo, bool) {
 	i, ok := w.Host.Registry.Lookup(rowID)
 	if !ok {

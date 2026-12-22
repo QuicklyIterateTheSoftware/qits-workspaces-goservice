@@ -243,6 +243,8 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 		}
 	}
 
+	s.reconcileAdhocClaims(ctx)
+
 	// Retire the ACTIVE standing agents no project declares any more.
 	for _, a := range existing {
 		if declared[agentKey{strings.ToLower(deref(a.ProjectID)), strings.ToLower(deref(a.AgentName))}] {
@@ -518,10 +520,10 @@ func (s *Service) syncStandingGitRefs(ctx context.Context, agent store.AgentWork
 
 func (s *Service) syncStandingAgentByID(ctx context.Context, agentID uuid.UUID) {
 	a, found, err := s.getAgent(ctx, agentID)
-	if err != nil || !found || !isStanding(a) || !holdsToken(a) {
+	if err != nil || !found || !isNamed(a) || !holdsToken(a) {
 		return
 	}
-	refs, err := s.standingRefs(ctx, agentID)
+	refs, err := s.namedRefs(ctx, a)
 	if err != nil {
 		s.log().Warn("could not list open claims for git-refs sync", "agent", agentID, "error", err)
 		return
@@ -537,6 +539,16 @@ func (s *Service) standingRefs(ctx context.Context, agentID uuid.UUID) ([]string
 		return nil, err
 	}
 	return StandingGitRefs(open), nil
+}
+
+// namedRefs is the Git refs a named agent's token states: standingRefs, and an
+// ad-hoc agent's own branch and the branches under it.
+func (s *Service) namedRefs(ctx context.Context, a store.AgentWorktree) ([]string, error) {
+	refs, err := s.standingRefs(ctx, a.ID)
+	if err != nil || !isAdhoc(a) {
+		return refs, err
+	}
+	return append(gitRefsFor(deref(a.WrapperBranch), ""), refs...), nil
 }
 
 // markRetired marks an undeclared standing agent REMOVED in q's transaction

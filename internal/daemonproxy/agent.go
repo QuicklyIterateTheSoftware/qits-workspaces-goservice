@@ -74,7 +74,8 @@ func cleanSegments(escaped string) bool {
 //
 // qits:system, qits:admin and qits:admin-agent reach every agent. A qits:agent caller reaches its
 // own agent (its subject is the agent's token subject). qits:desk and qits:desk-admin read the
-// GET routes of every agent, and open no WebSocket.
+// GET routes of every agent, and open no WebSocket. An ad-hoc agent opens only for its leader,
+// qits:system and itself.
 func (p *Proxies) Agent() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.EscapedPath(), AgentPrefix)
@@ -116,11 +117,28 @@ func (p *Proxies) Agent() http.Handler {
 			respond(w, http.StatusBadGateway, msgAgentLookup)
 			return
 		}
+		if agent.Kind == store.KindAdhoc {
+			// Its machine is a person's: that person, the platform and the agent itself only.
+			anyAgent, deskMayRead = platform(claims), false
+			if agent.WorkspaceID != nil {
+				row, err := p.queries.GetWorkspace(r.Context(), *agent.WorkspaceID)
+				if err != nil {
+					p.log.Warn("agent proxy lookup failed", "agent", agentID, "error", err)
+					respond(w, http.StatusBadGateway, msgAgentLookup)
+					return
+				}
+				anyAgent = anyAgent || leads(claims, row)
+			}
+		}
 		if !anyAgent {
 			own := strings.TrimSpace(subject) != "" && agent.CommissionedTokenSubject != nil &&
 				subject == *agent.CommissionedTokenSubject
 			if !own && !deskMayRead {
-				p.refuse(w, r, http.StatusForbidden, msgAgentNotYours, claims, "agent", agentID)
+				msg := msgAgentNotYours
+				if agent.Kind == store.KindAdhoc {
+					msg = msgLeaderOnly
+				}
+				p.refuse(w, r, http.StatusForbidden, msg, claims, "agent", agentID)
 				return
 			}
 		}
@@ -168,7 +186,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		respond(w, http.StatusNotFound, msgNoRoute)
 		return
 	}
-	p.forwardMapped(w, r, *agent.WorkspaceID, unescaped, path)
+	p.forwardMapped(w, r, *agent.WorkspaceID, agent.Kind == store.KindAdhoc, unescaped, path)
 }
 
 func notRunning(w http.ResponseWriter, agent store.AgentWorktree) {

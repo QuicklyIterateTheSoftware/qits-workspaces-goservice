@@ -66,3 +66,9 @@ func (c DaemonClient) CleanupCheck(ctx context.Context, rowID int64, id uuid.UUI
 	a := c.s.checkCleanup(ctx, rowID, id)
 	return a.found, a.unknownAgent, a.check.clean, a.check.busy
 }
+
+// Harness asks whether the agent's harness runs, and as which command and session.
+func (c DaemonClient) Harness(ctx context.Context, rowID int64, id uuid.UUID) (running bool, commandID, sessionID *string, o daemonhost.Outcome) {
+	h, o := c.s.harnessOn(ctx, rowID, id)
+	return h.Running, h.CommandID, h.SessionID, o
+}

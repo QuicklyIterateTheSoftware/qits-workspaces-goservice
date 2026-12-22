@@ -90,6 +90,13 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 		} else {
 			a = applyToResolved(row, l)
 		}
+		if row.Adhoc && l.Host != "" && l.State != leases.StateEnded && l.Host != deref(row.Host) {
+			host := cutHost(l.Host)
+			if _, err := q.SetWorkspaceHost(ctx, store.SetWorkspaceHostParams{ID: row.ID, Host: host}); err != nil {
+				return err
+			}
+			a.row.Host, a.changed = &host, true
+		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(a.row))
 		return err
 	})
@@ -219,7 +226,7 @@ func applyToResolved(row store.Workspace, l leases.Lease) *applied {
 	if l.State == leases.StateEnded {
 		row.LeaseID = nil
 		row.TargetID = nil
-		return &applied{row: row, was: row.RuntimeStatus, changed: true, token: token, purge: true}
+		return &applied{row: row, was: row.RuntimeStatus, changed: true, token: token, purge: !row.Adhoc}
 	}
 	return &applied{row: row, was: row.RuntimeStatus, changed: token != "", token: token,
 		endLease: l.State != leases.StateEnding}
@@ -234,6 +241,10 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 	}
 	if a.token != "" {
 		s.Tokens.Delete(ctx, a.token)
+		if row.Adhoc {
+			// The container may still run on the person's machine: it has no say any more.
+			s.Registry.Drop(row.ID)
+		}
 	}
 	if a.endLease {
 		if _, _, err := s.Leases.EndLease(ctx, l.ID, endReason(row, l)); err != nil {
@@ -313,6 +324,9 @@ func (s *Service) tellOOMRise(ctx context.Context, row store.Workspace, l leases
 		target = row.TargetID.String()
 	}
 	if target == "" {
+		target = deref(row.Host)
+	}
+	if target == "" {
 		target = "an unknown target"
 	}
 	scope := "UNKNOWN"
@@ -387,6 +401,12 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 	}
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
+	if written.Adhoc {
+		// Nothing else tells the leader's machine to stop the container.
+		if _, _, err := s.Leases.EndLease(ctx, leaseID, "The workspace did not come up."); err != nil {
+			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
+		}
+	}
 }
 
 // reconcile compares every row that names a lease with qits-system's

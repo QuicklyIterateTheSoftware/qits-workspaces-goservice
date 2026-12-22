@@ -102,7 +102,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_GIT_AUTHOR_NAME`, `QITS_GIT_AUTHOR_EMAIL` | Who merge commits are by. Default `qits`, `qits@local`. |
 | `QITS_WORKSPACES_GIT_NETWORK_TIMEOUT`, `_GIT_MIRROR_FRESHNESS` | One call to the git host, and how long a fetched mirror counts as fresh. Default `120s`, `5s`. |
-| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `15m`. |
+| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
 
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -184,6 +184,29 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
 - **Daemons**: `daemonhost.Registry` tells the lifecycle a daemon connected, its provisioning
   frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
   yet.
+
+## Ad-hoc agents (qits-4755)
+
+A person runs a workspace container on their own machine and leads its agents from a terminal, with
+the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and removes these agents
+(`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
+delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
+token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`).
+
+- **The lease** is of slot type `ADHOC` with the leader as its holder. The CLI claims it at
+  qits-system, starts the container and reports it. This service ends an EXITED or FAILED one itself.
+  A stopped workspace keeps its files on the leader's machine; the next start asks for a new lease
+  with new tokens.
+- **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
+  (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
+- **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
+  one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
+  stops with its last running agent and is removed with its last agent.
+- **An agent** has the branch `external/<name>`, and its name is unique in the project. Work items
+  assigned to that name are its claims, as for a standing agent: they give it Git refs and notices.
+- **The daemon** is on a machine the platform does not control. It is believed only about the agents
+  of its own workspace, and the proxies open it only for its leader, `qits:system` and its own agents.
 
 ## Branches, reads and event streams
 

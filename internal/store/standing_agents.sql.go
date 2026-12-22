@@ -248,7 +248,7 @@ const findOpenStandingClaimByQualifiedIDInProject = `-- name: FindOpenStandingCl
 select c.id, c.agent_id, c.entity_id, c.qualified_id, c.archetype, c.title, c.claimed_by, c.claimed_at, c.released_at, c.released_by, c.released_on from standing_agent_claim c
 join agent_worktree a on a.id = c.agent_id
 where c.released_at is null
-  and a.kind = 'STANDING'
+  and a.kind in ('STANDING', 'ADHOC')
   and a.state = 'ACTIVE'
   and lower(c.qualified_id) = lower($1::text)
   and (lower(a.project_id) = lower($2::text) or lower(a.project_slug) = lower($2::text))
@@ -444,14 +444,16 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 	return i, err
 }
 
-const listActiveStandingAgents = `-- name: ListActiveStandingAgents :many
+const listActiveNamedAgentsByProject = `-- name: ListActiveNamedAgentsByProject :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
-where kind = 'STANDING' and state = 'ACTIVE'
-order by project_slug, agent_name, created_at
+where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+  and (lower(project_id) = lower($1::text) or lower(project_slug) = lower($1::text))
+order by agent_name, created_at
 `
 
-func (q *Queries) ListActiveStandingAgents(ctx context.Context) ([]AgentWorktree, error) {
-	rows, err := q.db.Query(ctx, listActiveStandingAgents)
+// The agents a work item's assignee may name: standing and ad-hoc ones.
+func (q *Queries) ListActiveNamedAgentsByProject(ctx context.Context, project string) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveNamedAgentsByProject, project)
 	if err != nil {
 		return nil, err
 	}
@@ -528,15 +530,14 @@ func (q *Queries) ListActiveStandingAgents(ctx context.Context) ([]AgentWorktree
 	return items, nil
 }
 
-const listActiveStandingAgentsByProject = `-- name: ListActiveStandingAgentsByProject :many
+const listActiveStandingAgents = `-- name: ListActiveStandingAgents :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
-  and (lower(project_id) = lower($1::text) or lower(project_slug) = lower($1::text))
-order by agent_name, created_at
+order by project_slug, agent_name, created_at
 `
 
-func (q *Queries) ListActiveStandingAgentsByProject(ctx context.Context, project string) ([]AgentWorktree, error) {
-	rows, err := q.db.Query(ctx, listActiveStandingAgentsByProject, project)
+func (q *Queries) ListActiveStandingAgents(ctx context.Context) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveStandingAgents)
 	if err != nil {
 		return nil, err
 	}

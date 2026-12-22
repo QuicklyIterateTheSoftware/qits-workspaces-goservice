@@ -47,6 +47,8 @@ const (
 const (
 	KindWork     = "WORK"
 	KindStanding = "STANDING"
+	// KindAdhoc is an agent a person leads in a container on their own machine (qits-4755).
+	KindAdhoc = "ADHOC"
 )
 
 // Agent state (agent_worktree.state).
