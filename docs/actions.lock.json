@@ -288,6 +288,12 @@
         },
         {
           "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
             "\u003c1\u003e"
           ],
           "type": "string",

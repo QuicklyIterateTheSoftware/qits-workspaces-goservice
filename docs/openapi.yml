@@ -4705,6 +4705,7 @@ paths:
           waitId: { position: 1, label: wait id }
           agent: { completes: agents list }
           desk: { completes: projects list }
+          work: {}
         output:
           columns: [id, state, selection.event, label, createdAt, closedAt]
       parameters:
@@ -4722,6 +4723,11 @@ paths:
       - name: desk
         in: query
         description: "The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default: the holder the caller's token belongs to."
+        schema:
+          type: string
+      - name: work
+        in: query
+        description: "Ignored: the wait's id is enough."
         schema:
           type: string
       responses:
