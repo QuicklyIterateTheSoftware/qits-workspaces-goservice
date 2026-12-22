@@ -145,6 +145,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "RenewedToken",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
@@ -429,6 +437,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "RenewedToken",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
@@ -486,6 +502,12 @@
         },
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.MeView",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.RenewedToken",
           "kind": "declared",
           "via": null,
           "site": null
@@ -745,6 +767,14 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/prompt",
           "dto": "Delivery",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "RenewedToken",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1115,6 +1145,14 @@
           "method": "POST",
           "path": "/workspaces/api/workspaces/{id}/recreate-container",
           "dto": "Response7",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "RenewedToken",
           "kind": "schema",
           "cardinality": "single"
         },

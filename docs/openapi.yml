@@ -832,6 +832,25 @@ components:
       - ALREADY_INTEGRATED
       - PUSH_REJECTED
       - RELEASE_REQUIRED
+    RenewAgentTokenRequest:
+      type: object
+      properties:
+        force:
+          type: boolean
+          description: Renew even while a turn is running; the restart stops it.
+    RenewedToken:
+      description: The agent, as getAgent answers it, and whether its old token
+        is gone at qits-idp.
+      allOf:
+      - $ref: "#/components/schemas/AgentDto"
+      - type: object
+        properties:
+          oldTokenDeleted:
+            type: boolean
+            description: qits-idp no longer holds the old token. Always true for a
+              standing agent, whose token qits-idp rotates in place.
+        required:
+        - oldTokenDeleted
     Resolution:
       type: object
       properties:
@@ -2541,6 +2560,89 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:system
+        - qits:desk
+  /workspaces/api/agents/{id}/renew-token:
+    post:
+      summary: Renew the agent's qits-idp token
+      description: "Gives a live agent a new qits-idp token without ending it (qits-4742):\
+        \ a token with the same claims and Git refs is minted and stored, a RUNNING\
+        \ agent's harness is started again on its session so it reads the new `QITS_TOKEN`,\
+        \ and the old token is revoked. A QUEUED or STOPPED agent is not started; its\
+        \ next start carries the new token. A standing agent's project-agent token\
+        \ is rotated in place by qits-idp: the same token id, a new value. No token\
+        \ value is answered. The `qits:system` credential is refused (403) though\
+        \ the role check admits it."
+      operationId: renewAgentToken
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenewAgentTokenRequest"
+        required: false
+      responses:
+        "200":
+          description: "The new token is stored and a RUNNING agent's harness restarted\
+            \ on its session. `oldTokenDeleted` is false when qits-idp could not delete\
+            \ the old token; the commission reconcile deletes it later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RenewedToken"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_REMOVED; AGENT_NO_TOKEN (the agent holds no token, it\
+            \ gets one on its next start); AGENT_BUSY (a turn is running or the harness\
+            \ works in the background: send `force: true` to stop it); AGENT_TOKEN_CHANGED\
+            \ (the agent's token changed meanwhile: renew again). Nothing was changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: "AGENT_TOKEN_UNAVAILABLE: qits-idp did not mint the new token.\
+            \ Nothing was changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "AGENT_DAEMON_UNREACHABLE: a RUNNING agent's workspace daemon\
+            \ does not answer. The new token is stored and the old one revoked; restart\
+            \ the agent once its daemon is connected."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+            claim is not the agent's project, or the `qits:system` credential. Nothing
+            was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "400":
+          description: Bad Request
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
         - qits:desk
   /workspaces/api/agents/{id}/sessions:
     get:

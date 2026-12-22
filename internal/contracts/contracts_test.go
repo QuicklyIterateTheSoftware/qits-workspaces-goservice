@@ -244,15 +244,15 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 	deleted := func(variant, state string) contracts.GoldenRow {
 		return contracts.GoldenRow{
 			Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: state, OperationID: "deleteToken", Variant: variant,
-			Client: "internal/lifecycle.TokenClient.Delete", RequestHeaders: basic,
+			// Delete is Revoke that logs its failure; both variants are no failure (404 included).
+			Client: "internal/lifecycle.TokenClient.Revoke", RequestHeaders: basic,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c, err := client(op)
 				if err != nil {
 					return err
 				}
 				c.IdpURL = base + "/idp"
-				c.Delete(ctx, op.Params["tokenId"])
-				return nil
+				return c.Revoke(ctx, op.Params["tokenId"])
 			},
 		}
 	}
