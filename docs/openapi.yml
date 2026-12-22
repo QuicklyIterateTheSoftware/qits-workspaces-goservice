@@ -120,6 +120,64 @@ components:
           type: string
         surface:
           type: string
+    AvailableHarnesses:
+      type: object
+      required: [agents, defaultAgent, imageVersion, reportedBy, capabilities]
+      properties:
+        agents:
+          type: array
+          items:
+            type: string
+            enum: [CLAUDE, KIMI]
+        defaultAgent:
+          type: string
+          enum: [CLAUDE, KIMI]
+        imageVersion:
+          type: string
+        reportedBy:
+          type: string
+        capabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/HarnessCapabilities"
+    HarnessCapabilities:
+      type: object
+      required: [harness, harnessVersion, models, modelsEnumerated, effortSupported,
+        effortLevels, authenticated, authDetail, probeFailed, probeDetail]
+      properties:
+        harness:
+          type: string
+          enum: [CLAUDE, KIMI]
+        harnessVersion:
+          type: string
+        models:
+          type: array
+          items:
+            type: string
+        modelsEnumerated:
+          type: boolean
+        effortSupported:
+          type: boolean
+        effortLevels:
+          type: array
+          items:
+            type: string
+        authenticated:
+          type: boolean
+        authDetail:
+          type: string
+        probeFailed:
+          type: boolean
+        probeDetail:
+          type: string
+    InstalledPlugin:
+      type: object
+      required: [pluginId, enabled]
+      properties:
+        pluginId:
+          type: string
+        enabled:
+          type: boolean
     MeDto:
       type: object
       properties:
@@ -641,6 +699,14 @@ components:
           type: string
         result:
           type: string
+    PluginList:
+      type: object
+      required: [installed]
+      properties:
+        installed:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstalledPlugin"
     ProjectAgentWaitList:
       type: object
       properties:
@@ -740,6 +806,23 @@ components:
       enum:
       - SKETCH
       - PASTE
+    PromptRefinement:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+    PromptRefinementRequest:
+      type: object
+      required: [transcript]
+      properties:
+        transcript:
+          type: string
+          minLength: 1
+          description: The rough notes.
+        preamble:
+          type: string
+          description: "What the prompt is about, which the rewrite keeps in front."
     Reason:
       type: string
       enum:
@@ -3390,6 +3473,18 @@ paths:
   /workspaces/api/work/workspaces:
     get:
       operationId: listOpenWorkspaces
+      x-qits-action:
+        version: 1
+        command: workspaces items
+        summary: "The work items that have an ACTIVE workspace: the Workspace links on the
+          work pages."
+        notes:
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits workspaces items
+        output:
+          rows: entries
+          columns: [workspace.workId, workspace.id, workspace.branch]
       responses:
         "200":
           description: OK
@@ -3414,8 +3509,26 @@ paths:
   /workspaces/api/work/{workRef}/workspaces:
     get:
       operationId: listWorkItemWorkspaces
+      x-qits-action:
+        version: 1
+        command: workspaces history
+        summary: "One work item's workspaces in every state, newest first: state, branch,
+          opened and closed."
+        notes:
+        - The work item page's list.
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits workspaces history qits-123
+        args:
+          workRef: { position: 1 }
+        output:
+          rows: entries
+          columns: [workspace.id, workspace.status, workspace.branch, workspace.createdAt,
+            workspace.resolvedAt]
       parameters:
       - name: workRef
+        description: "The work item: its qualified id (qits-123) or its id. The service
+          takes either."
         in: path
         required: true
         schema:
@@ -3508,13 +3621,28 @@ paths:
   /workspaces/api/workspaces/{id}/active-process:
     get:
       operationId: getWorkspaceActiveProcess
+      x-qits-action:
+        version: 1
+        command: workspaces active-process
+        summary: The technical process starting a slot's container, if one is live.
+        notes:
+        - Its log is `qits workspaces log <process id>`.
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits workspaces active-process 1
+        args:
+          id: { position: 1 }
+        output:
+          columns: [technicalProcessId]
       parameters:
       - name: id
+        description: The slot's number.
         in: path
         required: true
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: OK
@@ -3522,6 +3650,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response3"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":
@@ -3660,13 +3794,32 @@ paths:
   /workspaces/api/workspaces/{id}/ensure-container:
     post:
       operationId: ensureWorkspaceContainer
+      x-qits-action:
+        version: 1
+        command: workspaces start
+        summary: Bring a slot's container up, or join the start already running.
+        notes:
+        - Start on a slot's page.
+        - "`qits workspaces log <process id>` follows the start."
+        - It needs qits:admin, qits:admin-agent or qits:desk-admin (the delivery desk, within
+          its own project), which a person's token or the desk's carries. qits:agent alone
+          is refused (HTTP 403) by design.
+        - "A slot on a target that is not available is refused: HTTP 409."
+        examples:
+        - qits workspaces start 1
+        args:
+          id: { position: 1 }
+        output:
+          columns: [workspace.id, workspace.runtimeStatus, technicalProcessId]
       parameters:
       - name: id
+        description: The slot's number.
         in: path
         required: true
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: "The start this call made, or the start under way that it joined."
@@ -3686,6 +3839,12 @@ paths:
           description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
           content:
             application/json:
               schema:
@@ -3750,13 +3909,34 @@ paths:
   /workspaces/api/workspaces/{id}/recreate-container:
     post:
       operationId: recreateWorkspaceContainer
+      x-qits-action:
+        version: 1
+        command: workspaces recreate
+        summary: Replace a slot's container with a new one.
+        notes:
+        - Recreate on a slot's page.
+        - "`qits workspaces log <process id>` follows the start."
+        - It needs qits:admin, qits:admin-agent or qits:desk-admin (the delivery desk, within
+          its own project), which a person's token or the desk's carries. qits:agent alone
+          is refused (HTTP 403) by design.
+        - "Refused (HTTP 400) unless the service can prove the working tree clean: commit
+          or discard the changes, and have the daemon connected, first. A target that is
+          not available is HTTP 409."
+        examples:
+        - qits workspaces recreate 1
+        args:
+          id: { position: 1 }
+        output:
+          columns: [workspace.id, workspace.runtimeStatus, technicalProcessId]
       parameters:
       - name: id
+        description: The slot's number.
         in: path
         required: true
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: The recreate this call started.
@@ -3768,6 +3948,32 @@ paths:
           description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: An agent in the workspace holds work that never reached the git host, is
+            still busy, or cannot be checked because the daemon is not connected. `code`
+            says which. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: qits-system could not be asked to end the container's lease.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "504":
+          description: The old container is still ending. Try again later.
           content:
             application/json:
               schema:
@@ -3786,13 +3992,31 @@ paths:
   /workspaces/api/workspaces/{id}/stop-container:
     post:
       operationId: stopWorkspaceContainer
+      x-qits-action:
+        version: 1
+        command: workspaces stop
+        summary: Stop a slot's container.
+        notes:
+        - Stop on a slot's page.
+        - It needs qits:admin, qits:admin-agent or qits:desk-admin (the delivery desk, within
+          its own project), which a person's token or the desk's carries. qits:agent alone
+          is refused (HTTP 403) by design.
+        - "A slot on a target that is not available is refused: HTTP 409."
+        examples:
+        - qits workspaces stop 1
+        args:
+          id: { position: 1 }
+        output:
+          columns: [id, runtimeStatus]
       parameters:
       - name: id
+        description: The slot's number.
         in: path
         required: true
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: Stopped; the refreshed workspace.
@@ -3808,6 +4032,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: qits-system could not be asked to end the container's lease.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
       summary: Stop Container
@@ -3819,6 +4055,346 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/container/{workspaceId}/agent-plugins:
+    get:
+      summary: The plugins installed on the slot's agent home
+      description: The slot's daemon answers. This service only checks the caller and passes
+        the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: listWorkspacePlugins
+      x-qits-action:
+        version: 1
+        command: workspaces agents plugins list
+        summary: The plugins installed, each marketplace-qualified, and whether it is switched
+          on.
+        notes:
+        - The slot's daemon answers, through qits-workspaces' container proxy. A person,
+          qits:system, qits:admin or qits:admin-agent may reach any slot; qits:agent only its
+          own workspace's.
+        - qits:desk-admin is judged as qits:agent there, because the slot is a shell that
+          can push.
+        examples:
+        - qits workspaces agents plugins list --workspace 1
+        args:
+          workspaceId: { option: --workspace }
+        output:
+          rows: installed
+          columns: [pluginId, enabled]
+      parameters:
+      - name: workspaceId
+        description: "The slot: its number, as `qits workspaces list` shows it."
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: agentId
+        description: The agent whose own plugins to use. Left out, the agent home that every
+          container of the daemon shares.
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The installed plugins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PluginList"
+        "404":
+          description: No such ACTIVE workspace, or `agentId` has no configuration here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: A `qits:agent` caller that is not bound to this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Container
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
+  /workspaces/container/{workspaceId}/agent-plugins/{pluginId}/install:
+    post:
+      summary: Install a plugin from the marketplace
+      description: The slot's daemon answers. This service only checks the caller and passes
+        the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: installWorkspacePlugin
+      x-qits-action:
+        version: 1
+        command: workspaces agents plugins install
+        summary: "Install a plugin on the shared agent home: Install on a plugin not installed
+          yet."
+        notes:
+        - Prints the installed set as it now is.
+        - The slot's daemon answers, through qits-workspaces' container proxy. A person,
+          qits:system, qits:admin or qits:admin-agent may reach any slot; qits:agent only its
+          own workspace's.
+        - qits:desk-admin is judged as qits:agent there, because the slot is a shell that
+          can push.
+        examples:
+        - qits workspaces agents plugins install pyright-lsp --workspace 1
+        args:
+          workspaceId: { option: --workspace }
+          pluginId: { position: 1 }
+        timeout: 130s
+        output:
+          rows: installed
+          columns: [pluginId, enabled]
+      parameters:
+      - name: workspaceId
+        description: "The slot: its number, as `qits workspaces list` shows it."
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: pluginId
+        description: "The plugin's id, as the catalogue names it."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+      - name: agentId
+        description: The agent whose own plugins to use. Left out, the agent home that every
+          container of the daemon shares.
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The installed plugins, with the new one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PluginList"
+        "400":
+          description: The id is not a plain plugin id, or the harness is not Claude.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace, or `agentId` has no configuration here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: A `qits:agent` caller that is not bound to this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Container
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
+  /workspaces/container/{workspaceId}/agents/available:
+    get:
+      summary: The harnesses of the slot's daemon, and what each can do
+      description: The slot's daemon answers. This service only checks the caller and passes
+        the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: listWorkspaceHarnesses
+      x-qits-action:
+        version: 1
+        command: workspaces agents sign-in status
+        summary: Each harness of the slot's daemon, whether it is signed in, and the daemon's
+          hint when it is not.
+        notes:
+        - The slot's daemon answers, through qits-workspaces' container proxy. A person,
+          qits:system, qits:admin or qits:admin-agent may reach any slot; qits:agent only its
+          own workspace's.
+        - qits:desk-admin is judged as qits:agent there, because the slot is a shell that
+          can push.
+        examples:
+        - qits workspaces agents sign-in status --workspace 1
+        args:
+          workspaceId: { option: --workspace }
+        output:
+          rows: capabilities
+          columns: [harness, authenticated, authDetail]
+      parameters:
+      - name: workspaceId
+        description: "The slot: its number, as `qits workspaces list` shows it."
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      responses:
+        "200":
+          description: The harnesses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AvailableHarnesses"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: A `qits:agent` caller that is not bound to this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Container
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
+  /workspaces/container/{workspaceId}/prompt-refinements:
+    post:
+      summary: Rewrite rough notes into a prompt
+      description: The slot's daemon answers. This service only checks the caller and passes
+        the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: refineWorkspacePrompt
+      x-qits-action:
+        version: 1
+        command: workspaces agents refine
+        summary: "Rewrite rough notes into a prompt, in the slot's container: Refine in the
+          prompt box."
+        notes:
+        - Prints the rewrite; nothing is sent to an agent.
+        - The slot's daemon answers, through qits-workspaces' container proxy. A person,
+          qits:system, qits:admin or qits:admin-agent may reach any slot; qits:agent only its
+          own workspace's.
+        - qits:desk-admin is judged as qits:agent there, because the slot is a shell that
+          can push.
+        examples:
+        - "qits workspaces agents refine --workspace 1 --preamble 'Fix the login' 'uh so
+          the login fails when the name has spaces'"
+        args:
+          workspaceId: { option: --workspace }
+          body.transcript: { position: 1 }
+          body.preamble: {}
+        timeout: 130s
+        output:
+          text: prompt
+      parameters:
+      - name: workspaceId
+        description: "The slot: its number, as `qits workspaces list` shows it."
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PromptRefinementRequest"
+        required: true
+      responses:
+        "200":
+          description: The rewritten prompt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PromptRefinement"
+        "400":
+          description: The notes are blank.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such ACTIVE workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: A `qits:agent` caller that is not bound to this workspace.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Container
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
   /workspaces/daemon/{id}:
     get:
       summary: The control socket of a workspace's daemon (WebSocket)
@@ -3844,6 +4420,30 @@ paths:
       - SecurityScheme:
         - qits:system
         - qits:agent
+x-qits-action-groups:
+  workspaces:
+    summary: "The workspaces of qits-workspaces, with every action the landing app's workspace
+      pages offer: the slots and their containers, and a container's sign-in and plugins
+      (agents)."
+    notes:
+    - "The agents themselves are `qits agents`. The nodes slots are placed on are `qits
+      targets`."
+    - A slot is a workspace row, named by its number (`qits workspaces list` shows it).
+      It hosts agents; an agent works on one work item. Starting a container is a technical
+      process, whose log `qits workspaces log` follows.
+  workspaces agents:
+    summary: "The workspace slots' container: a harness's sign-in and the plugins on its
+      shared agent home, and rewriting rough notes into a prompt."
+    notes:
+    - The agents themselves are `qits agents`.
+    - The commands here take the slot with --workspace, as the page does.
+  workspaces agents sign-in:
+    summary: "Whether anybody signed the slot's harnesses in, on the credential volume every
+      container shares, and the sign-in terminal that does it: the notice on an agent's
+      Terminal tab."
+  workspaces agents plugins:
+    summary: "The plugins on the agent home every container of the slot's daemon shares:
+      the plugins section of an agent's Terminal tab."
 x-qits-subtrees:
   /workspaces/q/:
     get:

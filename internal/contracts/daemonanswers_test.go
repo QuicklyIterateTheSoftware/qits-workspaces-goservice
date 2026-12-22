@@ -1,0 +1,99 @@
+package contracts_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	daemongoldenmasters "qits.wohlben.eu/qits-workspace-daemon-golden-masters"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
+)
+
+// The daemon states whose recordings connectDaemon's daemon answers with.
+var proxiedStates = []string{signedIn, "a workspace daemon with plugins installed"}
+
+// connectDaemon connects a workspace daemon to the slot, for the operations of docs/openapi.yml that
+// the container proxy only passes on. The daemon answers with its own golden masters, so an answer
+// the daemon changes changes ours too, and the bump that brings it fails here.
+func (b *backend) connectDaemon(t testing.TB, row int64) {
+	t.Helper()
+	srv := httptest.NewServer(b.handler)
+	t.Cleanup(srv.Close)
+	// The slot's own token, as its container carries it.
+	d := &daemontest.Daemon{Base: srv.URL, WorkspaceID: strconv.FormatInt(row, 10),
+		Bearer: b.idp.MintSubject(t, "contract-workspace-token", api.Agent), API: recordedDaemon(t, row)}
+	if status := d.Connect(t); status != http.StatusSwitchingProtocols {
+		t.Fatalf("the daemon's socket answered %d", status)
+	}
+	d.Next(t)
+}
+
+// recordedDaemon answers exactly the requests the daemon's golden masters record in proxiedStates.
+func recordedDaemon(t testing.TB, row int64) http.Handler {
+	t.Helper()
+	const dir = "golden-masters/"
+	raw, err := daemongoldenmasters.FS.ReadFile(dir + "index.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var index struct {
+		States []struct {
+			Name       string     `json:"name"`
+			Operations []goldenOp `json:"operations"`
+		} `json:"states"`
+	}
+	if err := json.Unmarshal(raw, &index); err != nil {
+		t.Fatal(err)
+	}
+	type recording struct{ body, answer []byte }
+	recorded := map[string]recording{}
+	for _, name := range proxiedStates {
+		found := false
+		for _, state := range index.States {
+			if state.Name != name {
+				continue
+			}
+			found = true
+			for _, op := range state.Operations {
+				if op.Status != http.StatusOK || op.File == nil {
+					continue
+				}
+				answer, err := daemongoldenmasters.FS.ReadFile(dir + *op.File)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := strings.ReplaceAll(op.Path, "{workspaceRowId}", strconv.FormatInt(row, 10))
+				recorded[op.Method+" "+path] = recording{op.Body, answer}
+			}
+		}
+		if !found {
+			t.Fatalf("the daemon's golden masters have no state %q", name)
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec, ok := recorded[r.Method+" "+r.URL.Path]
+		body, _ := io.ReadAll(r.Body)
+		if !ok || !sameJSON(rec.body, body) {
+			http.Error(w, fmt.Sprintf(`{"message":"the daemon records no %s %s with this body"}`, r.Method, r.URL.Path), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(rec.answer)
+	})
+}
+
+// sameJSON tells whether two bodies hold the same JSON, or both nothing.
+func sameJSON(a, b []byte) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}

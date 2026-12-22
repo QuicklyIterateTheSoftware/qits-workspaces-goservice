@@ -198,6 +198,7 @@ func goldenIndex(t testing.TB) stateIndex {
 
 // backend is one provider state's service.
 type backend struct {
+	idp     *testkit.Idp
 	handler http.Handler
 	deps    *app.Deps
 	life    *lt.Env
@@ -230,7 +231,7 @@ func quiet() *slog.Logger {
 // the branches over local bares, and the transcript store.
 func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 	t.Helper()
-	b := &backend{daemon: &fakeDaemon{live: map[int64]bool{}}, items: &fakeProjects{byID: map[string]agents.WorkItem{}},
+	b := &backend{idp: idp, daemon: &fakeDaemon{live: map[int64]bool{}}, items: &fakeProjects{byID: map[string]agents.WorkItem{}},
 		work: &fakeItems{}, lookups: &fakeLookups{}, bares: &bt.Bares{}}
 	var systemURL string
 	if systemDown {

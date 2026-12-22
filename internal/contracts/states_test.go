@@ -193,6 +193,12 @@ var stateSetups = map[string]stateSetup{
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
 		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 	}),
+	"a-stopped-workspace-slot-with-no-agents": seed(func(t testing.TB, b *backend) {
+		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
+	}),
+	"a-workspace-slot-with-its-daemon-connected": seed(func(t testing.TB, b *backend) {
+		b.connectDaemon(t, agentInARunningSlot(t, b))
+	}),
 	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped, lease: leaseID})
 		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)

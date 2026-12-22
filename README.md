@@ -425,6 +425,11 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   and published as `@apidocs/qits-workspaces` (qits-3336). `TestOpenAPI` holds it to the routes, also
   to those Java hid from it, and `TestRoles` holds the roles it names to the running service. Routes
   without a method (the proxies, the daemon's stream tunnel) are under `x-qits-subtrees`.
+  An operation with `x-qits-action` is a command of the qits CLI; `docs/actions.lock.json` holds its
+  options. Four of them (`/workspaces/container/{workspaceId}/…`) are the daemon's, copied from the
+  spec of qits-workspace-godaemon because the CLI cannot read that one. Their golden masters replay
+  the daemon's own recordings through the proxy (`daemonanswers_test.go`). When a new version of
+  those recordings fails there, copy the change into the spec and `golden-masters/`.
 - **This service's own pacts**: the idp calls of `auth`, the publish and the durable listeners of
   `eventstream`, the lease calls to qits-system (`leasepact`), the lifecycle's token calls to
   qits-idp, a wait's look-back at qits-events, a wait's release request, branch and CI step run at qits-release, the platform CA bundle

@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "commands": {
+    "workspaces active-process": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces agents plugins install": {
+      "args": [
+        {
+          "names": [
+            "--workspace"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "workspaces agents plugins list": {
+      "args": [
+        {
+          "names": [
+            "--workspace"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces agents refine": {
+      "args": [
+        {
+          "names": [
+            "--preamble"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--workspace"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "workspaces agents sign-in status": {
+      "args": [
+        {
+          "names": [
+            "--workspace"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces history": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "workspaces items": {},
+    "workspaces recreate": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces start": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces stop": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    }
+  }
+}

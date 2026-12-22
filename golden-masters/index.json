@@ -2623,6 +2623,111 @@
           }
         }
       ]
+    },
+    {
+      "name": "a stopped workspace slot with no agents",
+      "slug": "a-stopped-workspace-slot-with-no-agents",
+      "params": {
+        "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "recreateWorkspaceContainer",
+          "method": "POST",
+          "path": "/workspaces/api/workspaces/{workspaceId}/recreate-container",
+          "status": 200,
+          "file": "a-stopped-workspace-slot-with-no-agents/recreateWorkspaceContainer.json",
+          "frozen": {
+            "ids": [
+              "$.workspace.leaseId",
+              "$.technicalProcessId"
+            ],
+            "instants": [
+              "$.workspace.createdAt",
+              "$.workspace.queuedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a workspace slot with its daemon connected",
+      "slug": "a-workspace-slot-with-its-daemon-connected",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listWorkspaceHarnesses",
+          "method": "GET",
+          "path": "/workspaces/container/{workspaceId}/agents/available",
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/listWorkspaceHarnesses.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "refineWorkspacePrompt",
+          "method": "POST",
+          "path": "/workspaces/container/{workspaceId}/prompt-refinements",
+          "body": {
+            "transcript": "uh so the login um it fails when the name has spaces",
+            "preamble": "Fix the login"
+          },
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/refineWorkspacePrompt.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWorkspacePlugins",
+          "method": "GET",
+          "path": "/workspaces/container/{workspaceId}/agent-plugins",
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/listWorkspacePlugins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "installWorkspacePlugin",
+          "method": "POST",
+          "path": "/workspaces/container/{workspaceId}/agent-plugins/pyright-lsp/install",
+          "body": {},
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/installWorkspacePlugin.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }
