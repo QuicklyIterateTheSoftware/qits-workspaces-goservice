@@ -12,7 +12,7 @@ import (
 )
 
 // Why an agent needs a person (Java AgentAttention and AgentAttentions,
-// epic qits-1681): five rules, the first that holds is stored on the row and
+// epic qits-1681): six rules, the first that holds is stored on the row and
 // announced when its code or wait changes.
 
 // The attention codes.
@@ -22,6 +22,7 @@ const (
 	AttentionIdleNoWait        = "IDLE_NO_WAIT"
 	AttentionWaitOverdue       = "WAIT_OVERDUE"
 	AttentionTargetLoginAbsent = "TARGET_LOGIN_ABSENT"
+	AttentionMessageUnheard    = "MESSAGE_UNHEARD"
 )
 
 const maxReason = 300
@@ -121,6 +122,19 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 		return r
 	}
 	return overdue(open, now, c)
+}
+
+// attentionOf is evaluateAttention, and before all but a lost sign-in the message an agent does not
+// take (qits-4749): nothing else about it moves until it does.
+func (s *Service) attentionOf(a store.AgentWorktree, waits []store.AgentWait, absence *lifecycle.Absence, now time.Time) *attention {
+	found := evaluateAttention(a, waits, absence, now, s.attentionConfig())
+	if a.State != store.AgentActive || (found != nil && found.code == AttentionTargetLoginAbsent) {
+		return found
+	}
+	if u := s.unheard(a, now); u != nil {
+		return u
+	}
+	return found
 }
 
 type attentionConfig struct{ idleAfter, blockedAfter, requestOverdueAfter time.Duration }
@@ -381,7 +395,7 @@ func (s *Service) ReevaluateAll(ctx context.Context) int {
 	now := s.now()
 	written := 0
 	for _, a := range rows {
-		if stored(a, evaluateAttention(a, byAgent[a.ID], s.absenceOf(a, targets), now, s.attentionConfig())) {
+		if stored(a, s.attentionOf(a, byAgent[a.ID], s.absenceOf(a, targets), now)) {
 			continue
 		}
 		if s.reevaluateAt(ctx, a.ID, now) {
@@ -413,7 +427,7 @@ func (s *Service) evaluateRow(ctx context.Context, q *store.Queries, a store.Age
 		open, _ = q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{a.ID})
 		targets = s.targetsOf(ctx, []store.AgentWorktree{a})
 	}
-	return evaluateAttention(a, open, s.absenceOf(a, targets), now, s.attentionConfig())
+	return s.attentionOf(a, open, s.absenceOf(a, targets), now)
 }
 
 // reevaluateAt writes the agent's attention when it moved, and announces a

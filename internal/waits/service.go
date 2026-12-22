@@ -1066,6 +1066,14 @@ func (s *Service) relayWaits(ctx context.Context, a *store.AgentWorktree, cause 
 		return
 	}
 	on := s.waitingOn(ctx, a.ID)
+	if a.WaitingSince != nil && s.Agents != nil {
+		if label := s.Agents.UnheardLabel(*a); label != "" {
+			if on != nil {
+				label = *on + "; " + label
+			}
+			on = ptr(bounded(label, 4*maxLabel))
+		}
+	}
 	if on != nil {
 		cause = CauseWait
 	}
@@ -1863,7 +1871,8 @@ func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch, Harness: a.Harness,
 		State: a.State, RunState: a.RunState, SessionID: a.SessionID, CommandID: a.CommandID, EntityTitle: a.EntityTitle,
 		EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
-		PendingText: a.PendingText, PendingCompact: a.PendingCompact, CommissionedTokenID: a.CommissionedTokenID,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact, SaidID: a.SaidID, SaidText: a.SaidText,
+		SaidAt: a.SaidAt, SaidFirstAt: a.SaidFirstAt, SaidTries: a.SaidTries, CommissionedTokenID: a.CommissionedTokenID,
 		CommissionedTokenSubject: a.CommissionedTokenSubject, CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs,
 		WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,
 		ObsoleteAt: a.ObsoleteAt, BranchConsumedAt: a.BranchConsumedAt, ConsumedVersion: a.ConsumedVersion,

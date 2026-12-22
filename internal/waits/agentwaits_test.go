@@ -202,6 +202,26 @@ func TestCancellingTheLastWaitRelaysCancelledWithNothingWaitedOn(t *testing.T) {
 	}
 }
 
+// A waiting agent that has not heard a message still waits on that when its last wait goes (qits-4749).
+func TestAMessageNotHeardStaysInWhatAnAgentWaitsOn(t *testing.T) {
+	e := newEnv(t)
+	id := e.agent("w-unheard")
+	if _, err := e.s.DB.Exec(e.ctx(), "update agent_worktree set waiting_since = now() where id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	e.agents.unheard = "the platform's message"
+	w := must(e.s.Create(e.ctx(), id, decl("ci run 7", sel(t, "ReleaseRequestStepChanged", group(exact("stepRunId", "7"))), nil)))(t)
+	if on := e.reporter.last(t, *e.row(id).WorkID).WaitingOn; on == nil || !strings.HasSuffix(*on, "; the platform's message") {
+		t.Fatalf("waitingOn %v", on)
+	}
+	must(e.s.Cancel(e.ctx(), id, w.ID))(t)
+	last := e.reporter.last(t, *e.row(id).WorkID)
+	if last.WaitingOn == nil || *last.WaitingOn != "the platform's message" {
+		t.Fatalf("waitingOn %v", last.WaitingOn)
+	}
+	eq(t, last.Cause, CauseWait)
+}
+
 func payloadOf[T any](t *testing.T, p any) T {
 	t.Helper()
 	v, ok := p.(T)

@@ -188,6 +188,24 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
   yet.
 
+## What an agent is told (qits-4749)
+
+`internal/agents/message.go`. `agent_worktree.pending_text` is everything an agent has not heard yet
+as far as the service knows. A message counts as heard only when the agent's session took it.
+
+- **The id**: the front of the text that is being said is on the row (`said_id`, `said_text`), committed
+  before the daemon hears of it. Every scheduler pass asks the daemon with the same id until it answers
+  `TAKEN`; the daemon types a message again only when the session did not take it. Then that
+  text is cut from `pending_text`, and what came meanwhile goes out under the next id.
+- **A daemon from before 2026.1222.221838** knows no ids and types whatever it gets. There the agent's
+  hooks tell: a `UserPromptSubmit`, or the `Stop` of a later turn. Without either, the message is
+  typed again after a minute of idleness, three times in all. For an ad-hoc agent and for a harness
+  other than Claude such a daemon's 200 counts as heard.
+- **The ticket** says that the agent waits on `the platform's message of 18:37, not heard yet`, not on a
+  person. With a dialog open it waits for a person.
+- **The alarm**: after `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (5m, `0` turns it off) the agent gets the
+  attention `MESSAGE_UNHEARD`, and one ERROR is logged per message.
+
 ## Ad-hoc agents (qits-4755)
 
 A person runs a workspace container on their own machine and leads its agents from a terminal, with

@@ -245,6 +245,14 @@ type waitingOn struct {
 // maxLabel is Java AgentWaits.MAX_LABEL.
 const maxLabel = 200
 
+// joinLabels joins what an agent waits on, bounded as Java bounds it.
+func joinLabels(labels, more string) string {
+	if labels != "" {
+		more = labels + "; " + more
+	}
+	return bounded(more, 4*maxLabel)
+}
+
 func waitingOnOf(open []store.AgentWait) map[uuid.UUID]waitingOn {
 	labels := map[uuid.UUID][]string{}
 	since := map[uuid.UUID]time.Time{}
@@ -372,6 +380,16 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		if w, ok := on[a.ID]; ok {
 			since := w.since
 			v.WaitingOn, v.WaitingOnSince = &w.labels, &since
+		}
+		if label := s.UnheardLabel(a); label != "" {
+			since := a.WaitingSince
+			if a.SaidFirstAt != nil {
+				since = a.SaidFirstAt
+			}
+			if v.WaitingOnSince == nil || since.Before(*v.WaitingOnSince) {
+				v.WaitingOnSince = since
+			}
+			v.WaitingOn = ptr(joinLabels(deref(v.WaitingOn), label))
 		}
 		if a.AttentionCode != nil && a.State == store.AgentActive {
 			v.Attention = &Attention{Code: *a.AttentionCode, Reason: a.AttentionReason, Since: a.AttentionSince}

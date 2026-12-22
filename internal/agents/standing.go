@@ -566,6 +566,7 @@ func (s *Service) markRetired(ctx context.Context, q *store.Queries, a store.Age
 	row.RemovedAt = &now
 	row.WaitingSince = nil
 	row.PendingText = nil
+	clearSaid(&row)
 	row.CommissionedTokenID = nil
 	row.CommissionedTokenSubject = nil
 	row.CommissionedToken = nil

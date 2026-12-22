@@ -119,6 +119,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.repairStaleIdle(ctx)
 	s.nudgeIdle(ctx)
 	s.driveRunning(ctx)
+	s.reportUnheard(ctx)
 	s.sweepAdhoc(ctx)
 	s.obsoleteDropped(ctx)
 	s.obsoleteReleasedClosed(ctx)
@@ -445,7 +446,7 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 		}
 		s.log().Info("an agent read idle with no frame and no turn-ended report: treated as waiting", "agent", c.ID,
 			"since", *written.LastActivityAt)
-		s.relayActivity(ctx, deref(written.WorkID), c.ID, true, causeStaleIdle, written.SessionID, *written.LastActivityAt)
+		s.relayActivity(ctx, *written, true, causeStaleIdle, written.SessionID, *written.LastActivityAt)
 		repaired = true
 	}
 	if repaired {

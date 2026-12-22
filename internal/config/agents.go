@@ -26,6 +26,7 @@ type Agents struct {
 	ProvisionAlarmWindow    time.Duration // QITS_WORKSPACES_PROVISION_FAILURE_ALARM_WINDOW, 1h
 	LaunchWindow            time.Duration // QITS_WORKSPACES_AGENT_DISPATCH_LAUNCH_WINDOW, 15m
 	SettleBeforeTurn        time.Duration // QITS_WORKSPACES_AGENT_SETTLE_BEFORE_TURN, 2s
+	UnheardAfter            time.Duration // QITS_WORKSPACES_AGENT_UNHEARD_AFTER, 5m; 0 is never
 	CompactBeforeTurn       bool          // QITS_WORKSPACES_AGENT_DISPATCH_COMPACT_BEFORE_TURN, false
 	RequestTimeout          time.Duration // QITS_WORKSPACES_AGENT_DISPATCH_REQUEST_TIMEOUT, 30s
 	ActivityEndedTTL        time.Duration // QITS_WORKSPACES_AGENT_ACTIVITY_ENDED_TTL, 30m
@@ -46,7 +47,7 @@ func AgentDefaults() Agents {
 		NudgeAfter: 20 * time.Minute, NudgeLimit: 3, StaleIdleAfter: 65 * time.Minute,
 		UnaskedExitWindow: 10 * time.Minute, ClosedBranchCheckEvery: 5 * time.Minute, CleanupIdle: 30 * time.Second,
 		FailedSlotCleanupAfter: 24 * time.Hour, ProvisionFailureLimit: 3, ProvisionAlarmCount: 5,
-		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, SettleBeforeTurn: 2 * time.Second, RequestTimeout: 30 * time.Second,
+		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, SettleBeforeTurn: 2 * time.Second, UnheardAfter: 5 * time.Minute, RequestTimeout: 30 * time.Second,
 		ActivityEndedTTL: 30 * time.Minute, ActivitySweepInterval: 60 * time.Second,
 		AttentionIdleAfter: 30 * time.Minute, AttentionBlockedAfter: 30 * time.Minute, AttentionRequestOverdue: 3 * time.Hour,
 		StandingReconcileInterval: 2 * time.Minute,
@@ -70,6 +71,7 @@ func loadAgents() (Agents, error) {
 		{"QITS_WORKSPACES_PROVISION_FAILURE_ALARM_WINDOW", &a.ProvisionAlarmWindow},
 		{"QITS_WORKSPACES_AGENT_DISPATCH_LAUNCH_WINDOW", &a.LaunchWindow},
 		{"QITS_WORKSPACES_AGENT_SETTLE_BEFORE_TURN", &a.SettleBeforeTurn},
+		{"QITS_WORKSPACES_AGENT_UNHEARD_AFTER", &a.UnheardAfter},
 		{"QITS_WORKSPACES_AGENT_DISPATCH_REQUEST_TIMEOUT", &a.RequestTimeout},
 		{"QITS_WORKSPACES_AGENT_ACTIVITY_ENDED_TTL", &a.ActivityEndedTTL},
 		{"QITS_WORKSPACES_AGENT_ACTIVITY_SWEEP_INTERVAL", &a.ActivitySweepInterval},

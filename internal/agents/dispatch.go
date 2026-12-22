@@ -142,7 +142,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		return s.found(ctx, found, r)
 	}
 	s.log().Info("an agent was created", "agent", id, "work", workID, "branch", branch)
-	s.relayActivity(ctx, workID, id, false, causeDispatched, nil, s.now())
+	s.relayActivity(ctx, store.AgentWorktree{ID: id, WorkID: &workID}, false, causeDispatched, nil, s.now())
 	s.mintToken(ctx, id)
 	s.placeQueued(ctx)
 	s.Kick()
@@ -940,6 +940,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 			a.RunState = store.RunStopped
 		}
 		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken, a.PendingText = nil, nil, nil, nil
+		clearSaid(&a)
 		if err := q.DeletePromptAttachmentsOfAgent(ctx, id); err != nil {
 			return err
 		}
@@ -956,6 +957,9 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	delete(s.pendingSince, id)
 	delete(s.requeued, id)
 	delete(s.lastSkip, id)
+	delete(s.told, id)
+	delete(s.labelled, id)
+	delete(s.unheardRaised, id)
 	s.mu.Unlock()
 	if err != nil {
 		s.log().Warn("could not remove an agent", "agent", id, "error", err)

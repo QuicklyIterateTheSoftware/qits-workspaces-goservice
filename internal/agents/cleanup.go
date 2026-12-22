@@ -320,14 +320,19 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		prompt = DroppedCleanupPrompt
 	}
 	prompt += "\n\nWhat the check found: " + describe(check) + "."
+	prompted := false
 	s.warn("cleanup", s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
-		if err != nil || !found {
-			return err
+		if err != nil || !found || row.PendingText != nil {
+			return err // a message stored since goes first, and a later pass checks again
 		}
 		row.PendingText, row.CleanupPromptedAt = &prompt, ptr(s.now())
+		prompted = true
 		return update(ctx, q, row)
 	}))
+	if !prompted {
+		return
+	}
 	s.log().Info("an agent has leftover work; it is prompted to clean up", "agent", a.ID)
 }
 

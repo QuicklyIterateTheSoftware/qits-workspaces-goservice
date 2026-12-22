@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -38,6 +39,13 @@ func (c DaemonClient) Start(ctx context.Context, rowID int64, req StartRequest) 
 // Turn says text to the agent's harness.
 func (c DaemonClient) Turn(ctx context.Context, rowID int64, id uuid.UUID, text string) daemonhost.Outcome {
 	return c.s.turn(ctx, rowID, id, text)
+}
+
+// Say says text to the agent's harness as the message id, or asks what became of it: the state, ""
+// from a daemon that knows no ids, and when the session took it.
+func (c DaemonClient) Say(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string) (daemonhost.Outcome, string, time.Time) {
+	t := c.s.tell(ctx, rowID, agentID, id, text)
+	return t.outcome, t.state, t.takenAt
 }
 
 // Yield stops the agent's harness and keeps its worktree.

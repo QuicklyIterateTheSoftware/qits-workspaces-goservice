@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -484,6 +485,10 @@ func TestAStartWhoseAnswerCannotBeReadIsAskedAgainAndAttached(t *testing.T) {
 				t.Fatalf("no reason: %+v", row.StartRefusal)
 			}
 			e.pass()
+			// The launch prompt.
+			e.svc.Listener().DaemonFrame(slot, daemonproto.AgentActivity{CommandID: ptr("cmd-9"), State: ptr(agents.ActivityBusy),
+				HookEvent: ptr("UserPromptSubmit"), At: time.Now().UnixMilli(), AgentID: ptr(id), AwaitingInput: ptr(false)})
+			e.idle()
 			row = e.row(id)
 			if !e.svc.IsStarted(uuid.MustParse(id)) || *row.CommandID != "cmd-9" || *row.SessionID != "session-9" ||
 				row.StartRefusal != nil || row.PendingText != nil || *row.WorkspaceID != slot {
@@ -505,7 +510,7 @@ func TestATurnTheHarnessDidNotHearIsSaidAfterAnUnreadStart(t *testing.T) {
 		command, more, said string
 	}{
 		"attached before": {true, "cmd-old", "", "next"},
-		"added to":        {true, "cmd-new", "more", "next\n\nmore"},
+		"added to":        {true, "cmd-new", "next\n\nmore", "more"},
 		// The service restarted and does not know what that harness was asked.
 		"unknown harness": {false, "cmd-new", "", "next"},
 	} {
@@ -529,9 +534,14 @@ func TestATurnTheHarnessDidNotHearIsSaidAfterAnUnreadStart(t *testing.T) {
 				t.Fatalf("%d starts", n)
 			}
 			if c.more != "" {
-				e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr(c.said) })
+				e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr(c.more) })
 			}
 			e.pass()
+			if c.more != "" {
+				// The launch prompt of the harness that the unread start launched.
+				e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+				e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+			}
 			e.pass()
 			if turns := e.daemon.turns(); !slices.Equal(turns, []string{c.said}) {
 				t.Fatalf("turns %q", turns)

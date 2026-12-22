@@ -61,58 +61,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 	if err != nil || !found {
 		return
 	}
-	if fresh.PendingText == nil {
-		s.mu.Lock()
-		delete(s.pendingSince, a.ID)
-		s.mu.Unlock()
-		return
-	}
-	now := s.now()
-	s.mu.Lock()
-	since, ok := s.pendingSince[a.ID]
-	if !ok {
-		since = now
-		s.pendingSince[a.ID] = since
-	}
-	s.mu.Unlock()
-	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now) {
-		return
-	}
-	if wait := s.unsettledFor(a, now); wait > 0 {
-		time.AfterFunc(wait, s.Kick)
-		return
-	}
-	text := *fresh.PendingText
-	if fresh.PendingCompact {
-		s.turn(ctx, w.ID, a.ID, "/compact")
-	}
-	switch s.turn(ctx, w.ID, a.ID, text) {
-	case outcomeUnknownAgent:
-		// A daemon restart the socket did not show: it is started again, with the text as its turn.
-		s.mu.Lock()
-		delete(s.started, a.ID)
-		s.mu.Unlock()
-		return
-	case outcomeOK:
-	default:
-		return
-	}
-	s.mu.Lock()
-	delete(s.pendingSince, a.ID)
-	s.mu.Unlock()
-	said := s.now()
-	s.warn("drive", s.tx(ctx, func(q *store.Queries) error {
-		row, found, err := lockAgent(ctx, q, a.ID)
-		if err != nil || !found {
-			return err
-		}
-		if row.PendingText != nil && *row.PendingText == text {
-			row.PendingText = nil
-		}
-		row.PendingCompact = false
-		row.LastActivityAt = &said
-		return update(ctx, q, row)
-	}))
+	s.say(ctx, fresh, w.ID)
 }
 
 // noteFacts: the agent's daemon gets its entity facts.
@@ -334,21 +283,30 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = ptr(adhocFirstTurn(qualified))
 		}
 	}
+	// The text that waits goes along as a message with an id; the platform's own first turns have none.
+	begun := s.now().Truncate(time.Microsecond)
+	var message *store.AgentWorktree
+	var messageID *string
+	earlier := false
+	if instruction != nil && instruction == fresh.PendingText {
+		var ok bool
+		if message, earlier, ok = s.claimStart(ctx, a.ID, begun); !ok {
+			return
+		}
+		instruction = nil
+		if message != nil {
+			instruction, messageID = message.SaidText, ptr(message.SaidID.String())
+		}
+	}
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
-		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction,
+		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID,
 		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
 	if !isStanding(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
 		}
 	}
-	s.mu.Lock()
-	asked, askedBefore := s.asked[a.ID]
-	if !askedBefore {
-		s.asked[a.ID] = instruction
-	}
-	s.mu.Unlock()
 	answer := s.startOnDaemon(ctx, w.ID, req)
 	if answer.unread {
 		s.startUnread(ctx, a, w, answer.detail)
@@ -368,7 +326,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	delete(s.requeued, a.ID)
 	delete(s.slotStarts, w.ID)
 	s.mu.Unlock()
-	live := false
+	live, given := false, false // given: a harness was given the instruction
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || halted(row) {
@@ -378,12 +336,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.started[a.ID] = w.ID
 		s.mu.Unlock()
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
-		told, text := withTurn && answer.launched, instruction
-		if askedBefore && !answer.launched && answer.commandID != nil && !sameString(answer.commandID, row.CommandID) {
-			// Attached to a harness the row does not name: an earlier start
-			// whose answer was not read launched it. It heard what it was
-			// asked first; a turn that differs by now is said to it.
-			told, text = asked != nil, asked
+		given = withTurn && answer.launched
+		if message != nil && sameUUID(row.SaidID, message.SaidID) {
+			given = settleStart(&row, answer, earlier, begun)
 		}
 		if answer.commandID != nil {
 			row.CommandID = answer.commandID
@@ -396,11 +351,8 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			row.StartedAt = ptr(s.now())
 		}
 		row.StartRefusal, row.StartRefusedAt = nil, nil
-		if told {
+		if given {
 			row.LastActivityAt = ptr(s.now())
-			if sameString(row.PendingText, text) {
-				row.PendingText = nil
-			}
 		}
 		live = true
 		return update(ctx, q, row)
@@ -409,12 +361,18 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.warn("start", err)
 		return
 	}
-	s.mu.Lock()
-	delete(s.asked, a.ID)
-	s.mu.Unlock()
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
+	}
+	if message != nil {
+		s.learnDaemon(w.ID, answer.instructionState != "")
+		switch {
+		case answer.instructionState == messageTaken:
+			s.taken(ctx, a.ID, *message.SaidID, time.Time{})
+		case answer.instructionState == "" && given && !confirms(*message):
+			s.accepted(ctx, a.ID, *message.SaidID)
+		}
 	}
 	if isAdhoc(a) && s.exitedAlready(a.ID, answer.commandID) {
 		if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {

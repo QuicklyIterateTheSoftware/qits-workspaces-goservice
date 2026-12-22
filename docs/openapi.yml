@@ -484,6 +484,7 @@ components:
           - IDLE_NO_WAIT
           - WAIT_OVERDUE
           - TARGET_LOGIN_ABSENT
+          - MESSAGE_UNHEARD
         reason:
           type: string
         since:

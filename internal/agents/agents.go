@@ -7,6 +7,7 @@
 //     restart, interrupt, discard, the entity marks);
 //   - scheduler.go, placement.go, drive.go, cleanup.go: the scheduler pass
 //     and its steps;
+//   - message.go: what an agent has to hear, until its session took it;
 //   - frames.go, activity.go: what the daemons report;
 //   - adhoc.go: the agents a person leads on their own machine;
 //   - attention.go: why an agent needs a person;
@@ -168,7 +169,10 @@ type Service struct {
 	pendingSince           map[uuid.UUID]time.Time
 	factsAt                map[uuid.UUID]time.Time // when a daemon last got an agent's entity facts
 	lastRefusal            map[uuid.UUID]string
-	asked                  map[uuid.UUID]*string // the instruction of the first start since one whose answer was read
+	daemons                map[int64]daemonSeen     // the connected daemons
+	told                   map[uuid.UUID]string     // what a daemon answered last of an agent's message
+	labelled               map[uuid.UUID]string     // the UnheardLabel qits-projects was told last
+	unheardRaised          map[uuid.UUID]uuid.UUID  // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
 	requeued               map[uuid.UUID]backoff
 	slotStarts             map[int64]backoff
@@ -236,7 +240,10 @@ func New(s *Service) *Service {
 	s.pendingSince = map[uuid.UUID]time.Time{}
 	s.factsAt = map[uuid.UUID]time.Time{}
 	s.lastRefusal = map[uuid.UUID]string{}
-	s.asked = map[uuid.UUID]*string{}
+	s.daemons = map[int64]daemonSeen{}
+	s.told = map[uuid.UUID]string{}
+	s.labelled = map[uuid.UUID]string{}
+	s.unheardRaised = map[uuid.UUID]uuid.UUID{}
 	s.lastSkip = map[uuid.UUID]string{}
 	s.requeued = map[uuid.UUID]backoff{}
 	s.slotStarts = map[int64]backoff{}
@@ -318,7 +325,7 @@ func (s *Service) forget(id uuid.UUID) {
 	delete(s.started, id)
 	delete(s.pendingSince, id)
 	delete(s.factsAt, id)
-	delete(s.asked, id)
+	delete(s.told, id)
 }
 
 // uniqueViolation tells whether err is a unique-constraint failure (23505).
@@ -428,7 +435,8 @@ func Params(a store.AgentWorktree) store.UpdateAgentParams {
 		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
 		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
 		EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,
-		PendingText: a.PendingText, PendingCompact: a.PendingCompact,
+		PendingText: a.PendingText, PendingCompact: a.PendingCompact, SaidID: a.SaidID, SaidText: a.SaidText,
+		SaidAt: a.SaidAt, SaidFirstAt: a.SaidFirstAt, SaidTries: a.SaidTries,
 		CommissionedTokenID: a.CommissionedTokenID, CommissionedTokenSubject: a.CommissionedTokenSubject,
 		CommissionedToken: a.CommissionedToken, GitRefs: a.GitRefs, WaitingSince: a.WaitingSince,
 		LastActivityAt: a.LastActivityAt, CleanupPromptedAt: a.CleanupPromptedAt,

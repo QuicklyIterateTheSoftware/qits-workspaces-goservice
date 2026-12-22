@@ -33,11 +33,13 @@ func (s *Service) Listener() daemonhost.Listener { return frames{s} }
 type frames struct{ s *Service }
 
 func (f frames) DaemonConnected(i daemonhost.Info) {
+	f.s.daemonConnected(i)
 	f.s.sink.submit(func(ctx context.Context) { f.s.onDaemonConnection(i.WorkspaceID) })
 }
 
 func (f frames) DaemonDisconnected(rowID int64) {
 	f.s.activity.drop(rowID)
+	f.s.daemonGone(rowID)
 	f.s.sink.submit(func(ctx context.Context) { f.s.onDaemonConnection(rowID) })
 }
 
@@ -61,12 +63,22 @@ func (f frames) DaemonFrame(rowID int64, m daemonproto.Message) {
 // sink, a kill is recorded on the row, and the rollup is kept.
 func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 	agentID := strings.TrimSpace(daemonproto.V(m.AgentID))
+	state, command := daemonproto.V(m.State), daemonproto.V(m.CommandID)
+	flipped := false
+	if knownState(state) && command != "" {
+		// First, because what is done with the frame asks for the agent's state.
+		var awaiting *bool
+		if m.AwaitingInput != nil {
+			awaiting = ptr(*m.AwaitingInput)
+		}
+		flipped = s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, m.BackgroundWork != nil && *m.BackgroundWork, awaiting)
+	}
 	if agentID != "" {
+		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken
 		s.sink.submit(func(ctx context.Context) {
-			s.onActivity(ctx, rowID, agentID, m.AwaitingInput, nonBlank(m.SessionID), daemonproto.V(m.HookEvent), m.At)
+			s.onActivity(ctx, rowID, agentID, asked, m.AwaitingInput, nonBlank(m.SessionID), daemonproto.V(m.HookEvent), command, m.At)
 		})
 	}
-	state := daemonproto.V(m.State)
 	if !knownState(state) {
 		return
 	}
@@ -74,18 +86,9 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 	oom := hook == daemonproto.EventOomKilled
 	killed := state == ActivityEnded && (oom || hook == daemonproto.EventKilled)
 	if killed || state == ActivityBusy {
-		command := cut(daemonproto.V(m.CommandID), 200)
-		s.sink.submit(func(ctx context.Context) { s.recordKill(ctx, rowID, killed, oom, command) })
+		s.sink.submit(func(ctx context.Context) { s.recordKill(ctx, rowID, killed, oom, cut(command, 200)) })
 	}
-	command := daemonproto.V(m.CommandID)
-	if command == "" {
-		return
-	}
-	var awaiting *bool
-	if m.AwaitingInput != nil {
-		awaiting = ptr(*m.AwaitingInput)
-	}
-	if s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, m.BackgroundWork != nil && *m.BackgroundWork, awaiting) {
+	if flipped {
 		s.activityFlipped(rowID)
 	}
 }
@@ -156,8 +159,9 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 	}
 }
 
-// onActivity is Java AgentService.onActivity: an agent's frame moves its row.
-func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, awaitingInput *bool, sessionID *string, hookEvent string, at int64) {
+// onActivity is Java AgentService.onActivity: an agent's frame moves its row. asked: its daemon is
+// asked what became of a message, so its frames do not decide that.
+func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, asked bool, awaitingInput *bool, sessionID *string, hookEvent, commandID string, at int64) {
 	id, err := uuid.Parse(agentID)
 	if err != nil {
 		return
@@ -166,12 +170,15 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	if at > 0 {
 		when = time.UnixMilli(at)
 	}
-	var relay *store.AgentWorktree
+	var row store.AgentWorktree
+	var said *uuid.UUID
+	moved, anew := false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == store.AgentRemoved || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
 			return err
 		}
+		label := s.UnheardLabel(a)
 		a.LastActivityAt = &when
 		if sessionID != nil {
 			a.SessionID = sessionID
@@ -184,32 +191,49 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 				} else {
 					a.WaitingSince = nil
 				}
-				relay = &a
+				moved = true
 			}
 		}
+		if !asked && heardByFrame(a, hookEvent, commandID, when) {
+			said = a.SaidID
+			heard(&a, when)
+			anew = !moved && label != "" && a.WaitingSince != nil
+		}
+		row = a
 		return update(ctx, q, a)
 	})
 	if err != nil {
 		s.log().Warn("could not record an agent's activity", "agent", id, "workspace", rowID, "error", err)
 		return
 	}
-	if relay != nil {
-		waiting := *awaitingInput
-		s.relayActivity(ctx, deref(relay.WorkID), id, waiting, hookEvent, sessionID, when)
-		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(relay.WorkID), WorkspaceID: idOf(relay.WorkspaceID),
-			RepositoryID: relay.RepositoryID, Activity: s.activityWord(*relay, waiting), At: instant(when)}
-		if p := s.projectOf(ctx, relay.RepositoryID); p != "" {
-			e.ProjectID = &p
-		}
-		if waiting {
-			e.WaitingSince = ptr(instant(when))
-		}
-		s.announce(ctx, EventActivityChanged, when, relay.RepositoryID, deref(relay.WorkID), e)
-		s.reevaluate(ctx, id)
+	if said != nil {
+		s.messageGone(ctx, row, *said)
 	}
-	if awaitingInput != nil && *awaitingInput {
+	if moved {
+		s.waitingMoved(ctx, row, *awaitingInput, hookEvent, sessionID, when)
+	} else if anew {
+		s.relayAnew(ctx, row, s.now())
+	}
+	// A prompt may be the message that waits to be confirmed.
+	if (awaitingInput != nil && *awaitingInput) || (hookEvent == hookPrompt && row.PendingText != nil) {
 		s.Kick()
 	}
+}
+
+// waitingMoved tells qits-projects and the event stream that the agent began or ended to wait for
+// input at when, as its row says by now.
+func (s *Service) waitingMoved(ctx context.Context, a store.AgentWorktree, waiting bool, cause string, sessionID *string, when time.Time) {
+	s.relayActivity(ctx, a, waiting, cause, sessionID, when)
+	e := &ActivityChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+		RepositoryID: a.RepositoryID, Activity: s.activityWord(a, waiting), At: instant(when)}
+	if p := s.projectOf(ctx, a.RepositoryID); p != "" {
+		e.ProjectID = &p
+	}
+	if waiting {
+		e.WaitingSince = ptr(instant(when))
+	}
+	s.announce(ctx, EventActivityChanged, when, a.RepositoryID, deref(a.WorkID), e)
+	s.reevaluate(ctx, a.ID)
 }
 
 // endedByThePlatform: a harness the platform stopped reports the end of its
@@ -315,7 +339,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	s.forget(id)
 	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", store.RunRunning, row.RunState)
 	if wasWaiting {
-		s.relayActivity(ctx, deref(row.WorkID), id, false, causeHarnessDied, row.SessionID, now)
+		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
 			RepositoryID: row.RepositoryID, Activity: s.activityWord(*row, false), At: instant(now)}
 		if p := s.projectOf(ctx, row.RepositoryID); p != "" {
@@ -441,13 +465,21 @@ func (s *Service) onDaemonConnection(rowID int64) {
 
 // --- the agent-waiting relay to qits-projects ------------------------------------------------
 
-// relayActivity is Java AgentWaits.relayActivity.
-func (s *Service) relayActivity(ctx context.Context, workID string, id uuid.UUID, waiting bool, cause string, sessionID *string, at time.Time) {
-	on := s.waitingOnLabels(ctx, id)
+// relayActivity is Java AgentWaits.relayActivity. An agent that waits and has not heard the
+// platform's message waits on that too.
+func (s *Service) relayActivity(ctx context.Context, a store.AgentWorktree, waiting bool, cause string, sessionID *string, at time.Time) {
+	on := s.waitingOnLabels(ctx, a.ID)
+	label := ""
+	if waiting {
+		if label = s.UnheardLabel(a); label != "" {
+			on = ptr(joinLabels(deref(on), label))
+		}
+	}
+	s.setLabelled(a.ID, label)
 	if waiting && on != nil {
 		cause = causeWait
 	}
-	s.relay(ctx, workID, waiting, cause, on, sessionID, at)
+	s.relay(ctx, deref(a.WorkID), waiting, cause, on, sessionID, at)
 }
 
 // relayEnded is Java AgentWaits.relayEnded.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // What the waits need of the rest of the service and of other services. Each
@@ -22,6 +23,9 @@ type Agents interface {
 	// Reevaluate evaluates the agents' attention again (Java
 	// AgentAttentions.reevaluate). It never fails the caller.
 	Reevaluate(ctx context.Context, agentIDs []uuid.UUID)
+	// UnheardLabel is the message of the platform that the waiting agent has not
+	// heard, as a label beside its waits' (qits-4749); "" when there is none.
+	UnheardLabel(a store.AgentWorktree) string
 }
 
 // Waiting is the agent-waiting report of a work item to qits-projects

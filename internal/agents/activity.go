@@ -193,6 +193,14 @@ func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
 	return a.byAgent[keyOf(agent)].idleAt
 }
 
+// dialog: the agent waits for an answer that only a person can give.
+func (a *activity) dialog(agent store.AgentWorktree) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[keyOf(agent)]
+	return ok && e.state == ActivityWaiting && e.awaitingInput != nil && *e.awaitingInput
+}
+
 // reportedOf is the state as people read it (qits-1601): an idle agent whose
 // own background work still runs, and that waits for no input, is BUSY.
 func (a *activity) reportedOf(agent store.AgentWorktree) (string, bool) {

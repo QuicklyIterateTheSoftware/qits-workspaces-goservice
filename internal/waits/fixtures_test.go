@@ -152,6 +152,7 @@ type fakeAgents struct {
 	mu         sync.Mutex
 	kicks      int
 	reevaluate [][]uuid.UUID
+	unheard    string // what UnheardLabel answers
 }
 
 func (a *fakeAgents) Kick() { a.mu.Lock(); a.kicks++; a.mu.Unlock() }
@@ -160,6 +161,7 @@ func (a *fakeAgents) Reevaluate(_ context.Context, ids []uuid.UUID) {
 	a.reevaluate = append(a.reevaluate, ids)
 	a.mu.Unlock()
 }
+func (a *fakeAgents) UnheardLabel(store.AgentWorktree) string { return a.unheard }
 func (a *fakeAgents) kicked() int { a.mu.Lock(); defer a.mu.Unlock(); return a.kicks }
 
 type report struct {

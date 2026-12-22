@@ -476,7 +476,14 @@ func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*da
 		}
 	}
 	if r.Method == http.MethodPost && r.Path == daemonhost.AgentWorktrees {
-		return &daemonhost.Answer{Status: 200, Body: fmt.Appendf(nil, `{"commandId":"cmd-%d","sessionId":"session-1","launched":true}`, n)}, nil
+		state := ""
+		if c.body["instructionId"] != nil {
+			state = `,"instructionState":"TAKEN"`
+		}
+		return &daemonhost.Answer{Status: 200, Body: fmt.Appendf(nil, `{"commandId":"cmd-%d","sessionId":"session-1","launched":true%s}`, n, state)}, nil
+	}
+	if c.body["messageId"] != nil {
+		return &daemonhost.Answer{Status: 200, Body: []byte(`{"delivered":true,"state":"TAKEN"}`)}, nil
 	}
 	if strings.HasSuffix(r.Path, "/"+daemonhost.VerbCleanupCheck) {
 		return &daemonhost.Answer{Status: 200, Body: []byte(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[]}`)}, nil

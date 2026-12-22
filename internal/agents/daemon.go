@@ -52,6 +52,8 @@ type StartRequest struct {
 	SessionID     *string           `json:"sessionId,omitempty"`
 	Restorable    bool              `json:"restorable,omitempty"`
 	Instruction   *string           `json:"instruction,omitempty"`
+	// InstructionID makes Instruction a message with an id (message.go).
+	InstructionID *string `json:"instructionId,omitempty"`
 	// EntityFacts are sent only when the agent knows any of its item's facts, as Java sends them.
 	*EntityFacts
 	BlockSource *string      `json:"blockSource,omitempty"`
@@ -90,6 +92,8 @@ type started struct {
 	sessionID *string
 	resumed   bool
 	launched  bool
+	// instructionState is what became of an instruction with an id: "" from a daemon that knows none.
+	instructionState string
 }
 
 func (s *Service) call(ctx context.Context, rowID int64, method, path string, query url.Values, body any) (*daemonhost.Answer, error) {
@@ -147,12 +151,15 @@ func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartReque
 		SessionID *string `json:"sessionId"`
 		Resumed   *bool   `json:"resumed"`
 		Launched  *bool   `json:"launched"`
+		// InstructionState is any, so that a wrong one does not lose the rest.
+		InstructionState any `json:"instructionState"`
 	}
 	if err := json.Unmarshal(a.Body, &out); err != nil {
 		return started{outcome: outcomeUnreachable, unread: true,
 			detail: "the daemon's answer " + itoa(int64(a.Status)) + " to the start could not be read: " + err.Error()}
 	}
-	return started{outcome: outcomeOK, commandID: nonBlank(out.CommandID), sessionID: nonBlank(out.SessionID),
+	state, _ := out.InstructionState.(string)
+	return started{outcome: outcomeOK, instructionState: messageState(state), commandID: nonBlank(out.CommandID), sessionID: nonBlank(out.SessionID),
 		resumed: out.Resumed != nil && *out.Resumed, launched: out.Launched == nil || *out.Launched}
 }
 
@@ -183,19 +190,23 @@ func messageOf(body []byte) string {
 }
 
 func (s *Service) simple(ctx context.Context, rowID int64, method string, id uuid.UUID, verb string, body any) outcome {
+	return daemonhost.OutcomeOf(s.agentCall(ctx, rowID, method, id, verb, body))
+}
+
+// agentCall is one call about an agent; what went wrong at the daemon is logged.
+func (s *Service) agentCall(ctx context.Context, rowID int64, method string, id uuid.UUID, verb string, body any) (*daemonhost.Answer, error) {
 	a, err := s.call(ctx, rowID, method, daemonhost.AgentPath(id, verb), nil, body)
-	o := daemonhost.OutcomeOf(a, err)
-	if o == outcomeUnreachable && a != nil {
+	if a != nil && daemonhost.OutcomeOf(a, err) == outcomeUnreachable {
 		s.log().Warn("a daemon failed an agent call", "workspace", rowID, "agent", id, "verb", verb, "status", a.Status)
 	}
 	var unread *daemonhost.Unread
 	if errors.As(err, &unread) {
 		s.log().Warn("only the status of a daemon's answer was read", "workspace", rowID, "agent", id, "verb", verb, "error", err)
 	}
-	return o
+	return a, err
 }
 
-// turn says text to the agent's harness.
+// turn says text to the agent's harness with no id: /compact, whose fate nobody asks for.
 func (s *Service) turn(ctx context.Context, rowID int64, id uuid.UUID, text string) outcome {
 	if strings.TrimSpace(text) == "" {
 		return outcomeRefused
