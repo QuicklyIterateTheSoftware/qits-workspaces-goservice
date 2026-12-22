@@ -522,10 +522,18 @@ func (h *handlers) restart(w http.ResponseWriter, r *http.Request, id uuid.UUID)
 // role check admits on every route: a renewal is a person's (qits-4742).
 const noSystemRenewal = "A token renewal is a person's: the platform's system credential renews no agent's token."
 
+// systemOnly: a caller whose only power here is qits:system, which the role
+// check admits on every route. One holding a person's role as well is that person.
+func systemOnly(r *http.Request) bool {
+	c := auth.ClaimsFrom(r.Context())
+	return c == nil || c.HasRole(auth.RoleSystem) &&
+		!slices.ContainsFunc([]string{auth.RoleAdmin, roleAdminAg, roleDeskAdmin, roleDesk}, c.HasRole)
+}
+
 // renewToken renews the agent's qits-idp token (qits-4742); the body, optional,
 // is {"force": bool}.
 func (h *handlers) renewToken(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	if c := auth.ClaimsFrom(r.Context()); c == nil || c.HasRole(auth.RoleSystem) {
+	if systemOnly(r) {
 		h.fail(w, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noSystemRenewal})
 		return
 	}

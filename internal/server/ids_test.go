@@ -186,6 +186,8 @@ func TestAnAgentIsNamedByItsWorkItem(t *testing.T) {
 	f.want(admin, "GET", ws+"/agents/qits-1/sessions", "", 200, `"sessions":[]`)
 	f.want(admin, "GET", ws+"/agents/qits-1/waits", "", 200, `"waits":[]`)
 	f.want(admin, "GET", "/workspaces/agent/qits-1/files", "", 409, "waiting for a workspace")
+	// The agent here holds no token: the renewal reached it, by its item, and refused (qits-4742).
+	f.want(admin, "POST", ws+"/agents/qits-1/renew-token", "", 409, `"code":"AGENT_NO_TOKEN"`)
 	f.want(admin, "POST", ws+"/agents/qits-1/stop", "", 200, `"runState":"STOPPED"`)
 
 	// An agent that does not know its item's qualified id is found through qits-projects.

@@ -194,6 +194,14 @@ var stateSetups = map[string]stateSetup{
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
 		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
 	}),
+	// A STOPPED agent holding its commissioned token, which a renewal replaces (qits-4742): the
+	// fake qits-idp mints tok-<agent id>, so the old id goes.
+	"an-agent-holding-a-commissioned-token": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunStopped)
+		b.exec(t, `update agent_worktree set commissioned_token_id = '00000000-0000-4000-8000-000000000024',
+			commissioned_token = 'qits_tok_contract-agent' where id = $1`, agentActive)
+	}),
 	"a-stopped-workspace-slot-with-no-agents": seed(func(t testing.TB, b *backend) {
 		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
 	}),
