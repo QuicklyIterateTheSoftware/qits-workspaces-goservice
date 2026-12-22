@@ -134,6 +134,8 @@ the service reaches the daemon's API through a reverse tunnel.
   route that takes such an id gets a line in `routes` (`internal/refs/wrap.go`). An agent is
   selected by its item's id only, never by the qualified id stored with it. A request may name 50
   things; a text that cannot be an id (`lifecycle.PathRef`) is asked of no other service.
+  A body field with an id is given once and in its own case, else 400: the check and the action
+  read one value. A desk bound to a project is refused an item qits-projects does not know.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,

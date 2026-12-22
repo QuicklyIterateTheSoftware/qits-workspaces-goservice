@@ -1796,6 +1796,7 @@ paths:
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: OK
@@ -4027,6 +4028,7 @@ paths:
         schema:
           type: integer
           format: int64
+          minimum: 1
       responses:
         "200":
           description: The workspace.

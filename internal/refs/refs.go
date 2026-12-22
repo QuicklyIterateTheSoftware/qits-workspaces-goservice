@@ -109,7 +109,10 @@ func (r *Resolver) Work(ctx context.Context, ref string) (string, error) {
 
 // item is the work item ref names; of a technical id it holds only the id.
 func (r *Resolver) item(ctx context.Context, ref string) (agents.WorkItem, error) {
-	if isUUID(ref) || r.Projects == nil {
+	if isUUID(ref) {
+		return agents.WorkItem{ID: strings.ToLower(ref)}, nil
+	}
+	if r.Projects == nil {
 		return agents.WorkItem{ID: ref}, nil
 	}
 	item, found, err := r.Projects.WorkItem(ctx, ref)

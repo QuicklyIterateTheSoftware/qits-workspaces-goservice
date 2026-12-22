@@ -148,7 +148,11 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 		}
 		for name, k := range f.query {
 			for i, ref := range q[name] {
-				if id := ids[named{k, strings.TrimSpace(ref)}]; id != "" && id != ref {
+				id := ids[named{k, strings.TrimSpace(ref)}]
+				if id == "" { // a technical id, or none
+					id = strings.ToLower(strings.TrimSpace(ref))
+				}
+				if id != ref {
 					q[name][i], changed = id, true
 				}
 			}
@@ -185,6 +189,9 @@ func (r *Resolver) body(req *http.Request, kinds map[string]kind) error {
 		put(raw, rest)
 		return nil
 	}
+	if err := plainKeys(raw, kinds); err != nil {
+		return err
+	}
 	changed := false
 	for name, k := range kinds {
 		var ref string
@@ -200,7 +207,7 @@ func (r *Resolver) body(req *http.Request, kinds map[string]kind) error {
 				changed = true
 				object[name], _ = json.Marshal(item.ID)
 				// The item's qualified id names the agent's branch.
-				if given := object["entityId"]; len(given) == 0 || string(given) == "null" {
+				if given := object["entityId"]; item.QualifiedID != "" && (len(given) == 0 || string(given) == "null") {
 					object["entityId"], _ = json.Marshal(item.QualifiedID)
 				}
 			}
@@ -220,6 +227,41 @@ func (r *Resolver) body(req *http.Request, kinds map[string]kind) error {
 		req.ContentLength = int64(len(raw))
 	}
 	put(raw, rest)
+	return nil
+}
+
+// plainKeys refuses a body that gives a field the resolver reads twice, or in another case: the
+// handler's decoder takes both, so it could act on another value than the one resolved here.
+func plainKeys(raw []byte, kinds map[string]kind) error {
+	names := []string{"entityId"}
+	for name := range kinds {
+		names = append(names, name)
+	}
+	seen := map[string]bool{}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := d.Token(); err != nil { // the opening brace
+		return err
+	}
+	for d.More() {
+		token, err := d.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := token.(string)
+		for _, name := range names {
+			if !strings.EqualFold(key, name) {
+				continue
+			}
+			if key != name || seen[name] {
+				return refuse(http.StatusBadRequest, "The body must give %s once, spelled so.", name)
+			}
+			seen[name] = true
+		}
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

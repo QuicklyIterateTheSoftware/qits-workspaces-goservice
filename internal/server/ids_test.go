@@ -242,6 +242,23 @@ func TestADispatchKeepsTheQualifiedIDOfItsItem(t *testing.T) {
 	}
 }
 
+// The resolver and the handler read one value of a body and of a query.
+func TestAnIDGivenTwiceOpensNothing(t *testing.T) {
+	f := startIDs(t)
+	desk := f.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
+	for _, ids := range []string{`"workId":"` + workIdle + `","WorkId":"ledger-2"`, `"workId":"` + workIdle + `","workId":"` + workTwo + `"`,
+		`"WORKID":" ledger-2"`, `"wor\u212aId":"` + workTwo + `"`, `"workId":"` + workIdle + `","EntityID":"ledger-2"`} {
+		f.want(desk, "POST", ws+"/agents", `{"repositoryId":"invoices",`+ids+`}`, 400, "once, spelled so")
+	}
+	f.want(desk, "POST", ws+"/agents", `{"repositoryId":"invoices","RepositoryId":"ledger","workId":"qits-3"}`, 400, "must give repositoryId once")
+	f.want(desk, "GET", ws+"/history?repositoryId=ledger&repositoryId=invoices", "", 403, "only within its own project")
+	if code, body := f.do(desk, "GET", ws+"/history?repositoryId=invoices&repositoryId=ledger", ""); code != 200 || strings.Contains(body, otherRepo) {
+		t.Errorf("%d %s", code, body)
+	}
+	admin := f.idp.Mint(t, api.Admin)
+	f.want(admin, "GET", ws+"/agents?workId="+strings.ToUpper(workOne), "", 200, f.mine.ID.String())
+}
+
 // One request costs a bounded number of lookups.
 func TestTheLookupsOfARequestAreBounded(t *testing.T) {
 	f := startIDs(t)
