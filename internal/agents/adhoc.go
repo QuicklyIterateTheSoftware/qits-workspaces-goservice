@@ -54,6 +54,26 @@ func refuseAdhoc(a store.AgentWorktree) error {
 	return conflict(CodeAdhocAgent, "A person leads this agent on their own machine; only that person starts, stops or removes it.")
 }
 
+// MayPrompt refuses a person's turn to an ad-hoc agent that another person
+// leads. subject is the caller's; "" for one who is not a person.
+func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, subject string) error {
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found || !isAdhoc(a) {
+		return err // Deliver answers for an agent that is not there
+	}
+	if a.WorkspaceID == nil || subject == "" {
+		return notLeader("this agent")
+	}
+	w, err := s.workspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if w == nil || deref(w.Leader) != subject {
+		return notLeader("this agent")
+	}
+	return nil
+}
+
 // AdhocRequest creates an ad-hoc agent.
 type AdhocRequest struct {
 	// Leader is the person's qits-idp subject, By their name for the log.

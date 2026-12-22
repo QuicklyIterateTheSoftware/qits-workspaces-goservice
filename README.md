@@ -192,7 +192,8 @@ the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
 token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
-the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`).
+the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). Only the leader and `qits:system` may
+prompt it (403 `ADHOC_NOT_LEADER`): what it is told, it does on the leader's machine.
 
 - **The lease** is of slot type `ADHOC` with the leader as its holder. The CLI claims it at
   qits-system, starts the container and reports it. This service ends an EXITED or FAILED one itself.

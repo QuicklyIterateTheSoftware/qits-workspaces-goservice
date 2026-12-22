@@ -2717,6 +2717,7 @@ paths:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - A removed agent is HTTP 409 AGENT_REMOVED.
+        - "An ad-hoc agent hears only its leader and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER."
         examples:
         - qits agents prompt 00000000-0000-4000-8000-0000000000a1 'Check the rounding first.'
         - qits agents prompt qits-123 'Start on the second half.' --compact-first
@@ -2770,7 +2771,8 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
-            claim is not the agent's project. Nothing was changed.
+            claim is not the agent's project; or ADHOC_NOT_LEADER, for an ad-hoc agent that
+            another person leads. Nothing was changed.
           content:
             application/json:
               schema:

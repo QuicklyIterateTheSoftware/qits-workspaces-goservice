@@ -155,7 +155,34 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 			t.Errorf("%s: %d %s", verb, code, raw)
 		}
 	}
+	// Only its leader and the platform prompt it.
+	prompt := "/workspaces/api/agents/" + a.AgentID + "/prompt"
+	for name, bearer := range map[string]string{
+		"another admin":     s.bearer,
+		"bob":               s.signedIn("bob"),
+		"an agent of alice": s.signedIn("alice", map[string]any{"context_kind": "workspace"}),
+		"the desk of alice": s.signedIn("alice", map[string]any{"context_kind": "desk"}),
+		"a delegate":        s.signedIn("alice", map[string]any{"act": map[string]any{"sub": "qits-projects"}}),
+	} {
+		code, v, raw := s.adhoc("POST", prompt, bearer, `{"text":"do this"}`)
+		if code != http.StatusForbidden || v.Code != agents.CodeAdhocNotLeader {
+			t.Errorf("%s prompts: %d %s", name, code, raw)
+		}
+	}
 	got, err := s.q.GetAgent(t.Context(), mustUUID(a.AgentID))
+	if err != nil || got.PendingText != nil {
+		t.Fatalf("a refused prompt waits: %v %v", got.PendingText, err)
+	}
+	for name, bearer := range map[string]string{
+		"alice":              s.signedIn("alice"),
+		"alice in a browser": mint(map[string]any{"sub": "alice", "credential_type": "session"}, api.Admin),
+		"the platform":       mint(map[string]any{"sub": "qits-projects"}, api.System),
+	} {
+		if code, _, raw := s.adhoc("POST", prompt, bearer, `{"text":"do this"}`); code != http.StatusOK {
+			t.Errorf("%s prompts: %d %s", name, code, raw)
+		}
+	}
+	got, err = s.q.GetAgent(t.Context(), mustUUID(a.AgentID))
 	if err != nil || got.State != store.AgentActive || got.RunState != store.RunRunning {
 		t.Fatalf("row %+v %v", got, err)
 	}

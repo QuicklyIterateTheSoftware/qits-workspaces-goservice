@@ -498,6 +498,10 @@ func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		h.fail(w, err)
 		return
 	}
+	if err := h.mayPrompt(r, id); err != nil {
+		h.fail(w, err)
+		return
+	}
 	by := principal(r)
 	if by == "" {
 		by = "an unnamed caller"
