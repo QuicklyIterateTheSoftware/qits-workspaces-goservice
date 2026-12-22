@@ -178,6 +178,12 @@ select * from agent_worktree
 where workspace_id is not null and (work_id = @ref::text or entity_id = @ref::text)
 order by created_at desc;
 
+-- name: ListActiveAgentsByWorkRef :many
+-- The ACTIVE agents of a work item, by its id or its qualified id in any case, oldest first.
+select * from agent_worktree
+where state = 'ACTIVE' and (work_id = @ref::text or lower(entity_id) = lower(@ref::text))
+order by created_at, id;
+
 -- name: LiveAgentTokenIDs :many
 -- The token ids live agents hold, which the commission reconcile keeps.
 select commissioned_token_id::varchar from agent_worktree

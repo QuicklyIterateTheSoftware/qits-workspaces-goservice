@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/refs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -89,6 +90,13 @@ func handlers(d *app.Deps) map[string]http.Handler {
 	}
 	if d.Waits != nil {
 		maps.Copy(h, d.Waits.Handlers())
+	}
+	ids := &refs.Resolver{Queries: store.New(d.DB), Log: d.Log}
+	if d.Agents != nil {
+		ids.Projects = d.Agents.Projects
+	}
+	for pattern, handler := range h {
+		h[pattern] = ids.Wrap(pattern, handler)
 	}
 	return h
 }

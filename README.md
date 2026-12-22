@@ -126,6 +126,12 @@ the service reaches the daemon's API through a reverse tunnel.
   connected daemons, the tunnel (`/workspaces/daemon/stream/<nonce>`) and `Client`, the typed
   calls into a daemon's API. Other packages use `Registry.Live`, `Registry.Listen` (connect, each
   frame, disconnect) and `Client.Do`. `daemontest` is a fake daemon for tests.
+- **`internal/refs`**: every route takes readable ids beside the technical ones: a work item by its
+  qualified id (`qits-123`), a project by slug or name, a repository by name, and an agent by the
+  work item it works on (its one ACTIVE agent). `refs.Wrap` resolves them after the role check and
+  before the handler, so the handler's own checks see the resolved object. An id nobody has is 404,
+  an ambiguous one 409 with the choices, and 503 when the owning service cannot be asked. A new
+  route that takes such an id gets a line in `routes` (`internal/refs/wrap.go`).
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
   HTTP and WebSocket, forwarded through the tunnel with the service's bearer.
 

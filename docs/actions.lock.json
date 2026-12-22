@@ -1,6 +1,199 @@
 {
   "version": 1,
   "commands": {
+    "agents discard": {
+      "args": [
+        {
+          "names": [
+            "--force"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents draft discard": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents draft save": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c2\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents files detect": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents files read": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c2\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents interrupt": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents list": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--work"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--workspace"
+          ],
+          "type": "integer"
+        }
+      ]
+    },
+    "agents prompt": {
+      "args": [
+        {
+          "names": [
+            "--compact-first"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c2\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents restart": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents sessions": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents show": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agents stop": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "workspaces active-process": {
       "args": [
         {
@@ -88,7 +281,35 @@
       ]
     },
     "workspaces items": {},
+    "workspaces list": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "workspaces recreate": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "workspaces show": {
       "args": [
         {
           "names": [

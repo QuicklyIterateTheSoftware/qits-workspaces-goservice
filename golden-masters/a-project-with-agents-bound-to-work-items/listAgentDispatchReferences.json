@@ -5,6 +5,7 @@
         "agentId": "00000000-0000-4000-8000-0000000000a1",
         "workspaceRowId": 1,
         "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "repositoryName": "invoices",
         "workId": "00000000-0000-4000-8000-000000000001",
         "entityId": "contract-00000001-9",
         "ticketId": "00000000-0000-4000-8000-000000000001",
@@ -13,6 +14,7 @@
         "branches": [
           {
             "repositoryId": "00000000-0000-4000-8000-000000000015",
+            "repositoryName": "contract-qits",
             "branch": "ticket/contract-00000001-9-totals",
             "sha": "0123456789abcdef0123456789abcdef01234567",
             "pushedAt": "2026-01-01T00:00:00Z"
@@ -51,6 +53,7 @@
         "agentId": "00000000-0000-4000-8000-0000000000a2",
         "workspaceRowId": 1,
         "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "repositoryName": "invoices",
         "workId": "00000000-0000-4000-8000-000000000001",
         "entityId": "contract-00000001-9",
         "ticketId": "00000000-0000-4000-8000-000000000001",
@@ -90,6 +93,7 @@
         "agentId": "00000000-0000-4000-8000-0000000000a3",
         "workspaceRowId": 1,
         "repositoryId": "00000000-0000-4000-8000-000000000013",
+        "repositoryName": "invoices",
         "workId": "00000000-0000-4000-8000-000000000001",
         "entityId": "contract-00000001-9",
         "ticketId": "00000000-0000-4000-8000-000000000001",

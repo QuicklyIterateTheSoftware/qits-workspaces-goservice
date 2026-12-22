@@ -317,9 +317,10 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 		workspaceID = &n
 	}
 	if v := q.Get("state"); v != "" {
-		switch v {
+		upper := strings.ToUpper(v)
+		switch upper {
 		case store.AgentActive, store.AgentObsolete, store.AgentRemoved:
-			state = &v
+			state = &upper
 		default:
 			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Not an agent state: " + cut(v, 64)})
 			return

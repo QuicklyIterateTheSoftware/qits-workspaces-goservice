@@ -2726,6 +2726,178 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAgentFiles",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/files",
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/listAgentFiles.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "readAgentFile",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/files/content",
+          "query": {
+            "path": "src/main/java/app/Login.java"
+          },
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/readAgentFile.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "detectAgentFiles",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/detection",
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/detectAgentFiles.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent named by its work item",
+      "slug": "an-agent-named-by-its-work-item",
+      "params": {
+        "project": "contract-qits",
+        "repository": "invoices",
+        "work": "contract-00000001-9",
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{work}",
+          "status": 200,
+          "file": "an-agent-named-by-its-work-item/getAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId",
+              "$.ticketId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "workId": "{work}",
+            "projectId": "{project}",
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "an-agent-named-by-its-work-item/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].repositoryId",
+              "$.agents[*].workId",
+              "$.agents[*].ticketId"
+            ],
+            "instants": [
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces",
+          "query": {
+            "repositoryId": "{repository}",
+            "project": "{project}"
+          },
+          "status": 200,
+          "file": "an-agent-named-by-its-work-item/listWorkspaces.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].workspace.leaseId",
+              "$.entries[*].workspace.targetId"
+            ],
+            "instants": [
+              "$.entries[*].workspace.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].workspace.id"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "readAgentFile",
+          "method": "GET",
+          "path": "/workspaces/agent/{work}/files/content",
+          "query": {
+            "path": "src/main/java/app/Login.java"
+          },
+          "status": 200,
+          "file": "an-agent-named-by-its-work-item/readAgentFile.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "saveAgentPromptDraft",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{work}/prompt-draft",
+          "body": {
+            "text": "Check the rounding."
+          },
+          "status": 200,
+          "file": "an-agent-named-by-its-work-item/saveAgentPromptDraft.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.draft.updatedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     }

@@ -199,6 +199,13 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	byRef, err := q.ListPlacedAgentsByWorkRef(ctx, "qits-w1")
 	must(t, "by ref", err)
 	sameAgents(t, "an unplaced agent by ref", byRef)
+	for ref, want := range map[string]int{"qits-w1": 1, "QITS-W1": 1, "w1": 1, "W1": 0, "": 0} {
+		found, err := q.ListActiveAgentsByWorkRef(ctx, ref)
+		must(t, "active agents of "+ref, err)
+		if len(found) != want || (want == 1 && (*found[0].WorkID != "w1" || found[0].State != store.AgentActive)) {
+			t.Errorf("active agents of %q: %d, want %d", ref, len(found), want)
+		}
+	}
 	byRef, err = q.ListPlacedAgentsByWorkRef(ctx, "w2")
 	must(t, "by ref", err)
 	sameAgents(t, "by ref", byRef, removed, running, obsolete)

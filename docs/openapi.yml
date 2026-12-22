@@ -39,6 +39,9 @@ components:
           format: int64
         repositoryId:
           type: string
+        repositoryName:
+          type: string
+          description: The repository's name. Left out while it cannot be looked up.
         workId:
           type: string
         entityId:
@@ -196,6 +199,9 @@ components:
           type: string
         workId:
           type: string
+        entityId:
+          type: string
+          description: "The work item's qualified id (qits-123)."
     AgentHarness:
       type: string
       enum:
@@ -312,6 +318,9 @@ components:
       properties:
         repositoryId:
           type: string
+        repositoryName:
+          type: string
+          description: The repository's name. Left out while it cannot be looked up.
         branch:
           type: string
         sha:
@@ -355,9 +364,11 @@ components:
       properties:
         repositoryId:
           type: string
+          description: "The repository: its name."
           pattern: \S
         workId:
           type: string
+          description: "The work item: its qualified id (qits-123)."
           pattern: \S
         entityId:
           type: string
@@ -488,6 +499,7 @@ components:
       properties:
         workId:
           type: string
+          description: "The work item: its qualified id (qits-123)."
           pattern: \S
         text:
           type: string
@@ -512,6 +524,7 @@ components:
       properties:
         force:
           type: boolean
+          description: Remove it despite leftover work or a daemon that does not answer.
     DiscardWorkspaceRequest:
       type: object
       properties:
@@ -537,12 +550,14 @@ components:
       properties:
         repositoryId:
           type: string
+          description: "The repository: its name."
           pattern: \S
         wrapperBranch:
           type: string
           pattern: \S
         workId:
           type: string
+          description: "The work item: its qualified id (qits-123)."
           pattern: \S
         entityId:
           type: string
@@ -554,8 +569,10 @@ components:
           type: boolean
         ticketId:
           type: string
+          description: "The ticket: its qualified id (qits-123)."
         epicId:
           type: string
+          description: "The epic: its qualified id (qits-123)."
         admin:
           type: boolean
         harness:
@@ -661,6 +678,7 @@ components:
       properties:
         workId:
           type: string
+          description: "The work item: its qualified id (qits-123)."
           pattern: \S
         blocked:
           type: boolean
@@ -676,6 +694,7 @@ components:
       properties:
         workId:
           type: string
+          description: "The work item: its qualified id (qits-123)."
           pattern: \S
         title:
           type: string
@@ -798,9 +817,11 @@ components:
       properties:
         text:
           type: string
+          description: The prompt.
           pattern: \S
         compactFirst:
           type: boolean
+          description: Have the harness compact its context before it hears the prompt.
     PromptAttachmentSource:
       type: string
       enum:
@@ -995,13 +1016,17 @@ components:
           $ref: "#/components/schemas/WorkspaceDto"
     SavePromptDraftRequest:
       type: object
-      required:
-      - content
+      description: Either `text`, or `content` with its `serializedPrompt`.
       properties:
+        text:
+          type: string
+          description: The draft's text. The service makes `content` and `serializedPrompt` of it.
         content:
           type: string
+          description: "The prompt editor's state, a JSON document of its own."
         serializedPrompt:
           type: string
+          description: The prompt that `content` stands for.
     SweepBranchesRequest:
       type: object
       properties:
@@ -1063,6 +1088,114 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WaitView"
+    Detection:
+      type: object
+      required: [projects, frameworks, links, generation]
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/DetectionProject"
+        frameworks:
+          type: array
+          items:
+            $ref: "#/components/schemas/FrameworkMembership"
+        links:
+          type: array
+          description: The source-to-test graph.
+          items:
+            $ref: "#/components/schemas/FileLink"
+        generation:
+          $ref: "#/components/schemas/TreeGeneration"
+    DetectionProject:
+      type: object
+      required: [root, frameworkId, label]
+      properties:
+        root:
+          type: string
+          description: Relative to the worktree; empty for its root itself.
+        frameworkId:
+          type: string
+        label:
+          type: string
+    FileContent:
+      type: object
+      required: [path, binary]
+      properties:
+        path:
+          type: string
+        binary:
+          type: boolean
+          description: True for a binary file and for one larger than 2 MB.
+        content:
+          type: string
+          description: Left out when `binary` is true.
+    FileLink:
+      type: object
+      required: [path, tests]
+      properties:
+        path:
+          type: string
+        tests:
+          type: array
+          items:
+            $ref: "#/components/schemas/TestLink"
+        projectRoot:
+          type: string
+          description: The root of the project that owns the file. Left out when none does.
+    FileListing:
+      type: object
+      required: [paths, lazyDirs, generation]
+      properties:
+        paths:
+          type: array
+          items:
+            type: string
+        lazyDirs:
+          type: array
+          items:
+            $ref: "#/components/schemas/LazyDir"
+        generation:
+          $ref: "#/components/schemas/TreeGeneration"
+    FrameworkMembership:
+      type: object
+      description: The files of one framework.
+      required: [frameworkId, root, label, memberPaths]
+      properties:
+        frameworkId:
+          type: string
+        root:
+          type: string
+        label:
+          type: string
+        memberPaths:
+          type: array
+          items:
+            type: string
+    LazyDir:
+      type: object
+      description: A directory that Git ignores. It is not walked.
+      required: [path, childCount]
+      properties:
+        path:
+          type: string
+        childCount:
+          type: integer
+          description: Its immediate children.
+    TestLink:
+      type: object
+      required: [path, kinds]
+      properties:
+        path:
+          type: string
+        kinds:
+          type: array
+          items:
+            type: string
+    TreeGeneration:
+      type: string
+      description: A hash of the tree's paths. A listing and a detection with one hash are of one
+        tree.
     WaitView:
       type: object
       properties:
@@ -1145,6 +1278,9 @@ components:
           type: string
         repositoryId:
           type: string
+        repositoryName:
+          type: string
+          description: The repository's name. Left out while it cannot be looked up.
         workspaceId:
           type: string
         branch:
@@ -1562,18 +1698,21 @@ paths:
       operationId: listAgentDispatchReferences
       parameters:
       - name: epicId
+        description: "Work items, each by its qualified id (qits-123)."
         in: query
         schema:
           type: array
           items:
             type: string
       - name: ticketId
+        description: "Work items, each by its qualified id (qits-123)."
         in: query
         schema:
           type: array
           items:
             type: string
       - name: workId
+        description: "Work items, each by its qualified id (qits-123)."
         in: query
         schema:
           type: array
@@ -1607,22 +1746,49 @@ paths:
         \ what each waits on) and what it needs a person for (`attention`, null when\
         \ nothing)."
       operationId: listAgents
+      x-qits-action:
+        version: 1
+        command: agents list
+        summary: "Agents, newest first: what each works on, its slot, how it runs (RUNNING, STOPPED,
+          ...; QUEUED, PROVISIONING or STARTING until its slot is READY), what it waits on and what it
+          needs a person for."
+        notes:
+        - "Bare, every agent; --work, one item's; --workspace, one slot's; --state ACTIVE, the live
+          ones; --project, one project's."
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits agents list --state ACTIVE
+        - qits agents list --work qits-123
+        - qits agents list --project qits --state ACTIVE
+        - qits agents list --workspace 1 -o json
+        args:
+          projectId: { option: --project, completes: projects list }
+          workId: { option: --work }
+          workspaceId: { option: --workspace }
+          state: {}
+        output:
+          rows: agents
+          columns: [agentId, entityId, workspaceRowId, runState, phase, waitingOn, attention.reason]
       parameters:
-      - description: "A project's uuid: only the agents whose repository is that project's.\
-          \ A repository whose project cannot be named is in none."
-        name: projectId
+      - name: projectId
+        description: "The project: its slug (qits) or name. Only the agents whose repository is
+          its own; a repository whose project cannot be named is in none."
         in: query
         schema:
           type: string
       - name: state
+        description: "Only the agents in this state, in any case. How each runs is its runState, not a
+          filter."
         in: query
         schema:
           $ref: "#/components/schemas/AgentState"
       - name: workId
+        description: "The work item: its qualified id (qits-123). Only its agents."
         in: query
         schema:
           type: string
       - name: workspaceId
+        description: The number of a workspace slot. Only the agents it hosts.
         in: query
         schema:
           type: integer
@@ -1729,6 +1895,8 @@ paths:
       operationId: listAgentWaits
       parameters:
       - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -1774,6 +1942,8 @@ paths:
       operationId: createAgentWait
       parameters:
       - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -1839,6 +2009,8 @@ paths:
       operationId: cancelAgentWait
       parameters:
       - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -1882,8 +2054,26 @@ paths:
   /workspaces/api/agents/{id}:
     get:
       operationId: getAgent
+      x-qits-action:
+        version: 1
+        command: agents show
+        summary: "One agent, in any state: what it works on, how it runs and what it waits for to start,
+          its slot, branch and session, what it waits on and what it needs a person for."
+        notes:
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits agents show 00000000-0000-4000-8000-0000000000a1
+        - qits agents show --work qits-123 -o json
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          columns: [agentId, entityId, entityTitle, entityStatus, state, runState, phase, phaseDetail,
+            startRefusal, workspaceRowId, slot, repositoryName, wrapperBranch, harness, sessionId, activity,
+            waitingOn, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -1920,6 +2110,8 @@ paths:
       operationId: getAgentActiveProcess
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -1956,8 +2148,29 @@ paths:
   /workspaces/api/agents/{id}/discard:
     post:
       operationId: discardAgent
+      x-qits-action:
+        version: 1
+        command: agents discard
+        summary: "Remove an agent: its worktrees, credential and draft go."
+        notes:
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project). qits:agent alone is refused (HTTP 403) by design.
+        - Without --force the service refuses (HTTP 409) an agent whose worktrees hold work that never
+          reached the git host (AGENT_HAS_LEFTOVER_WORK), whose daemon does not answer
+          (AGENT_DAEMON_UNREACHABLE) or that is still busy (AGENT_BUSY). --force removes it anyway and
+          throws the leftover work away.
+        examples:
+        - qits agents discard 00000000-0000-4000-8000-0000000000a1
+        - qits agents discard --work qits-123 --force
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+          body.force: { default: false }
+        output:
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2009,8 +2222,26 @@ paths:
       description: "ESC into its running TERMINAL harness, as a person at the terminal\
         \ would press it. Never changes its run state."
       operationId: interruptAgent
+      x-qits-action:
+        version: 1
+        command: agents interrupt
+        summary: "Interrupt the agent's current turn: ESC into its running harness, as a person at its
+          terminal would press it. How it runs does not change."
+        notes:
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+        - "HTTP 409 AGENT_NOT_RUNNING (no running session) or AGENT_NOT_INTERRUPTIBLE (no harness, not a
+          terminal, not started yet); HTTP 503 AGENT_DAEMON_UNREACHABLE. Nothing was sent."
+        examples:
+        - qits agents interrupt --work qits-123
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          columns: [agentId, interrupted, detail]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2067,8 +2298,30 @@ paths:
       description: "The agent hears it once it is not busy, or after the launch window\
         \ regardless. A STOPPED agent starts again with this turn."
       operationId: promptAgent
+      x-qits-action:
+        version: 1
+        command: agents prompt
+        summary: "Say a turn to one agent: it hears it once its current turn ends (at once if it is idle),
+          as its first turn, or, stopped, it starts again to hear it; an agent whose workspace stopped
+          starts that workspace again to hear it."
+        notes:
+        - With --work the text is the only word.
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+        - A removed agent is HTTP 409 AGENT_REMOVED.
+        examples:
+        - qits agents prompt 00000000-0000-4000-8000-0000000000a1 'Check the rounding first.'
+        - qits agents prompt qits-123 'Start on the second half.' --compact-first
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+          body.text: { position: 2, label: text }
+          body.compactFirst: {}
+        output:
+          columns: [agentId, delivered, launched, resumed, detail]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2130,6 +2383,8 @@ paths:
       operationId: listAgentPromptAttachments
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2164,6 +2419,8 @@ paths:
       operationId: addAgentPromptAttachment
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2227,6 +2484,8 @@ paths:
         schema:
           type: string
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2285,6 +2544,8 @@ paths:
         schema:
           type: string
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2326,6 +2587,8 @@ paths:
         schema:
           type: string
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2361,8 +2624,27 @@ paths:
   /workspaces/api/agents/{id}/prompt-draft:
     put:
       operationId: saveAgentPromptDraft
+      x-qits-action:
+        version: 1
+        command: agents draft save
+        summary: Save the agent's prompt draft, as typing in its prompt box does.
+        notes:
+        - With --work the text is the only word.
+        - The draft holds the text and no picked file ranges.
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project). qits:agent alone is refused (HTTP 403) by design.
+        examples:
+        - qits agents draft save 00000000-0000-4000-8000-0000000000a1 'Check the rounding.'
+        - qits agents draft save qits-123 'Check the rounding.'
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+          body.text: { position: 2, label: text, required: true }
+        output:
+          columns: [draft.updatedAt, draft.serializedPrompt]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2420,6 +2702,8 @@ paths:
       operationId: getAgentPromptDraft
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2452,8 +2736,21 @@ paths:
         - qits:agent
     delete:
       operationId: deleteAgentPromptDraft
+      x-qits-action:
+        version: 1
+        command: agents draft discard
+        summary: "Delete the agent's saved prompt draft: Discard on a restored draft."
+        notes:
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project). qits:agent alone is refused (HTTP 403) by design.
+        examples:
+        - qits agents draft discard 00000000-0000-4000-8000-0000000000a1
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2489,8 +2786,27 @@ paths:
     post:
       summary: Restart the agent's harness
       operationId: restartAgent
+      x-qits-action:
+        version: 1
+        command: agents restart
+        summary: "Restart the agent's harness: a RUNNING agent's is stopped and started again on its
+          session, or its workspace is started again if it stopped; a STOPPED agent goes back to the
+          scheduler as RUNNING (QUEUED without a workspace)."
+        notes:
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+        - "HTTP 409 AGENT_REMOVED, or AGENT_NOT_STARTED for a queued agent; HTTP 503
+          AGENT_DAEMON_UNREACHABLE when a running agent's daemon does not answer."
+        examples:
+        - qits agents restart --work qits-123
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2546,8 +2862,25 @@ paths:
     get:
       summary: The agent's harness sessions
       operationId: listAgentSessions
+      x-qits-action:
+        version: 1
+        command: agents sessions
+        summary: "The agent's harness sessions, oldest first: a removed agent's too. Each with when it
+          started and ended, its messages and its subagents."
+        notes:
+        - "`qits agents transcript <agent> <session>` reads one of them."
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits agents sessions 00000000-0000-4000-8000-0000000000a1
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          rows: sessions
+          columns: [sessionId, startedAt, endedAt, messageCount, subagents]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2587,6 +2920,8 @@ paths:
       operationId: getAgentTranscript
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2631,8 +2966,27 @@ paths:
         \ agent. A wait that fires for it appends its turn, heard once it is restarted\
         \ or prompted."
       operationId: stopAgent
+      x-qits-action:
+        version: 1
+        command: agents stop
+        summary: "Stop the agent: STOPPED. A placed agent's harness is stopped on its daemon, and its
+          worktree and slot stay; a queued one gives up its place."
+        notes:
+        - Nothing places, resumes or drives a stopped agent; a wait that fires for it is heard once it is
+          restarted or prompted.
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+        - An agent already STOPPED stays so. A removed agent is HTTP 409 AGENT_REMOVED.
+        examples:
+        - qits agents stop 00000000-0000-4000-8000-0000000000a1
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          columns: [agentId, entityId, workspaceRowId, state, runState, phase, waitingOn, attention.reason]
       parameters:
       - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -2681,7 +3035,15 @@ paths:
     post:
       operationId: cleanupBranch
       parameters:
+      - name: project
+        description: "The project of the repository: its slug (qits) or name. Needed only when two
+          projects have a repository of that name."
+        in: query
+        schema:
+          type: string
       - name: repositoryId
+        description: "The repository: its name. Of two projects' repositories with one name, name
+          the project too."
         in: query
         schema:
           type: string
@@ -2727,7 +3089,15 @@ paths:
     post:
       operationId: mergeBranch
       parameters:
+      - name: project
+        description: "The project of the repository: its slug (qits) or name. Needed only when two
+          projects have a repository of that name."
+        in: query
+        schema:
+          type: string
       - name: repositoryId
+        description: "The repository: its name. Of two projects' repositories with one name, name
+          the project too."
         in: query
         schema:
           type: string
@@ -2779,7 +3149,15 @@ paths:
     post:
       operationId: resolveReleasedBranch
       parameters:
+      - name: project
+        description: "The project of the repository: its slug (qits) or name. Needed only when two
+          projects have a repository of that name."
+        in: query
+        schema:
+          type: string
       - name: repositoryId
+        description: "The repository: its name. Of two projects' repositories with one name, name
+          the project too."
         in: query
         schema:
           type: string
@@ -2899,6 +3277,7 @@ paths:
       operationId: listDeskWaits
       parameters:
       - name: projectId
+        description: "The project: its slug (qits) or name."
         in: path
         required: true
         schema:
@@ -2938,6 +3317,7 @@ paths:
       operationId: createDeskWait
       parameters:
       - name: projectId
+        description: "The project: its slug (qits) or name."
         in: path
         required: true
         schema:
@@ -2994,6 +3374,7 @@ paths:
       operationId: cancelDeskWait
       parameters:
       - name: projectId
+        description: "The project: its slug (qits) or name."
         in: path
         required: true
         schema:
@@ -3105,7 +3486,15 @@ paths:
     get:
       operationId: listWorkspaceHistory
       parameters:
+      - name: project
+        description: "The project of the repository: its slug (qits) or name. Needed only when two
+          projects have a repository of that name."
+        in: query
+        schema:
+          type: string
       - name: repositoryId
+        description: "The repository: its name. Of two projects' repositories with one name, name
+          the project too."
         in: query
         schema:
           type: string
@@ -3558,8 +3947,33 @@ paths:
     get:
       summary: A repository's ACTIVE workspaces
       operationId: listWorkspaces
+      x-qits-action:
+        version: 1
+        command: workspaces list
+        summary: "The ACTIVE workspace slots of one repository, named by --repository: each with its
+          container and placement. The project's Workspaces page."
+        notes:
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits workspaces list --repository qits-qits
+        - qits workspaces list --project qits --repository qits-ci-service
+        args:
+          project: { completes: projects list }
+          repositoryId: { option: --repository, required: true, completes: repositories list }
+        output:
+          rows: entries
+          columns: [workspace.id, workspace.workspaceId, workspace.runtimeStatus, workspace.placement,
+            workspace.queuedAt]
       parameters:
+      - name: project
+        description: "The project of the repository: its slug (qits) or name. Needed only when two
+          projects have a repository of that name."
+        in: query
+        schema:
+          type: string
       - name: repositoryId
+        description: "The repository: its name. Of two projects' repositories with one name, name
+          the project too."
         in: query
         schema:
           type: string
@@ -3585,8 +3999,26 @@ paths:
   /workspaces/api/workspaces/{id}:
     get:
       operationId: getWorkspace
+      x-qits-action:
+        version: 1
+        command: workspaces show
+        summary: "One workspace slot: its container (and its error), placement and daemon. The status strip
+          of a slot's page."
+        notes:
+        - "`qits agents list --workspace <n>` lists the agents placed in it."
+        - Any credential may read it, qits:agent included.
+        examples:
+        - qits workspaces show 1
+        - qits workspaces show 1 -o json
+        args:
+          id: { position: 1, label: workspace }
+        output:
+          columns: [workspace.id, workspace.workspaceId, workspace.runtimeStatus, workspace.runtimeError,
+            workspace.placement, workspace.queuedAt, workspace.agentActivity, workspace.daemonConnectedAt,
+            workspace.daemonVersion, workspace.daemonOutdated, workspace.createdAt]
       parameters:
       - name: id
+        description: "The slot: its number, as `qits workspaces list` shows it."
         in: path
         required: true
         schema:
@@ -4055,6 +4487,254 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/agent/{agentId}/detection:
+    get:
+      summary: The frameworks of the agent's worktree, and which tests reach each source file
+      description: The daemon of the agent's slot answers. This service only checks the caller and
+        passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: detectAgentFiles
+      x-qits-action:
+        version: 1
+        command: agents files detect
+        summary: "The frameworks the agent's worktree holds, and which tests reach each source file: the
+          Files tab's footer and its test links."
+        notes:
+        - The member paths and the test links are in the JSON.
+        - "The daemon of the slot the agent is placed in now answers, through qits-workspaces' agent
+          proxy. qits:system, qits:admin and qits:admin-agent reach every agent; qits:agent only its own;
+          qits:desk and qits:desk-admin read every agent's."
+        examples:
+        - qits agents files detect 00000000-0000-4000-8000-0000000000a1
+        args:
+          agentId: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          rows: frameworks
+          columns: [label, root, frameworkId]
+      parameters:
+      - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The frameworks and the test links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Detection"
+        "404":
+          description: No such agent, or it has no worktree here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/agent/{agentId}/files:
+    get:
+      summary: The agent's worktree
+      description: The daemon of the agent's slot answers. This service only checks the caller and
+        passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: listAgentFiles
+      parameters:
+      - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        description: A directory of the worktree, relative to its root, one level deep. Left out, the whole tree,
+          each directory that Git ignores a stub with its entry count.
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The files, and the directories not walked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileListing"
+        "400":
+          description: The path leaves the worktree, or names `.git`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, or the path names nothing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/agent/{agentId}/files/content:
+    get:
+      summary: One file of the agent's worktree
+      description: The daemon of the agent's slot answers. This service only checks the caller and
+        passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
+      operationId: readAgentFile
+      x-qits-action:
+        version: 1
+        command: agents files read
+        summary: One file of the agent's worktree, its text.
+        notes:
+        - With --work the path is the only word.
+        - "The daemon of the slot the agent is placed in now answers, through qits-workspaces' agent
+          proxy. qits:system, qits:admin and qits:admin-agent reach every agent; qits:agent only its own;
+          qits:desk and qits:desk-admin read every agent's."
+        examples:
+        - qits agents files read 00000000-0000-4000-8000-0000000000a1 src/main/java/app/Login.java
+        - qits agents files read qits-123 README.md
+        args:
+          agentId: { option: --work, position: 1, label: agent, completes: agents list }
+          path: { position: 2, label: path }
+        output:
+          text: content
+          warn: { binary: "This file is binary, or larger than 2 MB. Its text is not shown." }
+      parameters:
+      - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        description: The file, relative to the worktree's root.
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileContent"
+        "400":
+          description: The path leaves the worktree, or names `.git`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, or the path names nothing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
   /workspaces/container/{workspaceId}/agent-plugins:
     get:
       summary: The plugins installed on the slot's agent home
@@ -4421,6 +5101,25 @@ paths:
         - qits:system
         - qits:agent
 x-qits-action-groups:
+  agents:
+    summary: "The platform's agents: list them, show one, prompt, interrupt, stop or restart it,
+      read its sessions, its chat and its worktree, attach to its terminal, keep its prompt draft,
+      and discard it."
+    notes:
+    - "An agent is named by the work item it works on (qits-123), or by its own id, which `qits
+      agents list` shows. A work item means its one ACTIVE agent; none is refused (exit 1)."
+    - "The reads are open to every credential, qits:agent included. prompt, interrupt, stop and
+      restart need qits:admin, qits:admin-agent, qits:desk-admin, qits:desk (within its own
+      project) or qits:system; discard and draft save|discard need qits:admin, qits:admin-agent,
+      qits:desk-admin or qits:desk. A refused credential is HTTP 403 by design."
+    - chat, attach and files go through the agent proxy to the daemon of the slot the agent is
+      placed in now, so none of them takes the slot. qits:agent reaches only its own agent there.
+  agents files:
+    summary: "The agent's worktree, as its Files tab shows it: the tree, one file, and the
+      frameworks and test links the tab draws."
+  agents draft:
+    summary: "An agent's saved prompt draft: what the prompt box on its Chat tab holds, kept on the
+      service so it survives a reload and another device."
   workspaces:
     summary: "The workspaces of qits-workspaces, with every action the landing app's workspace
       pages offer: the slots and their containers, and a container's sign-in and plugins
