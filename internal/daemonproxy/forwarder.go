@@ -128,6 +128,7 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 			}
 		},
 		ModifyResponse: func(res *http.Response) error {
+			selectBearerProtocol(r.Header, res)
 			if adhoc {
 				withoutCookies(res.Header)
 			}
@@ -154,6 +155,25 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 		p.log.Warn("workspace daemon proxy has no full duplex: an answer can be cut", "workspace", workspaceID, "error", err)
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+const webSocketProtocol = "Sec-WebSocket-Protocol"
+
+// selectBearerProtocol selects auth.WebSocketBearerMarker in res when the caller offers it and
+// the daemon selected nothing. A browser offers its bearer so, and drops a connection whose
+// answer selects none of its offers (qits-4791).
+func selectBearerProtocol(offer http.Header, res *http.Response) {
+	if res.StatusCode != http.StatusSwitchingProtocols || res.Header.Get(webSocketProtocol) != "" {
+		return
+	}
+	for _, line := range offer.Values(webSocketProtocol) {
+		for p := range strings.SplitSeq(line, ",") {
+			if strings.TrimSpace(p) == auth.WebSocketBearerMarker {
+				res.Header.Set(webSocketProtocol, auth.WebSocketBearerMarker)
+				return
+			}
+		}
+	}
 }
 
 // isUpgrade reports whether r asks for a WebSocket.

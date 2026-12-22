@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,29 @@ func TestContainerUpgradeRidesAlong(t *testing.T) {
 	_, _, err := ws.Read(ctx)
 	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 		t.Errorf("close: %v", err)
+	}
+}
+
+// A browser offers its bearer as a subprotocol and drops a connection that selects none.
+func TestContainerSelectsTheBearerProtocolABrowserOffers(t *testing.T) {
+	f := start(t)
+	id := f.slot("")
+	f.connect(id)
+	url := "ws" + strings.TrimPrefix(f.env.URL, "http") + fmt.Sprintf("/workspaces/container/%d/terminal/commands/c-1", id)
+	// The gate before this has moved the bearer to Authorization and left the marker.
+	h := http.Header{"Authorization": {"Bearer " + f.system()}}
+	for _, c := range []struct {
+		offers []string
+		want   string
+	}{{[]string{"qits.bearer"}, "qits.bearer"}, {nil, ""}} {
+		ws, _, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{HTTPHeader: h.Clone(), Subprotocols: c.offers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ws.Subprotocol(); got != c.want {
+			t.Errorf("selected %q, not %q", got, c.want)
+		}
+		ws.CloseNow()
 	}
 }
 
