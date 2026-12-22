@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/redact"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
@@ -179,6 +180,31 @@ func TestAChunkForTheWorkspacesOwnAgentIsStoredAndAMismatchIsAnsweredWithAResync
 		t.Fatalf("a gap: %#v", got)
 	}
 	if got := held(t, s.store, a, session+".jsonl"); got != line {
+		t.Fatalf("held %q", got)
+	}
+}
+
+// A token a tool printed is stored masked, at the source's length: the next chunk the daemon
+// sends at its own offset is appended, with no resync (qits-4720).
+func TestAChunkHoldingATokenIsStoredMaskedAtItsOwnLength(t *testing.T) {
+	s := started(t)
+	row := slot(t, s.env.Deps.DB)
+	a := agent(t, s.env.Deps.DB, row, "")
+	token := redact.Prefix + strings.Repeat("A", redact.BodyLen)
+	first := `{"type":"user","toolUseResult":{"stdout":"QITS_TOKEN=` + token + `"}}` + "\n"
+	second := `{"type":"assistant","message":{"content":"done"}}` + "\n"
+
+	if r := s.ingest.Accept(t.Context(), row, chunk(a.String(), "", "main", 0, first)); r != nil {
+		t.Fatalf("resynced: %#v", r)
+	}
+	masked := strings.Replace(first, token, redact.Mask, 1)
+	if got := held(t, s.store, a, session+".jsonl"); got != masked || len(got) != len(first) {
+		t.Fatalf("held %q", got)
+	}
+	if r := s.ingest.Accept(t.Context(), row, chunk(a.String(), "", "main", int64(len(first)), second)); r != nil {
+		t.Fatalf("the next chunk was resynced: %#v", r)
+	}
+	if got := held(t, s.store, a, session+".jsonl"); got != masked+second {
 		t.Fatalf("held %q", got)
 	}
 }

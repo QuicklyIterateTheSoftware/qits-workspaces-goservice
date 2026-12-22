@@ -228,6 +228,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   written only for an agent of the workspace whose socket it came on, only when its offset is the
   size held (else a `TranscriptResync`), and only at an address in the grammar. No link is
   followed. Writes run on one goroutine in arrival order, behind a bounded queue.
+- **Platform tokens are masked** (qits-4720, `internal/redact`): every `qits_tok_` token in a chunk
+  is stored as `qits_tok_` and 43 `*`, the same length, so the daemon's offsets still hold; one the
+  daemon cut across two chunks is masked on both sides by `Append`. What was stored before is
+  masked in place once, in the background at start-up (`Store.RedactHeld`); the marker
+  `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
 - **Usage**: each assistant message is claimed once in `transcript_usage_message`; the newly
   claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
   twins (`workQualifiedId`, and `projectId` as the project slug) come through `transcripthost.Twins`,

@@ -30,10 +30,18 @@ func transcriptHost(ctx context.Context, cfg config.Config, pool *db.Pool, bus l
 	})
 	daemons.Registry.Listen(ingest)
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
+	done, redacted := make(chan struct{}), make(chan struct{})
 	go func() { ingest.Run(ctx); close(done) }()
+	// The tokens stored before qits-4720 are masked once, in the background: readiness does not
+	// wait for it, and a marker in the root makes later starts skip it.
+	go func() {
+		defer close(redacted)
+		if _, err := st.RedactHeld(ctx, log); err != nil && ctx.Err() == nil {
+			log.Warn("could not mask the platform tokens in the stored transcripts", "error", err)
+		}
+	}()
 	log.Info("transcript store", "root", st.Root())
-	return st, func() { cancel(); <-done }, nil
+	return st, func() { cancel(); <-done; <-redacted }, nil
 }
 
 // The usage events' twins are the waits' projects client (qits-3499).

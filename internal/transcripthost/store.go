@@ -131,7 +131,9 @@ func (s *Store) Append(agent uuid.UUID, session, file string, offset int64, data
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return Appended{}, err
 	}
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o640)
+	// Read-write and not O_APPEND: a token straddling the end held is masked in place
+	// (maskStraddle), and Linux appends every pwrite on an O_APPEND file.
+	f, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o640)
 	if err != nil {
 		return Appended{}, err
 	}
@@ -147,7 +149,11 @@ func (s *Store) Append(agent uuid.UUID, session, file string, offset int64, data
 	if info.Size() != offset {
 		return Appended{Size: info.Size()}, nil
 	}
-	n, err := f.WriteString(data)
+	data, err = maskStraddle(f, offset, data)
+	if err != nil {
+		return Appended{}, err
+	}
+	n, err := f.WriteAt([]byte(data), offset)
 	if err != nil {
 		return Appended{}, err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/redact"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -105,7 +106,10 @@ func (i *Ingest) Accept(ctx context.Context, workspaceID int64, c daemonproto.Tr
 		return nil
 	}
 	session, file := daemonproto.V(c.SessionID), daemonproto.V(c.File)
-	appended, err := i.Store.Append(agent.ID, session, file, c.Offset, c.Data)
+	// Every platform token in the chunk is masked before it is stored (qits-4720), at the same
+	// length: the daemon counts the source's bytes, so the next chunk's offset still matches. A
+	// token the daemon cut across two chunks is masked by Append (maskStraddle).
+	appended, err := i.Store.Append(agent.ID, session, file, c.Offset, redact.Tokens(c.Data))
 	switch {
 	case errors.Is(err, ErrAddress):
 		i.log().Warn("dropped a transcript chunk", "workspace", workspaceID, "agent", agent.ID, "error", err)
