@@ -147,6 +147,8 @@ Who reaches what, beyond the roles:
   token has its subject, else 403.
 - **Tunnel**: the nonce is single use and lives 10 s. A workspace that holds a token needs that
   token's bearer on the dial-back; anything else is 404.
+  Every connection is a stream of its own, so an answer that breaks off ends only its stream: other
+  calls and the daemon's control socket go on, and the next call uses another stream.
 - **Container proxy**: `qits:system`, `qits:admin` and `qits:admin-agent` any workspace; an agent
   the workspace bound to its subject, or the one its live agent runs in.
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no

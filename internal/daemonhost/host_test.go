@@ -764,18 +764,20 @@ func TestAnAnswerIsReadWholeOrNotAtAll(t *testing.T) {
 		t.Fatalf("at the limit: %v", err)
 	}
 	for _, c := range []struct {
-		path    string
-		status  int
+		path   string
+		status int
+		// says is how the text begins. What follows for "broken" is the transport's and differs by
+		// the layer that notices first: the HTTP body or the tunnel under it (qits-4729).
 		says    string
 		outcome daemonhost.Outcome
 	}{
 		{"over", 200, "the daemon's answer 200 to GET over could not be read: it is over the limit of 16777216 bytes", daemonhost.OutcomeOK},
 		{"refused", 409, "the daemon's answer 409 to GET refused could not be read: it is over the limit of 16777216 bytes", daemonhost.OutcomeUnreachable},
-		{"broken", 200, "the daemon's answer 200 to GET broken could not be read: unexpected EOF", daemonhost.OutcomeOK},
+		{"broken", 200, "the daemon's answer 200 to GET broken could not be read: ", daemonhost.OutcomeOK},
 	} {
 		a, err := get(c.path)
 		var unread *daemonhost.Unread
-		if a != nil || !errors.As(err, &unread) || unread.Status != c.status || err.Error() != c.says {
+		if a != nil || !errors.As(err, &unread) || unread.Status != c.status || !strings.HasPrefix(err.Error(), c.says) {
 			t.Errorf("%s: %v", c.path, err)
 		}
 		if got := daemonhost.OutcomeOf(a, err); got != c.outcome {
@@ -784,5 +786,93 @@ func TestAnAnswerIsReadWholeOrNotAtAll(t *testing.T) {
 	}
 	if a, err := get("at"); err != nil || len(a.Body) != limit {
 		t.Fatalf("the call after them: %v", err)
+	}
+}
+
+// A daemon dials back once per connection, so a broken answer ends its own stream and nothing
+// else: a call in flight beside it is answered, the next call gets a new stream, and the daemon
+// stays connected (qits-4729). Both ways the stream can end are forced here: with a close frame the
+// HTTP body notices the missing bytes, without one the tunnel under it fails first.
+func TestABrokenAnswerEndsOnlyItsOwnStream(t *testing.T) {
+	type result struct {
+		answer *daemonhost.Answer
+		err    error
+	}
+	for name, end := range map[string]func(*websocket.Conn) error{
+		"with a close frame":    func(ws *websocket.Conn) error { return ws.Close(websocket.StatusNormalClosure, "") },
+		"without a close frame": (*websocket.Conn).CloseNow,
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := testkit.Start(t)
+			id := slot(t, env, "")
+			d := daemon(env, id, env.Idp.Mint(t, "qits:system"))
+			d.NoDialBack = true // the test dials back itself, to hold each stream
+			d.Connect(t)
+			d.Next(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			before, _ := env.Deps.Daemons.Registry.Lookup(id)
+			// call sends a request and returns the new stream it arrived on.
+			call := func(path string) (*websocket.Conn, chan result) {
+				t.Helper()
+				done := make(chan result, 1)
+				go func() {
+					a, err := env.Deps.Daemons.Client.Do(ctx, id, daemonhost.Request{Method: "GET", Path: path})
+					done <- result{a, err}
+				}()
+				open, ok := d.Next(t).(daemonproto.OpenStream)
+				if !ok {
+					t.Fatalf("%s: no stream asked for", path)
+				}
+				ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(env.URL, "http")+daemonproto.V(open.Path), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = ws.CloseNow() })
+				if _, request, err := ws.Read(ctx); err != nil || !strings.Contains(string(request), "/"+path+" HTTP/1.1") {
+					t.Fatalf("%s: %q %v", path, request, err)
+				}
+				return ws, done
+			}
+			write := func(ws *websocket.Conn, length int) {
+				t.Helper()
+				if err := ws.Write(ctx, websocket.MessageBinary,
+					fmt.Appendf(nil, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n{\"clean\":true}", length)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			whole := func(path string, done chan result) {
+				t.Helper()
+				if r := <-done; r.err != nil || r.answer.Status != 200 || string(r.answer.Body) != `{"clean":true}` {
+					t.Errorf("%s: %+v %v", path, r.answer, r.err)
+				}
+			}
+
+			beside, besideDone := call("beside")
+			broken, brokenDone := call("broken")
+			write(broken, 100)
+			if err := end(broken); err != nil {
+				t.Fatal(err)
+			}
+			r := <-brokenDone
+			var unread *daemonhost.Unread
+			if r.answer != nil || !errors.As(r.err, &unread) || unread.Status != 200 ||
+				!strings.HasPrefix(r.err.Error(), "the daemon's answer 200 to GET broken could not be read: ") {
+				t.Errorf("broken: %+v %v", r.answer, r.err)
+			}
+			if got := daemonhost.OutcomeOf(r.answer, r.err); got != daemonhost.OutcomeOK {
+				t.Errorf("broken: outcome %s", got)
+			}
+			t.Log(r.err)
+
+			after, afterDone := call("after") // while "beside" still holds its stream
+			write(after, 14)
+			whole("after", afterDone)
+			write(beside, 14)
+			whole("beside", besideDone)
+			if now, ok := env.Deps.Daemons.Registry.Lookup(id); !ok || !now.ConnectedAt.Equal(before.ConnectedAt) {
+				t.Errorf("the daemon did not stay connected: %v, was %v", now.ConnectedAt, before.ConnectedAt)
+			}
+		})
 	}
 }
