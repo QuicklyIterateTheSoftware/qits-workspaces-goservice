@@ -55,6 +55,14 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	}
 	reconcile := contracts.OnSchedule("AgentService.reconcile")
 	waitCreated := contracts.OnOperation("createAgentWait")
+	// missing is a read of a work item that is not there, known by its code (qits-4385).
+	missing := func(trigger contracts.Trigger, variant, client string, read func(ctx context.Context, base, id string) error) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: "no entity with the given id", OperationID: "getWork", Variant: variant,
+			Client: client, Consumes: []string{"code", "message"}, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return read(ctx, base, op.Params["entityId"])
+			}}
+	}
 	return projects.Pact(t, "qits-workspaces-goservice", nil,
 		// The agent machinery (qits-3344).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("dispatchAgent"), State: "a bug ticket in detail", OperationID: "getWork",
@@ -66,6 +74,13 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		missing(contracts.OnOperation("dispatchAgent"), "", agentsProjects, func(ctx context.Context, base, id string) error {
+			w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, id)
+			if err == nil && ok {
+				err = fmt.Errorf("the missing work item reads %+v", w)
+			}
+			return err
+		}),
 		reported(contracts.OnEvent("workspace-daemon:agent-waiting"), agentsProjects,
 			waitingBody{Waiting: true, Cause: "Wait", SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("release-request 42")},
 			func(ctx context.Context, base, workID string) error {
@@ -147,6 +162,16 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		missing(waitCreated, "(waits)", waitsProjects, func(ctx context.Context, base, id string) error {
+			w, ok, err := (&waits.ProjectsClient{URL: base}).FindWorkItem(ctx, id)
+			if err == nil && ok {
+				err = fmt.Errorf("the missing work item reads %+v", w)
+			}
+			return err
+		}),
+		missing(waitCreated, "(a wait's subject)", waitsProjects, func(ctx context.Context, base, id string) error {
+			return noSubject((&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindWorkItem, id, ""))
+		}),
 		reported(waitCreated, waitsProjects,
 			waitingBody{Waiting: true, Cause: "Wait", SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("ci-run 7")},
 			func(ctx context.Context, base, workID string) error {

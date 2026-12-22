@@ -2,7 +2,9 @@ package contracts_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path"
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
@@ -22,6 +24,13 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 	release := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	waitCreated := contracts.OnOperation("createAgentWait")
 	const state = "a folded release request with two branches"
+	missing := func(operation, kind string, ref func(contracts.Operation) string) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: waitCreated, State: "no release request with the given id", OperationID: operation,
+			Client: waitsProjects, Consumes: []string{"code", "message"}, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return noSubject((&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, kind, ref(op), op.Params["projectId"]))
+			}}
+	}
 	return release.Pact(t, "qits-workspaces-goservice", nil,
 		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getProjectReleaseRequest",
 			Client: waitsProjects, Consumes: []string{"request.id", "request.qualifiedId", "request.state", "request.updatedAt"},
@@ -57,5 +66,16 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		// A subject that is not there, known by its code (qits-4385).
+		missing("getProjectReleaseRequest", waits.KindReleaseRequest, func(op contracts.Operation) string { return op.Params["requestId"] }),
+		missing("getProjectReleaseStep", waits.KindCIRun, func(op contracts.Operation) string { return path.Base(op.Path) }),
 	)
+}
+
+// noSubject holds a wait's look-up to the answer that ends the wait: the subject is not there.
+func noSubject(r *waits.Resolved, err error) error {
+	if !errors.Is(err, waits.ErrNotFound) {
+		return fmt.Errorf("the missing subject resolves to %+v, %v", r, err)
+	}
+	return nil
 }

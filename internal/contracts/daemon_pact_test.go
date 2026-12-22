@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -43,7 +44,9 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 	daemon := contracts.MustReadGoldenMasters(t, daemongoldenmasters.FS, "qits-workspace-daemon")
 	reconcile := contracts.OnSchedule("AgentService.reconcile")
 	cleanupCheck := []string{"clean", "delivered", "dirty", "unpushed", "inRelease", "busy"}
-	unknown := []string{"message"}
+	// The 404 of an agent the daemon does not know, read by its code (qits-4385): NO_SUCH_AGENT from a
+	// cleanup check and a removal, AGENT_NOT_STARTED from a turn and an entity.
+	unknown, byCode := []string{"code", "message"}, []string{"code"}
 	start := func(sessionID *string) agents.StartRequest {
 		return agents.StartRequest{AgentID: "00000000-0000-4000-8000-0000000000a1", WorkID: "00000000-0000-4000-8000-000000000001",
 			EntityID: ptr("contract-00000001-10"), WrapperBranch: "ticket/contract-00000001-10", Harness: "CLAUDE",
@@ -52,8 +55,12 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 	// call is a row whose call is made through the agent machinery's daemon client.
 	call := func(trigger contracts.Trigger, state, op, variant string, consumes []string,
 		do func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error) contracts.GoldenRow {
+		var exact []string
+		if slices.Contains(consumes, "code") {
+			exact = byCode
+		}
 		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: op, Variant: variant, Client: daemonClient,
-			Consumes: consumes,
+			Consumes: consumes, Exact: exact,
 			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
 				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
 				return do(ctx, agents.NewDaemonClient(agents.DaemonHost{Host: host}), row, uuid.MustParse(rec.Params["agentId"]))
@@ -141,6 +148,15 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 				a := lifecycle.DaemonWire{Host: host}.CleanupCheck(ctx, row, rec.Params["agentId"])
 				if !a.Found || a.Check.Clean {
 					return fmt.Errorf("the cleanup check read %+v", a)
+				}
+				return nil
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: signedIn,
+			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Consumes: unknown, Exact: byCode,
+			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
+				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
+				if a := (lifecycle.DaemonWire{Host: host}).CleanupCheck(ctx, row, rec.Params["agentId"]); !a.UnknownAgent {
+					return fmt.Errorf("the cleanup check of an unknown agent read %+v", a)
 				}
 				return nil
 			}},
