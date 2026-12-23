@@ -21,9 +21,6 @@ const (
 	// CodeAdhocPersonOnly refuses a caller that is not a person's own sign-in.
 	CodeAdhocPersonOnly = "ADHOC_PERSON_ONLY"
 	adhocPersonOnly     = "Only a person signed in with the qits CLI may lead ad-hoc agents."
-	// CodeAdhocAdminOnly refuses an admin agent to a person without qits:admin.
-	CodeAdhocAdminOnly = "ADHOC_ADMIN_ONLY"
-	adhocAdminOnly     = "Only a person with qits:admin may start an admin agent."
 )
 
 func (h *handlers) adhocRoutes() map[string]http.Handler {
@@ -32,9 +29,9 @@ func (h *handlers) adhocRoutes() map[string]http.Handler {
 		"GET " + base:                    h.leader(h.adhocList),
 		"POST " + base:                   h.leader(h.adhocCreate),
 		"GET " + base + "/{id}":          h.leader(h.adhocGet),
-		"POST " + base + "/{id}/start":   h.leader(h.adhocStart),
+		"POST " + base + "/{id}/start":   h.leader(h.asAdmin(h.adhocStart)),
 		"POST " + base + "/{id}/stop":    h.leader(h.adhocStop),
-		"POST " + base + "/{id}/replace": h.leader(h.adhocReplace),
+		"POST " + base + "/{id}/replace": h.leader(h.asAdmin(h.adhocReplace)),
 		"DELETE " + base + "/{id}":       h.leader(h.adhocRemove),
 	}
 }
@@ -62,6 +59,22 @@ func (h *handlers) leader(next func(w http.ResponseWriter, r *http.Request, lead
 	})
 }
 
+// asAdmin lets a leader start an admin agent only while they hold qits:admin.
+// An agent's sort never changes, so it may be read ahead of the call.
+func (h *handlers) asAdmin(next func(w http.ResponseWriter, r *http.Request, leader string)) func(http.ResponseWriter, *http.Request, string) {
+	return func(w http.ResponseWriter, r *http.Request, leader string) {
+		a, err := h.s.AdhocAgent(r.Context(), leader, r.PathValue("id"))
+		if err == nil {
+			err = agents.MayUseAdmin(a.Admin, auth.ClaimsFrom(r.Context()))
+		}
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		next(w, r, leader)
+	}
+}
+
 type adhocList struct {
 	Agents []agents.AdhocAgent `json:"agents"`
 }
@@ -86,8 +99,8 @@ func (h *handlers) adhocCreate(w http.ResponseWriter, r *http.Request, leader st
 		h.fail(w, r, err)
 		return
 	}
-	if b.Admin && !auth.ClaimsFrom(r.Context()).HasRole(auth.RoleAdmin) { // leader checked that it is a person
-		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly, Message: adhocAdminOnly})
+	if err := agents.MayUseAdmin(b.Admin, auth.ClaimsFrom(r.Context())); err != nil { // leader checked that it is a person
+		h.fail(w, r, err)
 		return
 	}
 	if err := required("projectId", b.ProjectID); err != nil {

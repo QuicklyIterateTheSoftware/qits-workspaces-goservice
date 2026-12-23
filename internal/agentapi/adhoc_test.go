@@ -254,6 +254,41 @@ func TestOnlyAPersonWithAdminGetsAnAdminAgent(t *testing.T) {
 	}
 }
 
+// A leader who lost qits:admin neither starts nor prompts their admin agent;
+// they still see, stop and delete it, and use their other agents.
+func TestALeaderWithoutAdminDoesNotUseTheirAdminAgent(t *testing.T) {
+	s := startAdhoc(t)
+	alice := s.signedIn("alice")
+	demoted := s.idp.MintWith(t, map[string]any{"sub": "alice", "credential_type": "cli"}, api.AdminAgent)
+	code, fox, raw := s.adhoc("POST", adhocPath, alice, `{"projectId":"qits","name":"fox","admin":true}`)
+	if code != 200 {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	code, owl, raw := s.adhoc("POST", adhocPath, demoted, `{"projectId":"qits","name":"owl"}`)
+	if code != 200 {
+		t.Fatalf("an ordinary one: %d %s", code, raw)
+	}
+	prompt := func(id string) string { return "/workspaces/api/agents/" + id + "/prompt" }
+	for _, path := range []string{adhocPath + "/fox/start", adhocPath + "/fox/replace", prompt(fox.AgentID)} {
+		if code, v, raw := s.adhoc("POST", path, demoted, `{"text":"hi"}`); code != http.StatusForbidden || v.Code != "ADHOC_ADMIN_ONLY" {
+			t.Errorf("%s without qits:admin: %d %s", path, code, raw)
+		}
+		if _, v, raw := s.adhoc("POST", path, alice, `{"text":"hi"}`); v.Code == "ADHOC_ADMIN_ONLY" {
+			t.Errorf("%s with qits:admin: %s", path, raw)
+		}
+	}
+	for _, path := range []string{adhocPath + "/owl/start", prompt(owl.AgentID)} {
+		if code, v, raw := s.adhoc("POST", path, demoted, `{"text":"hi"}`); code == http.StatusForbidden {
+			t.Errorf("%s, an ordinary agent: %s %s", path, v.Code, raw)
+		}
+	}
+	for _, c := range []struct{ method, path string }{{"GET", "/fox"}, {"POST", "/fox/stop"}, {"DELETE", "/fox?force=true"}} {
+		if code, _, raw := s.adhoc(c.method, adhocPath+c.path, demoted, ""); code != 200 {
+			t.Errorf("%s %s: %d %s", c.method, c.path, code, raw)
+		}
+	}
+}
+
 // No later call makes an agent an admin agent.
 func TestAnAgentNeverBecomesAnAdminAgent(t *testing.T) {
 	s := startAdhoc(t)

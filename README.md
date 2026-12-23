@@ -231,8 +231,8 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
-  so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask (403
-  `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
+  so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask, and
+  its leader needs the role again at each start, replace and prompt (403 `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
   token of the agent follows it. Agents of one workspace could read each other's token, so a workspace
   is made for admin agents or for the others, and nobody joins the other sort (409
   `ADHOC_ADMIN_APART`). It has nothing to do with Docker, which only the CLI gives and knows of.

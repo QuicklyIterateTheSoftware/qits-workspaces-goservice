@@ -2070,7 +2070,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: an admin agent, and its leader no longer has qits:admin."
           content:
             application/json:
               schema:
@@ -2164,7 +2164,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: an admin agent, and its leader no longer has qits:admin."
           content:
             application/json:
               schema:
@@ -2989,7 +2989,7 @@ paths:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - A removed agent is HTTP 409 AGENT_REMOVED.
-        - "An ad-hoc agent hears only its leader and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER."
+        - "An ad-hoc agent hears only its leader and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER. The leader of an admin agent needs qits:admin, else HTTP 403 ADHOC_ADMIN_ONLY."
         examples:
         - qits agents prompt 00000000-0000-4000-8000-0000000000a1 'Check the rounding first.'
         - qits agents prompt qits-123 'Start on the second half.' --compact-first

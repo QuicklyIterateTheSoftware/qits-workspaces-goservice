@@ -57,6 +57,19 @@ func refuseAdhoc(a store.AgentWorktree) error {
 	return conflict(CodeAdhocAgent, "A person leads this agent on their own machine; only that person starts, stops or removes it.")
 }
 
+// CodeAdhocAdminOnly refuses an admin agent to a person without qits:admin.
+const CodeAdhocAdminOnly = "ADHOC_ADMIN_ONLY"
+
+// MayUseAdmin refuses an admin agent to a caller without qits:admin: at the
+// create, at each start and at a turn, for its leader may have lost the role.
+func MayUseAdmin(admin bool, c *auth.Claims) error {
+	if !admin || (c != nil && c.HasRole(auth.RoleAdmin)) {
+		return nil
+	}
+	return &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly,
+		Message: "Only a person with qits:admin may start or prompt an admin agent."}
+}
+
 // MayPrompt refuses a turn to an ad-hoc agent from anyone but its leader and
 // the platform. Deliver answers for an agent that is not there.
 func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, c *auth.Claims) error {
@@ -69,8 +82,11 @@ func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, c *auth.Claims) e
 	}
 	if a.WorkspaceID != nil {
 		w, err := s.workspace(ctx, *a.WorkspaceID)
-		if err != nil || (w != nil && leader.Leads(c, *w)) {
+		if err != nil {
 			return err
+		}
+		if w != nil && leader.Leads(c, *w) {
+			return MayUseAdmin(a.AdminAgent, c)
 		}
 	}
 	return notLeader("this agent")
