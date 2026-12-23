@@ -291,7 +291,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   does not answer, or a repository it does not know, is 403. This covers the history, the work-item
   lists (filtered), the workspace and process streams, capture, the resolution and the sweep. The
   sweep takes a desk's repository names and main branches from the registry, and allows it a dry
-  run only. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+  run only. **The platform's delivery desk** (`desk.IsPlatform`, qits-5058), a token with `qits:desk`
+  that names the project with the slug `qits`, is bound to no project, here and in every desk binding
+  below: it serves every project. The slug's project is read from qits-projects' list (kept one
+  minute); while it cannot be read that desk is held to its own project too. Its own waits
+  (`/desks/{projectId}/waits`) stay its project's. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
 
@@ -339,7 +343,7 @@ with no expiry (see "Review threads").
 The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DELETE .../{waitId}`):
 
 - `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
-  (`qits:admin`), the platform (`qits:system`), or a desk bound to the agent's project. At most 8
+  (`qits:admin`), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
   open waits per agent; only an ACTIVE agent waits.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
   `project` claim), a person or the platform. At most 8 open waits per desk.

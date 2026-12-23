@@ -429,7 +429,7 @@ func (s *Service) requireDeskAgent(r *http.Request, id uuid.UUID) error {
 			project = repo.ProjectID
 		}
 	}
-	if strings.TrimSpace(project) == "" || !claimMatches(r, "project", project) {
+	if strings.TrimSpace(project) == "" || !claimMatches(r, "project", project) && !desk.IsPlatform(r) {
 		return forbidden(desk.OwnProject)
 	}
 	return nil

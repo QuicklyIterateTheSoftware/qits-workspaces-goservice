@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
 
@@ -102,32 +103,12 @@ func (h *handlers) bound(next rowHandler) rowHandler {
 			h.fail(w, r, err)
 			return
 		}
-		if found && (project == "" || !claimMatches(c.Raw, "project", project)) {
+		if found && !desk.InProject(r, project) {
 			app.JSON(w, http.StatusForbidden, app.Problem{Message: ownProject})
 			return
 		}
 		next(w, r, id)
 	}
-}
-
-// claimMatches tells whether the validated token's claim name is value, or
-// holds it.
-func claimMatches(raw, name, value string) bool {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
-		return false
-	}
-	switch v := claims[name].(type) {
-	case string:
-		return v == value
-	case []any:
-		for _, e := range v {
-			if s, ok := e.(string); ok && s == value {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // principal is the caller's name, as Quarkus names a token's principal: upn,

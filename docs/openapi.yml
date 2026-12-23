@@ -2210,7 +2210,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             repository's project. Nothing was created.
           content:
             application/json:
@@ -2253,7 +2253,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was marked.
           content:
             application/json:
@@ -2301,7 +2301,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was said.
           content:
             application/json:
@@ -2345,7 +2345,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             item's ACTIVE agent's project. Nothing was stored.
           content:
             application/json:
@@ -2828,7 +2828,7 @@ paths:
         summary: "Remove an agent: its worktrees, credential and draft go."
         notes:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project). qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one). qits:agent alone is refused (HTTP 403) by design.
         - Without --force the service refuses (HTTP 409) an agent whose worktrees hold work that never
           reached the git host (AGENT_HAS_LEFTOVER_WORK), whose daemon does not answer
           (AGENT_DAEMON_UNREACHABLE) or that is still busy (AGENT_BUSY). --force removes it anyway and
@@ -2871,7 +2871,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             agent's project. Nothing was removed.
           content:
             application/json:
@@ -2903,7 +2903,7 @@ paths:
           terminal would press it. How it runs does not change."
         notes:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - "HTTP 409 AGENT_NOT_RUNNING (no running session) or AGENT_NOT_INTERRUPTIBLE (no harness, not a
           terminal, not started yet); HTTP 503 AGENT_DAEMON_UNREACHABLE. Nothing was sent."
         examples:
@@ -2949,7 +2949,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -2981,7 +2981,7 @@ paths:
         notes:
         - With --work the text is the only word.
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - A removed agent is HTTP 409 AGENT_REMOVED.
         - "An ad-hoc agent hears only its leader and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER."
         examples:
@@ -3036,7 +3036,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project; or ADHOC_NOT_LEADER, for an ad-hoc agent that
             another person leads. Nothing was changed.
           content:
@@ -3133,7 +3133,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3194,7 +3194,7 @@ paths:
         "413":
           description: The image exceeds the configured limit.
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3236,7 +3236,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3308,7 +3308,7 @@ paths:
         - With --work the text is the only word.
         - The draft holds the text and no picked file ranges.
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project). qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one). qits:agent alone is refused (HTTP 403) by design.
         examples:
         - qits agents draft save 00000000-0000-4000-8000-0000000000a1 'Check the rounding.'
         - qits agents draft save qits-123 'Check the rounding.'
@@ -3357,7 +3357,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3418,7 +3418,7 @@ paths:
         summary: "Delete the agent's saved prompt draft: Discard on a restored draft."
         notes:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project). qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one). qits:agent alone is refused (HTTP 403) by design.
         examples:
         - qits agents draft discard 00000000-0000-4000-8000-0000000000a1
         args:
@@ -3441,7 +3441,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3470,7 +3470,7 @@ paths:
           scheduler as RUNNING (QUEUED without a workspace)."
         notes:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - "HTTP 409 AGENT_REMOVED, or AGENT_NOT_STARTED for a queued agent; HTTP 503
           AGENT_DAEMON_UNREACHABLE when a running agent's daemon does not answer."
         examples:
@@ -3517,7 +3517,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3555,7 +3555,7 @@ paths:
           carries it."
         notes:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project). qits:agent and qits:system are refused (HTTP 403) by design. No token value is
+          project; the platform's delivery desk in every one). qits:agent and qits:system are refused (HTTP 403) by design. No token value is
           answered or printed.
         - "HTTP 409 AGENT_BUSY while a turn is running (--force stops it and renews anyway),
           AGENT_REMOVED, AGENT_NO_TOKEN (the agent holds none: it gets one on its next start) or
@@ -3628,7 +3628,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project, or a caller holding only `qits:system`.
             Nothing was changed.
           content:
@@ -3764,7 +3764,7 @@ paths:
         - Nothing places, resumes or drives a stopped agent; a wait that fires for it is heard once it is
           restarted or prompted.
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
-          project), or qits:system. qits:agent alone is refused (HTTP 403) by design.
+          project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - An agent already STOPPED stays so. A removed agent is HTTP 409 AGENT_REMOVED.
         examples:
         - qits agents stop 00000000-0000-4000-8000-0000000000a1
@@ -3803,7 +3803,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
           content:
             application/json:
@@ -3983,7 +3983,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project` claim is not the
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
             repository's project. Nothing was resolved.
           content:
             application/json:
@@ -4333,7 +4333,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Response13"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:
@@ -5371,7 +5371,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkspaceDto"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:
@@ -5418,7 +5418,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Response11"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:
@@ -5483,7 +5483,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:
@@ -5592,7 +5592,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Response7"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:
@@ -5672,7 +5672,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkspaceDto"
         "403":
-          description: A `qits:desk` or `qits:desk-admin` caller whose token's `project`
+          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the workspace's project (a workspace of no resolvable project
             counts as another's). Nothing was changed.
           content:

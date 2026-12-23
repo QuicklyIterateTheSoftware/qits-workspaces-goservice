@@ -4,6 +4,9 @@
 // A caller holding qits:desk or qits:desk-admin, and none of qits:admin,
 // qits:admin-agent and qits:system, is a bound desk: where a resource belongs
 // to a project, that project must be the one its token's project claim names.
+//
+// One desk is not bound: the platform's delivery desk, that of the project
+// PlatformProject, serves every project (IsPlatform, qits-5058).
 package desk
 
 import (
@@ -25,6 +28,26 @@ const (
 
 var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
 
+// PlatformProject is the slug of the platform's own project.
+const PlatformProject = "qits"
+
+type platformKey struct{}
+
+// WithPlatform is ctx with the id of the platform's own project; the caller
+// leaves it out when it cannot be read.
+func WithPlatform(ctx context.Context, projectID string) context.Context {
+	return context.WithValue(ctx, platformKey{}, projectID)
+}
+
+// IsPlatform tells the platform's delivery desk: qits:desk (qits:desk-admin
+// alone is none), bound (Bound), and a token that names the platform's own
+// project. While that project is unknown no desk is the platform's.
+func IsPlatform(r *http.Request) bool {
+	id, _ := r.Context().Value(platformKey{}).(string)
+	c := auth.ClaimsFrom(r.Context())
+	return id != "" && c != nil && c.HasRole(RoleDesk) && Bound(r) && claimMatches(c.Raw, "project", id)
+}
+
 // OwnProject is the refusal of a desk acting outside its project.
 const OwnProject = "The delivery desk may act only within its own project."
 
@@ -38,13 +61,14 @@ func Bound(r *http.Request) bool {
 }
 
 // InProject tells whether the caller's token names project in its project
-// claim. An empty project matches nothing: the binding fails closed.
+// claim, or is the platform's desk's. An empty project matches nothing: the
+// binding fails closed.
 func InProject(r *http.Request, project string) bool {
 	c := auth.ClaimsFrom(r.Context())
 	if c == nil || strings.TrimSpace(project) == "" {
 		return false
 	}
-	return claimMatches(c.Raw, "project", project)
+	return claimMatches(c.Raw, "project", project) || IsPlatform(r)
 }
 
 // claimMatches tells whether the validated token's claim name is value, or

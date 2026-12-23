@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -113,10 +114,9 @@ func agentOnly(r *http.Request) bool {
 		!slices.ContainsFunc([]string{auth.RoleAdmin, roleAdminAg, auth.RoleSystem, roleDeskAdmin, roleDesk}, c.HasRole)
 }
 
-// requireProject refuses a bound desk whose token does not name project.
+// requireProject refuses a bound desk that does not serve project.
 func requireProject(r *http.Request, project, message string) error {
-	c := auth.ClaimsFrom(r.Context())
-	if project == "" || c == nil || !claimMatches(c.Raw, "project", project) {
+	if !desk.InProject(r, project) {
 		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: message}
 	}
 	return nil
@@ -228,26 +228,6 @@ func trimmedPtr(v *string) *string {
 
 func notFound(what, id string) error {
 	return &lifecycle.Refusal{Status: http.StatusNotFound, Message: what + cut(id, 100)}
-}
-
-// claimMatches tells whether the validated token's claim name is value, or
-// holds it.
-func claimMatches(raw, name, value string) bool {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
-		return false
-	}
-	switch v := claims[name].(type) {
-	case string:
-		return v == value
-	case []any:
-		for _, e := range v {
-			if s, ok := e.(string); ok && s == value {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // principal is the caller's name: upn, then preferred_username, then sub.
