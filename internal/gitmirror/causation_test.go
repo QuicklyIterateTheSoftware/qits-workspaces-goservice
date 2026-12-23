@@ -17,14 +17,14 @@ func randomUUID() string {
 
 func TestACauseBecomesTheExtraHeaderGitSendsWithTheRequest(t *testing.T) {
 	cause := randomUUID()
-	if got := causeHeaderFor(cause); got != "http.extraHeader=X-Qits-Causation-Id: "+cause {
+	if got := causeHeaderFor("https://h/", cause); got != "http.https://h/.extraHeader=X-Qits-Causation-Id: "+cause {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestNoCauseIsNoHeaderRatherThanAnEmptyOne(t *testing.T) {
 	for _, c := range []string{"", "   "} {
-		if got := causeHeaderFor(c); got != "" {
+		if got := causeHeaderFor("https://h/", c); got != "" {
 			t.Fatalf("%q gave %q", c, got)
 		}
 	}
@@ -34,7 +34,7 @@ func TestNoCauseIsNoHeaderRatherThanAnEmptyOne(t *testing.T) {
 // sent. The line break case would be header injection.
 func TestAnIDThatIsNotAUUIDIsDroppedRatherThanInterpolated(t *testing.T) {
 	for _, c := range []string{"not-an-id", "00000000-0000-0000-0000-000000000000\r\nX: y"} {
-		if got := causeHeaderFor(c); got != "" {
+		if got := causeHeaderFor("https://h/", c); got != "" {
 			t.Fatalf("%q gave %q", c, got)
 		}
 	}

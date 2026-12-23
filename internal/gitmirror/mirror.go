@@ -13,8 +13,8 @@
 //   - Writes: pushes only, from the mirror or from a Worktree.
 //
 // The bearer never reaches argv, logs or errors: it goes to git as
-// environment config (GIT_CONFIG_KEY_0=http.extraHeader), and only for an
-// http(s) remote.
+// environment config, bound to the git host (http.<host>/.extraHeader), and
+// only for an http(s) remote. A redirect is not followed.
 package gitmirror
 
 import (
@@ -377,7 +377,7 @@ func (m *Mirror) push(ctx context.Context, dir string, spec PushSpec) (PushOutco
 		return PushOutcome{}, fail(what, err)
 	}
 	var args []string
-	if header := causeHeaderFor(m.set.opts.Causation(ctx)); header != "" {
+	if header := causeHeaderFor(hostOf(url), m.set.opts.Causation(ctx)); header != "" {
 		args = append(args, "-c", header)
 	}
 	args = append(args, "push", "--porcelain")
@@ -434,13 +434,14 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // causeHeaderFor is the -c value naming a push's cause, or "" when there is
 // none. Only a UUID is sent: the value goes into an HTTP header, so anything
 // else (a line break above all) is dropped, never sent. A cause is advisory;
-// a push never fails for want of one.
-func causeHeaderFor(cause string) string {
+// a push never fails for want of one. It is bound to host as the bearer is:
+// git drops an unbound extraHeader when there is a bound one.
+func causeHeaderFor(host, cause string) string {
 	cause = strings.TrimSpace(cause)
-	if !uuidPattern.MatchString(cause) {
+	if host == "" || !uuidPattern.MatchString(cause) {
 		return ""
 	}
-	return "http.extraHeader=" + httpx.HeaderCausation + ": " + strings.ToLower(cause)
+	return "http." + host + ".extraHeader=" + httpx.HeaderCausation + ": " + strings.ToLower(cause)
 }
 
 // --- worktrees ---
@@ -536,7 +537,7 @@ func runLocal(ctx context.Context, cli Cli, dir string, env []string, args ...st
 // config, never as an argument, and refuses to go without one.
 func (m *Mirror) wire(ctx context.Context, what, dir string, args ...string) (Result, error) {
 	var env []string
-	if talksHTTP(args) {
+	if host := hostOf(args...); host != "" {
 		bearer, err := m.set.opts.Remotes.Bearer(ctx)
 		if err != nil {
 			return Result{}, fail("No machine bearer is available for qits-githost", err)
@@ -545,9 +546,11 @@ func (m *Mirror) wire(ctx context.Context, what, dir string, args ...string) (Re
 			return Result{}, fail("No machine bearer is available for qits-githost", nil)
 		}
 		env = []string{
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http.extraHeader",
+			"GIT_CONFIG_COUNT=2",
+			"GIT_CONFIG_KEY_0=http." + host + ".extraHeader",
 			"GIT_CONFIG_VALUE_0=Authorization: Bearer " + bearer,
+			"GIT_CONFIG_KEY_1=http.followRedirects",
+			"GIT_CONFIG_VALUE_1=false",
 		}
 	}
 	res, err := m.set.cli.Run(ctx, dir, env, nil, m.set.opts.NetworkTimeout, append([]string{"git"}, args...)...)
@@ -557,13 +560,18 @@ func (m *Mirror) wire(ctx context.Context, what, dir string, args ...string) (Re
 	return res, nil
 }
 
-func talksHTTP(args []string) bool {
+// hostOf is the git host of the first http(s) URL in args, "https://host/",
+// or "" when there is none.
+func hostOf(args ...string) string {
 	for _, a := range args {
-		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
-			return true
+		for _, scheme := range []string{"http://", "https://"} {
+			if rest, ok := strings.CutPrefix(a, scheme); ok {
+				host, _, _ := strings.Cut(rest, "/")
+				return scheme + host + "/"
+			}
 		}
 	}
-	return false
+	return ""
 }
 
 func isDir(path string) bool {

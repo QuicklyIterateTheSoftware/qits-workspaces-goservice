@@ -134,6 +134,48 @@ func TestOverHTTPTheBearerIsAHeaderAndNeverAnArgument(t *testing.T) {
 	}
 }
 
+// The URL is the platform's own, so this is the second line of defence (qits-5078): a git host
+// that redirects does not send the call, let alone the bearer, elsewhere.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	ctx := context.Background()
+	host, _ := newHTTPHost(t)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, host.url+r.URL.RequestURI(), http.StatusFound)
+	}))
+	t.Cleanup(redirecting.Close)
+	m := must(newMirrors(t, hostRemotes(redirecting.URL, secret), 0, nil).Of(repoID))
+	if err := m.RefreshNow(ctx); err == nil {
+		t.Error("the clone followed a redirect")
+	}
+	if _, err := m.RemoteBranches(ctx); err == nil {
+		t.Error("ls-remote followed a redirect")
+	}
+	if auths, _ := host.seen(); len(auths) != 0 {
+		t.Fatalf("the other host saw %d requests", len(auths))
+	}
+}
+
+func TestTheBearerIsBoundToTheGitHost(t *testing.T) {
+	host, _ := newHTTPHost(t)
+	other := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(other.Close)
+	m := must(newMirrors(t, hostRemotes(other.URL, secret), 0, nil).Of(repoID))
+	// git is told to go elsewhere behind the mirror's back.
+	if _, err := m.wire(context.Background(), "x", "", "-c", "url."+host.url+"/.insteadOf=git-host:",
+		"ls-remote", "git-host:git/qits/origin.git", other.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	auths, _ := host.seen()
+	if len(auths) == 0 {
+		t.Fatal("the other host saw no request")
+	}
+	for _, a := range auths {
+		if a != "" {
+			t.Fatal("the other host got the bearer")
+		}
+	}
+}
+
 func TestARefusedBearerFailsWithoutNamingIt(t *testing.T) {
 	host, _ := newHTTPHost(t)
 	const wrong = "wrong-bearer-value"
