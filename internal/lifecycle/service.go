@@ -481,7 +481,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
-		TokenSubject: deref(current.CommissionedTokenSubject)}, repo, s.trustAnchors(), agentConfigJSON)
+		TokenSubject: deref(current.CommissionedTokenSubject), ProjectAgents: current.ProjectAgents}, repo, s.trustAnchors(), agentConfigJSON)
 	slotType := leases.SlotWorkspace
 	if row.Adhoc {
 		slotType = leases.SlotAdhoc

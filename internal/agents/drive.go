@@ -303,11 +303,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction, messageID = message.SaidText, ptr(message.SaidID.String())
 		}
 	}
-	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
+	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID,
 		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
-	if !isStanding(fresh) {
+	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
 		}

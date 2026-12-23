@@ -737,3 +737,18 @@ type (
 	configAgents     = config.Agents
 	daemonhostAnswer = daemonhost.Answer
 )
+
+// startRequest is the last start the daemon was asked of the agent.
+func (e *env) startRequest(agentID string) agents.StartRequest {
+	e.t.Helper()
+	all := e.daemon.starts()
+	for i := len(all) - 1; i >= 0; i-- {
+		var req agents.StartRequest
+		raw, _ := json.Marshal(all[i].body)
+		if json.Unmarshal(raw, &req) == nil && req.AgentID == agentID {
+			return req
+		}
+	}
+	e.t.Fatalf("the daemon was never asked to start %s", agentID)
+	return agents.StartRequest{}
+}

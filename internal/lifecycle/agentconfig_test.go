@@ -157,6 +157,11 @@ func TestOnlyAProjectSlotAsksForReservedCapacity(t *testing.T) {
 	if len(sys.Created) != 3 || !sys.Created[0].Reserved || sys.Created[1].Reserved || sys.Created[2].Reserved {
 		t.Fatalf("asked for %+v", sys.Created)
 	}
+	for i, want := range []string{"release", "", ""} {
+		if got := sys.Created[i].Spec.Env["QITS_WORKSPACE_DAEMON_CHECKOUT"]; got != want {
+			t.Errorf("workspace %d has checkout %q, want %q", i, got, want)
+		}
+	}
 	if sys.Created[0].SlotType != "WORKSPACE" {
 		t.Fatalf("the project's workspace asks for a %s slot", sys.Created[0].SlotType)
 	}

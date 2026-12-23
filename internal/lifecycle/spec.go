@@ -75,6 +75,10 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository,
 		env["QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION"] = agentConfigJSON
 		env["QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION_PATH"] = AgentConfigurationPath
 	}
+	if row.ProjectAgents {
+		// The project's agents read one checkout, which the daemon keeps at the newest release.
+		env["QITS_WORKSPACE_DAEMON_CHECKOUT"] = "release"
+	}
 	limits := &leases.Limits{Memory: s.MemoryLimit, MemorySwap: s.MemorySwapLimit, CPUs: s.CPUs, PidsLimit: s.PidsLimit}
 	adj := s.OOMScoreAdj
 	limits.OOMScoreAdj = &adj
@@ -93,4 +97,6 @@ type workspaceRow struct {
 	RepositoryID string
 	Token        string
 	TokenSubject string
+	// ProjectAgents: the workspace a project's own agents share (qits-4851).
+	ProjectAgents bool
 }

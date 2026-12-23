@@ -152,3 +152,18 @@ func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {
 		}
 	}
 }
+
+func TestAProjectAgentStartsWithoutAWorktreeOnItsOwnSurface(t *testing.T) {
+	e := newEnv(t)
+	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
+	e.pass()
+	e.up(*e.agentRow(desk).WorkspaceID)
+	e.pass()
+	req := e.startRequest(desk.String())
+	if !req.Standing || req.Adhoc || req.Surface != "project.work" || req.WorkID != "" || req.WrapperBranch != "" || req.AgentConfig != nil {
+		t.Fatalf("the desk was started with %+v", req)
+	}
+	if req.Env["QITS_TOKEN"] != "secret-pa-desk-delivery-"+projectID {
+		t.Fatal("the desk does not run on its own token")
+	}
+}
