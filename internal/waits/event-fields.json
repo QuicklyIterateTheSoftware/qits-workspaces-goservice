@@ -35,7 +35,8 @@
     "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared.",
     "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject.",
     "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged).",
-    "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events."
+    "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events.",
+    "On 2026-12-23 (qits-4876, qits-4970): the readable ids beside the technical ones, from the internal/events of qits-release-service (also StepChanged's pipelineId and jobId) and qits-projects, and the uncatalogued ReleaseRequestStalled, ReleaseRequestCheckoutChanged, ReleaseRequestAutomationChanged and PitchChanged."
   ],
   "events": {
     "ReleaseRequestThreadCommented": {
@@ -48,6 +49,7 @@
       "first": "scalar",
       "mentions": ["scalar"],
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "recipients": [{"principal": "scalar", "rules": ["scalar"]}],
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
@@ -60,8 +62,10 @@
     "ReleaseRequestThreadResolved": {
       "by": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
+      "repoName": "scalar",
       "requestEnded": "scalar",
       "requestId": "scalar",
       "resolved": "scalar",
@@ -83,19 +87,24 @@
       "detail": "scalar",
       "exitCode": "scalar",
       "generation": "scalar",
+      "jobId": "scalar",
       "leaseId": "scalar",
       "memoryMb": "scalar",
       "oomKilled": "scalar",
       "phase": "scalar",
+      "pipelineId": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
+      "repoName": "scalar",
       "sha": "scalar",
       "state": "scalar",
       "step": "scalar",
       "stepRunId": "scalar",
       "targetId": "scalar",
+      "targetName": "scalar",
       "worktreeId": "scalar"
     },
     "SoftwareRelease": {
@@ -120,6 +129,7 @@
       "mergedSha": "scalar",
       "previousState": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
@@ -134,6 +144,7 @@
           "changedBy": "scalar",
           "changedByName": "scalar",
           "entityId": "scalar",
+          "neededByQualifiedIds": ["scalar"],
           "number": "scalar",
           "parentId": "scalar",
           "parentQualifiedId": "scalar",
@@ -159,10 +170,12 @@
       "commentedAt": "scalar",
       "entityId": "scalar",
       "mentions": ["scalar"],
+      "neededByQualifiedIds": ["scalar"],
       "number": "scalar",
       "projectId": "scalar",
       "qualifiedId": "scalar",
       "rootEntityId": "scalar",
+      "rootQualifiedId": "scalar",
       "title": "scalar"
     },
     "BranchDeliveryChanged": {
@@ -176,6 +189,7 @@
       "previousQualifiedId": "scalar",
       "previousRequestId": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "qualifiedId": "scalar",
       "repoId": "scalar",
       "repository": "scalar",
@@ -204,6 +218,7 @@
       "preRun": "scalar",
       "priority": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoId": "scalar",
@@ -218,6 +233,7 @@
       "movedBy": "scalar",
       "movedByName": "scalar",
       "projectId": "scalar",
+      "projectSlug": "scalar",
       "reason": "scalar",
       "repoId": "scalar",
       "repoName": "scalar",
@@ -286,6 +302,7 @@
       "changedByName": "scalar",
       "ideaId": "scalar",
       "projectId": "scalar",
+      "qualifiedId": "scalar",
       "status": "scalar",
       "statusBefore": "scalar",
       "title": "scalar"
@@ -298,6 +315,7 @@
       "changedByName": "scalar",
       "ideaId": "scalar",
       "projectId": "scalar",
+      "qualifiedId": "scalar",
       "status": "scalar",
       "statusBefore": "scalar",
       "title": "scalar"
@@ -310,6 +328,7 @@
       "changedByName": "scalar",
       "ideaId": "scalar",
       "projectId": "scalar",
+      "qualifiedId": "scalar",
       "status": "scalar",
       "statusBefore": "scalar",
       "title": "scalar"
@@ -322,6 +341,7 @@
       "changedByName": "scalar",
       "ideaId": "scalar",
       "projectId": "scalar",
+      "qualifiedId": "scalar",
       "status": "scalar",
       "statusBefore": "scalar",
       "title": "scalar"
@@ -537,6 +557,7 @@
       "changedByName": "scalar",
       "claimed": "scalar",
       "entityId": "scalar",
+      "neededByQualifiedIds": ["scalar"],
       "number": "scalar",
       "previousAssignee": "scalar",
       "previousAssigneeId": "scalar",
@@ -701,6 +722,7 @@
       "projectId": "scalar",
       "qualifiedId": "scalar",
       "rootEntityId": "scalar",
+      "rootQualifiedId": "scalar",
       "status": "scalar",
       "title": "scalar"
     },
@@ -713,6 +735,7 @@
       "createdBy": "scalar",
       "entityId": "scalar",
       "neededBy": ["scalar"],
+      "neededByQualifiedIds": ["scalar"],
       "number": "scalar",
       "projectId": "scalar",
       "qualifiedId": "scalar",
@@ -751,6 +774,59 @@
       "requestedAt": "scalar",
       "requestedBy": "scalar",
       "toVersion": "scalar"
+    },
+    "ReleaseRequestStalled": {
+      "backingBranch": "scalar",
+      "branches": ["scalar"],
+      "detail": "scalar",
+      "mergedSha": "scalar",
+      "projectId": "scalar",
+      "projectSlug": "scalar",
+      "releaseRequestId": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "repoId": "scalar",
+      "repoName": "scalar",
+      "since": "scalar",
+      "stalledAt": "scalar",
+      "state": "scalar",
+      "version": "scalar"
+    },
+    "ReleaseRequestCheckoutChanged": {
+      "branch": "scalar",
+      "changedAt": "scalar",
+      "detail": "scalar",
+      "generation": "scalar",
+      "kind": "scalar",
+      "releaseRequestId": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "sha": "scalar",
+      "state": "scalar",
+      "wantedSha": "scalar",
+      "workKey": "scalar",
+      "worktree": "scalar"
+    },
+    "ReleaseRequestAutomationChanged": {
+      "automationId": "scalar",
+      "changedAt": "scalar",
+      "detail": "scalar",
+      "foldSha": "scalar",
+      "kind": "scalar",
+      "releaseRequestId": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "resultSha": "scalar",
+      "state": "scalar"
+    },
+    "PitchChanged": {
+      "agentName": "scalar",
+      "change": "scalar",
+      "changedAt": "scalar",
+      "pitchId": "scalar",
+      "projectId": "scalar",
+      "repositoryId": "scalar",
+      "repositoryName": "scalar",
+      "route": "scalar",
+      "screenshot": "scalar",
+      "version": "scalar"
     }
   }
 }
