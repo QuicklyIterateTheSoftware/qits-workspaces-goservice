@@ -186,6 +186,9 @@ func TestStartAsksForALease(t *testing.T) {
 		req.Spec.Limits.Memory != "6g" || *req.Spec.Limits.OOMScoreAdj != 600 {
 		t.Fatalf("spec: %+v %+v", req.Spec, req.Spec.Limits)
 	}
+	if req.Spec.Project != lt.ProjectID {
+		t.Fatalf("spec project %q: the container would see every project's session files", req.Spec.Project)
+	}
 	got := row(t, e, w.ID)
 	if got.RuntimeStatus != store.RuntimeQueued || str(got.RuntimeError) != lt.QueuedDetail || got.QueuedAt == nil ||
 		got.LeaseID == nil || got.LeaseID.String() != e.System.Last().ID || str(got.CommissionedToken) != "qits_tok_1" {
@@ -357,6 +360,43 @@ func TestNoTokenFailsTheStart(t *testing.T) {
 	got := row(t, e, w.ID)
 	if got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "WORKSPACE_TOKEN_UNAVAILABLE: qits-idp answered 503" {
 		t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+}
+
+// No project, no lease (qits-4739): the row FAILED says so, the token is given
+// back, and a start works again once the githost names the project.
+func TestARepositoryWithoutAProjectGetsNoLease(t *testing.T) {
+	for _, project := range []string{"", "no-project-id"} {
+		e := lt.New(t, "")
+		w := slot(t, e)
+		repo := e.Repos.Byid[lt.RepoID]
+		known := repo.ProjectID
+		repo.ProjectID = project
+		e.Repos.Byid[lt.RepoID] = repo
+		if _, err := e.Service.Start(ctx, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		got := row(t, e, w.ID)
+		if got.RuntimeStatus != store.RuntimeFailed || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_PROJECT_UNKNOWN: ") ||
+			!strings.Contains(str(got.RuntimeError), lt.RepoID) || got.CommissionedTokenID != nil || got.LeaseID != nil {
+			t.Fatalf("project %q: row %+v %s", project, got, str(got.RuntimeError))
+		}
+		e.System.Snapshot(func(s *lt.System) {
+			if len(s.Created) != 0 {
+				t.Fatalf("project %q: asked for %+v", project, s.Created)
+			}
+		})
+		if !slices.Contains(e.Tokens.DeletedIDs(), e.Tokens.Minted[0].ID) {
+			t.Fatalf("project %q: the token was kept", project)
+		}
+		repo.ProjectID = known
+		e.Repos.Byid[lt.RepoID] = repo
+		if _, err := e.Service.Start(ctx, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.System.Last(); got.Spec == nil || got.Spec.Project != known {
+			t.Fatalf("project %q: no lease once the project is known: %+v", project, got)
+		}
 	}
 }
 

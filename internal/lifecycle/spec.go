@@ -34,6 +34,10 @@ func workKey(rowID int64) string { return "ws-" + strconv.FormatInt(rowID, 10) }
 // the limits. HOME, CLAUDE_CONFIG_DIR and BUILDKIT_HOST are qits-system's
 // policy and never sent.
 //
+// Project gives the container the session files of its own project only
+// (qits-4739). The caller refuses a repository without one, and forPerson
+// takes it off an ad-hoc lease.
+//
 // anchors is the platform CA bundle held now (QITS_TRUST_ANCHORS), left out
 // when blank. The container's qits-trust-init installs it in every trust
 // store; without it the egress proxy stays off, and hosts that qits-egress
@@ -92,6 +96,8 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository,
 		Env:    env,
 		User:   "1000",
 		Limits: limits,
+		// The same id a desk's lease names, so both see one project's sessions.
+		Project: repo.ProjectID,
 	}
 }
 

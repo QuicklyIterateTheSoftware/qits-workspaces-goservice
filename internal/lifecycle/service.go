@@ -470,6 +470,12 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.decommission(ctx, row.ID)
 		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
 	}
+	// Without its project the container would see every project's session files (qits-4739).
+	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
+		s.decommission(ctx, row.ID)
+		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project for the repository "+
+			current.RepositoryID+", and a workspace needs one for its session files", s.narration(row, narrate))
+	}
 	var agentConfigJSON string
 	if s.AgentConfigurations != nil {
 		res, err := s.AgentConfigurations.Fetch(ctx)
