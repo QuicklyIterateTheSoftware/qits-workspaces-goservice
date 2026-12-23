@@ -336,3 +336,57 @@ func TestTheOldDaemonBackForAMomentStartsNothingAfterAReplace(t *testing.T) {
 		t.Fatalf("the new daemon was given %d starts", n-starts)
 	}
 }
+
+// A release moves the image on while the new container is pulled: its daemon,
+// the image's at the replace, is still the new one and starts them.
+func TestTheNewDaemonStartsThemThoughTheImageMovedOnMeanwhile(t *testing.T) {
+	e := newReplaceEnv(t)
+	ctx := context.Background()
+	fox := e.runningOn(olderDaemon, "fox")
+	e.says(fox, agents.ActivityIdle)
+	row := fox.Workspace.ID
+	starts := len(e.daemon.starts())
+	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.gone(row)
+	e.svc.ImageVersion = "2026.1224.80000"
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.hello(row, currentImage)
+	e.pass()
+	again := e.daemon.starts()[starts:]
+	if len(again) != 1 || again[0].body["sessionId"] != "session-1" || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
+		t.Fatalf("starts %+v", again)
+	}
+	if r := e.row(fox.AgentID); r.RunState != store.RunRunning {
+		t.Fatalf("fox %+v", r)
+	}
+}
+
+// A lease that does not end leaves the agents to the daemon that runs them.
+func TestAReplaceWhoseStopFailsLeavesTheAgentsRunning(t *testing.T) {
+	e := newReplaceEnv(t)
+	ctx := context.Background()
+	fox := e.runningOn(olderDaemon, "fox")
+	e.says(fox, agents.ActivityIdle)
+	starts := len(e.daemon.starts())
+	before := e.row(fox.AgentID).StartedAt
+	e.life.mu.Lock()
+	e.life.stopErr = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "qits-system did not answer"}
+	e.life.mu.Unlock()
+	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", "alice"); refusal(t, err, http.StatusServiceUnavailable).Message == "" {
+		t.Fatal("no refusal")
+	}
+	e.pass()
+	e.pass()
+	r := e.row(fox.AgentID)
+	if r.RunState != store.RunRunning || r.StartedAt == nil || !r.StartedAt.Equal(*before) || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
+		t.Fatalf("fox %+v", r)
+	}
+	if n := len(e.daemon.starts()); n != starts {
+		t.Fatalf("%d starts on the old daemon", n-starts)
+	}
+	if len(e.life.adhocStarts) != 1 {
+		t.Fatalf("lease starts %v", e.life.adhocStarts)
+	}
+}

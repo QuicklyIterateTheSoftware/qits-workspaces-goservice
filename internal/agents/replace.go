@@ -59,10 +59,10 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (Adh
 			}
 			return AdhocAgent{}, conflict(CodeAdhocAgentBusy, why+" No container is replaced in the middle of a turn; try again once it is idle.")
 		}
-		if err := s.restartOnNewDaemon(ctx, w.ID, by); err != nil {
-			return AdhocAgent{}, err
-		}
-		s.markReplace(w.ID)
+		// The lease ends first: one that does not end leaves the agents to the
+		// daemon that still runs them. No pass runs between the stop and the
+		// restart, passLock is held.
+		s.markReplace(w.ID, *version)
 		if err := s.Lifecycle.StopAdhoc(ctx, w.ID, by); err != nil {
 			s.unmarkReplace(w.ID)
 			s.Kick()
@@ -70,6 +70,12 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (Adh
 		}
 		s.log().Info("an ad-hoc workspace's container is replaced: its daemon is not the image's", "workspace", w.ID,
 			"daemon", deref(version), "image", s.ImageVersion)
+	}
+	// Again when asked again: the replace stays begun, so a restart that failed
+	// after the stop is finished here, and while it is begun no new daemon has
+	// connected to start them.
+	if err := s.restartOnNewDaemon(ctx, w.ID, by); err != nil {
+		return AdhocAgent{}, err
 	}
 	// The old lease may still be ending: that refusal is the caller's to ask again.
 	if _, err := s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
@@ -140,18 +146,18 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 	return nil
 }
 
-// outdatedLocked: the daemon seen for the row says a version that is not the
-// image's. s.mu is held.
-func (s *Service) outdatedLocked(rowID int64) bool {
-	v, image := s.daemons[rowID].version, strings.TrimSpace(s.ImageVersion)
-	return v != "" && image != "" && v != image
+// replacement is a replace begun: when it ended the lease, and the version
+// of the daemon it replaced.
+type replacement struct {
+	since time.Time
+	old   string
 }
 
-func (s *Service) markReplace(rowID int64) {
+func (s *Service) markReplace(rowID int64, oldVersion string) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replacing[rowID] = now
+	s.replacing[rowID] = replacement{since: now, old: strings.TrimSpace(oldVersion)}
 }
 
 func (s *Service) unmarkReplace(rowID int64) {
@@ -164,8 +170,8 @@ func (s *Service) unmarkReplace(rowID int64) {
 func (s *Service) replaceBegun(rowID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	since, ok := s.replacing[rowID]
-	return ok && since.Add(replaceHold).After(s.now())
+	r, ok := s.replacing[rowID]
+	return ok && r.since.Add(replaceHold).After(s.now())
 }
 
 // heldForReplace: drive leaves the agents of a replaced container alone, neither
@@ -178,15 +184,18 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	since, ok := s.replacing[w.ID]
+	r, ok := s.replacing[w.ID]
 	if !ok {
 		return false
 	}
+	d := s.daemons[w.ID]
 	switch {
-	case !since.Add(replaceHold).After(now), w.Status != store.WorkspaceActive:
-	case liveRuntime(*w) && live && s.daemons[w.ID].connectedAt.After(since) && !s.outdatedLocked(w.ID):
+	case !r.since.Add(replaceHold).After(now), w.Status != store.WorkspaceActive:
+	case liveRuntime(*w) && live && d.connectedAt.After(r.since) && d.version != "" && d.version != r.old:
 		// The new container's daemon: it starts them. The old one, back for a
-		// moment before its lease ended, is still not the image's.
+		// moment before its lease ended, still says the version it replaced.
+		// The new one need not be the image's now: a release may have moved
+		// the image on while its container was pulled.
 	default:
 		return true
 	}

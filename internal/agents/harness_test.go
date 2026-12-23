@@ -286,9 +286,9 @@ type fakeLife struct {
 	discards  []int64
 	removed   []string
 	createErr error
-	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers.
+	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers, stopErr StopAdhoc.
 	adhocStarts, adhocStops, adhocDiscards []int64
-	startErr                               error
+	startErr, stopErr                      error
 }
 
 func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
@@ -406,7 +406,11 @@ func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, e
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	f.mu.Lock()
 	f.adhocStops = append(f.adhocStops, id)
+	stopErr := f.stopErr
 	f.mu.Unlock()
+	if stopErr != nil {
+		return stopErr
+	}
 	w, err := f.q.GetWorkspace(ctx, id)
 	if err != nil {
 		return err
