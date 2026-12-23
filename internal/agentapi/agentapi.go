@@ -92,7 +92,7 @@ const (
 	noAdminAgent          = "The delivery desk may not create an admin agent: it would hold a workspace-admin " +
 		"credential, pushes included."
 	// adminNotPorted refuses admin: true to everyone else: admin agents are not ported (owner ruling).
-	adminNotPorted = "This service creates no admin agent: an admin agent would hold the host's docker socket, " +
+	adminNotPorted = "This API creates no admin agent: an admin agent would hold the host's docker socket, " +
 		"and this service has none."
 	dispatchNoAdmin = "This API never creates an admin agent: an admin agent holds the host's docker socket and " +
 		"comes only from a person's API, POST /workspaces/api/agents."

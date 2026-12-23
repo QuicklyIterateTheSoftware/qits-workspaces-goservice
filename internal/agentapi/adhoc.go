@@ -21,6 +21,9 @@ const (
 	// CodeAdhocPersonOnly refuses a caller that is not a person's own sign-in.
 	CodeAdhocPersonOnly = "ADHOC_PERSON_ONLY"
 	adhocPersonOnly     = "Only a person signed in with the qits CLI may lead ad-hoc agents."
+	// CodeAdhocAdminOnly refuses an admin agent to a person without qits:admin.
+	CodeAdhocAdminOnly = "ADHOC_ADMIN_ONLY"
+	adhocAdminOnly     = "Only a person with qits:admin may start an admin agent."
 )
 
 func (h *handlers) adhocRoutes() map[string]http.Handler {
@@ -74,12 +77,17 @@ type adhocCreateRequest struct {
 	WorkspaceID *string `json:"workspaceId"`
 	WorkID      *string `json:"workId"`
 	Harness     *string `json:"harness"`
+	Admin       bool    `json:"admin"`
 }
 
 func (h *handlers) adhocCreate(w http.ResponseWriter, r *http.Request, leader string) {
 	var b adhocCreateRequest
 	if err := read(w, r, &b); err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	if b.Admin && !auth.ClaimsFrom(r.Context()).HasRole(auth.RoleAdmin) { // leader checked that it is a person
+		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly, Message: adhocAdminOnly})
 		return
 	}
 	if err := required("projectId", b.ProjectID); err != nil {
@@ -98,7 +106,7 @@ func (h *handlers) adhocCreate(w http.ResponseWriter, r *http.Request, leader st
 		return
 	}
 	a, err := h.s.CreateAdhoc(r.Context(), agents.AdhocRequest{Leader: leader, By: principal(r), ProjectID: *b.ProjectID,
-		Name: str(b.Name), Workspace: str(b.WorkspaceID), WorkID: str(b.WorkID), Harness: harness})
+		Name: str(b.Name), Workspace: str(b.WorkspaceID), WorkID: str(b.WorkID), Harness: harness, Admin: b.Admin})
 	h.answer(w, r, a, err)
 }
 

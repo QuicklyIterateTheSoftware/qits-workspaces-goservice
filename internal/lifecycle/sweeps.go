@@ -24,7 +24,7 @@ const (
 const tokenGrace = 10 * time.Minute
 
 // reapedKinds are the token context kinds the commission reconcile reaps:
-// the workspaces', the agents' (workspace, agent-<id>) and the standing
+// the workspaces', the agents' (workspace or workspace-admin, agent-<id>) and the standing
 // agents' (project-agent), and the project agents' (ProjectTokenKinds).
 var reapedKinds = func() map[string]bool {
 	kinds := map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true}

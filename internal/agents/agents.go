@@ -15,8 +15,9 @@
 //   - daemon.go, projects.go, tokens.go: the calls to the daemon,
 //     qits-projects and qits-idp.
 //
-// The DIRECT placement and admin agents are not ported (owner ruling
-// 2026-12-07): every agent is a non-admin agent in a TARGET slot.
+// The DIRECT placement and Java's admin agents, which held the host's Docker
+// socket, are not ported (owner ruling 2026-12-07). Only an ad-hoc agent can be
+// an admin agent, which is a role and no Docker (qits-5065).
 package agents
 
 import (
@@ -49,7 +50,7 @@ type Lifecycle interface {
 	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// The ad-hoc workspaces' own verbs (qits-4755): the ones beside refuse them.
-	CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error)
+	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
 	StopAdhoc(ctx context.Context, id int64, by string) error
 	DiscardAdhoc(ctx context.Context, id int64, result string) error
@@ -79,7 +80,7 @@ func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request)
 // Tokens mints and deletes agents' tokens at qits-idp. *lifecycle.TokenClient
 // is one.
 type Tokens interface {
-	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string) (lifecycle.Token, error)
+	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool) (lifecycle.Token, error)
 	CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
 	CommissionProjectAgent(ctx context.Context, kind, contextID, projectID, entityID string) (lifecycle.Token, error)
 	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error
@@ -178,6 +179,8 @@ type Service struct {
 	lastRefusal            map[uuid.UUID]string
 	daemons                map[int64]daemonSeen    // the connected daemons
 	told                   map[uuid.UUID]string    // what a daemon answered last of an agent's message
+	nameDue                map[uuid.UUID]bool      // the ad-hoc agents whose session name is to be worked out
+	nameTold               map[uuid.UUID]toldName  // the session name a daemon was told last
 	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
@@ -255,6 +258,8 @@ func New(s *Service) *Service {
 	s.lastRefusal = map[uuid.UUID]string{}
 	s.daemons = map[int64]daemonSeen{}
 	s.told = map[uuid.UUID]string{}
+	s.nameDue = map[uuid.UUID]bool{}
+	s.nameTold = map[uuid.UUID]toldName{}
 	s.labelled = map[uuid.UUID]string{}
 	s.unheardRaised = map[uuid.UUID]uuid.UUID{}
 	s.lastSkip = map[uuid.UUID]string{}
@@ -341,6 +346,7 @@ func (s *Service) forget(id uuid.UUID) {
 	delete(s.pendingSince, id)
 	delete(s.factsAt, id)
 	delete(s.told, id)
+	delete(s.nameTold, id)
 }
 
 // uniqueViolation tells whether err is a unique-constraint failure (23505).

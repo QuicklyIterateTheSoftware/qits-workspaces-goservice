@@ -39,7 +39,7 @@ func (c configs) Fetch(context.Context) (lifecycle.AgentConfigurationResult, err
 
 func adhocSlot(t *testing.T, e *lt.Env) store.Workspace {
 	t.Helper()
-	w, err := e.Service.CreateAdhocSlot(ctx, lt.RepoID, leader)
+	w, err := e.Service.CreateAdhocSlot(ctx, lt.RepoID, leader, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestAnAdhocStartWithoutALease(t *testing.T) {
 	w = adhocSlot(t, down)
 	_, err = down.Service.StartAdhoc(ctx, w.ID)
 	refusal(t, err, 409, "TARGET_UNAVAILABLE")
-	if _, err := down.Service.CreateAdhocSlot(ctx, "nowhere", leader); err == nil {
+	if _, err := down.Service.CreateAdhocSlot(ctx, "nowhere", leader, false); err == nil {
 		t.Fatal("a workspace of an unknown repository")
 	}
 }
@@ -382,4 +382,17 @@ func TestAnAdhocDaemonThatNeverDials(t *testing.T) {
 	}
 	// Its machine is told to stop the container.
 	eventually(t, "the lease ended", func() bool { return len(e.System.EndsOf(e.System.Last().ID)) == 1 })
+}
+
+func TestAnAdhocWorkspaceIsMadeForAdminAgentsOrNot(t *testing.T) {
+	e := lt.New(t, "")
+	for _, admin := range []bool{true, false} {
+		w, err := e.Service.CreateAdhocSlot(ctx, lt.RepoID, leader, admin)
+		if err != nil || w.AdminAgents != admin {
+			t.Fatalf("%v: %+v %v", admin, w, err)
+		}
+		if got, err := e.Service.Get(ctx, w.ID); err != nil || got.Admin != admin {
+			t.Fatalf("%v: the view %+v %v", admin, got, err)
+		}
+	}
 }

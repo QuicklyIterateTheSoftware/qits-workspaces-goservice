@@ -58,6 +58,11 @@ func (c DaemonClient) Entity(ctx context.Context, rowID int64, id uuid.UUID, tit
 	return c.s.entity(ctx, rowID, id, title, status, blocked, nil)
 }
 
+// SessionName sets what an ad-hoc agent's session is called.
+func (c DaemonClient) SessionName(ctx context.Context, rowID int64, id uuid.UUID, name string) daemonhost.Outcome {
+	return daemonhost.OutcomeOf(c.s.sessionNameOn(ctx, rowID, id, name))
+}
+
 // Interrupt sends ESC to the agent's harness.
 func (c DaemonClient) Interrupt(ctx context.Context, rowID int64, id uuid.UUID) (daemonhost.Outcome, string) {
 	return c.s.interruptOn(ctx, rowID, id)

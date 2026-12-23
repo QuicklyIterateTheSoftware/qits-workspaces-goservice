@@ -275,7 +275,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
 		Placement: store.Placement, LeaseID: row.LeaseID, TargetID: row.TargetID,
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
-		Adhoc: row.Adhoc, Leader: row.Leader, Host: row.Host,
+		Adhoc: row.Adhoc, Leader: row.Leader, Host: row.Host, Admin: row.AdminAgents,
 	}
 	if row.RuntimeStatus == store.RuntimeRunning {
 		if info, ok := s.Registry.Info(row.ID); ok {

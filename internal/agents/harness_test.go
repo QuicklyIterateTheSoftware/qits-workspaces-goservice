@@ -404,8 +404,8 @@ func (f *fakeLife) AnnounceRemoved(_ context.Context, rowID int64, _, why string
 	f.removed = append(f.removed, fmt.Sprintf("%d:%s", rowID, why))
 }
 
-func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
-	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
+	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin})
 }
 
 // StartAdhoc leaves a live lease alone, else gives the row a new one to claim.
@@ -581,6 +581,7 @@ func answer(status int, body string) *daemonhost.Answer {
 type fakeTokens struct {
 	mu         sync.Mutex
 	minted     map[string][]string
+	admin      map[string]bool // of the last commission
 	commission map[string]int
 	deleted    []string
 	revoked    []string
@@ -602,7 +603,7 @@ func (f *fakeTokens) nth(key string) string {
 	return ""
 }
 
-func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRefs []string) (lifecycle.Token, error) {
+func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRefs []string, admin bool) (lifecycle.Token, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
@@ -611,7 +612,10 @@ func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRe
 	if f.minted == nil {
 		f.minted = map[string][]string{}
 	}
-	f.minted[agentID] = gitRefs
+	if f.admin == nil {
+		f.admin = map[string]bool{}
+	}
+	f.minted[agentID], f.admin[agentID] = gitRefs, admin
 	n := f.nth(agentID)
 	return lifecycle.Token{ID: "tok-" + agentID + n, Value: "secret-" + agentID + n, Subject: "agent-" + agentID}, nil
 }
@@ -694,6 +698,7 @@ type fakeProjects struct {
 	decls    []agents.ProjectDecl
 	repos    []lifecycle.Repository
 	assigned map[string][]agents.WorkItem
+	workErr  error // what ListAssignedWork fails with
 }
 
 type waitingReport struct {
@@ -749,7 +754,7 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID, name string) ([]agents.WorkItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.assigned[name], nil
+	return f.assigned[name], f.workErr
 }
 
 func (f *fakeProjects) reports() []waitingReport {

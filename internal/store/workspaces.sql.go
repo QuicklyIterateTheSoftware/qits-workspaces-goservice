@@ -26,7 +26,7 @@ func (q *Queries) CountWaitingForTarget(ctx context.Context) (int64, error) {
 }
 
 const findActiveWorkspace = `-- name: FindActiveWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where id = $1 and status = 'ACTIVE'
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where id = $1 and status = 'ACTIVE'
 `
 
 func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace, error) {
@@ -58,12 +58,13 @@ func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace,
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const findActiveWorkspaceByLabel = `-- name: FindActiveWorkspaceByLabel :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace
 where repository_id = $1 and workspace_id = $2 and status = 'ACTIVE'
 order by id
 limit 1
@@ -104,12 +105,13 @@ func (q *Queries) FindActiveWorkspaceByLabel(ctx context.Context, arg FindActive
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const findProjectSlot = `-- name: FindProjectSlot :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace
 where repository_id = $1::varchar and status = 'ACTIVE' and project_agents
 `
 
@@ -143,12 +145,13 @@ func (q *Queries) FindProjectSlot(ctx context.Context, repositoryID string) (Wor
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const findWorkspaceByLease = `-- name: FindWorkspaceByLease :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where lease_id = $1::uuid order by id limit 1
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where lease_id = $1::uuid order by id limit 1
 `
 
 func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (Workspace, error) {
@@ -180,12 +183,13 @@ func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where id = $1
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where id = $1
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id int64) (Workspace, error) {
@@ -217,28 +221,35 @@ func (q *Queries) GetWorkspace(ctx context.Context, id int64) (Workspace, error)
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const insertAdhocSlot = `-- name: InsertAdhocSlot :one
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id, admin_agents)
 select next.id, 'ws-' || next.id, $1::varchar, 'ACTIVE', 'STOPPED', true,
-       $2::text, $3::uuid
+       $2::text, $3::uuid, $4::boolean
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents
 `
 
 type InsertAdhocSlotParams struct {
 	RepositoryID string
 	Leader       string
 	CausationID  *uuid.UUID
+	AdminAgents  bool
 }
 
 // An ACTIVE, STOPPED workspace that runs on its leader's own machine (qits-4755).
 func (q *Queries) InsertAdhocSlot(ctx context.Context, arg InsertAdhocSlotParams) (Workspace, error) {
-	row := q.db.QueryRow(ctx, insertAdhocSlot, arg.RepositoryID, arg.Leader, arg.CausationID)
+	row := q.db.QueryRow(ctx, insertAdhocSlot,
+		arg.RepositoryID,
+		arg.Leader,
+		arg.CausationID,
+		arg.AdminAgents,
+	)
 	var i Workspace
 	err := row.Scan(
 		&i.ID,
@@ -266,6 +277,7 @@ func (q *Queries) InsertAdhocSlot(ctx context.Context, arg InsertAdhocSlotParams
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
@@ -276,7 +288,7 @@ insert into workspace (id, workspace_id, repository_id, status, runtime_status, 
 select next.id, 'ws-' || next.id, $1::varchar, 'ACTIVE', 'STOPPED', true,
        $2::uuid
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents
 `
 
 type InsertProjectSlotParams struct {
@@ -314,6 +326,7 @@ func (q *Queries) InsertProjectSlot(ctx context.Context, arg InsertProjectSlotPa
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
@@ -325,7 +338,7 @@ insert into workspace (id, workspace_id, repository_id, status, runtime_status, 
 select next.id, 'ws-' || next.id, $1::varchar, 'ACTIVE', 'STOPPED',
        $2::uuid
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents
 `
 
 type InsertSlotParams struct {
@@ -365,6 +378,7 @@ func (q *Queries) InsertSlot(ctx context.Context, arg InsertSlotParams) (Workspa
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
@@ -375,7 +389,7 @@ insert into workspace (id, workspace_id, repository_id, status, runtime_status, 
 select next.id, 'ws-' || next.id, $1::varchar, 'ACTIVE', 'STOPPED', true,
        $2::uuid
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents
 `
 
 type InsertStandingSlotParams struct {
@@ -413,6 +427,7 @@ func (q *Queries) InsertStandingSlot(ctx context.Context, arg InsertStandingSlot
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
@@ -442,7 +457,7 @@ func (q *Queries) ListActiveAdhocWorkspaceIDs(ctx context.Context) ([]int64, err
 }
 
 const listActiveSlots = `-- name: ListActiveSlots :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where status = 'ACTIVE' order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where status = 'ACTIVE' order by id
 `
 
 // Every ACTIVE workspace: each is a slot.
@@ -481,6 +496,7 @@ func (q *Queries) ListActiveSlots(ctx context.Context) ([]Workspace, error) {
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -493,7 +509,7 @@ func (q *Queries) ListActiveSlots(ctx context.Context) ([]Workspace, error) {
 }
 
 const listActiveWorkspacesByIDs = `-- name: ListActiveWorkspacesByIDs :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where id = any($1::bigint[]) and status = 'ACTIVE' order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where id = any($1::bigint[]) and status = 'ACTIVE' order by id
 `
 
 func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([]Workspace, error) {
@@ -531,6 +547,7 @@ func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -543,7 +560,7 @@ func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([
 }
 
 const listActiveWorkspacesByRepository = `-- name: ListActiveWorkspacesByRepository :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where repository_id = $1 and status = 'ACTIVE' order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where repository_id = $1 and status = 'ACTIVE' order by id
 `
 
 func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, repositoryID string) ([]Workspace, error) {
@@ -581,6 +598,7 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, reposito
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -593,7 +611,7 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, reposito
 }
 
 const listLeaselessLive = `-- name: ListLeaselessLive :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace
 where status = 'ACTIVE' and lease_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
 order by id
 `
@@ -634,6 +652,7 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -646,7 +665,7 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 }
 
 const listWorkspacesByIDs = `-- name: ListWorkspacesByIDs :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where id = any($1::bigint[]) order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where id = any($1::bigint[]) order by id
 `
 
 // Every row among the ids, whatever its status.
@@ -685,6 +704,7 @@ func (q *Queries) ListWorkspacesByIDs(ctx context.Context, ids []int64) ([]Works
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -697,7 +717,7 @@ func (q *Queries) ListWorkspacesByIDs(ctx context.Context, ids []int64) ([]Works
 }
 
 const listWorkspacesByRepository = `-- name: ListWorkspacesByRepository :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where repository_id = $1 order by id desc
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where repository_id = $1 order by id desc
 `
 
 // Every row of a repository, ACTIVE and resolved, newest first: the history.
@@ -736,6 +756,7 @@ func (q *Queries) ListWorkspacesByRepository(ctx context.Context, repositoryID s
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -748,7 +769,7 @@ func (q *Queries) ListWorkspacesByRepository(ctx context.Context, repositoryID s
 }
 
 const listWorkspacesWithLease = `-- name: ListWorkspacesWithLease :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where lease_id is not null order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where lease_id is not null order by id
 `
 
 // Every row that names a lease, whatever its status: what the lease reconcile compares.
@@ -787,6 +808,7 @@ func (q *Queries) ListWorkspacesWithLease(ctx context.Context) ([]Workspace, err
 			&i.Host,
 			&i.DaemonApiToken,
 			&i.ProjectAgents,
+			&i.AdminAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -828,7 +850,7 @@ func (q *Queries) LiveWorkspaceTokenIDs(ctx context.Context) ([]string, error) {
 }
 
 const lockWorkspace = `-- name: LockWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where id = $1 for update
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where id = $1 for update
 `
 
 // GetWorkspace, locked for the rest of the transaction.
@@ -861,12 +883,13 @@ func (q *Queries) LockWorkspace(ctx context.Context, id int64) (Workspace, error
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }
 
 const lockWorkspaceByLease = `-- name: LockWorkspaceByLease :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents from workspace where lease_id = $1::uuid order by id limit 1 for update
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents from workspace where lease_id = $1::uuid order by id limit 1 for update
 `
 
 func (q *Queries) LockWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (Workspace, error) {
@@ -898,6 +921,7 @@ func (q *Queries) LockWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.Host,
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
+		&i.AdminAgents,
 	)
 	return i, err
 }

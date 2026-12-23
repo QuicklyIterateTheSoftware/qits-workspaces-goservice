@@ -2,7 +2,8 @@
 
 qits-workspaces, rewritten in Go (epic qits-3328): the Java service's (`qits-workspaces-service`)
 API, with every workspace container started by a runner through a qits-system lease. It has no
-Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07).
+Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07); a
+person's admin agent (qits-5065) has a role and no Docker, see "Ad-hoc agents".
 
 **The service is built task by task.** It starts, migrates its databases, checks every caller's
 roles as the Java service does, and answers each route with 501 until the task that implements the
@@ -229,6 +230,12 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   with new tokens.
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
+- **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
+  so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask (403
+  `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
+  token of the agent follows it. Agents of one workspace could read each other's token, so a workspace
+  is made for admin agents or for the others, and nobody joins the other sort (409
+  `ADHOC_ADMIN_APART`). It has nothing to do with Docker, which only the CLI gives and knows of.
 - **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
   one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.
@@ -236,6 +243,10 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item
   is its by the agent's id (qits-5034): a user or a later agent of the same name does not hold it, and
   a new token changes nothing. The name decides only for an assignee without an id.
+- **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
+  or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
+  the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
+  new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
 - **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
   <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
   unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was

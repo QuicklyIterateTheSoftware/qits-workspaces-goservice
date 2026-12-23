@@ -61,7 +61,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a))
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a), a.AdminAgent)
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)

@@ -4,15 +4,26 @@
 -- Placed and RUNNING from the start: an ad-hoc agent never waits in the queue.
 insert into agent_worktree (
   id, workspace_id, repository_id, kind, project_id, project_slug, agent_name, entity_id, ticket_id, epic_id,
-  wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id
+  wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id, admin_agent
 ) values (
   @id, @workspace_id, @repository_id, 'ADHOC', @project_id, @project_slug, @agent_name, @entity_id, @ticket_id, @epic_id,
-  @wrapper_branch, @harness, 'ACTIVE', 'RUNNING', @created_at, @placed_at, @causation_id
+  @wrapper_branch, @harness, 'ACTIVE', 'RUNNING', @created_at, @placed_at, @causation_id, @admin_agent
 )
 returning *;
 
 -- name: ListActiveAdhocAgents :many
 select * from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at;
+
+-- name: SetAgentSessionName :exec
+-- The one writer of session_name: UpdateAgent leaves it alone.
+update agent_worktree set session_name = @session_name::text where id = @id;
+
+-- name: ListActiveAdhocAgentIDsByClaimedEntity :many
+-- The ad-hoc agents that hold an item or held it once.
+select distinct a.id from agent_worktree a
+join standing_agent_claim c on c.agent_id = a.id
+where a.kind = 'ADHOC' and a.state = 'ACTIVE' and c.entity_id = @entity_id::text
+order by a.id;
 
 -- name: ListLiveAdhocAgentsByLeader :many
 -- A person's own agents, newest first.

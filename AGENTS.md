@@ -20,7 +20,7 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   and not for tests. Tests sign tokens with the fake idp in `internal/testkit`.
 - **No Docker socket, no qits-containers client, no admin workspaces** (owner rulings 2026-12-07).
   A workspace container is started by a runner through a qits-system lease. `admin: true` is
-  refused.
+  refused, but for a person's ad-hoc agent, where it is a role and no Docker (qits-5065).
 - **Contracts are the library's.** Declare them in `.config/qits/release.yml` and call
   qits-integrations-golib `contracts` from `internal/contracts`; keep no contract logic here. One
   exception: the replay of the Java golden masters (`golden_test.go`) freezes as the Java recorder

@@ -364,6 +364,10 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		was := standingMatchesAssignee(agent, e.previousHolder())
 		is := standingMatchesAssignee(agent, e.holder())
 		changed := false
+		if isAdhoc(agent) && (was || is) {
+			s.sessionNameDue(agent.ID)
+			defer s.Kick()
+		}
 		if was && !is {
 			losers = append(losers, agent)
 			changed, err = s.releaseStandingClaimForMove(ctx, agent, entityID, at, e.ChangedBy)
@@ -542,6 +546,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 		if ent.StatusBefore != nil && *ent.StatusBefore == ent.Status {
 			continue
 		}
+		s.namesAfterTransition(ctx, entityID)
 		by := "unknown"
 		if ent.ChangedBy != nil && strings.TrimSpace(*ent.ChangedBy) != "" {
 			by = strings.TrimSpace(*ent.ChangedBy)

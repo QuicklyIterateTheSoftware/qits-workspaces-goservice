@@ -141,6 +141,8 @@ type AgentWorktree struct {
 	TokenKind                *string
 	TokenContext             *string
 	TokenEntity              *string
+	SessionName              *string
+	AdminAgent               bool
 }
 
 type BranchDeliveryNotice struct {
@@ -224,6 +226,7 @@ type Workspace struct {
 	Host                     *string
 	DaemonApiToken           *string
 	ProjectAgents            bool
+	AdminAgents              bool
 }
 
 type WorkspaceEvent struct {

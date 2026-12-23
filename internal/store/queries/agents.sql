@@ -23,7 +23,7 @@ select * from agent_worktree where id = $1;
 select * from agent_worktree where id = $1 for update;
 
 -- name: UpdateAgent :execrows
--- Writes every column but the id, created_at and causation_id, as a Hibernate flush of a loaded row
+-- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 -- does. Read the row with LockAgent first.
 update agent_worktree set
   workspace_id = @workspace_id,
