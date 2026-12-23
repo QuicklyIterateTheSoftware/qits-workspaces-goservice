@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
@@ -96,9 +97,20 @@ func handlers(d *app.Deps) map[string]http.Handler {
 		ids.Projects = d.Agents.Projects
 	}
 	for pattern, handler := range h {
-		h[pattern] = ids.Wrap(pattern, handler)
+		h[pattern] = platformDesk(ids, ids.Wrap(pattern, handler))
 	}
 	return h
+}
+
+// platformDesk tells the handler, for a desk's request, which project is the
+// platform's own, so that its delivery desk is known (qits-5058).
+func platformDesk(ids *refs.Resolver, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if desk.Bound(r) && desk.HasAnyRole(r, desk.RoleDesk) {
+			r = r.WithContext(desk.WithPlatform(r.Context(), ids.PlatformProject(r.Context())))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // promptHint fires a draft's or its images' change on the event streams' hub; nil without one.

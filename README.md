@@ -291,7 +291,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   does not answer, or a repository it does not know, is 403. This covers the history, the work-item
   lists (filtered), the workspace and process streams, capture, the resolution and the sweep. The
   sweep takes a desk's repository names and main branches from the registry, and allows it a dry
-  run only. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+  run only. **The platform's delivery desk** (`desk.IsPlatform`, qits-5058), a token with `qits:desk`
+  that names the project with the slug `qits`, is bound to no project, here and in every desk binding
+  below: it serves every project. The slug's project is read from qits-projects' list (kept one
+  minute); while it cannot be read that desk is held to its own project too. Its own waits
+  (`/desks/{projectId}/waits`) stay its project's. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
 
@@ -312,7 +316,8 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   project; everybody else, an agent and the desk, only those of its token's `project`, else 403. An
   agent's project is the one its row names (`project_id`), else its repository's. A token without a
   project, or a project that cannot be looked up, is 403 too. The history's routes check the
-  workspace's repository, then leave out an agent of another project.
+  workspace's repository, then leave out an agent of another project. The platform's delivery desk
+  reads those of every project (qits-5058).
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
   `<root>/<agentId>/<sessionId>/subagents/agent-<id>.jsonl`. A daemon's `TranscriptChunk` is
   written only for an agent of the workspace whose socket it came on, only when its offset is the
@@ -344,7 +349,7 @@ with no expiry (see "Review threads").
 The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DELETE .../{waitId}`):
 
 - `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
-  (`qits:admin`), the platform (`qits:system`), or a desk bound to the agent's project. At most 8
+  (`qits:admin`), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
   open waits per agent; only an ACTIVE agent waits.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
   `project` claim), a person or the platform. At most 8 open waits per desk.

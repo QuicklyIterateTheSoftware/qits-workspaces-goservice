@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -155,6 +156,25 @@ func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 		}
 	}
 	return "", refuse(http.StatusNotFound, "Project not found: %s", short(ref))
+}
+
+// PlatformProject is the id of the project with the slug desk.PlatformProject,
+// exactly; "" when there is none or the list cannot be read.
+func (r *Resolver) PlatformProject(ctx context.Context) string {
+	if r.Projects == nil {
+		return ""
+	}
+	all, err := r.list(ctx, false)
+	if err != nil {
+		r.Log.Warn("the platform's project could not be read; its desk is held to its own project", "error", err)
+		return ""
+	}
+	for _, p := range all {
+		if p.Slug == desk.PlatformProject {
+			return p.ID
+		}
+	}
+	return ""
 }
 
 // list is the project list, at most projectsKept old, or read now.
