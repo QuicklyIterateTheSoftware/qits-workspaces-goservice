@@ -151,3 +151,40 @@ func TestAdhocAgentQueries(t *testing.T) {
 	_, err = q.InsertAdhocAgent(ctx, bad)
 	refused(t, "no branch", err, "23514", "ck_agent_worktree_work_fields")
 }
+
+func TestAgentSessionNameQueries(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
+	must(t, "slot", err)
+	fox, err := q.InsertAdhocAgent(ctx, adhocAgent(w.ID, "p1", "fox", 1))
+	must(t, "fox", err)
+	owl, err := q.InsertAdhocAgent(ctx, adhocAgent(w.ID, "p1", "owl", 2))
+	must(t, "owl", err)
+	must(t, "name", q.SetAgentSessionName(ctx, store.SetAgentSessionNameParams{ID: fox.ID, SessionName: "fox 1/2"}))
+	save(t, q, fox) // a row read before does not take the name back
+	if got, err := q.GetAgent(ctx, fox.ID); err != nil || got.SessionName == nil || *got.SessionName != "fox 1/2" {
+		t.Fatalf("%+v %v", got.SessionName, err)
+	}
+	if got, err := q.GetAgent(ctx, owl.ID); err != nil || got.SessionName != nil {
+		t.Fatalf("owl %v %v", got.SessionName, err)
+	}
+
+	for _, a := range []uuid.UUID{fox.ID, owl.ID} {
+		c, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: "e1",
+			QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(3)})
+		must(t, "claim", err)
+		must(t, "release", errOf(q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{ID: c.ID, ReleasedAt: ptr(at(4))})))
+		if a == fox.ID { // held twice, listed once
+			must(t, "claim again", errOf(q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: "e1",
+				QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(5)})))
+		}
+	}
+	owl.State = store.AgentRemoved
+	save(t, q, owl)
+	for entity, want := range map[string]int{"e1": 1, "e2": 0} {
+		if ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, entity); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {
+			t.Fatalf("%s: %v %v", entity, ids, err)
+		}
+	}
+}

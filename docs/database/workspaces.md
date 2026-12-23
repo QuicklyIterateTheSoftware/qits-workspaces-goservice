@@ -124,6 +124,7 @@ erDiagram
     text said_text
     integer said_tries "not null"
     text session_id
+    text session_name
     text start_refusal
     timestamptz start_refused_at
     timestamptz started_at

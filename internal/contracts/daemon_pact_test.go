@@ -26,6 +26,7 @@ const (
 	signedIn         = "a workspace daemon with a signed-in harness"
 	nobodySignedIn   = "a workspace daemon with a harness nobody signed in"
 	agentRunning     = "a workspace daemon with an agent running"
+	adhocRunning     = "a workspace daemon with an ad-hoc agent running"
 	agentBusy        = "a workspace daemon with an agent busy in the background"
 	uncommittedWork  = "a workspace daemon with an agent whose worktree holds uncommitted work"
 	worktreeFiles    = "a workspace daemon with an agent whose worktree holds files"
@@ -103,6 +104,12 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		return call(reconcile, state, "setAgentEntity", "", consumes,
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
 				return want(c.Entity(ctx, row, agent, ptr("Fix the login"), ptr("IMPLEMENTING"), false), outcome)
+			})
+	}
+	sessionName := func(state string, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
+		return call(reconcile, state, "setAgentSessionName", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				return want(c.SessionName(ctx, row, agent, "adhoc-indigo-ferret 2/5"), outcome)
 			})
 	}
 	harness := func(state string, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
@@ -190,6 +197,9 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 			}),
 		entity(agentRunning, daemonhost.OutcomeOK, nil),
 		entity(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
+		// An ad-hoc agent's session name (qits-5063).
+		sessionName(adhocRunning, daemonhost.OutcomeOK, nil),
+		sessionName(signedIn, daemonhost.OutcomeUnknownAgent, unknown),
 		call(contracts.OnOperation("interruptAgent"), agentRunning, "interruptAgent", "", nil,
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
 				o, detail := c.Interrupt(ctx, row, agent)

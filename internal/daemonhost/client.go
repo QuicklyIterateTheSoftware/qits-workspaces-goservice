@@ -117,6 +117,7 @@ const (
 	VerbEntity       = "entity"
 	VerbInterrupt    = "interrupt"
 	VerbSessionFiles = "session-files"
+	VerbSessionName  = "session-name"
 	VerbTurn         = "turn"
 	VerbYield        = "yield"
 )

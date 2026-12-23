@@ -698,6 +698,7 @@ type fakeProjects struct {
 	decls    []agents.ProjectDecl
 	repos    []lifecycle.Repository
 	assigned map[string][]agents.WorkItem
+	workErr  error // what ListAssignedWork fails with
 }
 
 type waitingReport struct {
@@ -753,7 +754,7 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID, name string) ([]agents.WorkItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.assigned[name], nil
+	return f.assigned[name], f.workErr
 }
 
 func (f *fakeProjects) reports() []waitingReport {
