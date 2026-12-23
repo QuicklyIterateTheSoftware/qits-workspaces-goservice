@@ -32,6 +32,7 @@ func notFound(format string, args ...any) *Refusal {
 // a lease, as in Java.
 const (
 	codeTokenUnavailable   = "WORKSPACE_TOKEN_UNAVAILABLE"
+	codeProjectUnknown     = "WORKSPACE_PROJECT_UNKNOWN"
 	codeTargetRefused      = "TARGET_REFUSED"
 	codeTargetUnavailable  = "TARGET_UNAVAILABLE"
 	codeTargetTimeout      = "TARGET_TIMEOUT"
