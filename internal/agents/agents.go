@@ -126,18 +126,18 @@ type Service struct {
 	Settings config.Agents
 	// Domain is QITS_DOMAIN: the agents' Git identity is agent-<id>@qits.<domain>.
 	// A blank or local one mints no agent token, as there is no edge.
-	Domain       string
-	DB           DB
-	Lifecycle    Lifecycle
-	Repositories lifecycle.Repositories
-	Projects            Projects
-	Daemon              Daemon
-	Tokens              Tokens
-	AgentConfigs        lifecycle.AgentConfigurations
-	Bus                 lifecycle.Publisher
-	Waits               Waits
-	Sessions            Sessions
-	Branches            Branches
+	Domain                 string
+	DB                     DB
+	Lifecycle              Lifecycle
+	Repositories           lifecycle.Repositories
+	Projects               Projects
+	Daemon                 Daemon
+	Tokens                 Tokens
+	AgentConfigs           lifecycle.AgentConfigurations
+	Bus                    lifecycle.Publisher
+	Waits                  Waits
+	Sessions               Sessions
+	Branches               Branches
 	StandingReconcileEvery time.Duration
 	// ImageVersion is the workspace image's tag a new lease gets now: the
 	// version of the daemon baked into it (config.Lifecycle.ImageVersion).
@@ -197,6 +197,8 @@ type Service struct {
 	// lease, and the version of the daemon it replaced, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
+	// renewed is the image a project workspace's container was replaced for last.
+	renewed map[int64]string
 }
 
 type backoff struct {
@@ -267,6 +269,7 @@ func New(s *Service) *Service {
 	s.provisionAlarmedAt = map[string]time.Time{}
 	s.adhocExits = map[uuid.UUID]string{}
 	s.replacing = map[int64]replacement{}
+	s.renewed = map[int64]string{}
 	return s
 }
 

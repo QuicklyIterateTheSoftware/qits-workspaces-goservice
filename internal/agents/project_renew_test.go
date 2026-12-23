@@ -1,0 +1,123 @@
+package agents_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// deskOn is a running desk and ui-builder on a daemon of version, each idle for that long.
+func deskOn(t *testing.T, version string, idle time.Duration) (e *env, slot int64, ids []uuid.UUID) {
+	t.Helper()
+	e = newEnvWith(t, func(s *agents.Service) { s.ImageVersion = currentImage })
+	ids = []uuid.UUID{e.projectAgent("desk", "project.work", "desk-delivery", projectID, ""),
+		e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")}
+	e.pass()
+	slot = *e.agentRow(ids[0]).WorkspaceID
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.hello(slot, version)
+	e.pass()
+	for _, id := range ids {
+		e.state(slot, id, agents.ActivityIdle)
+		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-idle)) })
+	}
+	return e, slot, ids
+}
+
+func (e *env) state(slot int64, id uuid.UUID, state string) {
+	e.t.Helper()
+	name := id.String()
+	e.sent(slot, daemonproto.AgentActivity{AgentID: &name, CommandID: e.agentRow(id).CommandID, State: &state, At: time.Now().UnixMilli()})
+}
+
+func TestAQuietProjectWorkspaceMovesToTheNewImage(t *testing.T) {
+	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
+	starts := len(e.daemon.starts())
+	e.pass()
+	if !slices.Equal(e.life.stops, []int64{slot}) {
+		t.Fatalf("stopped %v, want the project's workspace %d", e.life.stops, slot)
+	}
+	// The old daemon, still there while its lease ends, starts nothing.
+	e.pass()
+	if n := len(e.daemon.starts()); n != starts {
+		t.Fatalf("%d starts on the old container", n-starts)
+	}
+	e.gone(slot)
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.pass()
+	if !slices.Contains(e.life.starts, slot) {
+		t.Fatalf("started %v: the workspace does not come back", e.life.starts)
+	}
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeRunning, ptr(uuid.New()) })
+	e.hello(slot, currentImage)
+	e.pass()
+	if n := len(e.daemon.starts()); n != starts+len(ids) {
+		t.Fatalf("%d agents started on the new daemon, want %d", n-starts, len(ids))
+	}
+	for _, id := range ids {
+		if a := e.agentRow(id); a.RunState != store.RunRunning || a.StartedAt == nil || *a.WorkspaceID != slot {
+			t.Fatalf("%+v", a)
+		}
+	}
+	e.pass()
+	if len(e.life.stops) != 1 {
+		t.Fatalf("stopped again: %v", e.life.stops)
+	}
+}
+
+func TestAProjectWorkspaceInUseIsLeftAlone(t *testing.T) {
+	for name, c := range map[string]struct {
+		version string
+		idle    time.Duration
+		change  func(e *env, slot int64, id uuid.UUID)
+	}{
+		"current":        {currentImage, time.Hour, nil},
+		"idle too short": {olderDaemon, time.Minute, nil},
+		"busy":           {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, agents.ActivityBusy) }},
+		"asks a person":  {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, agents.ActivityWaiting) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, slot, ids := deskOn(t, c.version, c.idle)
+			if c.change != nil {
+				c.change(e, slot, ids[1])
+			}
+			e.pass()
+			if len(e.life.stops) != 0 {
+				t.Fatalf("stopped %v", e.life.stops)
+			}
+		})
+	}
+}
+
+// A daemon that never says its image's version is not replaced for ever.
+func TestAProjectWorkspaceIsRenewedOncePerImage(t *testing.T) {
+	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
+	e.pass()
+	e.gone(slot)
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeRunning, ptr(uuid.New()) })
+	e.hello(slot, "2026.1222.10000")
+	e.pass()
+	for _, id := range ids {
+		e.state(slot, id, agents.ActivityIdle)
+		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
+	}
+	e.pass()
+	if a := e.agentRow(ids[0]); len(e.life.stops) != 1 || a.StartedAt == nil {
+		t.Fatalf("stopped %v, the desk started at %v", e.life.stops, a.StartedAt)
+	}
+}
+
+func TestAStoppedProjectWorkspaceIsStartedAgainWithoutAMessage(t *testing.T) {
+	e, slot, _ := deskOn(t, currentImage, time.Hour)
+	e.gone(slot)
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.pass()
+	if !slices.Contains(e.life.starts, slot) {
+		t.Fatalf("started %v: the desk stays down until somebody writes", e.life.starts)
+	}
+}

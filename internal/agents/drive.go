@@ -37,6 +37,13 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		s.requeueGone(ctx, a)
 		return
 	}
+	if isProject(a) && s.heldForReplace(w) {
+		// Nothing starts on the old container's daemon while its lease ends.
+		if !s.daemonLive(w.ID) {
+			s.startSlotForTurn(ctx, a, *w)
+		}
+		return
+	}
 	if w.RuntimeStatus == store.RuntimeFailed {
 		if !mayHoldWorktree(a, w.ID) {
 			s.requeueFromFailed(ctx, a, *w)
@@ -499,7 +506,8 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // startSlotForTurn: a slot with no daemon, whose RUNNING agent has a turn to
 // hear there, is started under the per-slot backoff (qits-2265). A stopped
 // slot's agent with nothing to hear stays RUNNING and lease-less until a turn
-// arrives (qits-4237); a standing agent restarts its slot regardless (qits-4213).
+// arrives (qits-4237); a standing agent (qits-4213) and a project agent restart
+// their slot regardless.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == store.RuntimeStopped && w.LeaseID == nil
 	if isAdhoc(a) || (!stopped && w.RuntimeStatus != store.RuntimeFailed) {
@@ -507,7 +515,7 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)
 	if err != nil || !found || halted(fresh) || !sameInt(fresh.WorkspaceID, &w.ID) ||
-		fresh.RunState != store.RunRunning || (fresh.PendingText == nil && !isStanding(fresh)) {
+		fresh.RunState != store.RunRunning || (fresh.PendingText == nil && !alwaysPlaced(fresh)) {
 		return
 	}
 	if !s.askSlotStart(w.ID) {
@@ -538,8 +546,9 @@ func (s *Service) askSlotStart(rowID int64) bool {
 
 // containerStopped: a live slot's container stopped; its RUNNING agents stay
 // RUNNING and are forgotten as started (qits-2265). A work agent waits there,
-// lease-less, until a turn restarts its slot; a standing agent's slot is
-// restarted by the scheduler, which resumes its session (qits-4213, qits-4237).
+// lease-less, until a turn restarts its slot; a standing or a project agent's
+// slot is restarted by the scheduler, which resumes its session (qits-4213,
+// qits-4237).
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, reason string) {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
@@ -557,7 +566,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 			continue // the next pass writes it STOPPED
 		}
 		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn restarts it", "agent", a.ID, "workspace", rowID,
-			"standing", isStanding(a), "reason", reason)
+			"standing", alwaysPlaced(a), "reason", reason)
 	}
 	s.mu.Lock()
 	delete(s.slotStarts, rowID)

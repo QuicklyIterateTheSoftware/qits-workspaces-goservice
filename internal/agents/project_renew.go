@@ -1,0 +1,91 @@
+package agents
+
+import (
+	"context"
+	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// renewQuiet is how long every agent of a project workspace has sat idle
+// before its container is renewed.
+const renewQuiet = 10 * time.Minute
+
+// renewProjects replaces the container of a project workspace whose daemon is
+// not the image's, once all its agents are quiet. Unlike a ticket's workspace
+// it never ends by itself, so without this a desk would keep the image it was
+// first started on. It is the replace of an ad-hoc workspace (qits-4990), and
+// nobody has to ask for it: the lease ends, drive starts the workspace again
+// on the same volume, and each agent goes on with its session. Each image is
+// tried once, so a daemon that says another version than its image's tag is
+// not replaced for ever.
+func (s *Service) renewProjects(ctx context.Context) {
+	placed, err := s.q.ListPlacedLiveAgents(ctx)
+	if err != nil {
+		s.warn("renew", err)
+		return
+	}
+	seen := map[int64]bool{}
+	for _, a := range placed {
+		if !isProject(a) || a.WorkspaceID == nil || seen[*a.WorkspaceID] {
+			continue
+		}
+		id := *a.WorkspaceID
+		seen[id] = true
+		version, outdated := s.adhocDaemon(id)
+		if !outdated || s.replaceBegun(id) || s.renewedOnto(id) == s.ImageVersion {
+			continue
+		}
+		if quiet, err := s.quietForRenewal(ctx, id); err != nil || !quiet {
+			s.warn("renew", err)
+			continue
+		}
+		s.markReplace(id, *version)
+		if err := s.Lifecycle.Stop(ctx, id, renewedBy); err != nil {
+			s.unmarkReplace(id)
+			s.warn("renew", err)
+			continue
+		}
+		s.markRenewed(id)
+		s.log().Info("a project workspace's container is replaced while its agents are quiet: its daemon is not the image's",
+			"workspace", id, "daemon", *version, "image", s.ImageVersion)
+		// Should it fail, the end of the container has them started again too.
+		s.warn("renew", s.restartOnNewDaemon(ctx, id, renewedBy))
+	}
+}
+
+const renewedBy = "the renewal of a project workspace"
+
+// quietForRenewal: every agent that runs there has been idle for renewQuiet,
+// with nothing to hear; one that is still to start is not quiet.
+func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error) {
+	if busy, err := s.busyForReplace(ctx, rowID); err != nil || busy != "" {
+		return false, err
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range live {
+		if a.RunState == store.RunStopped {
+			continue
+		}
+		if a.RunState != store.RunRunning || a.StartedAt == nil || a.PendingText != nil || a.WaitingSince == nil ||
+			s.now().Sub(*a.WaitingSince) < renewQuiet {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s *Service) renewedOnto(rowID int64) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.renewed[rowID]
+}
+
+func (s *Service) markRenewed(rowID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.renewed[rowID] = s.ImageVersion
+}
