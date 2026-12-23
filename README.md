@@ -391,6 +391,14 @@ target (FINALIZED, LIVE) still answers at once. Its turn names the outcome (`Out
 <STATE>[ in <repository> (<request>)]: <what it means>.`), and ProjectAgentWaitClosed carries it as
 `outcome`. A wait declared by its selection keeps the old semantics.
 
+**The outcome of a join (qits-5060).** A branch may conflict at the moment it joins a request, before
+the listener has handled its JOINED. So one wait of the agent that added it answers for the join: its
+membership wait, or the OPEN wait that covers the branch already, such as one the agent declared
+right after the join. Everything from the JOINED's own time on is news to that wait, whether its
+lookup, its look-back or a late event finds it (`internal/waits/joinoutcome.go`). `wait_delivery`
+(V0013) keeps that time per wait and repository, and the outcome a wait closes on moves it on: a
+JOINED or an outcome delivered twice, late or in the other order wakes nobody a second time.
+
 **Join notices (qits-3651).** When another branch is added to the release request an OPEN preset
 wait waits on, the holder is told once and the wait stays open (`internal/waits/joins.go`). An add is
 a BranchDeliveryChanged JOINED that names `addedBy`; a refold's JOINED and a MOVED are not adds. The
