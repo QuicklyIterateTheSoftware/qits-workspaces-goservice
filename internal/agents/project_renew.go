@@ -59,9 +59,6 @@ const renewedBy = "the renewal of a project workspace"
 // quietForRenewal: every agent that runs there has been idle for renewQuiet,
 // with nothing to hear; one that is still to start is not quiet.
 func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error) {
-	if busy, err := s.busyForReplace(ctx, rowID); err != nil || busy != "" {
-		return false, err
-	}
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
 		return false, err
@@ -71,11 +68,19 @@ func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error
 			continue
 		}
 		if a.RunState != store.RunRunning || a.StartedAt == nil || a.PendingText != nil || a.WaitingSince == nil ||
-			s.now().Sub(*a.WaitingSince) < renewQuiet {
+			s.now().Sub(*a.WaitingSince) < renewQuiet || !s.rests(a) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// rests: the agent's turn is over and its prompt is open. The harness calls
+// that IDLE at first and WAITING a minute later; WAITING is also what it says
+// of a dialog, and an agent that asks a person something does not rest.
+func (s *Service) rests(a store.AgentWorktree) bool {
+	state, ok := s.activity.reportedOf(a)
+	return ok && (state == ActivityIdle || state == ActivityWaiting) && !s.activity.dialog(a)
 }
 
 func (s *Service) renewedOnto(rowID int64) string {

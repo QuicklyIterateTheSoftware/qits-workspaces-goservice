@@ -29,10 +29,15 @@ func deskOn(t *testing.T, version string, idle time.Duration) (e *env, slot int6
 	return e, slot, ids
 }
 
-func (e *env) state(slot int64, id uuid.UUID, state string) {
+func (e *env) state(slot int64, id uuid.UUID, state string) { e.notice(slot, id, state, nil, nil) }
+
+// notice is a state as a hook of the harness reports it: awaiting is true for a dialog, nil for the
+// notice that the prompt has been open for a minute.
+func (e *env) notice(slot int64, id uuid.UUID, state string, hook *string, awaiting *bool) {
 	e.t.Helper()
 	name := id.String()
-	e.sent(slot, daemonproto.AgentActivity{AgentID: &name, CommandID: e.agentRow(id).CommandID, State: &state, At: time.Now().UnixMilli()})
+	e.sent(slot, daemonproto.AgentActivity{AgentID: &name, CommandID: e.agentRow(id).CommandID, State: &state,
+		HookEvent: hook, AwaitingInput: awaiting, At: time.Now().UnixMilli()})
 }
 
 func TestAQuietProjectWorkspaceMovesToTheNewImage(t *testing.T) {
@@ -79,7 +84,10 @@ func TestAProjectWorkspaceInUseIsLeftAlone(t *testing.T) {
 		"current":        {currentImage, time.Hour, nil},
 		"idle too short": {olderDaemon, time.Minute, nil},
 		"busy":           {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, agents.ActivityBusy) }},
-		"asks a person":  {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, agents.ActivityWaiting) }},
+		"asks a person": {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) {
+			e.notice(slot, id, agents.ActivityWaiting, ptr("Notification"), ptr(true))
+			e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, slot, ids := deskOn(t, c.version, c.idle)
@@ -91,6 +99,19 @@ func TestAProjectWorkspaceInUseIsLeftAlone(t *testing.T) {
 				t.Fatalf("stopped %v", e.life.stops)
 			}
 		})
+	}
+}
+
+// An agent at rest says IDLE for a minute only, and WAITING from then on.
+func TestAnAgentAtRestIsQuietHoweverItIsCalled(t *testing.T) {
+	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
+	for _, id := range ids {
+		e.notice(slot, id, agents.ActivityWaiting, ptr("Notification"), nil)
+		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
+	}
+	e.pass()
+	if !slices.Equal(e.life.stops, []int64{slot}) {
+		t.Fatalf("stopped %v, want %d", e.life.stops, slot)
 	}
 }
 
