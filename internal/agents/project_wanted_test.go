@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -145,5 +146,26 @@ func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
 	left, err := e.svc.ProjectAgentsOf(context.Background(), projectID)
 	if err != nil || len(left) != 1 {
 		t.Fatalf("left are %+v (%v)", left, err)
+	}
+}
+
+// The desk's triggers and waits tell it things while it works (qits-4854): none may get lost, and
+// they are heard in the order they were said.
+func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
+	e := newEnv(t)
+	up, _ := e.wantedUp(wantDesk())
+	id := up["desk"].AgentID
+	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil; a.WaitingSince = nil })
+	for _, said := range []string{"first", "second", "third"} {
+		d, err := e.svc.Deliver(context.Background(), uuid.MustParse(id), said, false, "")
+		if err != nil || d.AgentID == nil {
+			t.Fatalf("%s: %+v %v", said, d, err)
+		}
+	}
+	if got := deref(e.row(id).PendingText); got != "first\n\nsecond\n\nthird" {
+		t.Fatalf("the desk still has to hear %q", got)
+	}
+	if v := e.want(wantDesk())["desk"]; !v.MessageUnheard {
+		t.Fatalf("its project reads %+v", v)
 	}
 }

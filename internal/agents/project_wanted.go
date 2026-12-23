@@ -53,16 +53,20 @@ type ProjectAgentToken struct {
 
 // ProjectAgentView is a project agent as its project reads it back.
 type ProjectAgentView struct {
-	AgentID        string     `json:"agentId"`
-	Name           string     `json:"name"`
-	Surface        string     `json:"surface"`
-	RunState       string     `json:"runState"`
-	SessionID      *string    `json:"sessionId"`
-	CommandID      *string    `json:"commandId"`
-	TokenSubject   *string    `json:"tokenSubject"`
-	WorkspaceRowID *int64     `json:"workspaceRowId"`
-	WaitingSince   *time.Time `json:"waitingSince"`
-	StartRefusal   *string    `json:"startRefusal"`
+	AgentID        string  `json:"agentId"`
+	Name           string  `json:"name"`
+	Surface        string  `json:"surface"`
+	RunState       string  `json:"runState"`
+	SessionID      *string `json:"sessionId"`
+	CommandID      *string `json:"commandId"`
+	TokenSubject   *string `json:"tokenSubject"`
+	WorkspaceRowID *int64  `json:"workspaceRowId"`
+	// Activity is what its harness does, as the daemon reports it: IDLE, BUSY, WAITING or ENDED.
+	Activity     *string    `json:"activity"`
+	WaitingSince *time.Time `json:"waitingSince"`
+	// MessageUnheard: its session has not taken everything it was told yet.
+	MessageUnheard bool    `json:"messageUnheard"`
+	StartRefusal   *string `json:"startRefusal"`
 }
 
 var projectAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
@@ -149,9 +153,14 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 	}
 	out := make([]ProjectAgentView, 0, len(rows))
 	for _, a := range rows {
+		var activity *string
+		if st, ok := s.activity.reportedOf(a); ok {
+			activity = &st
+		}
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
 			RunState: a.RunState, SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
-			WorkspaceRowID: a.WorkspaceID, WaitingSince: a.WaitingSince, StartRefusal: a.StartRefusal})
+			WorkspaceRowID: a.WorkspaceID, Activity: activity, WaitingSince: a.WaitingSince,
+			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal})
 	}
 	return out, nil
 }

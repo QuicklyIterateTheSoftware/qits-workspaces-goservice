@@ -113,6 +113,12 @@ var stateSetups = map[string]stateSetup{
 		b.exec(t, `update agent_worktree set run_state = 'RUNNING', workspace_id = $1, placed_at = now(), command_id = $2,
 			commissioned_token_id = 'tok-1', commissioned_token = 'secret', commissioned_token_subject = 'tok-desk-delivery-contract'
 			where id = $3`, slot.ID, agentRemoved, agentActive)
+		said := `{"type":"user","message":{"content":"What waits for me?"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:00.000Z","message":{"content":[{"type":"text","text":"Nothing waits for you."}]}}
+`
+		if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, said); err != nil || !a.Appended {
+			t.Fatalf("append: %+v %v", a, err)
+		}
 	}),
 	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
 		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})

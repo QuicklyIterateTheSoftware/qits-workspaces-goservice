@@ -38,8 +38,10 @@ const (
 	agents  = "/workspaces/api/agents/{id}"
 	history = "/workspaces/api/history/{id}"
 	draft   = agents + "/prompt-draft"
-	images  = agents + "/prompt-attachments"
-	image   = images + "/{attachmentId}"
+	// projectAgent is a project's own agent, by its name (qits-4851).
+	projectAgent = "/workspaces/api/projects/{projectId}/agents/{name}"
+	images       = agents + "/prompt-attachments"
+	image        = images + "/{attachmentId}"
 )
 
 // Options are what the routes use.
@@ -64,6 +66,7 @@ func Handlers(o Options) map[string]http.Handler {
 	return map[string]http.Handler{
 		"GET " + agents + "/sessions":                               http.HandlerFunc(h.agentSessions),
 		"GET " + agents + "/sessions/{sessionId}/transcript":        http.HandlerFunc(h.agentTranscript),
+		"GET " + projectAgent + "/last-answer":                      http.HandlerFunc(h.lastAnswer),
 		"GET " + history + "/agent-sessions":                        http.HandlerFunc(h.workspaceSessions),
 		"GET " + history + "/agent-sessions/{sessionId}/transcript": http.HandlerFunc(h.workspaceTranscript),
 		"GET " + draft:              http.HandlerFunc(h.getDraft),
@@ -162,6 +165,43 @@ func (h *handlers) workspaceTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.transcript(w, r, archive)
+}
+
+// lastAnswerView is a project agent's last answer (qits-4851). Text and At are null while it has
+// said nothing since its last prompt, or has no session.
+type lastAnswerView struct {
+	AgentID   string  `json:"agentId"`
+	SessionID *string `json:"sessionId"`
+	Text      *string `json:"text"`
+	At        *string `json:"at"`
+}
+
+func (h *handlers) lastAnswer(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	a, err := h.q.FindActiveProjectAgent(r.Context(), store.FindActiveProjectAgentParams{ProjectID: r.PathValue("projectId"), AgentName: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		problem(w, http.StatusNotFound, "The project has no agent "+cut(name))
+		return
+	}
+	if err != nil {
+		h.fail(w, r, err, name)
+		return
+	}
+	out := lastAnswerView{AgentID: a.ID.String(), SessionID: a.SessionID}
+	if a.SessionID != nil {
+		archive, err := h.reads.AgentArchive(r.Context(), a.ID)
+		if err != nil {
+			h.fail(w, r, err, name)
+			return
+		}
+		answer, err := archive.LastAnswer(*a.SessionID)
+		if err != nil {
+			h.fail(w, r, err, name)
+			return
+		}
+		out.Text, out.At = answer.Text, answer.At
+	}
+	app.JSON(w, http.StatusOK, out)
 }
 
 // transcript answers GetAgentTranscriptRequest.Response, {"lines": [...]}, streamed line by

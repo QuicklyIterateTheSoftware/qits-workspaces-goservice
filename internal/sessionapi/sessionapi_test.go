@@ -234,8 +234,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			}
 		}
 	}
-	if n != 12 {
-		t.Fatalf("%d built routes, want 12", n)
+	if n != 13 {
+		t.Fatalf("%d built routes, want 13", n)
 	}
 }
 

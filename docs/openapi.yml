@@ -471,10 +471,34 @@ components:
         workspaceRowId:
           type: integer
           format: int64
+        activity:
+          type: string
+          description: "What its harness does, as its daemon reports it"
+          enum:
+          - IDLE
+          - BUSY
+          - WAITING
+          - ENDED
         waitingSince:
           $ref: "#/components/schemas/Instant"
+        messageUnheard:
+          type: boolean
+          description: Its session has not taken everything it was told yet
         startRefusal:
           type: string
+    ProjectAgentAnswer:
+      type: object
+      properties:
+        agentId:
+          type: string
+        sessionId:
+          type: string
+        text:
+          type: string
+          description: "What it said since its last prompt; null while there is nothing"
+        at:
+          type: string
+          description: When the last of it came
     AgentHarness:
       type: string
       enum:
@@ -4436,6 +4460,44 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "AGENT_NAME_TAKEN: another agent of the project has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Project Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:system
+  /workspaces/api/projects/{projectId}/agents/{name}/last-answer:
+    get:
+      summary: "What a project agent said since its last prompt"
+      description: "Read from the transcript its daemon shipped here (qits-4851), so a stopped agent answers too."
+      operationId: getProjectAgentLastAnswer
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The answer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectAgentAnswer"
+        "404":
+          description: The project has no such agent
           content:
             application/json:
               schema:

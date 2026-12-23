@@ -3540,6 +3540,25 @@
             ],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "getProjectAgentLastAnswer",
+          "method": "GET",
+          "path": "/workspaces/api/projects/{projectId}/agents/desk/last-answer",
+          "status": 200,
+          "file": "a-project-with-a-running-desk/getProjectAgentLastAnswer.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.sessionId"
+            ],
+            "instants": [
+              "$.at"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     }

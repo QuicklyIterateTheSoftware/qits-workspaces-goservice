@@ -212,6 +212,7 @@ var waitController = Table{"WaitController", []Route{
 var projectAgentController = Table{"ProjectAgentController", []Route{
 	{Method: "GET", Path: prefix + "/projects/{projectId}/agents", Roles: []string{System}, Task: taskProject},
 	{Method: "PUT", Path: prefix + "/projects/{projectId}/agents", Roles: []string{System}, Task: taskProject},
+	{Method: "GET", Path: prefix + "/projects/{projectId}/agents/{name}/last-answer", Roles: []string{System}, Task: taskProject},
 }}
 
 // AgentWaitController: /agents/{agentId}/waits.

@@ -17,6 +17,10 @@ select * from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower(@project_id::text)
 order by created_at, agent_name;
 
+-- name: FindActiveProjectAgent :one
+select * from agent_worktree
+where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower(@project_id::text) and agent_name = @agent_name::text;
+
 -- name: UpdateProjectAgent :execrows
 -- What its project says of it. A token of another kind, context or work item is a new one: with
 -- drop_token the held one is let go, and the next start mints it.
