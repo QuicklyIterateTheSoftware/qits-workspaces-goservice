@@ -1,10 +1,12 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -193,24 +195,25 @@ func standingItemID(qualifiedID string, slug *string, number int64) string {
 	return fmt.Sprintf("%s-%d", deref(slug), number)
 }
 
+// standingActor is who did it, for an agent to read: the name, else the
+// principal. "" for nobody and for an id, which says nothing to a reader.
 func standingActor(name, fallback *string) string {
-	if name != nil && strings.TrimSpace(*name) != "" {
-		return strings.TrimSpace(*name)
-	}
-	if fallback != nil {
-		return strings.TrimSpace(*fallback)
+	for _, s := range []*string{name, fallback} {
+		if who := strings.TrimSpace(deref(s)); who != "" && !idWithin.MatchString(who) {
+			return who
+		}
 	}
 	return ""
 }
 
+// idWithin is a user's id, or the token of an agent with its id in it.
+var idWithin = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+
 func commentWho(e EntityCommentedEvent) string {
 	if e.AuthorAgentOf != nil && strings.TrimSpace(*e.AuthorAgentOf) != "" {
-		return strings.TrimSpace(*e.AuthorAgentOf) + "'s agent"
+		return cmp.Or(standingActor(nil, e.AuthorAgentOf), "Somebody") + "'s agent"
 	}
-	if e.AuthorName != nil && strings.TrimSpace(*e.AuthorName) != "" {
-		return strings.TrimSpace(*e.AuthorName)
-	}
-	return e.Author
+	return cmp.Or(standingActor(e.AuthorName, &e.Author), "Somebody")
 }
 
 func joinedList(ids []string) string {
@@ -509,7 +512,7 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 	if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 		return true, "", nil
 	}
-	who := standingActor(e.ChangedByName, e.ChangedBy)
+	who := cmp.Or(standingActor(e.ChangedByName, e.ChangedBy), "Somebody")
 	return true, "(" + who + " has assigned " + qid + " to you)", nil
 }
 
