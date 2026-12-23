@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -119,7 +120,7 @@ func (s *Reads) listHistory(w http.ResponseWriter, r *http.Request) {
 	if repoID != "" && len(repoID) <= maxRef {
 		rows, err := s.q().ListWorkspacesByRepository(r.Context(), repoID)
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		for _, row := range rows {
@@ -161,7 +162,7 @@ func (s *Reads) getHistory(w http.ResponseWriter, r *http.Request, row store.Wor
 func (s *Reads) answerDetail(w http.ResponseWriter, r *http.Request, row store.Workspace) {
 	d, err := s.detail(r.Context(), row)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	apijson.Write(w, http.StatusOK, detailBody{d})
@@ -181,7 +182,7 @@ func (s *Reads) updateHistory(w http.ResponseWriter, r *http.Request, row store.
 	updated, err := s.q().UpdateWorkspaceNarrative(r.Context(), store.UpdateWorkspaceNarrativeParams{
 		ID: row.ID, Preamble: body.Preamble, Result: body.Result})
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	s.answerDetail(w, r, updated)
@@ -215,7 +216,7 @@ func (s *Reads) row(next rowHandler) http.Handler {
 			return
 		}
 		if err != nil {
-			s.fail(w, err)
+			s.fail(w, r, err)
 			return
 		}
 		next(w, r, row)
@@ -249,7 +250,7 @@ type workEntry struct {
 func (s *Reads) openWorkspaces(w http.ResponseWriter, r *http.Request) {
 	agents, err := s.q().ListPlacedLiveAgents(r.Context())
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	active := agents[:0]
@@ -271,7 +272,7 @@ func (s *Reads) workItemWorkspaces(w http.ResponseWriter, r *http.Request) {
 	}
 	agents, err := s.q().ListPlacedAgentsByWorkRef(r.Context(), ref)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	s.answerViews(w, r, agents)
@@ -281,7 +282,7 @@ func (s *Reads) answerViews(w http.ResponseWriter, r *http.Request, agents []sto
 	agents = s.deskAgents(r, agents)
 	views, err := s.views(r.Context(), agents)
 	if err != nil {
-		s.fail(w, err)
+		s.fail(w, r, err)
 		return
 	}
 	entries := make([]workEntry, len(views))
@@ -431,8 +432,8 @@ func RegistryRelative(repo string) string {
 
 // --- helpers ---
 
-func (s *Reads) fail(w http.ResponseWriter, err error) {
-	if errors.Is(err, context.Canceled) {
+func (s *Reads) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if httpx.CallerGone(r, err) {
 		return
 	}
 	s.log().Error("a read failed", "error", err)

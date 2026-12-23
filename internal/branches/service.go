@@ -95,9 +95,13 @@ type Refusal struct {
 	Message string
 	Code    string
 	Reason  string
+	// cause is what a serverError wraps, so that the log can tell a caller
+	// who left from a failure (qits-4800).
+	cause error
 }
 
 func (r *Refusal) Error() string { return r.Message }
+func (r *Refusal) Unwrap() error { return r.cause }
 
 // AsRefusal finds a Refusal in err.
 func AsRefusal(err error) (*Refusal, bool) {
@@ -114,7 +118,8 @@ func badRequest(format string, args ...any) *Refusal {
 // failed. Its message never holds a bearer: gitmirror keeps those out of git's
 // output.
 func serverError(format string, args ...any) *Refusal {
-	return &Refusal{Status: http.StatusInternalServerError, Message: fmt.Sprintf(format, args...)}
+	err := fmt.Errorf(format, args...)
+	return &Refusal{Status: http.StatusInternalServerError, Message: err.Error(), cause: err}
 }
 
 // --- names ---
@@ -311,19 +316,19 @@ func (s *Service) Merge(ctx context.Context, repoID, source, target, result stri
 func (s *Service) mergeIntoTarget(ctx context.Context, repoID, source, target string) (MergeResult, error) {
 	mirror, err := s.Mirrors.Of(repoID)
 	if err != nil {
-		return MergeResult{}, serverError("Could not read the repository from the git host: %s", err)
+		return MergeResult{}, serverError("Could not read the repository from the git host: %w", err)
 	}
 	if err := mirror.RefreshNow(ctx); err != nil {
-		return MergeResult{}, serverError("Could not read the repository from the git host: %s", err)
+		return MergeResult{}, serverError("Could not read the repository from the git host: %w", err)
 	}
 	wt, err := mirror.Worktree(ctx, source, "refs/heads/"+target)
 	if err != nil {
-		return MergeResult{}, serverError("Git merge failed: %s", err)
+		return MergeResult{}, serverError("Git merge failed: %w", err)
 	}
 	defer func() { _ = wt.Close() }()
 	out, err := wt.MergeAndCommit(ctx, "refs/heads/"+source, "Merge "+source+" into "+target, s.Identity)
 	if err != nil {
-		return MergeResult{}, serverError("Git merge failed: %s", err)
+		return MergeResult{}, serverError("Git merge failed: %w", err)
 	}
 	output := out.Output
 	if !out.Clean {
@@ -331,11 +336,11 @@ func (s *Service) mergeIntoTarget(ctx context.Context, repoID, source, target st
 	}
 	sha, err := wt.HeadSha(ctx)
 	if err != nil {
-		return MergeResult{}, serverError("Git merge failed: %s", err)
+		return MergeResult{}, serverError("Git merge failed: %w", err)
 	}
 	pushed, err := wt.Push(ctx, gitmirror.Push(gitmirror.Branch("HEAD", target)))
 	if err != nil {
-		return MergeResult{}, serverError("Git merge failed: %s", err)
+		return MergeResult{}, serverError("Git merge failed: %w", err)
 	}
 	if !pushed.Accepted {
 		return MergeResult{}, serverError("The merge was built but the push was refused: %s", pushed.Output)
@@ -380,11 +385,11 @@ var errMoved = errors.New("the branch moved after it was checked")
 func (s *Service) deleteBranch(ctx context.Context, repoID, branch, commit string) error {
 	mirror, err := s.Mirrors.Of(repoID)
 	if err != nil {
-		return serverError("Failed to delete branch '%s': %s", branch, err)
+		return serverError("Failed to delete branch '%s': %w", branch, err)
 	}
 	out, err := mirror.DeleteBranch(ctx, branch, commit)
 	if err != nil {
-		return serverError("Failed to delete branch '%s': %s", branch, err)
+		return serverError("Failed to delete branch '%s': %w", branch, err)
 	}
 	if out.SaysMoved() {
 		s.log().Info("a branch moved after it was checked; it stays", "repository", repoID, "branch", branch, "checked", commit)

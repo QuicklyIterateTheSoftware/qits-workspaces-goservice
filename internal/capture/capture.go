@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -130,12 +131,19 @@ type refusal struct {
 	message string
 }
 
+func (r *refusal) Error() string { return r.message }
+
 func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	work, ref := i.capture(w, r)
-	if ref != nil {
-		if ref.status == http.StatusInternalServerError {
-			i.log().Error("a capture failed", "error", ref.message)
-			ref.message = "The capture could not be filed."
+	work, err := i.capture(w, r)
+	if err != nil {
+		var ref *refusal
+		if !errors.As(err, &ref) {
+			level := slog.LevelError
+			if httpx.CallerGone(r, err) {
+				level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+			}
+			i.log().Log(r.Context(), level, "a capture failed", "error", err)
+			ref = &refusal{http.StatusInternalServerError, "The capture could not be filed."}
 		}
 		apijson.Write(w, ref.status, apijson.Problem{Message: ref.message})
 		return
@@ -145,7 +153,8 @@ func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}{work})
 }
 
-func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, *refusal) {
+// capture files the ticket. Its error is a *refusal, or why it failed.
+func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, error) {
 	limit := i.MaxPayload
 	if limit <= 0 {
 		limit = DefaultMaxPayload
@@ -177,7 +186,7 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, *refusa
 	}
 	repo, found, err := i.Repositories.Find(r.Context(), repoID)
 	if err != nil {
-		return Filed{}, &refusal{http.StatusInternalServerError, err.Error()}
+		return Filed{}, err
 	}
 	if !found {
 		return Filed{}, &refusal{http.StatusNotFound, "Repository not found: " + echo(repoID)}
@@ -186,7 +195,7 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, *refusa
 		return Filed{}, &refusal{http.StatusNotFound, "Repository " + echo(repoID) + " belongs to no project"}
 	}
 	if i.Filer == nil {
-		return Filed{}, &refusal{http.StatusInternalServerError, "No ticket filer is configured"}
+		return Filed{}, errors.New("no ticket filer is configured")
 	}
 	now := time.Now
 	if i.Now != nil {
@@ -194,7 +203,7 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, *refusa
 	}
 	filed, err := i.Filer.File(r.Context(), repo.ProjectID, TitleOf(content), i.Renderer.Render(content, now()))
 	if err != nil {
-		return Filed{}, &refusal{http.StatusInternalServerError, err.Error()}
+		return Filed{}, err
 	}
 	return filed, nil
 }

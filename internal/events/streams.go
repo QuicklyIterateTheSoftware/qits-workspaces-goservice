@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
@@ -77,7 +78,11 @@ func (s *streams) workspace(w http.ResponseWriter, r *http.Request) {
 			apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + raw})
 			return
 		}
-		s.log.Error("could not read a workspace for its event stream", "workspace", id, "error", err)
+		level := slog.LevelError
+		if httpx.CallerGone(r, err) {
+			level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+		}
+		s.log.Log(r.Context(), level, "could not read a workspace for its event stream", "workspace", id, "error", err)
 		apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
 		return
 	}

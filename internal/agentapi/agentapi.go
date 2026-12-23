@@ -6,9 +6,7 @@
 package agentapi
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -20,6 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -142,7 +141,7 @@ func (h *handlers) requireRepository(r *http.Request, repositoryID string) error
 func (h *handlers) bound(next agentHandler) agentHandler {
 	return func(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		if err := h.requireAgent(r, id); err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 		next(w, r, id)
@@ -373,7 +372,7 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.s.List(r.Context(), workID, workspaceID, state, q.Get("projectId"))
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, agentList{list})
@@ -388,7 +387,7 @@ func (h *handlers) workspaceAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.s.ListLiveInWorkspace(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, agentList{list})
@@ -396,12 +395,12 @@ func (h *handlers) workspaceAgents(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) me(w http.ResponseWriter, r *http.Request) {
 	m, err := h.s.Me(r.Context(), subject(r))
-	h.answer(w, m, err)
+	h.answer(w, r, m, err)
 }
 
 func (h *handlers) get(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	a, err := h.s.Get(r.Context(), id)
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 type createRequest struct {
@@ -418,28 +417,28 @@ type createRequest struct {
 func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 	var b createRequest
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := firstRefusal(b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if b.Admin {
 		if boundDesk(r) {
-			h.fail(w, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noAdminAgent})
+			h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noAdminAgent})
 			return
 		}
-		h.fail(w, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: adminNotPorted})
+		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: adminNotPorted})
 		return
 	}
 	harness, err := harnessOf(b.Harness)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	epic := strings.EqualFold(str(b.Kind), "EPIC")
@@ -463,7 +462,7 @@ func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 		req.TicketID = b.WorkID
 	}
 	d, err := h.s.Dispatch(r.Context(), req)
-	h.answer(w, d, err)
+	h.answer(w, r, d, err)
 }
 
 func firstRefusal(b createRequest) error {
@@ -478,11 +477,11 @@ func (h *handlers) discard(w http.ResponseWriter, r *http.Request, id uuid.UUID)
 		Force bool `json:"force"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	a, err := h.s.Discard(r.Context(), id, b.Force, principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
@@ -491,15 +490,15 @@ func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		CompactFirst bool    `json:"compactFirst"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := required("text", b.Text); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.s.MayPrompt(r.Context(), id, auth.ClaimsFrom(r.Context())); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	by := principal(r)
@@ -507,22 +506,22 @@ func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) 
 		by = "an unnamed caller"
 	}
 	d, err := h.s.Deliver(r.Context(), id, *b.Text, b.CompactFirst, by)
-	h.answer(w, d, err)
+	h.answer(w, r, d, err)
 }
 
 func (h *handlers) interrupt(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	d, err := h.s.Interrupt(r.Context(), id, principal(r))
-	h.answer(w, d, err)
+	h.answer(w, r, d, err)
 }
 
 func (h *handlers) stop(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	a, err := h.s.Stop(r.Context(), id, principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) restart(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	a, err := h.s.Restart(r.Context(), id, principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 // noSystemRenewal refuses a token renewal to the system credential, which the
@@ -541,18 +540,18 @@ func systemOnly(r *http.Request) bool {
 // is {"force": bool}.
 func (h *handlers) renewToken(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	if systemOnly(r) {
-		h.fail(w, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noSystemRenewal})
+		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noSystemRenewal})
 		return
 	}
 	var b struct {
 		Force bool `json:"force"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	a, err := h.s.RenewToken(r.Context(), id, b.Force, principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) activeProcess(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
@@ -561,7 +560,7 @@ func (h *handlers) activeProcess(w http.ResponseWriter, r *http.Request, id uuid
 	if p != "" {
 		out = &p
 	}
-	h.answer(w, struct {
+	h.answer(w, r, struct {
 		TechnicalProcessID *string `json:"technicalProcessId"`
 	}{out}, err)
 }
@@ -584,7 +583,7 @@ type dispatchRequest struct {
 func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 	var b dispatchRequest
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	for _, f := range []struct {
@@ -592,7 +591,7 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 		v    *string
 	}{{"repositoryId", b.RepositoryID}, {"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
 		if err := required(f.name, f.v); err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 	}
@@ -601,21 +600,21 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err := workItem(v); err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 	}
 	if b.Admin != nil && *b.Admin {
-		h.fail(w, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: dispatchNoAdmin})
+		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: dispatchNoAdmin})
 		return
 	}
 	harness, err := harnessOf(b.Harness)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID, trimmedPtr(b.TicketID), trimmedPtr(b.EpicID)); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	req := agents.Request{RepositoryID: *b.RepositoryID, WrapperBranch: *b.WrapperBranch, WorkID: *b.WorkID,
@@ -624,7 +623,7 @@ func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
 		req.Facts = &agents.Facts{Title: b.EntityTitle, Status: b.EntityStatus, Blocked: b.EntityBlocked != nil && *b.EntityBlocked}
 	}
 	d, err := h.s.Dispatch(r.Context(), req)
-	h.answer(w, d, err)
+	h.answer(w, r, d, err)
 }
 
 func (h *handlers) delivery(w http.ResponseWriter, r *http.Request) {
@@ -634,23 +633,23 @@ func (h *handlers) delivery(w http.ResponseWriter, r *http.Request) {
 		CompactFirst bool    `json:"compactFirst"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := required("text", b.Text); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	d, err := h.s.DeliverToWork(r.Context(), *b.WorkID, *b.Text, b.CompactFirst)
-	h.answer(w, d, err)
+	h.answer(w, r, d, err)
 }
 
 func (h *handlers) blocked(w http.ResponseWriter, r *http.Request) {
@@ -661,19 +660,19 @@ func (h *handlers) blocked(w http.ResponseWriter, r *http.Request) {
 		BlockedBy   *string `json:"blockedBy"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	m, err := h.s.MarkBlocked(r.Context(), *b.WorkID, b.Blocked, cutPtr(b.BlockSource), cutPtr(b.BlockedBy))
-	h.answer(w, m, err)
+	h.answer(w, r, m, err)
 }
 
 func (h *handlers) entity(w http.ResponseWriter, r *http.Request) {
@@ -686,24 +685,24 @@ func (h *handlers) entity(w http.ResponseWriter, r *http.Request) {
 		BlockedBy   *string `json:"blockedBy"`
 	}
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if b.Blocked == nil {
-		h.fail(w, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "blocked must not be null"})
+		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "blocked must not be null"})
 		return
 	}
 	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	m, err := h.s.MarkEntity(r.Context(), *b.WorkID, agents.Facts{Title: cutPtr(b.Title), Status: cutPtr(b.Status), Blocked: *b.Blocked},
 		cutPtr(b.BlockSource), cutPtr(b.BlockedBy))
-	h.answer(w, m, err)
+	h.answer(w, r, m, err)
 }
 
 // maxRefs bounds the ids a references read takes.
@@ -721,7 +720,7 @@ func (h *handlers) references(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := h.s.Referencing(r.Context(), all)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	type entry struct {
@@ -738,9 +737,9 @@ func (h *handlers) references(w http.ResponseWriter, r *http.Request) {
 
 // --- the answers -------------------------------------------------------------------------------
 
-func (h *handlers) answer(w http.ResponseWriter, v any, err error) {
+func (h *handlers) answer(w http.ResponseWriter, r *http.Request, v any, err error) {
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, v)
@@ -748,12 +747,12 @@ func (h *handlers) answer(w http.ResponseWriter, v any, err error) {
 
 // fail answers a refusal as it is, and anything else as a 500 that names
 // nothing internal.
-func (h *handlers) fail(w http.ResponseWriter, err error) {
-	if r, ok := lifecycle.AsRefusal(err); ok {
-		app.JSON(w, r.Status, app.Problem{Message: r.Message, Code: r.Code})
+func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if ref, ok := lifecycle.AsRefusal(err); ok {
+		app.JSON(w, ref.Status, app.Problem{Message: ref.Message, Code: ref.Code})
 		return
 	}
-	if errors.Is(err, context.Canceled) {
+	if httpx.CallerGone(r, err) {
 		return
 	}
 	h.log.Error("an agent request failed", "error", err)

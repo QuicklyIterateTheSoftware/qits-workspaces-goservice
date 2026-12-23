@@ -1,11 +1,11 @@
 package branches
 
 import (
-	"context"
-	"errors"
+	"log/slog"
 	"net/http"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/reqbody"
@@ -60,7 +60,7 @@ func (h *handlers) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.s.Merge(r.Context(), r.URL.Query().Get("repositoryId"), body.Source, body.Target, body.Result)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	apijson.Write(w, http.StatusOK, res)
@@ -82,7 +82,7 @@ func (h *handlers) cleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.s.Cleanup(r.Context(), r.URL.Query().Get("repositoryId"), body.Branch); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	apijson.Write(w, http.StatusOK, struct {
@@ -110,7 +110,7 @@ func (h *handlers) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.s.Resolve(r.Context(), repoID, body.Branch, body.Target, body.Commit)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	apijson.Write(w, http.StatusOK, res)
@@ -200,15 +200,19 @@ type refusalBody struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-func (h *handlers) fail(w http.ResponseWriter, err error) {
+func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if ref, ok := AsRefusal(err); ok {
 		if ref.Status >= 500 {
-			h.s.log().Error("a branch request failed", "error", err)
+			level := slog.LevelError
+			if httpx.CallerGone(r, err) {
+				level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+			}
+			h.s.log().Log(r.Context(), level, "a branch request failed", "error", err)
 		}
 		apijson.Write(w, ref.Status, refusalBody{Message: ref.Message, Code: ref.Code, Reason: ref.Reason})
 		return
 	}
-	if errors.Is(err, context.Canceled) {
+	if httpx.CallerGone(r, err) {
 		return
 	}
 	h.s.log().Error("a branch request failed", "error", err)

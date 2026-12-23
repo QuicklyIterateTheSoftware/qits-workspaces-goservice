@@ -51,7 +51,7 @@ func (h *handlers) leader(next func(w http.ResponseWriter, r *http.Request, lead
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := person(r)
 		if p == "" {
-			h.fail(w, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocPersonOnly, Message: adhocPersonOnly})
+			h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocPersonOnly, Message: adhocPersonOnly})
 			return
 		}
 		next(w, r, p)
@@ -64,7 +64,7 @@ type adhocList struct {
 
 func (h *handlers) adhocList(w http.ResponseWriter, r *http.Request, leader string) {
 	list, err := h.s.AdhocAgents(r.Context(), leader)
-	h.answer(w, adhocList{list}, err)
+	h.answer(w, r, adhocList{list}, err)
 }
 
 type adhocCreateRequest struct {
@@ -78,42 +78,42 @@ type adhocCreateRequest struct {
 func (h *handlers) adhocCreate(w http.ResponseWriter, r *http.Request, leader string) {
 	var b adhocCreateRequest
 	if err := read(w, r, &b); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if err := required("projectId", b.ProjectID); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	if strings.TrimSpace(str(b.WorkID)) != "" {
 		if err := workItem(b.WorkID); err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 	}
 	harness, err := harnessOf(b.Harness)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	a, err := h.s.CreateAdhoc(r.Context(), agents.AdhocRequest{Leader: leader, By: principal(r), ProjectID: *b.ProjectID,
 		Name: str(b.Name), Workspace: str(b.WorkspaceID), WorkID: str(b.WorkID), Harness: harness})
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) adhocGet(w http.ResponseWriter, r *http.Request, leader string) {
 	a, err := h.s.AdhocAgent(r.Context(), leader, r.PathValue("id"))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) adhocStart(w http.ResponseWriter, r *http.Request, leader string) {
 	a, err := h.s.StartAdhoc(r.Context(), leader, r.PathValue("id"), principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) adhocStop(w http.ResponseWriter, r *http.Request, leader string) {
 	a, err := h.s.StopAdhoc(r.Context(), leader, r.PathValue("id"), principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
 
 func (h *handlers) adhocRemove(w http.ResponseWriter, r *http.Request, leader string) {
@@ -121,10 +121,10 @@ func (h *handlers) adhocRemove(w http.ResponseWriter, r *http.Request, leader st
 	if v := r.URL.Query().Get("force"); v != "" {
 		var err error
 		if force, err = strconv.ParseBool(v); err != nil {
-			h.fail(w, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "force must be true or false"})
+			h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "force must be true or false"})
 			return
 		}
 	}
 	a, err := h.s.RemoveAdhoc(r.Context(), leader, r.PathValue("id"), force, principal(r))
-	h.answer(w, a, err)
+	h.answer(w, r, a, err)
 }
