@@ -705,6 +705,30 @@ func TestAReleasedBranchOfAnOpenItemKeepsTheAgentActive(t *testing.T) {
 	}
 }
 
+// An agent that still works stays ACTIVE with the release recorded, for the
+// scheduler's pass to mark; a dropped item's does not (qits-4820).
+func TestAReleasedBranchKeepsAnAgentThatStillWorksActive(t *testing.T) {
+	for status, want := range map[string]string{"VERIFIED": store.AgentActive, "DONE": store.AgentActive, "dropped": store.AgentObsolete} {
+		t.Run(status, func(t *testing.T) {
+			f := start(t)
+			f.server.StillWorks = func(context.Context, store.AgentWorktree) bool { return true }
+			id := f.agent(t, "ticket/contract-00000001-9", store.AgentActive, status)
+			marked := 0
+			if want == store.AgentObsolete {
+				marked = 1
+			}
+			code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")
+			if code != 200 || body["resolved"] != true || len(body["agentIds"].([]any)) != marked || len(f.bus.Snapshot()) != marked {
+				t.Fatalf("%d %v, events %+v", code, body, f.bus.Snapshot())
+			}
+			a, _ := store.New(f.pool).GetAgent(context.Background(), id)
+			if a.State != want || (a.ObsoleteAt != nil) != (marked == 1) || a.BranchConsumedAt == nil || f.kicks.Load() != 1 {
+				t.Fatalf("agent %+v", a)
+			}
+		})
+	}
+}
+
 func TestABranchWithNoAgentAnswersFalseAndTearsNothingDown(t *testing.T) {
 	f := start(t)
 	code, body := f.resolve(t, f.admin, "feature")

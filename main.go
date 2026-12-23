@@ -157,7 +157,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	defer stopIngest()
 	d.Transcripts = transcripts
 	d.Waits = declared
-	d.Branches.Kick = agentsSvc.Kick
+	d.Branches.Kick, d.Branches.StillWorks = agentsSvc.Kick, agentsSvc.StillWorks
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Run(sweepCtx)

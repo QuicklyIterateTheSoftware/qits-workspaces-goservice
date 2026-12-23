@@ -61,8 +61,65 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 	}
 }
 
+const (
+	// stillWorksAtMost bounds stillWorks: a harness that hangs as BUSY, or a
+	// message nothing ever takes, does not keep an agent ACTIVE for ever.
+	stillWorksAtMost = 24 * time.Hour
+	// daemonReplays is how long after it connected a daemon may take to say
+	// again what its agents do.
+	daemonReplays = time.Minute
+)
+
+// StillWorks: the agent is in a turn, or has a message it can still hear. It
+// sets its item VERIFIED inside its own turn, so it is not OBSOLETE before
+// that is over (qits-4820); a later pass marks it.
+func (s *Service) StillWorks(ctx context.Context, a store.AgentWorktree) bool {
+	return s.stillWorks(ctx, s.q, a)
+}
+
+func (s *Service) stillWorks(ctx context.Context, q *store.Queries, a store.AgentWorktree) bool {
+	if halted(a) {
+		return false // it hears nothing until somebody starts it
+	}
+	// Times of the row, so a restart of this service does not begin anew.
+	last := a.CreatedAt
+	for _, at := range []*time.Time{a.LastActivityAt, a.SaidFirstAt, a.BranchConsumedAt} {
+		if at != nil && at.After(last) {
+			last = *at
+		}
+	}
+	if !last.Add(stillWorksAtMost).After(s.now()) {
+		return false
+	}
+	if a.PendingText != nil {
+		return true
+	}
+	if a.RunState != store.RunRunning || a.WorkspaceID == nil {
+		return false
+	}
+	if st, known := s.activity.reportedOf(a); known {
+		// Not waiting on its row: it took a message and its prompt's frame is
+		// still to come. repairStaleIdle ends that when none comes.
+		return st == ActivityBusy || (st != ActivityEnded && a.WaitingSince == nil)
+	}
+	// Its daemon has not said what it does, as after a restart of this
+	// service. The row knows whether its turn ended.
+	if a.WaitingSince != nil {
+		return false
+	}
+	if at := s.daemonSeen(*a.WorkspaceID).connectedAt; !at.IsZero() && !at.Add(daemonReplays).After(s.now()) {
+		return false // it is back, and knows of no turn
+	}
+	w, err := q.GetWorkspace(ctx, *a.WorkspaceID)
+	if err != nil {
+		return !isNoRows(err)
+	}
+	return w.Status == store.WorkspaceActive && w.RuntimeStatus == store.RuntimeRunning
+}
+
 // obsoleteReleasedClosed: an ACTIVE agent whose item is VERIFIED or DONE is
-// OBSOLETE once its branch's work was released (qits-1605).
+// OBSOLETE once its branch's work was released (qits-1605) and it no longer
+// works.
 func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 	now := s.now()
 	var out []*Obsolete
@@ -71,8 +128,17 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		for _, a := range rows {
-			if isNamed(a) {
+		for _, r := range rows {
+			if isNamed(r) || s.stillWorks(ctx, q, r) {
+				continue
+			}
+			// Read again, locked: a message may have come since.
+			a, found, err := lockAgent(ctx, q, r.ID)
+			if err != nil {
+				return err
+			}
+			if !found || a.State != store.AgentActive || a.BranchConsumedAt == nil || !isReleasedClosing(a.EntityStatus) ||
+				s.stillWorks(ctx, q, a) {
 				continue
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
@@ -120,6 +186,9 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, c := range candidates {
+		if s.stillWorks(ctx, s.q, c) {
+			continue // before the check is counted, so it comes as soon as the agent is done
+		}
 		now := s.now()
 		s.mu.Lock()
 		last, ok := s.closedBranchCheckedAt[c.ID]
@@ -141,7 +210,7 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		err = s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
 			if err != nil || !found || isNamed(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
-				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) {
+				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) || s.stillWorks(ctx, q, a) {
 				return err
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, ptr(s.now())

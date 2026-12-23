@@ -246,7 +246,9 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   (the sweep skips them whatever `keepPrefixes` says, cleanup answers 400; qits-4245). The delete names the
   commit that was checked, so a branch that moved since stays. The sweep requires `dryRun`: without it, 400
   (qits-4381). The resolution marks the agents of a
-  closed item OBSOLETE and publishes `AgentObsolete`.
+  closed item OBSOLETE and publishes `AgentObsolete`. An agent of a VERIFIED or DONE item that is in a
+  turn or has a message to hear stays ACTIVE; the first scheduler pass after that marks it, at the
+  latest 24 h after its last sign (`stillWorks`, qits-4820).
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
 - **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10

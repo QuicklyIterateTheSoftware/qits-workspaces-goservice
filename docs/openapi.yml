@@ -3775,7 +3775,9 @@ paths:
             \ — the ordinary case, and what a repeated call answers. `resolved` is\
             \ true whenever an ACTIVE agent owned the branch; `agentIds` are the agents\
             \ marked OBSOLETE by this call, the ones whose item is already closed.\
-            \ An open item's agent stays ACTIVE until the item closes."
+            \ An open item's agent stays ACTIVE until the item closes, and one that is\
+            \ in a turn or has a message to hear until that is over, unless its item is\
+            \ DROPPED."
           content:
             application/json:
               schema:

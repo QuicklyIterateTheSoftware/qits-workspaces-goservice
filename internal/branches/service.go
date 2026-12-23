@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
@@ -61,7 +62,11 @@ type Service struct {
 	// AgentService.kick does after a release resolved agents. The agent
 	// machinery (qits-3344) sets it.
 	Kick func()
-	Log  *slog.Logger
+	// StillWorks, when set, tells whether the agent is in a turn or has a
+	// message to hear, so that it is not OBSOLETE yet (qits-4820). The agent
+	// machinery sets it, and its pass marks the agent later.
+	StillWorks func(ctx context.Context, a store.AgentWorktree) bool
+	Log        *slog.Logger
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -540,17 +545,31 @@ type obsoletePayload struct {
 
 // Resolve records that a release consumed branch: every ACTIVE agent whose
 // wrapper branch it is records the release, and one whose item is already
-// closed becomes OBSOLETE and is announced (AgentObsolete). Nothing is
-// removed and no ref is written: the release already deleted the branch.
+// closed and that no longer works becomes OBSOLETE and is announced
+// (AgentObsolete). Nothing is removed and no ref is written: the release
+// already deleted the branch.
 // No agent on the branch answers resolved false, the ordinary case and what a
 // repeated call answers.
 func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit string) (Resolution, error) {
 	if strings.TrimSpace(branch) == "" {
 		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
 	}
+	working := []uuid.UUID{}
+	if s.StillWorks != nil {
+		on, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
+			RepositoryID: repoID, WrapperBranch: &branch})
+		if err != nil {
+			return Resolution{}, err
+		}
+		for _, a := range on {
+			if s.StillWorks(ctx, a) {
+				working = append(working, a.ID)
+			}
+		}
+	}
 	at := s.now().UTC()
 	rows, err := s.q().ConsumeWrapperBranch(ctx, store.ConsumeWrapperBranchParams{
-		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repoID, Branch: &branch})
+		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repoID, Branch: &branch, StillWorking: working})
 	if err != nil {
 		return Resolution{}, err
 	}
@@ -566,7 +585,7 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 		}
 	}
 	if len(open) > 0 {
-		s.log().Info(fmt.Sprintf("Release %s consumed branch '%s' of %s: agents %v stay active, their items are open",
+		s.log().Info(fmt.Sprintf("Release %s consumed branch '%s' of %s: agents %v stay active, their items are open or they still work",
 			target, branch, repoID, open))
 	}
 	if len(marked) > 0 {

@@ -117,16 +117,19 @@ type talk struct {
 	id     string
 	slot   int64
 	errors *errorLog
-	mu     sync.Mutex
-	ahead  time.Duration
+	// branches says whether the agent's branch holds nothing new; it does at first.
+	branches *noNews
+	mu       sync.Mutex
+	ahead    time.Duration
 }
 
 func newTalk(t *testing.T, old bool, change ...func(*config.Agents)) *talk {
 	t.Helper()
-	k := &talk{h: &harness{old: old, seen: map[string]bool{}}, errors: &errorLog{}}
+	k := &talk{h: &harness{old: old, seen: map[string]bool{}}, errors: &errorLog{}, branches: &noNews{}}
 	k.env = newEnvWith(t, func(s *agents.Service) {
 		s.Log = slog.New(k.errors)
 		s.SetClock(k.now)
+		s.Branches = k.branches
 	}, change...)
 	k.id, k.slot = k.placed("w-talk", "go")
 	k.daemon.on(k.h.answer)

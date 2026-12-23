@@ -785,7 +785,8 @@ func (s *Service) stampBlockTime(a *store.AgentWorktree) {
 }
 
 // ResolveReleasedBranch records that a release consumed a wrapper branch:
-// its agents whose items are closed are OBSOLETE (qits-3347's API).
+// its agents whose items are closed are OBSOLETE (qits-3347's API), one that
+// still works once it is done (obsoleteReleasedClosed).
 func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branch string, target, commit *string) (Resolution, error) {
 	if trimSpace(branch) == "" {
 		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
@@ -811,7 +812,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 				continue
 			}
 			a.BranchConsumedAt, a.ConsumedVersion, a.ConsumedCommit = &now, version, sha
-			if !isClosed(a.EntityStatus) {
+			if !isClosed(a.EntityStatus) || (!isDropped(a.EntityStatus) && s.stillWorks(ctx, q, a)) {
 				open = append(open, a.ID.String())
 			} else {
 				a.State, a.ObsoleteAt = store.AgentObsolete, &now
@@ -833,7 +834,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
 	}
 	if len(open) > 0 {
-		s.log().Info("a release consumed a branch: its agents stay active, their items are open", "branch", branch, "agents", open)
+		s.log().Info("a release consumed a branch: its agents stay active, their items are open or they still work", "branch", branch, "agents", open)
 	}
 	if len(marked) > 0 || len(open) > 0 {
 		s.Kick()

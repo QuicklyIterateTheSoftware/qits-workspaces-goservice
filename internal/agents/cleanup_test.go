@@ -41,6 +41,7 @@ func TestAReleasedBranchMakesAVerifiedItemsAgentObsoleteAndTheSweepRemovesItOnce
 	e := newEnv(t)
 	ctx := context.Background()
 	id, slot := e.placed("w-released", "go")
+	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
 	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-released", ptr("2026.101.120000"), ptr("abc"))
 	if err != nil || !r.Resolved || !slices.Equal(r.AgentIDs, []string{id}) {
@@ -84,6 +85,7 @@ func TestAnOpenItemsAgentStaysActiveAcrossAReleaseOfItsBranch(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	id, _ := e.placed("w-open", "go")
+	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
 	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-open", ptr("v1"), nil)
 	if err != nil || !r.Resolved || len(r.AgentIDs) != 0 {
@@ -108,6 +110,7 @@ func TestADispatchAfterTheReleaseClearsItsMarkAndRevivesAnObsoleteAgent(t *testi
 	e := newEnv(t)
 	ctx := context.Background()
 	id, _ := e.placed("w-revive", "go")
+	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
 	_, _ = e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-revive", ptr("v1"), nil)
 	if e.row(id).State != store.AgentObsolete {
