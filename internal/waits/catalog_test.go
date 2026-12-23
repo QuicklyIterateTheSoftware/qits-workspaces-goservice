@@ -55,8 +55,8 @@ func has(t *testing.T, s, part string) {
 func TestAnUnknownFieldIsRefusedWithTheClosestAndEveryField(t *testing.T) {
 	pEq(t, cRefused(t, "ReleaseRequestStepChanged", pEx("repositoryId", "x")),
 		"ReleaseRequestStepChanged carries no field 'repositoryId'; did you mean 'repoId'? Its fields:"+
-			" attempt, changedAt, detail, exitCode, generation, leaseId, memoryMb, oomKilled, phase, projectId,"+
-			" releaseRequestId, releaseRequestQualifiedId, repoId, sha, state, step, stepRunId, targetId, worktreeId.")
+			" attempt, changedAt, detail, exitCode, generation, jobId, leaseId, memoryMb, oomKilled, phase, pipelineId, projectId,"+
+			" projectSlug, releaseRequestId, releaseRequestQualifiedId, repoId, repoName, sha, state, step, stepRunId, targetId, targetName, worktreeId.")
 }
 
 func TestTheHintPrefersACaseOnlyDifferenceThenTheSmallestEdit(t *testing.T) {
