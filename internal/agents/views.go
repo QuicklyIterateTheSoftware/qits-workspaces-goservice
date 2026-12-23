@@ -37,6 +37,8 @@ type Agent struct {
 	WaitingSince   *time.Time `json:"waitingSince"`
 	WaitingOn      *string    `json:"waitingOn"`
 	WaitingOnSince *time.Time `json:"waitingOnSince"`
+	// MessageUnheard: a message for the agent was not heard yet, whatever it does.
+	MessageUnheard bool       `json:"messageUnheard,omitempty"`
 	LastActivityAt *time.Time `json:"lastActivityAt"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	ObsoleteAt     *time.Time `json:"obsoleteAt"`
@@ -353,7 +355,8 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Harness: a.Harness, SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: reported, WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
-			CreatedAt: a.CreatedAt, ObsoleteAt: a.ObsoleteAt, RemovedAt: a.RemovedAt,
+			MessageUnheard: a.PendingText != nil,
+			CreatedAt:      a.CreatedAt, ObsoleteAt: a.ObsoleteAt, RemovedAt: a.RemovedAt,
 			StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt, Waits: waits[a.ID],
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
 			Phase: ph.phase, PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: slotOf(a, slot),

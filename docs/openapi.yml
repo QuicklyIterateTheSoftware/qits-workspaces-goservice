@@ -80,6 +80,10 @@ components:
           type: string
         waitingOnSince:
           $ref: "#/components/schemas/Instant"
+        messageUnheard:
+          type: boolean
+          description: "True while a message for the agent was not heard yet, also while it works or is
+            stopped; `waitingOn` names the message only once the agent waits. Left out otherwise."
         lastActivityAt:
           $ref: "#/components/schemas/Instant"
         createdAt:

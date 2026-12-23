@@ -22,6 +22,7 @@
     "waitingSince": null,
     "waitingOn": null,
     "waitingOnSince": null,
+    "messageUnheard": true,
     "lastActivityAt": null,
     "createdAt": "2026-01-01T00:00:00Z",
     "obsoleteAt": null,
