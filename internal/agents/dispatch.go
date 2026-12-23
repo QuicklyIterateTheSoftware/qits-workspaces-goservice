@@ -1038,6 +1038,11 @@ func edgeConfigured(domain string) bool {
 	return d != "" && d != "local" && d != "localhost" && !strings.HasSuffix(d, ".local")
 }
 
+// deskProjectEnv tells the qits CLI in a session that it is the desk of this
+// project, so the waits it declares are the desk's, as those its token says on
+// the MCP server are, and not this agent's.
+const deskProjectEnv = "QITS_DESK_PROJECT"
+
 // agentEnv is the agent's environment: its token and its Git identity.
 func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 	env := map[string]string{}
@@ -1049,6 +1054,9 @@ func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 	}
 	if isAdhoc(a) {
 		env[guideVariantEnv] = guideVariant
+	}
+	if isProject(a) && strings.HasPrefix(deref(a.TokenKind), "desk-") {
+		env[deskProjectEnv] = deref(a.ProjectID)
 	}
 	domain := "local"
 	if d := trimSpace(s.Domain); edgeConfigured(d) {

@@ -166,4 +166,13 @@ func TestAProjectAgentStartsWithoutAWorktreeOnItsOwnSurface(t *testing.T) {
 	if req.Env["QITS_TOKEN"] != "secret-pa-desk-delivery-"+projectID {
 		t.Fatal("the desk does not run on its own token")
 	}
+	// It is told whose desk it is, so that the waits its CLI declares are the desk's; nobody else is.
+	if got := req.Env["QITS_DESK_PROJECT"]; got != projectID {
+		t.Fatalf("the desk is told it is the desk of %q", got)
+	}
+	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
+	e.pass()
+	if got, ok := e.startRequest(builder.String()).Env["QITS_DESK_PROJECT"]; ok {
+		t.Fatalf("the ui-builder is told it is the desk of %q", got)
+	}
 }
