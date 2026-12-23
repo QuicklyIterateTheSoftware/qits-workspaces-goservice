@@ -67,8 +67,13 @@ func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error
 		if a.RunState == store.RunStopped {
 			continue
 		}
-		if a.RunState != store.RunRunning || a.StartedAt == nil || a.PendingText != nil || a.WaitingSince == nil ||
-			s.now().Sub(*a.WaitingSince) < renewQuiet || !s.rests(a) {
+		// One that was only resumed and has had no turn since rests without a row that says since when.
+		since := a.WaitingSince
+		if since == nil {
+			since = a.LastActivityAt
+		}
+		if a.RunState != store.RunRunning || a.StartedAt == nil || a.PendingText != nil || since == nil ||
+			s.now().Sub(*since) < renewQuiet || !s.rests(a) {
 			return false, nil
 		}
 	}

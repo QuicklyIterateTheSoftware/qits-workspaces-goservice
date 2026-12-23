@@ -115,6 +115,21 @@ func TestAnAgentAtRestIsQuietHoweverItIsCalled(t *testing.T) {
 	}
 }
 
+// An agent that was resumed and has had no turn since is quiet by its last frame.
+func TestAResumedAgentWithoutATurnIsQuiet(t *testing.T) {
+	for _, c := range []struct {
+		last time.Duration
+		want int
+	}{{time.Hour, 1}, {time.Minute, 0}} {
+		e, _, ids := deskOn(t, olderDaemon, time.Hour)
+		e.setAgent(ids[1].String(), func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = nil, ptr(time.Now().Add(-c.last)) })
+		e.pass()
+		if len(e.life.stops) != c.want {
+			t.Fatalf("last heard %s ago: stopped %v", c.last, e.life.stops)
+		}
+	}
+}
+
 // A daemon that never says its image's version is not replaced for ever.
 func TestAProjectWorkspaceIsRenewedOncePerImage(t *testing.T) {
 	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
