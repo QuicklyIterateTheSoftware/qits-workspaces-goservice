@@ -8,7 +8,6 @@ package workspaceapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
@@ -99,7 +99,7 @@ func (h *handlers) bound(next rowHandler) rowHandler {
 		}
 		project, found, err := h.l.ProjectOf(r.Context(), id)
 		if err != nil {
-			h.fail(w, err)
+			h.fail(w, r, err)
 			return
 		}
 		if found && (project == "" || !claimMatches(c.Raw, "project", project)) {
@@ -155,7 +155,7 @@ type entry struct {
 func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 	list, err := h.l.List(r.Context(), r.URL.Query().Get("repositoryId"))
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	entries := make([]entry, len(list))
@@ -170,7 +170,7 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) get(w http.ResponseWriter, r *http.Request, id int64) {
 	ws, err := h.l.Get(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, entry{ws})
@@ -179,7 +179,7 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, id int64) {
 func (h *handlers) activeProcess(w http.ResponseWriter, r *http.Request, id int64) {
 	p, err := h.l.ActiveProcess(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, struct {
@@ -195,12 +195,12 @@ type started struct {
 func (h *handlers) ensure(w http.ResponseWriter, r *http.Request, id int64) {
 	p, err := h.l.Start(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	ws, err := h.l.Get(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, started{ws, nullable(p)})
@@ -212,18 +212,18 @@ func (h *handlers) verb(w http.ResponseWriter, r *http.Request, id int64, name s
 	run func(ctx context.Context, id int64, by string) error) {
 	affected, err := h.l.LiveAgentIDs(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	by := principal(r)
 	if err := run(r.Context(), id, by); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	h.audit(id, name, by, affected)
 	ws, err := h.l.Get(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	ws.AffectedAgentIDs = nonNil(affected)
@@ -241,19 +241,19 @@ func (h *handlers) delete(w http.ResponseWriter, r *http.Request, id int64) {
 func (h *handlers) recreate(w http.ResponseWriter, r *http.Request, id int64) {
 	affected, err := h.l.LiveAgentIDs(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	by := principal(r)
 	p, err := h.l.Recreate(r.Context(), id, by)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	h.audit(id, "recreate-container", by, affected)
 	ws, err := h.l.Get(r.Context(), id)
 	if err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, struct {
@@ -286,7 +286,7 @@ func (h *handlers) discard(w http.ResponseWriter, r *http.Request, id int64) {
 		result = *body.Result
 	}
 	if err := h.l.Discard(r.Context(), id, result); err != nil {
-		h.fail(w, err)
+		h.fail(w, r, err)
 		return
 	}
 	app.JSON(w, http.StatusOK, struct {
@@ -302,12 +302,12 @@ func (h *handlers) audit(id int64, verb, by string, affected []string) {
 
 // fail answers a lifecycle refusal as it is, and anything else as a 500
 // that names nothing internal.
-func (h *handlers) fail(w http.ResponseWriter, err error) {
-	if r, ok := lifecycle.AsRefusal(err); ok {
-		app.JSON(w, r.Status, app.Problem{Message: r.Message, Code: r.Code})
+func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if ref, ok := lifecycle.AsRefusal(err); ok {
+		app.JSON(w, ref.Status, app.Problem{Message: ref.Message, Code: ref.Code})
 		return
 	}
-	if errors.Is(err, context.Canceled) {
+	if httpx.CallerGone(r, err) {
 		return
 	}
 	h.log.Error("a workspace request failed", "error", err)

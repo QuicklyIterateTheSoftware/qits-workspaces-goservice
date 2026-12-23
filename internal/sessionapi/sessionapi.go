@@ -11,7 +11,6 @@ package sessionapi
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
@@ -564,7 +564,7 @@ func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error, id st
 	case errors.Is(err, transcripthost.ErrNoSession):
 		problem(w, http.StatusNotFound, "Agent session not found: "+cut(r.PathValue("sessionId")))
 		return
-	case errors.Is(err, context.Canceled):
+	case httpx.CallerGone(r, err):
 		return
 	}
 	h.o.Log.Error("a session or prompt request failed", "path", r.URL.Path, "error", err)

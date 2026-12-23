@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
@@ -311,7 +311,7 @@ func (r *Resolver) fail(w http.ResponseWriter, req *http.Request, err error) {
 		app.JSON(w, refused.Status, app.Problem{Message: refused.Message, Code: refused.Code})
 		return
 	}
-	if errors.Is(err, context.Canceled) {
+	if httpx.CallerGone(req, err) {
 		return
 	}
 	r.Log.Error("an id could not be resolved", "path", req.URL.Path, "error", err)

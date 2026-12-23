@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
@@ -283,7 +285,11 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 		apijson.Write(w, e.Status, apijson.Problem{Message: e.Message, Code: e.Code})
 		return
 	}
-	s.log().Error("a wait request failed", "path", r.URL.Path, "error", err)
+	level := slog.LevelError
+	if httpx.CallerGone(r, err) {
+		level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+	}
+	s.log().Log(r.Context(), level, "a wait request failed", "path", r.URL.Path, "error", err)
 	apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
 }
 
