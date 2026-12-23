@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 	// Passes run when a test asks for one (Reconcile) or a dispatch kicks.
 	settings.SweepInterval = time.Hour
 	settings.ActivitySweepInterval = time.Hour
+	settings.StandingReconcileInterval = time.Hour
 	// A turn goes out in the pass that finds it (settle_test.go has the wait).
 	settings.SettleBeforeTurn = 0
 	for _, c := range change {
@@ -94,6 +96,11 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: e.life,
 		Repositories: e.repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: log})
 	prepare(e.svc)
+	var startup *watchedProjects
+	if e.svc.Projects != nil {
+		startup = &watchedProjects{Projects: e.svc.Projects, listed: make(chan struct{})}
+		e.svc.Projects = startup
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.svc.Run(ctx)
@@ -101,8 +108,26 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 		cancel()
 		e.svc.Wait()
 	})
+	if startup != nil {
+		// The startup standing pass is over before the test begins: it retires a standing agent
+		// that a test inserts and no project declares (qits-5050). It holds the lock as it lists.
+		await(t, startup.listed, "the startup standing pass never read the project list")
+		e.svc.AwaitStandingPass()
+	}
 	e.idle()
 	return e
+}
+
+// watchedProjects closes listed at the first ListProjects.
+type watchedProjects struct {
+	agents.Projects
+	once   sync.Once
+	listed chan struct{}
+}
+
+func (p *watchedProjects) ListProjects(ctx context.Context) ([]agents.ProjectDecl, error) {
+	p.once.Do(func() { close(p.listed) })
+	return p.Projects.ListProjects(ctx)
 }
 
 // idle waits for the scheduler, the frame sink and the slot starts.
@@ -706,7 +731,9 @@ func (f *fakeProjects) Block(_ context.Context, workID, reason string) (string, 
 }
 
 func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return f.repos, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.repos), nil
 }
 
 func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
@@ -716,7 +743,7 @@ func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) 
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.decls, nil
+	return slices.Clone(f.decls), nil // a test changes its own while the service reads
 }
 
 func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID, name string) ([]agents.WorkItem, error) {
