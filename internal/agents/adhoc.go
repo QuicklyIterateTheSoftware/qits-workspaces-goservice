@@ -716,6 +716,7 @@ func (s *Service) reconcileAdhocClaims(ctx context.Context) {
 		return
 	}
 	for _, a := range rows {
+		s.sessionNameDue(a.ID) // makes good what a missed event or a failed read left
 		if _, err := s.settleStandingClaims(ctx, a, deref(a.ProjectID), deref(a.AgentName)); err != nil {
 			s.log().Warn("ad-hoc agent claim settle failed", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue
@@ -730,6 +731,9 @@ func (s *Service) reconcileAdhocClaims(ctx context.Context) {
 		} else if !sameGitRefsJSON(a.GitRefs, refs) {
 			s.syncStandingGitRefs(ctx, a, refs)
 		}
+	}
+	if len(rows) > 0 {
+		s.Kick()
 	}
 }
 

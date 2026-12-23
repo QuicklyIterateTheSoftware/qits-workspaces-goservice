@@ -141,6 +141,7 @@ type AgentWorktree struct {
 	TokenKind                *string
 	TokenContext             *string
 	TokenEntity              *string
+	SessionName              *string
 }
 
 type BranchDeliveryNotice struct {

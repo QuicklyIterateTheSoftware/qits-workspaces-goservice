@@ -236,6 +236,10 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item
   is its by the agent's id (qits-5034): a user or a later agent of the same name does not hold it, and
   a new token changes nothing. The name decides only for an assignee without an id.
+- **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
+  or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
+  the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
+  new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
 - **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
   <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
   unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was

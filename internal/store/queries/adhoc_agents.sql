@@ -14,6 +14,17 @@ returning *;
 -- name: ListActiveAdhocAgents :many
 select * from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at;
 
+-- name: SetAgentSessionName :exec
+-- The one writer of session_name: UpdateAgent leaves it alone.
+update agent_worktree set session_name = @session_name::text where id = @id;
+
+-- name: ListActiveAdhocAgentIDsByClaimedEntity :many
+-- The ad-hoc agents that hold an item or held it once.
+select distinct a.id from agent_worktree a
+join standing_agent_claim c on c.agent_id = a.id
+where a.kind = 'ADHOC' and a.state = 'ACTIVE' and c.entity_id = @entity_id::text
+order by a.id;
+
 -- name: ListLiveAdhocAgentsByLeader :many
 -- A person's own agents, newest first.
 select a.* from agent_worktree a

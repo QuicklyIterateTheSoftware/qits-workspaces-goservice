@@ -178,6 +178,8 @@ type Service struct {
 	lastRefusal            map[uuid.UUID]string
 	daemons                map[int64]daemonSeen    // the connected daemons
 	told                   map[uuid.UUID]string    // what a daemon answered last of an agent's message
+	nameDue                map[uuid.UUID]bool      // the ad-hoc agents whose session name is to be worked out
+	nameTold               map[uuid.UUID]toldName  // the session name a daemon was told last
 	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
@@ -255,6 +257,8 @@ func New(s *Service) *Service {
 	s.lastRefusal = map[uuid.UUID]string{}
 	s.daemons = map[int64]daemonSeen{}
 	s.told = map[uuid.UUID]string{}
+	s.nameDue = map[uuid.UUID]bool{}
+	s.nameTold = map[uuid.UUID]toldName{}
 	s.labelled = map[uuid.UUID]string{}
 	s.unheardRaised = map[uuid.UUID]uuid.UUID{}
 	s.lastSkip = map[uuid.UUID]string{}
@@ -341,6 +345,7 @@ func (s *Service) forget(id uuid.UUID) {
 	delete(s.pendingSince, id)
 	delete(s.factsAt, id)
 	delete(s.told, id)
+	delete(s.nameTold, id)
 }
 
 // uniqueViolation tells whether err is a unique-constraint failure (23505).

@@ -295,6 +295,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = ptr(adhocFirstTurn(qualified))
 		}
 	}
+	var name *string
+	connected := s.daemonSeen(w.ID).connectedAt
+	if isAdhoc(fresh) {
+		name = s.workOutSessionName(ctx, fresh)
+	}
 	// The text that waits goes along as a message with an id; the platform's own first turns have none.
 	begun := s.now().Truncate(time.Microsecond)
 	var message *store.AgentWorktree
@@ -312,7 +317,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	}
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
-		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID,
+		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
 		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
@@ -334,6 +339,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.noteFacts(a.ID)
 	}
 	s.mu.Lock()
+	if name != nil {
+		s.nameTold[a.ID] = toldName{*name, connected}
+	}
 	delete(s.lastRefusal, a.ID)
 	delete(s.requeued, a.ID)
 	delete(s.slotStarts, w.ID)
