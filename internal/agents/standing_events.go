@@ -26,18 +26,24 @@ const (
 
 // EntityAssignedEvent is the subset of qits-projects' EntityAssigned read for standing agents.
 type EntityAssignedEvent struct {
-	EntityID         string     `json:"entityId"`
-	ProjectID        string     `json:"projectId"`
-	Number           int64      `json:"number"`
-	QualifiedID      string     `json:"qualifiedId"`
-	Archetype        string     `json:"archetype"`
-	Title            string     `json:"title"`
-	PreviousAssignee *string    `json:"previousAssignee"`
-	Assignee         *string    `json:"assignee"`
-	ChangedBy        *string    `json:"changedBy"`
-	ChangedByName    *string    `json:"changedByName"`
-	AssignedAt       *time.Time `json:"assignedAt"`
-	NeededBy         []string   `json:"neededBy"`
+	EntityID         string  `json:"entityId"`
+	ProjectID        string  `json:"projectId"`
+	Number           int64   `json:"number"`
+	QualifiedID      string  `json:"qualifiedId"`
+	Archetype        string  `json:"archetype"`
+	Title            string  `json:"title"`
+	PreviousAssignee *string `json:"previousAssignee"`
+	Assignee         *string `json:"assignee"`
+	// USER or AGENT and the holder's id. Null for nobody, for a name from before
+	// the ids, and from a qits-projects that has none (qits-5034).
+	PreviousAssigneeType *string    `json:"previousAssigneeType"`
+	PreviousAssigneeID   *string    `json:"previousAssigneeId"`
+	AssigneeType         *string    `json:"assigneeType"`
+	AssigneeID           *string    `json:"assigneeId"`
+	ChangedBy            *string    `json:"changedBy"`
+	ChangedByName        *string    `json:"changedByName"`
+	AssignedAt           *time.Time `json:"assignedAt"`
+	NeededBy             []string   `json:"neededBy"`
 }
 
 // EntityTransitionedEvent is the subset of qits-projects' EntityTransitioned read for standing agents.
@@ -136,11 +142,36 @@ func (s *Service) standingListener() eventstream.Listener {
 	}
 }
 
-func standingMatchesAssignee(a store.AgentWorktree, value *string) bool {
-	if value == nil {
-		return false
+// assignee is who qits-projects says holds a work item.
+type assignee struct {
+	name, typ, id *string
+}
+
+func (e EntityAssignedEvent) holder() assignee {
+	return assignee{e.Assignee, e.AssigneeType, e.AssigneeID}
+}
+
+func (e EntityAssignedEvent) previousHolder() assignee {
+	return assignee{e.PreviousAssignee, e.PreviousAssigneeType, e.PreviousAssigneeID}
+}
+
+// nameAlone: the holder has no type and no id, so only the name tells who it is.
+func (h assignee) nameAlone() bool {
+	return strings.TrimSpace(deref(h.typ)) == "" && strings.TrimSpace(deref(h.id)) == ""
+}
+
+// isAgent: the holder's type and id are those of the agent with this id.
+func (h assignee) isAgent(id uuid.UUID) bool {
+	return strings.TrimSpace(deref(h.typ)) == assigneeAgent && strings.EqualFold(strings.TrimSpace(deref(h.id)), id.String())
+}
+
+// standingMatchesAssignee: a holds the item. The holder's type and id decide;
+// the name or the token subject only where there are none (qits-5034).
+func standingMatchesAssignee(a store.AgentWorktree, h assignee) bool {
+	if !h.nameAlone() {
+		return h.isAgent(a.ID)
 	}
-	v := strings.TrimSpace(*value)
+	v := strings.TrimSpace(deref(h.name))
 	if v == "" {
 		return false
 	}
@@ -315,8 +346,8 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	}
 	var moved []uuid.UUID
 	for _, agent := range roster {
-		was := standingMatchesAssignee(agent, e.PreviousAssignee)
-		is := standingMatchesAssignee(agent, e.Assignee)
+		was := standingMatchesAssignee(agent, e.previousHolder())
+		is := standingMatchesAssignee(agent, e.holder())
 		changed := false
 		if was && !is {
 			rel, err := s.releaseStandingClaimForMove(ctx, agent, entityID, at, e.ChangedBy)
@@ -360,7 +391,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 			continue
 		}
-		if standingMatchesAssignee(agent, e.Assignee) || standingMatchesAssignee(agent, e.PreviousAssignee) {
+		if standingMatchesAssignee(agent, e.holder()) || standingMatchesAssignee(agent, e.previousHolder()) {
 			continue
 		}
 		what := "was unassigned"

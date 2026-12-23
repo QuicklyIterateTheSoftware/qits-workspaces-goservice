@@ -371,7 +371,7 @@ func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) 
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	return f.decls, nil
 }
-func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
+func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }
 

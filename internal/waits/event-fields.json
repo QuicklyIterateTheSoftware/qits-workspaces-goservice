@@ -34,7 +34,8 @@
     "Since qits-3226 the wait door does not take this file alone: LiveEventFields admits a condition it refuses when a payload of that event published within qits.workspaces.waits.field-witness-window carries the path, and logs a WARN ('admitted on live evidence') naming the entry missing here. That WARN is the drift signal; transcribe what it names.",
     "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared.",
     "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject.",
-    "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged)."
+    "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged).",
+    "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events."
   ],
   "events": {
     "ReleaseRequestThreadCommented": {
@@ -530,12 +531,16 @@
       "archetype": "scalar",
       "assignedAt": "scalar",
       "assignee": "scalar",
+      "assigneeId": "scalar",
+      "assigneeType": "scalar",
       "changedBy": "scalar",
       "changedByName": "scalar",
       "claimed": "scalar",
       "entityId": "scalar",
       "number": "scalar",
       "previousAssignee": "scalar",
+      "previousAssigneeId": "scalar",
+      "previousAssigneeType": "scalar",
       "projectId": "scalar",
       "qualifiedId": "scalar",
       "status": "scalar",

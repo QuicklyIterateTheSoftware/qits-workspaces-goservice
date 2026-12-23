@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -28,8 +29,8 @@ func (p *listedProjects) ListProjects(ctx context.Context) ([]agents.ProjectDecl
 	return p.client.ListProjects(ctx)
 }
 
-func (p *listedProjects) ListAssignedWork(ctx context.Context, project, assignee string) ([]agents.WorkItem, error) {
-	return p.client.ListAssignedWork(ctx, project, assignee)
+func (p *listedProjects) ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]agents.WorkItem, error) {
+	return p.client.ListAssignedWork(ctx, project, agentID, name)
 }
 
 func (p *listedProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {

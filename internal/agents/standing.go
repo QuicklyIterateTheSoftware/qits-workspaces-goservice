@@ -377,7 +377,7 @@ func sameGitRefsJSON(stored *string, refs []string) bool {
 }
 
 func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, projectID, agentName string) (bool, error) {
-	items, err := s.Projects.ListAssignedWork(ctx, projectID, agentName)
+	items, err := s.Projects.ListAssignedWork(ctx, projectID, agent.ID, agentName)
 	if err != nil {
 		return false, err
 	}

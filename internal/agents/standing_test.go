@@ -80,7 +80,7 @@ func (p *standingProjects) Repositories(_ context.Context, projID string) ([]lif
 	return append([]lifecycle.Repository(nil), p.repos[projID]...), nil
 }
 
-func (p *standingProjects) ListAssignedWork(_ context.Context, projID, assignee string) ([]agents.WorkItem, error) {
+func (p *standingProjects) ListAssignedWork(_ context.Context, projID string, _ uuid.UUID, assignee string) ([]agents.WorkItem, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]agents.WorkItem(nil), p.assigned[projID+":"+assignee]...), nil

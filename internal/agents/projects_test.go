@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 )
 
@@ -28,7 +29,7 @@ func TestABrokenAnswerOfQitsProjectsIsAnError(t *testing.T) {
 		if got, err := c.ListProjects(ctx); err == nil {
 			t.Errorf("projects %q: %v", body, got)
 		}
-		if got, err := c.ListAssignedWork(ctx, "qits", "developer"); err == nil {
+		if got, err := c.ListAssignedWork(ctx, "qits", uuid.New(), "developer"); err == nil {
 			t.Errorf("work %q: %v", body, got)
 		}
 		if _, found, err := c.WorkItem(ctx, "qits-1"); err == nil {
@@ -118,7 +119,7 @@ func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
 	}
 	for _, body = range []string{"", "null", `{}`, `{"entities":null}`, `{"entities":[{"id":"w-1"},null]}`,
 		`{"entities":[{"id":"w-1"},{"qualifiedId":"qits-2"}]}`} {
-		if got, err := c.ListAssignedWork(ctx, "qits", "developer"); err == nil {
+		if got, err := c.ListAssignedWork(ctx, "qits", uuid.New(), "developer"); err == nil {
 			t.Errorf("work %q: %v", body, got)
 		}
 	}
@@ -126,7 +127,7 @@ func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
 	if got, err := c.ListProjects(ctx); err != nil || len(got) != 0 {
 		t.Errorf("no projects: %v %v", got, err)
 	}
-	if got, err := c.ListAssignedWork(ctx, "qits", "developer"); err != nil || len(got) != 0 {
+	if got, err := c.ListAssignedWork(ctx, "qits", uuid.New(), "developer"); err != nil || len(got) != 0 {
 		t.Errorf("no work: %v %v", got, err)
 	}
 	body = `{"entries":[` + whole + `]}`

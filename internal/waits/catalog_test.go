@@ -184,6 +184,8 @@ func TestNamedAgentStateChangedIsChecked(t *testing.T) {
 func TestEntityAssignedIsChecked(t *testing.T) {
 	cAdmitted(t, "EntityAssigned", pEx("assignee", "a"))
 	cAdmitted(t, "EntityAssigned", cHas("previousAssignee"))
+	cAdmitted(t, "EntityAssigned", pEx("assigneeType", "AGENT"), cHas("assigneeId"))
+	cAdmitted(t, "EntityAssigned", cHas("previousAssigneeType"), cHas("previousAssigneeId"))
 	has(t, cRefused(t, "EntityAssigned", pEx("assigned", "x")), "did you mean 'assignee'?")
 }
 

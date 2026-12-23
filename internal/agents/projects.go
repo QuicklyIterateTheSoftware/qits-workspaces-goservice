@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
 
@@ -23,7 +25,13 @@ type WorkItem struct {
 	Archetype   string `json:"archetype"`
 	ProjectID   string `json:"projectId"`
 	Title       string `json:"title,omitempty"`
+	// The holder; see EntityAssignedEvent.
+	Assignee     *string `json:"assignee,omitempty"`
+	AssigneeType *string `json:"assigneeType,omitempty"`
+	AssigneeID   *string `json:"assigneeId,omitempty"`
 }
+
+func (w WorkItem) holder() assignee { return assignee{w.Assignee, w.AssigneeType, w.AssigneeID} }
 
 // StandingAgentDecl is a standing agent declared in a project's project.yml
 // (returned inside GET /projects/api/projects).
@@ -75,10 +83,11 @@ type Projects interface {
 	// ListProjects lists every project with its declared standing agents. A
 	// list that is not whole is an error: what it leaves out is retired.
 	ListProjects(ctx context.Context) ([]ProjectDecl, error)
-	// ListAssignedWork lists the work items assigned to assignee in project
-	// (id or slug). A list that is not whole is an error: the claims on what
+	// ListAssignedWork lists the work items in project (id or slug) that the
+	// agent with this id holds. An item whose assignee is a name without an
+	// id (qits-5034) is the agent's when it is its name. A list that is not whole is an error: the claims on what
 	// it leaves out are released.
-	ListAssignedWork(ctx context.Context, project, assignee string) ([]WorkItem, error)
+	ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error)
 }
 
 // ProjectsClient calls qits-projects, as the Java HttpWorkItemLookup,
@@ -316,26 +325,70 @@ func (c *ProjectsClient) projects(ctx context.Context) ([]ProjectDecl, error) {
 	return out, nil
 }
 
-// ListAssignedWork lists the work items assigned to assignee in project
-// (GET /projects/api/projects/{project}/work?assignee={name}).
-func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project, assignee string) ([]WorkItem, error) {
-	if strings.TrimSpace(project) == "" || strings.TrimSpace(assignee) == "" {
+// assigneeAgent is the assigneeType of an agent.
+const assigneeAgent = "AGENT"
+
+// assignedPage is the most items qits-projects lists when asked for a limit.
+const assignedPage = 200
+
+// ListAssignedWork reads the items by the agent's id, and those by its name
+// for the ones that have a name alone (GET
+// /projects/api/projects/{project}/work?assigneeId={id} and ?assignee={name}).
+// A qits-projects from before the ids ignores assigneeId and lists everybody's
+// items: they carry no id, so none is taken, and the limit keeps that answer
+// small.
+func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error) {
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" {
 		return nil, nil
 	}
-	path := "/projects/api/projects/" + url.PathEscape(project) + "/work?assignee=" + url.QueryEscape(assignee)
+	mine := func(w WorkItem) bool { return w.holder().isAgent(agentID) }
+	byID := url.Values{"assigneeId": {agentID.String()}}
+	limited := url.Values{"assigneeId": byID["assigneeId"], "limit": {strconv.Itoa(assignedPage)}}
+	held, err := c.assignedWork(ctx, project, limited, mine)
+	if err == nil && len(held) >= assignedPage {
+		held, err = c.assignedWork(ctx, project, byID, mine) // there may be more
+	}
+	if err != nil {
+		return nil, err
+	}
+	named, err := c.assignedWork(ctx, project, url.Values{"assignee": {name}}, func(w WorkItem) bool {
+		return w.holder().nameAlone() || mine(w)
+	})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, w := range held {
+		seen[w.ID] = true
+	}
+	for _, w := range named {
+		if !seen[w.ID] {
+			held = append(held, w)
+		}
+	}
+	return held, nil
+}
+
+// assignedWork lists the project's work items that query asks for and keep
+// takes. A list that is not whole is an error.
+func (c *ProjectsClient) assignedWork(ctx context.Context, project string, query url.Values, keep func(WorkItem) bool) ([]WorkItem, error) {
 	var answer struct {
 		Entities []WorkItem `json:"entities"`
 	}
-	if err := c.do(ctx, http.MethodGet, path, nil, &answer); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/projects/api/projects/"+url.PathEscape(project)+"/work?"+query.Encode(), nil, &answer); err != nil {
 		return nil, err
 	}
 	if answer.Entities == nil {
 		return nil, errors.New("qits-projects answered the assigned work without its entities")
 	}
+	out := []WorkItem{}
 	for _, w := range answer.Entities {
 		if strings.TrimSpace(w.ID) == "" {
 			return nil, errors.New("qits-projects listed an assigned work item without its id")
 		}
+		if keep(w) {
+			out = append(out, w)
+		}
 	}
-	return answer.Entities, nil
+	return out, nil
 }

@@ -719,7 +719,7 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 	return f.decls, nil
 }
 
-func (f *fakeProjects) ListAssignedWork(_ context.Context, _, name string) ([]agents.WorkItem, error) {
+func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID, name string) ([]agents.WorkItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.assigned[name], nil

@@ -230,7 +230,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.
 - **An agent** has the branch `external/<name>`, and its name is unique in the project. Work items
-  assigned to that name are its claims, as for a standing agent: they give it Git refs and notices.
+  assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item
+  is its by the agent's id (qits-5034): a user or a later agent of the same name does not hold it, and
+  a new token changes nothing. The name decides only for an assignee without an id.
 - **The daemon** is on a machine the platform does not control. It is believed only about the agents
   of its own workspace, and the proxies open it only for its leader, `qits:system` and its own agents.
 - **Its version** (qits-4990) is the tag of the workspace image the lease was given, and a running

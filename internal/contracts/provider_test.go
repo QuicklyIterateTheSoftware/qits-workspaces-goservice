@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
@@ -406,7 +407,7 @@ func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) 
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	return []agents.ProjectDecl{{ID: projectID, Slug: "contract-qits", Name: "Contract"}}, nil
 }
-func (f *fakeProjects) ListAssignedWork(context.Context, string, string) ([]agents.WorkItem, error) {
+func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }
 

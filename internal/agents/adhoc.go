@@ -22,7 +22,7 @@ import (
 
 // Ad-hoc agents (qits-4755): a person leads them from a terminal, in a
 // workspace container on their own machine. The agent is a named agent of its
-// project, as a standing one is: work items are assigned to its name, and its
+// project, as a standing one is: work items are assigned to it, and its
 // claims, Git refs, notices and waits follow them on the same paths
 // (standing.go, standing_events.go, threads.go, deliveries.go).
 //
@@ -45,7 +45,7 @@ const adhocBranchSpace = "external/"
 
 func isAdhoc(a store.AgentWorktree) bool { return a.Kind == store.KindAdhoc }
 
-// isNamed: a standing or an ad-hoc agent, whose work is what its name is assigned.
+// isNamed: a standing or an ad-hoc agent, whose work is what it is assigned.
 func isNamed(a store.AgentWorktree) bool { return isStanding(a) || isAdhoc(a) }
 
 // refuseAdhoc keeps the verbs of the agent API off a person's own agent.
@@ -97,7 +97,7 @@ type AdhocAgent struct {
 	Workspace AdhocWorkspace  `json:"workspace"`
 }
 
-// AdhocWorkItem is an open work item assigned to the agent's name.
+// AdhocWorkItem is an open work item assigned to the agent.
 type AdhocWorkItem struct {
 	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
