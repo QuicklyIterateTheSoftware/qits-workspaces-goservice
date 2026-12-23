@@ -69,6 +69,8 @@ var entityDocs = entitydocs.Options{
 			"was given, so each is given once (qits-4036); bookkeeping no API hands out"),
 		"thread_notice": entitydocs.Technical("The review-thread comment revisions each agent was told " +
 			"of, so it is told once (qits-3639); bookkeeping no API hands out"),
+		"wait_delivery": entitydocs.Technical("How far each branch wait has accounted for its branch's " +
+			"delivery, so an outcome after a join is told, and once (qits-5060); bookkeeping no API hands out"),
 		"wait_notice": entitydocs.Technical("The joined branches each preset wait's holder was told " +
 			"of, so it is told once (qits-3651); bookkeeping no API hands out"),
 		"standing_agent_claim": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents",

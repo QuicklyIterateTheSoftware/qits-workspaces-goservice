@@ -1043,6 +1043,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WaitDelivery",
+      "table": "wait_delivery",
+      "marking": "technical",
+      "reason": "How far each branch wait has accounted for its branch's delivery, so an outcome after a join is told, and once (qits-5060); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WaitNotice",
       "table": "wait_notice",
       "marking": "technical",

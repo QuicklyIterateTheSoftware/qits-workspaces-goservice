@@ -184,6 +184,12 @@ type TranscriptUsageMessage struct {
 	RecordedAt time.Time
 }
 
+type WaitDelivery struct {
+	WaitID      uuid.UUID
+	Repository  string
+	AccountedAt time.Time
+}
+
 type WaitNotice struct {
 	WaitID     uuid.UUID
 	Repository string
