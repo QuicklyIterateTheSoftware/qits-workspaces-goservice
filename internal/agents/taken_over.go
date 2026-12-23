@@ -21,9 +21,6 @@ import (
 func takenOverText(e EntityAssignedEvent, item string) string {
 	const stop = ": stop working on it, and say on the item what you have not pushed)"
 	who := standingActor(e.ChangedByName, e.ChangedBy)
-	if uuidShaped.MatchString(who) {
-		who = "" // an id says nothing to the reader
-	}
 	to := strings.TrimSpace(deref(e.Assignee))
 	switch {
 	case to == "" && e.holder().nameAlone():
