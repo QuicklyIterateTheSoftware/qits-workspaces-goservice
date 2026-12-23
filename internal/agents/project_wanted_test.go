@@ -150,22 +150,35 @@ func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
 }
 
 // The desk's triggers and waits tell it things while it works (qits-4854): none may get lost, and
-// they are heard in the order they were said.
+// they are heard in the order they were said. The desk has to be busy here: an idle one is told a
+// message by the pass that Deliver asks for, and then has it no longer to hear (qits-4983).
 func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 	e := newEnv(t)
-	up, _ := e.wantedUp(wantDesk())
+	up, slot := e.wantedUp(wantDesk())
 	id := up["desk"].AgentID
-	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil; a.WaitingSince = nil })
+	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
 	for _, said := range []string{"first", "second", "third"} {
 		d, err := e.svc.Deliver(context.Background(), uuid.MustParse(id), said, false, "")
 		if err != nil || d.AgentID == nil {
 			t.Fatalf("%s: %+v %v", said, d, err)
 		}
+		e.idle() // the pass it asked for has run, and the desk still works
+	}
+	if turns := e.daemon.turns(); len(turns) != 0 {
+		t.Fatalf("the busy desk was told %q", turns)
 	}
 	if got := deref(e.row(id).PendingText); got != "first\n\nsecond\n\nthird" {
 		t.Fatalf("the desk still has to hear %q", got)
 	}
 	if v := e.want(wantDesk())["desk"]; !v.MessageUnheard {
 		t.Fatalf("its project reads %+v", v)
+	}
+
+	e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"first\n\nsecond\n\nthird"}) {
+		t.Fatalf("the idle desk was told %q", turns)
+	}
+	if v := e.want(wantDesk())["desk"]; v.MessageUnheard {
+		t.Fatalf("told, its project reads %+v", v)
 	}
 }
