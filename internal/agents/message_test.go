@@ -530,6 +530,51 @@ func TestAnUnheardMessageIsReportedOnce(t *testing.T) {
 	}
 }
 
+// qits-5071: a pass that reads the row before the Stop's row write counts no busy time.
+func TestTheEndOfALongTurnIsNoAlarm(t *testing.T) {
+	k := newTalk(t, false)
+	k.h.set(func(h *harness) { h.state = "HELD" })
+	k.deliver("more")
+	k.attachedStart()
+	k.later(7 * time.Minute)
+	k.pass()
+	k.on("Stop")
+	// The row as a pass reads it a moment before the sink wrote the Stop.
+	k.setAgent(k.id, func(a *store.AgentWorktree) { a.WaitingSince = nil })
+	k.pass()
+	if c := deref(k.row(k.id).AttentionCode); c == agents.AttentionMessageUnheard || k.errors.count() != 0 {
+		t.Fatalf("attention %q, %d errors", c, k.errors.count())
+	}
+}
+
+// A message the agent does not take after its turn ended still raises the alarm; idle frames do not
+// restart the clock.
+func TestAMessageUnheardAfterTheTurnStillAlarms(t *testing.T) {
+	k := newTalk(t, false)
+	k.h.set(func(h *harness) { h.state = "HELD" })
+	k.deliver("more")
+	k.attachedStart()
+	k.later(7 * time.Minute)
+	k.on("Stop")
+	for range 3 {
+		k.later(2 * time.Minute)
+		k.on("idle_prompt")
+		k.pass()
+	}
+	if c := deref(k.row(k.id).AttentionCode); c != agents.AttentionMessageUnheard || k.errors.count() != 1 {
+		t.Fatalf("attention %q, %d errors", c, k.errors.count())
+	}
+}
+
+// attachedStart leaves the message as a start leaves it that attached to the working harness: begun, typed never.
+func (k *talk) attachedStart() {
+	k.t.Helper()
+	first := k.now().Truncate(time.Microsecond)
+	k.setAgent(k.id, func(a *store.AgentWorktree) {
+		a.SaidID, a.SaidText, a.SaidFirstAt, a.SaidAt, a.SaidTries = ptr(uuid.New()), a.PendingText, &first, nil, 0
+	})
+}
+
 func TestAMessageBehindADialogOrAWorkingAgentIsNoAlarm(t *testing.T) {
 	for _, hook := range []string{"dialog", "UserPromptSubmit"} {
 		t.Run(hook, func(t *testing.T) {
