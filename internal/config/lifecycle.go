@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +29,10 @@ type Lifecycle struct {
 	// Domain is QITS_DOMAIN. A blank or local one fails every start with
 	// EDGE_PLANE_UNCONFIGURED, as in Java: no container could dial home.
 	Domain string
+	// GoModulePrefix is QITS_GO_MODULE_PREFIX, empty when unset: the prefix
+	// the sources' go.mod files carry, on a platform of another domain than
+	// theirs (qits-4823). A workspace is told it where it is not the domain's.
+	GoModulePrefix string
 	// SystemURL is qits-system's origin (QITS_SYSTEM_URL, else
 	// https://system.qits.$QITS_DOMAIN).
 	SystemURL string
@@ -72,6 +78,11 @@ type Lifecycle struct {
 	ProvisionTimeout    time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
 }
 
+// goPrefixRule is a prefix QITS_GO_MODULE_PREFIX takes, the rule of
+// qits-artifacts and qits-release: qits.<a domain of two labels or more>, as
+// every source names its modules.
+var goPrefixRule = regexp.MustCompile(`^qits(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}$`)
+
 // loadLifecycle reads the Lifecycle settings. An address that can be had
 // neither from its own setting nor from QITS_DOMAIN stops the start.
 func loadLifecycle() (Lifecycle, error) {
@@ -82,6 +93,12 @@ func loadLifecycle() (Lifecycle, error) {
 		MemoryLimit:     get("QITS_WORKSPACES_MEMORY_LIMIT", "6g"),
 		MemorySwapLimit: get("QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "8g"),
 		CPUs:            get("QITS_WORKSPACES_CPUS", ""),
+	}
+	// Set but blank is refused too: it is a value that went missing.
+	if v, ok := os.LookupEnv("QITS_GO_MODULE_PREFIX"); ok {
+		if l.GoModulePrefix = strings.TrimSpace(v); !goPrefixRule.MatchString(l.GoModulePrefix) {
+			return l, fmt.Errorf("QITS_GO_MODULE_PREFIX %q is not a module prefix such as qits.example.org", v)
+		}
 	}
 	var err error
 	if l.ImageVersion, err = imageVersion(); err != nil {

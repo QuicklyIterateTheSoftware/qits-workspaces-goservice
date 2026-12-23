@@ -976,6 +976,19 @@ func TestPlaneAndDurations(t *testing.T) {
 	}
 }
 
+// A workspace is told the Go module prefix only where it is not the domain's
+// (qits-4830).
+func TestAWorkspaceIsToldAnotherModulePrefix(t *testing.T) {
+	for prefix, told := range map[string]string{"": "", "qits.example.test": "", "qits.sources.example": "qits.sources.example"} {
+		s := lt.Settings()
+		s.GoModulePrefix = prefix
+		spec := lifecycle.ComposeSpec(s, lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, "", "")
+		if got, ok := spec.Env["QITS_GO_MODULE_PREFIX"]; got != told || ok != (told != "") || spec.Env["QITS_DOMAIN"] != "example.test" {
+			t.Errorf("prefix %q: told %q (%t)", prefix, got, ok)
+		}
+	}
+}
+
 // A daemon's cleanup check is read as Java reads it.
 func TestCleanupAnswers(t *testing.T) {
 	found := lifecycle.CleanupAnswerOf(200, []byte(`{"clean":false,"busy":true,"dirty":["invoices"],

@@ -62,6 +62,11 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository,
 		"npm_config_store_dir":                    "/caches/pnpm/store",
 		"QITS_DOMAIN":                             p.domain,
 	}
+	// Told only where it is not the domain's (qits-4830): every other
+	// platform's workspaces keep the environment they have.
+	if s.GoModulePrefix != "" && s.GoModulePrefix != "qits."+p.domain {
+		env["QITS_GO_MODULE_PREFIX"] = s.GoModulePrefix
+	}
 	if row.Token != "" {
 		env["QITS_TOKEN"] = row.Token
 		env["QITS_TOKEN_SUBJECT"] = row.TokenSubject
