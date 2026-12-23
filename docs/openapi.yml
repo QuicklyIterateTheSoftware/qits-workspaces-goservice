@@ -120,6 +120,7 @@ components:
           - WORK
           - STANDING
           - ADHOC
+          - PROJECT
         name:
           type: string
         projectId:
