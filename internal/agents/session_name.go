@@ -54,10 +54,14 @@ func sessionName(agent string, items []WorkItem, last string) string {
 		return agent
 	case len(open) == 1:
 		return itemName(agent, open[0])
-	case len(open) == 0 && last != "":
-		return last
 	case len(open) == 0 && len(items) == 1:
 		return itemName(agent, items[0])
+	case len(open) == 0: // the last open one still names it
+		for _, i := range items {
+			if i.QualifiedID != "" && strings.HasPrefix(last+" ", i.QualifiedID+" ") {
+				return itemName(agent, i)
+			}
+		}
 	}
 	return fmt.Sprintf("%s %d/%d", agent, len(items)-len(open), len(items))
 }

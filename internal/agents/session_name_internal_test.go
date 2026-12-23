@@ -21,6 +21,8 @@ func TestSessionNameSaysTheWork(t *testing.T) {
 		"several open":                       {[]WorkItem{item("qits-1", "verified "), item("qits-2", "READY"), item("qits-3", "READY")}, "qits-1 x", "fox 1/3"},
 		"every done status":                  {[]WorkItem{item("1", "VERIFIED"), item("2", "DONE"), item("3", "DROPPED"), item("4", "RESOLVED"), item("5", "OBSOLETE"), item("6", "NEW"), item("7", "NEW")}, "", "fox 5/7"},
 		"all done keeps the name":            {[]WorkItem{item("qits-1", "DONE"), item("qits-2", "VERIFIED")}, "qits-2 Fix the login", "qits-2 Fix the login"},
+		"all done at once":                   {[]WorkItem{item("qits-1", "DONE"), item("qits-2", "VERIFIED")}, "fox 0/2", "fox 2/2"},
+		"all done, its item was taken away":  {[]WorkItem{item("qits-1", "DONE"), item("qits-2", "VERIFIED")}, "qits-12 Fix the login", "fox 2/2"},
 		"all done, one item, name not known": {[]WorkItem{item("qits-1", "DONE")}, "", "qits-1 Fix the login"},
 		"all done, two items, not known":     {[]WorkItem{item("qits-1", "DONE"), item("qits-2", "DROPPED")}, "", "fox 2/2"},
 		"no title":                           {[]WorkItem{{ID: "x", QualifiedID: "qits-1"}}, "", "qits-1"},
