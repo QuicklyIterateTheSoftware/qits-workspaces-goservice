@@ -29,7 +29,9 @@ import (
 //     CONFLICTED and WITHDRAWN.
 //   - It is declared once: not while the holder already has an OPEN BRANCH
 //     wait on the branch in that repository or in every repository, whether
-//     declared by hand or here.
+//     declared by hand or here. That wait then answers for the join.
+//   - What occurred after the JOINED is news to the wait that answers for it,
+//     however late either is handled (qits-5060, joinoutcome.go).
 //   - A project agent's is cancelled when its item is DROPPED; a workspace
 //     agent's ends with its agent, which leaves ACTIVE when its item drops.
 
@@ -47,6 +49,7 @@ var itemOfBranch = regexp.MustCompile(`^(?:ticket|epic)/([A-Za-z][A-Za-z0-9-]*?-
 
 const (
 	stepJoined  = "JOINED"
+	stepMoved   = "MOVED"
 	pathAddedBy = "addedBy"
 	pathRepoID  = "repoId"
 	pathBranch  = "branch"
@@ -81,7 +84,11 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 		if javaBlank(addedBy) || javaBlank(branch) || javaBlank(repository) {
 			return nil
 		}
-		err := s.declareMembership(ctx, javaTrim(addedBy), branch, repository, repoID)
+		join := branchJoin{repository: repository, at: micros(s.now())}
+		if occurredAt != nil {
+			join.at = micros(*occurredAt)
+		}
+		err := s.declareMembership(ctx, javaTrim(addedBy), branch, repoID, join)
 		// The other waits on the request this add joined hear of it (qits-3651).
 		if j, ok := readJoined(eventID, obj); ok {
 			err = errors.Join(err, s.announceJoin(ctx, j, occurredAt))
@@ -127,31 +134,41 @@ func MembershipDeclaration(branch, repository, repoID string) (Declaration, erro
 	return d, nil
 }
 
-// covers tells whether one of the waits already waits on the branch in the
-// repository: an OPEN BRANCH wait on it there, or in every repository.
-func covers(open []store.AgentWait, branch, repository string) bool {
-	return slices.ContainsFunc(open, func(w store.AgentWait) bool {
+// covering is the one of the waits, newest first, that already waits on the
+// branch in the repository: an OPEN BRANCH wait on it there, or in every
+// repository; nil when none does. Of several it is the oldest, which hears of
+// the join's outcome first.
+func covering(open []store.AgentWait, branch, repository string) *store.AgentWait {
+	for _, w := range slices.Backward(open) {
 		if w.State != store.WaitOpen || KindOf(w.SubjectKind) != KindBranch || deref(w.SubjectRef) != branch {
-			return false
+			continue
 		}
-		sel, _ := storedSelection(w.Selection)
-		if sel == nil {
-			return false
+		subject := subjectOfWait(w)
+		if subject != nil && (subject.Repository == "" || subject.Repository == repository) {
+			return &w
 		}
-		repo := ParseSubject(sel).Repository
-		return repo == "" || repo == repository
-	})
+	}
+	return nil
 }
 
 // declareMembership declares the membership wait for whoever added the
 // branch: the ACTIVE agent whose own credential it is, or a project agent for
 // the item the branch names. Anybody else (a person, a service) holds none.
-func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repository, repoID string) error {
+// A join a wait of theirs accounts for already, open or closed, declares
+// nothing: its JOINED came twice, or after its outcome was told.
+func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID string, join branchJoin) error {
+	repository := join.repository
+	accounted, err := s.q.HolderAccountsForDelivery(ctx, store.HolderAccountsForDeliveryParams{Holder: addedBy,
+		Branch: branch, Repository: repository, At: join.at})
+	if err != nil || accounted {
+		return err
+	}
 	d, err := MembershipDeclaration(branch, repository, repoID)
 	if err != nil {
 		// A name the preset refuses (too long, a branch the ledger never follows) will not change.
 		return s.declared(err, addedBy, branch, repository)
 	}
+	d.join = &join
 	agent, err := s.q.FindActiveAgentByTokenSubject(ctx, addedBy)
 	switch {
 	case err == nil:
@@ -159,8 +176,8 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, reposi
 		if err != nil {
 			return err
 		}
-		if covers(open, branch, repository) {
-			return nil
+		if done, err := s.answerForJoin(ctx, covering(open, branch, repository), join); err != nil || done {
+			return err
 		}
 		_, err = s.Create(ctx, agent.ID, d)
 		return s.declared(err, addedBy, branch, repository)
@@ -191,8 +208,8 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, reposi
 	if err != nil {
 		return err
 	}
-	if covers(open, branch, repository) {
-		return nil
+	if done, err := s.answerForJoin(ctx, covering(open, branch, repository), join); err != nil || done {
+		return err
 	}
 	_, err = s.CreateForProjectAgent(ctx, addedBy, projectID, workID, item.QualifiedID, d)
 	return s.declared(err, addedBy, branch, repository)

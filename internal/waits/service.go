@@ -224,6 +224,9 @@ type Declaration struct {
 	// Preset is the preset that composed it (qits-3651): PresetBranch or
 	// PresetReleaseRequest; "" for a wait declared by its selection.
 	Preset string
+	// join is the add the wait answers for (qits-5060); only the listener
+	// names one.
+	join *branchJoin
 }
 
 // validated is the label a wait is stored under, once its selection and
@@ -377,6 +380,9 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 		if _, err := q.InsertWait(ctx, p); err != nil {
 			return err
 		}
+		if err := account(ctx, q, id, d.join); err != nil {
+			return err
+		}
 		// It said what it waits on: a later quiet period earns a fresh nudge.
 		row.NudgeCount = 0
 		if _, err := q.UpdateAgent(ctx, agentUpdate(row)); err != nil {
@@ -405,7 +411,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	s.hint([]placed{placedOfRow(agent)})
 	if s.isOpen(ctx, id) {
 		s.relayWaits(ctx, &agent, CauseWait)
-		s.catchUp(ctx, id, d.Selection, declaredAt)
+		s.catchUp(ctx, id, d.Selection, declaredAt, d.join)
 	}
 	if s.Agents != nil {
 		s.Agents.Reevaluate(ctx, []uuid.UUID{agentID})
@@ -501,7 +507,7 @@ func (s *Service) CreateForDesk(ctx context.Context, projectID uuid.UUID, d Decl
 		s.resolveSubject(ctx, id, micros(s.now()))
 	}
 	if s.isOpen(ctx, id) {
-		s.catchUp(ctx, id, d.Selection, declaredAt)
+		s.catchUp(ctx, id, d.Selection, declaredAt, nil)
 	}
 	return s.GetForDesk(ctx, projectID, id)
 }
@@ -604,8 +610,10 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		p.ProjectAgentSubject, p.ProjectAgentProjectID = &subject, &projectID
 		p.WorkID, p.WorkQualifiedID = &workID, &workQualifiedID
 		p.WaiterSubject = &subject
-		_, err = q.InsertWait(ctx, p)
-		return err
+		if _, err = q.InsertWait(ctx, p); err != nil {
+			return err
+		}
+		return account(ctx, q, id, d.join)
 	})
 	if err != nil {
 		return store.AgentWait{}, err
@@ -617,7 +625,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 	}
 	if s.isOpen(ctx, id) {
 		s.relayItem(ctx, workID, CauseWait)
-		s.catchUp(ctx, id, d.Selection, declaredAt)
+		s.catchUp(ctx, id, d.Selection, declaredAt, d.join)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, id)
 }
@@ -1247,7 +1255,8 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 					s.log().Warn("a wait has an unreadable selection; skipped", "wait", w.ID, "error", why)
 					return false, nil
 				}
-				if only == nil && occurredBefore(occurredAt, w.CreatedAt) {
+				old := occurredBefore(occurredAt, w.CreatedAt)
+				if old && only == nil && !answersForJoins(w) {
 					return false, nil
 				}
 				if ownComment(w, name, tree) {
@@ -1256,7 +1265,18 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 				if !selection.Matches(*sel, name, tree) {
 					return false, nil
 				}
-				if staleMatch(w, *sel, occurredAt, tree) {
+				if old && (only == nil || staleMatch(w, *sel, tree)) {
+					// From before the wait, but news all the same after the join it answers for.
+					if news, err := newsOfJoin(ctx, q, w, occurredAt, tree); err != nil {
+						return false, err
+					} else if news {
+						old = false
+					}
+				}
+				if old && only == nil {
+					return false, nil
+				}
+				if old && staleMatch(w, *sel, tree) {
 					s.log().Info("a preset wait's look-back skipped an outcome from before it", "holder", holderOf(w),
 						"label", w.Label, "event", name, "id", eventID)
 					return false, nil
@@ -1265,6 +1285,9 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 				turn := matchedTurn(w.Label, *sel, eventID, occurredAt, tree)
 				if isPreset(w) {
 					turn = s.namedOutcome(&w, *sel, tree, turn)
+				}
+				if err := accountOutcome(ctx, q, w, *sel, occurredAt, tree); err != nil {
+					return false, err
 				}
 				return true, s.closeMatched(ctx, q, &w, ptr(eventID), turn, c)
 			}()
@@ -1357,12 +1380,17 @@ func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selectio
 
 // catchUp is the look-back (qits-1668): the events of the selection's name
 // from Lookback before the declaration are matched against this one wait,
-// up to the first match. Only what still holds is replayed (qits-1677).
-func (s *Service) catchUp(ctx context.Context, waitID uuid.UUID, sel *selection.Selection, declaredAt time.Time) {
+// up to the first match. Only what still holds is replayed (qits-1677). A
+// wait that answers for an older join looks back to the join.
+func (s *Service) catchUp(ctx context.Context, waitID uuid.UUID, sel *selection.Selection, declaredAt time.Time, join *branchJoin) {
 	if sel == nil || s.Settings.Lookback <= 0 || s.Recent == nil {
 		return
 	}
-	recent, err := s.Recent.Since(ctx, sel.Event, declaredAt.Add(-s.Settings.Lookback))
+	since := declaredAt.Add(-s.Settings.Lookback)
+	if join != nil && join.at.Before(since) {
+		since = join.at
+	}
+	recent, err := s.Recent.Since(ctx, sel.Event, since)
 	if err != nil {
 		s.log().Warn("a wait could not read the recent events of its name, so it sees new ones only",
 			"wait", waitID, "event", sel.Event, "error", err)
@@ -1517,12 +1545,29 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if changed := s.applyResolution(&w, kind, read, now); changed != nil && w.AgentID != nil {
 			c.announced = append(c.announced, *changed)
 		}
-		if reachedTarget(w, kind, read) && !staleLookup(w, kind, before) {
+		reached, in := reachedTarget(w, kind, read), ""
+		broke, err := deliveryOfJoin(ctx, q, w, read.Branch)
+		if err != nil {
+			return err
+		}
+		if broke != nil && (reached || subjectOfWait(w).StatePath == pathEvery) {
+			// Everywhere never says a delivery broke, and another repository's may have broken too.
+			w.SubjectState, w.SubjectStateAt = &broke.Step, microsPtr(broke.ChangedAt)
+			reached, in = true, deliveryPlace(broke.Repository, broke.QualifiedID)
+		} else {
+			broke = nil
+			reached = reached && !staleLookup(w, kind, before)
+			in = lookedUpIn(w, read)
+		}
+		if reached {
 			s.log().Info("a wait matched on its lookup", "wait", w.ID, "label", w.Label, "kind", kind, "ref", ref,
 				"state", deref(w.SubjectState))
 			turn := lookedUpTurn(w, kind)
 			if isPreset(w) {
-				turn = withOutcome(turn, outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), lookedUpIn(w, read)))
+				turn = withOutcome(turn, outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), in))
+			}
+			if err := accountLookup(ctx, q, w, read.Branch, broke); err != nil {
+				return err
 			}
 			return s.closeMatched(ctx, q, &w, nil, turn, c)
 		}

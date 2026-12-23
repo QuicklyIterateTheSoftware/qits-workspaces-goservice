@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -19,9 +18,10 @@ import (
 //   - It never fires on an outcome that predates it. A REJECTED, CONFLICTED or
 //     FAILED (the outcomes a push or a refold leaves behind) that its lookup
 //     or its look-back finds at the declaration is old news: the waiter is
-//     waiting for the next one. A final state (FINALIZED, LIVE) still
-//     answers at once, and a final state it does not wait for (WITHDRAWN,
-//     OBSOLETE) still breaks it.
+//     waiting for the next one. For the wait that answers for an add of the
+//     branch, everything after the add is news (qits-5060, joinoutcome.go).
+//     A final state (FINALIZED, LIVE) still answers at once, and a final
+//     state it does not wait for (WITHDRAWN, OBSOLETE) still breaks it.
 //   - Its close names the outcome: the turn says which state it closed on and
 //     what that means, and ProjectAgentWaitClosed carries it as `outcome`.
 
@@ -208,9 +208,10 @@ func targetValue(sel selection.Selection, payload any) string {
 }
 
 // staleMatch tells whether a preset wait's match by an event from before its
-// declaration (its look-back) would answer an outcome that is old news.
-func staleMatch(w store.AgentWait, sel selection.Selection, occurredAt *time.Time, payload any) bool {
-	if !isPreset(w) || !occurredBefore(occurredAt, w.CreatedAt) {
+// declaration (its look-back) would answer an outcome that is old news. One
+// after the join the wait answers for is not (newsOfJoin).
+func staleMatch(w store.AgentWait, sel selection.Selection, payload any) bool {
+	if !isPreset(w) {
 		return false
 	}
 	return IsStaleOutcome(KindOf(w.SubjectKind), targetValue(sel, payload))
@@ -219,7 +220,8 @@ func staleMatch(w store.AgentWait, sel selection.Selection, occurredAt *time.Tim
 // staleLookup tells whether a preset wait's lookup, which found its subject
 // in a target state, found an outcome that is old news: a stale outcome that
 // was already the recorded state before this lookup, or was found by the
-// first lookup. A move from another recorded state into it is news.
+// first lookup. A move from another recorded state into it is news, and so is
+// one after the join the wait answers for (deliveryOfJoin).
 func staleLookup(w store.AgentWait, kind string, before *string) bool {
 	if !isPreset(w) || w.SubjectState == nil || !IsStaleOutcome(kind, *w.SubjectState) {
 		return false
