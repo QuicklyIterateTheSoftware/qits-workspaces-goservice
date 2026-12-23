@@ -1,0 +1,14 @@
+[
+  {
+    "agentId": "00000000-0000-4000-8000-0000000000a1",
+    "name": "desk",
+    "surface": "project.work",
+    "runState": "RUNNING",
+    "sessionId": "00000000-0000-4000-8000-0000000000d1",
+    "commandId": "00000000-0000-4000-8000-0000000000a3",
+    "tokenSubject": "tok-desk-delivery-contract",
+    "workspaceRowId": 1,
+    "waitingSince": null,
+    "startRefusal": null
+  }
+]

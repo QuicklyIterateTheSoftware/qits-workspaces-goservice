@@ -135,8 +135,10 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if len(want.Agents) == 0 {
 		s.stopProjectSlot(ctx, want.RepositoryID)
 	}
+	// Read before the scheduler is woken, so the answer is what the statement made of them.
+	out, err := s.ProjectAgentsOf(ctx, projectID)
 	s.Kick()
-	return s.ProjectAgentsOf(ctx, projectID)
+	return out, err
 }
 
 // ProjectAgentsOf are the project agents of projectID.

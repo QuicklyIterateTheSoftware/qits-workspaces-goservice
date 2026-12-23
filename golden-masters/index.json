@@ -3458,6 +3458,90 @@
           }
         }
       ]
+    },
+    {
+      "name": "a project with no agents of its own",
+      "slug": "a-project-with-no-agents-of-its-own",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putProjectAgents",
+          "method": "PUT",
+          "path": "/workspaces/api/projects/{projectId}/agents",
+          "body": {
+            "projectSlug": "contract",
+            "repositoryId": "{repositoryId}",
+            "agents": [
+              {
+                "name": "desk",
+                "surface": "project.work",
+                "state": "RUNNING",
+                "token": {
+                  "kind": "desk-delivery",
+                  "context": "{projectId}"
+                },
+                "sessionId": "00000000-0000-4000-8000-0000000000d1"
+              },
+              {
+                "name": "refinement-contract-9",
+                "surface": "epic.chat",
+                "state": "STOPPED",
+                "token": {
+                  "kind": "refinement",
+                  "context": "7",
+                  "entity": "00000000-0000-4000-8000-000000000001"
+                }
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-project-with-no-agents-of-its-own/putProjectAgents.json",
+          "frozen": {
+            "ids": [
+              "$[*].agentId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with a running desk",
+      "slug": "a-project-with-a-running-desk",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listProjectAgents",
+          "method": "GET",
+          "path": "/workspaces/api/projects/{projectId}/agents",
+          "status": 200,
+          "file": "a-project-with-a-running-desk/listProjectAgents.json",
+          "frozen": {
+            "ids": [
+              "$[*].agentId",
+              "$[*].sessionId",
+              "$[*].commandId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [
+              "$[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

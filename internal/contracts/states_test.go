@@ -94,6 +94,26 @@ func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed
 
 // stateSetups are the states by their slug.
 var stateSetups = map[string]stateSetup{
+	"a-project-with-no-agents-of-its-own": seed(func(testing.TB, *backend) {}),
+	"a-project-with-a-running-desk": seed(func(t testing.TB, b *backend) {
+		ctx := context.Background()
+		slot, err := b.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: wrapperRepo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.exec(t, `update workspace set runtime_status = 'RUNNING' where id = $1`, slot.ID)
+		b.rowIDs = append(b.rowIDs, slot.ID)
+		if _, err := b.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{
+			ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract"),
+			AgentName: ptr("desk"), Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr(projectID),
+			SessionID: ptr(sessionID), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		b.exec(t, `update agent_worktree set run_state = 'RUNNING', workspace_id = $1, placed_at = now(), command_id = $2,
+			commissioned_token_id = 'tok-1', commissioned_token = 'secret', commissioned_token_subject = 'tok-desk-delivery-contract'
+			where id = $3`, slot.ID, agentRemoved, agentActive)
+	}),
 	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
 		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})
 		if err != nil {
