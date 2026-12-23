@@ -35,6 +35,7 @@ const (
 	msgAgentNotYours = "Not permitted to reach this agent."
 	msgNoRoute       = "No such agent route"
 	msgNoAgent       = "No agent here."
+	msgMethod        = "Method not allowed"
 	msgWaiting       = "The agent is waiting for a workspace"
 	msgAgentLookup   = "Agent lookup failed."
 )

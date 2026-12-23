@@ -27,6 +27,7 @@ const (
 	kindLog                  // log: any command's log, on a live workspace
 	kindWorktree             // files[/…], detection, component-map: the agent's worktree
 	kindRefine               // prompt-refinements: the container's harness rewrites a draft
+	kindImage                // POST images: a person pastes an image into the agent's terminal
 )
 
 func (k kind) webSocket() bool    { return k == kindTerminal || k == kindChat }
@@ -46,6 +47,8 @@ func targetOf(rest string, upgrade bool) (kind, bool) {
 		return kindWorktree, !upgrade
 	case "prompt-refinements":
 		return kindRefine, !upgrade
+	case "images":
+		return kindImage, !upgrade
 	}
 	if !upgrade && strings.HasPrefix(rest, "files/") && cleanSegments(rest) {
 		return kindWorktree, true
@@ -72,6 +75,7 @@ func cleanSegments(escaped string) bool {
 //   - log: commands/<command>/log, any command of the agent
 //   - files[/…], detection, component-map: agent-worktrees/<agent>/…
 //   - prompt-refinements: prompt-refinements
+//   - POST images: agent-worktrees/<agent>/images, for those who may open the terminal
 //
 // qits:system, qits:admin and qits:admin-agent reach every agent. A qits:agent caller reaches its
 // own agent (its subject is the agent's token subject). qits:desk and qits:desk-admin read the
@@ -90,6 +94,11 @@ func (p *Proxies) Agent() http.Handler {
 		k, ok := targetOf(sub, upgrade)
 		if !ok {
 			respond(w, http.StatusNotFound, msgNoRoute)
+			return
+		}
+		if k == kindImage && r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			respond(w, http.StatusMethodNotAllowed, msgMethod)
 			return
 		}
 		claims := auth.ClaimsFrom(r.Context())
@@ -160,7 +169,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		return
 	}
 	if (k.needsRunning() && !running) ||
-		(k != kindWorktree && k != kindRefine && agent.CommandID == nil) {
+		(k != kindWorktree && k != kindImage && k != kindRefine && agent.CommandID == nil) {
 		notRunning(w, agent)
 		return
 	}
@@ -177,7 +186,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		path = base + "chat/commands/" + command
 	case kindLog:
 		path = base + "commands/" + command + "/log"
-	case kindWorktree:
+	case kindWorktree, kindImage:
 		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
 	case kindRefine:
 		path = base + "prompt-refinements"

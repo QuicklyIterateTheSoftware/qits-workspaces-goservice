@@ -2003,6 +2003,22 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "uploadAgentImage",
+          "method": "POST",
+          "path": "/workspaces/agent/{agentId}/images",
+          "contentType": "image/png",
+          "bodyBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "status": 409,
+          "file": "an-agent-waiting-for-a-workspace-slot/uploadAgentImage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2749,6 +2765,22 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "uploadAgentImage",
+          "method": "POST",
+          "path": "/workspaces/agent/{agentId}/images",
+          "contentType": "image/png",
+          "bodyBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "status": 404,
+          "file": "no-agent-with-that-id/uploadAgentImage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3049,6 +3081,24 @@
             "ids": [],
             "instants": [],
             "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "uploadAgentImage",
+          "method": "POST",
+          "path": "/workspaces/agent/{agentId}/images",
+          "contentType": "image/png",
+          "bodyBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "status": 201,
+          "file": "a-workspace-slot-with-its-daemon-connected/uploadAgentImage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.path"
+            ],
             "numbers": [],
             "listFilteredTo": null
           }

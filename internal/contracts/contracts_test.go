@@ -115,6 +115,8 @@ func TestRoles(t *testing.T) {
 			// The route admits the desk for its reads; the handler refuses the rest, once it found the agent.
 			"writeAgentDaemon qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			"writeAgentDaemon qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"uploadAgentImage qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"uploadAgentImage qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			"sweepBranches qits:desk":          "the desk may only rehearse the sweep, and the recorded one deletes",
 			"sweepBranches qits:desk-admin":    "the desk may only rehearse the sweep, and the recorded one deletes",
 		},

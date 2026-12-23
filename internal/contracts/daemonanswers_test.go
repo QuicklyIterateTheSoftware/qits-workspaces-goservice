@@ -86,7 +86,16 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 			t.Fatalf("the daemon's golden masters have no state %q", name)
 		}
 	}
+	// The daemon's golden masters in go.mod are from before its images route (qits-5041). Once they
+	// record uploadAgentImage, its answer is read from them like the others.
+	images := fmt.Sprintf("POST /workspaces/container/%d/agent-worktrees/%s/images", row, agentActive)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method+" "+r.URL.RequestURI() == images {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(w, `{"path":"/var/tmp/qits-agent-images/%s/00000000-0000-4000-8000-000000000101.png"}`, agentActive)
+			return
+		}
 		rec, ok := recorded[r.Method+" "+r.URL.RequestURI()]
 		body, _ := io.ReadAll(r.Body)
 		if !ok || !sameJSON(rec.body, body) {

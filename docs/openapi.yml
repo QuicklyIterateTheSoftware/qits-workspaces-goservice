@@ -514,6 +514,14 @@ components:
       enum:
       - CLAUDE
       - KIMI
+    AgentImage:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: The image's absolute path in the agent's container.
     AgentLaunch:
       type: string
       enum:
@@ -5773,6 +5781,91 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:desk
+        - qits:agent
+  /workspaces/agent/{agentId}/images:
+    post:
+      summary: Store an image that a person pastes into the agent's terminal
+      description: |
+        The daemon of the agent's slot stores the image and answers its path in the container, to
+        paste into the prompt. Whoever may open the agent's terminal may call it. The body is the
+        image itself, at most 20 MB (20971520 bytes). Its first bytes say whether it is a PNG or a
+        JPEG. An agent keeps its 50 newest images, and they go with the agent.
+
+        A daemon from before this operation answers `404` with the message `No such endpoint` and no
+        `code`. Without an agent, the message is another one or there is a `code`.
+      operationId: uploadAgentImage
+      parameters:
+      - name: agentId
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          image/png: {}
+          image/jpeg: {}
+      responses:
+        "201":
+          description: The image is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentImage"
+        "400":
+          description: The body is empty, or neither a PNG nor a JPEG.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, the daemon has not started it, or the daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent, the desk, or for an ad-hoc agent anyone but its
+            leader and the platform.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The image is larger than 20 MB.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
         - qits:agent
   /workspaces/agent/{agentId}/files:
     get:

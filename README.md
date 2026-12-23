@@ -154,7 +154,10 @@ Who reaches what, beyond the roles:
 - **Container proxy**: `qits:system`, `qits:admin` and `qits:admin-agent` any workspace; an agent
   the workspace bound to its subject, or the one its live agent runs in.
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
-  WebSocket.
+  WebSocket. `POST …/images` (a person pastes an image into the terminal, qits-5041) is for those who
+  may open the terminal. The daemon checks the image: at most 20 MB, a PNG or a JPEG. An older daemon
+  answers it 404 with the message `No such endpoint`; a missing agent is another message or has a
+  `code`.
 - **No Origin check** on the control socket or the tunnel, as in Java. The daemon sends Origin
   `https://<the host it dialled>`, and behind the edge Host was the service's own address, so the
   check refused every daemon (qits-3342).
