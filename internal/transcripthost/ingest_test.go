@@ -435,18 +435,26 @@ func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {
 	if _, err := reads.AgentSessions(t.Context(), uuid.New()); !errors.Is(err, transcripthost.ErrNoAgent) {
 		t.Fatalf("an unknown agent: %v", err)
 	}
-	ws, err := reads.WorkspaceSessions(t.Context(), row)
+	_, agents, err := reads.WorkspaceAgents(t.Context(), row)
+	if err != nil || len(agents) != 2 {
+		t.Fatalf("%+v %v", agents, err)
+	}
+	ws, err := reads.SessionsOf(agents)
 	if err != nil || len(ws) != 1 {
 		t.Fatalf("%+v %v", ws, err)
 	}
-	if _, err := reads.WorkspaceArchive(t.Context(), row, "never-shipped"); !errors.Is(err, transcripthost.ErrNoSession) {
+	if _, err := reads.ArchiveHolding(agents, "never-shipped"); !errors.Is(err, transcripthost.ErrNoSession) {
 		t.Fatal(err)
 	}
-	if _, err := reads.WorkspaceSessions(t.Context(), 9999); !errors.Is(err, transcripthost.ErrNoWorkspace) {
+	if _, _, err := reads.WorkspaceAgents(t.Context(), 9999); !errors.Is(err, transcripthost.ErrNoWorkspace) {
 		t.Fatal(err)
 	}
 	// A workspace with no agents answers no sessions.
-	if s, err := reads.WorkspaceSessions(t.Context(), slot(t, db)); err != nil || s == nil || len(s) != 0 {
+	_, none, err := reads.WorkspaceAgents(t.Context(), slot(t, db))
+	if err != nil || len(none) != 0 {
+		t.Fatalf("%+v %v", none, err)
+	}
+	if s, err := reads.SessionsOf(none); err != nil || s == nil || len(s) != 0 {
 		t.Fatalf("%+v %v", s, err)
 	}
 }

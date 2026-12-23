@@ -37,6 +37,11 @@ func Bound(r *http.Request) bool {
 	return (c.HasRole(RoleDesk) || c.HasRole(RoleDeskAdmin)) && !slices.ContainsFunc(unbound, c.HasRole)
 }
 
+// Unbound tells whether the caller holds a role that reads every project.
+// Where agents are admitted beside the desk, bind every caller this is false
+// for: a role nobody thought of is then bound too.
+func Unbound(r *http.Request) bool { return HasAnyRole(r, unbound...) }
+
 // InProject tells whether the caller's token names project in its project
 // claim. An empty project matches nothing: the binding fails closed.
 func InProject(r *http.Request, project string) bool {

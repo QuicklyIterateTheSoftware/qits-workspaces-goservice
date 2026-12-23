@@ -5,8 +5,9 @@
 // are the route table's (internal/api); this package adds the desk binding and the bodies.
 //
 // Who may do what, beyond the roles: a delivery desk writes a draft or an image only of an agent
-// of its own project. Every reader reads any agent's draft, images and sessions, as in Java (the
-// owner's ruling on qits-1575: an agent reads any agent's sessions and transcripts).
+// of its own project, and every reader reads any agent's draft and images, as in Java. Sessions and
+// transcripts are read by admin, admin-agent and system of every project, and by everybody else,
+// an agent and the desk, only of the project their token names (qits-4739).
 package sessionapi
 
 import (
@@ -17,17 +18,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -51,7 +50,7 @@ type Options struct {
 	Prompts *prompts.Service
 	// Transcripts is the transcript store the session routes read.
 	Transcripts *transcripthost.Store
-	// Repositories names an agent's project, for the desk binding.
+	// Repositories names an agent's project, for the desk binding and the session reads.
 	Repositories lifecycle.Repositories
 	Log          *slog.Logger
 }
@@ -116,7 +115,7 @@ type sessionsAnswer struct {
 }
 
 func (h *handlers) agentSessions(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
+	id, ok := h.readableAgent(w, r)
 	if !ok {
 		return
 	}
@@ -129,7 +128,7 @@ func (h *handlers) agentSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) agentTranscript(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
+	id, ok := h.readableAgent(w, r)
 	if !ok {
 		return
 	}
@@ -142,26 +141,26 @@ func (h *handlers) agentTranscript(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) workspaceSessions(w http.ResponseWriter, r *http.Request) {
-	id, ok := rowID(w, r)
+	agents, ok := h.readableAgents(w, r)
 	if !ok {
 		return
 	}
-	sessions, err := h.reads.WorkspaceSessions(r.Context(), id)
+	sessions, err := h.reads.SessionsOf(agents)
 	if err != nil {
-		h.fail(w, r, err, strconv.FormatInt(id, 10))
+		h.fail(w, r, err, "")
 		return
 	}
 	app.JSON(w, http.StatusOK, sessionsAnswer{Sessions: utc(sessions)})
 }
 
 func (h *handlers) workspaceTranscript(w http.ResponseWriter, r *http.Request) {
-	id, ok := rowID(w, r)
+	agents, ok := h.readableAgents(w, r)
 	if !ok {
 		return
 	}
-	archive, err := h.reads.WorkspaceArchive(r.Context(), id, r.PathValue("sessionId"))
+	archive, err := h.reads.ArchiveHolding(agents, r.PathValue("sessionId"))
 	if err != nil {
-		h.fail(w, r, err, strconv.FormatInt(id, 10))
+		h.fail(w, r, err, "")
 		return
 	}
 	h.transcript(w, r, archive)
@@ -505,21 +504,12 @@ func (h *handlers) deleteImage(w http.ResponseWriter, r *http.Request) {
 
 // --- the desk binding (Java DeskBinding.requireAgent) --------------------------------------
 
-const (
-	roleDesk      = "qits:desk"
-	roleDeskAdmin = "qits:desk-admin"
-	ownProject    = "The delivery desk may act only within its own project."
-)
-
-var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
-
 // bound refuses a delivery desk acting on an agent of another project: a caller with qits:desk
 // or qits:desk-admin and none of admin, admin-agent and system may write only for an agent whose
 // repository is in its token's project. An unknown agent is left to the route's 404; an agent
 // whose project cannot be read counts as another's.
 func (h *handlers) bound(w http.ResponseWriter, r *http.Request, id uuid.UUID) bool {
-	c := auth.ClaimsFrom(r.Context())
-	if c == nil || !(c.HasRole(roleDesk) || c.HasRole(roleDeskAdmin)) || slices.ContainsFunc(unbound, c.HasRole) {
+	if !desk.Bound(r) {
 		return true
 	}
 	a, err := h.q.GetAgent(r.Context(), id)
@@ -530,36 +520,101 @@ func (h *handlers) bound(w http.ResponseWriter, r *http.Request, id uuid.UUID) b
 		h.fail(w, r, err, "")
 		return false
 	}
-	project := ""
-	if a.RepositoryID != "" && h.o.Repositories != nil {
-		if repo, found, err := h.o.Repositories.Find(r.Context(), a.RepositoryID); err == nil && found {
-			project = repo.ProjectID
-		}
-	}
-	if project == "" || !claimMatches(c.Raw, "project", project) {
-		problem(w, http.StatusForbidden, ownProject)
+	if !desk.InProject(r, h.projectOfRepository(r, a.RepositoryID)) {
+		problem(w, http.StatusForbidden, desk.OwnProject)
 		return false
 	}
 	return true
 }
 
-// claimMatches tells whether the validated token's claim name is value, or holds it.
-func claimMatches(raw, name, value string) bool {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
-		return false
+// projectOfRepository is the project the registry puts the repository in, "" when it cannot say.
+func (h *handlers) projectOfRepository(r *http.Request, id string) string {
+	if id == "" || h.o.Repositories == nil {
+		return ""
 	}
-	switch v := claims[name].(type) {
-	case string:
-		return v == value
-	case []any:
-		for _, e := range v {
-			if s, ok := e.(string); ok && s == value {
-				return true
-			}
+	repo, found, err := h.o.Repositories.Find(r.Context(), id)
+	if err != nil || !found {
+		return ""
+	}
+	return repo.ProjectID
+}
+
+// --- whose sessions a caller reads (qits-4739) ---------------------------------------------
+
+const ownSessions = "Agent sessions may be read only within the caller's own project."
+
+// projectOf is the project an agent belongs to: the one its row names, else its repository's.
+func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
+	if a.ProjectID != nil {
+		return *a.ProjectID
+	}
+	return ofRepository(a.RepositoryID)
+}
+
+// readableAgent is the {id} of an agent whose sessions the caller may read: any agent for admin,
+// admin-agent and system, else one of the project its token names. Nothing of the archive is
+// touched before this.
+func (h *handlers) readableAgent(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, ok := agentID(w, r)
+	if !ok || desk.Unbound(r) {
+		return id, ok
+	}
+	a, err := h.q.GetAgent(r.Context(), id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = transcripthost.ErrNoAgent
+	}
+	if err != nil {
+		h.fail(w, r, err, id.String())
+		return uuid.Nil, false
+	}
+	if !desk.InProject(r, projectOf(a, func(repo string) string { return h.projectOfRepository(r, repo) })) {
+		problem(w, http.StatusForbidden, ownSessions)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// readableAgents are the agents of the history row {id} whose sessions the caller may read. The
+// row must be of the caller's project, and so must each agent: a repository can move to another
+// project, and an agent that names its own project stays with the old one.
+func (h *handlers) readableAgents(w http.ResponseWriter, r *http.Request) ([]store.AgentWorktree, bool) {
+	id, ok := rowID(w, r)
+	if !ok {
+		return nil, false
+	}
+	row, agents, err := h.reads.WorkspaceAgents(r.Context(), id)
+	if err != nil {
+		h.fail(w, r, err, strconv.FormatInt(id, 10))
+		return nil, false
+	}
+	if desk.Unbound(r) {
+		return agents, true
+	}
+	asked := map[string]string{} // each repository is looked up once
+	ofRepository := func(repo string) string {
+		project, ok := asked[repo]
+		if !ok {
+			project = h.projectOfRepository(r, repo)
+			asked[repo] = project
+		}
+		return project
+	}
+	if !desk.InProject(r, ofRepository(row.RepositoryID)) {
+		problem(w, http.StatusForbidden, ownSessions)
+		return nil, false
+	}
+	own := []store.AgentWorktree{}
+	for _, a := range agents {
+		project := projectOf(a, ofRepository)
+		if blank(project) { // it cannot be told whose this agent is
+			problem(w, http.StatusForbidden, ownSessions)
+			return nil, false
+		}
+		if desk.InProject(r, project) {
+			own = append(own, a)
 		}
 	}
-	return false
+	return own, true
 }
 
 // --- answers ---------------------------------------------------------------------------------

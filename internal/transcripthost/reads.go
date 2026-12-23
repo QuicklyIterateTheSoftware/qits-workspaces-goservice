@@ -42,13 +42,22 @@ func (r Reads) AgentArchive(ctx context.Context, agentID uuid.UUID) (Archive, er
 	return r.archive(agentID)
 }
 
-// WorkspaceSessions are the sessions of the workspace's agents, agent by agent in the order they
-// were created. ErrNoWorkspace when there is no such row, of any status.
-func (r Reads) WorkspaceSessions(ctx context.Context, rowID int64) ([]Session, error) {
-	agents, err := r.agentsOf(ctx, rowID)
-	if err != nil {
-		return nil, err
+// WorkspaceAgents are the workspace row, of any status, and its agents in the order they were
+// created. ErrNoWorkspace when there is no such row. The caller picks whose sessions it serves.
+func (r Reads) WorkspaceAgents(ctx context.Context, rowID int64) (store.Workspace, []store.AgentWorktree, error) {
+	w, err := r.Queries.GetWorkspace(ctx, rowID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.Workspace{}, nil, ErrNoWorkspace
 	}
+	if err != nil {
+		return store.Workspace{}, nil, err
+	}
+	agents, err := r.Queries.ListAgentsByWorkspace(ctx, rowID)
+	return w, agents, err
+}
+
+// SessionsOf are the sessions of the agents, agent by agent.
+func (r Reads) SessionsOf(agents []store.AgentWorktree) ([]Session, error) {
 	sessions := []Session{}
 	for _, a := range agents {
 		archive, err := r.archive(a.ID)
@@ -60,13 +69,9 @@ func (r Reads) WorkspaceSessions(ctx context.Context, rowID int64) ([]Session, e
 	return sessions, nil
 }
 
-// WorkspaceArchive is the directory of the workspace's agent that holds the session.
-// ErrNoWorkspace when there is no such row; ErrNoSession when no agent of it holds the session.
-func (r Reads) WorkspaceArchive(ctx context.Context, rowID int64, sessionID string) (Archive, error) {
-	agents, err := r.agentsOf(ctx, rowID)
-	if err != nil {
-		return Archive{}, err
-	}
+// ArchiveHolding is the directory of the one of the agents that holds the session. ErrNoSession
+// when none does.
+func (r Reads) ArchiveHolding(agents []store.AgentWorktree, sessionID string) (Archive, error) {
 	for _, a := range agents {
 		archive, err := r.archive(a.ID)
 		if err != nil {
@@ -77,15 +82,6 @@ func (r Reads) WorkspaceArchive(ctx context.Context, rowID int64, sessionID stri
 		}
 	}
 	return Archive{}, ErrNoSession
-}
-
-func (r Reads) agentsOf(ctx context.Context, rowID int64) ([]store.AgentWorktree, error) {
-	if _, err := r.Queries.GetWorkspace(ctx, rowID); errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNoWorkspace
-	} else if err != nil {
-		return nil, err
-	}
-	return r.Queries.ListAgentsByWorkspace(ctx, rowID)
 }
 
 func (r Reads) archive(agentID uuid.UUID) (Archive, error) {

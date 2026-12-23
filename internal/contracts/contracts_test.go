@@ -89,9 +89,10 @@ func TestOpenAPI(t *testing.T) {
 
 // TestRoles holds the roles docs/openapi.yml names to the running service. A role alone is minted
 // with what its real token carries: the desk's its project, an agent's the subject the states
-// commission.
+// commission, with the project of the state's agents: sessions answer only within it (qits-4739).
 func TestRoles(t *testing.T) {
 	p := newFront(t)
+	agentProject := projectAgentProject
 	// The refusals are asked before the check sets a state up.
 	if _, err := p.setUp(t, "a configured workspace image"); err != nil {
 		t.Fatal(err)
@@ -102,12 +103,16 @@ func TestRoles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			agentProject = projectAgentProject
+			if state == "a resolved workspace slot with an archived agent session" {
+				agentProject = projectID
+			}
 			return params
 		}},
 		Authorization: func(t *testing.T, roles ...string) string {
 			claims := map[string]any{"sub": contractCaller, "project": projectID, "credential_type": "cli"}
 			if slices.Equal(roles, []string{api.Agent}) {
-				claims["context_kind"], claims["project"] = "project-agent", projectAgentProject
+				claims["context_kind"], claims["project"] = "project-agent", agentProject
 			}
 			return "Bearer " + p.idp.MintWith(t, claims, roles...)
 		},

@@ -307,7 +307,12 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   content answers `nosniff` and `no-cache`.
 - **The desk binding**: a caller with `qits:desk` or `qits:desk-admin` and none of admin,
   admin-agent and system writes only for an agent of its token's `project` (403). Every reader
-  reads any agent's draft, images and sessions (owner ruling on qits-1575).
+  reads any agent's draft and images.
+- **Who reads sessions and transcripts** (qits-4739): admin, admin-agent and system those of every
+  project; everybody else, an agent and the desk, only those of its token's `project`, else 403. An
+  agent's project is the one its row names (`project_id`), else its repository's. A token without a
+  project, or a project that cannot be looked up, is 403 too. The history's routes check the
+  workspace's repository, then leave out an agent of another project.
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
   `<root>/<agentId>/<sessionId>/subagents/agent-<id>.jsonl`. A daemon's `TranscriptChunk` is
   written only for an agent of the workspace whose socket it came on, only when its offset is the

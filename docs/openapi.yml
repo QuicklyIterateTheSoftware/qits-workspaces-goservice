@@ -3658,7 +3658,8 @@ paths:
           started and ended, its messages and its subagents."
         notes:
         - "`qits agents transcript <agent> <session>` reads one of them."
-        - Any credential may read it, qits:agent included.
+        - "qits:admin, qits:admin-agent and qits:system read any agent's; qits:agent, qits:desk and
+          qits:desk-admin only those of their own project (else HTTP 403)."
         examples:
         - qits agents sessions 00000000-0000-4000-8000-0000000000a1
         args:
@@ -3692,7 +3693,8 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
+            only the sessions of its token's project."
       tags:
       - Agent Controller
       security:
@@ -3737,7 +3739,8 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
+            only the sessions of its token's project."
       tags:
       - Agent Controller
       security:
@@ -4400,7 +4403,8 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
+            sessions of its token's project."
       summary: Agent Sessions
       tags:
       - Workspace History Controller
@@ -4435,7 +4439,8 @@ paths:
         "401":
           description: Not Authorized
         "403":
-          description: Not Allowed
+          description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
+            sessions of its token's project."
       summary: Agent Transcript
       tags:
       - Workspace History Controller
@@ -6408,7 +6413,8 @@ x-qits-action-groups:
     notes:
     - "An agent is named by the work item it works on (qits-123), or by its own id, which `qits
       agents list` shows. A work item means its one ACTIVE agent; none is refused (exit 1)."
-    - "The reads are open to every credential, qits:agent included. prompt, interrupt, stop and
+    - "The reads are open to every credential, qits:agent included; but qits:agent and the desk read
+      sessions and transcripts only of their own project. prompt, interrupt, stop and
       restart need qits:admin, qits:admin-agent, qits:desk-admin, qits:desk (within its own
       project) or qits:system; discard and draft save|discard need qits:admin, qits:admin-agent,
       qits:desk-admin or qits:desk. A refused credential is HTTP 403 by design."

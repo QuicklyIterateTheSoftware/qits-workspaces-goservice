@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
@@ -204,7 +205,7 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	s := start(t)
 	s.agent(t, agentID)
 	stranger := s.idp.Mint(t, "qits:ci-run")
-	agent := s.idp.Mint(t, api.Agent)
+	agent := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Agent)
 	built := sessionapi.Handlers(options(s.env, s.store, &hints{}))
 	n := 0
 	for _, table := range api.Tables {
@@ -660,6 +661,171 @@ func TestAnUnknownWorkspaceOrAgentIsNotFound(t *testing.T) {
 			t.Errorf("%s: %d %s", path, code, out)
 		}
 	}
+}
+
+// --- whose sessions a caller reads (qits-4739) -----------------------------------------------
+
+const (
+	otherRepo    = "00000000-0000-4000-8000-0000000000b2"
+	otherProject = "00000000-0000-4000-8000-0000000000e2"
+)
+
+// ship puts one session with one line into the agent's archive.
+func (s *server) ship(t *testing.T, id uuid.UUID, session, text string) {
+	t.Helper()
+	line := `{"type":"user","timestamp":"2026-01-01T00:05:00Z","message":{"content":"` + text + `"}}` + "\n"
+	if a, err := s.store.Append(id, session, "main", 0, line); err != nil || !a.Appended {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+// sessionPaths are the four routes that serve the agent's session.
+func sessionPaths(id uuid.UUID, row int64, session string) []string {
+	agent, history := "/workspaces/api/agents/"+id.String(), fmt.Sprintf("/workspaces/api/history/%d", row)
+	return []string{agent + "/sessions", agent + "/sessions/" + session + "/transcript",
+		history + "/agent-sessions", history + "/agent-sessions/" + session + "/transcript"}
+}
+
+// reads asks every path as the bearer. A 200 must serve the session's marker, and a 403 must say
+// why and serve nothing of it.
+func (s *server) reads(t *testing.T, who, bearer string, want int, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		code, out, _ := s.do(t, http.MethodGet, path, bearer, nil)
+		served := strings.Contains(string(out), sessionID)
+		if strings.HasSuffix(path, "/transcript") {
+			served = strings.Contains(string(out), "a secret line")
+		}
+		refused := strings.Contains(string(out), "Agent sessions may be read only within the caller's own project.")
+		if code != want || (want == http.StatusOK) != served && want != http.StatusNotFound || (want == http.StatusForbidden) != refused {
+			t.Errorf("%s: GET %s: %d %s, want %d", who, path, code, out, want)
+		}
+	}
+}
+
+func (s *server) of(t *testing.T, project, role string) string {
+	t.Helper()
+	return s.idp.MintWith(t, map[string]any{"project": project}, role)
+}
+
+func TestSessionsAreReadOnlyWithinTheCallersProject(t *testing.T) {
+	s := start(t)
+	w := s.slot(t)
+	s.env.Agent(t, agentID, w.ID, entity, true)
+	s.ship(t, agentID, sessionID, "a secret line")
+	paths := sessionPaths(agentID, w.ID, sessionID)
+	check := func(t *testing.T) {
+		t.Helper()
+		s.reads(t, "its project's agent", s.of(t, lt.ProjectID, api.Agent), http.StatusOK, paths...)
+		s.reads(t, "another project's agent", s.of(t, otherProject, api.Agent), http.StatusForbidden, paths...)
+		s.reads(t, "an agent of no project", s.idp.Mint(t, api.Agent), http.StatusForbidden, paths...)
+		s.reads(t, "an agent of a blank project", s.of(t, " ", api.Agent), http.StatusForbidden, paths...)
+		s.reads(t, "its project's desk-admin", s.of(t, lt.ProjectID, api.DeskAdmin), http.StatusOK, paths...)
+		s.reads(t, "another project's desk-admin", s.of(t, otherProject, api.DeskAdmin), http.StatusForbidden, paths...)
+		// The history names neither desk nor system: the table refuses them there.
+		s.reads(t, "its project's desk", s.of(t, lt.ProjectID, api.Desk), http.StatusOK, paths[:2]...)
+		s.reads(t, "another project's desk", s.of(t, otherProject, api.Desk), http.StatusForbidden, paths[:2]...)
+		s.reads(t, "the platform", s.of(t, otherProject, api.System), http.StatusOK, paths[:2]...)
+		for _, role := range []string{api.Admin, api.AdminAgent} {
+			s.reads(t, role+" of another project", s.of(t, otherProject, role), http.StatusOK, paths...)
+			s.reads(t, role+" of no project", s.idp.Mint(t, role), http.StatusOK, paths...)
+		}
+		s.reads(t, "an agent that is an admin too", s.idp.MintWith(t, map[string]any{"project": otherProject}, api.Agent, api.Admin),
+			http.StatusOK, paths...)
+	}
+	check(t)
+
+	// Removed and resolved: the same answers.
+	s.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
+		agentID, store.AgentRemoved, store.RunStopped)
+	s.exec(t, `update workspace set status = $2, resolved_at = now(), runtime_status = $3 where id = $1`,
+		w.ID, store.WorkspaceAbandoned, store.RuntimeStopped)
+	check(t)
+
+	// An unknown id is 404 whoever asks, and so is a session nobody holds.
+	unknown := sessionPaths(uuid.New(), 77, sessionID)
+	never := sessionPaths(agentID, w.ID, "never-shipped")
+	s.reads(t, "an unknown id", s.of(t, lt.ProjectID, api.Agent), http.StatusNotFound, append(unknown, never[1], never[3])...)
+	s.reads(t, "an unknown id, no project", s.idp.Mint(t, api.Agent), http.StatusNotFound, unknown...)
+	s.reads(t, "a malformed id", s.of(t, lt.ProjectID, api.Agent), http.StatusNotFound,
+		"/workspaces/api/agents/nope/sessions", "/workspaces/api/history/abc/agent-sessions")
+	// Another project's caller is not told which sessions there are.
+	s.reads(t, "a session nobody holds", s.of(t, otherProject, api.Agent), http.StatusForbidden, never[1], never[3])
+}
+
+func TestSessionsOfAProjectThatCannotBeLookedUpAreRefused(t *testing.T) {
+	s := start(t)
+	w := s.slot(t)
+	s.env.Agent(t, agentID, w.ID, entity, true)
+	s.ship(t, agentID, sessionID, "a secret line")
+	paths := sessionPaths(agentID, w.ID, sessionID)
+	own, blank := s.of(t, lt.ProjectID, api.Agent), s.of(t, "", api.Agent)
+	refused := func(why string) {
+		t.Helper()
+		s.reads(t, why, own, http.StatusForbidden, paths...)
+		s.reads(t, why+", a blank claim", blank, http.StatusForbidden, paths...)
+		s.reads(t, why+", the admin", s.bearer, http.StatusOK, paths...)
+	}
+	s.env.Repos.Down = true
+	refused("the registry is down")
+	s.env.Repos.Down = false
+	repo := s.env.Repos.Byid[lt.RepoID]
+	repo.ProjectID = ""
+	s.env.Repos.Byid[lt.RepoID] = repo
+	refused("the repository names no project")
+	delete(s.env.Repos.Byid, lt.RepoID)
+	refused("an unknown repository")
+}
+
+// A project agent's own project decides, not its repository's. On the history the workspace's
+// repository decides first, and an agent of another project there is left out.
+func TestAProjectAgentsOwnProjectDecides(t *testing.T) {
+	s := start(t)
+	q := store.New(s.env.Service.DB)
+	s.env.Repos.Byid[otherRepo] = lifecycle.Repository{ID: otherRepo, Name: "moved", ProjectID: otherProject, MainBranch: "main"}
+	w, err := q.InsertProjectSlot(t.Context(), store.InsertProjectSlotParams{RepositoryID: otherRepo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := func(v string) *string { return &v }
+	add := func(id uuid.UUID, project, name, session, line string) {
+		t.Helper()
+		if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: id, RepositoryID: otherRepo,
+			ProjectID: &project, ProjectSlug: text("p"), AgentName: &name, Surface: text("project.agent"), TokenKind: text("named-agent"),
+			TokenContext: &name, Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		s.exec(t, `update agent_worktree set workspace_id = $2 where id = $1`, id, w.ID)
+		s.ship(t, id, session, line)
+	}
+	stayed := "00000000-0000-4000-8000-0000000000d2"
+	stayedID := uuid.New()
+	add(agentID, otherProject, "fox", sessionID, "a secret line")
+	add(stayedID, lt.ProjectID, "owl", stayed, "an older line")
+
+	paths, old := sessionPaths(agentID, w.ID, sessionID), sessionPaths(stayedID, w.ID, stayed)
+	own, before := s.of(t, otherProject, api.Agent), s.of(t, lt.ProjectID, api.Agent)
+	s.reads(t, "its own project", own, http.StatusOK, paths...)
+	s.reads(t, "another project", before, http.StatusForbidden, paths...)
+	s.reads(t, "the repository's project", own, http.StatusForbidden, old[:2]...)
+	if code, out, _ := s.do(t, http.MethodGet, old[1], before, nil); code != http.StatusOK || !strings.Contains(string(out), "an older line") {
+		t.Errorf("the project its row names: %d %s", code, out)
+	}
+	if code, out, _ := s.do(t, http.MethodGet, old[2], own, nil); code != http.StatusOK || strings.Contains(string(out), stayed) {
+		t.Errorf("the workspace's sessions hold another project's: %d %s", code, out)
+	}
+	s.reads(t, "another project's session in the workspace", own, http.StatusNotFound, old[3])
+	if code, out := s.as(t, http.MethodGet, old[2], nil); code != http.StatusOK || !strings.Contains(out, stayed) || !strings.Contains(out, sessionID) {
+		t.Errorf("the admin reads both: %d %s", code, out)
+	}
+	// The row's project needs no registry; the workspace's does.
+	s.env.Repos.Down = true
+	s.reads(t, "the registry is down", own, http.StatusOK, paths[:2]...)
+	s.reads(t, "the registry is down", own, http.StatusForbidden, paths[2:]...)
+	s.env.Repos.Down = false
+	s.exec(t, `update agent_worktree set project_id = ' ' where id = $1`, agentID)
+	s.reads(t, "a blank project", own, http.StatusForbidden, paths...)
+	s.reads(t, "a blank project, a blank claim", s.of(t, " ", api.Agent), http.StatusForbidden, paths...)
 }
 
 // A failure the caller did not cause answers 500 and says nothing of its detail.
