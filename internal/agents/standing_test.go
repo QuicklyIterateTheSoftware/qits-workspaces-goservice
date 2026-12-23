@@ -520,6 +520,20 @@ func TestStandingOperationalEvents(t *testing.T) {
 	if open() != 1 {
 		t.Fatal("the item was not claimed again")
 	}
+	// The stream leaves out what is null, so an unassignment has no assignee but says claimed false (qits-5073).
+	assigned("ev-assign-claimed", `,"claimed":true`)
+	if open() != 1 {
+		t.Fatal("an assignment that names nobody released the claim")
+	}
+	assigned("ev-assign-nobody", `,"claimed":false`)
+	if open() != 0 {
+		t.Fatal("an item unassigned on the stream kept its claim")
+	}
+	assignAt = assignAt.Add(10 * time.Millisecond)
+	assigned("ev-assign-back", `,"assignee":"developer"`)
+	if open() != 1 {
+		t.Fatal("the item was not claimed again")
+	}
 
 	// Self-assignment opens claim silently.
 	if err := e.svc.OnStandingEntityAssigned(ctx, "ev-assign-self", agents.EntityAssignedEvent{

@@ -109,12 +109,14 @@ func (s *Service) standingListener() eventstream.Listener {
 					s.log().Debug("EntityAssigned did not bind; ignored", "event", f.ID, "error", err)
 					return nil
 				}
-				// null is unassigned; no assignee at all says nothing, and releases no claim. The
-				// reconcile reads the item itself (qits-4382).
+				// An unassignment comes without its assignee, because the stream leaves out what is null,
+				// but with claimed false (qits-5073). An event with neither says nothing, and releases no
+				// claim: the reconcile reads the item itself (qits-4382).
 				var said struct {
 					Assignee json.RawMessage `json:"assignee"`
+					Claimed  *bool           `json:"claimed"`
 				}
-				if err := f.Decode(&said); err != nil || said.Assignee == nil {
+				if err := f.Decode(&said); err != nil || (said.Assignee == nil && (said.Claimed == nil || *said.Claimed)) {
 					s.log().Warn("an EntityAssigned names no assignee; ignored, the reconcile settles the claims", "event", f.ID, "entity", e.EntityID)
 					return nil
 				}
