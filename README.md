@@ -424,9 +424,10 @@ How a closed wait reaches its waiter:
 The two announcements are an outbox: the event id is fixed on the row when the wait closes, and
 every sweep publishes again, under the same id, what the bus did not take. A durable listener
 (`qits-workspaces-goservice.AgentWaits`) reads every event and matches it to the open waits. A new
-wait also looks back in the event log, and its subject is looked up: a work item at qits-projects; a
-release request, a branch or a CI step run (`ReleaseRequestStepChanged` by `stepRunId`, kind
-`CI_RUN`) at qits-release. qits-ci, which ran CI runs before, is retired (qits-4063).
+wait also looks back in the event log, and its subject is looked up, in whatever project it is
+(qits-5074): a work item at qits-projects; a release request, a branch or a CI step run
+(`ReleaseRequestStepChanged` by `stepRunId`, kind `CI_RUN`) at qits-release. qits-ci, which ran CI
+runs before, is retired (qits-4063).
 
 Settings:
 

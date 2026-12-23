@@ -218,9 +218,9 @@ func newResolver() *fakeResolver {
 		hooks: map[string]func(){}}
 }
 
-func (f *fakeResolver) Resolve(_ context.Context, kind, ref, projectID string) (*Resolved, error) {
+func (f *fakeResolver) Resolve(_ context.Context, kind, ref string) (*Resolved, error) {
 	f.mu.Lock()
-	f.asked = append(f.asked, kind+" "+ref+" "+projectID)
+	f.asked = append(f.asked, kind+" "+ref)
 	hook := f.hooks[ref]
 	delete(f.hooks, ref)
 	f.mu.Unlock()

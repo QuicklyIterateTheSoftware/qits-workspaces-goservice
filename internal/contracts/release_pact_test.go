@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
@@ -21,32 +23,33 @@ import (
 // finishedAt. All are null in the recordings, which the Go kit cannot bind yet; the client reads
 // them as optional.
 func releasePact(t *testing.T) contracts.ConsumerPact {
-	release := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
+	release := contracts.MustReadGoldenMasters(t, anyOwner{releasegoldenmasters.FS}, "qits-release-service")
 	waitCreated := contracts.OnOperation("createAgentWait")
 	const state = "a folded release request with two branches"
 	missing := func(operation, kind string, ref func(contracts.Operation) string) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: waitCreated, State: "no release request with the given id", OperationID: operation,
 			Client: waitsProjects, Consumes: []string{"code", "message"}, Exact: []string{"code"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				return noSubject((&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, kind, ref(op), op.Params["projectId"]))
+				return noSubject((&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, kind, ref(op)))
 			}}
 	}
 	return release.Pact(t, "qits-workspaces-goservice", nil,
-		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getProjectReleaseRequest",
-			Client: waitsProjects, Consumes: []string{"request.id", "request.qualifiedId", "request.state", "request.updatedAt"},
+		contracts.GoldenRow{Trigger: waitCreated, State: "a release request named by its readable ids", OperationID: "getReleaseRequest",
+			// The qualified id is enough: no project in the query.
+			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.id", "request.qualifiedId", "request.state", "request.updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindReleaseRequest, op.Params["qualifiedId"], op.Params["projectId"])
-				if err == nil && (r == nil || r.SubjectID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
+				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindReleaseRequest, op.Params["requestId"])
+				if err == nil && (r == nil || r.SubjectID == "" || r.SubjectQualifiedID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
 					err = fmt.Errorf("the release request resolves to %+v", r)
 				}
 				return err
 			}},
 		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getBranchDeliveries",
-			// The branch alone: the resolver leaves project out when it has none.
+			// The branch alone, in every project.
 			Client:   waitsProjects,
 			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"], "")
+				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"])
 				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
 					err = fmt.Errorf("the branch resolves to %+v", r)
 				}
@@ -58,8 +61,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "getProjectReleaseStep", Client: waitsProjects,
 			Consumes: []string{"step.id", "step.state", "step.queuedAt", "step.expectedSeconds"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, waits.KindCIRun,
-					op.Params["stepRunId"], op.Params["projectId"])
+				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, waits.KindCIRun, op.Params["stepRunId"])
 				if err == nil && (r == nil || r.SubjectID != op.Params["stepRunId"] || r.State == "" || r.StateAt == nil ||
 					r.ExpectedBy == nil) {
 					err = fmt.Errorf("the step run resolves to %+v", r)
@@ -67,9 +69,22 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		// A subject that is not there, known by its code (qits-4385).
-		missing("getProjectReleaseRequest", waits.KindReleaseRequest, func(op contracts.Operation) string { return op.Params["requestId"] }),
+		missing("getReleaseRequest", waits.KindReleaseRequest, func(op contracts.Operation) string { return op.Params["requestId"] }),
 		missing("getProjectReleaseStep", waits.KindCIRun, func(op contracts.Operation) string { return path.Base(op.Path) }),
 	)
+}
+
+// anyOwner is the golden masters with the path a wait asks: "-" in place of the repository and the
+// project, which the recordings name. The kit holds the sent path to the recorded one.
+type anyOwner struct{ fs.FS }
+
+var ownerless = strings.NewReplacer(
+	"/repositories/{repoId}/release-requests/{requestId}\"", "/repositories/-/release-requests/{requestId}\"",
+	"/projects/{projectId}/steps/", "/projects/-/steps/")
+
+func (f anyOwner) ReadFile(name string) ([]byte, error) {
+	raw, err := fs.ReadFile(f.FS, name)
+	return []byte(ownerless.Replace(string(raw))), err
 }
 
 // noSubject holds a wait's look-up to the answer that ends the wait: the subject is not there.

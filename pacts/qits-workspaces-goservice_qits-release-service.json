@@ -158,215 +158,6 @@
         "references": {
           "qits-call": {
             "app": "qits-release-service",
-            "operationId": "getProjectReleaseRequest"
-          },
-          "qits-trigger": {
-            "app": "qits-workspaces-goservice",
-            "kind": "operation",
-            "operationId": "createAgentWait"
-          }
-        }
-      },
-      "description": "createAgentWait: getProjectReleaseRequest",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "a folded release request with two branches",
-          "params": {
-            "branch": "ticket/qits-12",
-            "mergedSha": "0000000000000000000000000000000000000001",
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "qualifiedId": "csa-rr-1",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000011"
-          }
-        }
-      ],
-      "request": {
-        "generators": {
-          "path": {
-            "expression": "/release/api/projects/${projectId}/release-requests/${qualifiedId}",
-            "type": "ProviderState"
-          }
-        },
-        "matchingRules": {
-          "path": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "type"
-              }
-            ]
-          }
-        },
-        "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests/csa-rr-1"
-      },
-      "response": {
-        "body": {
-          "content": {
-            "request": {
-              "id": "00000000-0000-4000-8000-000000000011",
-              "qualifiedId": "csa-rr-1",
-              "state": "FOLDED",
-              "updatedAt": "2026-01-01T00:00:00Z"
-            }
-          },
-          "contentType": "application/json",
-          "encoded": false
-        },
-        "headers": {
-          "Content-Type": [
-            "application/json"
-          ]
-        },
-        "matchingRules": {
-          "body": {
-            "$.request.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
-            "$.request.qualifiedId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.request.state": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.request.updatedAt": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
-                }
-              ]
-            }
-          },
-          "header": {
-            "Content-Type": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "application/json.*"
-                }
-              ]
-            }
-          }
-        },
-        "status": 200
-      },
-      "transport": "http",
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-release-service",
-            "operationId": "getProjectReleaseRequest"
-          },
-          "qits-trigger": {
-            "app": "qits-workspaces-goservice",
-            "kind": "operation",
-            "operationId": "createAgentWait"
-          }
-        }
-      },
-      "description": "createAgentWait: getProjectReleaseRequest",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "no release request with the given id",
-          "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "repoId": "00000000-0000-4000-8000-000000000002",
-            "requestId": "00000000-0000-4000-8000-000000000099"
-          }
-        }
-      ],
-      "request": {
-        "generators": {
-          "path": {
-            "expression": "/release/api/projects/${projectId}/release-requests/${requestId}",
-            "type": "ProviderState"
-          }
-        },
-        "matchingRules": {
-          "path": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "type"
-              }
-            ]
-          }
-        },
-        "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/release-requests/00000000-0000-4000-8000-000000000099"
-      },
-      "response": {
-        "body": {
-          "content": {
-            "code": "NO_SUCH_RELEASE_REQUEST",
-            "message": "No release request 00000000-0000-4000-8000-000000000099 in project 00000000-0000-4000-8000-000000000001."
-          },
-          "contentType": "application/json",
-          "encoded": false
-        },
-        "headers": {
-          "Content-Type": [
-            "application/json"
-          ]
-        },
-        "matchingRules": {
-          "body": {
-            "$.message": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
-          "header": {
-            "Content-Type": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "application/json.*"
-                }
-              ]
-            }
-          }
-        },
-        "status": 404
-      },
-      "transport": "http",
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-release-service",
             "operationId": "getProjectReleaseStep"
           },
           "qits-trigger": {
@@ -392,7 +183,7 @@
       "request": {
         "generators": {
           "path": {
-            "expression": "/release/api/projects/${projectId}/steps/${stepRunId}",
+            "expression": "/release/api/projects/-/steps/${stepRunId}",
             "type": "ProviderState"
           }
         },
@@ -407,7 +198,7 @@
           }
         },
         "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/steps/322"
+        "path": "/release/api/projects/-/steps/322"
       },
       "response": {
         "body": {
@@ -507,9 +298,81 @@
         }
       ],
       "request": {
+        "method": "GET",
+        "path": "/release/api/projects/-/steps/1"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "NO_SUCH_STEP_RUN",
+            "message": "No step run 1 here."
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
+            "operationId": "getReleaseRequest"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "createAgentWait"
+          }
+        }
+      },
+      "description": "createAgentWait: getReleaseRequest",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a release request named by its readable ids",
+          "params": {
+            "projectId": "contract",
+            "repoId": "contract-suite-app",
+            "requestId": "csa-rr-1"
+          }
+        }
+      ],
+      "request": {
         "generators": {
           "path": {
-            "expression": "/release/api/projects/${projectId}/steps/1",
+            "expression": "/release/api/repositories/-/release-requests/${requestId}",
             "type": "ProviderState"
           }
         },
@@ -524,13 +387,129 @@
           }
         },
         "method": "GET",
-        "path": "/release/api/projects/00000000-0000-4000-8000-000000000001/steps/1"
+        "path": "/release/api/repositories/-/release-requests/csa-rr-1"
       },
       "response": {
         "body": {
           "content": {
-            "code": "NO_SUCH_STEP_RUN",
-            "message": "No step run 1 here."
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "qualifiedId": "csa-rr-1",
+              "state": "FOLDED",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.request.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.request.qualifiedId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.request.state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.request.updatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
+            "operationId": "getReleaseRequest"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "createAgentWait"
+          }
+        }
+      },
+      "description": "createAgentWait: getReleaseRequest",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no release request with the given id",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "requestId": "00000000-0000-4000-8000-000000000099"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/release/api/repositories/-/release-requests/${requestId}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/release/api/repositories/-/release-requests/00000000-0000-4000-8000-000000000099"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "NO_SUCH_RELEASE_REQUEST",
+            "message": "No release request 00000000-0000-4000-8000-000000000099 in repository 00000000-0000-4000-8000-000000000002."
           },
           "contentType": "application/json",
           "encoded": false

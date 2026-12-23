@@ -128,7 +128,7 @@ func TestAProjectAgentsWaitOnAWithdrawnRequestBreaks(t *testing.T) {
 	eq(t, w.State, store.WaitBroken)
 	eq(t, deref(w.BrokenReason), reason)
 	eq(t, len(e.resolver.lookupsOf(request)), 1)
-	eq(t, e.resolver.lookupsOf(request)[0], KindReleaseRequest+" "+request+" "+project.String())
+	eq(t, e.resolver.lookupsOf(request)[0], KindReleaseRequest+" "+request)
 	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
 	eq(t, p.State, store.WaitBroken)
 	eq(t, deref(p.Reason), reason)

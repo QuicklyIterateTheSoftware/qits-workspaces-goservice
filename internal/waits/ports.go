@@ -102,8 +102,9 @@ var ErrNotFound = errors.New("no such subject")
 // Resolver looks a wait's subject up (Java WaitSubjectResolver): nil, nil when
 // it does not look that kind up; an error whose message is one sentence for
 // subject_error, wrapping ErrNotFound when the provider names the subject as missing.
+// The subject may be of any project, not only the holder's (qits-5074).
 type Resolver interface {
-	Resolve(ctx context.Context, kind, ref, projectID string) (*Resolved, error)
+	Resolve(ctx context.Context, kind, ref string) (*Resolved, error)
 }
 
 // Frame is an event read back from the log.

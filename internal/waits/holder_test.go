@@ -244,7 +244,7 @@ func TestAWaitForAWorkItemToReachAStatus(t *testing.T) {
 
 type subjects map[string]waits.Resolved
 
-func (f subjects) Resolve(_ context.Context, _, ref, _ string) (*waits.Resolved, error) {
+func (f subjects) Resolve(_ context.Context, _, ref string) (*waits.Resolved, error) {
 	found, ok := f[ref]
 	if !ok {
 		return nil, waits.NotFound("No release request " + ref + ".")

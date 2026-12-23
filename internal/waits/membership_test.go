@@ -6,6 +6,7 @@ package waits
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -132,6 +133,42 @@ func TestTheOutcomeClosesTheWait(t *testing.T) {
 			eq(t, deref(p.Outcome), outcome)
 		})
 	}
+}
+
+// qits-5074: a branch may join in another project than its agent's. qits-release here answers a
+// read that names a project with that project's rows only.
+func TestAJoinInAnotherProjectHoldsItsWaitUntilTheOutcome(t *testing.T) {
+	e, project, it := memberEnv(t)
+	other := uuid.NewString()
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
+		"/release/api/branch-deliveries": func(q *http.Request) (int, string) {
+			if of := q.URL.Query().Get("project"); of != "" && of != other {
+				return 200, `{"everywhere":null,"deliveries":[]}`
+			}
+			return 200, `{"everywhere":"JOINED","deliveries":[{"repository":"public-public","step":"JOINED",` +
+				`"qualifiedId":"ppubp-rr-1","changedAt":"` + time.Now().UTC().Format(time.RFC3339) + `"}]}`
+		},
+	})
+	e.s.Resolver = r
+	step := func(step, addedBy string) {
+		now := time.Now()
+		must(e.s.OnEvent(e.ctx(), uuid.NewString(), BranchDeliveryChanged, &now, fmt.Sprintf(
+			`{"projectId":%q,"repoId":%q,"repository":"public-public","branch":"ticket/qits-2573","step":%q,"addedBy":%q}`,
+			other, memberRepoID, step, addedBy)))(t)
+	}
+	step("JOINED", paSubject)
+	open := e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))
+	eq(t, len(open), 1)
+
+	e.exec("update agent_wait set created_at = $2, subject_resolved_at = $3 where id = $1", open[0].ID,
+		time.Now().Add(-31*time.Minute), time.Now().Add(-24*time.Hour))
+	asked := len(p.all())
+	e.s.ResolveUnresolved(e.ctx())
+	eq(t, len(p.all()), asked+1, "looked up again")
+	eq(t, e.wait(open[0].ID).State, store.WaitOpen, "the ledger follows it")
+
+	step("LIVE", "")
+	eq(t, e.wait(open[0].ID).State, store.WaitMatched)
 }
 
 func TestADroppedItemCancelsItsBranchWaitsOnly(t *testing.T) {

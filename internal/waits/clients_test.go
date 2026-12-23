@@ -147,12 +147,12 @@ func answer(status int, body string) func(*http.Request) (int, string) {
 	return func(*http.Request) (int, string) { return status, body }
 }
 
-func TestAReleaseRequestIsReadUnderTheAgentsProject(t *testing.T) {
+func TestAReleaseRequestIsReadInAnyRepository(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
+		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
 			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
 	})
-	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
+	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,34 +161,22 @@ func TestAReleaseRequestIsReadUnderTheAgentsProject(t *testing.T) {
 	pEq(t, p.all()[0].bearer, "Bearer machine")
 }
 
-func TestAReleaseRequestWithNoKnownProjectIsNotAsked(t *testing.T) {
-	r, p := resolverOn(t, nil)
-	for _, project := range []string{"", "  "} {
-		_, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", project)
-		if err == nil || errors.Is(err, ErrNotFound) {
-			t.Fatal(err)
-		}
-		has(t, err.Error(), "project")
-	}
-	pEq(t, len(p.all()), 0)
-}
-
 func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/release-requests/a": answer(200, `{"request":null}`),
-		"/release/api/projects/p-1/release-requests/b": answer(204, ``),
-		"/projects/api/work/c":                         answer(200, `{"qualifiedId":"x"}`),
-		"/release/api/projects/p-1/steps/4":            answer(200, `{"step":null}`),
-		"/release/api/branch-deliveries":               answer(200, `null`),
+		"/release/api/repositories/-/release-requests/qa-rr-1": answer(200, `{"request":null}`),
+		"/release/api/repositories/-/release-requests/qb-rr-1": answer(204, ``),
+		"/projects/api/work/c":                                 answer(200, `{"qualifiedId":"x"}`),
+		"/release/api/projects/-/steps/4":                      answer(200, `{"step":null}`),
+		"/release/api/branch-deliveries":                       answer(200, `null`),
 	})
 	for _, c := range []struct{ kind, ref, want string }{
-		{KindReleaseRequest, "a", "qits-release answered no release request for a."},
-		{KindReleaseRequest, "b", "qits-release answered no release request for b."},
+		{KindReleaseRequest, "qa-rr-1", "qits-release answered no release request for qa-rr-1."},
+		{KindReleaseRequest, "qb-rr-1", "qits-release answered no release request for qb-rr-1."},
 		{KindWorkItem, "c", "qits-projects answered no work item for c."},
 		{KindCIRun, "4", "qits-release answered no step run for 4."},
 		{KindBranch, "e", "qits-release answered no deliveries for branch e."},
 	} {
-		_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
+		_, err := r.Resolve(t.Context(), c.kind, c.ref)
 		if err == nil || err.Error() != c.want || errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", c.ref, err)
 		}
@@ -200,7 +188,7 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 func TestABranchAnswerWithoutItsDeliveriesIsNoAnswer(t *testing.T) {
 	for _, body := range []string{``, `{}`, `{"everywhere":"JOINED","deliveries":null}`} {
 		r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){"/release/api/branch-deliveries": answer(200, body)})
-		_, err := r.Resolve(t.Context(), KindBranch, "e", "p-1")
+		_, err := r.Resolve(t.Context(), KindBranch, "e")
 		if err == nil || err.Error() != "qits-release answered no deliveries for branch e." || errors.Is(err, ErrNotFound) {
 			t.Errorf("%q: %v", body, err)
 		}
@@ -212,52 +200,45 @@ func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
 		"/projects/api/work/qits-1702": answer(200, `{"id":"u-7","qualifiedId":"qits-1702","status":"IMPLEMENTING",`+
 			`"updatedAt":"2026-10-28T09:00:00Z","archetype":"TICKET","projectId":null}`),
 	})
-	got, _ := r.Resolve(t.Context(), KindWorkItem, "qits-1702", "")
+	got, _ := r.Resolve(t.Context(), KindWorkItem, "qits-1702")
 	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", State: "IMPLEMENTING", StateAt: &rT0})
-	got, _ = r.Resolve(t.Context(), KindComments, "qits-1702", "")
+	got, _ = r.Resolve(t.Context(), KindComments, "qits-1702")
 	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702"})
 }
 
 func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/steps/11": answer(200, `{"step":{"id":11,"state":"RUNNING","queuedAt":"2026-10-28T09:00:00Z",`+
+		"/release/api/projects/-/steps/11": answer(200, `{"step":{"id":11,"state":"RUNNING","queuedAt":"2026-10-28T09:00:00Z",`+
 			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":null,"expectedSeconds":180,"other":1}}`),
-		"/release/api/projects/p-1/steps/12": answer(200, `{"step":{"id":12,"state":"SUCCEEDED","queuedAt":"2026-10-28T09:00:00Z",`+
+		"/release/api/projects/-/steps/12": answer(200, `{"step":{"id":12,"state":"SUCCEEDED","queuedAt":"2026-10-28T09:00:00Z",`+
 			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z","expectedSeconds":null}}`),
-		"/release/api/projects/p-1/steps/13": answer(200, `{"step":{"id":13,"state":"QUEUED","queuedAt":1793178000}}`),
+		"/release/api/projects/-/steps/13": answer(200, `{"step":{"id":13,"state":"QUEUED","queuedAt":1793178000}}`),
 	})
-	r1, err := r.Resolve(t.Context(), KindCIRun, "11", "p-1")
+	r1, err := r.Resolve(t.Context(), KindCIRun, "11")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.State, *r1.StateAt, *r1.ExpectedBy},
 		[]any{"11", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
 	pEq(t, p.all()[0].bearer, "Bearer machine")
-	r2, _ := r.Resolve(t.Context(), KindCIRun, "12", "p-1")
+	r2, _ := r.Resolve(t.Context(), KindCIRun, "12")
 	pEq(t, []time.Time{*r2.StateAt, *r2.ExpectedBy}, []time.Time{*rAt(10 * time.Minute), *rAt(2 * time.Hour)})
-	r3, _ := r.Resolve(t.Context(), KindCIRun, "13", "p-1")
+	r3, _ := r.Resolve(t.Context(), KindCIRun, "13")
 	// Jackson reads a number as epoch seconds.
 	pEq(t, []time.Time{r3.StateAt.UTC(), r3.ExpectedBy.UTC()}, []time.Time{rT0, *rAt(2 * time.Hour)})
 }
 
-func TestAStepRunIsReadOnlyUnderTheAgentsProjectAndByItsNumber(t *testing.T) {
+func TestAStepRunIsReadOnlyByItsNumber(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/steps/5": answer(404, `{"message":"No step run 5 here."}`),
+		"/release/api/projects/-/steps/5": answer(404, `{"message":"No step run 5 here."}`),
 	})
-	for _, project := range []string{"", "  ", "a/b"} {
-		_, err := r.Resolve(t.Context(), KindCIRun, "5", project)
-		if err == nil || errors.Is(err, ErrNotFound) {
-			t.Fatal(err)
-		}
-		has(t, err.Error(), "project")
-	}
 	for _, ref := range []string{"r-1", "00000000-0000-4000-8000-0000000000c2", "-1", "1.5"} {
-		if _, err := r.Resolve(t.Context(), KindCIRun, ref, "p-1"); !errors.Is(err, ErrNotFound) {
+		if _, err := r.Resolve(t.Context(), KindCIRun, ref); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v, want not found", ref, err)
 		}
 	}
 	pEq(t, len(p.all()), 0)
-	_, err := r.Resolve(t.Context(), KindCIRun, "5", "p-1")
+	_, err := r.Resolve(t.Context(), KindCIRun, "5")
 	if !errors.Is(err, ErrNotFound) || err.Error() != "qits-release knows no step run 5." {
 		t.Fatal(err)
 	}
@@ -276,7 +257,7 @@ func TestExpectedByCountsFromNowForAPredictedRunNotStartedYet(t *testing.T) {
 	pEq(t, expectedBy(stepRun{}, now, 2, 0, time.Hour), now.Add(time.Hour))
 }
 
-func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
+func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/branch-deliveries": func(q *http.Request) (int, string) {
 			b := q.URL.Query().Get("branch")
@@ -289,7 +270,7 @@ func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 				`{"repository":"qits-ci-frontend","step":"JOINED","qualifiedId":"qits-ci-frontend-rr-2","runId":null,"changedAt":"2026-10-28T09:00:05Z"}]}`
 		},
 	})
-	got, err := r.Resolve(t.Context(), KindBranch, "ticket/qits-1961", "p-1")
+	got, err := r.Resolve(t.Context(), KindBranch, "ticket/qits-1961")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,35 +278,35 @@ func TestABranchIsItsDeliveriesUnderTheWaitsProject(t *testing.T) {
 	pEq(t, *got.Branch, Branch{Everywhere: "JOINED", Deliveries: []Delivery{
 		{Repository: "qits-ci-service", Step: "FAILED", QualifiedID: "qits-ci-service-rr-4", RunID: "run-9", ChangedAt: &rT0},
 		{Repository: "qits-ci-frontend", Step: "JOINED", QualifiedID: "qits-ci-frontend-rr-2", ChangedAt: rAt(5 * time.Second)}}})
-	unfollowed, err := r.Resolve(t.Context(), KindBranch, "maintenance/x", "")
+	unfollowed, err := r.Resolve(t.Context(), KindBranch, "maintenance/x")
 	if err != nil || unfollowed.Branch.Everywhere != "" || len(unfollowed.Branch.Deliveries) != 0 {
 		t.Fatal(unfollowed, err)
 	}
 	calls := p.all()
-	pEq(t, []string{calls[0].query, calls[1].query}, []string{"branch=ticket%2Fqits-1961&project=p-1", "branch=maintenance%2Fx"})
+	pEq(t, []string{calls[0].query, calls[1].query}, []string{"branch=ticket%2Fqits-1961", "branch=maintenance%2Fx"})
 }
 
 func TestA404ThatNamesTheSubjectIsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/p-1/release-requests/qits-x-rr-3": answer(503, ""),
-		"/release/api/projects/p-1/steps/9":                      answer(404, `{"message":"No step run 9 here."}`),
-		"/projects/api/work/garbled":                             answer(200, `{"id":`),
+		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(503, ""),
+		"/release/api/projects/-/steps/9":                          answer(404, `{"message":"No step run 9 here."}`),
+		"/projects/api/work/garbled":                               answer(200, `{"id":`),
 	})
-	_, missing := r.Resolve(t.Context(), KindCIRun, "9", "p-1")
+	_, missing := r.Resolve(t.Context(), KindCIRun, "9")
 	if missing == nil || missing.Error() != "qits-release knows no step run 9." || !errors.Is(missing, ErrNotFound) {
 		t.Fatal(missing)
 	}
-	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3", "p-1")
+	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3")
 	if refused == nil || refused.Error() != "qits-release answered 503 for the release request qits-x-rr-3." || errors.Is(refused, ErrNotFound) {
 		t.Fatal(refused)
 	}
-	_, garbled := r.Resolve(t.Context(), KindWorkItem, "garbled", "")
+	_, garbled := r.Resolve(t.Context(), KindWorkItem, "garbled")
 	if garbled == nil || !strings.HasPrefix(garbled.Error(), "qits-projects did not answer for the work item garbled: ") || errors.Is(garbled, ErrNotFound) {
 		t.Fatal(garbled)
 	}
 	slow := servePeer(t, func(q *http.Request) (int, string) { <-q.Context().Done(); return 200, "" })
 	timed := &HTTPResolver{ProjectsURL: slow.URL, HTTP: &http.Client{Timeout: 50 * time.Millisecond}}
-	_, timeout := timed.Resolve(t.Context(), KindWorkItem, "qits-1702", "")
+	_, timeout := timed.Resolve(t.Context(), KindWorkItem, "qits-1702")
 	if timeout == nil || !strings.HasPrefix(timeout.Error(), "qits-projects did not answer for the work item qits-1702: ") || errors.Is(timeout, ErrNotFound) {
 		t.Fatal(timeout)
 	}
@@ -337,8 +318,8 @@ func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 	for _, c := range []struct{ kind, ref, path, gone, code string }{
 		{KindWorkItem, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
 		{KindComments, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
-		{KindReleaseRequest, "qx-rr-3", "/release/api/projects/p-1/release-requests/qx-rr-3", "No release request qx-rr-3 in project p-1.", "NO_SUCH_RELEASE_REQUEST"},
-		{KindCIRun, "9", "/release/api/projects/p-1/steps/9", "No step run 9 here.", "NO_SUCH_STEP_RUN"},
+		{KindReleaseRequest, "qx-rr-3", "/release/api/repositories/-/release-requests/qx-rr-3", "No release request qx-rr-3.", "NO_SUCH_RELEASE_REQUEST"},
+		{KindCIRun, "9", "/release/api/projects/-/steps/9", "No step run 9 here.", "NO_SUCH_STEP_RUN"},
 		// qits-release answers a branch it does not follow with no deliveries, never with a 404.
 		{KindBranch, "ticket/qits-7", "/release/api/branch-deliveries", "", ""},
 	} {
@@ -348,7 +329,7 @@ func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 		})
 		for _, body = range []string{"", "404 page not found\n", `{"message":"Not Found"}`, `{"message":"Entity not found: qits-70"}`, `{"message":7}`,
 			`{"message":"` + c.gone + `","code":"NO_SUCH_PROJECT"}`, `{"message":"","code":""}`} {
-			_, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1")
+			_, err := r.Resolve(t.Context(), c.kind, c.ref)
 			if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), " answered 404 for the ") {
 				t.Errorf("%s %q: %v", c.kind, body, err)
 			}
@@ -359,7 +340,7 @@ func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 		// The code first; the sentence only of a provider that sends none (qits-4385).
 		for _, body = range []string{`{"message":"` + c.gone + `"}`, `{"message":"` + c.gone + `","code":"` + c.code + `"}`,
 			`{"message":"reworded","code":"` + c.code + `"}`} {
-			if _, err := r.Resolve(t.Context(), c.kind, c.ref, "p-1"); !errors.Is(err, ErrNotFound) {
+			if _, err := r.Resolve(t.Context(), c.kind, c.ref); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s %q: %v, want not found", c.kind, body, err)
 			}
 		}
@@ -369,7 +350,7 @@ func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 func TestAnOtherWaitResolvesNothing(t *testing.T) {
 	r, p := resolverOn(t, nil)
 	for _, k := range []string{KindOther, KindTimer, ""} {
-		if got, err := r.Resolve(t.Context(), k, "", ""); got != nil || err != nil {
+		if got, err := r.Resolve(t.Context(), k, ""); got != nil || err != nil {
 			t.Fatal(got, err)
 		}
 	}

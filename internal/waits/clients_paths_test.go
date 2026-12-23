@@ -23,7 +23,6 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 	t.Cleanup(peer.Close)
 	projects := &ProjectsClient{URL: peer.URL, HTTP: peer.Client()}
 	resolver := &HTTPResolver{ProjectsURL: peer.URL, ReleaseURL: peer.URL, HTTP: peer.Client()}
-	const project = "00000000-0000-4000-8000-00000000000e"
 	for _, bad := range []string{"", ".", "..", "a/b", "../projects", "%2e%2e", "a b", "a?x=1", "a#b", "-x", "a.b"} {
 		if _, found, err := projects.FindWorkItem(t.Context(), bad); found || err != nil {
 			t.Errorf("FindWorkItem(%q): found %v, %v", bad, found, err)
@@ -35,12 +34,15 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 			t.Errorf("ReportWaiting(%q) reported", bad)
 		}
 		for _, kind := range []string{KindReleaseRequest, KindWorkItem, KindComments, KindCIRun} {
-			if _, err := resolver.Resolve(t.Context(), kind, bad, project); !errors.Is(err, ErrNotFound) {
+			if _, err := resolver.Resolve(t.Context(), kind, bad); !errors.Is(err, ErrNotFound) {
 				t.Errorf("Resolve(%s, %q): %v, want not found", kind, bad, err)
 			}
 		}
-		if _, err := resolver.Resolve(t.Context(), KindReleaseRequest, "qits-rr-1", bad); err == nil || errors.Is(err, ErrNotFound) {
-			t.Errorf("a release request under project %q: %v", bad, err)
+	}
+	// What qits-release would take for a request, and no event names one by (qits-5074).
+	for _, part := range []string{"open", "01a2a4f3", "ci-rr", "rr-7"} {
+		if _, err := resolver.Resolve(t.Context(), KindReleaseRequest, part); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Resolve(%q): %v, want not found", part, err)
 		}
 	}
 	count := func() int { mu.Lock(); defer mu.Unlock(); return len(asked) }
@@ -48,7 +50,7 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 		t.Fatalf("a bad ref reached the peer %d times", n)
 	}
 	// An id of the grammar is asked for.
-	for _, good := range []string{"qits-123", "qits-ci-service-rr-7", project} {
+	for _, good := range []string{"qits-123", "qits-ci-service-rr-7", "00000000-0000-4000-8000-00000000000e"} {
 		_, _, _ = projects.FindWorkItem(t.Context(), good)
 	}
 	if n := count(); n != 3 {

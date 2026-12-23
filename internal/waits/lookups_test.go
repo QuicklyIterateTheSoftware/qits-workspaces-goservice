@@ -123,7 +123,7 @@ func TestAFinalStateTheWaitDoesNotWaitForBreaksItAndCommentsStayOpen(t *testing.
 	eq(t, len(e.bus.of(NameAgentWaitClosed, comments.ID)), 0)
 }
 
-func TestACIStepRunIsLookedUpUnderTheWaitsProject(t *testing.T) {
+func TestACIStepRunIsLookedUpByItsNumber(t *testing.T) {
 	e := newEnv(t)
 	project := uuid.New()
 	run := "4242"
@@ -132,7 +132,7 @@ func TestACIStepRunIsLookedUpUnderTheWaitsProject(t *testing.T) {
 	eq(t, deref(w.SubjectKind), KindCIRun)
 	got := e.resolver.lookupsOf(run)
 	eq(t, len(got), 1)
-	eq(t, got[0], KindCIRun+" "+run+" "+project.String(), "qits-release reads a step run under its project")
+	eq(t, got[0], KindCIRun+" "+run)
 }
 
 func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testing.T) {
@@ -153,7 +153,7 @@ func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testin
 	eq(t, deref(w.SubjectState), "FINALIZED")
 	got := e.resolver.lookupsOf(request)
 	eq(t, len(got), 1)
-	eq(t, got[0], KindReleaseRequest+" "+request+" "+project.String(), "under the desk's own project")
+	eq(t, got[0], KindReleaseRequest+" "+request)
 
 	evs := e.bus.of(NameDeskWaitClosed, w.ID)
 	eq(t, len(evs), 1)

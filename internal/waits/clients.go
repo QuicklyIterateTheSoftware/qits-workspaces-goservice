@@ -294,7 +294,8 @@ func (c *ProjectsClient) readSlugs(ctx context.Context) (map[string]string, erro
 
 // HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects;
 // release requests, branches and CI step runs in qits-release (qits-4063:
-// qits-ci, which ran CI runs before, is retired).
+// qits-ci, which ran CI runs before, is retired). It asks for no project: the
+// ids are unique on the platform (qits-5074).
 type HTTPResolver struct {
 	ProjectsURL string
 	ReleaseURL  string
@@ -307,16 +308,16 @@ type HTTPResolver struct {
 }
 
 // Resolve looks the subject up; OTHER and a timer resolve to nothing.
-func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref, projectID string) (*Resolved, error) {
+func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref string) (*Resolved, error) {
 	switch kind {
 	case KindReleaseRequest:
-		return r.releaseRequest(ctx, ref, projectID)
+		return r.releaseRequest(ctx, ref)
 	case KindWorkItem, KindComments:
 		return r.workItem(ctx, kind, ref)
 	case KindCIRun:
-		return r.stepRun(ctx, ref, projectID)
+		return r.stepRun(ctx, ref)
 	case KindBranch:
-		return r.branch(ctx, ref, projectID)
+		return r.branch(ctx, ref)
 	}
 	return nil, nil
 }
@@ -358,10 +359,7 @@ func describe(err error) string {
 	return err.Error()
 }
 
-func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string) (*Resolved, error) {
-	if javaBlank(projectID) {
-		return nil, errors.New("The release request " + ref + " was not looked up: qits-projects did not name the agent's project.")
-	}
+func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolved, error) {
 	var answer struct {
 		Request *struct {
 			ID          string   `json:"id"`
@@ -371,16 +369,13 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref, projectID string
 			Detail      string   `json:"detail"`
 		} `json:"request"`
 	}
-	if !lifecycle.PathRef(projectID) {
-		return nil, errors.New("The release request " + ref + " was not looked up: qits-projects did not name the agent's project.")
+	// qits-release also takes the start of a uuid and words like open; no event names a request so.
+	if !lifecycle.PathRef(ref) || !qualifiedRequest.MatchString(ref) && !wholeUUID.MatchString(ref) {
+		return nil, NotFound("qits-release knows no release request " + ref + ".")
 	}
-	if !lifecycle.PathRef(ref) {
-		return nil, NotFound("qits-projects knows no release request " + ref + ".")
-	}
-	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
-		"/release-requests/" + url.PathEscape(ref)
+	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/repositories/-/release-requests/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-release", "release request "+ref, u,
-		codeNoSuchReleaseRequest, "No release request "+ref+" in project "+projectID+".", &answer); err != nil {
+		codeNoSuchReleaseRequest, "No release request "+ref+".", &answer); err != nil {
 		return nil, err
 	}
 	q := answer.Request
@@ -420,19 +415,15 @@ type stepRun struct {
 	ExpectedSeconds *int64   `json:"expectedSeconds"`
 }
 
-// stepRun looks up a CI step run of the agent's project at qits-release.
-func (r *HTTPResolver) stepRun(ctx context.Context, ref, projectID string) (*Resolved, error) {
-	if javaBlank(projectID) || !lifecycle.PathRef(projectID) {
-		return nil, errors.New("The step run " + ref + " was not looked up: qits-projects did not name the agent's project.")
-	}
+// stepRun looks up a CI step run at qits-release.
+func (r *HTTPResolver) stepRun(ctx context.Context, ref string) (*Resolved, error) {
 	if _, err := strconv.ParseInt(ref, 10, 64); err != nil || !lifecycle.PathRef(ref) {
 		return nil, NotFound("qits-release knows no step run " + ref + ".")
 	}
 	var answer struct {
 		Step *stepRun `json:"step"`
 	}
-	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/" + url.PathEscape(projectID) +
-		"/steps/" + url.PathEscape(ref)
+	u := strings.TrimRight(r.ReleaseURL, "/") + "/release/api/projects/-/steps/" + url.PathEscape(ref)
 	if err := r.get(ctx, "qits-release", "step run "+ref, u, codeNoSuchStepRun, "No step run "+ref+" here.", &answer); err != nil {
 		return nil, err
 	}
@@ -474,11 +465,8 @@ func expectedBy(run stepRun, now time.Time, factor float64, grace, unpredicted t
 	return from.Add(unpredicted)
 }
 
-func (r *HTTPResolver) branch(ctx context.Context, ref, projectID string) (*Resolved, error) {
+func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error) {
 	q := url.Values{"branch": {ref}}
-	if !javaBlank(projectID) {
-		q.Set("project", projectID)
-	}
 	var answer *struct {
 		Everywhere string `json:"everywhere"`
 		Deliveries []*struct {

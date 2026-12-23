@@ -455,7 +455,7 @@ func (f *fakeLookups) add(kind, ref string, r waits.Resolved) {
 	f.subjects[kind+" "+ref] = r
 }
 
-func (f *fakeLookups) Resolve(_ context.Context, kind, ref, _ string) (*waits.Resolved, error) {
+func (f *fakeLookups) Resolve(_ context.Context, kind, ref string) (*waits.Resolved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, ok := f.subjects[kind+" "+ref]

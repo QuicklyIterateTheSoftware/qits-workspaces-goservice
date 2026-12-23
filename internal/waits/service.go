@@ -1483,11 +1483,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		return false
 	}
 	ref := *w.SubjectRef
-	projectID := ""
-	if kind == KindReleaseRequest || kind == KindBranch || kind == KindCIRun {
-		projectID = s.projectOfWait(ctx, w)
-	}
-	found, rerr := s.Resolver.Resolve(ctx, kind, ref, projectID)
+	found, rerr := s.Resolver.Resolve(ctx, kind, ref)
 	if found == nil && rerr == nil {
 		return false
 	}
@@ -1582,22 +1578,6 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	}
 	s.afterMatched(ctx, c)
 	return true
-}
-
-// projectOfWait is the project a wait's holder is in: the desk's, the project
-// agent's, or a workspace agent's repository's; "" when it cannot be read.
-func (s *Service) projectOfWait(ctx context.Context, w store.AgentWait) string {
-	switch {
-	case w.DeskProjectID != nil:
-		return w.DeskProjectID.String()
-	case w.ProjectAgentProjectID != nil:
-		return w.ProjectAgentProjectID.String()
-	case w.AgentID != nil:
-		if a, err := s.q.GetAgent(ctx, *w.AgentID); err == nil {
-			return s.projectOf(ctx, a.RepositoryID)
-		}
-	}
-	return ""
 }
 
 // applyResolution writes a lookup onto the wait: the ids, a run's expected

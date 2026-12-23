@@ -146,15 +146,13 @@ func (s *Service) inRequest(ctx context.Context, w store.AgentWait, j joined, lo
 		(subject.Repository != "" && subject.Repository != j.repository) || s.Resolver == nil {
 		return false, nil
 	}
-	projectID := s.projectOfWait(ctx, w)
-	key := branch + "\x00" + projectID
-	found, looked := lookups[key]
+	found, looked := lookups[branch]
 	if !looked {
-		r, err := s.Resolver.Resolve(ctx, KindBranch, branch, projectID)
+		r, err := s.Resolver.Resolve(ctx, KindBranch, branch)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return false, err
 		}
-		found, lookups[key] = r, r
+		found, lookups[branch] = r, r
 	}
 	if found == nil || found.Branch == nil {
 		return false, nil
