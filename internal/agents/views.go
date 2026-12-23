@@ -12,8 +12,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// Agent is the Java AgentDto, its fields in its order. admin is always
-// false: admin agents are not ported.
+// Agent is the Java AgentDto, its fields in its order. Admin: its token holds
+// qits:admin-agent (qits-5065).
 type Agent struct {
 	AgentID        string     `json:"agentId"`
 	WorkspaceRowID *int64     `json:"workspaceRowId"`
@@ -352,7 +352,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		v := Agent{
 			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: repoName(a.RepositoryID), WorkID: deref(a.WorkID),
 			EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
-			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Harness: a.Harness, SessionID: a.SessionID,
+			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Admin: a.AdminAgent, Harness: a.Harness, SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: reported, WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
 			MessageUnheard: a.PendingText != nil,

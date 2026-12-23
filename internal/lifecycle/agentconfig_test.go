@@ -72,6 +72,38 @@ func TestAgentConfigurationClientAndComposeSpec(t *testing.T) {
 	}
 }
 
+// The kind decides the roles at qits-idp; refused Git refs change it no more than anything else.
+func TestCommissionAgentsKind(t *testing.T) {
+	var asked []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, body)
+		if refs, _ := body["gitRefs"].([]any); len(refs) > 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"tokenId":"t","token":"v","subject":"s"}`))
+	}))
+	defer srv.Close()
+	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
+	for admin, want := range map[bool]string{false: "workspace", true: "workspace-admin"} {
+		asked = nil
+		if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/bad"}, admin); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) != 2 || asked[0]["contextKind"] != want || asked[1]["contextKind"] != want || asked[1]["contextId"] != "agent-a1" {
+			t.Errorf("admin %v: %v", admin, asked)
+		}
+	}
+	// The container's own token has no admin role, whoever is in it.
+	asked = nil
+	if _, err := tc.Commission(t.Context(), 7, "p1"); err != nil || asked[0]["contextKind"] != "workspace" {
+		t.Errorf("the container's: %v %v", asked, err)
+	}
+}
+
 func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 	var commissionReq map[string]any
 	var syncPath string

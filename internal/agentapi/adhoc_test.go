@@ -45,6 +45,7 @@ type adhocView struct {
 		DaemonConnected bool
 	}
 	WorkspaceRemoved bool
+	Admin            bool
 	Agents           []adhocView
 }
 
@@ -204,5 +205,73 @@ func TestBadAdhocInput(t *testing.T) {
 		if code, _, raw := s.adhoc("POST", adhocPath, alice, body); code != want {
 			t.Errorf("%s: %d %s, want %d", body, code, raw, want)
 		}
+	}
+}
+
+func TestOnlyAPersonWithAdminGetsAnAdminAgent(t *testing.T) {
+	s := startAdhoc(t)
+	const body = `{"projectId":"qits","name":"fox","admin":true}`
+	person := func(roles ...string) string {
+		return s.idp.MintWith(t, map[string]any{"sub": "alice", "credential_type": "cli"}, roles...)
+	}
+	of := func(kind string, roles ...string) string {
+		return s.idp.MintWith(t, map[string]any{"sub": "tok-1", "context_kind": kind, "project": projectID}, roles...)
+	}
+	for name, c := range map[string]struct{ bearer, code string }{
+		"a person without qits:admin":     {person(api.Desk, api.DeskAdmin), "ADHOC_ADMIN_ONLY"},
+		"a person with the agents' role":  {person(api.AdminAgent), "ADHOC_ADMIN_ONLY"},
+		"an admin agent":                  {of("workspace-admin", api.Agent, api.AdminAgent), "ADHOC_PERSON_ONLY"},
+		"a desk":                          {of("desk-delivery", api.Agent, api.Desk, api.DeskAdmin), "ADHOC_PERSON_ONLY"},
+		"an agent with a person's claims": {s.signedIn("alice", map[string]any{"context_kind": "workspace"}), "ADHOC_PERSON_ONLY"},
+		"a delegate of the person":        {s.signedIn("alice", map[string]any{"act": map[string]any{"sub": "qits-mcp"}}), "ADHOC_PERSON_ONLY"},
+		"no sign-in of the CLI":           {s.bearer, "ADHOC_PERSON_ONLY"},
+		"the platform":                    {s.idp.MintWith(t, map[string]any{"sub": "qits-projects"}, api.System, api.Admin), "ADHOC_PERSON_ONLY"},
+		"an agent":                        {of("workspace", api.Agent), ""}, // the route's own role check
+	} {
+		if code, v, raw := s.adhoc("POST", adhocPath, c.bearer, body); code != http.StatusForbidden || v.Code != c.code {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	alice := s.signedIn("alice")
+	if code, l, raw := s.adhoc("GET", adhocPath, alice, ""); code != 200 || len(l.Agents) != 0 {
+		t.Fatalf("a refused agent is there: %d %s", code, raw)
+	}
+	if code, _, raw := s.adhoc("POST", adhocPath, alice, `{"projectId":"qits","admin":"yes"}`); code != http.StatusBadRequest {
+		t.Errorf("no boolean: %d %s", code, raw)
+	}
+	// Without the admin role a person still gets an ordinary agent.
+	if code, v, raw := s.adhoc("POST", adhocPath, person(api.Desk), `{"projectId":"qits","name":"owl","admin":false}`); code != 200 || v.Admin {
+		t.Errorf("an ordinary agent: %d %s", code, raw)
+	}
+	code, fox, raw := s.adhoc("POST", adhocPath, alice, body)
+	if code != 200 || !fox.Admin {
+		t.Fatalf("an admin's: %d %s", code, raw)
+	}
+	for _, path := range []string{adhocPath + "/fox", "/workspaces/api/agents/" + fox.AgentID} {
+		if code, v, raw := s.adhoc("GET", path, alice, ""); code != 200 || !v.Admin {
+			t.Errorf("%s: %d %s", path, code, raw)
+		}
+	}
+}
+
+// No later call makes an agent an admin agent.
+func TestAnAgentNeverBecomesAnAdminAgent(t *testing.T) {
+	s := startAdhoc(t)
+	alice := s.signedIn("alice")
+	code, a, raw := s.adhoc("POST", adhocPath, alice, `{"projectId":"qits","name":"fox"}`)
+	if code != 200 || a.Admin {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	const admin = `{"admin":true,"adminAgent":true,"admin_agent":true,"text":"hi"}`
+	for _, r := range []struct{ method, path string }{{"POST", adhocPath + "/fox/stop"}, {"POST", adhocPath + "/fox/start"},
+		{"POST", adhocPath + "/fox/replace"}, {"POST", "/workspaces/api/agents/" + a.AgentID + "/prompt"},
+		{"POST", "/workspaces/api/agents/" + a.AgentID + "/renew-token"}} {
+		s.adhoc(r.method, r.path+"?admin=true", alice, admin)
+		if row, err := s.q.GetAgent(t.Context(), mustUUID(a.AgentID)); err != nil || row.AdminAgent {
+			t.Errorf("%s: %v %v", r.path, row.AdminAgent, err)
+		}
+	}
+	if w, err := s.q.GetWorkspace(t.Context(), a.Workspace.ID); err != nil || w.AdminAgents {
+		t.Errorf("its workspace: %v %v", w.AdminAgents, err)
 	}
 }

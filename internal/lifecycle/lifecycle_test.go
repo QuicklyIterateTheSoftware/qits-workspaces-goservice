@@ -875,11 +875,12 @@ func TestReapTokens(t *testing.T) {
 	e.Tokens.Held = []lifecycle.TokenView{
 		{TokenID: held, ContextKind: "workspace", CreatedAt: &old},
 		{TokenID: "stray", ContextKind: "workspace", CreatedAt: &old},
+		{TokenID: "stray-admin", ContextKind: "workspace-admin", CreatedAt: &old},
 		{TokenID: "fresh", ContextKind: "workspace", CreatedAt: &young},
 		{TokenID: "other", ContextKind: "ci-run", CreatedAt: &old},
 		{TokenID: "undated", ContextKind: "workspace"}, // it may be a start's, not on its row yet (qits-4380)
 	}
-	if n := e.Service.ReapTokens(ctx); n != 1 || !slices.Contains(e.Tokens.DeletedIDs(), "stray") {
+	if n := e.Service.ReapTokens(ctx); n != 2 || !slices.Contains(e.Tokens.DeletedIDs(), "stray") || !slices.Contains(e.Tokens.DeletedIDs(), "stray-admin") {
 		t.Fatalf("reaped %d: %v", n, e.Tokens.DeletedIDs())
 	}
 }

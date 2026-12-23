@@ -65,6 +65,44 @@ func TestAdhocWorkspaceChecks(t *testing.T) {
 	}
 }
 
+// Only an ad-hoc workspace and agent can be an admin's, and an update of the row leaves it.
+func TestAdminAgentRows(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice", AdminAgents: true})
+	must(t, "slot", err)
+	in := adhocAgent(w.ID, "p1", "fox", 1)
+	in.AdminAgent = true
+	fox, err := q.InsertAdhocAgent(ctx, in)
+	must(t, "fox", err)
+	owl, err := q.InsertAdhocAgent(ctx, adhocAgent(w.ID, "p1", "owl", 2))
+	must(t, "owl", err)
+	if !w.AdminAgents || !fox.AdminAgent || owl.AdminAgent {
+		t.Fatalf("inserted %v %v %v", w.AdminAgents, fox.AdminAgent, owl.AdminAgent)
+	}
+	owl.AdminAgent, fox.AdminAgent = true, false
+	save(t, q, owl)
+	save(t, q, fox)
+	owl, err = q.GetAgent(ctx, owl.ID)
+	must(t, "owl", err)
+	fox, err = q.GetAgent(ctx, fox.ID)
+	must(t, "fox", err)
+	if owl.AdminAgent || !fox.AdminAgent {
+		t.Fatalf("an update changed it: owl %v, fox %v", owl.AdminAgent, fox.AdminAgent)
+	}
+	plain, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
+	must(t, "plain", err)
+	if plain.AdminAgents {
+		t.Fatal("a plain workspace is for admin agents")
+	}
+	_, err = pool.Exec(ctx, "update workspace set admin_agents = true where id = $1", plain.ID)
+	refused(t, "a workspace on a node", err, "23514", "ck_workspace_admin_agents")
+	_, err = pool.Exec(ctx, `insert into agent_worktree (id, repository_id, kind, work_id, wrapper_branch, harness, state, run_state, created_at, admin_agent)
+		values ($1, 'r1', 'WORK', 'w', 'ticket/w', 'CLAUDE', 'ACTIVE', 'QUEUED', now(), true)`, uuid.New())
+	refused(t, "a work agent", err, "23514", "ck_agent_worktree_admin_agent")
+}
+
 func TestAdhocAgentQueries(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testkit.Database(t))

@@ -73,6 +73,7 @@ erDiagram
   %% agent_worktree: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWorktree (service)
   agent_worktree {
     uuid id PK "not null"
+    boolean admin_agent "not null"
     text agent_name
     text attention_code
     text attention_reason
@@ -191,6 +192,7 @@ erDiagram
   workspace {
     bigint id PK "not null"
     boolean adhoc "not null"
+    boolean admin_agents "not null"
     uuid causation_id
     text commissioned_token
     varchar commissioned_token_id "length 64"

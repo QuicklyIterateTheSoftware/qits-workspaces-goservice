@@ -294,6 +294,23 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 		},
 		agentMinted("(its branch)", "an agent's token being commissioned", true),
 		agentMinted("(no branch)", "an agent's token being commissioned to push nothing", false),
+		// An admin agent's (qits-5065). The recording is of another kind, so the row says its own body.
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("createAdhocAgent"), State: "an agent's token being commissioned to push nothing",
+			OperationID: "commissionToken", Variant: "(an admin agent's)", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
+			Body: mustJSON(t, map[string]any{"contextKind": "workspace-admin", "contextId": "agent-" + agentActive,
+				"claims": map[string]any{"agent": agentActive, "project": projectID}, "gitRefs": []string{}}), BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				_, err = c.CommissionAgent(ctx, agentActive, projectID, nil, true)
+				return err
+			},
+		},
 		contracts.GoldenRow{
 			Trigger: contracts.OnOperation("dispatchAgent"), State: "an agent's token whose stated Git refs are refused",
 			OperationID: "commissionToken", Variant: "(refs refused)", Client: "internal/lifecycle.TokenClient.commissionOnce",
@@ -304,7 +321,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 					return err
 				}
 				c.IdpURL = base + "/idp"
-				_, err = c.CommissionAgentWith(ctx, op.Params["agentId"], op.Params["projectId"], []string{op.Params["refusedGitRef"]})
+				_, err = c.CommissionAgentWith(ctx, op.Params["agentId"], op.Params["projectId"], []string{op.Params["refusedGitRef"]}, false)
 				if err == nil || !strings.Contains(err.Error(), "answered 400") {
 					return fmt.Errorf("a refused Git ref is not answered 400: %v", err)
 				}
@@ -363,7 +380,7 @@ func agentMinted(variant, state string, refs bool) contracts.GoldenRow {
 			if refs {
 				gitRefs = []string{op.Params["gitRef"], op.Params["gitRef"] + "-*"}
 			}
-			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], gitRefs)
+			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], gitRefs, false)
 			if err == nil && (tok.ID == "" || tok.Value == "" || tok.Subject == "") {
 				err = errors.New("the agent's token names no id, value or subject")
 			}

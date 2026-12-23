@@ -271,8 +271,8 @@ func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, e
 	}
 	return f.q.GetWorkspace(ctx, id)
 }
-func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
-	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
+	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin})
 }
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	return f.end(ctx, id, store.WorkspaceActive)
@@ -327,7 +327,7 @@ func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*da
 
 type fakeTokens struct{}
 
-func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string) (lifecycle.Token, error) {
+func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string, _ bool) (lifecycle.Token, error) {
 	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret", Subject: "tok-agent-" + agentID}, nil
 }
 func (fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, _ []string) (lifecycle.Token, error) {

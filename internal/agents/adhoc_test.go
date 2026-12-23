@@ -787,3 +787,77 @@ func TestAnotherMachinesDaemonIsNotBelieved(t *testing.T) {
 		t.Fatalf("branches %+v", branches)
 	}
 }
+
+func asAdmin(r *agents.AdhocRequest) { r.Admin = true }
+
+// mintedAdmin is the admin choice of the agent's last commission; the fake forgets it.
+func (e *env) mintedAdmin(id string) bool {
+	e.t.Helper()
+	e.tokens.mu.Lock()
+	defer e.tokens.mu.Unlock()
+	admin, ok := e.tokens.admin[id]
+	if !ok {
+		e.t.Fatalf("no token was minted for %s", id)
+	}
+	delete(e.tokens.admin, id)
+	return admin
+}
+
+// Every commission of an agent's token follows its row.
+func TestEveryTokenOfAnAdminAgentHasTheRole(t *testing.T) {
+	ctx := context.Background()
+	for _, admin := range []bool{true, false} {
+		t.Run(fmt.Sprint(admin), func(t *testing.T) {
+			e := newAdhocEnv(t)
+			a := e.adhoc("fox", func(r *agents.AdhocRequest) { r.Admin = admin })
+			id := uuid.MustParse(a.AgentID)
+			if a.Admin != admin || e.workspace(a.Workspace.ID).AdminAgents != admin || e.mintedAdmin(a.AgentID) != admin {
+				t.Fatalf("created %+v", a)
+			}
+			if v, err := e.svc.Get(ctx, id); err != nil || v.Admin != admin {
+				t.Fatalf("the agents' view: %+v %v", v, err)
+			}
+			lost := func() {
+				e.setAgent(a.AgentID, func(r *store.AgentWorktree) {
+					r.CommissionedTokenID, r.CommissionedToken, r.CommissionedTokenSubject = nil, nil, nil
+				})
+			}
+			lost()
+			e.claimed(a.Workspace.ID)
+			e.pass()
+			if e.mintedAdmin(a.AgentID) != admin {
+				t.Error("the start of the harness")
+			}
+			if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			lost()
+			back, err := e.svc.StartAdhoc(ctx, alice, a.AgentID, "alice")
+			if err != nil || back.Admin != admin || e.mintedAdmin(a.AgentID) != admin {
+				t.Errorf("the restore: %+v %v", back, err)
+			}
+			lost()
+			e.svc.ReconcileStandingAgents(ctx)
+			if e.mintedAdmin(a.AgentID) != admin {
+				t.Error("the reconcile")
+			}
+		})
+	}
+}
+
+func TestAdminAgentsShareNoWorkspaceWithOthers(t *testing.T) {
+	e := newAdhocEnv(t)
+	admins, others := e.adhoc("fox", asAdmin).Workspace, e.adhoc("owl").Workspace
+	for ref, admin := range map[string]bool{admins.WorkspaceID: false, others.WorkspaceID: true} {
+		_, err := e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Leader: alice, ProjectID: "qits", Workspace: ref, Admin: admin})
+		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != http.StatusConflict || r.Code != agents.CodeAdhocAdminApart {
+			t.Errorf("admin %v into %s: %v", admin, ref, err)
+		}
+	}
+	if a := e.adhoc("crow", asAdmin, inWorkspace(admins.WorkspaceID)); !a.Admin || a.Workspace.ID != admins.ID {
+		t.Errorf("a second admin agent: %+v", a)
+	}
+	if a := e.adhoc("hen", inWorkspace(others.WorkspaceID)); a.Admin || a.Workspace.ID != others.ID {
+		t.Errorf("a second agent: %+v", a)
+	}
+}

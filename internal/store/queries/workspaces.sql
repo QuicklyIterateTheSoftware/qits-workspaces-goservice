@@ -36,9 +36,9 @@ where repository_id = sqlc.arg(repository_id)::varchar and status = 'ACTIVE' and
 -- name: InsertAdhocSlot :one
 -- An ACTIVE, STOPPED workspace that runs on its leader's own machine (qits-4755).
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id, admin_agents)
 select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
-       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid
+       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid, sqlc.arg(admin_agents)::boolean
 from next
 returning *;
 

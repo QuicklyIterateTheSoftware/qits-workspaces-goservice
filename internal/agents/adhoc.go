@@ -38,6 +38,7 @@ const (
 	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
 	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
+	CodeAdhocAdminApart  = "ADHOC_ADMIN_APART"
 )
 
 // adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
@@ -87,6 +88,9 @@ type AdhocRequest struct {
 	Workspace string
 	WorkID    string
 	Harness   string
+	// Admin makes an admin agent. The caller has checked that a person with
+	// qits:admin asks.
+	Admin bool
 }
 
 // AdhocAgent is an ad-hoc agent as its leader sees it.
@@ -279,7 +283,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	var w store.Workspace
 	fresh := trimSpace(r.Workspace) == ""
 	if fresh {
-		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repositoryID, r.Leader)
+		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repositoryID, r.Leader, r.Admin)
 	} else {
 		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Leader)
 	}
@@ -294,6 +298,14 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if w.RepositoryID != repositoryID {
 		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.Slug+".")
 	}
+	// They share a container, so one could read the other's token.
+	if w.AdminAgents != r.Admin {
+		why := " is only for admin agents. Start this agent in another one."
+		if r.Admin {
+			why = " was not made for admin agents. Start this one in a new workspace."
+		}
+		return AdhocAgent{}, conflict(CodeAdhocAdminApart, "Workspace "+w.WorkspaceID+why)
+	}
 	if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
 		undo()
 		return AdhocAgent{}, err
@@ -301,7 +313,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	now := s.now()
 	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repositoryID,
 		ProjectID: &proj.ID, ProjectSlug: &proj.Slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
-		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx)}
+		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
 	if item.ID != "" {
 		in.EntityID = &item.QualifiedID
 		switch strings.ToUpper(item.Archetype) {
@@ -319,7 +331,11 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		}
 		return AdhocAgent{}, err
 	}
-	s.audit(a, "created", r.By, "", a.RunState)
+	verb := "created"
+	if a.AdminAgent {
+		verb = "created as an admin agent"
+	}
+	s.audit(a, verb, r.By, "", a.RunState)
 	// Items may be assigned to the name already. What fails here, the standing reconcile does.
 	if _, err := s.settleStandingClaims(ctx, a, proj.ID, name); err != nil {
 		s.log().Warn("could not read the work assigned to a new ad-hoc agent; the reconcile will", "agent", a.ID, "error", err)

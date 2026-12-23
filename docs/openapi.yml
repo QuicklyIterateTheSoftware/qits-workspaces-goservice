@@ -62,6 +62,7 @@ components:
           $ref: "#/components/schemas/AgentRunState"
         admin:
           type: boolean
+          description: "True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be one, and it never changes. It says nothing about Docker."
         harness:
           $ref: "#/components/schemas/AgentHarness"
         sessionId:
@@ -226,6 +227,10 @@ components:
       type: object
       required: [projectId]
       properties:
+        admin:
+          type: boolean
+          default: false
+          description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin may ask. Admin agents and others never share a workspace."
         projectId:
           type: string
           pattern: \S
@@ -1696,6 +1701,7 @@ components:
           type: boolean
         admin:
           type: boolean
+          description: "True for an ad-hoc workspace made for admin agents; no other agent joins it."
         placement:
           $ref: "#/components/schemas/WorkspacePlacement"
         leaseId:
@@ -1907,7 +1913,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING."
+          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_ADMIN_APART: an admin agent for a workspace not made for admin agents, or another agent for one that is. ADHOC_STILL_STOPPING."
           content:
             application/json:
               schema:
@@ -1919,7 +1925,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: admin without qits:admin."
           content:
             application/json:
               schema:

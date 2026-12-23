@@ -54,15 +54,16 @@ func (s *Service) requireAdhoc(ctx context.Context, id int64) (store.Workspace, 
 }
 
 // CreateAdhocSlot opens a workspace led by leader, a person's qits-idp
-// subject. It does not start: StartAdhoc asks for its lease.
-func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+// subject, for admin agents or for all others. It does not start: StartAdhoc
+// asks for its lease.
+func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
 	var row store.Workspace
 	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
 		return row, err
 	}
 	err := s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		row, err = q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, CausationID: causation(ctx)})
+		row, err = q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin, CausationID: causation(ctx)})
 		if err != nil {
 			return err
 		}
