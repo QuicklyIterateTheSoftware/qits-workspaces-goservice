@@ -503,7 +503,9 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	slot := s.expectProvision(row.ID)
 	req := leases.CreateLease{SlotType: slotType, OwnerRef: strconv.FormatInt(row.ID, 10),
-		WorkKey: workKey(row.ID), Spec: spec, Holder: deref(row.Leader)}
+		WorkKey: workKey(row.ID), Spec: spec, Holder: deref(row.Leader),
+		// The project's own agents get a slot no other workspace may take (qits-4851).
+		Reserved: row.ProjectAgents}
 	if p := parseUUID(repo.ProjectID); p != nil {
 		req.ProjectID = p.String()
 	}

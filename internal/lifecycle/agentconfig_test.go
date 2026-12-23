@@ -139,6 +139,29 @@ func TestCreateStandingSlot(t *testing.T) {
 	}
 }
 
+// Only the project's own workspace asks for a slot no other may take (qits-4851).
+func TestOnlyAProjectSlotAsksForReservedCapacity(t *testing.T) {
+	sys := lt.NewSystem(t)
+	e := lt.New(t, sys.URL)
+	ctx := context.Background()
+	w, err := e.Service.CreateProjectSlot(ctx, lt.RepoID)
+	if err != nil || !w.ProjectAgents {
+		t.Fatalf("CreateProjectSlot: %+v %v", w, err)
+	}
+	if _, err := e.Service.CreateSlot(ctx, lt.RepoID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Service.CreateStandingSlot(ctx, lt.RepoID); err != nil {
+		t.Fatal(err)
+	}
+	if len(sys.Created) != 3 || !sys.Created[0].Reserved || sys.Created[1].Reserved || sys.Created[2].Reserved {
+		t.Fatalf("asked for %+v", sys.Created)
+	}
+	if sys.Created[0].SlotType != "WORKSPACE" {
+		t.Fatalf("the project's workspace asks for a %s slot", sys.Created[0].SlotType)
+	}
+}
+
 // The commission reconcile reaps a project-agent token no live agent holds
 // (qits-4742): a retired standing agent's, or one a failed renewal left. The
 // token a live standing agent holds stays, however old, and so does a young
