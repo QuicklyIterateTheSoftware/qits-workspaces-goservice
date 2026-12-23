@@ -22,12 +22,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -536,30 +536,11 @@ func (h *handlers) bound(w http.ResponseWriter, r *http.Request, id uuid.UUID) b
 			project = repo.ProjectID
 		}
 	}
-	if project == "" || !claimMatches(c.Raw, "project", project) {
+	if !desk.InProject(r, project) {
 		problem(w, http.StatusForbidden, ownProject)
 		return false
 	}
 	return true
-}
-
-// claimMatches tells whether the validated token's claim name is value, or holds it.
-func claimMatches(raw, name, value string) bool {
-	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
-		return false
-	}
-	switch v := claims[name].(type) {
-	case string:
-		return v == value
-	case []any:
-		for _, e := range v {
-			if s, ok := e.(string); ok && s == value {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // --- answers ---------------------------------------------------------------------------------

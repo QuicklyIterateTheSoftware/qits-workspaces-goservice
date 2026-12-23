@@ -47,6 +47,7 @@ func TestThePlatformsDeskServesEveryProject(t *testing.T) {
 	}
 
 	desk = token(platform, "desk-delivery", deskRoles...)
+	f.want(desk, "PUT", draft, `{"text":"x"}`, 200, `"serializedPrompt":"x"`)
 	f.want(desk, "GET", ws+"/agents/ledger-2/waits", "", 200, `"waits":[]`)
 	f.want(desk, "POST", stop, "", 200, `"runState":"STOPPED"`)
 	// Another project's desk waits stay that project's own.
