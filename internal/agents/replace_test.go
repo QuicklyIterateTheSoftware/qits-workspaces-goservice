@@ -307,3 +307,32 @@ func TestAHeldNoticeReachesTheNewDaemon(t *testing.T) {
 		t.Fatalf("starts %+v", starts)
 	}
 }
+
+func TestTheOldDaemonBackForAMomentStartsNothingAfterAReplace(t *testing.T) {
+	e := newReplaceEnv(t)
+	ctx := context.Background()
+	fox := e.runningOn(olderDaemon, "fox")
+	e.says(e.adhocOf(fox.AgentID), agents.ActivityIdle)
+	row := fox.Workspace.ID
+	starts := len(e.daemon.starts())
+	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.gone(row)
+	// The old container's daemon reconnects before its lease ended: it is not the new one.
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.hello(row, olderDaemon)
+	e.pass()
+	if n := len(e.daemon.starts()); n != starts {
+		t.Fatalf("the old daemon was given %d starts", n-starts)
+	}
+	if r := e.row(fox.AgentID); r.RunState != store.RunRunning {
+		t.Fatalf("fox %+v", r)
+	}
+	e.gone(row)
+	e.hello(row, currentImage)
+	e.pass()
+	if n := len(e.daemon.starts()); n != starts+1 {
+		t.Fatalf("the new daemon was given %d starts", n-starts)
+	}
+}

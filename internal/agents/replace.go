@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -139,6 +140,13 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 	return nil
 }
 
+// outdatedLocked: the daemon seen for the row says a version that is not the
+// image's. s.mu is held.
+func (s *Service) outdatedLocked(rowID int64) bool {
+	v, image := s.daemons[rowID].version, strings.TrimSpace(s.ImageVersion)
+	return v != "" && image != "" && v != image
+}
+
 func (s *Service) markReplace(rowID int64) {
 	now := s.now()
 	s.mu.Lock()
@@ -176,8 +184,9 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 	}
 	switch {
 	case !since.Add(replaceHold).After(now), w.Status != store.WorkspaceActive:
-	case liveRuntime(*w) && live && s.daemons[w.ID].connectedAt.After(since):
-		// The new container's daemon: it starts them.
+	case liveRuntime(*w) && live && s.daemons[w.ID].connectedAt.After(since) && !s.outdatedLocked(w.ID):
+		// The new container's daemon: it starts them. The old one, back for a
+		// moment before its lease ended, is still not the image's.
 	default:
 		return true
 	}
