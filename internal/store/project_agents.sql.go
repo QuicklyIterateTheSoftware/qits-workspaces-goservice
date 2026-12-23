@@ -21,7 +21,7 @@ insert into agent_worktree (
 ) values (
   $1, $2, 'PROJECT', $3, $4, $5, $6, $7, $8, $9,
   $10,
-  $11, $12, 'ACTIVE', 'QUEUED', $13, $14
+  $11, $12, 'ACTIVE', $13, $14, $15
 )
 returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity
 `
@@ -39,6 +39,7 @@ type InsertProjectAgentParams struct {
 	Description  *string
 	SessionID    *string
 	Harness      string
+	RunState     string
 	CreatedAt    time.Time
 	QueuedAt     *time.Time
 }
@@ -58,6 +59,7 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 		arg.Description,
 		arg.SessionID,
 		arg.Harness,
+		arg.RunState,
 		arg.CreatedAt,
 		arg.QueuedAt,
 	)
@@ -222,4 +224,46 @@ func (q *Queries) ListActiveProjectAgents(ctx context.Context, projectID string)
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateProjectAgent = `-- name: UpdateProjectAgent :execrows
+update agent_worktree set
+  repository_id = $1, project_slug = $2, surface = $3, description = $4,
+  token_kind = $5, token_context = $6, token_entity = $7,
+  commissioned_token_id = case when $8::boolean then null else commissioned_token_id end,
+  commissioned_token_subject = case when $8::boolean then null else commissioned_token_subject end,
+  commissioned_token = case when $8::boolean then null else commissioned_token end
+where id = $9 and kind = 'PROJECT' and state = 'ACTIVE'
+`
+
+type UpdateProjectAgentParams struct {
+	RepositoryID string
+	ProjectSlug  *string
+	Surface      *string
+	Description  *string
+	TokenKind    *string
+	TokenContext *string
+	TokenEntity  *string
+	DropToken    bool
+	ID           uuid.UUID
+}
+
+// What its project says of it. A token of another kind, context or work item is a new one: with
+// drop_token the held one is let go, and the next start mints it.
+func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateProjectAgent,
+		arg.RepositoryID,
+		arg.ProjectSlug,
+		arg.Surface,
+		arg.Description,
+		arg.TokenKind,
+		arg.TokenContext,
+		arg.TokenEntity,
+		arg.DropToken,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

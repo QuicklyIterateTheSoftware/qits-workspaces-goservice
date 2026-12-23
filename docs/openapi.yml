@@ -372,6 +372,8 @@ components:
           enum:
           - WORK
           - STANDING
+          - ADHOC
+          - PROJECT
         project:
           type: string
         projectId:
@@ -383,6 +385,95 @@ components:
         entityId:
           type: string
           description: "The work item's qualified id (qits-123)."
+    ProjectAgentToken:
+      type: object
+      description: "What the agent's token is minted with at qits-idp; never a token"
+      required:
+      - kind
+      - context
+      properties:
+        kind:
+          type: string
+          enum:
+          - desk-delivery
+          - desk-session
+          - named-agent
+          - refinement
+        context:
+          type: string
+          description: The context id at qits-idp
+        entity:
+          type: string
+          description: "The work item of a refinement session, which must name one;\
+            \ no other agent may"
+    ProjectAgent:
+      type: object
+      required:
+      - name
+      - surface
+      - state
+      - token
+      properties:
+        name:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,63}$"
+        surface:
+          type: string
+          description: The agent surface whose configuration it runs with
+        description:
+          type: string
+        state:
+          type: string
+          enum:
+          - RUNNING
+          - STOPPED
+        token:
+          $ref: "#/components/schemas/ProjectAgentToken"
+        sessionId:
+          type: string
+          description: The session a new agent resumes. A known agent keeps its own
+    ProjectAgents:
+      type: object
+      required:
+      - projectSlug
+      - repositoryId
+      - agents
+      properties:
+        projectSlug:
+          type: string
+        repositoryId:
+          type: string
+          description: "The project's wrapper, whose checkout they read"
+        agents:
+          type: array
+          description: Every project agent the project wants; one left out is removed
+          items:
+            $ref: "#/components/schemas/ProjectAgent"
+    ProjectAgentView:
+      type: object
+      properties:
+        agentId:
+          type: string
+        name:
+          type: string
+        surface:
+          type: string
+        runState:
+          type: string
+        sessionId:
+          type: string
+        commandId:
+          type: string
+        tokenSubject:
+          type: string
+          description: Who it is at qits-idp; the token itself is never answered
+        workspaceRowId:
+          type: integer
+          format: int64
+        waitingSince:
+          $ref: "#/components/schemas/Instant"
+        startRefusal:
+          type: string
     AgentHarness:
       type: string
       enum:
@@ -4282,6 +4373,81 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:agent
+  /workspaces/api/projects/{projectId}/agents:
+    get:
+      summary: "A project's own agents"
+      description: "Its desk, its named agents and its refinement sessions (qits-4851), without the removed ones."
+      operationId: listProjectAgents
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The project's agents, oldest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProjectAgentView"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Project Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:system
+    put:
+      summary: "State every project agent a project wants"
+      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace."
+      operationId: putProjectAgents
+      parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectAgents"
+        required: true
+      responses:
+        "200":
+          description: "The project's agents, oldest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProjectAgentView"
+        "400":
+          description: "A statement that cannot be right, or a repository that is not the project's; nothing changed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "AGENT_NAME_TAKEN: another agent of the project has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Project Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:system
   /workspaces/api/project-agent/waits:
     get:
       summary: "The project agent's waits, on one work item or all, open or all"

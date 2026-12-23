@@ -37,6 +37,8 @@ func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
 		"GET " + prefix + "/workspaces/{id}/agents":      http.HandlerFunc(h.workspaceAgents),
 		"GET " + prefix + "/agents":                      http.HandlerFunc(h.list),
 		"GET " + prefix + "/agents/me":                   http.HandlerFunc(h.me),
+		"GET " + prefix + "/projects/{projectId}/agents": http.HandlerFunc(h.projectAgents),
+		"PUT " + prefix + "/projects/{projectId}/agents": http.HandlerFunc(h.wantProjectAgents),
 		"GET " + prefix + "/agents/{id}":                 h.agent(h.get),
 		"POST " + prefix + "/agents":                     http.HandlerFunc(h.create),
 		"POST " + prefix + "/agents/{id}/discard":        h.agent(h.bound(h.discard)),

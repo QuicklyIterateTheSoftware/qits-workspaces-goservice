@@ -42,7 +42,7 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 				continue
 			}
 			n++
-			path := strings.NewReplacer("{id}", agentActive).Replace(r.Path)
+			path := strings.NewReplacer("{id}", agentActive, "{projectId}", projectID).Replace(r.Path)
 			if strings.Contains(r.Path, "/workspaces/{id}/agents") {
 				path = strings.ReplaceAll(r.Path, "{id}", "1")
 			}
@@ -58,16 +58,28 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 				}
 				continue
 			}
+			if r.Task == "qits-4851" {
+				// The agents run on the desk's tokens: no person and no agent states them.
+				for _, role := range []string{api.Admin, api.AdminAgent, api.DeskAdmin, api.Desk, api.Agent} {
+					if code, _ := s.do(r.Method, path, s.idp.Mint(t, role), []byte(`{}`)); code != http.StatusForbidden {
+						t.Errorf("%s with %s: %d", r.Pattern(), role, code)
+					}
+				}
+				if code, body := s.do(r.Method, path, s.idp.Mint(t, api.System), []byte(`{}`)); code == http.StatusForbidden {
+					t.Errorf("%s as the platform: %d %s", r.Pattern(), code, body)
+				}
+				continue
+			}
 			if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
 				code == http.StatusUnauthorized {
 				t.Errorf("%s as an admin: %d %s", r.Pattern(), code, body)
 			}
 		}
 	}
-	if n != 23 {
-		t.Fatalf("%d built routes, want 23", n)
+	if n != 25 {
+		t.Fatalf("%d built routes, want 25", n)
 	}
-	if len(built) != 23 {
+	if len(built) != 25 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }

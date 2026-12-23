@@ -159,6 +159,8 @@ type Service struct {
 
 	// standingLock is held for a whole standing reconcile pass.
 	standingLock sync.Mutex
+	// projectLock: one statement of a project's agents is applied at a time (qits-4851).
+	projectLock sync.Mutex
 	// adhocLock is held while an ad-hoc workspace or its agents are changed.
 	adhocLock sync.Mutex
 

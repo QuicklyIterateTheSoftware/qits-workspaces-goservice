@@ -101,6 +101,7 @@ const (
 	taskSessions  = "qits-3345" // prompt drafts, attachments, sessions, transcripts
 	taskWaits     = "qits-3346" // waits
 	taskAdhoc     = "qits-4755" // ad-hoc agents
+	taskProject   = "qits-4851" // project agents
 	taskReads     = "qits-3347" // branches, garbage collection and the read APIs
 )
 
@@ -112,6 +113,7 @@ var Tables = []Table{
 	workspaceEventsController,
 	agentController,
 	adhocController,
+	projectAgentController,
 	agentDispatchController,
 	waitController,
 	agentWaitController,
@@ -202,6 +204,14 @@ var waitController = Table{"WaitController", []Route{
 	{Method: "POST", Path: prefix + "/waits", Roles: readersAndSystem, Task: taskWaits},
 	{Method: "GET", Path: prefix + "/waits", Roles: readersAndSystem, Task: taskWaits},
 	{Method: "DELETE", Path: prefix + "/waits/{waitId}", Roles: readersAndSystem, Task: taskWaits},
+}}
+
+// projectAgentController: /projects/{projectId}/agents (qits-4851), which Java
+// has not. For the platform's own services only, and qits-projects is the one
+// that asks: the agents run on the tokens of the project's desk.
+var projectAgentController = Table{"ProjectAgentController", []Route{
+	{Method: "GET", Path: prefix + "/projects/{projectId}/agents", Roles: []string{System}, Task: taskProject},
+	{Method: "PUT", Path: prefix + "/projects/{projectId}/agents", Roles: []string{System}, Task: taskProject},
 }}
 
 // AgentWaitController: /agents/{agentId}/waits.

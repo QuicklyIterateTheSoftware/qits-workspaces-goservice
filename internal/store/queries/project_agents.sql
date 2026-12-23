@@ -8,7 +8,7 @@ insert into agent_worktree (
 ) values (
   @id, @repository_id, 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
   @description,
-  @session_id, @harness, 'ACTIVE', 'QUEUED', @created_at, @queued_at
+  @session_id, @harness, 'ACTIVE', @run_state, @created_at, @queued_at
 )
 returning *;
 
@@ -16,3 +16,14 @@ returning *;
 select * from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower(@project_id::text)
 order by created_at, agent_name;
+
+-- name: UpdateProjectAgent :execrows
+-- What its project says of it. A token of another kind, context or work item is a new one: with
+-- drop_token the held one is let go, and the next start mints it.
+update agent_worktree set
+  repository_id = @repository_id, project_slug = @project_slug, surface = @surface, description = @description,
+  token_kind = @token_kind, token_context = @token_context, token_entity = @token_entity,
+  commissioned_token_id = case when @drop_token::boolean then null else commissioned_token_id end,
+  commissioned_token_subject = case when @drop_token::boolean then null else commissioned_token_subject end,
+  commissioned_token = case when @drop_token::boolean then null else commissioned_token end
+where id = @id and kind = 'PROJECT' and state = 'ACTIVE';

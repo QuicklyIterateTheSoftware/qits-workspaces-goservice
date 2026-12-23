@@ -1,0 +1,149 @@
+package agents_test
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"testing"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+func wantDesk() agents.ProjectAgent {
+	return agents.ProjectAgent{Name: "desk", Surface: "project.work", State: "RUNNING", SessionID: "session-of-the-desk",
+		Token: agents.ProjectAgentToken{Kind: "desk-session", Context: projectID}}
+}
+
+func wantRoom() agents.ProjectAgent {
+	return agents.ProjectAgent{Name: "refinement-qits-9", Surface: "epic.chat", State: "RUNNING",
+		Token: agents.ProjectAgentToken{Kind: "refinement", Context: "7", Entity: "entity-9"}}
+}
+
+// want states the project's agents and answers them by name.
+func (e *env) want(list ...agents.ProjectAgent) map[string]agents.ProjectAgentView {
+	e.t.Helper()
+	got, err := e.svc.WantProjectAgents(context.Background(), projectID,
+		agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID, Agents: list})
+	if err != nil {
+		e.t.Fatalf("want: %v", err)
+	}
+	out := map[string]agents.ProjectAgentView{}
+	for _, a := range got {
+		out[a.Name] = a
+	}
+	return out
+}
+
+func (e *env) wantedUp(list ...agents.ProjectAgent) (map[string]agents.ProjectAgentView, int64) {
+	e.t.Helper()
+	e.want(list...)
+	e.pass()
+	slot, err := e.q.FindProjectSlot(context.Background(), repoID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.up(slot.ID)
+	e.pass()
+	return e.want(list...), slot.ID
+}
+
+func TestAProjectStatesItsAgentsAndTheyKeepTheirSession(t *testing.T) {
+	e := newEnv(t)
+	first := e.want(wantDesk())["desk"]
+	if first.RunState != store.RunQueued || deref(first.SessionID) != "session-of-the-desk" {
+		t.Fatalf("a new desk reads %+v", first)
+	}
+	// Said again, it is the same agent, and its session is not reset by what the project says.
+	other := wantDesk()
+	other.SessionID = "another-session"
+	if again := e.want(other)["desk"]; again.AgentID != first.AgentID || deref(again.SessionID) != "session-of-the-desk" {
+		t.Fatalf("said again, the desk reads %+v", again)
+	}
+}
+
+func TestRemovingOneProjectAgentLeavesTheOthersRunning(t *testing.T) {
+	e := newEnv(t)
+	up, slot := e.wantedUp(wantDesk(), wantRoom())
+	room := up["refinement-qits-9"]
+	token := *e.row(room.AgentID).CommissionedTokenID
+
+	left := e.want(wantDesk())
+	if len(left) != 1 || left["desk"].AgentID != up["desk"].AgentID || left["desk"].RunState != store.RunRunning {
+		t.Fatalf("left are %+v", left)
+	}
+	if gone := e.row(room.AgentID); gone.State != store.AgentRemoved || gone.CommissionedToken != nil {
+		t.Fatalf("the refinement session reads %s, token kept %v", gone.State, gone.CommissionedToken != nil)
+	}
+	if !slices.Contains(e.tokens.deletedIDs(), token) {
+		t.Fatalf("its token %s is not deleted: %v", token, e.tokens.deletedIDs())
+	}
+	if slices.Contains(e.life.stops, slot) {
+		t.Fatal("the workspace was stopped under the desk")
+	}
+}
+
+func TestAProjectAgentWhoseTokenKindChangesLosesTheOldToken(t *testing.T) {
+	e := newEnv(t)
+	up, _ := e.wantedUp(wantDesk())
+	id := up["desk"].AgentID
+	old := e.row(id)
+
+	delivering := wantDesk()
+	delivering.Token.Kind = "desk-delivery"
+	e.want(delivering)
+	e.pass()
+	now := e.row(id)
+	if deref(now.CommissionedTokenSubject) != "tok-desk-delivery-"+projectID || now.State != store.AgentActive {
+		t.Fatalf("the desk runs as %q", deref(now.CommissionedTokenSubject))
+	}
+	if !slices.Contains(e.tokens.deletedIDs(), *old.CommissionedTokenID) {
+		t.Fatalf("the old token is not deleted: %v", e.tokens.deletedIDs())
+	}
+	if deref(now.SessionID) != deref(old.SessionID) {
+		t.Fatalf("the desk's session went from %q to %q", deref(old.SessionID), deref(now.SessionID))
+	}
+}
+
+func TestAProjectAgentIsStoppedAndStartedAsItsProjectSays(t *testing.T) {
+	e := newEnv(t)
+	up, _ := e.wantedUp(wantDesk(), wantRoom())
+	parked := wantRoom()
+	parked.State = "STOPPED"
+	if got := e.want(wantDesk(), parked); got["refinement-qits-9"].RunState != store.RunStopped || got["desk"].RunState != store.RunRunning {
+		t.Fatalf("read %+v", got)
+	}
+	if got := e.want(wantDesk(), wantRoom())["refinement-qits-9"]; got.RunState != store.RunRunning || got.AgentID != up["refinement-qits-9"].AgentID {
+		t.Fatalf("started again it reads %+v", got)
+	}
+}
+
+func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.want(wantDesk())
+	bad := map[string]func(*agents.ProjectAgents){
+		"a token kind of nobody here": func(p *agents.ProjectAgents) { p.Agents[0].Token.Kind = "workspace-admin" },
+		"a desk with a work item":     func(p *agents.ProjectAgents) { p.Agents[0].Token.Entity = "entity-9" },
+		"a name twice":                func(p *agents.ProjectAgents) { p.Agents = append(p.Agents, p.Agents[0]) },
+		"no state":                    func(p *agents.ProjectAgents) { p.Agents[0].State = "" },
+		"an unknown repository":       func(p *agents.ProjectAgents) { p.RepositoryID = "nowhere" },
+	}
+	for name, change := range bad {
+		want := agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID, Agents: []agents.ProjectAgent{wantDesk()}}
+		change(&want)
+		_, err := e.svc.WantProjectAgents(context.Background(), projectID, want)
+		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != http.StatusBadRequest {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Another project's id with this project's repository.
+	if _, err := e.svc.WantProjectAgents(context.Background(), "another-project",
+		agents.ProjectAgents{ProjectSlug: "x", RepositoryID: repoID}); err == nil {
+		t.Error("another project took this project's repository")
+	}
+	left, err := e.svc.ProjectAgentsOf(context.Background(), projectID)
+	if err != nil || len(left) != 1 {
+		t.Fatalf("left are %+v (%v)", left, err)
+	}
+}

@@ -17,7 +17,7 @@ func (e *env) projectAgent(name, surface, tokenKind, tokenContext, tokenEntity s
 	a, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
 		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), TokenContext: ptr(tokenContext),
-		TokenEntity: nonBlank(tokenEntity), Harness: store.HarnessClaude,
+		TokenEntity: nonBlank(tokenEntity), Harness: store.HarnessClaude, RunState: store.RunQueued,
 		CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
@@ -145,7 +145,7 @@ func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {
 		_, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
 			ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
 			AgentName: ptr("x"), Surface: ptr("project.work"), TokenKind: ptr(c.kind), TokenContext: ptr("c"),
-			TokenEntity: nonBlank(c.entity), Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+			TokenEntity: nonBlank(c.entity), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: now, QueuedAt: &now,
 		})
 		if err == nil {
 			t.Fatalf("a project agent of token kind %s, entity %q was taken", c.kind, c.entity)
