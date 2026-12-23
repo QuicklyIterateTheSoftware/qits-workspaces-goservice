@@ -63,6 +63,17 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return read(ctx, base, op.Params["entityId"])
 			}}
 	}
+	holder := func(trigger contracts.Trigger) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: "a bug ticket in detail", OperationID: "getWork",
+			Variant: "(its holder)", Client: agentsProjects, Consumes: append([]string{"assignee", "assigneeType", "assigneeId"}, work...),
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (!ok || w.Status == "" || w.Assignee == nil || w.AssigneeType == nil || w.AssigneeID == nil) {
+					err = fmt.Errorf("the work item reads %+v", w)
+				}
+				return err
+			}}
+	}
 	return projects.Pact(t, "qits-workspaces-goservice", nil,
 		// The agent machinery (qits-3344).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("dispatchAgent"), State: "a bug ticket in detail", OperationID: "getWork",
@@ -81,6 +92,10 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			}
 			return err
 		}),
+		// Who holds an item now: before its previous holder is told that it moved, and before its idle
+		// agent is nudged to carry on (qits-5035).
+		holder(contracts.OnEvent(agents.NameEntityAssigned)),
+		holder(reconcile),
 		reported(contracts.OnEvent("workspace-daemon:agent-waiting"), agentsProjects,
 			waitingBody{Waiting: true, Cause: "Wait", SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("release-request 42")},
 			func(ctx context.Context, base, workID string) error {

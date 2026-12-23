@@ -236,6 +236,14 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item
   is its by the agent's id (qits-5034): a user or a later agent of the same name does not hold it, and
   a new token changes nothing. The name decides only for an assignee without an id.
+- **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
+  <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
+  unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was
+  dispatched for the item (`internal/agents/taken_over.go`). No turn for the agent's own change, for an
+  item that is VERIFIED or closed, for a removed agent, and when the agent holds the item again by now.
+  A STOPPED agent hears it at its next start; a dispatched agent whose workspace is stopped is not told,
+  since a turn would start that workspace. The nudge to carry on does not go to a dispatched agent whose
+  item another user or agent holds by id.
 - **The daemon** is on a machine the platform does not control. It is believed only about the agents
   of its own workspace, and the proxies open it only for its leader, `qits:system` and its own agents.
 - **Its version** (qits-4990) is the tag of the workspace image the lease was given, and a running

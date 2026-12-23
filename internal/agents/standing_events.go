@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ type EntityAssignedEvent struct {
 	QualifiedID      string  `json:"qualifiedId"`
 	Archetype        string  `json:"archetype"`
 	Title            string  `json:"title"`
+	Status           string  `json:"status"`
 	PreviousAssignee *string `json:"previousAssignee"`
 	Assignee         *string `json:"assignee"`
 	// USER or AGENT and the holder's id. Null for nobody, for a name from before
@@ -244,6 +246,11 @@ func microsTime(t *time.Time, fallback time.Time) time.Time {
 // own transaction, claiming sourceEventID in standing_agent_notice so
 // redeliveries never duplicate turns. Never wakes a STOPPED agent.
 func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sourceEventID, text string) (bool, error) {
+	return s.queueNotice(ctx, agentID, sourceEventID, text, isNamed)
+}
+
+// queueNotice is queueStandingTurn for the agents that may takes.
+func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEventID, text string, may func(store.AgentWorktree) bool) (bool, error) {
 	if strings.TrimSpace(text) == "" {
 		return false, nil
 	}
@@ -251,7 +258,7 @@ func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sour
 	queued := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, agentID)
-		if err != nil || !found || a.State != store.AgentActive || !isNamed(a) {
+		if err != nil || !found || a.State != store.AgentActive || !may(a) {
 			return err
 		}
 		if sourceEventID != "" {
@@ -333,7 +340,8 @@ func (s *Service) heldNeeding(ctx context.Context, itemID string, neededBy []str
 }
 
 // OnStandingEntityAssigned updates standing agent claims, queues ASSIGNED and
-// NEED turns, and syncs IDP git-refs outside DB transactions.
+// NEED turns, tells the previous holder (taken_over.go), and syncs IDP git-refs
+// outside DB transactions.
 func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, e EntityAssignedEvent, occurredAt time.Time) error {
 	entityID := strings.TrimSpace(e.EntityID)
 	if entityID == "" || strings.TrimSpace(e.ProjectID) == "" {
@@ -344,27 +352,31 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	if err != nil {
 		return err
 	}
+	// A failure is returned only after the Git refs of the moved agents are
+	// synced: the next delivery finds their claims settled and syncs nothing.
+	var failed []error
 	var moved []uuid.UUID
+	var losers []store.AgentWorktree
 	for _, agent := range roster {
 		was := standingMatchesAssignee(agent, e.previousHolder())
 		is := standingMatchesAssignee(agent, e.holder())
 		changed := false
 		if was && !is {
-			rel, err := s.releaseStandingClaimForMove(ctx, agent, entityID, at, e.ChangedBy)
+			losers = append(losers, agent)
+			changed, err = s.releaseStandingClaimForMove(ctx, agent, entityID, at, e.ChangedBy)
 			if err != nil {
-				return err
+				failed = append(failed, err)
 			}
-			changed = changed || rel
 		}
 		if is {
 			opened, notifyText, err := s.openStandingClaimForMove(ctx, agent, entityID, at, e)
 			if err != nil {
-				return err
+				failed = append(failed, err)
 			}
-			changed = changed || opened
+			changed = opened
 			if notifyText != "" {
 				if _, err := s.queueStandingTurn(ctx, agent.ID, eventID, notifyText); err != nil {
-					return err
+					failed = append(failed, err)
 				}
 			}
 		}
@@ -375,6 +387,21 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	// Sync dynamic git-refs outside transactions.
 	for _, agentID := range moved {
 		s.syncStandingAgentByID(ctx, agentID)
+	}
+
+	agent, found, err := s.dispatchedHolder(ctx, e)
+	if err != nil {
+		failed = append(failed, err)
+	} else if found {
+		losers = append(losers, agent)
+	}
+	for _, agent := range losers {
+		if err := s.tellTakenOver(ctx, eventID, agent, e); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	if len(failed) > 0 {
+		return errors.Join(failed...)
 	}
 
 	// NEED turns for holders of roots needing this item.

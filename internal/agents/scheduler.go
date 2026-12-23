@@ -511,6 +511,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 		if onAWait[id] {
 			continue
 		}
+		taken := s.heldByAnother(ctx, id)
 		var event *Nudged
 		err := s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, id)
@@ -521,6 +522,9 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 				return err
 			}
 			self := selfBlocked(a)
+			if taken && !self {
+				return nil
+			}
 			reason := NudgedIdle
 			if self {
 				a.PendingText, reason = ptr(SelfBlockedNudgeText(deref(a.WorkID))), NudgedSelfBlocked
