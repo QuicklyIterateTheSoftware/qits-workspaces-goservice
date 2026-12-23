@@ -333,6 +333,9 @@ func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []stri
 func (fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, _ []string) (lifecycle.Token, error) {
 	return lifecycle.Token{ID: "tok-sa-" + slug + "-" + name, Value: "secret", Subject: "tok-project-agent-" + slug + "-" + name}, nil
 }
+func (fakeTokens) CommissionProjectAgent(_ context.Context, kind, contextID, _, _ string) (lifecycle.Token, error) {
+	return lifecycle.Token{ID: "tok-pa-" + kind + "-" + contextID, Value: "secret", Subject: "tok-" + kind + "-" + contextID}, nil
+}
 func (fakeTokens) SyncTokenGitRefs(context.Context, string, []string) error { return nil }
 func (fakeTokens) Delete(context.Context, string)                           {}
 func (fakeTokens) Revoke(context.Context, string) error                     { return nil }

@@ -3,6 +3,8 @@ package agents
 import (
 	"context"
 
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -49,4 +51,40 @@ func onlyProjectAgents(live []store.AgentWorktree) bool {
 		}
 	}
 	return true
+}
+
+func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
+	return s.Tokens.CommissionProjectAgent(ctx, deref(a.TokenKind), deref(a.TokenContext), deref(a.ProjectID), deref(a.TokenEntity))
+}
+
+// mintProjectToken gives a project agent without a token its own. One another
+// writer stored first stays, and this one is deleted.
+func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) {
+	if s.Tokens == nil || !edgeConfigured(s.Domain) {
+		return
+	}
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved || !isProject(a) {
+		return
+	}
+	tok, err := s.commissionProject(ctx, a)
+	if err != nil {
+		s.log().Warn("could not mint a project agent's token; the next start tries again", "agent", id, "name", deref(a.AgentName),
+			"kind", deref(a.TokenKind), "error", err)
+		return
+	}
+	stored := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+			return err
+		}
+		row.CommissionedTokenID, row.CommissionedTokenSubject, row.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
+		stored = true
+		return update(ctx, q, row)
+	})
+	if err != nil || !stored {
+		s.warn("store a project agent's token", err)
+		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
+	}
 }

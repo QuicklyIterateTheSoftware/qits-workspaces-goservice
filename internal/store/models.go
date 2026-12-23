@@ -139,6 +139,8 @@ type AgentWorktree struct {
 	SaidFirstAt              *time.Time
 	SaidTries                int32
 	TokenKind                *string
+	TokenContext             *string
+	TokenEntity              *string
 }
 
 type BranchDeliveryNotice struct {

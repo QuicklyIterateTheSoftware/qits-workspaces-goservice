@@ -254,6 +254,8 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		if isStanding(fresh) {
 			refs, _ := s.standingRefs(ctx, fresh.ID)
 			s.mintStandingToken(ctx, a.ID, refs)
+		} else if isProject(fresh) {
+			s.mintProjectToken(ctx, a.ID)
 		} else {
 			s.mintToken(ctx, a.ID)
 		}
@@ -266,6 +268,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		instruction = fresh.PendingText
 	}
 	surface := startSurface
+	if isProject(fresh) {
+		surface = deref(fresh.Surface)
+	}
 	if isStanding(fresh) {
 		surface = surfaceOrDefault(fresh.Surface)
 		if withTurn && instruction == nil && (fresh.SessionID == nil || strings.TrimSpace(*fresh.SessionID) == "") {

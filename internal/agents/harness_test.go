@@ -557,6 +557,8 @@ type fakeTokens struct {
 	revoked    []string
 	fail       bool
 	revokeFail bool
+	// projectAsks are the project agents' commissions: kind, context, project, entity.
+	projectAsks [][]string
 }
 
 // nth counts the commissions of key: "" for the first, "-2" for the second.
@@ -597,6 +599,18 @@ func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name st
 	key := slug + "-" + name
 	f.minted[key] = append([]string(nil), gitRefs...)
 	return lifecycle.Token{ID: "tok-sa-" + key, Value: "secret-sa-" + key + f.nth(key), Subject: "tok-project-agent-" + key}, nil
+}
+
+func (f *fakeTokens) CommissionProjectAgent(_ context.Context, kind, contextID, projectID, entityID string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return lifecycle.Token{}, errors.New("qits-idp answered 503")
+	}
+	key := kind + "-" + contextID
+	f.projectAsks = append(f.projectAsks, []string{kind, contextID, projectID, entityID})
+	n := f.nth(key)
+	return lifecycle.Token{ID: "tok-pa-" + key + n, Value: "secret-pa-" + key + n, Subject: "tok-" + key + n}, nil
 }
 
 func (f *fakeTokens) SyncTokenGitRefs(_ context.Context, tokenID string, gitRefs []string) error {

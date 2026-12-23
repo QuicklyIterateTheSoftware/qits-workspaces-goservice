@@ -15,13 +15,15 @@ import (
 const insertProjectAgent = `-- name: InsertProjectAgent :one
 
 insert into agent_worktree (
-  id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, description,
+  id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
+  description,
   session_id, harness, state, run_state, created_at, queued_at
 ) values (
-  $1, $2, 'PROJECT', $3, $4, $5, $6, $7, $8,
-  $9, $10, 'ACTIVE', 'QUEUED', $11, $12
+  $1, $2, 'PROJECT', $3, $4, $5, $6, $7, $8, $9,
+  $10,
+  $11, $12, 'ACTIVE', 'QUEUED', $13, $14
 )
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity
 `
 
 type InsertProjectAgentParams struct {
@@ -32,6 +34,8 @@ type InsertProjectAgentParams struct {
 	AgentName    *string
 	Surface      *string
 	TokenKind    *string
+	TokenContext *string
+	TokenEntity  *string
 	Description  *string
 	SessionID    *string
 	Harness      string
@@ -49,6 +53,8 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 		arg.AgentName,
 		arg.Surface,
 		arg.TokenKind,
+		arg.TokenContext,
+		arg.TokenEntity,
 		arg.Description,
 		arg.SessionID,
 		arg.Harness,
@@ -120,12 +126,14 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 		&i.SaidFirstAt,
 		&i.SaidTries,
 		&i.TokenKind,
+		&i.TokenContext,
+		&i.TokenEntity,
 	)
 	return i, err
 }
 
 const listActiveProjectAgents = `-- name: ListActiveProjectAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower($1::text)
 order by created_at, agent_name
 `
@@ -203,6 +211,8 @@ func (q *Queries) ListActiveProjectAgents(ctx context.Context, projectID string)
 			&i.SaidFirstAt,
 			&i.SaidTries,
 			&i.TokenKind,
+			&i.TokenContext,
+			&i.TokenEntity,
 		); err != nil {
 			return nil, err
 		}

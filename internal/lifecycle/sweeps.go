@@ -25,8 +25,14 @@ const tokenGrace = 10 * time.Minute
 
 // reapedKinds are the token context kinds the commission reconcile reaps:
 // the workspaces', the agents' (workspace, agent-<id>) and the standing
-// agents' (project-agent).
-var reapedKinds = map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true}
+// agents' (project-agent), and the project agents' (ProjectTokenKinds).
+var reapedKinds = func() map[string]bool {
+	kinds := map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true}
+	for _, k := range ProjectTokenKinds {
+		kinds[k] = true
+	}
+	return kinds
+}()
 
 // Listeners are the lifecycle's durable listeners, for eventstream.Options:
 // qits-system's TargetLeaseChanged of this service's WORKSPACE and ADHOC leases and

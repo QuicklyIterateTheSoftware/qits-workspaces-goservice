@@ -12,9 +12,12 @@ create unique index uq_workspace_active_project_agents
   on workspace (repository_id)
   where status = 'ACTIVE' and project_agents;
 
--- token_kind is the context kind qits-idp mints the agent's token with: its role and its guide.
+-- What qits-idp mints the agent's token with: token_kind is the context kind, which gives its role
+-- and its guide, token_context the context id, token_entity the work item a refinement session is of.
 alter table agent_worktree
-  add column token_kind text;
+  add column token_kind text,
+  add column token_context text,
+  add column token_entity text;
 
 alter table agent_worktree
   drop constraint ck_agent_worktree_kind,
@@ -29,7 +32,9 @@ alter table agent_worktree
         and project_id is not null and agent_name is not null)
     or (kind = 'PROJECT' and work_id is null and wrapper_branch is null
         and project_id is not null and agent_name is not null
-        and surface is not null and token_kind is not null)
+        and surface is not null and token_context is not null
+        and token_kind in ('desk-delivery', 'desk-session', 'named-agent', 'refinement')
+        and (token_kind = 'refinement') = (token_entity is not null))
   );
 
 drop index uq_agent_worktree_active_name;

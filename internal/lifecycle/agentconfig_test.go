@@ -170,3 +170,35 @@ func TestReapTokensReapsOrphanProjectAgentTokensOnly(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+func TestCommissionProjectAgentTakesOnlyItsKinds(t *testing.T) {
+	var asked []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, body)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"tokenId": "t", "token": "qits_tok_x", "subject": "s"})
+	}))
+	defer srv.Close()
+	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", ClientID: "ws", ClientSecret: "sec", HTTP: srv.Client()}
+
+	if _, err := tc.CommissionProjectAgent(context.Background(), "refinement", "7", "proj-1", "item-1"); err != nil {
+		t.Fatal(err)
+	}
+	claims, _ := asked[0]["claims"].(map[string]any)
+	if asked[0]["contextKind"] != "refinement" || asked[0]["contextId"] != "7" || claims["project"] != "proj-1" || claims["entity"] != "item-1" {
+		t.Fatalf("commissioned %v", asked[0])
+	}
+	if refs, ok := asked[0]["gitRefs"].([]any); !ok || len(refs) != 0 {
+		t.Fatalf("a project agent may push %v", asked[0]["gitRefs"])
+	}
+	for _, kind := range []string{"workspace-admin", "project-agent", "agent-container", ""} {
+		if _, err := tc.CommissionProjectAgent(context.Background(), kind, "7", "proj-1", ""); err == nil {
+			t.Fatalf("minted a token of kind %q", kind)
+		}
+	}
+	if len(asked) != 1 {
+		t.Fatalf("qits-idp was asked %d times", len(asked))
+	}
+}

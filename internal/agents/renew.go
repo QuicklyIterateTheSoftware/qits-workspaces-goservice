@@ -58,6 +58,8 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			refs = []string{}
 		}
 		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), deref(a.ProjectID), deref(a.AgentName), refs)
+	} else if isProject(a) {
+		tok, err = s.commissionProject(ctx, a)
 	} else {
 		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a))
 	}

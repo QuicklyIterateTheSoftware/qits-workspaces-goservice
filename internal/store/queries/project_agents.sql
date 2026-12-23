@@ -2,10 +2,12 @@
 
 -- name: InsertProjectAgent :one
 insert into agent_worktree (
-  id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, description,
+  id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
+  description,
   session_id, harness, state, run_state, created_at, queued_at
 ) values (
-  @id, @repository_id, 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @description,
+  @id, @repository_id, 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
+  @description,
   @session_id, @harness, 'ACTIVE', 'QUEUED', @created_at, @queued_at
 )
 returning *;

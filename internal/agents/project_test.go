@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,12 +11,13 @@ import (
 )
 
 // projectAgent queues a project agent (qits-4851).
-func (e *env) projectAgent(name, surface, tokenKind string) uuid.UUID {
+func (e *env) projectAgent(name, surface, tokenKind, tokenContext, tokenEntity string) uuid.UUID {
 	e.t.Helper()
 	now := time.Now()
 	a, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
-		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), Harness: store.HarnessClaude,
+		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), TokenContext: ptr(tokenContext),
+		TokenEntity: nonBlank(tokenEntity), Harness: store.HarnessClaude,
 		CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
@@ -35,8 +37,8 @@ func (e *env) agentRow(id uuid.UUID) store.AgentWorktree {
 
 func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
 	e := newEnv(t)
-	desk := e.projectAgent("desk", "project.work", "desk-delivery")
-	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent")
+	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
+	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
 	e.pass()
 
 	a, b := e.agentRow(desk), e.agentRow(builder)
@@ -48,7 +50,7 @@ func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
 		t.Fatalf("their workspace is not the project's: %+v", slot)
 	}
 	// One that comes later, a refinement session, joins them.
-	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement")
+	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "entity-9")
 	e.pass()
 	if c := e.agentRow(room); c.WorkspaceID == nil || *c.WorkspaceID != slot.ID {
 		t.Fatalf("the refinement session is in %v, want %d", c.WorkspaceID, slot.ID)
@@ -66,7 +68,7 @@ func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
 
 func TestAFailedProjectWorkspaceIsStartedAgainNotReplaced(t *testing.T) {
 	e := newEnv(t)
-	desk := e.projectAgent("desk", "project.work", "desk-delivery")
+	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
 	e.pass()
 	slot := *e.agentRow(desk).WorkspaceID
 	// More failures in a row than stop a ticket's agent.
@@ -93,5 +95,60 @@ func TestARepositoryHasOneProjectWorkspace(t *testing.T) {
 	}
 	if _, err := e.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repoID}); err == nil {
 		t.Fatal("a second ACTIVE project workspace was taken")
+	}
+}
+
+func nonBlank(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func TestEachProjectAgentStartsOnATokenOfItsOwnKind(t *testing.T) {
+	e := newEnv(t)
+	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
+	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "entity-9")
+	e.pass()
+	e.up(*e.agentRow(desk).WorkspaceID)
+	e.pass()
+
+	a, b := e.agentRow(desk), e.agentRow(room)
+	if got := deref(a.CommissionedTokenSubject); got != "tok-desk-delivery-"+projectID {
+		t.Fatalf("the desk runs as %q", got)
+	}
+	if got := deref(b.CommissionedTokenSubject); got != "tok-refinement-7" {
+		t.Fatalf("the refinement session runs as %q", got)
+	}
+	want := map[string][]string{
+		"desk-delivery": {"desk-delivery", projectID, projectID, ""},
+		"refinement":    {"refinement", "7", projectID, "entity-9"},
+	}
+	if len(e.tokens.projectAsks) != len(want) {
+		t.Fatalf("commissioned %v, want one token each", e.tokens.projectAsks)
+	}
+	for _, got := range e.tokens.projectAsks {
+		if !slices.Equal(got, want[got[0]]) {
+			t.Fatalf("commissioned %v, want %v", got, want[got[0]])
+		}
+	}
+}
+
+func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {
+	e := newEnv(t)
+	now := time.Now()
+	for _, c := range []struct{ kind, entity string }{
+		{"workspace-admin", ""}, {"project-agent", ""}, // no project agent's kind
+		{"refinement", ""},        // a refinement session is of a work item
+		{"desk-delivery", "item"}, // and nobody else is
+	} {
+		_, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
+			ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+			AgentName: ptr("x"), Surface: ptr("project.work"), TokenKind: ptr(c.kind), TokenContext: ptr("c"),
+			TokenEntity: nonBlank(c.entity), Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		})
+		if err == nil {
+			t.Fatalf("a project agent of token kind %s, entity %q was taken", c.kind, c.entity)
+		}
 	}
 }
