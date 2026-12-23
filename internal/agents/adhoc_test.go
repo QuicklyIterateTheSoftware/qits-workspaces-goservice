@@ -29,13 +29,16 @@ var adhocItem = agents.WorkItem{ID: "00000000-0000-4000-8000-000000000101", Qual
 // newAdhocEnv is an env whose project qits has a wrapper repository.
 func newAdhocEnv(t *testing.T, change ...func(*config.Agents)) *env {
 	t.Helper()
-	return newEnvWith(t, func(s *agents.Service) {
-		p := s.Projects.(*fakeProjects)
-		p.decls = []agents.ProjectDecl{{ID: projectID, Slug: "qits"}}
-		p.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits", ProjectID: projectID}}
-		p.items[adhocItem.ID], p.items[adhocItem.QualifiedID] = adhocItem, adhocItem
-		p.assigned = map[string][]agents.WorkItem{}
-	}, change...)
+	return newEnvWith(t, adhocProject, change...)
+}
+
+// adhocProject gives the service's projects the project qits with its wrapper repository.
+func adhocProject(s *agents.Service) {
+	p := s.Projects.(*fakeProjects)
+	p.decls = []agents.ProjectDecl{{ID: projectID, Slug: "qits"}}
+	p.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits", ProjectID: projectID}}
+	p.items[adhocItem.ID], p.items[adhocItem.QualifiedID] = adhocItem, adhocItem
+	p.assigned = map[string][]agents.WorkItem{}
 }
 
 func (e *env) adhoc(name string, change ...func(*agents.AdhocRequest)) agents.AdhocAgent {
