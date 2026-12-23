@@ -3384,6 +3384,20 @@
           }
         },
         {
+          "operationId": "replaceAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/replace",
+          "status": 409,
+          "file": "a-running-adhoc-agent/replaceAdhocAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "removeAdhocAgent",
           "method": "DELETE",
           "path": "/workspaces/api/adhoc/agents/{agentId}",

@@ -52,13 +52,16 @@ type daemonSeen struct {
 	connectedAt time.Time
 	// takesIDs: it knows message ids, by its release or, better, by an answer.
 	takesIDs bool
+	// version is the daemon's release as its hello said, "" when it said none.
+	version string
 }
 
 func (s *Service) daemonConnected(i daemonhost.Info) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.daemons[i.WorkspaceID] = daemonSeen{connectedAt: now, takesIDs: releasedSince(i.DaemonVersion, messageIDsSince)}
+	s.daemons[i.WorkspaceID] = daemonSeen{connectedAt: now, takesIDs: releasedSince(i.DaemonVersion, messageIDsSince),
+		version: strings.TrimSpace(i.DaemonVersion)}
 }
 
 func (s *Service) daemonGone(rowID int64) {

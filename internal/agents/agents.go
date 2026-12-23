@@ -139,6 +139,9 @@ type Service struct {
 	Sessions            Sessions
 	Branches            Branches
 	StandingReconcileEvery time.Duration
+	// ImageVersion is the workspace image's tag a new lease gets now: the
+	// version of the daemon baked into it (config.Lifecycle.ImageVersion).
+	ImageVersion string
 	// ActiveProcess is the technical process narrating row id now, "" when none.
 	ActiveProcess func(rowID int64) string
 	// OnChange, when set, hears a change hint for the workspace event stream
@@ -190,6 +193,9 @@ type Service struct {
 	provisionAlarmedAt     map[string]time.Time
 	// adhocExits is the last command of an ad-hoc agent that ended before its row named it.
 	adhocExits map[uuid.UUID]string
+	// replacing: when the replace of an ad-hoc workspace's container ended its
+	// lease, until the new container's daemon is there (replace.go).
+	replacing map[int64]time.Time
 }
 
 type backoff struct {
@@ -259,6 +265,7 @@ func New(s *Service) *Service {
 	s.provisionFailures = map[string][]time.Time{}
 	s.provisionAlarmedAt = map[string]time.Time{}
 	s.adhocExits = map[uuid.UUID]string{}
+	s.replacing = map[int64]time.Time{}
 	return s
 }
 

@@ -233,6 +233,15 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   assigned to that name are its claims, as for a standing agent: they give it Git refs and notices.
 - **The daemon** is on a machine the platform does not control. It is believed only about the agents
   of its own workspace, and the proxies open it only for its leader, `qits:system` and its own agents.
+- **Its version** (qits-4990) is the tag of the workspace image the lease was given, and a running
+  container is never replaced by itself. Every answer's `workspace` says `daemonVersion` (the
+  connected daemon's hello), `imageVersion` (the tag a new lease gets now) and `daemonOutdated`.
+  `POST …/adhoc/agents/{id}/replace` ends the lease and begins a new one on the current image; every
+  running agent stays RUNNING, and the new daemon starts each again on its session with what it still
+  had to hear. It refuses 409 `ADHOC_DAEMON_CURRENT` (not outdated, or no daemon), `ADHOC_AGENT_BUSY`
+  (an agent is not IDLE, or a message to it is on its way) and `ADHOC_STILL_STOPPING` (asked again, it
+  goes on). The scheduler leaves the agents alone until the new daemon connects, 30 minutes at most
+  (`internal/agents/replace.go`).
 
 ## Branches, reads and event streams
 

@@ -52,7 +52,10 @@
         "runtimeStatus": "QUEUED",
         "runtimeError": null,
         "host": null,
-        "daemonConnected": false
+        "daemonConnected": false,
+        "daemonVersion": null,
+        "imageVersion": "2026.101.120000",
+        "daemonOutdated": false
       }
     }
   ]

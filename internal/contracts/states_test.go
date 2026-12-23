@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -167,6 +168,8 @@ var stateSetups = map[string]stateSetup{
 			a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
 		})
 		b.daemon.serve(slot)
+		// Its daemon is the image's own (qits-4990).
+		b.agents.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, DaemonVersion: imageVersion})
 	}),
 	"a-stopped-adhoc-agent": seed(func(t testing.TB, b *backend) {
 		b.adhocAgent(t, store.RuntimeStopped, "")

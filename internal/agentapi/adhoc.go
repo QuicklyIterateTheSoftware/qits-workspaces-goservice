@@ -26,12 +26,13 @@ const (
 func (h *handlers) adhocRoutes() map[string]http.Handler {
 	const base = prefix + "/adhoc/agents"
 	return map[string]http.Handler{
-		"GET " + base:                  h.leader(h.adhocList),
-		"POST " + base:                 h.leader(h.adhocCreate),
-		"GET " + base + "/{id}":        h.leader(h.adhocGet),
-		"POST " + base + "/{id}/start": h.leader(h.adhocStart),
-		"POST " + base + "/{id}/stop":  h.leader(h.adhocStop),
-		"DELETE " + base + "/{id}":     h.leader(h.adhocRemove),
+		"GET " + base:                    h.leader(h.adhocList),
+		"POST " + base:                   h.leader(h.adhocCreate),
+		"GET " + base + "/{id}":          h.leader(h.adhocGet),
+		"POST " + base + "/{id}/start":   h.leader(h.adhocStart),
+		"POST " + base + "/{id}/stop":    h.leader(h.adhocStop),
+		"POST " + base + "/{id}/replace": h.leader(h.adhocReplace),
+		"DELETE " + base + "/{id}":       h.leader(h.adhocRemove),
 	}
 }
 
@@ -113,6 +114,11 @@ func (h *handlers) adhocStart(w http.ResponseWriter, r *http.Request, leader str
 
 func (h *handlers) adhocStop(w http.ResponseWriter, r *http.Request, leader string) {
 	a, err := h.s.StopAdhoc(r.Context(), leader, r.PathValue("id"), principal(r))
+	h.answer(w, r, a, err)
+}
+
+func (h *handlers) adhocReplace(w http.ResponseWriter, r *http.Request, leader string) {
+	a, err := h.s.ReplaceAdhoc(r.Context(), leader, r.PathValue("id"), principal(r))
 	h.answer(w, r, a, err)
 }
 

@@ -186,6 +186,7 @@ var adhocController = Table{"AdhocController", []Route{
 	{Method: "GET", Path: prefix + "/adhoc/agents/{id}", Roles: people, Task: taskAdhoc},
 	{Method: "POST", Path: prefix + "/adhoc/agents/{id}/start", Roles: people, Task: taskAdhoc},
 	{Method: "POST", Path: prefix + "/adhoc/agents/{id}/stop", Roles: people, Task: taskAdhoc},
+	{Method: "POST", Path: prefix + "/adhoc/agents/{id}/replace", Roles: people, Task: taskAdhoc},
 	{Method: "DELETE", Path: prefix + "/adhoc/agents/{id}", Roles: people, Task: taskAdhoc},
 }}
 

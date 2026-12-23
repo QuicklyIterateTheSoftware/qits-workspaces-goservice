@@ -107,6 +107,11 @@ type AdhocWorkItem struct {
 
 // AdhocWorkspace is the workspace an ad-hoc agent is in. RuntimeStatus QUEUED
 // means its lease waits for the leader to claim it.
+//
+// A container is never replaced by itself, so its daemon stays the one of the
+// image its lease was given (qits-4990): DaemonVersion is the connected
+// daemon's release, ImageVersion the image tag a new lease gets now, and
+// DaemonOutdated says that they differ, which a replace (ReplaceAdhoc) mends.
 type AdhocWorkspace struct {
 	ID              int64   `json:"id"`
 	WorkspaceID     string  `json:"workspaceId"`
@@ -115,6 +120,24 @@ type AdhocWorkspace struct {
 	RuntimeError    *string `json:"runtimeError"`
 	Host            *string `json:"host"`
 	DaemonConnected bool    `json:"daemonConnected"`
+	DaemonVersion   *string `json:"daemonVersion"`
+	ImageVersion    string  `json:"imageVersion"`
+	DaemonOutdated  bool    `json:"daemonOutdated"`
+}
+
+// adhocDaemon is the version of the daemon connected for row rowID, nil when
+// none is or it said none, and whether it is not the image's. A service that
+// knows no image version calls no daemon outdated.
+func (s *Service) adhocDaemon(rowID int64) (version *string, outdated bool) {
+	if !s.daemonLive(rowID) {
+		return nil, false
+	}
+	v := s.daemonSeen(rowID).version
+	if v == "" {
+		return nil, false
+	}
+	image := strings.TrimSpace(s.ImageVersion)
+	return &v, image != "" && v != image
 }
 
 // AdhocRemoval is a removal's answer.
@@ -565,6 +588,9 @@ func (s *Service) sweepAdhoc(ctx context.Context) {
 // driveAdhoc is drive's look at an ad-hoc agent before its harness: false
 // when there is nothing to start or say now. It starts no workspace.
 func (s *Service) driveAdhoc(ctx context.Context, a store.AgentWorktree, w *store.Workspace) bool {
+	if s.heldForReplace(w) {
+		return false
+	}
 	if w == nil || w.Status != store.WorkspaceActive || !liveRuntime(*w) {
 		s.adhocStopped(ctx, a, "its workspace is stopped")
 		return false
@@ -761,7 +787,8 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 			}
 			if w != nil {
 				v.Workspace = AdhocWorkspace{ID: w.ID, WorkspaceID: w.WorkspaceID, RuntimeStatus: w.RuntimeStatus,
-					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID)}
+					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID), ImageVersion: s.ImageVersion}
+				v.Workspace.DaemonVersion, v.Workspace.DaemonOutdated = s.adhocDaemon(w.ID)
 				if w.LeaseID != nil {
 					v.Workspace.LeaseID = ptr(w.LeaseID.String())
 				}

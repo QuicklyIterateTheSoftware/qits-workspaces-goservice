@@ -275,7 +275,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 
 	b.agents = agents.New(&agents.Service{Settings: config.AgentDefaults(), Domain: lt.Domain, DB: b.pool,
 		Lifecycle: b.life.Service, Repositories: repos, Projects: b.items, Daemon: b.daemon, Tokens: fakeTokens{},
-		Bus: b.life.Bus, Log: log})
+		Bus: b.life.Bus, ImageVersion: imageVersion, Log: log})
 	t.Cleanup(b.agents.Wait)
 
 	st, err := transcripthost.NewStore(t.TempDir())

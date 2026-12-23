@@ -36,6 +36,7 @@ func agentService(cfg config.Config, pool *db.Pool, life *lifecycle.Service, tok
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		AgentConfigs: life.AgentConfigurations,
+		ImageVersion: cfg.Lifecycle.ImageVersion,
 		Log:          log,
 	})
 	a.ActiveProcess = func(rowID int64) string { return life.Processes.ActiveFor(rowID) }

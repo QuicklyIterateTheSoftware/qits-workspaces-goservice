@@ -51,6 +51,9 @@
     "runtimeStatus": "RUNNING",
     "runtimeError": null,
     "host": "contract-laptop",
-    "daemonConnected": true
+    "daemonConnected": true,
+    "daemonVersion": "2026.101.120000",
+    "imageVersion": "2026.101.120000",
+    "daemonOutdated": false
   }
 }
