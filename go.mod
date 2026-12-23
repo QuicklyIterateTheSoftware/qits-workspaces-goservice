@@ -12,7 +12,7 @@ require (
 	go.opentelemetry.io/otel v1.46.0
 	go.opentelemetry.io/otel/sdk/log v0.22.0
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261218.144305
-	qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021
+	qits.wohlben.eu/qits-events-golden-masters v0.20261223.61331
 	qits.wohlben.eu/qits-eventstream-golib v0.20261220.202150
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261222.193635
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261219.212634
