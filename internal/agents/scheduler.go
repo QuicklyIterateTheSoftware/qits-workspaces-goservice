@@ -169,7 +169,9 @@ func (s *Service) placeQueued(ctx context.Context) {
 		}
 		var slot *int64
 		var waiting int64 = -1
-		if isStanding(agent) {
+		if isProject(agent) {
+			slot = s.projectSlotFor(ctx, agent)
+		} else if isStanding(agent) {
 			slot = s.standingSlotFor(ctx, agent)
 			if slot == nil {
 				w, err := s.Lifecycle.CreateStandingSlot(ctx, agent.RepositoryID)
@@ -234,7 +236,11 @@ func (s *Service) placeQueued(ctx context.Context) {
 			if err != nil {
 				return err
 			}
-			if isStanding(row) {
+			if isProject(row) {
+				if !onlyProjectAgents(live) {
+					return nil
+				}
+			} else if isStanding(row) {
 				for _, o := range live {
 					if o.ID != row.ID {
 						return nil
@@ -326,7 +332,7 @@ func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
 }
 
 // slotsOf are the ACTIVE, not FAILED slots of the agent's repository, without
-// the standing agents' and the ones on a person's own machine.
+// the standing and the project agents' and the ones on a person's own machine.
 func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Workspace {
 	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
 	if err != nil {
@@ -335,7 +341,7 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	}
 	var out []store.Workspace
 	for _, w := range all {
-		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing && !w.Adhoc {
+		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing && !w.Adhoc && !w.ProjectAgents {
 			out = append(out, w)
 		}
 	}
@@ -541,7 +547,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 }
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
-	if isNamed(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
+	if holdsNoItem(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
 		a.StartRefusal != nil || deref(a.WorkID) == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false

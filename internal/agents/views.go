@@ -188,7 +188,7 @@ func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, star
 		return phaseReading{phase: ptr(PhaseQueued), since: since, detail: slotDetail(slot)}
 	}
 	if slot != nil && slot.RuntimeStatus == store.RuntimeStopped && slot.LeaseID == nil && !daemonConnected &&
-		a.PendingText == nil && !isStanding(a) {
+		a.PendingText == nil && !alwaysPlaced(a) {
 		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237).
 		return phaseReading{}
 	}
@@ -367,7 +367,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 				v.Leader, v.Host = slot.Leader, slot.Host
 			}
 		}
-		if isNamed(a) {
+		if holdsNoItem(a) {
 			v.Kind = a.Kind
 			v.Name = a.AgentName
 			v.ProjectID = a.ProjectID

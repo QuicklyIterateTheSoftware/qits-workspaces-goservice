@@ -376,28 +376,36 @@ func reason(verb, by string) string {
 // CreateSlot opens a new slot for a repository and starts it, unnarrated
 // (Java WorkspaceService.createSlot): the agent scheduler's call (qits-3344).
 func (s *Service) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
-	return s.createSlot(ctx, repositoryID, false)
+	return s.createSlot(ctx, repositoryID, "work", func(q *store.Queries) (store.Workspace, error) {
+		return q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	})
 }
 
 // CreateStandingSlot opens a new dedicated slot for a standing project agent
 // and starts it, unnarrated (qits-4213).
 func (s *Service) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
-	return s.createSlot(ctx, repositoryID, true)
+	return s.createSlot(ctx, repositoryID, "standing", func(q *store.Queries) (store.Workspace, error) {
+		return q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	})
 }
 
-func (s *Service) createSlot(ctx context.Context, repositoryID string, standing bool) (store.Workspace, error) {
+// CreateProjectSlot opens the workspace a project's agents share and starts
+// it, unnarrated (qits-4851). A repository has one: a second is refused by
+// the database.
+func (s *Service) CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	return s.createSlot(ctx, repositoryID, "project", func(q *store.Queries) (store.Workspace, error) {
+		return q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	})
+}
+
+func (s *Service) createSlot(ctx context.Context, repositoryID, kind string, insert func(*store.Queries) (store.Workspace, error)) (store.Workspace, error) {
 	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
 		return store.Workspace{}, err
 	}
 	var row store.Workspace
 	err := s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		if standing {
-			row, err = q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
-		} else {
-			row, err = q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
-		}
-		if err != nil {
+		if row, err = insert(q); err != nil {
 			return err
 		}
 		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
@@ -406,7 +414,7 @@ func (s *Service) createSlot(ctx context.Context, repositoryID string, standing 
 		return row, err
 	}
 	if _, err := s.beginStart(ctx, row, false); err != nil {
-		s.log().Debug("a new slot could not start yet", "workspace", row.ID, "standing", standing, "error", err)
+		s.log().Debug("a new slot could not start yet", "workspace", row.ID, "kind", kind, "error", err)
 	}
 	return row, nil
 }

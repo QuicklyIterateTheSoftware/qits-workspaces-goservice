@@ -138,6 +138,7 @@ type AgentWorktree struct {
 	SaidAt                   *time.Time
 	SaidFirstAt              *time.Time
 	SaidTries                int32
+	TokenKind                *string
 }
 
 type BranchDeliveryNotice struct {
@@ -214,6 +215,7 @@ type Workspace struct {
 	Leader                   *string
 	Host                     *string
 	DaemonApiToken           *string
+	ProjectAgents            bool
 }
 
 type WorkspaceEvent struct {

@@ -19,6 +19,20 @@ select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'S
 from next
 returning *;
 
+-- name: InsertProjectSlot :one
+-- The ACTIVE, STOPPED workspace a project's agents share (qits-4851); a repository has one.
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, project_agents, causation_id)
+select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
+       sqlc.narg(causation_id)::uuid
+from next
+returning *;
+
+-- name: FindProjectSlot :one
+-- The ACTIVE workspace the project agents of a repository share.
+select * from workspace
+where repository_id = sqlc.arg(repository_id)::varchar and status = 'ACTIVE' and project_agents;
+
 -- name: InsertAdhocSlot :one
 -- An ACTIVE, STOPPED workspace that runs on its leader's own machine (qits-4755).
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)

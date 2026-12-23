@@ -39,7 +39,7 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 			return err
 		}
 		for _, a := range rows {
-			if isNamed(a) {
+			if holdsNoItem(a) {
 				continue
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, &now
@@ -129,7 +129,7 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 			return err
 		}
 		for _, r := range rows {
-			if isNamed(r) || s.stillWorks(ctx, q, r) {
+			if holdsNoItem(r) || s.stillWorks(ctx, q, r) {
 				continue
 			}
 			// Read again, locked: a message may have come since.
@@ -209,7 +209,7 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		var event *Obsolete
 		err = s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || isNamed(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
+			if err != nil || !found || holdsNoItem(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
 				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) || s.stillWorks(ctx, q, a) {
 				return err
 			}
@@ -241,7 +241,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	}
 	current := map[string]*string{}
 	for _, a := range obsolete {
-		if isNamed(a) {
+		if holdsNoItem(a) {
 			continue
 		}
 		wid := deref(a.WorkID)
@@ -258,7 +258,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	s.mu.Lock()
 	keep := map[uuid.UUID]bool{}
 	for _, a := range obsolete {
-		if isNamed(a) {
+		if holdsNoItem(a) {
 			continue
 		}
 		keep[a.ID] = true
@@ -271,7 +271,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 	s.mu.Unlock()
 	idleBefore := s.now().Add(-s.Settings.CleanupIdle)
 	for _, a := range obsolete {
-		if isNamed(a) {
+		if holdsNoItem(a) {
 			continue
 		}
 		status := current[deref(a.WorkID)]
@@ -433,7 +433,7 @@ func (s *Service) deferIdle(ctx context.Context, a store.AgentWorktree, idleBefo
 // idleObsolete: an OBSOLETE, RUNNING agent with no turn to hear, no busy
 // harness (background work counts as busy) and no activity since idleBefore.
 func (s *Service) idleObsolete(a store.AgentWorktree, idleBefore time.Time) bool {
-	if a.State != store.AgentObsolete || isNamed(a) || a.RunState != store.RunRunning || a.PendingText != nil {
+	if a.State != store.AgentObsolete || holdsNoItem(a) || a.RunState != store.RunRunning || a.PendingText != nil {
 		return false
 	}
 	if a.LastActivityAt != nil && a.LastActivityAt.After(idleBefore) {
@@ -520,7 +520,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	}
 	var candidates []store.Workspace
 	for _, w := range slots {
-		if w.Standing || w.Adhoc {
+		if w.Standing || w.Adhoc || w.ProjectAgents {
 			continue
 		}
 		if s.onlyStoppedOrFinishedAgents(ctx, w) {
@@ -621,7 +621,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		return
 	}
 	for _, w := range slots {
-		if w.Standing || w.Adhoc || kept[w.ID] {
+		if w.Standing || w.Adhoc || w.ProjectAgents || kept[w.ID] {
 			continue
 		}
 		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)

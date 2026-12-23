@@ -1,0 +1,97 @@
+package agents_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// projectAgent queues a project agent (qits-4851).
+func (e *env) projectAgent(name, surface, tokenKind string) uuid.UUID {
+	e.t.Helper()
+	now := time.Now()
+	a, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
+		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), Harness: store.HarnessClaude,
+		CreatedAt: now, QueuedAt: &now,
+	})
+	if err != nil {
+		e.t.Fatalf("insert project agent %s: %v", name, err)
+	}
+	return a.ID
+}
+
+func (e *env) agentRow(id uuid.UUID) store.AgentWorktree {
+	e.t.Helper()
+	a, err := e.q.GetAgent(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return a
+}
+
+func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
+	e := newEnv(t)
+	desk := e.projectAgent("desk", "project.work", "desk-delivery")
+	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent")
+	e.pass()
+
+	a, b := e.agentRow(desk), e.agentRow(builder)
+	if a.WorkspaceID == nil || b.WorkspaceID == nil || *a.WorkspaceID != *b.WorkspaceID {
+		t.Fatalf("the desk is in %v, the ui-builder in %v: they share one workspace", a.WorkspaceID, b.WorkspaceID)
+	}
+	slot := e.workspace(*a.WorkspaceID)
+	if !slot.ProjectAgents || slot.Standing || slot.Adhoc {
+		t.Fatalf("their workspace is not the project's: %+v", slot)
+	}
+	// One that comes later, a refinement session, joins them.
+	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement")
+	e.pass()
+	if c := e.agentRow(room); c.WorkspaceID == nil || *c.WorkspaceID != slot.ID {
+		t.Fatalf("the refinement session is in %v, want %d", c.WorkspaceID, slot.ID)
+	}
+	// A ticket's agent never does.
+	d := e.dispatch("work-1", "do work")
+	e.pass()
+	if d.Agent.WorkspaceRowID != nil && *d.Agent.WorkspaceRowID == slot.ID {
+		t.Fatalf("a WORK agent was placed in the project's workspace %d", slot.ID)
+	}
+	if w := e.row(d.Agent.AgentID); w.WorkspaceID != nil && *w.WorkspaceID == slot.ID {
+		t.Fatalf("a WORK agent was placed in the project's workspace %d", slot.ID)
+	}
+}
+
+func TestAFailedProjectWorkspaceIsStartedAgainNotReplaced(t *testing.T) {
+	e := newEnv(t)
+	desk := e.projectAgent("desk", "project.work", "desk-delivery")
+	e.pass()
+	slot := *e.agentRow(desk).WorkspaceID
+	// More failures in a row than stop a ticket's agent.
+	for i := 0; i < 8; i++ {
+		e.setWorkspace(slot, func(w *store.Workspace) {
+			w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("no space left on device")
+		})
+		e.pass()
+		if a := e.agentRow(desk); a.RunState == store.RunStopped || a.State != store.AgentActive {
+			t.Fatalf("after %d failures the desk reads %s %s", i+1, a.State, a.RunState)
+		}
+	}
+	now, err := e.q.FindProjectSlot(context.Background(), repoID)
+	if err != nil || now.ID != slot {
+		t.Fatalf("the project's workspace is %d (%v), want %d kept", now.ID, err, slot)
+	}
+}
+
+func TestARepositoryHasOneProjectWorkspace(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repoID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repoID}); err == nil {
+		t.Fatal("a second ACTIVE project workspace was taken")
+	}
+}

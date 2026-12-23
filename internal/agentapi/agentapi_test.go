@@ -256,6 +256,10 @@ func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) 
 	return f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID})
 }
 
+func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	return f.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID})
+}
+
 // StartAdhoc is Start's; a slot whose lease lives keeps it.
 func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	w, err := f.q.GetWorkspace(ctx, id)

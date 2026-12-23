@@ -323,6 +323,22 @@ func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) 
 	return w, err
 }
 
+func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
+	f.mu.Lock()
+	err := f.createErr
+	f.mu.Unlock()
+	if err != nil {
+		return store.Workspace{}, err
+	}
+	w, err := f.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID})
+	if err == nil {
+		f.mu.Lock()
+		f.created = append(f.created, w.ID)
+		f.mu.Unlock()
+	}
+	return w, err
+}
+
 func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

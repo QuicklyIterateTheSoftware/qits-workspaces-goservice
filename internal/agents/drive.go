@@ -133,13 +133,13 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 		slots = failureSlots(row.ProvisionFailureSlots, times > 1, w.ID)
 		row.WorkspaceID = nil
 		unplaced(&row)
-		if !isStanding(row) && limit > 0 && times >= limit {
+		if !alwaysPlaced(row) && limit > 0 && times >= limit {
 			row.RunState = store.RunStopped
 			row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		} else {
 			row.RunState = store.RunQueued
 			row.QueuedAt = ptr(s.now())
-			if isStanding(row) && limit > 0 && times >= limit {
+			if alwaysPlaced(row) && limit > 0 && times >= limit {
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 			} else {
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = times, &cause, &slots
@@ -158,7 +158,7 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 	}
 	now := s.now()
 	s.noteProvisionFailure(a.RepositoryID, cause, now)
-	if !isStanding(a) && limit > 0 && times >= limit {
+	if !alwaysPlaced(a) && limit > 0 && times >= limit {
 		s.stopForProvisionFailures(ctx, a, w, why, times, slots, now)
 		return
 	}

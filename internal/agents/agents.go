@@ -46,6 +46,7 @@ type DB interface {
 type Lifecycle interface {
 	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
+	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// The ad-hoc workspaces' own verbs (qits-4755): the ones beside refuse them.
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string) (store.Workspace, error)

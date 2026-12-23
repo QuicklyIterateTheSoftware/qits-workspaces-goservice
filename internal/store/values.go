@@ -49,6 +49,8 @@ const (
 	KindStanding = "STANDING"
 	// KindAdhoc is an agent a person leads in a container on their own machine (qits-4755).
 	KindAdhoc = "ADHOC"
+	// KindProject is a project's desk, a named agent of it or a refinement session (qits-4851).
+	KindProject = "PROJECT"
 )
 
 // Agent state (agent_worktree.state).
