@@ -130,6 +130,9 @@ erDiagram
     varchar state "not null, length 16"
     text surface
     text ticket_id
+    text token_context
+    text token_entity
+    text token_kind
     timestamptz waiting_since
     text work_id
     bigint workspace_id FK
@@ -200,6 +203,7 @@ erDiagram
     bigint oom_kills
     varchar oom_scope "length 8"
     text preamble
+    boolean project_agents "not null"
     timestamptz queued_at
     varchar repository_id "not null, length 255"
     timestamptz resolved_at
