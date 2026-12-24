@@ -43,7 +43,7 @@ const memberRepoID = "00000000-0000-4000-8000-0000000000aa"
 // step is a BranchDeliveryChanged of the branch in qits-ci-service, now.
 func (e *env) step(t *testing.T, branch, step, addedBy string) int {
 	t.Helper()
-	payload := fmt.Sprintf(`{"projectId":"qits","repoId":%q,"repository":"qits-ci-service","branch":%q,"step":%q`,
+	payload := fmt.Sprintf(`{"projectSlug":"qits","repoId":%q,"repository":"qits-ci-service","branch":%q,"step":%q`,
 		memberRepoID, branch, step)
 	if addedBy != "" {
 		payload += fmt.Sprintf(`,"addedBy":%q`, addedBy)
@@ -72,7 +72,7 @@ func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, deref(w.ProjectSlug), "qits")
 	eq(t, w.ExpiresAt.Sub(w.CreatedAt), MaxTimeout)
-	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", memberRepoID))(t)
+	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits", ""))(t)
 	eq(t, *w.Selection, d.Selection.JSON())
 	eq(t, deref(w.Preset), PresetBranch)
 	eq(t, deref(e.reporter.last(t, it.id.String()).WaitingOn), w.Label)
@@ -110,13 +110,13 @@ func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
 
 func TestAHandDeclaredBranchWaitIsTheMembershipWait(t *testing.T) {
 	e, project, it := memberEnv(t)
-	by := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", ""))(t)
+	by := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "", ""))(t)
 	must(e.paCreate(project, it, by))(t)
 	e.step(t, "ticket/qits-2573", "JOINED", paSubject)
 	eq(t, len(e.projectAgentWaits(t, project, it, nil)), 1, "the hand-declared one already covers it")
 
 	// Another repository is another membership.
-	payload := fmt.Sprintf(`{"repository":"qits-ci-frontend","branch":"ticket/qits-2573","step":"JOINED","addedBy":%q}`, paSubject)
+	payload := fmt.Sprintf(`{"projectSlug":"qits","repository":"qits-ci-frontend","branch":"ticket/qits-2573","step":"JOINED","addedBy":%q}`, paSubject)
 	now := time.Now()
 	must(e.s.OnEvent(e.ctx(), "e-2", BranchDeliveryChanged, &now, payload))(t)
 	eq(t, len(e.projectAgentWaits(t, project, it, nil)), 2)

@@ -49,9 +49,9 @@ var unattendedNamespace = uuid.MustParse("6f0b7d0e-3639-4c1a-9e57-7468726561ff")
 // ThreadCommented is the part of ReleaseRequestThreadCommented the notices
 // read.
 type ThreadCommented struct {
-	ProjectID                 string `json:"projectId"`
-	ProjectSlug               string `json:"projectSlug"`
-	RepoID                    string `json:"repoId"`
+	ProjectID   string `json:"projectId"`
+	ProjectSlug string `json:"projectSlug"`
+	// RequestID is only handed on, in ThreadUnattended.
 	RequestID                 string `json:"requestId"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`

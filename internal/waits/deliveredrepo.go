@@ -8,26 +8,29 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 )
 
-// Which row of a branch's lookup is of the repository a wait names by its id (qits-4925). qits-release's
-// rows name a repository by its name and its project's slug, BranchDeliveryChanged by its id too, and a
-// membership wait stores that id: with it no other repository's event matches, whatever is renamed. The
+// Which row of a branch's lookup is of the repository a wait names. The wait of a join names it as the
+// rows do, by its name and its project's slug (qits-4928). A wait stored before that, one whose event had
+// no slug and one declared so by hand name its id, which only BranchDeliveryChanged has: with it no other repository's event matches, whatever is renamed. The
 // git host says what the repository is called now, and the row that is called so is its row. A row that
 // may be another's is nobody's: the wait then waits for its event.
 
 // repositoryIDs are the ids a selection's groups name their repository by, exactly.
-func repositoryIDs(sel *selection.Selection) []string {
-	var ids []string
+func repositoryIDs(sel *selection.Selection) []string { return exactValues(sel, pathRepoID) }
+
+// exactValues are the values a selection's groups name at path, exactly.
+func exactValues(sel *selection.Selection, path string) []string {
+	var values []string
 	if sel == nil {
 		return nil
 	}
 	for _, g := range sel.When {
 		for _, c := range g {
-			if c.Path == pathRepoID && c.Op == selection.Exact && c.Value != "" && !slices.Contains(ids, c.Value) {
-				ids = append(ids, c.Value)
+			if c.Path == path && c.Op == selection.Exact && c.Value != "" && !slices.Contains(values, c.Value) {
+				values = append(values, c.Value)
 			}
 		}
 	}
-	return ids
+	return values
 }
 
 // knowRepositories is found with the rows of the repositories sel names by id known as theirs. The error
@@ -69,14 +72,15 @@ func (s *Service) knowRepositories(ctx context.Context, sel *selection.Selection
 }
 
 // mayBeOf tells whether a row may be of a repository the selection waits on: any, unless every group names
-// its repository by id.
+// its repository by another id or project. What the row does not say is not taken for the same.
 func mayBeOf(sel *selection.Selection, d Delivery) bool {
 	if sel == nil {
 		return true
 	}
 	for _, g := range sel.When {
-		ids := repositoryIDs(&selection.Selection{Event: sel.Event, When: [][]selection.Condition{g}})
-		if len(ids) == 0 || slices.Contains(ids, d.repoID) {
+		one := &selection.Selection{Event: sel.Event, When: [][]selection.Condition{g}}
+		ids, projects := repositoryIDs(one), exactValues(one, pathProjectSlug)
+		if (len(ids) == 0 || slices.Contains(ids, d.repoID)) && (len(projects) == 0 || slices.Contains(projects, d.ProjectSlug)) {
 			return true
 		}
 	}

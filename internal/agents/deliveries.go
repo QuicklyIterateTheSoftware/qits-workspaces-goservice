@@ -37,7 +37,7 @@ import (
 // qits-projects' desk counts it. None is nobody told.
 //
 // Each notice is given once: branch_delivery_notice is claimed under the
-// notice's key (the step, the request, the fold and the branch, not the
+// notice's keys (the step, the request, the fold and the branch, not the
 // event's id) in the transaction that appends the turn, so a redelivered or
 // replayed event, or the same step announced again, tells nobody twice. As
 // every platform turn, it never wakes a STOPPED agent.
@@ -102,44 +102,60 @@ func MovedText(branch, previous, request string) string {
 	return "fyi: your " + branch + " moved from " + previous + " to " + request
 }
 
-// DeliveryNotice is the notice a step owes the branch's agent, under the key
-// that says it once; ok = false for a step that owes none.
-func DeliveryNotice(e BranchDeliveryChanged) (key, text string, ok bool) {
+// DeliveryNotice is the notice a step owes the branch's agent, under the keys
+// that say it once; ok = false for a step that owes none.
+//
+// The first key names the requests by their qualified ids (qits-4928). Such an
+// id is one request's of one repository, whose rename does not change it, so the
+// key names no repository. The second is the key of the versions before, while
+// the event has the ids for it: they claimed it alone, and look for it alone.
+// A notice is given when neither was claimed.
+func DeliveryNotice(e BranchDeliveryChanged) (keys []string, text string, ok bool) {
 	branch, request := trimSpace(e.Branch), trimSpace(e.QualifiedID)
-	if branch == "" || trimSpace(e.RequestID) == "" || request == "" {
-		return "", "", false
+	if branch == "" || request == "" {
+		return nil, "", false
 	}
-	tail := ":" + e.RepoID + ":" + branch
+	named := func(step, fold string) []string {
+		keys := []string{step + ":" + request + ":" + fold + ":" + branch}
+		if trimSpace(e.RequestID) != "" {
+			keys = append(keys, step+":"+e.RequestID+":"+fold+":"+e.RepoID+":"+branch)
+		}
+		return keys
+	}
 	switch e.Step {
 	case stepFailed:
 		switch deref(e.Failure) {
 		case failureCI, failureAuto:
 			if deref(e.FoldSha) == "" {
-				return "", "", false
+				return nil, "", false
 			}
-			return "FAILED:" + e.RequestID + ":" + deref(e.FoldSha) + tail, FailedText(branch, request), true
+			return named("FAILED", deref(e.FoldSha)), FailedText(branch, request), true
 		case failureFold:
 			// qits-release-service's attempt is "missing:<detail>", the detail
 			// naming the missing branch: "… <branch> is not in the githost. …".
 			attempt := deref(e.FoldAttempt)
 			if !strings.HasPrefix(attempt, "missing:") || !strings.Contains(attempt, " "+branch+" is not in the githost") {
-				return "", "", false
+				return nil, "", false
 			}
-			return "FAILED:" + e.RequestID + ":" + attempt + tail, MissingText(branch, request), true
+			return named("FAILED", attempt), MissingText(branch, request), true
 		}
 	case stepConflicted:
 		if deref(e.FoldAttempt) == "" {
-			return "", "", false
+			return nil, "", false
 		}
-		return "CONFLICTED:" + e.RequestID + ":" + deref(e.FoldAttempt) + tail, ConflictedText(branch, request), true
+		return named("CONFLICTED", deref(e.FoldAttempt)), ConflictedText(branch, request), true
 	case stepMoved:
 		from, previous := trimSpace(deref(e.PreviousRequestID)), trimSpace(deref(e.PreviousQualifiedID))
-		if from == "" || previous == "" || from == e.RequestID {
-			return "", "", false
+		if previous == "" || previous == request {
+			return nil, "", false
 		}
-		return "MOVED:" + e.RepoID + ":" + branch + ":" + from + ":" + e.RequestID, MovedText(branch, previous, request), true
+		keys = []string{"MOVED:" + branch + ":" + previous + ":" + request}
+		if from != "" && trimSpace(e.RequestID) != "" {
+			keys = append(keys, "MOVED:"+e.RepoID+":"+branch+":"+from+":"+e.RequestID)
+		}
+		return keys, MovedText(branch, previous, request), true
 	}
-	return "", "", false
+	return nil, "", false
 }
 
 // noticedStep tells whether a frame is a step a notice may be owed for, so
@@ -175,7 +191,7 @@ func (s *Service) deliveryListener() eventstream.Listener {
 // A lookup or a write that failed is returned, so the event is delivered
 // again; what was told already is not told again.
 func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e BranchDeliveryChanged, occurredAt time.Time) error {
-	key, text, ok := DeliveryNotice(e)
+	keys, text, ok := DeliveryNotice(e)
 	if !ok {
 		return nil
 	}
@@ -190,7 +206,7 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 		}
 		return err
 	}
-	return s.deliverBranchNotice(ctx, owner, key, eventID, text, func(a store.AgentWorktree) bool { return a.State == store.AgentActive })
+	return s.deliverBranchNotice(ctx, owner, keys, eventID, text, func(a store.AgentWorktree) bool { return a.State == store.AgentActive })
 }
 
 // branchOwner is the ACTIVE agent that may push the branch, in a repository
@@ -289,8 +305,9 @@ func (s *Service) isOfProject(ctx context.Context, item workids.Ref, project pro
 }
 
 // deliverBranchNotice appends the turn to the pending_text of an agent that
-// may takes, once per notice: the claim and the append commit together.
-func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, key, eventID, text string, may func(store.AgentWorktree) bool) error {
+// may takes, once per notice: the claims and the append commit together. Every
+// key is claimed, so each version finds the one it looks for.
+func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, keys []string, eventID, text string, may func(store.AgentWorktree) bool) error {
 	var a store.AgentWorktree
 	said := false
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -298,10 +315,17 @@ func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, key, ev
 		if err != nil || !found || !may(row) {
 			return err
 		}
-		n, err := q.ClaimBranchDeliveryNotice(ctx, store.ClaimBranchDeliveryNoticeParams{NoticeKey: key, AgentID: id,
-			EventID: eventID, NoticedAt: s.now()})
-		if err != nil || n == 0 {
-			return err
+		first := true
+		for _, key := range keys {
+			n, err := q.ClaimBranchDeliveryNotice(ctx, store.ClaimBranchDeliveryNoticeParams{NoticeKey: key, AgentID: id,
+				EventID: eventID, NoticedAt: s.now()})
+			if err != nil {
+				return err
+			}
+			first = first && n > 0
+		}
+		if !first {
+			return nil
 		}
 		s.appendTurn(&row, text, false)
 		a, said = row, true
@@ -310,7 +334,7 @@ func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, key, ev
 	if err != nil || !said {
 		return err
 	}
-	s.log().Info("an agent was told of its branch", "agent", id, "notice", key)
+	s.log().Info("an agent was told of its branch", "agent", id, "notice", keys[0])
 	if a.RunState != store.RunStopped {
 		s.bringUp(ctx, a)
 		s.Kick()

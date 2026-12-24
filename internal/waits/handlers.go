@@ -180,7 +180,7 @@ func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, e
 		}
 	case request != nil:
 		var err error
-		if d, err = ReleaseRequestDeclaration(*request); err != nil {
+		if d, err = ReleaseRequestDeclaration(s.readableRequest(ctx, *request)); err != nil {
 			return d, err
 		}
 	}

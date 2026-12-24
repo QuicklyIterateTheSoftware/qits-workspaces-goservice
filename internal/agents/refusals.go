@@ -85,7 +85,7 @@ func (s *Service) onPushRefused(ctx context.Context, rowID int64, m daemonproto.
 		}
 		key := "PUSH:" + id.String() + ":" + repository + ":" + branch + ":" + sha
 		text := PushRefusedText(daemonproto.V(m.Kind), repository, branch, sha, daemonproto.V(m.Reason))
-		err = s.deliverBranchNotice(ctx, id, key, m.Type(), text, func(a store.AgentWorktree) bool { return a.State != store.AgentRemoved })
+		err = s.deliverBranchNotice(ctx, id, []string{key}, m.Type(), text, func(a store.AgentWorktree) bool { return a.State != store.AgentRemoved })
 	}
 	if err != nil {
 		s.log().Warn("could not tell an agent that its push was refused", "agent", id, "repository", repository, "branch", branch,

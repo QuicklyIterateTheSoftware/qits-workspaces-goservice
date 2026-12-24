@@ -131,7 +131,7 @@ func TestABranchLookupMeetsAGroupOnlyAsAWhole(t *testing.T) {
 		"by a row nobody knows":   {groups{on("step=LIVE", "repoId=id-"+gHere)}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
 		"no absence of an id":     {groups{append(on("step=LIVE"), selection.Condition{Path: "repoId", Op: selection.Absent})}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
 		"by its project":          {groups{on("step=LIVE", "projectSlug=qits")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", gHere},
-		"by another project":      {groups{on("step=LIVE", "projectSlug=other")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", ""},
+		"by another project":      {groups{on("step=LIVE", "projectSlug=other")}, "LIVE", []Delivery{here("LIVE")}, "", ""},
 		"by a project not known":  {groups{on("step=LIVE", "projectSlug=qits")}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
 		"a condition no row has":  {groups{on("step=LIVE", "version=1")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", ""},
 		"an absence no row tells": {groups{absent}, "JOINED", []Delivery{here("FAILED")}, "FAILED", ""},
@@ -183,9 +183,9 @@ func TestAWaitOnTwoRepositoriesCoversNoThird(t *testing.T) {
 	}
 	either := w(pSel(t, BranchDeliveryChanged, on("step=LIVE", "repository="+gHere), on("step=LIVE", "repository="+gThere)))
 	for repository, covered := range map[string]bool{gHere: true, gThere: true, "qits-ci-service": false} {
-		eq(t, covering(either, gBranch, repository) != nil, covered, repository)
+		eq(t, covering(either, gBranch, Delivery{Repository: repository}) != nil, covered, repository)
 	}
-	eq(t, covering(w(ticketWait(t)), gBranch, gThere) != nil, true, "it hears of a failure there")
+	eq(t, covering(w(ticketWait(t)), gBranch, Delivery{Repository: gThere}) != nil, true, "it hears of a failure there")
 }
 
 // The other kinds name one subject, and their groups too are met as a whole.
