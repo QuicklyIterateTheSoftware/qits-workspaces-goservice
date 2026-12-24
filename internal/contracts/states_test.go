@@ -96,30 +96,23 @@ func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed
 // stateSetups are the states by their slug.
 var stateSetups = map[string]stateSetup{
 	"a-project-with-no-agents-of-its-own": seed(func(testing.TB, *backend) {}),
-	"a-project-with-a-running-desk": seed(func(t testing.TB, b *backend) {
-		ctx := context.Background()
-		slot, err := b.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: wrapperRepo})
-		if err != nil {
-			t.Fatal(err)
-		}
-		b.exec(t, `update workspace set runtime_status = 'RUNNING' where id = $1`, slot.ID)
-		b.rowIDs = append(b.rowIDs, slot.ID)
-		if _, err := b.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{
-			ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract"),
-			AgentName: ptr("desk"), Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr(projectID),
-			SessionID: ptr(sessionID), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: time.Now(),
-		}); err != nil {
-			t.Fatal(err)
-		}
-		b.exec(t, `update agent_worktree set run_state = 'RUNNING', workspace_id = $1, placed_at = now(), command_id = $2,
-			commissioned_token_id = 'tok-1', commissioned_token = 'secret', commissioned_token_subject = 'tok-desk-delivery-contract'
-			where id = $3`, slot.ID, agentRemoved, agentActive)
-		said := `{"type":"user","message":{"content":"What waits for me?"}}
-{"type":"assistant","timestamp":"2026-01-01T00:00:00.000Z","message":{"content":[{"type":"text","text":"Nothing waits for you."}]}}
-`
-		if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, said); err != nil || !a.Appended {
-			t.Fatalf("append: %+v %v", a, err)
-		}
+	"a-project-with-a-running-desk":       seed(aRunningDesk),
+	// What qits-projects asks by a readable id (qits-4935).
+	"a-project-with-a-running-desk-named-by-its-slug":       seed(aRunningDesk),
+	"a-project-with-no-agents-of-its-own-named-by-its-slug": seed(func(_ testing.TB, b *backend) { b.knowsTheTicket() }),
+	"an-agent-working-on-a-ticket-asked-for-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
+		b.knowsTheTicket()
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	}),
+	"a-wrapper-repository-and-a-ticket-to-dispatch-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
+		b.knowsTheTicket()
+		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
+	}),
+	"an-agent-working-on-a-ticket-that-is-dispatched-again-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
+		b.knowsTheTicket()
+		slot := b.slot(t, slotOf{repo: dispatchRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
+		b.agent(t, agentActive, &slot, store.AgentActive, store.RunRunning, bugTicket, dispatchRepo, time.Now())
 	}),
 	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
 		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})
@@ -359,6 +352,38 @@ type slotOf struct {
 	// unlisted leaves the row out of the state's write order, as Java leaves it out of
 	// Setup.rowIds: the golden masters number it where it first appears.
 	unlisted bool
+}
+
+// knowsTheTicket has qits-projects know bugTicket by both its ids.
+func (b *backend) knowsTheTicket() {
+	b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
+}
+
+// aRunningDesk is a project whose desk runs and has said something.
+func aRunningDesk(t testing.TB, b *backend) {
+	ctx := context.Background()
+	slot, err := b.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: wrapperRepo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.exec(t, `update workspace set runtime_status = 'RUNNING' where id = $1`, slot.ID)
+	b.rowIDs = append(b.rowIDs, slot.ID)
+	if _, err := b.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{
+		ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract"),
+		AgentName: ptr("desk"), Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr(projectID),
+		SessionID: ptr(sessionID), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.exec(t, `update agent_worktree set run_state = 'RUNNING', workspace_id = $1, placed_at = now(), command_id = $2,
+		commissioned_token_id = 'tok-1', commissioned_token = 'secret', commissioned_token_subject = 'tok-desk-delivery-contract'
+		where id = $3`, slot.ID, agentRemoved, agentActive)
+	said := `{"type":"user","message":{"content":"What waits for me?"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:00.000Z","message":{"content":[{"type":"text","text":"Nothing waits for you."}]}}
+`
+	if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, said); err != nil || !a.Appended {
+		t.Fatalf("append: %+v %v", a, err)
+	}
 }
 
 func (b *backend) slot(t testing.TB, s slotOf) int64 {

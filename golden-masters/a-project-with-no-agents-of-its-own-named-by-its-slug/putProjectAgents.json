@@ -1,0 +1,30 @@
+[
+  {
+    "agentId": "00000000-0000-4000-8000-000000000100",
+    "name": "desk",
+    "surface": "project.work",
+    "runState": "QUEUED",
+    "sessionId": "00000000-0000-4000-8000-0000000000d1",
+    "commandId": null,
+    "tokenSubject": null,
+    "workspaceRowId": null,
+    "activity": null,
+    "waitingSince": null,
+    "messageUnheard": false,
+    "startRefusal": null
+  },
+  {
+    "agentId": "00000000-0000-4000-8000-000000000101",
+    "name": "refinement-contract-9",
+    "surface": "epic.chat",
+    "runState": "STOPPED",
+    "sessionId": null,
+    "commandId": null,
+    "tokenSubject": null,
+    "workspaceRowId": null,
+    "activity": null,
+    "waitingSince": null,
+    "messageUnheard": false,
+    "startRefusal": null
+  }
+]
