@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 )
 
@@ -30,22 +31,11 @@ const (
 
 // Session is one agent session as the session APIs list it (ArchivedSessionDto). StartedAt and
 // EndedAt are the first and last record that carried a timestamp; null when none did.
-type Session struct {
-	SessionID    string     `json:"sessionId"`
-	StartedAt    *time.Time `json:"startedAt"`
-	EndedAt      *time.Time `json:"endedAt"`
-	MessageCount int        `json:"messageCount"`
-	Subagents    []Subagent `json:"subagents"`
-}
+type Session = apigen.ArchivedSessionDto
 
 // Subagent is a sidechain the session spawned (ArchivedSubagentDto). The labels are agent-written
 // text, clamped, and null when the sidechain has no readable meta file.
-type Subagent struct {
-	AgentID      string  `json:"agentId"`
-	AgentType    *string `json:"agentType"`
-	Description  *string `json:"description"`
-	MessageCount int     `json:"messageCount"`
-}
+type Subagent = apigen.ArchivedSubagentDto
 
 // Archive reads the sessions in one agent's directory of the store (ClaudeTranscriptArchive).
 // Every session there is the agent's: its own daemon shipped it. Failure is an empty answer: a
@@ -73,7 +63,7 @@ func (a Archive) Sessions() []Session {
 			continue
 		}
 		sessions = append(sessions, Session{SessionID: id, StartedAt: sc.first, EndedAt: sc.last,
-			MessageCount: sc.turns, Subagents: a.subagents(id, true)})
+			MessageCount: int32(sc.turns), Subagents: a.subagents(id, true)})
 	}
 	slices.SortStableFunc(sessions, func(x, y Session) int {
 		switch {
@@ -143,7 +133,7 @@ func (a Archive) subagents(sessionID string, count bool) []Subagent {
 		}
 		m := readMeta(dir, id)
 		subagents = append(subagents, Subagent{AgentID: id, AgentType: clamp(m.text("agentType"), agentTypeMax),
-			Description: clamp(m.text("description"), descriptionMax), MessageCount: turns})
+			Description: clamp(m.text("description"), descriptionMax), MessageCount: int32(turns)})
 	}
 	return subagents
 }

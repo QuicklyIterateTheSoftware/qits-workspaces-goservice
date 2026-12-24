@@ -30,7 +30,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -277,11 +276,11 @@ func Start(t testing.TB) *Env {
 	d.Daemons = daemonhost.New(d.DB, d.Config.DaemonAPIToken, log)
 	var probes health.Registry
 	probes.AddReadiness("database", d.DB.Ping)
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 	return &Env{
 		URL: srv.URL, Deps: d, Idp: idp, Bus: bus, Logs: logs,
-		Register: func(mux app.Mux) { server.Register(mux, d, &probes, api.Tables...) },
+		Register: func(mux app.Mux) { server.Register(mux, d, &probes) },
 	}
 }
 

@@ -70,14 +70,6 @@ func New(host *daemonhost.Host, db store.DBTX, log *slog.Logger) *Proxies {
 	return &Proxies{host: host, queries: store.New(db), log: log}
 }
 
-// Routes are the proxies by their route patterns in internal/api.
-func (p *Proxies) Routes() map[string]http.Handler {
-	return map[string]http.Handler{
-		daemonhost.ContainerPrefix: p.Container(),
-		AgentPrefix:                p.Agent(),
-	}
-}
-
 func respond(w http.ResponseWriter, status int, msg string) {
 	app.JSON(w, status, app.Problem{Message: msg})
 }

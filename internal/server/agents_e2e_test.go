@@ -114,7 +114,7 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 	a.Run(t.Context())
 	t.Cleanup(a.Wait)
 	var probes health.Registry
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 
 	person := idp.MintWith(t, map[string]any{"preferred_username": "alice"}, api.Admin)

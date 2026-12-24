@@ -37,6 +37,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -200,6 +201,11 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// Answer implements calls.Refused.
+func (e *Error) Answer() (int, apigen.APIError) {
+	return e.Status, apigen.APIError{Message: e.Message, Code: e.Code}
+}
 
 func badRequest(msg string) error      { return &Error{400, "", msg} }
 func forbidden(msg string) error       { return &Error{403, "", msg} }

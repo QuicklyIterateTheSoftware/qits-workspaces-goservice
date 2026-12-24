@@ -13,9 +13,9 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 
 - **Behaviour follows the Java service** (`qits-workspaces-service`): routes, roles, status codes,
   refusals, event names and payloads. When it changes there, change it here.
-- **Roles are the route table's.** A route's roles are in `internal/api`, one table per Java
-  controller. Implementing a route replaces its 501 handler; it never changes its roles unless the
-  Java controller's change.
+- **The API is generated.** `docs/openapi.yml` is the source of `internal/apigen` (README.md, "The
+  generated API"): change the document, generate, then the code.
+- **Roles are the route table's.** An operation's roles are in `internal/api`, by Java controller.
 - **No open mode.** A missing setting stops the start (owner ruling): no bypass flag, not for dev
   and not for tests. Tests sign tokens with the fake idp in `internal/testkit`.
 - **No Docker socket, no qits-containers client, no admin workspaces** (owner rulings 2026-12-07).
@@ -25,8 +25,7 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
   qits-integrations-golib `contracts` from `internal/contracts`; keep no contract logic here. One
   exception: the replay of the Java golden masters (`golden_test.go`) freezes as the Java recorder
   did, which the library's freezer does not. A new outbound call needs a pact row or a library kit
-  (`TestEveryCallHasAPact`); a new route needs its operation in the OpenAPI document
-  (`TestOpenAPI`) and a golden master, or `Hidden` where Java hides it.
+  (`TestEveryCallHasAPact`); a new operation needs a golden master.
 - A Postgres query is SQL in `internal/store/queries`, compiled by sqlc on pgx (`sqlc.yaml`); run
   `sqlc generate` and commit the generated code. Every query has a test on the embedded Postgres.
 - Never edit an applied migration; add `V<next>__<name>.sql`.

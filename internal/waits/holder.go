@@ -2,15 +2,17 @@ package waits
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -18,8 +20,6 @@ import (
 // /waits is the three wait APIs as one: the caller names the holder, or its
 // token does. Then the rules of that holder's own API decide, by the same
 // code. A caller can do here only what it can do there.
-
-const anyWaits = "/workspaces/api/waits"
 
 const (
 	bothHolders = "A wait belongs to one agent or to one project's desk: give `agent` or `desk`, not both."
@@ -37,97 +37,108 @@ type holder struct {
 	project uuid.UUID
 }
 
-// holderOf is the named agent or desk, else the one of the caller's token. It
-// answers a caller that may not act for the holder itself.
-func (s *Service) holderOf(w http.ResponseWriter, r *http.Request, agent, desk string) (holder, bool) {
-	refuse := func(err error) (holder, bool) { s.fail(w, r, err); return holder{}, false }
+// holderOf is the named agent or desk, else the one of the caller's token,
+// once the caller may act for it. writes says that the call is no read.
+func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool) (holder, error) {
 	agent, desk = javaTrim(agent), javaTrim(desk)
 	if agent != "" && desk != "" {
-		return refuse(badRequest(bothHolders))
+		return holder{}, badRequest(bothHolders)
 	}
 	if agent == "" && desk == "" {
-		agent, desk = holderOfToken(r)
+		agent, desk = holderOfToken(ctx)
 	}
 	switch {
 	case agent != "":
-		r.SetPathValue("agentId", agent)
-		id, ok := s.authorizedAgent(w, r)
-		return holder{agent: id}, ok
+		id, err := s.authorizedAgent(ctx, agent, writes)
+		return holder{agent: id}, err
 	case desk != "":
 		// The desks' API admits these roles only: a project's agents have its project claim too.
-		if !hasRole(r, roleAdmin, roleSystem, roleDeskAdmin) {
-			return refuse(forbidden(desksOnly))
+		if !hasRole(ctx, roleAdmin, roleSystem, roleDeskAdmin) {
+			return holder{}, forbidden(desksOnly)
 		}
-		r.SetPathValue("projectId", desk)
-		id, ok := s.authorizedDesk(w, r)
-		return holder{desk: id}, ok
+		id, err := authorizedDesk(ctx, desk)
+		return holder{desk: id}, err
 	}
-	subject, project, ok := projectAgent(r)
+	subject, project, ok := projectAgent(ctx)
 	if !ok {
-		return refuse(badRequest(noHolder))
+		return holder{}, badRequest(noHolder)
 	}
-	return holder{subject: subject, project: project}, true
+	return holder{subject: subject, project: project}, nil
 }
 
 // holderOfToken is the agent or the desk's project that the caller's token is
 // of; neither for any other caller.
-func holderOfToken(r *http.Request) (agent, desk string) {
-	if id, ok := uuidOf(strings.TrimSpace(claim(r, "agent"))); ok {
+func holderOfToken(ctx context.Context) (agent, desk string) {
+	if id, ok := uuidOf(strings.TrimSpace(claim(ctx, "agent"))); ok {
 		return id.String(), ""
 	}
-	kind := claim(r, "context_kind")
-	if kind == "desk-session" || kind == "desk-delivery" || hasRole(r, roleDeskAdmin) {
-		if id, ok := uuidOf(strings.TrimSpace(claim(r, "project"))); ok {
+	kind := claim(ctx, "context_kind")
+	if kind == "desk-session" || kind == "desk-delivery" || hasRole(ctx, roleDeskAdmin) {
+		if id, ok := uuidOf(strings.TrimSpace(claim(ctx, "project"))); ok {
 			return "", id.String()
 		}
 	}
 	return "", ""
 }
 
-// heldView is a wait as its holder's own API shows it.
-func heldView(w store.AgentWait) any {
-	if w.ProjectAgentSubject != nil {
-		return projectAgentViewOf(w)
+// heldView is a wait as its holder's own API shows it. Its selection is JSON,
+// or text when the stored one is not JSON.
+func heldView(w store.AgentWait) apigen.HeldWait {
+	v := apigen.HeldWait{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: instantOf(&w.CreatedAt),
+		ExpiresAt: instantOf(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: instantOf(w.ClosedAt),
+		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef,
+		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
+		SubjectState: w.SubjectState, SubjectStateAt: instantOf(w.SubjectStateAt), SubjectExpectedBy: instantOf(w.SubjectExpectedBy),
+		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
+		AgentID: nil}
+	if w.AgentID != nil {
+		v.AgentID = ptr(w.AgentID.String())
 	}
-	return ViewOf(w)
+	if w.Selection != nil {
+		if v.Selection = textOf(*w.Selection); json.Valid([]byte(*w.Selection)) {
+			v.Selection = json.RawMessage(*w.Selection)
+		}
+	}
+	if w.ProjectAgentSubject != nil {
+		v.Work = nameOrNull(w.WorkQualifiedID)
+	} else {
+		v.SubjectID = nameOrNull(w.SubjectID)
+	}
+	return v
 }
 
-type declaredView struct {
-	View
-	Note string `json:"note"`
+func nameOrNull(s *string) json.RawMessage {
+	if s == nil {
+		return json.RawMessage("null")
+	}
+	return textOf(*s)
 }
 
-type declaredProjectAgentView struct {
-	ProjectAgentView
-	Note string `json:"note"`
-}
-
-func (s *Service) createWait(w http.ResponseWriter, r *http.Request) {
-	b, ok := readBody(w, r)
-	if !ok {
-		return
+func (a API) createWait(ctx context.Context, call apigen.CreateWaitCall) (none apigen.CreateWaitAnswer, _ error) {
+	b, err := readBody(call.Body)
+	if err != nil {
+		return none, err
 	}
 	agent, _ := scalar(b.Agent)
 	desk, _ := scalar(b.Desk)
-	h, ok := s.holderOf(w, r, deref(agent), deref(desk))
-	if !ok {
-		return
+	h, err := a.Service.holderOf(ctx, deref(agent), deref(desk), true)
+	if err != nil {
+		return none, err
 	}
-	created, err := s.declareFor(r.Context(), h, b, principal(r))
+	created, err := a.Service.declareFor(ctx, h, b, principal(ctx))
 	if err == nil && created.State == store.WaitBroken {
 		err = conflict(codeBroken, "The wait was declared but is already BROKEN: "+deref(created.BrokenReason)+
 			"; nothing will fire it, so do not end the turn waiting for it.")
 	}
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return none, err
 	}
-	note := noteOf(created, b)
-	if created.ProjectAgentSubject != nil {
-		apijson.Write(w, http.StatusCreated, declaredProjectAgentView{projectAgentViewOf(created), note})
-		return
-	}
-	apijson.Write(w, http.StatusCreated, declaredView{ViewOf(created), note})
+	v := heldView(created)
+	return apigen.CreateWait201(apigen.DeclaredWait{ID: v.ID, AgentID: v.AgentID, Label: v.Label, Selection: v.Selection, State: v.State,
+		CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, MatchedEventID: v.MatchedEventID, ClosedAt: v.ClosedAt, SubjectKind: v.SubjectKind,
+		SubjectRef: v.SubjectRef, SubjectID: v.SubjectID, SubjectQualifiedID: v.SubjectQualifiedID, TargetStates: v.TargetStates,
+		SubjectState: v.SubjectState, SubjectStateAt: v.SubjectStateAt, SubjectExpectedBy: v.SubjectExpectedBy,
+		SubjectError: v.SubjectError, BrokenReason: v.BrokenReason, Work: v.Work, Note: noteOf(created, b)}), nil
 }
 
 func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter string) (store.AgentWait, error) {
@@ -303,22 +314,17 @@ func noteOf(w store.AgentWait, b createBody) string {
 	return strings.Join(lines, "\n")
 }
 
-func (s *Service) listWaits(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	h, ok := s.holderOf(w, r, q.Get("agent"), q.Get("desk"))
-	if !ok {
-		return
-	}
-	rows, err := s.waitsOf(r.Context(), h, q.Get("state"), q.Get("work"))
+func (a API) listWaits(ctx context.Context, call apigen.ListWaitsCall) (none apigen.ListWaitsAnswer, _ error) {
+	h, err := a.Service.holderOf(ctx, call.Agent(), call.Desk(), false)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return none, err
 	}
-	out := waitList[any]{Waits: make([]any, 0, len(rows))}
+	rows, err := a.Service.waitsOf(ctx, h, calls.QueryText(ctx, "state"), call.Work())
+	out := apigen.HeldWaits{Waits: make([]apigen.HeldWait, 0, len(rows))}
 	for _, row := range rows {
 		out.Waits = append(out.Waits, heldView(row))
 	}
-	apijson.Write(w, http.StatusOK, out)
+	return apigen.ListWaits200(out), err
 }
 
 // waitsOf are the holder's waits. Only a project agent's are held for a work
@@ -330,15 +336,9 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 	}
 	switch {
 	case h.subject != "":
-		var item *uuid.UUID
-		if id, ok := uuidOf(javaTrim(work)); ok {
-			item = &id
-		} else if !javaBlank(work) {
-			_, id, err := s.workOfProjectAgent(ctx, h.project, work)
-			if err != nil {
-				return nil, err
-			}
-			item = &id
+		item, err := s.itemOf(ctx, h.project, work)
+		if err != nil {
+			return nil, err
 		}
 		return s.ListForProjectAgent(ctx, h.subject, h.project, item, in)
 	case h.desk != uuid.Nil:
@@ -347,31 +347,25 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 	return s.List(ctx, h.agent, in)
 }
 
-func (s *Service) cancelWait(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	h, ok := s.holderOf(w, r, q.Get("agent"), q.Get("desk"))
-	if !ok {
-		return
+func (a API) cancelWait(ctx context.Context, call apigen.CancelWaitCall) (none apigen.CancelWaitAnswer, _ error) {
+	h, err := a.Service.holderOf(ctx, call.Agent(), call.Desk(), true)
+	if err != nil {
+		return none, err
 	}
-	id, ok := waitIDOf(w, r)
-	if !ok {
-		return
+	id, err := waitID(call.WaitID())
+	if err != nil {
+		return none, err
 	}
 	var cancelled store.AgentWait
-	var err error
 	switch {
 	case h.subject != "":
-		cancelled, err = s.CancelForProjectAgent(r.Context(), h.subject, h.project, id)
+		cancelled, err = a.Service.CancelForProjectAgent(ctx, h.subject, h.project, id)
 	case h.desk != uuid.Nil:
-		cancelled, err = s.CancelForDesk(r.Context(), h.desk, id)
+		cancelled, err = a.Service.CancelForDesk(ctx, h.desk, id)
 	default:
-		cancelled, err = s.Cancel(r.Context(), h.agent, id)
+		cancelled, err = a.Service.Cancel(ctx, h.agent, id)
 	}
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	apijson.Write(w, http.StatusOK, heldView(cancelled))
+	return apigen.CancelWait200(heldView(cancelled)), err
 }
 
 var (

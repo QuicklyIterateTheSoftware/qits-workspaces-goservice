@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -33,47 +34,42 @@ func expect(t *testing.T, what string, code int, body []byte, status int, text s
 // route does not name 403, and an admitted role reaches the handler.
 func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	s := start(t)
-	built := agentapi.Handlers(s.svc, nil)
+	built := apitest.Served(agentapi.API{})
 	stranger := s.idp.Mint(t, "qits:ci-run")
 	n := 0
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			if _, ok := built[r.Pattern()]; !ok {
-				continue
+	for _, r := range built {
+		n++
+		path := strings.NewReplacer("{id}", agentActive, "{projectId}", projectID).Replace(r.Path)
+		if strings.Contains(r.Path, "/workspaces/{id}/agents") {
+			path = strings.ReplaceAll(r.Path, "{id}", "1")
+		}
+		if code, _ := s.do(r.Method, path, "", nil); code != http.StatusUnauthorized {
+			t.Errorf("%s with no bearer: %d", r.Key(), code)
+		}
+		if code, _ := s.do(r.Method, path, stranger, nil); code != http.StatusForbidden {
+			t.Errorf("%s as a stranger: %d", r.Key(), code)
+		}
+		if strings.HasPrefix(r.Path, "/workspaces/api/adhoc/") {
+			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
+				t.Errorf("%s as an admin without a person's sign-in: %d", r.Key(), code)
 			}
-			n++
-			path := strings.NewReplacer("{id}", agentActive, "{projectId}", projectID).Replace(r.Path)
-			if strings.Contains(r.Path, "/workspaces/{id}/agents") {
-				path = strings.ReplaceAll(r.Path, "{id}", "1")
-			}
-			if code, _ := s.do(r.Method, path, "", nil); code != http.StatusUnauthorized {
-				t.Errorf("%s with no bearer: %d", r.Pattern(), code)
-			}
-			if code, _ := s.do(r.Method, path, stranger, nil); code != http.StatusForbidden {
-				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
-			}
-			if r.Task == "qits-4755" {
-				if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
-					t.Errorf("%s as an admin without a person's sign-in: %d", r.Pattern(), code)
+			continue
+		}
+		if strings.HasPrefix(r.Path, "/workspaces/api/projects/") {
+			// The agents run on the desk's tokens: no person and no agent states them.
+			for _, role := range []string{api.Admin, api.AdminAgent, api.DeskAdmin, api.Desk, api.Agent} {
+				if code, _ := s.do(r.Method, path, s.idp.Mint(t, role), []byte(`{}`)); code != http.StatusForbidden {
+					t.Errorf("%s with %s: %d", r.Key(), role, code)
 				}
-				continue
 			}
-			if r.Task == "qits-4851" {
-				// The agents run on the desk's tokens: no person and no agent states them.
-				for _, role := range []string{api.Admin, api.AdminAgent, api.DeskAdmin, api.Desk, api.Agent} {
-					if code, _ := s.do(r.Method, path, s.idp.Mint(t, role), []byte(`{}`)); code != http.StatusForbidden {
-						t.Errorf("%s with %s: %d", r.Pattern(), role, code)
-					}
-				}
-				if code, body := s.do(r.Method, path, s.idp.Mint(t, api.System), []byte(`{}`)); code == http.StatusForbidden {
-					t.Errorf("%s as the platform: %d %s", r.Pattern(), code, body)
-				}
-				continue
+			if code, body := s.do(r.Method, path, s.idp.Mint(t, api.System), []byte(`{}`)); code == http.StatusForbidden {
+				t.Errorf("%s as the platform: %d %s", r.Key(), code, body)
 			}
-			if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
-				code == http.StatusUnauthorized {
-				t.Errorf("%s as an admin: %d %s", r.Pattern(), code, body)
-			}
+			continue
+		}
+		if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
+			code == http.StatusUnauthorized {
+			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
 	if n != 26 {

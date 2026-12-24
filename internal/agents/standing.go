@@ -10,6 +10,8 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -627,14 +629,7 @@ func (s *Service) standingSlotAvailable(ctx context.Context, slotID int64, agent
 }
 
 // MeView is the response of GET /workspaces/api/agents/me.
-type MeView struct {
-	ID        string  `json:"id"`
-	Kind      string  `json:"kind"`
-	Project   *string `json:"project,omitempty"`
-	ProjectID *string `json:"projectId,omitempty"`
-	Name      *string `json:"name,omitempty"`
-	EntityID  *string `json:"entityId,omitempty"`
-}
+type MeView = apigen.MeDto
 
 // Me looks up the ACTIVE agent matching the caller's token subject.
 func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
@@ -655,10 +650,10 @@ func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
 	}
 	return MeView{
 		ID:        a.ID.String(),
-		Kind:      kind,
-		Project:   a.ProjectSlug,
-		ProjectID: a.ProjectID,
-		Name:      a.AgentName,
-		EntityID:  a.EntityID,
+		Kind:      enum.Of(apigen.ParseAgentKind, kind),
+		Project:   enum.Or(a.ProjectSlug),
+		ProjectID: enum.Or(a.ProjectID),
+		Name:      enum.Or(a.AgentName),
+		EntityID:  enum.Or(a.EntityID),
 	}, nil
 }

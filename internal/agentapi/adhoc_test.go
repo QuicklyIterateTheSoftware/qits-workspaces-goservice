@@ -105,6 +105,12 @@ func TestTheAdhocAPIFromCreateToRemove(t *testing.T) {
 	if code, _, raw := s.adhoc("DELETE", adhocPath+"/red-fox?force=maybe", alice, ""); code != 400 {
 		t.Fatalf("force=maybe: %d %s", code, raw)
 	}
+	// What was no true before the API was generated is none now (qits-4859).
+	for _, word := range []string{"tRuE", "%20true", "yes", "on"} {
+		if code, _, raw := s.adhoc("DELETE", adhocPath+"/red-fox?force="+word, alice, ""); code != 400 {
+			t.Fatalf("force=%s: %d %s", word, code, raw)
+		}
+	}
 	if code, g, raw := s.adhoc("DELETE", adhocPath+"/red-fox?force=true", alice, ""); code != 200 || g.WorkspaceRemoved {
 		t.Fatalf("remove: %d %s", code, raw)
 	}

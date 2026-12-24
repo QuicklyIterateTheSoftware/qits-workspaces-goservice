@@ -129,7 +129,7 @@ func TestARenewalLeavesAStoppedAgentStopped(t *testing.T) {
 	}
 	e.pass()
 	a := e.row(id)
-	if r.RunState != store.RunStopped || a.RunState != store.RunStopped || deref(a.CommissionedTokenID) == old {
+	if r.RunState.String() != store.RunStopped || a.RunState != store.RunStopped || deref(a.CommissionedTokenID) == old {
 		t.Fatalf("answer %s, row %s, token %v", r.RunState, a.RunState, deref(a.CommissionedTokenID))
 	}
 	if len(e.daemon.starts()) != 0 || len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)) != 0 {

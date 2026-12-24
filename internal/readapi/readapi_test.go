@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -18,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
@@ -68,10 +69,22 @@ func start(t *testing.T) *server {
 		ImageVersion: imageVer, Log: discard()}
 	b := &branches.Service{DB: s.pool, Mirrors: bt.Mirrors(t, s.bares), Repositories: s.repos, Bus: &testkit.Bus{},
 		Identity: gitmirror.Identity{Name: "qits", Email: "qits@local"}, Log: discard()}
-	handlers := readapi.Handlers(s.reads)
-	maps.Copy(handlers, branches.Handlers(b))
 	mux := http.NewServeMux()
-	api.Register(mux, s.idp.Validator(), handlers, api.Tables...)
+	// The operations of the tag that another package serves.
+	type others struct {
+		apigen.WorkspaceHistoryControllerEndpoints
+	}
+	served, gate := readapi.API{Reads: s.reads}, apitest.Gate(s.idp.Validator())
+	apigen.RegisterWorkspaceHistoryController(mux, struct {
+		readapi.API
+		others
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterWorkItemWorkspacesController(mux, served, gate, apitest.Failed)
+	apigen.RegisterPinsController(mux, served, gate, apitest.Failed)
+	branch := branches.API{Service: b}
+	apigen.RegisterBranchController(mux, branch, gate, apitest.Failed)
+	apigen.RegisterBranchResolutionController(mux, branch, gate, apitest.Failed)
+	apigen.RegisterGcController(mux, branch, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
@@ -433,27 +446,22 @@ func TestTheReadRoutesCheckTheirRoles(t *testing.T) {
 	s := start(t)
 	s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceActive})
 	stranger := s.idp.Mint(t, "qits:ci-run")
-	built := readapi.Handlers(s.reads)
+	built := apitest.Served(readapi.API{})
 	n := 0
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			if _, ok := built[r.Pattern()]; !ok {
-				continue
-			}
-			n++
-			path := strings.NewReplacer("{id}", "1", "{workRef}", bugID).Replace(r.Path)
-			body := []byte(`{}`)
-			if code, _ := s.do(t, r.Method, path, "", body); code != 401 {
-				t.Fatalf("%s without a bearer: %d", r.Pattern(), code)
-			}
-			if code, _ := s.do(t, r.Method, path, stranger, body); code != 403 {
-				t.Fatalf("%s with a stranger: %d", r.Pattern(), code)
-			}
-			for _, role := range r.Roles {
-				bearer := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, role)
-				if code, raw := s.do(t, r.Method, path, bearer, body); code != 200 {
-					t.Fatalf("%s as %s: %d %s", r.Pattern(), role, code, raw)
-				}
+	for _, r := range built {
+		n++
+		path := strings.NewReplacer("{id}", "1", "{workRef}", bugID).Replace(r.Path)
+		body := []byte(`{}`)
+		if code, _ := s.do(t, r.Method, path, "", body); code != 401 {
+			t.Fatalf("%s without a bearer: %d", r.Key(), code)
+		}
+		if code, _ := s.do(t, r.Method, path, stranger, body); code != 403 {
+			t.Fatalf("%s with a stranger: %d", r.Key(), code)
+		}
+		for _, role := range r.Roles {
+			bearer := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, role)
+			if code, raw := s.do(t, r.Method, path, bearer, body); code != 200 {
+				t.Fatalf("%s as %s: %d %s", r.Key(), role, code, raw)
 			}
 		}
 	}

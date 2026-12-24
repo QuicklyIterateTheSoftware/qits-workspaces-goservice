@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -45,40 +47,19 @@ type Request struct {
 }
 
 // Dispatch is a dispatch's answer.
-type Dispatch struct {
-	Agent         Agent   `json:"agent"`
-	Fresh         bool    `json:"fresh"`
-	AgentLaunch   string  `json:"agentLaunch"`
-	AgentIdentity *string `json:"agentIdentity"`
-}
+type Dispatch = apigen.Dispatch
 
 // Delivery is a turn's answer.
-type Delivery struct {
-	AgentID   *string `json:"agentId"`
-	Delivered bool    `json:"delivered"`
-	Launched  bool    `json:"launched"`
-	Resumed   bool    `json:"resumed"`
-	Detail    string  `json:"detail"`
-}
+type Delivery = apigen.Delivery
 
 // Interrupt is an interrupt's answer.
-type Interrupt struct {
-	AgentID     string  `json:"agentId"`
-	Interrupted bool    `json:"interrupted"`
-	Detail      *string `json:"detail"`
-}
+type Interrupt = apigen.Interrupt
 
 // EntityMark is a mark's answer.
-type EntityMark struct {
-	AgentID *string `json:"agentId"`
-	Applied bool    `json:"applied"`
-}
+type EntityMark = apigen.EntityMark
 
 // Resolution is resolveReleasedBranch's answer.
-type Resolution struct {
-	Resolved bool     `json:"resolved"`
-	AgentIDs []string `json:"agentIds"`
-}
+type Resolution = apigen.Resolution
 
 // Dispatch creates the work item's agent, or finds it, and has it placed:
 // Java AgentService.dispatch.
@@ -158,7 +139,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if placed.RunState == store.RunQueued {
 		launch = LaunchQueued
 	}
-	return Dispatch{Agent: v, Fresh: true, AgentLaunch: launch, AgentIdentity: placed.CommissionedTokenSubject}, nil
+	return Dispatch{Agent: v, Fresh: true, AgentLaunch: enum.Of(apigen.ParseAgentLaunch, launch), AgentIdentity: placed.CommissionedTokenSubject}, nil
 }
 
 // qualifiedID is the qualified id qits-projects gives the work item. A
@@ -365,7 +346,7 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 	if err != nil {
 		return Dispatch{}, err
 	}
-	return Dispatch{Agent: v, Fresh: false, AgentLaunch: launch, AgentIdentity: a.CommissionedTokenSubject}, nil
+	return Dispatch{Agent: v, Fresh: false, AgentLaunch: enum.Of(apigen.ParseAgentLaunch, launch), AgentIdentity: a.CommissionedTokenSubject}, nil
 }
 
 // resumeState is where a stopped agent goes back to: RUNNING in its slot,
@@ -415,7 +396,7 @@ func (s *Service) DeliverToWork(ctx context.Context, workID, text string, compac
 		return Delivery{}, err
 	}
 	if len(live) == 0 {
-		return Delivery{Detail: "No agent works on work item " + workID + "; nothing was said."}, nil
+		return Delivery{Detail: "No agent works on work item " + workID + "; nothing was said.", AgentID: nil, Delivered: false, Launched: false, Resumed: false}, nil
 	}
 	return s.Deliver(ctx, live[0].ID, text, compactFirst, "")
 }
@@ -455,11 +436,13 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	agentID := ptr(id.String())
 	if a.RunState == store.RunStopped && isAdhoc(a) {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "A person leads this agent on their own machine and it is " +
-			"STOPPED; this turn waits until that person starts it."}, nil
+			"STOPPED; this turn waits until that person starts it.",
+			Launched: false, Resumed: false}, nil
 	}
 	if a.RunState == store.RunStopped {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "The agent is STOPPED; this turn waits on it until a person " +
-			"prompts or restarts it, or its item is dispatched again."}, nil
+			"prompts or restarts it, or its item is dispatched again.",
+			Launched: false, Resumed: false}, nil
 	}
 	if by != "" {
 		s.audit(a, "prompted", by, before, a.RunState)
@@ -468,21 +451,25 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	s.Kick()
 	if before == store.RunStopped {
 		return Delivery{AgentID: agentID, Launched: a.RunState == store.RunQueued, Resumed: a.RunState == store.RunRunning,
-			Detail: "The agent was stopped; it starts again with this turn."}, nil
+			Detail:    "The agent was stopped; it starts again with this turn.",
+			Delivered: false}, nil
 	}
 	switch a.RunState {
 	case store.RunRunning:
 		if s.isStarted(id) {
 			return Delivery{AgentID: agentID, Delivered: true, Detail: "Queued: said at once if the agent is idle, else when its " +
-				"current turn ends, and after " + s.turnWindowPhrase() + " regardless."}, nil
+				"current turn ends, and after " + s.turnWindowPhrase() + " regardless.",
+				Launched: false, Resumed: false}, nil
 		}
 		return Delivery{AgentID: agentID, Launched: true,
-			Detail: "The agent starts with this as its turn once its workspace's daemon answers."}, nil
+			Detail:    "The agent starts with this as its turn once its workspace's daemon answers.",
+			Delivered: false, Resumed: false}, nil
 	case store.RunQueued:
 		return Delivery{AgentID: agentID, Launched: true,
-			Detail: "The agent waits for a workspace slot; this is part of its first turn."}, nil
+			Detail:    "The agent waits for a workspace slot; this is part of its first turn.",
+			Delivered: false, Resumed: false}, nil
 	}
-	return Delivery{AgentID: agentID, Detail: "The agent was stopped; it starts again with this turn."}, nil
+	return Delivery{AgentID: agentID, Detail: "The agent was stopped; it starts again with this turn.", Delivered: false, Launched: false, Resumed: false}, nil
 }
 
 // Stop stops the agent: its harness stops, its worktree and slot stay.
@@ -740,7 +727,7 @@ func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource,
 		return EntityMark{}, err
 	}
 	if len(live) == 0 {
-		return EntityMark{}, nil
+		return EntityMark{AgentID: nil, Applied: false}, nil
 	}
 	for _, a := range live {
 		s.reevaluate(ctx, a.ID)
@@ -838,9 +825,9 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 	}
 	if len(marked) > 0 || len(open) > 0 {
 		s.Kick()
-		return Resolution{Resolved: true, AgentIDs: marked}, nil
+		return Resolution{Resolved: true, AgentIds: marked}, nil
 	}
-	return Resolution{Resolved: false, AgentIDs: []string{}}, nil
+	return Resolution{Resolved: false, AgentIds: []string{}}, nil
 }
 
 // Discard removes the agent; without force only when its worktrees hold no

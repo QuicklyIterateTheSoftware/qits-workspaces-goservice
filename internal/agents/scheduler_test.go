@@ -65,7 +65,7 @@ func TestAWaitingAgentKeepsItsSlotToItselfAndAQueuedAgentGetsItsOwn(t *testing.T
 	id, slot := e.placed("w-first", "go")
 	e.leaseWaits()
 	queued := e.dispatch("w-second", "go")
-	if queued.Agent.RunState != store.RunQueued {
+	if queued.Agent.RunState.String() != store.RunQueued {
 		t.Fatalf("the second agent was placed: %+v", queued.Agent)
 	}
 	e.quiet(id, time.Hour)
@@ -131,7 +131,7 @@ func TestAnActivityFrameStoresTheSessionAndTheWaitingFlip(t *testing.T) {
 		t.Fatalf("AgentActivityChanged %v", changed)
 	}
 	a, _ := e.svc.Get(context.Background(), uuid.MustParse(id))
-	if a.Activity == nil || *a.Activity != "WAITING" {
+	if a.Activity == nil || a.Activity.String() != "WAITING" {
 		t.Fatalf("activity %v", a.Activity)
 	}
 	if got := e.svc.AgentActivity(slot); got == nil || *got != "WAITING" {
@@ -202,7 +202,7 @@ func TestAPushedBranchIsRecordedOnItsAgent(t *testing.T) {
 		Branch: ptr("ticket/w-push")})
 	e.idle()
 	a, _ := e.svc.Get(context.Background(), uuid.MustParse(id))
-	if len(a.Branches) != 1 || a.Branches[0].Branch != "ticket/w-push" || a.Branches[0].RepositoryID != repoID || *a.Branches[0].SHA != "abc" {
+	if len(a.Branches) != 1 || a.Branches[0].Branch != "ticket/w-push" || a.Branches[0].RepositoryID != repoID || *a.Branches[0].Sha != "abc" {
 		t.Fatalf("branches %+v", a.Branches)
 	}
 }
@@ -398,7 +398,7 @@ func TestRestartingAnAgentWhoseWorkspaceStoppedStartsTheWorkspace(t *testing.T) 
 	var before int
 	e.life.read(func(f *fakeLife) { before = len(f.starts) })
 	a, err := e.svc.Restart(context.Background(), uuid.MustParse(id), "alice")
-	if err != nil || a.RunState != store.RunRunning {
+	if err != nil || a.RunState.String() != store.RunRunning {
 		t.Fatalf("%+v %v", a, err)
 	}
 	var starts int

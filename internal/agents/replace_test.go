@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -179,8 +180,8 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Workspace.LeaseID == nil || *got.Workspace.LeaseID == oldLease || got.Workspace.RuntimeStatus != store.RuntimeQueued ||
-		got.RunState != store.RunRunning {
+	if got.Workspace.LeaseID == nil || *got.Workspace.LeaseID == oldLease || got.Workspace.RuntimeStatus.String() != store.RuntimeQueued ||
+		got.RunState.String() != store.RunRunning {
 		t.Fatalf("answer %+v", got)
 	}
 	if !slices.Equal(e.life.adhocStops, []int64{row}) {
@@ -196,7 +197,7 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	}
 	for _, a := range []agents.AdhocAgent{fox, owl} {
 		if r := e.row(a.AgentID); r.RunState != store.RunRunning || r.State != store.AgentActive || r.SessionID == nil {
-			t.Fatalf("%s while replaced: %+v", *a.Name, r)
+			t.Fatalf("%s while replaced: %+v", a.Name, r)
 		}
 	}
 	// The new container claims its lease, its daemon connects and starts each on its session.
@@ -214,8 +215,8 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	}
 	for _, a := range []agents.AdhocAgent{fox, owl} {
 		v := e.adhocOf(a.AgentID)
-		if v.RunState != store.RunRunning || !e.svc.IsStarted(uuid.MustParse(a.AgentID)) || v.CommandID == nil {
-			t.Fatalf("%s after: %+v", *a.Name, v)
+		if v.RunState.String() != store.RunRunning || !e.svc.IsStarted(uuid.MustParse(a.AgentID)) || v.CommandID == nil {
+			t.Fatalf("%s after: %+v", a.Name, v)
 		}
 		if v.Workspace.DaemonOutdated || v.Workspace.DaemonVersion == nil || *v.Workspace.DaemonVersion != currentImage {
 			t.Fatalf("workspace %+v", v.Workspace)
@@ -250,7 +251,7 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	e.life.mu.Unlock()
 	// No daemon is connected now, and the replace goes on all the same.
 	got, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", "alice")
-	if err != nil || got.Workspace.LeaseID == nil || got.Workspace.RuntimeStatus != store.RuntimeQueued {
+	if err != nil || got.Workspace.LeaseID == nil || got.Workspace.RuntimeStatus.String() != store.RuntimeQueued {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if len(e.life.adhocStops) != 1 {
@@ -284,7 +285,7 @@ func TestAHeldNoticeReachesTheNewDaemon(t *testing.T) {
 	if turns := e.daemon.turns(); len(turns) != 0 {
 		t.Fatalf("told the old daemon %q", turns)
 	}
-	if v := e.adhocOf("fox"); !v.MessageUnheard {
+	if v := e.adhocOf("fox"); !enum.Or(v.MessageUnheard) {
 		t.Fatalf("not held: %+v", v)
 	}
 	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })

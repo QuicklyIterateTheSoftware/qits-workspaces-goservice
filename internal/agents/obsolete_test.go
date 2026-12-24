@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -73,7 +74,7 @@ func TestAnAgentThatStillWorksIsObsoleteOnlyOnceItIsDone(t *testing.T) {
 		"released, then verified": func(k *talk) { k.released(); k.status("VERIFIED") },
 		"verified, then released": func(k *talk) {
 			k.status("VERIFIED")
-			if r := k.released(); len(r.AgentIDs) != 0 {
+			if r := k.released(); len(r.AgentIds) != 0 {
 				k.t.Fatalf("made obsolete in its turn: %+v", r)
 			}
 		},
@@ -83,25 +84,25 @@ func TestAnAgentThatStillWorksIsObsoleteOnlyOnceItIsDone(t *testing.T) {
 			k := newTalk(t, false)
 			verified(k)
 			k.wantState(store.AgentActive, "in the turn that set VERIFIED")
-			if k.view().MessageUnheard {
+			if enum.Or(k.view().MessageUnheard) {
 				t.Fatal("no message waits")
 			}
 
 			k.h.set(func(h *harness) { h.state = "TYPED" })
 			k.delivered(map[string]any{"branch": "ticket/w-talk", "step": "FAILED", "failure": "CI", "foldSha": "abc"})
-			if v := k.view(); !v.MessageUnheard || v.WaitingOn != nil {
+			if v := k.view(); !enum.Or(v.MessageUnheard) || v.WaitingOn != nil {
 				t.Fatalf("a message waits while it works: unheard %v, waiting on %v", v.MessageUnheard, v.WaitingOn)
 			}
 			k.on("Stop")
 			k.wantState(store.AgentActive, "idle with a message to hear")
-			if v := k.view(); !v.MessageUnheard || !strings.HasPrefix(deref(v.WaitingOn), "the platform's message") {
+			if v := k.view(); !enum.Or(v.MessageUnheard) || !strings.HasPrefix(deref(v.WaitingOn), "the platform's message") {
 				t.Fatalf("unheard %v, waiting on %v", v.MessageUnheard, v.WaitingOn)
 			}
 
 			k.h.set(func(h *harness) { h.state = "" })
 			k.wantState(store.AgentActive, "the message is heard and its prompt's frame still to come")
 			k.wantPending("")
-			if k.view().MessageUnheard {
+			if enum.Or(k.view().MessageUnheard) {
 				t.Fatal("the message is heard")
 			}
 			k.on("UserPromptSubmit")
@@ -127,7 +128,7 @@ func TestADroppedItemsAgentIsObsoleteWhileItWorks(t *testing.T) {
 		"dropped": func(k *talk) { k.status("DROPPED") },
 		"dropped, then released": func(k *talk) {
 			k.setAgent(k.id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("DROPPED") })
-			if r := k.released(); !slices.Equal(r.AgentIDs, []string{k.id}) {
+			if r := k.released(); !slices.Equal(r.AgentIds, []string{k.id}) {
 				k.t.Fatalf("%+v", r)
 			}
 		},

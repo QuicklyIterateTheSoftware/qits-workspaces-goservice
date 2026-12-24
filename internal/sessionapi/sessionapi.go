@@ -12,6 +12,7 @@ package sessionapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -24,27 +25,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 )
 
-const (
-	agents  = "/workspaces/api/agents/{id}"
-	history = "/workspaces/api/history/{id}"
-	draft   = agents + "/prompt-draft"
-	// projectAgent is a project's own agent, by its name (qits-4851).
-	projectAgent = "/workspaces/api/projects/{projectId}/agents/{name}"
-	images       = agents + "/prompt-attachments"
-	image        = images + "/{attachmentId}"
-)
-
-// Options are what the routes use.
-type Options struct {
+// API is the operations of the drafts, the images and the sessions.
+type API struct {
 	DB lifecycle.DB
 	// Prompts is the drafts and images.
 	Prompts *prompts.Service
@@ -52,163 +44,149 @@ type Options struct {
 	Transcripts *transcripthost.Store
 	// Repositories names an agent's project, for the desk binding and the session reads.
 	Repositories lifecycle.Repositories
-	Log          *slog.Logger
+	// Log is where the operations that write their own answer say what failed; the default log
+	// when nil.
+	Log *slog.Logger
 }
 
-// Handlers are the built routes, by their ServeMux pattern, for app.Deps.
-func Handlers(o Options) map[string]http.Handler {
-	if o.Log == nil {
-		o.Log = slog.Default()
-	}
-	h := &handlers{o: o, q: store.New(o.DB),
-		reads: transcripthost.Reads{Queries: store.New(o.DB), Store: o.Transcripts}}
-	return map[string]http.Handler{
-		"GET " + agents + "/sessions":                               http.HandlerFunc(h.agentSessions),
-		"GET " + agents + "/sessions/{sessionId}/transcript":        http.HandlerFunc(h.agentTranscript),
-		"GET " + projectAgent + "/last-answer":                      http.HandlerFunc(h.lastAnswer),
-		"GET " + history + "/agent-sessions":                        http.HandlerFunc(h.workspaceSessions),
-		"GET " + history + "/agent-sessions/{sessionId}/transcript": http.HandlerFunc(h.workspaceTranscript),
-		"GET " + draft:              http.HandlerFunc(h.getDraft),
-		"PUT " + draft:              http.HandlerFunc(h.saveDraft),
-		"DELETE " + draft:           http.HandlerFunc(h.deleteDraft),
-		"GET " + images:             http.HandlerFunc(h.listImages),
-		"POST " + images:            http.HandlerFunc(h.addImage),
-		"PUT " + image:              http.HandlerFunc(h.updateImage),
-		"GET " + image + "/content": http.HandlerFunc(h.imageContent),
-		"DELETE " + image:           http.HandlerFunc(h.deleteImage),
-	}
+// Failure is what the log calls a failed operation of this package.
+const Failure = "a session or prompt request failed"
+
+func (a API) q() *store.Queries { return store.New(a.DB) }
+
+func (a API) reads() transcripthost.Reads {
+	return transcripthost.Reads{Queries: a.q(), Store: a.Transcripts}
 }
 
-type handlers struct {
-	o     Options
-	q     *store.Queries
-	reads transcripthost.Reads
+func (a API) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
+}
+
+// fail answers an operation that writes its own answer.
+func (a API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	calls.Fail(w, r, calls.Failed(a.log(), Failure), err)
 }
 
 // agentID reads the {id} path parameter: a UUID, else 404 as Java's AgentController.agentId.
-func agentID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	raw := r.PathValue("id")
+func agentID(raw string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil || len(raw) != 36 {
-		problem(w, http.StatusNotFound, "Agent not found: "+cut(raw))
-		return uuid.Nil, false
+		return uuid.Nil, notFound("Agent not found: " + cut(raw))
 	}
-	return id, true
+	return id, nil
 }
 
-// rowID reads a history {id}: a workspace row number, else 404.
-func rowID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	raw := r.PathValue("id")
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		problem(w, http.StatusNotFound, "Workspace not found: "+cut(raw))
-		return 0, false
+func notFound(message string) error { return calls.Refuse(http.StatusNotFound, message) }
+
+func badRequest(message string) error { return calls.Refuse(http.StatusBadRequest, message) }
+
+// known is err, as the 404 it stands for: a missing agent, workspace or session.
+func known(err error, id, session string) error {
+	switch {
+	case errors.Is(err, transcripthost.ErrNoAgent):
+		return notFound("Agent not found: " + id)
+	case errors.Is(err, transcripthost.ErrNoWorkspace):
+		return notFound("Workspace not found: " + id)
+	case errors.Is(err, transcripthost.ErrNoSession):
+		return notFound("Agent session not found: " + cut(session))
 	}
-	return id, true
+	return err
 }
 
 // --- sessions and transcripts ----------------------------------------------------------------
 
-// sessionsAnswer is ListAgentSessionsRequest.Response.
-type sessionsAnswer struct {
-	Sessions []transcripthost.Session `json:"sessions"`
-}
-
-func (h *handlers) agentSessions(w http.ResponseWriter, r *http.Request) {
-	id, ok := h.readableAgent(w, r)
-	if !ok {
-		return
-	}
-	sessions, err := h.reads.AgentSessions(r.Context(), id)
+func (a API) listAgentSessions(ctx context.Context, call apigen.ListAgentSessionsCall) (none apigen.ListAgentSessionsAnswer, _ error) {
+	id, err := a.readableAgent(ctx, call.ID())
 	if err != nil {
-		h.fail(w, r, err, id.String())
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, sessionsAnswer{Sessions: utc(sessions)})
+	sessions, err := a.reads().AgentSessions(ctx, id)
+	return apigen.ListAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, id.String(), "")
 }
 
-func (h *handlers) agentTranscript(w http.ResponseWriter, r *http.Request) {
-	id, ok := h.readableAgent(w, r)
-	if !ok {
-		return
+// GetAgentTranscript answers GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript.
+func (a API) GetAgentTranscript(w http.ResponseWriter, r *http.Request) {
+	id, err := a.readableAgent(r.Context(), r.PathValue("id"))
+	var archive transcripthost.Archive
+	if err == nil {
+		archive, err = a.reads().AgentArchive(r.Context(), id)
+		err = known(err, id.String(), "")
 	}
-	archive, err := h.reads.AgentArchive(r.Context(), id)
 	if err != nil {
-		h.fail(w, r, err, id.String())
+		a.fail(w, r, err)
 		return
 	}
-	h.transcript(w, r, archive)
+	a.transcript(w, r, archive)
 }
 
-func (h *handlers) workspaceSessions(w http.ResponseWriter, r *http.Request) {
-	agents, ok := h.readableAgents(w, r)
-	if !ok {
-		return
-	}
-	sessions, err := h.reads.SessionsOf(agents)
+func (a API) listWorkspaceAgentSessions(ctx context.Context, call apigen.ListWorkspaceAgentSessionsCall) (none apigen.ListWorkspaceAgentSessionsAnswer, _ error) {
+	id, err := call.ID()
 	if err != nil {
-		h.fail(w, r, err, "")
-		return
+		return none, calls.NoWorkspace(err)
 	}
-	app.JSON(w, http.StatusOK, sessionsAnswer{Sessions: utc(sessions)})
-}
-
-func (h *handlers) workspaceTranscript(w http.ResponseWriter, r *http.Request) {
-	agents, ok := h.readableAgents(w, r)
-	if !ok {
-		return
-	}
-	archive, err := h.reads.ArchiveHolding(agents, r.PathValue("sessionId"))
+	agents, err := a.readableAgents(ctx, id)
 	if err != nil {
-		h.fail(w, r, err, "")
+		return none, err
+	}
+	sessions, err := a.reads().SessionsOf(agents)
+	return apigen.ListWorkspaceAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, "", "")
+}
+
+// GetWorkspaceAgentTranscript answers
+// GET /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript.
+func (a API) GetWorkspaceAgentTranscript(w http.ResponseWriter, r *http.Request) {
+	raw := r.PathValue("id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		a.fail(w, r, notFound("Workspace not found: "+cut(raw)))
 		return
 	}
-	h.transcript(w, r, archive)
+	agents, err := a.readableAgents(r.Context(), id)
+	var archive transcripthost.Archive
+	if err == nil {
+		archive, err = a.reads().ArchiveHolding(agents, r.PathValue("sessionId"))
+	}
+	if err != nil {
+		a.fail(w, r, known(err, "", r.PathValue("sessionId")))
+		return
+	}
+	a.transcript(w, r, archive)
 }
 
-// lastAnswerView is a project agent's last answer (qits-4851). Text and At are null while it has
-// said nothing since its last prompt, or has no session.
-type lastAnswerView struct {
-	AgentID   string  `json:"agentId"`
-	SessionID *string `json:"sessionId"`
-	Text      *string `json:"text"`
-	At        *string `json:"at"`
-}
-
-func (h *handlers) lastAnswer(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	a, err := h.q.FindActiveProjectAgent(r.Context(), store.FindActiveProjectAgentParams{ProjectID: r.PathValue("projectId"), AgentName: name})
+// getProjectAgentLastAnswer is a project agent's last answer (qits-4851). Its text and time are
+// null while it has said nothing since its last prompt, or has no session.
+func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProjectAgentLastAnswerCall) (none apigen.GetProjectAgentLastAnswerAnswer, _ error) {
+	name := call.Name()
+	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectID: call.ProjectID(), AgentName: name})
 	if errors.Is(err, pgx.ErrNoRows) {
-		problem(w, http.StatusNotFound, "The project has no agent "+cut(name))
-		return
+		return none, notFound("The project has no agent " + cut(name))
 	}
 	if err != nil {
-		h.fail(w, r, err, name)
-		return
+		return none, err
 	}
-	out := lastAnswerView{AgentID: a.ID.String(), SessionID: a.SessionID}
-	if a.SessionID != nil {
-		archive, err := h.reads.AgentArchive(r.Context(), a.ID)
+	out := apigen.ProjectAgentAnswer{AgentID: row.ID.String(), SessionID: row.SessionID, Text: nil, At: nil}
+	if row.SessionID != nil {
+		archive, err := a.reads().AgentArchive(ctx, row.ID)
 		if err != nil {
-			h.fail(w, r, err, name)
-			return
+			return none, known(err, name, "")
 		}
-		answer, err := archive.LastAnswer(*a.SessionID)
+		answer, err := archive.LastAnswer(*row.SessionID)
 		if err != nil {
-			h.fail(w, r, err, name)
-			return
+			return none, known(err, name, "")
 		}
 		out.Text, out.At = answer.Text, answer.At
 	}
-	app.JSON(w, http.StatusOK, out)
+	return apigen.GetProjectAgentLastAnswer200(out), nil
 }
 
 // transcript answers GetAgentTranscriptRequest.Response, {"lines": [...]}, streamed line by
 // line. A session the archive does not hold, or one with no line, is 404: the session id is
 // matched against the archive and never reaches a path.
-func (h *handlers) transcript(w http.ResponseWriter, r *http.Request, archive transcripthost.Archive) {
+func (a API) transcript(w http.ResponseWriter, r *http.Request, archive transcripthost.Archive) {
 	session := r.PathValue("sessionId")
-	notFound := func() { problem(w, http.StatusNotFound, "Agent session not found: "+cut(session)) }
 	started := false
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -227,11 +205,11 @@ func (h *handlers) transcript(w http.ResponseWriter, r *http.Request, archive tr
 	})
 	switch {
 	case errors.Is(err, transcripthost.ErrNoSession) || (err == nil && !started):
-		notFound()
+		a.fail(w, r, notFound("Agent session not found: "+cut(session)))
 	case err != nil && !started:
-		h.fail(w, r, err, "")
+		a.fail(w, r, known(err, "", session))
 	case err != nil:
-		h.o.Log.Debug("a transcript answer stopped", "error", err)
+		a.log().Debug("a transcript answer stopped", "error", err)
 	default:
 		_, _ = io.WriteString(w, "]}")
 	}
@@ -257,71 +235,45 @@ func utcp(t *time.Time) *time.Time {
 // --- drafts ----------------------------------------------------------------------------------
 
 // DraftView is WorkspacePromptDraftDto: an agent's prompt draft as the APIs answer it.
-type DraftView struct {
-	Content              string     `json:"content"`
-	SerializedPrompt     *string    `json:"serializedPrompt"`
-	PromptVersion        int64      `json:"promptVersion"`
-	LastRunAt            *time.Time `json:"lastRunAt"`
-	LastRunPromptVersion *int64     `json:"lastRunPromptVersion"`
-	LastRunCommandID     *string    `json:"lastRunCommandId"`
-	UpdatedAt            time.Time  `json:"updatedAt"`
-}
+type DraftView = apigen.WorkspacePromptDraftDto
 
-type draftAnswer struct {
-	Draft DraftView `json:"draft"`
-}
-
-func viewOf(d store.AgentPromptDraft) draftAnswer {
-	return draftAnswer{Draft: DraftView{Content: d.Content, SerializedPrompt: d.SerializedPrompt, PromptVersion: d.PromptVersion,
+func viewOf(d store.AgentPromptDraft) DraftView {
+	return DraftView{Content: d.Content, SerializedPrompt: d.SerializedPrompt, PromptVersion: d.PromptVersion,
 		LastRunAt: utcp(d.LastRunAt), LastRunPromptVersion: d.LastRunPromptVersion, LastRunCommandID: d.LastRunCommandID,
-		UpdatedAt: d.UpdatedAt.UTC()}}
+		UpdatedAt: d.UpdatedAt.UTC()}
 }
 
-func (h *handlers) getDraft(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
-	if !ok {
-		return
-	}
-	d, err := h.o.Prompts.GetDraft(r.Context(), id)
+func (a API) getAgentPromptDraft(ctx context.Context, call apigen.GetAgentPromptDraftCall) (none apigen.GetAgentPromptDraftAnswer, _ error) {
+	id, err := agentID(call.ID())
 	if err != nil {
-		h.fail(w, r, err, "")
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, viewOf(d))
+	d, err := a.Prompts.GetDraft(ctx, id)
+	return apigen.GetAgentPromptDraft200(apigen.Response19{Draft: viewOf(d)}), err
 }
 
-func (h *handlers) saveDraft(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Content          *string `json:"content"`
-		SerializedPrompt *string `json:"serializedPrompt"`
-		Text             *string `json:"text"`
-	}
+func (a API) saveAgentPromptDraft(ctx context.Context, call apigen.SaveAgentPromptDraftCall) (none apigen.SaveAgentPromptDraftAnswer, _ error) {
 	// The cap counts UTF-8 bytes of the two strings; JSON escaping can make them up to six times
 	// longer on the wire.
-	if !h.read(w, r, &body, 6*h.o.Prompts.DraftMax()+64<<10) {
-		return
-	}
-	if body.Text != nil {
-		if body.Content != nil || body.SerializedPrompt != nil {
-			problem(w, http.StatusBadRequest, "text stands for content and serializedPrompt: give it alone")
-			return
-		}
-		body.Content, body.SerializedPrompt = plainDraft(*body.Text)
-	}
-	if body.Content == nil {
-		problem(w, http.StatusBadRequest, "content must not be null")
-		return
-	}
-	id, ok := agentID(w, r)
-	if !ok || !h.bound(w, r, id) {
-		return
-	}
-	d, err := h.o.Prompts.SaveDraft(r.Context(), id, *body.Content, body.SerializedPrompt)
+	b, err := calls.Body(bodies(6*a.Prompts.DraftMax()+64<<10), call.Body)
 	if err != nil {
-		h.fail(w, r, err, "")
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, viewOf(d))
+	if b.Text != nil {
+		if b.Content != nil || b.SerializedPrompt != nil {
+			return none, badRequest("text stands for content and serializedPrompt: give it alone")
+		}
+		b.Content, b.SerializedPrompt = plainDraft(*b.Text)
+	}
+	if b.Content == nil {
+		return none, badRequest("content must not be null")
+	}
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	d, err := a.Prompts.SaveDraft(ctx, id, *b.Content, b.SerializedPrompt)
+	return apigen.SaveAgentPromptDraft200(apigen.Response18{Draft: viewOf(d)}), err
 }
 
 // plainDraft is the draft of a plain text: the text of the editor with nothing picked, and the
@@ -338,49 +290,41 @@ func plainDraft(text string) (content, serialized *string) {
 	return &c, &s
 }
 
-func (h *handlers) deleteDraft(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
-	if !ok || !h.bound(w, r, id) {
-		return
+func (a API) deleteAgentPromptDraft(ctx context.Context, call apigen.DeleteAgentPromptDraftCall) (none apigen.DeleteAgentPromptDraftAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
 	}
-	if err := h.o.Prompts.DeleteDraft(r.Context(), id); err != nil {
-		h.fail(w, r, err, "")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return apigen.DeleteAgentPromptDraft204(), a.Prompts.DeleteDraft(ctx, id)
 }
 
 // --- images ----------------------------------------------------------------------------------
 
 // ImageView is AddAttachmentRequest.Response: the row without its bytes.
-type ImageView struct {
-	ID        string    `json:"id"`
-	MimeType  string    `json:"mimeType"`
-	Label     string    `json:"label"`
-	Source    string    `json:"source"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+type ImageView = apigen.Response16
 
 // ImageData is WorkspacePromptAttachmentDataDto: the row with its bytes.
-type ImageData struct {
-	ImageView
-	DataBase64 string `json:"dataBase64"`
-}
+type ImageData = apigen.WorkspacePromptAttachmentDataDto
 
 func imageOf(a store.AgentPromptAttachment) ImageView {
-	return ImageView{ID: a.ID, MimeType: a.MimeType, Label: a.Label, Source: a.Source, CreatedAt: a.CreatedAt.UTC()}
+	return ImageView{ID: a.ID, MimeType: a.MimeType, Label: a.Label, Source: enum.Of(apigen.ParsePromptAttachmentSource, a.Source), CreatedAt: a.CreatedAt.UTC()}
 }
 
-// listImages answers {"attachments": [...]}, oldest first, each with its bytes, read and written
+func imageDataOf(a store.AgentPromptAttachment) ImageData {
+	v := imageOf(a)
+	return ImageData{ID: v.ID, MimeType: v.MimeType, Label: v.Label, Source: v.Source, CreatedAt: v.CreatedAt, DataBase64: base64.StdEncoding.EncodeToString(a.Bytes)}
+}
+
+// ListAgentPromptAttachments answers {"attachments": [...]}, oldest first, each with its bytes, read and written
 // one image at a time.
-func (h *handlers) listImages(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
-	if !ok {
-		return
+func (a API) ListAgentPromptAttachments(w http.ResponseWriter, r *http.Request) {
+	id, err := agentID(r.PathValue("id"))
+	var ids []string
+	if err == nil {
+		ids, err = a.Prompts.AttachmentIDs(r.Context(), id)
 	}
-	ids, err := h.o.Prompts.AttachmentIDs(r.Context(), id)
 	if err != nil {
-		h.fail(w, r, err, "")
+		a.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -389,150 +333,121 @@ func (h *handlers) listImages(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	first := true
 	for _, aid := range ids {
-		a, err := h.o.Prompts.Attachment(r.Context(), id, aid)
+		row, err := a.Prompts.Attachment(r.Context(), id, aid)
 		if _, gone := prompts.AsRefusal(err); gone {
 			continue // removed since the list was read
 		}
 		if err != nil {
-			h.o.Log.Warn("an attachment list stopped", "agent", id, "error", err)
+			a.log().Warn("an attachment list stopped", "agent", id, "error", err)
 			return
 		}
 		if !first {
 			_, _ = io.WriteString(w, ",")
 		}
 		first = false
-		if err := enc.Encode(ImageData{ImageView: imageOf(a), DataBase64: base64.StdEncoding.EncodeToString(a.Bytes)}); err != nil {
+		if err := enc.Encode(imageDataOf(row)); err != nil {
 			return
 		}
 	}
 	_, _ = io.WriteString(w, "]}")
 }
 
-// imageBody is AddAttachmentRequest. mimeType is the caller's guess and is not used: the bytes
-// decide.
-type imageBody struct {
-	MimeType   *string `json:"mimeType"`
-	Label      *string `json:"label"`
-	Source     *string `json:"source"`
-	DataBase64 *string `json:"dataBase64"`
-}
-
-// readImage reads and checks an image body: label, source and data must not be blank.
-func (h *handlers) readImage(w http.ResponseWriter, r *http.Request) (prompts.Image, bool) {
-	var body imageBody
+// image reads and checks an image body: label, source and data must not be blank. Its mimeType is
+// the caller's guess and is not used: the bytes decide.
+func (a API) image(read func(limit int64) (apigen.AddAttachmentRequest, error)) (prompts.Image, error) {
 	// base64 is 4/3 of the bytes, and a JSON writer may escape every "/" as "\/".
-	if !h.read(w, r, &body, 2*(h.o.Prompts.AttachmentMax()*4/3+4)+64<<10) {
-		return prompts.Image{}, false
+	b, err := calls.Body(bodies(2*(a.Prompts.AttachmentMax()*4/3+4)+64<<10), read)
+	if err != nil {
+		return prompts.Image{}, err
 	}
-	for _, f := range []struct {
-		name  string
-		value *string
-	}{{"label", body.Label}, {"source", body.Source}, {"dataBase64", body.DataBase64}} {
-		if f.value == nil || blank(*f.value) {
-			problem(w, http.StatusBadRequest, f.name+" must not be blank")
-			return prompts.Image{}, false
+	for _, f := range []struct{ name, value string }{{"label", b.Label}, {"source", b.Source}, {"dataBase64", b.DataBase64}} {
+		if blank(f.value) {
+			return prompts.Image{}, badRequest(f.name + " must not be blank")
 		}
 	}
-	return prompts.Image{Label: *body.Label, Source: *body.Source, Data: *body.DataBase64}, true
+	return prompts.Image{Label: b.Label, Source: b.Source, Data: b.DataBase64}, nil
 }
 
-func (h *handlers) addImage(w http.ResponseWriter, r *http.Request) {
-	img, ok := h.readImage(w, r)
-	if !ok {
-		return
-	}
-	id, ok := agentID(w, r)
-	if !ok || !h.bound(w, r, id) {
-		return
-	}
-	a, err := h.o.Prompts.AddAttachment(r.Context(), id, img)
+func (a API) addAgentPromptAttachment(ctx context.Context, call apigen.AddAgentPromptAttachmentCall) (none apigen.AddAgentPromptAttachmentAnswer, _ error) {
+	img, err := a.image(call.Body)
 	if err != nil {
-		h.fail(w, r, err, "")
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusCreated, imageOf(a))
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	row, err := a.Prompts.AddAttachment(ctx, id, img)
+	return apigen.AddAgentPromptAttachment201(imageOf(row)), err
 }
 
-func (h *handlers) updateImage(w http.ResponseWriter, r *http.Request) {
-	img, ok := h.readImage(w, r)
-	if !ok {
-		return
-	}
-	id, ok := agentID(w, r)
-	if !ok || !h.bound(w, r, id) {
-		return
-	}
-	a, err := h.o.Prompts.UpdateAttachment(r.Context(), id, r.PathValue("attachmentId"), img)
+func (a API) updateAgentPromptAttachment(ctx context.Context, call apigen.UpdateAgentPromptAttachmentCall) (none apigen.UpdateAgentPromptAttachmentAnswer, _ error) {
+	img, err := a.image(call.Body)
 	if err != nil {
-		h.fail(w, r, err, "")
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, imageOf(a))
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	row, err := a.Prompts.UpdateAttachment(ctx, id, call.AttachmentID(), img)
+	return apigen.UpdateAgentPromptAttachment200(imageOf(row)), err
 }
 
-// imageContent answers the raw image, for browser and markdown image links. The type is the one
-// the bytes were sniffed as: only image/png or image/jpeg.
-func (h *handlers) imageContent(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
-	if !ok {
-		return
+// GetAgentPromptAttachmentContent answers the raw image, for browser and markdown image links. The
+// type is the one the bytes were sniffed as: only image/png or image/jpeg.
+func (a API) GetAgentPromptAttachmentContent(w http.ResponseWriter, r *http.Request) {
+	id, err := agentID(r.PathValue("id"))
+	var row store.AgentPromptAttachment
+	if err == nil {
+		row, err = a.Prompts.GetAttachment(r.Context(), id, r.PathValue("attachmentId"))
 	}
-	a, err := h.o.Prompts.GetAttachment(r.Context(), id, r.PathValue("attachmentId"))
 	if err != nil {
-		h.fail(w, r, err, "")
+		a.fail(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", a.MimeType)
+	w.Header().Set("Content-Type", row.MimeType)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Length", strconv.Itoa(len(a.Bytes)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(row.Bytes)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(a.Bytes)
+	_, _ = w.Write(row.Bytes)
 }
 
-func (h *handlers) deleteImage(w http.ResponseWriter, r *http.Request) {
-	id, ok := agentID(w, r)
-	if !ok || !h.bound(w, r, id) {
-		return
+func (a API) deleteAgentPromptAttachment(ctx context.Context, call apigen.DeleteAgentPromptAttachmentCall) (none apigen.DeleteAgentPromptAttachmentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
 	}
-	if err := h.o.Prompts.DeleteAttachment(r.Context(), id, r.PathValue("attachmentId")); err != nil {
-		h.fail(w, r, err, "")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return apigen.DeleteAgentPromptAttachment204(), a.Prompts.DeleteAttachment(ctx, id, call.AttachmentID())
 }
 
 // --- the desk binding (Java DeskBinding.requireAgent) --------------------------------------
 
-// bound refuses a delivery desk acting on an agent of another project: a caller with qits:desk
-// or qits:desk-admin and none of admin, admin-agent and system may write only for an agent whose
-// repository is in its token's project. An unknown agent is left to the route's 404; an agent
-// whose project cannot be read counts as another's.
-func (h *handlers) bound(w http.ResponseWriter, r *http.Request, id uuid.UUID) bool {
-	if !desk.Bound(r) {
-		return true
+// boundAgent is agentID for a write: a bound desk writes only for an agent whose repository is in
+// its token's project. An unknown agent is left to the operation's 404; an agent whose project
+// cannot be read counts as another's.
+func (a API) boundAgent(ctx context.Context, raw string) (uuid.UUID, error) {
+	id, err := agentID(raw)
+	if err != nil || !desk.Bound(ctx) {
+		return id, err
 	}
-	a, err := h.q.GetAgent(r.Context(), id)
+	row, err := a.q().GetAgent(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true
+		return id, nil
 	}
-	if err != nil {
-		h.fail(w, r, err, "")
-		return false
+	if err == nil && !desk.InProject(ctx, a.projectOfRepository(ctx, row.RepositoryID)) {
+		err = calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	}
-	if !desk.InProject(r, h.projectOfRepository(r, a.RepositoryID)) {
-		problem(w, http.StatusForbidden, desk.OwnProject)
-		return false
-	}
-	return true
+	return id, err
 }
 
 // projectOfRepository is the project the registry puts the repository in, "" when it cannot say.
-func (h *handlers) projectOfRepository(r *http.Request, id string) string {
-	if id == "" || h.o.Repositories == nil {
+func (a API) projectOfRepository(ctx context.Context, id string) string {
+	if id == "" || a.Repositories == nil {
 		return ""
 	}
-	repo, found, err := h.o.Repositories.Find(r.Context(), id)
+	repo, found, err := a.Repositories.Find(ctx, id)
 	if err != nil || !found {
 		return ""
 	}
@@ -541,7 +456,7 @@ func (h *handlers) projectOfRepository(r *http.Request, id string) string {
 
 // --- whose sessions a caller reads (qits-4739) ---------------------------------------------
 
-const ownSessions = "Agent sessions may be read only within the caller's own project."
+var errOtherSessions = calls.Refuse(http.StatusForbidden, "Agent sessions may be read only within the caller's own project.")
 
 // projectOf is the project an agent belongs to: the one its row names, else its repository's.
 func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
@@ -551,131 +466,64 @@ func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
 	return ofRepository(a.RepositoryID)
 }
 
-// readableAgent is the {id} of an agent whose sessions the caller may read: any agent for admin,
+// readableAgent is the id of an agent whose sessions the caller may read: any agent for admin,
 // admin-agent and system, else one of the project its token names. Nothing of the archive is
 // touched before this.
-func (h *handlers) readableAgent(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, ok := agentID(w, r)
-	if !ok || desk.Unbound(r) {
-		return id, ok
+func (a API) readableAgent(ctx context.Context, raw string) (uuid.UUID, error) {
+	id, err := agentID(raw)
+	if err != nil || desk.Unbound(ctx) {
+		return id, err
 	}
-	a, err := h.q.GetAgent(r.Context(), id)
+	row, err := a.q().GetAgent(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = transcripthost.ErrNoAgent
+		err = known(transcripthost.ErrNoAgent, id.String(), "")
 	}
-	if err != nil {
-		h.fail(w, r, err, id.String())
-		return uuid.Nil, false
+	if err == nil && !desk.InProject(ctx, projectOf(row, func(repo string) string { return a.projectOfRepository(ctx, repo) })) {
+		err = errOtherSessions
 	}
-	if !desk.InProject(r, projectOf(a, func(repo string) string { return h.projectOfRepository(r, repo) })) {
-		problem(w, http.StatusForbidden, ownSessions)
-		return uuid.Nil, false
-	}
-	return id, true
+	return id, err
 }
 
-// readableAgents are the agents of the history row {id} whose sessions the caller may read. The
+// readableAgents are the agents of the history row id whose sessions the caller may read. The
 // row must be of the caller's project, and so must each agent: a repository can move to another
 // project, and an agent that names its own project stays with the old one.
-func (h *handlers) readableAgents(w http.ResponseWriter, r *http.Request) ([]store.AgentWorktree, bool) {
-	id, ok := rowID(w, r)
-	if !ok {
-		return nil, false
-	}
-	row, agents, err := h.reads.WorkspaceAgents(r.Context(), id)
-	if err != nil {
-		h.fail(w, r, err, strconv.FormatInt(id, 10))
-		return nil, false
-	}
-	if desk.Unbound(r) {
-		return agents, true
+func (a API) readableAgents(ctx context.Context, id int64) ([]store.AgentWorktree, error) {
+	row, agents, err := a.reads().WorkspaceAgents(ctx, id)
+	if err != nil || desk.Unbound(ctx) {
+		return agents, known(err, strconv.FormatInt(id, 10), "")
 	}
 	asked := map[string]string{} // each repository is looked up once
 	ofRepository := func(repo string) string {
 		project, ok := asked[repo]
 		if !ok {
-			project = h.projectOfRepository(r, repo)
+			project = a.projectOfRepository(ctx, repo)
 			asked[repo] = project
 		}
 		return project
 	}
-	if !desk.InProject(r, ofRepository(row.RepositoryID)) {
-		problem(w, http.StatusForbidden, ownSessions)
-		return nil, false
+	if !desk.InProject(ctx, ofRepository(row.RepositoryID)) {
+		return nil, errOtherSessions
 	}
 	own := []store.AgentWorktree{}
-	for _, a := range agents {
-		project := projectOf(a, ofRepository)
+	for _, agent := range agents {
+		project := projectOf(agent, ofRepository)
 		if blank(project) { // it cannot be told whose this agent is
-			problem(w, http.StatusForbidden, ownSessions)
-			return nil, false
+			return nil, errOtherSessions
 		}
-		if desk.InProject(r, project) {
-			own = append(own, a)
+		if desk.InProject(ctx, project) {
+			own = append(own, agent)
 		}
 	}
-	return own, true
+	return own, nil
 }
 
-// --- answers ---------------------------------------------------------------------------------
-
-// read decodes a JSON body of at most limit bytes into v: 413 over it, 400 when it is not one.
-func (h *handlers) read(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			problem(w, http.StatusRequestEntityTooLarge, "The request body is too large.")
-		} else {
-			problem(w, http.StatusBadRequest, "The request body could not be read.")
-		}
-		return false
-	}
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		problem(w, http.StatusBadRequest, "The request has no body.")
-		return false
-	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		problem(w, http.StatusBadRequest, "The request body is not valid: "+cut(err.Error()))
-		return false
-	}
-	return true
-}
-
-// fail answers an error: a refusal as it says, a missing agent, workspace or session as 404,
-// anything else 500 with nothing of its detail.
-func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error, id string) {
-	if rf, ok := prompts.AsRefusal(err); ok {
-		problem(w, rf.Status, rf.Message)
-		return
-	}
-	switch {
-	case errors.Is(err, transcripthost.ErrNoAgent):
-		problem(w, http.StatusNotFound, "Agent not found: "+id)
-		return
-	case errors.Is(err, transcripthost.ErrNoWorkspace):
-		problem(w, http.StatusNotFound, "Workspace not found: "+id)
-		return
-	case errors.Is(err, transcripthost.ErrNoSession):
-		problem(w, http.StatusNotFound, "Agent session not found: "+cut(r.PathValue("sessionId")))
-		return
-	case httpx.CallerGone(r, err):
-		return
-	}
-	h.o.Log.Error("a session or prompt request failed", "path", r.URL.Path, "error", err)
-	problem(w, http.StatusInternalServerError, "The request could not be completed.")
-}
-
-func problem(w http.ResponseWriter, status int, message string) {
-	app.JSON(w, status, app.Problem{Message: message})
+// bodies is how a body of at most limit bytes is refused.
+func bodies(limit int64) calls.Bodies {
+	return calls.Bodies{Max: limit, None: "The request has no body.",
+		Invalid: func(err error) string { return "The request body is not valid: " + cut(err.Error()) }}
 }
 
 func blank(s string) bool { return len(bytes.TrimSpace([]byte(s))) == 0 }
 
 // cut bounds caller text echoed in a message.
-func cut(s string) string {
-	if len(s) > 64 {
-		return s[:64]
-	}
-	return s
-}
+func cut(s string) string { return calls.Cut(s, 64) }

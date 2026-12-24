@@ -11,15 +11,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
-
-const prefix = "/workspaces/api"
 
 // Workspaces answers whether a row is an ACTIVE workspace. *store.Queries is
 // one.
@@ -33,79 +32,79 @@ type Processes interface {
 	Find(id string) (*lifecycle.Process, bool)
 }
 
-// Handlers are the three stream routes, by their ServeMux pattern. The role
-// checks are the route table's (internal/api).
+// API is the three streams.
 //
 // A bound desk streams only a workspace, or a process of a workspace, of a
-// repository in its project (repos answers that); the global stream carries
-// topic names only.
-func Handlers(h *Hub, workspaces Workspaces, processes Processes, repos desk.Finder, log *slog.Logger) map[string]http.Handler {
-	if log == nil {
-		log = slog.Default()
+// repository in its project (Repositories answers that); the global stream
+// carries topic names only.
+type API struct {
+	Hub          *Hub
+	Workspaces   Workspaces
+	Processes    Processes
+	Repositories desk.Finder
+	Log          *slog.Logger
+}
+
+func (a API) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
 	}
-	s := &streams{hub: h, workspaces: workspaces, processes: processes, repos: repos, log: log}
-	return map[string]http.Handler{
-		"GET " + prefix + "/events":                          http.HandlerFunc(s.global),
-		"GET " + prefix + "/workspaces/{id}/events":          http.HandlerFunc(s.workspace),
-		"GET " + prefix + "/technical-processes/{id}/events": http.HandlerFunc(s.process),
-	}
+	return slog.Default()
 }
 
-type streams struct {
-	hub        *Hub
-	workspaces Workspaces
-	processes  Processes
-	repos      desk.Finder
-	log        *slog.Logger
+func refuse(w http.ResponseWriter, status int, message string) {
+	calls.Write(w, status, apigen.APIError{Message: message})
 }
 
-func (s *streams) global(w http.ResponseWriter, r *http.Request) {
-	s.hints(w, r, "g")
+// StreamEvents answers GET /workspaces/api/events.
+func (a API) StreamEvents(w http.ResponseWriter, r *http.Request) {
+	a.hints(w, r, "g")
 }
 
-// workspace streams one ACTIVE workspace's hints; any other id is 404, as
-// Java's resolveActive answers.
-func (s *streams) workspace(w http.ResponseWriter, r *http.Request) {
+// StreamWorkspaceEvents answers GET /workspaces/api/workspaces/{id}/events: one
+// ACTIVE workspace's hints; any other id is 404, as Java's resolveActive
+// answers.
+func (a API) StreamWorkspaceEvents(w http.ResponseWriter, r *http.Request) {
 	raw := r.PathValue("id")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
-		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + cut(raw, 64)})
+		refuse(w, http.StatusNotFound, "Workspace not found: "+calls.Cut(raw, 64))
 		return
 	}
-	row, err := s.workspaces.FindActiveWorkspace(r.Context(), id)
+	row, err := a.Workspaces.FindActiveWorkspace(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + raw})
+			refuse(w, http.StatusNotFound, "Workspace not found: "+raw)
 			return
 		}
 		level := slog.LevelError
 		if httpx.CallerGone(r, err) {
 			level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
 		}
-		s.log.Log(r.Context(), level, "could not read a workspace for its event stream", "workspace", id, "error", err)
-		apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
+		a.log().Log(r.Context(), level, "could not read a workspace for its event stream", "workspace", id, "error", err)
+		refuse(w, http.StatusInternalServerError, "The request could not be completed.")
 		return
 	}
-	if !desk.MayUse(r, s.repos, row.RepositoryID) {
-		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+	if !desk.MayUse(r.Context(), a.Repositories, row.RepositoryID) {
+		refuse(w, http.StatusForbidden, desk.OwnProject)
 		return
 	}
 	key, _ := channelKey("", id)
-	s.hints(w, r, key)
+	a.hints(w, r, key)
 }
 
 // hints streams a channel's hints, and a ping every heartbeat, until the
 // browser goes or falls too far behind.
-func (s *streams) hints(w http.ResponseWriter, r *http.Request, key string) {
-	if !s.hub.admit() {
-		apijson.Write(w, http.StatusServiceUnavailable, apijson.Problem{Message: "Too many event streams are open; try again later."})
+func (a API) hints(w http.ResponseWriter, r *http.Request, key string) {
+	if !a.Hub.admit() {
+		refuse(w, http.StatusServiceUnavailable, "Too many event streams are open; try again later.")
 		return
 	}
-	defer s.hub.release()
-	sub := s.hub.subscribe(key)
-	defer s.hub.unsubscribe(key, sub)
-	out := s.open(w)
-	beat := time.NewTicker(s.hub.Heartbeat)
+	defer a.Hub.release()
+	sub := a.Hub.subscribe(key)
+	defer a.Hub.unsubscribe(key, sub)
+	out := a.open(w)
+	beat := time.NewTicker(a.Hub.Heartbeat)
 	defer beat.Stop()
 	for {
 		select {
@@ -141,30 +140,31 @@ func wire(f lifecycle.Frame) frame {
 	return frame{Segment: nullable(f.Segment), Kind: f.Kind, Seq: f.Seq, Line: nullable(f.Line), Status: nullable(f.Status)}
 }
 
-// process streams one technical process: every frame it holds, then the
+// StreamTechnicalProcess answers
+// GET /workspaces/api/technical-processes/{id}/events: every frame it holds, then the
 // new ones as they come, then done, and the stream ends. An unknown or
 // evicted id is 404, which EventSource does not retry.
-func (s *streams) process(w http.ResponseWriter, r *http.Request) {
+func (a API) StreamTechnicalProcess(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	p, ok := s.processes.Find(id)
+	p, ok := a.Processes.Find(id)
 	if !ok {
-		apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Unknown technical process"})
+		refuse(w, http.StatusNotFound, "Unknown technical process")
 		return
 	}
-	if desk.Bound(r) {
-		row, err := s.workspaces.GetWorkspace(r.Context(), p.RowID)
-		if err != nil || !desk.MayUse(r, s.repos, row.RepositoryID) {
-			apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
+	if desk.Bound(r.Context()) {
+		row, err := a.Workspaces.GetWorkspace(r.Context(), p.RowID)
+		if err != nil || !desk.MayUse(r.Context(), a.Repositories, row.RepositoryID) {
+			refuse(w, http.StatusForbidden, desk.OwnProject)
 			return
 		}
 	}
-	if !s.hub.admit() {
-		apijson.Write(w, http.StatusServiceUnavailable, apijson.Problem{Message: "Too many event streams are open; try again later."})
+	if !a.Hub.admit() {
+		refuse(w, http.StatusServiceUnavailable, "Too many event streams are open; try again later.")
 		return
 	}
-	defer s.hub.release()
-	out := s.open(w)
-	beat := time.NewTicker(s.hub.Heartbeat)
+	defer a.Hub.release()
+	out := a.open(w)
+	beat := time.NewTicker(a.Hub.Heartbeat)
 	defer beat.Stop()
 	last := int64(-1)
 	for {
@@ -201,13 +201,13 @@ type sse struct {
 
 // open answers 200 with the stream's headers at once, so the browser knows
 // the stream is open before the first hint.
-func (s *streams) open(w http.ResponseWriter) *sse {
+func (a API) open(w http.ResponseWriter) *sse {
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	out := &sse{w: w, rc: http.NewResponseController(w), timeout: s.hub.WriteTimeout}
+	out := &sse{w: w, rc: http.NewResponseController(w), timeout: a.Hub.WriteTimeout}
 	_ = out.rc.Flush()
 	return out
 }
@@ -235,13 +235,6 @@ func nullable(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-func cut(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
 }
 
 // --- the daemons' nudges ------------------------------------------------------------------

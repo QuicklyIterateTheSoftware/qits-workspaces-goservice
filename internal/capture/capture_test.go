@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -63,7 +65,7 @@ func start(t *testing.T, maxPayload int64) *server {
 	in := &capture.Ingest{Repositories: s.repos, Filer: s.filer, MaxPayload: maxPayload,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return time.Date(2026, 7, 14, 14, 32, 20, 0, time.UTC) }}
 	mux := http.NewServeMux()
-	api.Register(mux, s.idp.Validator(), capture.Handlers(in), api.Tables...)
+	apigen.RegisterCaptureResource(mux, in, apitest.Gate(s.idp.Validator()), apitest.Failed)
 	srv := httptest.NewServer(capture.CORS(mux))
 	t.Cleanup(srv.Close)
 	s.url = srv.URL

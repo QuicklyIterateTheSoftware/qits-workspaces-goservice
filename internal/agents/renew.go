@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -13,13 +14,7 @@ import (
 // RenewedToken is a token renewal's answer (qits-4742): the agent as Get
 // answers it, its fields top level, and whether its old token is gone at
 // qits-idp.
-type RenewedToken struct {
-	Agent
-	// OldTokenDeleted: qits-idp no longer holds the old token. For a standing
-	// agent, whose token qits-idp rotates in place, the old value died with
-	// the rotation, so it is always true.
-	OldTokenDeleted bool `json:"oldTokenDeleted"`
-}
+type RenewedToken = apigen.RenewedToken
 
 // RenewToken gives a live agent a new qits-idp token without ending it: a
 // token with the same claims and Git refs is minted and stored, the old one
@@ -133,7 +128,10 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	if err != nil {
 		return RenewedToken{}, err
 	}
-	return RenewedToken{Agent: v, OldTokenDeleted: deleted}, nil
+	var out RenewedToken
+	spread(&out, v)
+	out.OldTokenDeleted = deleted
+	return out, nil
 }
 
 // turnRunning: the agent's harness is in a turn, or its daemon reports it

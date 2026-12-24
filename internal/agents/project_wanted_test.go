@@ -53,7 +53,7 @@ func (e *env) wantedUp(list ...agents.ProjectAgent) (map[string]agents.ProjectAg
 func TestAProjectStatesItsAgentsAndTheyKeepTheirSession(t *testing.T) {
 	e := newEnv(t)
 	first := e.want(wantDesk())["desk"]
-	if first.RunState != store.RunQueued || deref(first.SessionID) != "session-of-the-desk" {
+	if first.RunState.String() != store.RunQueued || deref(first.SessionID) != "session-of-the-desk" {
 		t.Fatalf("a new desk reads %+v", first)
 	}
 	// Said again, it is the same agent, and its session is not reset by what the project says.
@@ -71,7 +71,7 @@ func TestRemovingOneProjectAgentLeavesTheOthersRunning(t *testing.T) {
 	token := *e.row(room.AgentID).CommissionedTokenID
 
 	left := e.want(wantDesk())
-	if len(left) != 1 || left["desk"].AgentID != up["desk"].AgentID || left["desk"].RunState != store.RunRunning {
+	if len(left) != 1 || left["desk"].AgentID != up["desk"].AgentID || left["desk"].RunState.String() != store.RunRunning {
 		t.Fatalf("left are %+v", left)
 	}
 	if gone := e.row(room.AgentID); gone.State != store.AgentRemoved || gone.CommissionedToken != nil {
@@ -112,10 +112,10 @@ func TestAProjectAgentIsStoppedAndStartedAsItsProjectSays(t *testing.T) {
 	up, _ := e.wantedUp(wantDesk(), wantRoom())
 	parked := wantRoom()
 	parked.State = "STOPPED"
-	if got := e.want(wantDesk(), parked); got["refinement-qits-9"].RunState != store.RunStopped || got["desk"].RunState != store.RunRunning {
+	if got := e.want(wantDesk(), parked); got["refinement-qits-9"].RunState.String() != store.RunStopped || got["desk"].RunState.String() != store.RunRunning {
 		t.Fatalf("read %+v", got)
 	}
-	if got := e.want(wantDesk(), wantRoom())["refinement-qits-9"]; got.RunState != store.RunRunning || got.AgentID != up["refinement-qits-9"].AgentID {
+	if got := e.want(wantDesk(), wantRoom())["refinement-qits-9"]; got.RunState.String() != store.RunRunning || got.AgentID != up["refinement-qits-9"].AgentID {
 		t.Fatalf("started again it reads %+v", got)
 	}
 }

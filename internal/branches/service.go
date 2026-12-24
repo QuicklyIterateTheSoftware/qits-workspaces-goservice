@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -107,6 +109,11 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Message }
 func (r *Refusal) Unwrap() error { return r.cause }
+
+// Answer implements calls.Refused.
+func (r *Refusal) Answer() (int, apigen.APIError) {
+	return r.Status, apigen.APIError{Message: r.Message, Code: r.Code, Reason: enum.Of(apigen.ParseReason, r.Reason)}
+}
 
 // AsRefusal finds a Refusal in err.
 func AsRefusal(err error) (*Refusal, bool) {
@@ -263,12 +270,7 @@ func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch str
 // --- merge ---
 
 // MergeResult is the merge's answer (Java MergeResult).
-type MergeResult struct {
-	CommitHash   *string `json:"commitHash"`
-	HasConflicts bool    `json:"hasConflicts"`
-	Output       *string `json:"output"`
-	CleanedUp    bool    `json:"cleanedUp"`
-}
+type MergeResult = apigen.Response5
 
 // Merge merges source into target (the repository's main branch when
 // blank) in a worktree of the mirror and pushes the result. The default
@@ -337,7 +339,7 @@ func (s *Service) mergeIntoTarget(ctx context.Context, repoID, source, target st
 	}
 	output := out.Output
 	if !out.Clean {
-		return MergeResult{HasConflicts: true, Output: &output}, nil
+		return MergeResult{HasConflicts: true, Output: &output, CommitHash: nil, CleanedUp: false}, nil
 	}
 	sha, err := wt.HeadSha(ctx)
 	if err != nil {
@@ -350,7 +352,7 @@ func (s *Service) mergeIntoTarget(ctx context.Context, repoID, source, target st
 	if !pushed.Accepted {
 		return MergeResult{}, serverError("The merge was built but the push was refused: %s", pushed.Output)
 	}
-	return MergeResult{CommitHash: &sha, Output: &output}, nil
+	return MergeResult{CommitHash: &sha, Output: &output, HasConflicts: false, CleanedUp: false}, nil
 }
 
 // --- cleanup ---
@@ -409,33 +411,16 @@ func (s *Service) deleteBranch(ctx context.Context, repoID, branch, commit strin
 // --- the sweep ---
 
 // SweepRepository is one repository the sweep examines: the caller's row.
-type SweepRepository struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	MainBranch string `json:"mainBranch"`
-}
+type SweepRepository = apigen.SweepRepository
 
 // SweptBranch is a branch the sweep removed, or would remove.
-type SweptBranch struct {
-	RepositoryName *string `json:"repositoryName"`
-	Branch         string  `json:"branch"`
-}
+type SweptBranch = apigen.SweptBranch
 
 // SweepError is a branch or a repository the sweep could not judge.
-type SweepError struct {
-	RepositoryID string  `json:"repositoryId"`
-	Branch       *string `json:"branch"`
-	Error        string  `json:"error"`
-}
+type SweepError = apigen.SweepError
 
 // SweepReport is the sweep's answer.
-type SweepReport struct {
-	DryRun               bool          `json:"dryRun"`
-	RepositoriesExamined int           `json:"repositoriesExamined"`
-	BranchesExamined     int           `json:"branchesExamined"`
-	Removed              []SweptBranch `json:"removed"`
-	Errors               []SweepError  `json:"errors"`
-}
+type SweepReport = apigen.BranchSweepReport
 
 // Sweep removes every plain branch that is fully merged into its
 // repository's main branch, across the repositories the caller names. It
@@ -444,7 +429,7 @@ type SweepReport struct {
 // qits-4245), or an ACTIVE agent's wrapper branch. What it cannot judge is reported, and the sweep
 // goes on.
 func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, keep []string, dryRun bool) SweepReport {
-	report := SweepReport{DryRun: dryRun, Removed: []SweptBranch{}, Errors: []SweepError{}}
+	report := SweepReport{DryRun: dryRun, Removed: []SweptBranch{}, Errors: []SweepError{}, RepositoriesExamined: 0, BranchesExamined: 0}
 	for _, repo := range repositories {
 		if strings.TrimSpace(repo.ID) == "" {
 			continue
@@ -458,7 +443,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 			branches, err = mirror.RemoteBranches(ctx)
 		}
 		if err != nil {
-			report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Error: err.Error()})
+			report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Error: err.Error(), Branch: nil})
 			continue
 		}
 		report.RepositoriesExamined++
@@ -512,10 +497,7 @@ func nullable(s string) *string {
 
 // Resolution is the release resolution's answer: whether an ACTIVE agent
 // owned the branch, and the agents this call made OBSOLETE.
-type Resolution struct {
-	Resolved bool     `json:"resolved"`
-	AgentIDs []string `json:"agentIds"`
-}
+type Resolution = apigen.Resolution
 
 // closedStatuses are the item statuses that end an agent once its branch is
 // released (Java AgentService.CLOSING_STATUSES).
@@ -599,12 +581,12 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	if len(rows) == 0 {
 		// Java resolves a workspace of the old model standing on the branch
 		// here. A slot has no branch, so there is none.
-		return Resolution{Resolved: false, AgentIDs: []string{}}, nil
+		return Resolution{Resolved: false, AgentIds: []string{}}, nil
 	}
 	if s.Kick != nil {
 		s.Kick()
 	}
-	return Resolution{Resolved: true, AgentIDs: marked}, nil
+	return Resolution{Resolved: true, AgentIds: marked}, nil
 }
 
 func (s *Service) announceObsolete(ctx context.Context, agents []store.AgentWorktree, branch string) {

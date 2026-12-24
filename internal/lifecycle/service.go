@@ -20,7 +20,9 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -168,43 +170,7 @@ func (s *Service) changedHint(repositoryID string, rowID int64) {
 // Workspace is the Java WorkspaceDto, its fields in its order. The fields of
 // columns this service does not keep answer as the store's header says:
 // parent, branch null, admin false, placement TARGET.
-type Workspace struct {
-	ID                   int64      `json:"id"`
-	WorkspaceID          string     `json:"workspaceId"`
-	Parent               *string    `json:"parent"`
-	Branch               *string    `json:"branch"`
-	RepositoryMainBranch *string    `json:"repositoryMainBranch"`
-	Ahead                int        `json:"ahead"`
-	Behind               int        `json:"behind"`
-	ConflictsWithParent  bool       `json:"conflictsWithParent"`
-	Status               string     `json:"status"`
-	RuntimeStatus        string     `json:"runtimeStatus"`
-	RuntimeError         *string    `json:"runtimeError"`
-	Clean                *bool      `json:"clean"`
-	AgentActivity        *string    `json:"agentActivity"`
-	Preamble             *string    `json:"preamble"`
-	Result               *string    `json:"result"`
-	CreatedAt            time.Time  `json:"createdAt"`
-	ResolvedAt           *time.Time `json:"resolvedAt"`
-	DaemonConnectedAt    *time.Time `json:"daemonConnectedAt"`
-	DaemonVersion        *string    `json:"daemonVersion"`
-	DaemonBuildTime      *time.Time `json:"daemonBuildTime"`
-	DaemonOutdated       *bool      `json:"daemonOutdated"`
-	Admin                bool       `json:"admin"`
-	Placement            string     `json:"placement"`
-	LeaseID              *uuid.UUID `json:"leaseId"`
-	TargetID             *uuid.UUID `json:"targetId"`
-	OomKills             *int64     `json:"oomKills"`
-	OomScope             *string    `json:"oomScope"`
-	QueuedAt             *time.Time `json:"queuedAt"`
-	AffectedAgentIDs     []string   `json:"affectedAgentIds"`
-	// Adhoc is true for a workspace on a person's own machine (qits-4755):
-	// Leader is that person's qits-idp subject and Host their machine, "" until
-	// its lease is claimed.
-	Adhoc  bool    `json:"adhoc,omitempty"`
-	Leader *string `json:"leader,omitempty"`
-	Host   *string `json:"host,omitempty"`
-}
+type Workspace = apigen.WorkspaceDto
 
 // requireRepository is Java's RepositoryLookup.require: 404 for an unknown
 // repository, an error when the githost did not answer.
@@ -269,11 +235,12 @@ func (s *Service) Get(ctx context.Context, id int64) (Workspace, error) {
 func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) Workspace {
 	w := Workspace{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RepositoryMainBranch: nullable(repo.MainBranch),
-		Status: row.Status, RuntimeStatus: row.RuntimeStatus, RuntimeError: row.RuntimeError,
+		Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, row.RuntimeStatus), RuntimeError: row.RuntimeError,
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
-		Placement: store.Placement, LeaseID: row.LeaseID, TargetID: row.TargetID,
+		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID), TargetID: idText(row.TargetID),
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
-		Adhoc: row.Adhoc, Leader: row.Leader, Host: row.Host, Admin: row.AdminAgents,
+		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
+		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}
 	if row.RuntimeStatus == store.RuntimeRunning {
 		if info, ok := s.Registry.Info(row.ID); ok {
@@ -281,7 +248,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 			w.DaemonConnectedAt = &at
 			w.DaemonVersion = nullable(info.Version)
 			w.DaemonBuildTime = info.BuildTime
-			w.AgentActivity = info.Activity
+			w.AgentActivity = enum.Ptr(apigen.ParseAgentActivityState, info.Activity)
 			if info.BuildTime != nil && latest != nil && latest.BuildTime != nil && info.BuildTime.Before(*latest.BuildTime) {
 				yes := true
 				w.DaemonOutdated = &yes
@@ -289,6 +256,15 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		}
 	}
 	return w
+}
+
+// idText is an id as the answers name it, nil for none.
+func idText(id *uuid.UUID) *string {
+	if id == nil {
+		return nil
+	}
+	s := id.String()
+	return &s
 }
 
 // latestDaemon is the newest build among the daemons on nodes. An ad-hoc one

@@ -26,8 +26,8 @@ func TestARegularAgentQueuesWhileALeaseWaitsAndARepressAnswersIt(t *testing.T) {
 	e := newEnv(t)
 	e.leaseWaits()
 	first := e.dispatch("w-queued", "go")
-	if !first.Fresh || first.AgentLaunch != agents.LaunchQueued || first.Agent.WorkspaceRowID != nil ||
-		first.Agent.RunState != store.RunQueued || first.Agent.Slot != "QUEUED" {
+	if !first.Fresh || first.AgentLaunch.String() != agents.LaunchQueued || first.Agent.WorkspaceRowID != nil ||
+		first.Agent.RunState.String() != store.RunQueued || first.Agent.Slot.String() != "QUEUED" {
 		t.Fatalf("a lease waits already: %+v", first)
 	}
 	var refs []string
@@ -49,7 +49,7 @@ func TestAQueuedAgentReadsQueuedSinceItWasQueued(t *testing.T) {
 	if row.RunState != store.RunQueued || row.QueuedAt == nil || !row.QueuedAt.Equal(row.CreatedAt) || row.PlacedAt != nil {
 		t.Fatalf("row %+v", row)
 	}
-	if d.Agent.Phase == nil || *d.Agent.Phase != "QUEUED" || !d.Agent.PhaseSince.Equal(*row.QueuedAt) || d.Agent.PhaseDetail != nil {
+	if d.Agent.Phase == nil || d.Agent.Phase.String() != "QUEUED" || !d.Agent.PhaseSince.Equal(*row.QueuedAt) || d.Agent.PhaseDetail != nil {
 		t.Fatalf("phase %v %v %v", d.Agent.Phase, d.Agent.PhaseSince, d.Agent.PhaseDetail)
 	}
 }
@@ -58,7 +58,7 @@ func phase(a agents.Agent) string {
 	if a.Phase == nil {
 		return ""
 	}
-	return *a.Phase
+	return a.Phase.String()
 }
 
 func TestAnAgentsPhaseTimesFollowItsPlacementStartStopAndRequeue(t *testing.T) {
@@ -77,8 +77,8 @@ func TestAnAgentsPhaseTimesFollowItsPlacementStartStopAndRequeue(t *testing.T) {
 	}
 	e.up(slot)
 	list, _ := e.svc.List(ctx, ptr("w-phase"), nil, ptr(store.AgentActive), "")
-	if len(list) != 1 || list[0].RunState != store.RunRunning || list[0].Activity != nil || phase(list[0]) != "STARTING" ||
-		list[0].Slot != "HELD" {
+	if len(list) != 1 || list[0].RunState.String() != store.RunRunning || list[0].Activity != nil || phase(list[0]) != "STARTING" ||
+		list[0].Slot.String() != "HELD" {
 		t.Fatalf("starting: %+v", list)
 	}
 	e.pass()
@@ -331,7 +331,7 @@ func TestADispatchOfAnAgentStoppedWhileQueuedQueuesItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := e.dispatch("w-stop-queued", "")
-	if again.AgentLaunch != agents.LaunchQueued || e.row(d.Agent.AgentID).RunState != store.RunQueued {
+	if again.AgentLaunch.String() != agents.LaunchQueued || e.row(d.Agent.AgentID).RunState != store.RunQueued {
 		t.Fatalf("%+v", again)
 	}
 }

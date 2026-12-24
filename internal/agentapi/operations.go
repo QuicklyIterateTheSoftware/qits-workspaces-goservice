@@ -1,0 +1,140 @@
+package agentapi
+
+import (
+	"context"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
+)
+
+// The operations of docs/openapi.yml this package serves, each with the refusals it may answer.
+
+// GetMe answers GET /workspaces/api/agents/me.
+func (a API) GetMe(ctx context.Context, call apigen.GetMeCall) (apigen.GetMeAnswer, error) {
+	return calls.Refusals[apigen.GetMeAnswer]{404: apigen.GetMe404}.Of(a.getMe(ctx, call))
+}
+
+// ListAgents answers GET /workspaces/api/agents.
+func (a API) ListAgents(ctx context.Context, call apigen.ListAgentsCall) (apigen.ListAgentsAnswer, error) {
+	return calls.Refusals[apigen.ListAgentsAnswer]{404: apigen.ListAgents404, 503: apigen.ListAgents503}.Of(a.listAgents(ctx, call))
+}
+
+// CreateAgent answers POST /workspaces/api/agents.
+func (a API) CreateAgent(ctx context.Context, call apigen.CreateAgentCall) (apigen.CreateAgentAnswer, error) {
+	return calls.Refusals[apigen.CreateAgentAnswer]{400: apigen.CreateAgent400, 403: apigen.CreateAgent403, 404: apigen.CreateAgent404, 409: apigen.CreateAgent409, 413: apigen.CreateAgent413, 503: apigen.CreateAgent503}.Of(a.createAgent(ctx, call))
+}
+
+// GetAgent answers GET /workspaces/api/agents/{id}.
+func (a API) GetAgent(ctx context.Context, call apigen.GetAgentCall) (apigen.GetAgentAnswer, error) {
+	return calls.Refusals[apigen.GetAgentAnswer]{404: apigen.GetAgent404, 503: apigen.GetAgent503}.Of(a.getAgent(ctx, call))
+}
+
+// GetAgentActiveProcess answers GET /workspaces/api/agents/{id}/active-process.
+func (a API) GetAgentActiveProcess(ctx context.Context, call apigen.GetAgentActiveProcessCall) (apigen.GetAgentActiveProcessAnswer, error) {
+	return calls.Refusals[apigen.GetAgentActiveProcessAnswer]{404: apigen.GetAgentActiveProcess404, 503: apigen.GetAgentActiveProcess503}.Of(a.getAgentActiveProcess(ctx, call))
+}
+
+// DiscardAgent answers POST /workspaces/api/agents/{id}/discard.
+func (a API) DiscardAgent(ctx context.Context, call apigen.DiscardAgentCall) (apigen.DiscardAgentAnswer, error) {
+	return calls.Refusals[apigen.DiscardAgentAnswer]{400: apigen.DiscardAgent400, 403: apigen.DiscardAgent403, 404: apigen.DiscardAgent404, 409: apigen.DiscardAgent409, 413: apigen.DiscardAgent413, 503: apigen.DiscardAgent503}.Of(a.discardAgent(ctx, call))
+}
+
+// InterruptAgent answers POST /workspaces/api/agents/{id}/interrupt.
+func (a API) InterruptAgent(ctx context.Context, call apigen.InterruptAgentCall) (apigen.InterruptAgentAnswer, error) {
+	return calls.Refusals[apigen.InterruptAgentAnswer]{403: apigen.InterruptAgent403, 404: apigen.InterruptAgent404, 409: apigen.InterruptAgent409, 503: apigen.InterruptAgent503}.Of(a.interruptAgent(ctx, call))
+}
+
+// PromptAgent answers POST /workspaces/api/agents/{id}/prompt.
+func (a API) PromptAgent(ctx context.Context, call apigen.PromptAgentCall) (apigen.PromptAgentAnswer, error) {
+	return calls.Refusals[apigen.PromptAgentAnswer]{400: apigen.PromptAgent400, 403: apigen.PromptAgent403, 404: apigen.PromptAgent404, 409: apigen.PromptAgent409, 413: apigen.PromptAgent413, 503: apigen.PromptAgent503}.Of(a.promptAgent(ctx, call))
+}
+
+// RenewAgentToken answers POST /workspaces/api/agents/{id}/renew-token.
+func (a API) RenewAgentToken(ctx context.Context, call apigen.RenewAgentTokenCall) (apigen.RenewAgentTokenAnswer, error) {
+	return calls.Refusals[apigen.RenewAgentTokenAnswer]{400: apigen.RenewAgentToken400, 403: apigen.RenewAgentToken403, 404: apigen.RenewAgentToken404, 409: apigen.RenewAgentToken409, 413: apigen.RenewAgentToken413, 502: apigen.RenewAgentToken502, 503: apigen.RenewAgentToken503}.Of(a.renewAgentToken(ctx, call))
+}
+
+// RestartAgent answers POST /workspaces/api/agents/{id}/restart.
+func (a API) RestartAgent(ctx context.Context, call apigen.RestartAgentCall) (apigen.RestartAgentAnswer, error) {
+	return calls.Refusals[apigen.RestartAgentAnswer]{403: apigen.RestartAgent403, 404: apigen.RestartAgent404, 409: apigen.RestartAgent409, 503: apigen.RestartAgent503}.Of(a.restartAgent(ctx, call))
+}
+
+// StopAgent answers POST /workspaces/api/agents/{id}/stop.
+func (a API) StopAgent(ctx context.Context, call apigen.StopAgentCall) (apigen.StopAgentAnswer, error) {
+	return calls.Refusals[apigen.StopAgentAnswer]{403: apigen.StopAgent403, 404: apigen.StopAgent404, 409: apigen.StopAgent409, 503: apigen.StopAgent503}.Of(a.stopAgent(ctx, call))
+}
+
+// DispatchAgent answers POST /workspaces/api/agent-dispatches.
+func (a API) DispatchAgent(ctx context.Context, call apigen.DispatchAgentCall) (apigen.DispatchAgentAnswer, error) {
+	return calls.Refusals[apigen.DispatchAgentAnswer]{400: apigen.DispatchAgent400, 403: apigen.DispatchAgent403, 404: apigen.DispatchAgent404, 409: apigen.DispatchAgent409, 413: apigen.DispatchAgent413, 503: apigen.DispatchAgent503}.Of(a.dispatchAgent(ctx, call))
+}
+
+// MarkAgentDispatchBlocked answers POST /workspaces/api/agent-dispatches/blocked.
+func (a API) MarkAgentDispatchBlocked(ctx context.Context, call apigen.MarkAgentDispatchBlockedCall) (apigen.MarkAgentDispatchBlockedAnswer, error) {
+	return calls.Refusals[apigen.MarkAgentDispatchBlockedAnswer]{400: apigen.MarkAgentDispatchBlocked400, 403: apigen.MarkAgentDispatchBlocked403, 404: apigen.MarkAgentDispatchBlocked404, 413: apigen.MarkAgentDispatchBlocked413, 503: apigen.MarkAgentDispatchBlocked503}.Of(a.markAgentDispatchBlocked(ctx, call))
+}
+
+// DeliverAgentTurn answers POST /workspaces/api/agent-dispatches/delivery.
+func (a API) DeliverAgentTurn(ctx context.Context, call apigen.DeliverAgentTurnCall) (apigen.DeliverAgentTurnAnswer, error) {
+	return calls.Refusals[apigen.DeliverAgentTurnAnswer]{400: apigen.DeliverAgentTurn400, 403: apigen.DeliverAgentTurn403, 404: apigen.DeliverAgentTurn404, 409: apigen.DeliverAgentTurn409, 413: apigen.DeliverAgentTurn413, 503: apigen.DeliverAgentTurn503}.Of(a.deliverAgentTurn(ctx, call))
+}
+
+// MarkAgentDispatchEntity answers POST /workspaces/api/agent-dispatches/entity.
+func (a API) MarkAgentDispatchEntity(ctx context.Context, call apigen.MarkAgentDispatchEntityCall) (apigen.MarkAgentDispatchEntityAnswer, error) {
+	return calls.Refusals[apigen.MarkAgentDispatchEntityAnswer]{400: apigen.MarkAgentDispatchEntity400, 403: apigen.MarkAgentDispatchEntity403, 404: apigen.MarkAgentDispatchEntity404, 413: apigen.MarkAgentDispatchEntity413, 503: apigen.MarkAgentDispatchEntity503}.Of(a.markAgentDispatchEntity(ctx, call))
+}
+
+// ListAgentDispatchReferences answers GET /workspaces/api/agent-dispatches/references.
+func (a API) ListAgentDispatchReferences(ctx context.Context, call apigen.ListAgentDispatchReferencesCall) (apigen.ListAgentDispatchReferencesAnswer, error) {
+	return calls.Refusals[apigen.ListAgentDispatchReferencesAnswer]{400: apigen.ListAgentDispatchReferences400, 404: apigen.ListAgentDispatchReferences404, 503: apigen.ListAgentDispatchReferences503}.Of(a.listAgentDispatchReferences(ctx, call))
+}
+
+// ListWorkspaceAgents answers GET /workspaces/api/workspaces/{id}/agents.
+func (a API) ListWorkspaceAgents(ctx context.Context, call apigen.ListWorkspaceAgentsCall) (apigen.ListWorkspaceAgentsAnswer, error) {
+	return calls.Refusals[apigen.ListWorkspaceAgentsAnswer]{404: apigen.ListWorkspaceAgents404}.Of(a.listWorkspaceAgents(ctx, call))
+}
+
+// ListProjectAgents answers GET /workspaces/api/projects/{projectId}/agents.
+func (a API) ListProjectAgents(ctx context.Context, call apigen.ListProjectAgentsCall) (apigen.ListProjectAgentsAnswer, error) {
+	return a.listProjectAgents(ctx, call)
+}
+
+// PutProjectAgents answers PUT /workspaces/api/projects/{projectId}/agents.
+func (a API) PutProjectAgents(ctx context.Context, call apigen.PutProjectAgentsCall) (apigen.PutProjectAgentsAnswer, error) {
+	return calls.Refusals[apigen.PutProjectAgentsAnswer]{400: apigen.PutProjectAgents400, 404: apigen.PutProjectAgents404, 409: apigen.PutProjectAgents409, 413: apigen.PutProjectAgents413, 503: apigen.PutProjectAgents503}.Of(a.putProjectAgents(ctx, call))
+}
+
+// ListAdhocAgents answers GET /workspaces/api/adhoc/agents.
+func (a API) ListAdhocAgents(ctx context.Context, call apigen.ListAdhocAgentsCall) (apigen.ListAdhocAgentsAnswer, error) {
+	return calls.Refusals[apigen.ListAdhocAgentsAnswer]{403: apigen.ListAdhocAgents403}.Of(a.listAdhocAgents(ctx, call))
+}
+
+// CreateAdhocAgent answers POST /workspaces/api/adhoc/agents.
+func (a API) CreateAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentCall) (apigen.CreateAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.CreateAdhocAgentAnswer]{400: apigen.CreateAdhocAgent400, 403: apigen.CreateAdhocAgent403, 404: apigen.CreateAdhocAgent404, 409: apigen.CreateAdhocAgent409, 413: apigen.CreateAdhocAgent413, 503: apigen.CreateAdhocAgent503}.Of(a.createAdhocAgent(ctx, call))
+}
+
+// RemoveAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}.
+func (a API) RemoveAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentCall) (apigen.RemoveAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.RemoveAdhocAgentAnswer]{400: apigen.RemoveAdhocAgent400, 403: apigen.RemoveAdhocAgent403, 404: apigen.RemoveAdhocAgent404, 409: apigen.RemoveAdhocAgent409}.Of(a.removeAdhocAgent(ctx, call))
+}
+
+// GetAdhocAgent answers GET /workspaces/api/adhoc/agents/{id}.
+func (a API) GetAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (apigen.GetAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.GetAdhocAgentAnswer]{403: apigen.GetAdhocAgent403, 404: apigen.GetAdhocAgent404, 409: apigen.GetAdhocAgent409}.Of(a.getAdhocAgent(ctx, call))
+}
+
+// ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
+func (a API) ReplaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (apigen.ReplaceAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))
+}
+
+// StartAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/start.
+func (a API) StartAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCall) (apigen.StartAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.StartAdhocAgentAnswer]{403: apigen.StartAdhocAgent403, 404: apigen.StartAdhocAgent404, 409: apigen.StartAdhocAgent409, 503: apigen.StartAdhocAgent503}.Of(a.startAdhocAgent(ctx, call))
+}
+
+// StopAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/stop.
+func (a API) StopAdhocAgent(ctx context.Context, call apigen.StopAdhocAgentCall) (apigen.StopAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.StopAdhocAgentAnswer]{403: apigen.StopAdhocAgent403, 404: apigen.StopAdhocAgent404, 409: apigen.StopAdhocAgent409}.Of(a.stopAdhocAgent(ctx, call))
+}

@@ -4,115 +4,40 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // Agent is the Java AgentDto, its fields in its order. Admin: its token holds
 // qits:admin-agent (qits-5065).
-type Agent struct {
-	AgentID        string     `json:"agentId"`
-	WorkspaceRowID *int64     `json:"workspaceRowId"`
-	RepositoryID   string     `json:"repositoryId"`
-	RepositoryName *string    `json:"repositoryName,omitempty"`
-	WorkID         string     `json:"workId"`
-	EntityID       *string    `json:"entityId"`
-	EpicID         *string    `json:"epicId"`
-	WrapperBranch  string     `json:"wrapperBranch"`
-	Branches       []Branch   `json:"branches"`
-	State          string     `json:"state"`
-	RunState       string     `json:"runState"`
-	Admin          bool       `json:"admin"`
-	Harness        string     `json:"harness"`
-	SessionID      *string    `json:"sessionId"`
-	EntityTitle    *string    `json:"entityTitle"`
-	EntityStatus   *string    `json:"entityStatus"`
-	EntityBlocked  *bool      `json:"entityBlocked"`
-	Activity       *string    `json:"activity"`
-	WaitingSince   *time.Time `json:"waitingSince"`
-	WaitingOn      *string    `json:"waitingOn"`
-	WaitingOnSince *time.Time `json:"waitingOnSince"`
-	// MessageUnheard: a message for the agent was not heard yet, whatever it does.
-	MessageUnheard bool       `json:"messageUnheard,omitempty"`
-	LastActivityAt *time.Time `json:"lastActivityAt"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	ObsoleteAt     *time.Time `json:"obsoleteAt"`
-	RemovedAt      *time.Time `json:"removedAt"`
-	StartRefusal   *string    `json:"startRefusal"`
-	StartRefusedAt *time.Time `json:"startRefusedAt"`
-	Waits          []WaitView `json:"waits"`
-	Attention      *Attention `json:"attention"`
-	BlockedAt      *time.Time `json:"blockedAt"`
-	DeskAskedAt    *time.Time `json:"deskAskedAt"`
-	Phase          *string    `json:"phase"`
-	PhaseSince     *time.Time `json:"phaseSince"`
-	PhaseDetail    *string    `json:"phaseDetail"`
-	Slot           string     `json:"slot"`
-	Kind           string     `json:"kind,omitempty"`
-	Name           *string    `json:"name,omitempty"`
-	ProjectID      *string    `json:"projectId,omitempty"`
-	ProjectSlug    *string    `json:"projectSlug,omitempty"`
-	Surface        *string    `json:"surface,omitempty"`
-	// Adhoc is true for an agent a person leads on their own machine (qits-4755):
-	// Leader is that person's qits-idp subject, Host their machine.
-	Adhoc  bool    `json:"adhoc,omitempty"`
-	Leader *string `json:"leader,omitempty"`
-	Host   *string `json:"host,omitempty"`
-}
+type Agent = apigen.AgentDto
 
 // Branch is a branch the agent pushed.
-type Branch struct {
-	RepositoryID   string     `json:"repositoryId"`
-	RepositoryName *string    `json:"repositoryName,omitempty"`
-	Branch         string     `json:"branch"`
-	SHA            *string    `json:"sha"`
-	PushedAt       *time.Time `json:"pushedAt"`
-}
+type Branch = apigen.Branch
 
 // Attention is what an agent needs a person for.
-type Attention struct {
-	Code   string     `json:"code"`
-	Reason *string    `json:"reason"`
-	Since  *time.Time `json:"since"`
-	WaitID *string    `json:"waitId"`
-}
+type Attention = apigen.Attention
 
 // WaitView is the Java WaitView: an open wait of the agent.
-type WaitView struct {
-	ID                 string          `json:"id"`
-	AgentID            *string         `json:"agentId"`
-	Label              string          `json:"label"`
-	Selection          json.RawMessage `json:"selection"`
-	State              string          `json:"state"`
-	CreatedAt          time.Time       `json:"createdAt"`
-	ExpiresAt          *time.Time      `json:"expiresAt"`
-	MatchedEventID     *string         `json:"matchedEventId"`
-	ClosedAt           *time.Time      `json:"closedAt"`
-	SubjectKind        *string         `json:"subjectKind"`
-	SubjectRef         *string         `json:"subjectRef"`
-	SubjectID          *string         `json:"subjectId"`
-	SubjectQualifiedID *string         `json:"subjectQualifiedId"`
-	TargetStates       []string        `json:"targetStates"`
-	SubjectState       *string         `json:"subjectState"`
-	SubjectStateAt     *time.Time      `json:"subjectStateAt"`
-	SubjectExpectedBy  *time.Time      `json:"subjectExpectedBy"`
-	SubjectError       *string         `json:"subjectError"`
-	BrokenReason       *string         `json:"brokenReason"`
-}
+type WaitView = apigen.WaitView
 
 // waitView is WaitView.of(AgentWaits.view(w)): an unreadable selection is
 // its text.
 func waitView(w store.AgentWait) WaitView {
-	v := WaitView{ID: w.ID.String(), Label: w.Label, State: w.State, CreatedAt: w.CreatedAt,
-		ExpiresAt: w.ExpiresAt, MatchedEventID: w.MatchedEventID, ClosedAt: w.ClosedAt,
-		SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef, SubjectID: w.SubjectID,
+	v := WaitView{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: stamp(&w.CreatedAt),
+		ExpiresAt: stamp(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: stamp(w.ClosedAt),
+		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef, SubjectID: w.SubjectID,
 		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
-		SubjectState: w.SubjectState, SubjectStateAt: w.SubjectStateAt, SubjectExpectedBy: w.SubjectExpectedBy,
-		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null")}
+		SubjectState: w.SubjectState, SubjectStateAt: stamp(w.SubjectStateAt), SubjectExpectedBy: stamp(w.SubjectExpectedBy),
+		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
+		AgentID: nil}
 	if w.AgentID != nil {
 		v.AgentID = ptr(w.AgentID.String())
 	}
@@ -125,6 +50,12 @@ func waitView(w store.AgentWait) WaitView {
 		}
 	}
 	return v
+}
+
+// stamp is a time as every other field of an agent has it, null for none.
+func stamp(t *time.Time) json.RawMessage {
+	raw, _ := json.Marshal(t) // a stored time does not fail
+	return raw
 }
 
 // targetStatesOf is Java AgentWaits.targetStatesOf: the stored JSON array,
@@ -306,7 +237,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		return nil, err
 	}
 	for _, b := range branches {
-		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: b.RepositoryID, RepositoryName: repoName(b.RepositoryID), Branch: b.Branch, SHA: b.Sha, PushedAt: ptr(b.PushedAt)})
+		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: b.RepositoryID, RepositoryName: enum.Or(repoName(b.RepositoryID)), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
 	}
 	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
 	if err != nil {
@@ -349,29 +280,30 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		}
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: repoName(a.RepositoryID), WorkID: deref(a.WorkID),
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: enum.Or(repoName(a.RepositoryID)), WorkID: deref(a.WorkID),
 			EntityID: a.EntityID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
-			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Admin: a.AdminAgent, Harness: a.Harness, SessionID: a.SessionID,
+			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
-			Activity: reported, WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
-			MessageUnheard: a.PendingText != nil,
+			Activity: enum.Ptr(apigen.ParseAgentActivityState, reported), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
+			MessageUnheard: enum.Set(a.PendingText != nil),
 			CreatedAt:      a.CreatedAt, ObsoleteAt: a.ObsoleteAt, RemovedAt: a.RemovedAt,
 			StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt, Waits: waits[a.ID],
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
-			Phase: ph.phase, PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: slotOf(a, slot),
+			Phase: enum.Ptr(apigen.ParseAgentPhase, ph.phase), PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: enum.Of(apigen.ParseAgentSlot, slotOf(a, slot)),
+			WaitingOn: nil, WaitingOnSince: nil, Attention: nil,
 		}
 		if isAdhoc(a) {
-			v.Adhoc = true
+			v.Adhoc = enum.Set(true)
 			if slot != nil {
-				v.Leader, v.Host = slot.Leader, slot.Host
+				v.Leader, v.Host = enum.Or(slot.Leader), enum.Or(slot.Host)
 			}
 		}
 		if holdsNoItem(a) {
-			v.Kind = a.Kind
-			v.Name = a.AgentName
-			v.ProjectID = a.ProjectID
-			v.ProjectSlug = a.ProjectSlug
-			v.Surface = a.Surface
+			v.Kind = enum.Of(apigen.ParseAgentKind, a.Kind)
+			v.Name = enum.Or(a.AgentName)
+			v.ProjectID = enum.Or(a.ProjectID)
+			v.ProjectSlug = enum.Or(a.ProjectSlug)
+			v.Surface = enum.Or(a.Surface)
 		}
 		if v.Branches == nil {
 			v.Branches = []Branch{}
@@ -394,7 +326,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			v.WaitingOn = ptr(joinLabels(deref(v.WaitingOn), label))
 		}
 		if a.AttentionCode != nil && a.State == store.AgentActive {
-			v.Attention = &Attention{Code: *a.AttentionCode, Reason: a.AttentionReason, Since: a.AttentionSince}
+			v.Attention = &Attention{Code: enum.Of(apigen.ParseAttentionCode, *a.AttentionCode), Reason: a.AttentionReason, Since: a.AttentionSince, WaitID: nil}
 			if a.AttentionWaitID != nil {
 				v.Attention.WaitID = ptr(a.AttentionWaitID.String())
 			}
@@ -402,6 +334,15 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// spread puts the fields of an agent into an answer that has them beside its
+// own: the document's allOf, which the generated types do not embed.
+func spread(into any, a Agent) {
+	to, from := reflect.ValueOf(into).Elem(), reflect.ValueOf(a)
+	for i := range from.NumField() {
+		to.FieldByName(from.Type().Field(i).Name).Set(from.Field(i))
+	}
 }
 
 func (s *Service) view(ctx context.Context, a store.AgentWorktree) (Agent, error) {

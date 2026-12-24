@@ -22,10 +22,10 @@ func (e *env) holds(a agents.AdhocAgent, items ...agents.WorkItem) {
 	defer e.projects.mu.Unlock()
 	held := []agents.WorkItem{}
 	for _, i := range items {
-		i.Assignee, i.AssigneeType, i.AssigneeID = a.Name, ptr("AGENT"), ptr(a.AgentID)
+		i.Assignee, i.AssigneeType, i.AssigneeID = ptr(a.Name), ptr("AGENT"), ptr(a.AgentID)
 		held = append(held, i)
 	}
-	e.projects.assigned[*a.Name] = held
+	e.projects.assigned[a.Name] = held
 }
 
 // workFails has qits-projects fail to list the assigned work, until it is told nil.
@@ -46,10 +46,10 @@ func (e *env) assigned(i agents.WorkItem, from, to *agents.AdhocAgent) {
 	ev := agents.EntityAssignedEvent{EntityID: i.ID, ProjectID: projectID, QualifiedID: i.QualifiedID, Archetype: i.Archetype,
 		Title: i.Title, Status: i.Status, AssignedAt: &now}
 	if from != nil {
-		ev.PreviousAssignee, ev.PreviousAssigneeType, ev.PreviousAssigneeID = from.Name, ptr("AGENT"), ptr(from.AgentID)
+		ev.PreviousAssignee, ev.PreviousAssigneeType, ev.PreviousAssigneeID = ptr(from.Name), ptr("AGENT"), ptr(from.AgentID)
 	}
 	if to != nil {
-		ev.Assignee, ev.AssigneeType, ev.AssigneeID = to.Name, ptr("AGENT"), ptr(to.AgentID)
+		ev.Assignee, ev.AssigneeType, ev.AssigneeID = ptr(to.Name), ptr("AGENT"), ptr(to.AgentID)
 	}
 	if err := e.svc.OnStandingEntityAssigned(context.Background(), uuid.NewString(), ev, now); err != nil {
 		e.t.Fatal(err)

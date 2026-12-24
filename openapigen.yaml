@@ -1,0 +1,17 @@
+# The routes that are no operation the generated code registers. openapigen check refuses any
+# other route registered by hand (qits-4859).
+exceptions:
+  - route: /workspaces/q/
+    reason: the subtree of the health probes and the OpenAPI document
+  - route: GET /q/openapi
+    reason: the OpenAPI document
+  - route: GET /q/health/started
+    reason: a health probe
+  - route: /workspaces/daemon/{id}
+    reason: the web socket of a workspace's daemon
+  - route: /workspaces/daemon/stream/
+    reason: the streams a workspace's daemon dials back for
+  - route: /workspaces/container/
+    reason: the proxy to a workspace's daemon
+  - route: /workspaces/agent/
+    reason: the proxy to an agent in its workspace's daemon

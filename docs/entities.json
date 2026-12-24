@@ -11,13 +11,13 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Branch",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Branch",
           "kind": "declared",
           "via": null,
           "site": null
@@ -219,13 +219,13 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.ImageData",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Response16",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.ImageView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspacePromptAttachmentDataDto",
           "kind": "declared",
           "via": null,
           "site": null
@@ -267,7 +267,7 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi.DraftView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspacePromptDraftDto",
           "kind": "declared",
           "via": null,
           "site": null
@@ -301,31 +301,31 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Attention",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Attention",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.WaitView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ProjectAgentWaitView",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.ProjectAgentView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WaitView",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.View",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WaitView",
           "kind": "declared",
           "via": null,
           "site": null
@@ -551,79 +551,79 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocAgent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocRemoval",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocRemoval",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Delivery",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Delivery",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Dispatch",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Dispatch",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.EntityMark",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.EntityMark",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Interrupt",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Interrupt",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.MeView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.MeDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.RenewedToken",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ProjectAgentWaitView",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Resolution",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.RenewedToken",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.WaitView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Resolution",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.ProjectAgentView",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WaitView",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/waits.View",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WaitView",
           "kind": "declared",
           "via": null,
           "site": null
@@ -963,7 +963,7 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocWorkItem",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocWorkItem",
           "kind": "declared",
           "via": null,
           "site": null
@@ -1071,61 +1071,61 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocAgent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocRemoval",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocRemoval",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.AdhocWorkspace",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocWorkspace",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Agent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Attention",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Attention",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/agents.Branch",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Branch",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle.Workspace",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkItemWorkspaceDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryDetail",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryEntry",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceHistoryDetailDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.WorkItemWorkspace",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceHistoryDto",
           "kind": "declared",
           "via": null,
           "site": null
@@ -1479,13 +1479,13 @@
       "knownGap": null,
       "dtos": [
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryDetail",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceEventDto",
           "kind": "declared",
           "via": null,
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/readapi.HistoryEvent",
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceHistoryDetailDto",
           "kind": "declared",
           "via": null,
           "site": null

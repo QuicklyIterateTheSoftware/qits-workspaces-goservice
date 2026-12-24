@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"unicode/utf8"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 // Refusal is a refusal the API answers as it is: its status, and the body
@@ -16,6 +18,11 @@ type Refusal struct {
 }
 
 func (r *Refusal) Error() string { return r.Message }
+
+// Answer implements calls.Refused.
+func (r *Refusal) Answer() (int, apigen.APIError) {
+	return r.Status, apigen.APIError{Message: r.Message, Code: r.Code}
+}
 
 // AsRefusal finds a Refusal in err.
 func AsRefusal(err error) (*Refusal, bool) {

@@ -932,15 +932,15 @@ func TestListAndGet(t *testing.T) {
 	w, _ := started(t, e)
 	built := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	newer := built.Add(time.Hour)
-	activity := "WORKING"
+	activity := "BUSY"
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: built, Version: "1", BuildTime: &built, Activity: &activity})
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: 9999, ConnectedAt: built, Version: "2", BuildTime: &newer})
 	got, err := e.Service.Get(ctx, w.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Placement != "TARGET" || got.Admin || str(got.RepositoryMainBranch) != "master" || got.DaemonOutdated == nil ||
-		!*got.DaemonOutdated || str(got.AgentActivity) != "WORKING" || str(got.DaemonVersion) != "1" {
+	if got.Placement.String() != "TARGET" || got.Admin || str(got.RepositoryMainBranch) != "master" || got.DaemonOutdated == nil ||
+		!*got.DaemonOutdated || got.AgentActivity.String() != "BUSY" || str(got.DaemonVersion) != "1" {
 		t.Fatalf("dto: %+v", got)
 	}
 	if _, err := e.Service.List(ctx, "no-such-repo"); err == nil || err.Error() != "Repository not found: no-such-repo" {

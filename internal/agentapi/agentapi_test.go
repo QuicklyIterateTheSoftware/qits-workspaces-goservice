@@ -19,6 +19,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -86,7 +88,31 @@ func start(t *testing.T) *server {
 		Repositories: s.repos, Projects: s.items, Daemon: s.daemon, Tokens: fakeTokens{}, Bus: &testkit.Bus{}, Log: log})
 	s.idp = testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, s.idp.Validator(), agentapi.Handlers(s.svc, nil), api.Tables...)
+	// The operations of a tag that other packages serve.
+	type agentOthers struct {
+		apigen.AgentControllerEndpoints
+	}
+	type projectOthers struct {
+		apigen.ProjectAgentControllerEndpoints
+	}
+	type workspaceOthers struct {
+		apigen.WorkspaceControllerEndpoints
+	}
+	served, gate := agentapi.API{Service: s.svc}, apitest.Gate(s.idp.Validator())
+	apigen.RegisterAgentController(mux, struct {
+		agentapi.API
+		agentOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterProjectAgentController(mux, struct {
+		agentapi.API
+		projectOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterWorkspaceController(mux, struct {
+		agentapi.API
+		workspaceOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterAdhocController(mux, served, gate, apitest.Failed)
+	apigen.RegisterAgentDispatchController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL

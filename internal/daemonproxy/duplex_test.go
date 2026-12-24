@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/health"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 )
@@ -27,7 +26,7 @@ func (f *fixture) serving(h http.HandlerFunc) (string, http.Handler) {
 		Bearer: f.env.Idp.Mint(f.t, "qits:system"), API: h}
 	d.Connect(f.t)
 	d.Next(f.t)
-	return fmt.Sprintf("/workspaces/container/%d/x", id), server.New(f.env.Deps, &health.Registry{}, api.Tables...)
+	return fmt.Sprintf("/workspaces/container/%d/x", id), server.New(f.env.Deps, &health.Registry{})
 }
 
 // noWarning fails when a middleware's writer kept the proxy from switching to full duplex.

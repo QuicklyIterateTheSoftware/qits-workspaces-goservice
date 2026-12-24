@@ -1,10 +1,6 @@
 // Command qits-workspaces-goservice is qits-workspaces in Go (epic
 // qits-3328): the Java qits-workspaces-service's API, with every workspace
 // placed through a qits-system lease.
-//
-// This is the skeleton (qits-3339): it starts, migrates its databases,
-// checks every caller's roles as the Java service does, and answers 501 on
-// each route until the route's task lands.
 package main
 
 import (
@@ -26,7 +22,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	internalcert "qits.wohlben.eu/qits-workspaces-goservice/internal/certificate"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
@@ -174,7 +169,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		})
 	}
 
-	handler := ingress.Wrap(server.New(d, &probes, api.Tables...), ingressOptions(cfg, certificate, validator, tokens, log))
+	handler := ingress.Wrap(server.New(d, &probes), ingressOptions(cfg, certificate, validator, tokens, log))
 	plain, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

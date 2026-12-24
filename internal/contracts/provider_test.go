@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
@@ -293,12 +294,13 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		Branches: &branches.Service{DB: b.pool, Mirrors: bt.Mirrors(t, b.bares), Repositories: repos, Bus: b.life.Bus,
 			Identity: gitmirror.Identity{Name: "qits", Email: "qits@local"}, Log: log},
 	}
+	d.Capture = &capture.Ingest{Repositories: repos, Filer: fakeFiler{}, Log: log}
 	d.Waits = waits.New(&waits.Service{DB: b.pool, Bus: b.life.Bus, Hints: b.hub, Repositories: repos, Agents: b.agents,
 		WorkItems: b.work, Lifecycles: b.work, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
 	b.agents.Waits = d.Waits
 	d.Daemons = daemonhost.New(b.pool, d.Config.DaemonAPIToken, log)
 	b.deps = d
-	b.handler = server.New(d, &health.Registry{}, api.Tables...)
+	b.handler = server.New(d, &health.Registry{})
 	return b
 }
 
@@ -366,6 +368,13 @@ func (fakeTokens) CommissionProjectAgent(_ context.Context, kind, contextID, _, 
 func (fakeTokens) SyncTokenGitRefs(context.Context, string, []string) error { return nil }
 func (fakeTokens) Delete(context.Context, string)                           {}
 func (fakeTokens) Revoke(context.Context, string) error                     { return nil }
+
+// fakeFiler files a capture's ticket.
+type fakeFiler struct{}
+
+func (fakeFiler) File(context.Context, string, string, string) (capture.Filed, error) {
+	return capture.Filed{QualifiedID: "contract-00000001-12"}, nil
+}
 
 // fakeProjects is qits-projects as the agents ask it.
 type fakeProjects struct {

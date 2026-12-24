@@ -5,17 +5,13 @@ API, with every workspace container started by a runner through a qits-system le
 Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07); a
 person's admin agent (qits-5065) has a role and no Docker, see "Ad-hoc agents".
 
-**The service is built task by task.** It starts, migrates its databases, checks every caller's
-roles as the Java service does, and answers each route with 501 until the task that implements the
-route lands. The schema and its queries are in place (qits-3340); see "Database". The workspace
-lifecycle is in place (qits-3341); see "Workspace lifecycle".
-
 It serves `workspaces.qits.<domain>` and answers every route itself (qits-3352).
 
 ## Routes
 
-Every route of the Java service, under the same path, and a few of its own. `internal/api` holds them as one table per
-Java controller, each route with the roles of its `@RolesAllowed` and the task that implements it.
+Every route of the Java service, under the same path, and a few of its own. `internal/api` holds the
+operations of `docs/openapi.yml` with the roles of their `@RolesAllowed`, by Java controller; the
+daemon's sockets and the proxies are in `internal/server`.
 
 | Routes | Count | Task |
 |---|---|---|
@@ -29,9 +25,16 @@ Java controller, each route with the roles of its `@RolesAllowed` and the task t
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
 
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
-roles 403, and the idp out of reach 503. A built route (`app.Deps.Handlers`) then answers; any other
-answers 501 with the Java service's error body,
-`{"message": "Not implemented yet: qits-3344 brings this route.", "code": "NOT_IMPLEMENTED"}`.
+roles 403, and the idp out of reach 503. An operation then answers.
+
+## The generated API (qits-4859)
+
+`openapigen` makes `internal/apigen`, the types and the routes, from `docs/openapi.yml`. Run it after a
+change there and commit what it writes: `go run qits.wohlben.eu/qits-integrations-golib/openapigen generate`.
+The release's gate runs its `check`. A status, a field or an enum value the document lacks does not
+compile. A refusal of a status the operation does not name there is a 500, so a new one goes into the
+document first (`internal/calls`). The routes that are no operation stand in `openapigen.yaml`. A body
+or a parameter the document marks `x-qits-raw` is checked by its operation, in the operation's own words.
 
 ## Who may do what
 
@@ -522,7 +525,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
   go's credential for qits-mirror (`GOAUTH`, unset means netrc); see `pgtest` in
   qits-integrations-golib's README.
 - `internal/api` tests every route: no bearer 401, a wrong role 403 with an empty body (as Java
-  answers it), each named role and `qits:system` 501, or the handler for a route that has one. The
+  answers it), each named role and `qits:system` let in. The
   Java golden masters replay in `internal/contracts` (see Contracts).
 - The schema is `migrations/V<NNNN>__<name>.sql`, applied at start. Never edit an applied
   migration.

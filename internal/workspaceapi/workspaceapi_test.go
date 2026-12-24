@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -33,7 +35,14 @@ func start(t *testing.T, systemURL string) *server {
 	env := lt.New(t, systemURL)
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), workspaceapi.Handlers(env.Service, nil), api.Tables...)
+	// The operation of the tag that another package serves.
+	type others struct {
+		apigen.WorkspaceControllerEndpoints
+	}
+	apigen.RegisterWorkspaceController(mux, struct {
+		workspaceapi.API
+		others
+	}{API: workspaceapi.API{Lifecycle: env.Service}}, apitest.Gate(idp.Validator()), apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &server{env: env, url: srv.URL, idp: idp,
@@ -85,32 +94,27 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	s.slot(t, store.RuntimeStopped, nil, nil)
 	stranger := s.idp.Mint(t, "qits:ci-run")
 	agent := s.idp.Mint(t, api.Agent)
-	built := workspaceapi.Handlers(s.env.Service, nil)
+	built := apitest.Served(workspaceapi.API{})
 	n := 0
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			if _, ok := built[r.Pattern()]; !ok {
-				continue
-			}
-			n++
-			path := strings.ReplaceAll(r.Path, "{id}", "1")
-			if r.Path == "/workspaces/api/workspaces" {
-				path += "?repositoryId=" + lt.RepoID
-			}
-			if code, _ := s.do(t, r.Method, path, "", nil); code != http.StatusUnauthorized {
-				t.Errorf("%s with no bearer: %d", r.Pattern(), code)
-			}
-			if code, _ := s.do(t, r.Method, path, stranger, nil); code != http.StatusForbidden {
-				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
-			}
-			code, body := s.do(t, r.Method, path, agent, nil)
-			admitted := false
-			for _, role := range r.Roles {
-				admitted = admitted || role == api.Agent
-			}
-			if admitted == (code == http.StatusForbidden) || code == http.StatusNotImplemented {
-				t.Errorf("%s as an agent (admitted %v): %d %s", r.Pattern(), admitted, code, body)
-			}
+	for _, r := range built {
+		n++
+		path := strings.ReplaceAll(r.Path, "{id}", "1")
+		if r.Path == "/workspaces/api/workspaces" {
+			path += "?repositoryId=" + lt.RepoID
+		}
+		if code, _ := s.do(t, r.Method, path, "", nil); code != http.StatusUnauthorized {
+			t.Errorf("%s with no bearer: %d", r.Key(), code)
+		}
+		if code, _ := s.do(t, r.Method, path, stranger, nil); code != http.StatusForbidden {
+			t.Errorf("%s as a stranger: %d", r.Key(), code)
+		}
+		code, body := s.do(t, r.Method, path, agent, nil)
+		admitted := false
+		for _, role := range r.Roles {
+			admitted = admitted || role == api.Agent
+		}
+		if admitted == (code == http.StatusForbidden) || code == http.StatusNotImplemented {
+			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
 	if n != 8 {

@@ -4,17 +4,19 @@
 package server
 
 import (
-	"maps"
 	"net/http"
 
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
@@ -26,20 +28,22 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
 
 // New builds the whole handler.
-func New(d *app.Deps, probes *health.Registry, tables ...api.Table) http.Handler {
+func New(d *app.Deps, probes *health.Registry) http.Handler {
 	mux := http.NewServeMux()
-	Register(mux, d, probes, tables...)
+	Register(mux, d, probes)
 	// The capture path alone answers any origin (qits-3347, Java CaptureCorsRoute).
 	return httpx.Middleware(capture.CORS(mux))
 }
 
 // Register registers every route of the service on mux: health and the
-// OpenAPI document under /workspaces/q, and the route tables.
-func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.Table) {
+// OpenAPI document under /workspaces/q, the daemon's sockets and the proxies, and
+// the operations of docs/openapi.yml.
+func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 	q := http.NewServeMux()
 	probes.Register(q)
 	q.Handle("GET /q/openapi", apidocs.Handler(docs.OpenAPI))
@@ -49,64 +53,131 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry, tables ...api.T
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	// Every refusal of the daemon sockets and the proxies is logged.
-	watched := &refusal.Mux{Next: mux, Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
-		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
-	api.Register(watched, d.Auth, handlers(d), tables...)
-}
-
-// handlers are the routes implemented so far, by their patterns in api.
-func handlers(d *app.Deps) map[string]http.Handler {
-	h := map[string]http.Handler{}
-	if d.Daemons != nil {
-		h[daemonhost.ControlSocketPath] = refusal.Admitted(d.Daemons.ControlSocket())
-		validate := func(next http.Handler) http.Handler { return d.Auth.Middleware()(refusal.Admitted(next)) }
-		h[daemonhost.StreamPathPrefix] = d.Daemons.StreamRoute(validate)
-		for pattern, proxy := range daemonproxy.New(d.Daemons, d.DB, d.Log).Routes() {
-			h[pattern] = refusal.Admitted(proxy)
-		}
-	}
-	if d.Lifecycle != nil {
-		maps.Copy(h, workspaceapi.Handlers(d.Lifecycle, d.Log))
-	}
-	if d.Agents != nil {
-		maps.Copy(h, agentapi.Handlers(d.Agents, d.Log))
-	}
-	if d.Branches != nil {
-		maps.Copy(h, branches.Handlers(d.Branches))
-	}
-	if d.Reads != nil {
-		maps.Copy(h, readapi.Handlers(d.Reads))
-	}
-	if d.Capture != nil {
-		maps.Copy(h, capture.Handlers(d.Capture))
-	}
-	if d.Hints != nil && d.Lifecycle != nil {
-		maps.Copy(h, events.Handlers(d.Hints, store.New(d.DB), d.Lifecycle.Processes, d.Lifecycle.Repositories, d.Log))
-	}
-	if d.Lifecycle != nil && d.Transcripts != nil {
-		maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: d.DB, Transcripts: d.Transcripts,
-			Repositories: d.Lifecycle.Repositories, Log: d.Log, Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
-				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}))
-	}
-	if d.Waits != nil {
-		maps.Copy(h, d.Waits.Handlers())
-	}
 	ids := &refs.Resolver{Queries: store.New(d.DB), Log: d.Log}
 	if d.Agents != nil {
 		ids.Projects = d.Agents.Projects
 	}
-	for pattern, handler := range h {
-		h[pattern] = platformDesk(ids, ids.Wrap(pattern, handler))
+	if d.Daemons != nil {
+		registerDaemons(mux, d, ids)
 	}
-	return h
+	registerOperations(mux, d, ids)
+}
+
+// registerDaemons registers the daemon's sockets and the two proxies, raw
+// routes in Java:
+//   - DaemonControlSocket: the daemon's WebSocket, for system and agent (an
+//     agent only for its own workspace, checked by the handler).
+//   - DaemonStreamRoute: the daemon's dial-back. The nonce is the
+//     authentication; a runner's dial-back also carries its token.
+//   - ContainerProxyRoute: any workspace for system, admin and admin-agent;
+//     an agent only for a workspace it is bound to. Never the desk.
+//   - AgentProxyRoute: any agent for system, admin and admin-agent; an agent
+//     only for its own; the desk roles the GET routes only.
+func registerDaemons(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
+	// Every refusal of them is logged.
+	watched := &refusal.Mux{Next: mux, Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
+		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
+	proxies := daemonproxy.New(d.Daemons, d.DB, d.Log)
+	behind := func(pattern string, next http.Handler) http.Handler {
+		return platformDesk(ids, ids.Wrap(pattern, refusal.Admitted(next)))
+	}
+	watched.Handle(daemonhost.ControlSocketPath, d.Auth.Middleware(api.System, api.Agent)(behind(daemonhost.ControlSocketPath, d.Daemons.ControlSocket())))
+	validate := func(next http.Handler) http.Handler { return d.Auth.Middleware()(refusal.Admitted(next)) }
+	watched.Handle(daemonhost.StreamPathPrefix, d.Daemons.StreamRoute(validate))
+	watched.Handle(daemonhost.ContainerPrefix, d.Auth.Middleware(api.System, api.Admin, api.AdminAgent, api.Agent)(behind(daemonhost.ContainerPrefix, proxies.Container())))
+	watched.Handle(daemonproxy.AgentPrefix, d.Auth.Middleware(api.System, api.Admin, api.AdminAgent, api.Agent, api.Desk, api.DeskAdmin)(behind(daemonproxy.AgentPrefix, proxies.Agent())))
+}
+
+// wire is how the service reads calls and writes answers.
+var wire = apicall.Options{}
+
+// Some of the Java controllers are two packages here.
+type (
+	workspaceOps = workspaceapi.API
+	agentOps     = agentapi.API
+	sessionOps   = sessionapi.API
+	readOps      = readapi.API
+)
+
+// registerOperations registers the operations of docs/openapi.yml, those of
+// each service d has. main sets every one; a test may leave some out.
+func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
+	gate := api.Gate(d.Auth, func(op apicall.Operation, next http.Handler) http.Handler {
+		return platformDesk(ids, ids.Wrap(op.Pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, calls.WithRequest(r))
+		})))
+	})
+	agentsAPI := agentOps{Service: d.Agents}
+	var sessions sessionOps
+	if d.Lifecycle != nil {
+		sessions = sessionOps{DB: d.DB, Transcripts: d.Transcripts, Repositories: d.Lifecycle.Repositories, Log: d.Log,
+			Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
+				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}
+		workspaces := workspaceOps{Lifecycle: d.Lifecycle, Log: d.Log}
+		apigen.RegisterWorkspaceController(mux, struct {
+			workspaceOps
+			agentOps
+		}{workspaces, agentsAPI}, gate, calls.Failed(d.Log, "a workspace request failed"), wire)
+	}
+	if d.Lifecycle != nil && d.Hints != nil {
+		streams := events.API{Hub: d.Hints, Workspaces: store.New(d.DB), Processes: d.Lifecycle.Processes,
+			Repositories: d.Lifecycle.Repositories, Log: d.Log}
+		failed := calls.Failed(d.Log, "an event stream failed")
+		apigen.RegisterGlobalEventsController(mux, streams, gate, failed, wire)
+		apigen.RegisterWorkspaceEventsController(mux, streams, gate, failed, wire)
+		apigen.RegisterTechnicalProcessEventsController(mux, streams, gate, failed, wire)
+	}
+	if d.Lifecycle != nil && d.Transcripts != nil {
+		failed := calls.Failed(d.Log, sessionapi.Failure)
+		apigen.RegisterWorkspacePromptDraftController(mux, sessions, gate, failed, wire)
+		apigen.RegisterWorkspacePromptAttachmentController(mux, sessions, gate, failed, wire)
+	}
+	if d.Agents != nil {
+		failed := calls.Failed(d.Log, "an agent request failed")
+		agents := struct {
+			agentOps
+			sessionOps
+		}{agentsAPI, sessions}
+		apigen.RegisterAgentController(mux, agents, gate, failed, wire)
+		apigen.RegisterProjectAgentController(mux, agents, gate, failed, wire)
+		apigen.RegisterAdhocController(mux, agentsAPI, gate, failed, wire)
+		apigen.RegisterAgentDispatchController(mux, agentsAPI, gate, failed, wire)
+	}
+	if d.Reads != nil {
+		failed := calls.Failed(d.Reads.Log, "a read failed")
+		reads := readOps{Reads: d.Reads}
+		apigen.RegisterWorkspaceHistoryController(mux, struct {
+			readOps
+			sessionOps
+		}{reads, sessions}, gate, failed, wire)
+		apigen.RegisterWorkItemWorkspacesController(mux, reads, gate, failed, wire)
+		apigen.RegisterPinsController(mux, reads, gate, failed, wire)
+	}
+	if d.Branches != nil {
+		failed := calls.Failed(d.Branches.Log, "a branch request failed")
+		branchesAPI := branches.API{Service: d.Branches}
+		apigen.RegisterBranchController(mux, branchesAPI, gate, failed, wire)
+		apigen.RegisterBranchResolutionController(mux, branchesAPI, gate, failed, wire)
+		apigen.RegisterGcController(mux, branchesAPI, gate, failed, wire)
+	}
+	if d.Capture != nil {
+		apigen.RegisterCaptureResource(mux, d.Capture, gate, calls.Failed(d.Log, "a capture failed"), wire)
+	}
+	if d.Waits != nil {
+		failed := calls.Failed(d.Waits.Log, "a wait request failed")
+		waitsAPI := waits.API{Service: d.Waits}
+		apigen.RegisterWaitController(mux, waitsAPI, gate, failed, wire)
+		apigen.RegisterAgentWaitController(mux, waitsAPI, gate, failed, wire)
+		apigen.RegisterDeskWaitController(mux, waitsAPI, gate, failed, wire)
+		apigen.RegisterProjectAgentWaitController(mux, waitsAPI, gate, failed, wire)
+	}
 }
 
 // platformDesk tells the handler, for a desk's request, which project is the
 // platform's own, so that its delivery desk is known (qits-5058).
 func platformDesk(ids *refs.Resolver, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if desk.Bound(r) && desk.HasAnyRole(r, desk.RoleDesk) {
+		if desk.Bound(r.Context()) && desk.HasAnyRole(r.Context(), desk.RoleDesk) {
 			r = r.WithContext(desk.WithPlatform(r.Context(), ids.PlatformProject(r.Context())))
 		}
 		next.ServeHTTP(w, r)

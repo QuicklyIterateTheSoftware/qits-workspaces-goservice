@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -159,7 +160,7 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 		t.Fatalf("running: %+v", w)
 	}
 	view, err := e.Service.Get(ctx, w.ID)
-	if err != nil || !view.Adhoc || str(view.Leader) != leader || str(view.Host) != "laptop" {
+	if err != nil || !enum.Or(view.Adhoc) || view.Leader != leader || view.Host != "laptop" {
 		t.Fatalf("view: %+v %v", view, err)
 	}
 	raw, _ := json.Marshal(view)

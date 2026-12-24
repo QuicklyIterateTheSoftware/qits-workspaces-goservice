@@ -2,14 +2,11 @@
 // Java AgentController, AgentDispatchController and the agent list of
 // WorkspaceController. The role checks are the route table's
 // (internal/api); this package adds the desk binding, an agent's binding to
-// itself, and the bodies.
+// itself, and the refusals.
 package agentapi
 
 import (
-	"encoding/json"
-	"io"
-	"log/slog"
-	"maps"
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -18,75 +15,46 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-const prefix = "/workspaces/api"
+// API is the operations of the agent machinery.
+type API struct{ Service *agents.Service }
 
-// Handlers are the built routes, by their ServeMux pattern.
-func Handlers(s *agents.Service, log *slog.Logger) map[string]http.Handler {
-	if log == nil {
-		log = slog.Default()
+// agentID reads the {id} path parameter: a UUID, else 404 as Java answers.
+func agentID(raw string) (uuid.UUID, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, calls.Refuse(http.StatusNotFound, "Agent not found: "+calls.Cut(raw, 64))
 	}
-	h := &handlers{s: s, log: log}
-	routes := map[string]http.Handler{
-		"GET " + prefix + "/workspaces/{id}/agents":      http.HandlerFunc(h.workspaceAgents),
-		"GET " + prefix + "/agents":                      http.HandlerFunc(h.list),
-		"GET " + prefix + "/agents/me":                   http.HandlerFunc(h.me),
-		"GET " + prefix + "/projects/{projectId}/agents": http.HandlerFunc(h.projectAgents),
-		"PUT " + prefix + "/projects/{projectId}/agents": http.HandlerFunc(h.wantProjectAgents),
-		"GET " + prefix + "/agents/{id}":                 h.agent(h.get),
-		"POST " + prefix + "/agents":                     http.HandlerFunc(h.create),
-		"POST " + prefix + "/agents/{id}/discard":        h.agent(h.bound(h.discard)),
-		"POST " + prefix + "/agents/{id}/prompt":         h.agent(h.bound(h.prompt)),
-		"POST " + prefix + "/agents/{id}/interrupt":      h.agent(h.bound(h.interrupt)),
-		"POST " + prefix + "/agents/{id}/stop":           h.agent(h.bound(h.stop)),
-		"POST " + prefix + "/agents/{id}/restart":        h.agent(h.bound(h.restart)),
-		"POST " + prefix + "/agents/{id}/renew-token":    h.agent(h.bound(h.renewToken)),
-		"GET " + prefix + "/agents/{id}/active-process":  h.agent(h.activeProcess),
-		"POST " + prefix + "/agent-dispatches":           http.HandlerFunc(h.dispatch),
-		"POST " + prefix + "/agent-dispatches/delivery":  http.HandlerFunc(h.delivery),
-		"POST " + prefix + "/agent-dispatches/blocked":   http.HandlerFunc(h.blocked),
-		"POST " + prefix + "/agent-dispatches/entity":    http.HandlerFunc(h.entity),
-		"GET " + prefix + "/agent-dispatches/references": http.HandlerFunc(h.references),
-	}
-	maps.Copy(routes, h.adhocRoutes())
-	return routes
+	return id, nil
 }
 
-type handlers struct {
-	s   *agents.Service
-	log *slog.Logger
-}
-
-type agentHandler func(w http.ResponseWriter, r *http.Request, id uuid.UUID)
-
-// agent reads the {id} path parameter: a UUID, else 404 as Java answers.
-func (h *handlers) agent(next agentHandler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := r.PathValue("id")
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Agent not found: " + cut(raw, 64)})
-			return
-		}
-		next(w, r, id)
-	})
+// boundAgent is agentID for an operation that acts on the agent: a bound desk
+// acts only on its own project's. An unknown agent is left to the operation's
+// 404.
+func (a API) boundAgent(ctx context.Context, raw string) (uuid.UUID, error) {
+	id, err := agentID(raw)
+	if err != nil || !desk.Bound(ctx) {
+		return id, err
+	}
+	project, found, err := a.Service.ProjectOfAgent(ctx, id)
+	if err != nil || !found {
+		return id, err
+	}
+	return id, requireProject(ctx, project, ownProject)
 }
 
 // --- the bindings (Java DeskBinding and the agent's own) ---------------------------------------
 
 const (
-	roleDesk      = "qits:desk"
-	roleDeskAdmin = "qits:desk-admin"
-	roleAgent     = "qits:agent"
-	roleAdminAg   = "qits:admin-agent"
-	ownProject    = "The delivery desk may act only within its own project."
+	roleAdminAg = "qits:admin-agent"
+	ownProject  = desk.OwnProject
 	// deskPromptsOwnProject is the dispatch API's refusal of another project's item.
 	deskPromptsOwnProject = "The delivery desk may prompt only the agents of its own project."
 	noAdminAgent          = "The delivery desk may not create an admin agent: it would hold a workspace-admin " +
@@ -98,86 +66,44 @@ const (
 		"comes only from a person's API, POST /workspaces/api/agents."
 )
 
-var unbound = []string{auth.RoleAdmin, roleAdminAg, auth.RoleSystem}
-
-// boundDesk: a caller with qits:desk or qits:desk-admin and none of admin,
-// admin-agent and system acts only within its token's project.
-func boundDesk(r *http.Request) bool {
-	c := auth.ClaimsFrom(r.Context())
-	return c != nil && (c.HasRole(roleDesk) || c.HasRole(roleDeskAdmin)) && !slices.ContainsFunc(unbound, c.HasRole)
-}
-
-// agentOnly: a caller whose only power here is qits:agent.
-func agentOnly(r *http.Request) bool {
-	c := auth.ClaimsFrom(r.Context())
-	return c != nil && c.HasRole(roleAgent) &&
-		!slices.ContainsFunc([]string{auth.RoleAdmin, roleAdminAg, auth.RoleSystem, roleDeskAdmin, roleDesk}, c.HasRole)
-}
-
 // requireProject refuses a bound desk that does not serve project.
-func requireProject(r *http.Request, project, message string) error {
-	if !desk.InProject(r, project) {
-		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: message}
+func requireProject(ctx context.Context, project, message string) error {
+	if !desk.InProject(ctx, project) {
+		return calls.Refuse(http.StatusForbidden, message)
 	}
 	return nil
 }
 
 // requireRepository refuses a repository of another project; one that cannot
 // be looked up counts as such, and an unknown one is the API's 404.
-func (h *handlers) requireRepository(r *http.Request, repositoryID string) error {
-	if !boundDesk(r) {
+func (a API) requireRepository(ctx context.Context, repositoryID string) error {
+	if !desk.Bound(ctx) {
 		return nil
 	}
-	project, found, err := h.s.ProjectOfRepository(r.Context(), repositoryID)
+	project, found, err := a.Service.ProjectOfRepository(ctx, repositoryID)
 	if err != nil {
-		return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
+		return calls.Refuse(http.StatusForbidden, ownProject)
 	}
 	if !found {
 		return notFound("Repository not found: ", repositoryID)
 	}
-	return requireProject(r, project, ownProject)
-}
-
-// bound refuses a bound desk acting on another project's agent; an unknown
-// agent is left to the route's 404.
-func (h *handlers) bound(next agentHandler) agentHandler {
-	return func(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-		if err := h.requireAgent(r, id); err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		next(w, r, id)
-	}
-}
-
-func (h *handlers) requireAgent(r *http.Request, id uuid.UUID) error {
-	if !boundDesk(r) {
-		return nil
-	}
-	project, found, err := h.s.ProjectOfAgent(r.Context(), id)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return nil
-	}
-	return requireProject(r, project, ownProject)
+	return requireProject(ctx, project, ownProject)
 }
 
 // requireWorkItem checks a bound desk against every agent of the work item,
 // whatever its state: the set a delivery or a mark acts on. An item with no
 // agent is no violation, as nothing is acted on. Java checks only the ACTIVE
 // agent, so an OBSOLETE or REMOVED one of another project was reachable.
-func (h *handlers) requireWorkItem(r *http.Request, workID string) error {
-	if !boundDesk(r) {
+func (a API) requireWorkItem(ctx context.Context, workID string) error {
+	if !desk.Bound(ctx) {
 		return nil
 	}
-	projects, err := h.s.ProjectsOfWork(r.Context(), workID)
+	projects, err := a.Service.ProjectsOfWork(ctx, workID)
 	if err != nil {
 		return err
 	}
 	for _, p := range projects {
-		if err := requireProject(r, p, deskPromptsOwnProject); err != nil {
+		if err := requireProject(ctx, p, deskPromptsOwnProject); err != nil {
 			return err
 		}
 	}
@@ -190,49 +116,44 @@ func (h *handlers) requireWorkItem(r *http.Request, workID string) error {
 // repository) and the own project, at qits-projects, of the work item and of
 // each item in also. An item qits-projects does not know, or cannot be asked
 // about, is refused.
-func (h *handlers) requireDispatch(r *http.Request, repositoryID, workID string, also ...*string) error {
-	if !boundDesk(r) {
+func (a API) requireDispatch(ctx context.Context, repositoryID, workID string, also ...*string) error {
+	if !desk.Bound(ctx) {
 		return nil
 	}
-	if err := h.requireRepository(r, repositoryID); err != nil {
+	if err := a.requireRepository(ctx, repositoryID); err != nil {
 		return err
 	}
-	if err := h.requireWorkItem(r, workID); err != nil {
+	if err := a.requireWorkItem(ctx, workID); err != nil {
 		return err
 	}
 	ids := []string{workID}
 	for _, v := range also {
-		if id := str(v); id != "" && !slices.Contains(ids, id) {
+		if id := strings.TrimSpace(enum.Or(v)); id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
 	for _, id := range ids {
-		project, found, err := h.s.ProjectOfWorkItem(r.Context(), id)
+		project, found, err := a.Service.ProjectOfWorkItem(ctx, id)
 		if err != nil {
-			return &lifecycle.Refusal{Status: http.StatusForbidden, Message: ownProject}
+			return calls.Refuse(http.StatusForbidden, ownProject)
 		}
 		if !found {
 			return notFound("Work item not found: ", id)
 		}
-		if err := requireProject(r, project, ownProject); err != nil {
+		if err := requireProject(ctx, project, ownProject); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func trimmedPtr(v *string) *string {
-	t := strings.TrimSpace(str(v))
-	return &t
-}
-
 func notFound(what, id string) error {
-	return &lifecycle.Refusal{Status: http.StatusNotFound, Message: what + cut(id, 100)}
+	return calls.Refuse(http.StatusNotFound, what+calls.Cut(id, 100))
 }
 
 // principal is the caller's name: upn, then preferred_username, then sub.
-func principal(r *http.Request) string {
-	c := auth.ClaimsFrom(r.Context())
+func principal(ctx context.Context) string {
+	c := auth.ClaimsFrom(ctx)
 	if c == nil {
 		return ""
 	}
@@ -247,36 +168,15 @@ func principal(r *http.Request) string {
 	return c.Subject
 }
 
-func subject(r *http.Request) string {
-	if c := auth.ClaimsFrom(r.Context()); c != nil {
-		return c.Subject
-	}
-	return ""
-}
-
 // --- the bodies --------------------------------------------------------------------------------
 
-// maxBody bounds a request body.
-const maxBody = 1 << 20
+var bodies = calls.Bodies{Invalid: func(err error) string { return "The request body cannot be read: " + calls.Cut(err.Error(), 200) }}
 
-// read decodes the JSON body into v; an empty body leaves v as it is.
-func read(w http.ResponseWriter, r *http.Request, v any) error {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err != nil {
-		return &lifecycle.Refusal{Status: http.StatusRequestEntityTooLarge, Message: "The request body is too large."}
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		return &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "The request body cannot be read: " + cut(err.Error(), 200)}
-	}
-	return nil
-}
+func badRequest(message string) error { return calls.Refuse(http.StatusBadRequest, message) }
 
-func required(name string, v *string) error {
-	if v == nil || strings.TrimSpace(*v) == "" {
-		return &lifecycle.Refusal{Status: http.StatusBadRequest, Message: name + " must not be blank"}
+func required(name, v string) error {
+	if strings.TrimSpace(v) == "" {
+		return badRequest(name + " must not be blank")
 	}
 	return nil
 }
@@ -297,7 +197,7 @@ func workItem(v *string) error {
 
 // requiredWorkItem is workItem for the field workId, which must be there.
 func requiredWorkItem(v *string) error {
-	if err := required("workId", v); err != nil {
+	if err := required("workId", *v); err != nil {
 		return err
 	}
 	return workItem(v)
@@ -307,128 +207,100 @@ func harnessOf(v *string) (string, error) {
 	if v == nil {
 		return "", nil
 	}
-	switch *v {
-	case store.HarnessClaude, store.HarnessKimi:
-		return *v, nil
+	if _, err := apigen.ParseAgentHarness(*v); err != nil {
+		return "", badRequest("Unknown harness: " + calls.Cut(*v, 40))
 	}
-	return "", &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "Unknown harness: " + cut(*v, 40)}
+	return *v, nil
 }
 
-func str(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
+// --- the operations ----------------------------------------------------------------------------
 
-// --- the routes --------------------------------------------------------------------------------
-
-type agentList struct {
-	Agents []agents.Agent `json:"agents"`
-}
-
-func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+func (a API) listAgents(ctx context.Context, call apigen.ListAgentsCall) (none apigen.ListAgentsAnswer, _ error) {
 	var workID, state *string
 	var workspaceID *int64
-	if v := q.Get("workId"); q.Has("workId") {
+	if call.HasWorkID() {
+		v := call.WorkID()
 		workID = &v
 	}
-	if v := q.Get("workspaceId"); v != "" {
+	if v := calls.QueryText(ctx, "workspaceId"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Not a workspace id: " + cut(v, 64)})
-			return
+			return none, calls.Refuse(http.StatusNotFound, "Not a workspace id: "+calls.Cut(v, 64))
 		}
 		workspaceID = &n
 	}
-	if v := q.Get("state"); v != "" {
+	if v := calls.QueryText(ctx, "state"); v != "" {
 		upper := strings.ToUpper(v)
-		switch upper {
-		case store.AgentActive, store.AgentObsolete, store.AgentRemoved:
-			state = &upper
-		default:
-			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Not an agent state: " + cut(v, 64)})
-			return
+		if _, err := apigen.ParseAgentState(upper); err != nil {
+			return none, calls.Refuse(http.StatusNotFound, "Not an agent state: "+calls.Cut(v, 64))
 		}
+		state = &upper
 	}
-	list, err := h.s.List(r.Context(), workID, workspaceID, state, q.Get("projectId"))
+	list, err := a.Service.List(ctx, workID, workspaceID, state, call.ProjectID())
+	return apigen.ListAgents200(apigen.Response2{Agents: list}), err
+}
+
+func (a API) listWorkspaceAgents(ctx context.Context, call apigen.ListWorkspaceAgentsCall) (none apigen.ListWorkspaceAgentsAnswer, _ error) {
+	id, err := call.ID()
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, calls.NoWorkspace(err)
 	}
-	app.JSON(w, http.StatusOK, agentList{list})
+	list, err := a.Service.ListLiveInWorkspace(ctx, id)
+	return apigen.ListWorkspaceAgents200(apigen.Response12{Agents: list}), err
 }
 
-func (h *handlers) workspaceAgents(w http.ResponseWriter, r *http.Request) {
-	raw := r.PathValue("id")
-	id, err := strconv.ParseInt(raw, 10, 64)
+func (a API) getMe(ctx context.Context, _ apigen.GetMeCall) (apigen.GetMeAnswer, error) {
+	subject := ""
+	if c := auth.ClaimsFrom(ctx); c != nil {
+		subject = c.Subject
+	}
+	m, err := a.Service.Me(ctx, subject)
+	return apigen.GetMe200(m), err
+}
+
+func (a API) getAgent(ctx context.Context, call apigen.GetAgentCall) (none apigen.GetAgentAnswer, _ error) {
+	id, err := agentID(call.ID())
 	if err != nil {
-		app.JSON(w, http.StatusNotFound, app.Problem{Message: "Workspace not found: " + cut(raw, 64)})
-		return
+		return none, err
 	}
-	list, err := h.s.ListLiveInWorkspace(r.Context(), id)
+	v, err := a.Service.Get(ctx, id)
+	return apigen.GetAgent200(v), err
+}
+
+func (a API) createAgent(ctx context.Context, call apigen.CreateAgentCall) (none apigen.CreateAgentAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, agentList{list})
-}
-
-func (h *handlers) me(w http.ResponseWriter, r *http.Request) {
-	m, err := h.s.Me(r.Context(), subject(r))
-	h.answer(w, r, m, err)
-}
-
-func (h *handlers) get(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	a, err := h.s.Get(r.Context(), id)
-	h.answer(w, r, a, err)
-}
-
-type createRequest struct {
-	RepositoryID  *string `json:"repositoryId"`
-	WorkID        *string `json:"workId"`
-	EntityID      *string `json:"entityId"`
-	Kind          *string `json:"kind"`
-	WrapperBranch *string `json:"wrapperBranch"`
-	Admin         bool    `json:"admin"`
-	Harness       *string `json:"harness"`
-	Instruction   *string `json:"instruction"`
-}
-
-func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
-	var b createRequest
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+	wanted, err := calls.Member[string](bodies, b.Harness, "CreateAgentRequest", "harness")
+	if err != nil {
+		return none, err
 	}
-	if err := firstRefusal(b); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := required("repositoryId", b.RepositoryID); err != nil {
+		return none, err
 	}
-	if b.Admin {
-		if boundDesk(r) {
-			h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noAdminAgent})
-			return
+	if err := requiredWorkItem(&b.WorkID); err != nil {
+		return none, err
+	}
+	if enum.Or(b.Admin) {
+		if desk.Bound(ctx) {
+			return none, calls.Refuse(http.StatusForbidden, noAdminAgent)
 		}
-		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: adminNotPorted})
-		return
+		return none, badRequest(adminNotPorted)
 	}
-	harness, err := harnessOf(b.Harness)
+	harness, err := harnessOf(wanted)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.requireDispatch(ctx, b.RepositoryID, b.WorkID); err != nil {
+		return none, err
 	}
-	epic := strings.EqualFold(str(b.Kind), "EPIC")
-	branch := str(b.WrapperBranch)
+	epic := strings.EqualFold(b.Kind, "EPIC")
+	branch := b.WrapperBranch
 	if strings.TrimSpace(branch) == "" {
-		item := str(b.EntityID)
+		item := enum.Or(b.EntityID)
 		if strings.TrimSpace(item) == "" {
-			item = *b.WorkID
+			item = b.WorkID
 		}
 		if epic {
 			branch = "epic/" + item
@@ -436,74 +308,78 @@ func (h *handlers) create(w http.ResponseWriter, r *http.Request) {
 			branch = "ticket/" + item
 		}
 	}
-	req := agents.Request{RepositoryID: *b.RepositoryID, WrapperBranch: branch, WorkID: *b.WorkID, EntityID: b.EntityID,
+	req := agents.Request{RepositoryID: b.RepositoryID, WrapperBranch: branch, WorkID: b.WorkID, EntityID: b.EntityID,
 		Harness: harness, Instruction: b.Instruction}
 	if epic {
-		req.EpicID = b.WorkID
+		req.EpicID = &b.WorkID
 	} else {
-		req.TicketID = b.WorkID
+		req.TicketID = &b.WorkID
 	}
-	d, err := h.s.Dispatch(r.Context(), req)
-	h.answer(w, r, d, err)
+	d, err := a.Service.Dispatch(ctx, req)
+	return apigen.CreateAgent200(d), err
 }
 
-func firstRefusal(b createRequest) error {
-	if err := required("repositoryId", b.RepositoryID); err != nil {
-		return err
+func (a API) discardAgent(ctx context.Context, call apigen.DiscardAgentCall) (none apigen.DiscardAgentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
 	}
-	return requiredWorkItem(b.WorkID)
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.Discard(ctx, id, enum.Or(b.Force), principal(ctx))
+	return apigen.DiscardAgent200(v), err
 }
 
-func (h *handlers) discard(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	var b struct {
-		Force bool `json:"force"`
+func (a API) promptAgent(ctx context.Context, call apigen.PromptAgentCall) (none apigen.PromptAgentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
 	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	a, err := h.s.Discard(r.Context(), id, b.Force, principal(r))
-	h.answer(w, r, a, err)
-}
-
-func (h *handlers) prompt(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	var b struct {
-		Text         *string `json:"text"`
-		CompactFirst bool    `json:"compactFirst"`
-	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
 	if err := required("text", b.Text); err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	if err := h.s.MayPrompt(r.Context(), id, auth.ClaimsFrom(r.Context())); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.Service.MayPrompt(ctx, id, auth.ClaimsFrom(ctx)); err != nil {
+		return none, err
 	}
-	by := principal(r)
+	by := principal(ctx)
 	if by == "" {
 		by = "an unnamed caller"
 	}
-	d, err := h.s.Deliver(r.Context(), id, *b.Text, b.CompactFirst, by)
-	h.answer(w, r, d, err)
+	d, err := a.Service.Deliver(ctx, id, b.Text, enum.Or(b.CompactFirst), by)
+	return apigen.PromptAgent200(d), err
 }
 
-func (h *handlers) interrupt(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	d, err := h.s.Interrupt(r.Context(), id, principal(r))
-	h.answer(w, r, d, err)
+func (a API) interruptAgent(ctx context.Context, call apigen.InterruptAgentCall) (none apigen.InterruptAgentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	d, err := a.Service.Interrupt(ctx, id, principal(ctx))
+	return apigen.InterruptAgent200(d), err
 }
 
-func (h *handlers) stop(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	a, err := h.s.Stop(r.Context(), id, principal(r))
-	h.answer(w, r, a, err)
+func (a API) stopAgent(ctx context.Context, call apigen.StopAgentCall) (none apigen.StopAgentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.Stop(ctx, id, principal(ctx))
+	return apigen.StopAgent200(v), err
 }
 
-func (h *handlers) restart(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	a, err := h.s.Restart(r.Context(), id, principal(r))
-	h.answer(w, r, a, err)
+func (a API) restartAgent(ctx context.Context, call apigen.RestartAgentCall) (none apigen.RestartAgentAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.Restart(ctx, id, principal(ctx))
+	return apigen.RestartAgent200(v), err
 }
 
 // noSystemRenewal refuses a token renewal to the system credential, which the
@@ -512,240 +388,156 @@ const noSystemRenewal = "A token renewal is a person's: the platform's system cr
 
 // systemOnly: a caller whose only power here is qits:system, which the role
 // check admits on every route. One holding a person's role as well is that person.
-func systemOnly(r *http.Request) bool {
-	c := auth.ClaimsFrom(r.Context())
+func systemOnly(ctx context.Context) bool {
+	c := auth.ClaimsFrom(ctx)
 	return c == nil || c.HasRole(auth.RoleSystem) &&
-		!slices.ContainsFunc([]string{auth.RoleAdmin, roleAdminAg, roleDeskAdmin, roleDesk}, c.HasRole)
+		!slices.ContainsFunc([]string{auth.RoleAdmin, roleAdminAg, desk.RoleDeskAdmin, desk.RoleDesk}, c.HasRole)
 }
 
-// renewToken renews the agent's qits-idp token (qits-4742); the body, optional,
-// is {"force": bool}.
-func (h *handlers) renewToken(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	if systemOnly(r) {
-		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusForbidden, Message: noSystemRenewal})
-		return
+// renewAgentToken renews the agent's qits-idp token (qits-4742); the body,
+// optional, is {"force": bool}.
+func (a API) renewAgentToken(ctx context.Context, call apigen.RenewAgentTokenCall) (none apigen.RenewAgentTokenAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
 	}
-	var b struct {
-		Force bool `json:"force"`
+	if systemOnly(ctx) {
+		return none, calls.Refuse(http.StatusForbidden, noSystemRenewal)
 	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+	b, err := calls.OptionalBody(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	a, err := h.s.RenewToken(r.Context(), id, b.Force, principal(r))
-	h.answer(w, r, a, err)
+	v, err := a.Service.RenewToken(ctx, id, enum.Or(b.Force), principal(ctx))
+	return apigen.RenewAgentToken200(v), err
 }
 
-func (h *handlers) activeProcess(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	p, err := h.s.ActiveProcessOf(r.Context(), id)
-	var out *string
+func (a API) getAgentActiveProcess(ctx context.Context, call apigen.GetAgentActiveProcessCall) (none apigen.GetAgentActiveProcessAnswer, _ error) {
+	id, err := agentID(call.ID())
+	if err != nil {
+		return none, err
+	}
+	p, err := a.Service.ActiveProcessOf(ctx, id)
+	var out apigen.Response3
 	if p != "" {
-		out = &p
+		out.TechnicalProcessID = &p
 	}
-	h.answer(w, r, struct {
-		TechnicalProcessID *string `json:"technicalProcessId"`
-	}{out}, err)
+	return apigen.GetAgentActiveProcess200(out), err
 }
 
-type dispatchRequest struct {
-	RepositoryID  *string `json:"repositoryId"`
-	WrapperBranch *string `json:"wrapperBranch"`
-	WorkID        *string `json:"workId"`
-	EntityID      *string `json:"entityId"`
-	EntityTitle   *string `json:"entityTitle"`
-	EntityStatus  *string `json:"entityStatus"`
-	EntityBlocked *bool   `json:"entityBlocked"`
-	TicketID      *string `json:"ticketId"`
-	EpicID        *string `json:"epicId"`
-	Admin         *bool   `json:"admin"`
-	Harness       *string `json:"harness"`
-	Instruction   *string `json:"instruction"`
-}
-
-func (h *handlers) dispatch(w http.ResponseWriter, r *http.Request) {
-	var b dispatchRequest
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+func (a API) dispatchAgent(ctx context.Context, call apigen.DispatchAgentCall) (none apigen.DispatchAgentAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	for _, f := range []struct {
-		name string
-		v    *string
-	}{{"repositoryId", b.RepositoryID}, {"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
+	wanted, err := calls.Member[string](bodies, b.Harness, "DispatchAgentRequest", "harness")
+	if err != nil {
+		return none, err
+	}
+	for _, f := range []struct{ name, v string }{{"repositoryId", b.RepositoryID}, {"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
 		if err := required(f.name, f.v); err != nil {
-			h.fail(w, r, err)
-			return
+			return none, err
 		}
 	}
-	for _, v := range []*string{b.WorkID, b.TicketID, b.EpicID} {
+	for _, v := range []*string{&b.WorkID, b.TicketID, b.EpicID} {
 		if v == nil || strings.TrimSpace(*v) == "" {
 			continue
 		}
 		if err := workItem(v); err != nil {
-			h.fail(w, r, err)
-			return
+			return none, err
 		}
 	}
-	if b.Admin != nil && *b.Admin {
-		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: dispatchNoAdmin})
-		return
+	if enum.Or(b.Admin) {
+		return none, badRequest(dispatchNoAdmin)
 	}
-	harness, err := harnessOf(b.Harness)
+	harness, err := harnessOf(wanted)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	if err := h.requireDispatch(r, *b.RepositoryID, *b.WorkID, trimmedPtr(b.TicketID), trimmedPtr(b.EpicID)); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.requireDispatch(ctx, b.RepositoryID, b.WorkID, b.TicketID, b.EpicID); err != nil {
+		return none, err
 	}
-	req := agents.Request{RepositoryID: *b.RepositoryID, WrapperBranch: *b.WrapperBranch, WorkID: *b.WorkID,
+	req := agents.Request{RepositoryID: b.RepositoryID, WrapperBranch: b.WrapperBranch, WorkID: b.WorkID,
 		EntityID: b.EntityID, TicketID: b.TicketID, EpicID: b.EpicID, Harness: harness, Instruction: b.Instruction}
 	if b.EntityTitle != nil || b.EntityStatus != nil || b.EntityBlocked != nil {
-		req.Facts = &agents.Facts{Title: b.EntityTitle, Status: b.EntityStatus, Blocked: b.EntityBlocked != nil && *b.EntityBlocked}
+		req.Facts = &agents.Facts{Title: b.EntityTitle, Status: b.EntityStatus, Blocked: enum.Or(b.EntityBlocked)}
 	}
-	d, err := h.s.Dispatch(r.Context(), req)
-	h.answer(w, r, d, err)
+	d, err := a.Service.Dispatch(ctx, req)
+	return apigen.DispatchAgent200(d), err
 }
 
-func (h *handlers) delivery(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		WorkID       *string `json:"workId"`
-		Text         *string `json:"text"`
-		CompactFirst bool    `json:"compactFirst"`
+func (a API) deliverAgentTurn(ctx context.Context, call apigen.DeliverAgentTurnCall) (none apigen.DeliverAgentTurnAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := requiredWorkItem(&b.WorkID); err != nil {
+		return none, err
 	}
 	if err := required("text", b.Text); err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.requireWorkItem(ctx, b.WorkID); err != nil {
+		return none, err
 	}
-	d, err := h.s.DeliverToWork(r.Context(), *b.WorkID, *b.Text, b.CompactFirst)
-	h.answer(w, r, d, err)
+	d, err := a.Service.DeliverToWork(ctx, b.WorkID, b.Text, enum.Or(b.CompactFirst))
+	return apigen.DeliverAgentTurn200(d), err
 }
 
-func (h *handlers) blocked(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		WorkID      *string `json:"workId"`
-		Blocked     bool    `json:"blocked"`
-		BlockSource *string `json:"blockSource"`
-		BlockedBy   *string `json:"blockedBy"`
+func (a API) markAgentDispatchBlocked(ctx context.Context, call apigen.MarkAgentDispatchBlockedCall) (none apigen.MarkAgentDispatchBlockedAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := requiredWorkItem(&b.WorkID); err != nil {
+		return none, err
 	}
-	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.requireWorkItem(ctx, b.WorkID); err != nil {
+		return none, err
 	}
-	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	m, err := h.s.MarkBlocked(r.Context(), *b.WorkID, b.Blocked, cutPtr(b.BlockSource), cutPtr(b.BlockedBy))
-	h.answer(w, r, m, err)
+	m, err := a.Service.MarkBlocked(ctx, b.WorkID, enum.Or(b.Blocked), cutPtr(b.BlockSource), cutPtr(b.BlockedBy))
+	return apigen.MarkAgentDispatchBlocked200(m), err
 }
 
-func (h *handlers) entity(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		WorkID      *string `json:"workId"`
-		Title       *string `json:"title"`
-		Status      *string `json:"status"`
-		Blocked     *bool   `json:"blocked"`
-		BlockSource *string `json:"blockSource"`
-		BlockedBy   *string `json:"blockedBy"`
+func (a API) markAgentDispatchEntity(ctx context.Context, call apigen.MarkAgentDispatchEntityCall) (none apigen.MarkAgentDispatchEntityAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	if err := read(w, r, &b); err != nil {
-		h.fail(w, r, err)
-		return
+	blocked, err := calls.Member[bool](bodies, b.Blocked, "MarkEntityRequest", "blocked")
+	if err != nil {
+		return none, err
 	}
-	if err := requiredWorkItem(b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := requiredWorkItem(&b.WorkID); err != nil {
+		return none, err
 	}
-	if b.Blocked == nil {
-		h.fail(w, r, &lifecycle.Refusal{Status: http.StatusBadRequest, Message: "blocked must not be null"})
-		return
+	if blocked == nil {
+		return none, badRequest("blocked must not be null")
 	}
-	if err := h.requireWorkItem(r, *b.WorkID); err != nil {
-		h.fail(w, r, err)
-		return
+	if err := a.requireWorkItem(ctx, b.WorkID); err != nil {
+		return none, err
 	}
-	m, err := h.s.MarkEntity(r.Context(), *b.WorkID, agents.Facts{Title: cutPtr(b.Title), Status: cutPtr(b.Status), Blocked: *b.Blocked},
+	m, err := a.Service.MarkEntity(ctx, b.WorkID, agents.Facts{Title: cutPtr(b.Title), Status: cutPtr(b.Status), Blocked: *blocked},
 		cutPtr(b.BlockSource), cutPtr(b.BlockedBy))
-	h.answer(w, r, m, err)
+	return apigen.MarkAgentDispatchEntity200(m), err
 }
 
 // maxRefs bounds the ids a references read takes.
 const maxRefs = 500
 
-func (h *handlers) references(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+func (a API) listAgentDispatchReferences(ctx context.Context, call apigen.ListAgentDispatchReferencesCall) (apigen.ListAgentDispatchReferencesAnswer, error) {
 	var all []string
-	for _, k := range []string{"workId", "ticketId", "epicId"} {
-		for _, v := range q[k] {
-			if strings.TrimSpace(v) != "" && len(all) < maxRefs {
-				all = append(all, v)
-			}
+	for _, v := range slices.Concat(call.WorkID(), call.TicketID(), call.EpicID()) {
+		if strings.TrimSpace(v) != "" && len(all) < maxRefs {
+			all = append(all, v)
 		}
 	}
-	list, err := h.s.Referencing(r.Context(), all)
-	if err != nil {
-		h.fail(w, r, err)
-		return
+	list, err := a.Service.Referencing(ctx, all)
+	entries := make([]apigen.Entry, len(list))
+	for i, v := range list {
+		entries[i] = apigen.Entry{Agent: v}
 	}
-	type entry struct {
-		Agent agents.Agent `json:"agent"`
-	}
-	entries := make([]entry, len(list))
-	for i, a := range list {
-		entries[i] = entry{a}
-	}
-	app.JSON(w, http.StatusOK, struct {
-		Entries []entry `json:"entries"`
-	}{entries})
-}
-
-// --- the answers -------------------------------------------------------------------------------
-
-func (h *handlers) answer(w http.ResponseWriter, r *http.Request, v any, err error) {
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	app.JSON(w, http.StatusOK, v)
-}
-
-// fail answers a refusal as it is, and anything else as a 500 that names
-// nothing internal.
-func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if ref, ok := lifecycle.AsRefusal(err); ok {
-		app.JSON(w, ref.Status, app.Problem{Message: ref.Message, Code: ref.Code})
-		return
-	}
-	if httpx.CallerGone(r, err) {
-		return
-	}
-	h.log.Error("an agent request failed", "error", err)
-	app.JSON(w, http.StatusInternalServerError, app.Problem{Message: "The request could not be completed."})
-}
-
-func cut(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	return apigen.ListAgentDispatchReferences200(apigen.Response4{Entries: entries}), err
 }
 
 // cutPtr bounds a stored free text.
@@ -753,6 +545,6 @@ func cutPtr(s *string) *string {
 	if s == nil {
 		return nil
 	}
-	v := cut(*s, 500)
+	v := calls.Cut(*s, 500)
 	return &v
 }

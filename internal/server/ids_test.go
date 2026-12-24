@@ -122,7 +122,7 @@ func startIDs(t *testing.T) *idsFixture {
 	d.Waits = waits.New(&waits.Service{DB: pool, Bus: env.Bus, Repositories: env.Repos, Agents: d.Agents,
 		Settings: waits.DefaultSettings, Log: log})
 	d.Reads = &readapi.Reads{DB: pool, Repositories: env.Repos, Log: log}
-	srv := httptest.NewServer(server.New(d, &health.Registry{}, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &health.Registry{}))
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	f.mine = f.agent(lt.RepoID, workOne, "qits-1")
@@ -386,7 +386,7 @@ func TestBodiesTakeReadableIDs(t *testing.T) {
 	code, body := f.do(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"QITS-3","instruction":"go"}`)
 	var made struct{ Agent agents.Agent }
 	if json.Unmarshal([]byte(body), &made) != nil || code != 200 || made.Agent.WorkID != workIdle || made.Agent.RepositoryID != lt.RepoID ||
-		made.Agent.WrapperBranch != "ticket/qits-3" || made.Agent.RepositoryName == nil || *made.Agent.RepositoryName != "invoices" {
+		made.Agent.WrapperBranch != "ticket/qits-3" || made.Agent.RepositoryName == "" || made.Agent.RepositoryName != "invoices" {
 		t.Errorf("create: %d %s", code, body)
 	}
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-4","workId":"qits-4","ticketId":"qits-4"}`,

@@ -83,7 +83,7 @@ func TestConsumerPacts(t *testing.T) {
 func TestOpenAPI(t *testing.T) {
 	b := newBackend(t, testkit.NewIdp(t), false)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
-		Register: func(m contracts.Mux) { server.Register(m, b.deps, &health.Registry{}, api.Tables...) },
+		Register: func(m contracts.Mux) { server.Register(m, b.deps, &health.Registry{}) },
 	})
 }
 

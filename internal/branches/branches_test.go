@@ -18,6 +18,8 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
@@ -62,7 +64,10 @@ func start(t *testing.T) *fixture {
 		Identity: gitmirror.Identity{Name: "qits", Email: "qits@local"}, Kick: func() { f.kicks.Add(1) },
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	mux := http.NewServeMux()
-	api.Register(mux, f.idp.Validator(), branches.Handlers(f.server), api.Tables...)
+	served, gate := branches.API{Service: f.server}, apitest.Gate(f.idp.Validator())
+	apigen.RegisterBranchController(mux, served, gate, apitest.Failed)
+	apigen.RegisterBranchResolutionController(mux, served, gate, apitest.Failed)
+	apigen.RegisterGcController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	f.url = srv.URL

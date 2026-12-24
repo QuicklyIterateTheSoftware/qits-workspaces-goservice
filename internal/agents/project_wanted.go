@@ -5,9 +5,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -25,49 +26,34 @@ const projectWantedBy = "qits-projects"
 // ProjectAgents is every project agent a project wants (qits-4851): the whole
 // list, so one it leaves out is removed.
 type ProjectAgents struct {
-	ProjectSlug string `json:"projectSlug"`
+	ProjectSlug string
 	// RepositoryID is the project's wrapper, whose checkout they read.
-	RepositoryID string         `json:"repositoryId"`
-	Agents       []ProjectAgent `json:"agents"`
+	RepositoryID string
+	Agents       []ProjectAgent
 }
 
 // ProjectAgent is one agent a project wants.
 type ProjectAgent struct {
-	Name        string `json:"name"`
-	Surface     string `json:"surface"`
-	Description string `json:"description"`
+	Name        string
+	Surface     string
+	Description string
 	// State is RUNNING or STOPPED.
-	State string            `json:"state"`
-	Token ProjectAgentToken `json:"token"`
+	State string
+	Token ProjectAgentToken
 	// SessionID is the session a new agent resumes. An agent that is known
 	// keeps its own.
-	SessionID string `json:"sessionId"`
+	SessionID string
 }
 
 // ProjectAgentToken is what the agent's token is minted with; never a token.
 type ProjectAgentToken struct {
-	Kind    string `json:"kind"`
-	Context string `json:"context"`
-	Entity  string `json:"entity"`
+	Kind    string
+	Context string
+	Entity  string
 }
 
 // ProjectAgentView is a project agent as its project reads it back.
-type ProjectAgentView struct {
-	AgentID        string  `json:"agentId"`
-	Name           string  `json:"name"`
-	Surface        string  `json:"surface"`
-	RunState       string  `json:"runState"`
-	SessionID      *string `json:"sessionId"`
-	CommandID      *string `json:"commandId"`
-	TokenSubject   *string `json:"tokenSubject"`
-	WorkspaceRowID *int64  `json:"workspaceRowId"`
-	// Activity is what its harness does, as the daemon reports it: IDLE, BUSY, WAITING or ENDED.
-	Activity     *string    `json:"activity"`
-	WaitingSince *time.Time `json:"waitingSince"`
-	// MessageUnheard: its session has not taken everything it was told yet.
-	MessageUnheard bool    `json:"messageUnheard"`
-	StartRefusal   *string `json:"startRefusal"`
-}
+type ProjectAgentView = apigen.ProjectAgentView
 
 var projectAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
@@ -158,8 +144,8 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 			activity = &st
 		}
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
-			RunState: a.RunState, SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
-			WorkspaceRowID: a.WorkspaceID, Activity: activity, WaitingSince: a.WaitingSince,
+			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
+			WorkspaceRowID: a.WorkspaceID, Activity: enum.Ptr(apigen.ParseAgentActivityState, activity), WaitingSince: a.WaitingSince,
 			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal})
 	}
 	return out, nil

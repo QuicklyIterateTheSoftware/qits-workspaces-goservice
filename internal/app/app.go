@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
@@ -73,12 +74,9 @@ type Deps struct {
 	Waits *waits.Service
 }
 
-// Problem is the error body, the Java service's ApiError: a message, and a
-// code where the refusal has a name.
-type Problem struct {
-	Message string `json:"message"`
-	Code    string `json:"code,omitempty"`
-}
+// Problem is the error body: a message, and a code where the refusal has a
+// name.
+type Problem = apigen.APIError
 
 // JSON writes v as a JSON response with status.
 func JSON(w http.ResponseWriter, status int, v any) {

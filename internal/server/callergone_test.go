@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,9 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-integrations-golib/db"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/agentapi"
+	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
@@ -24,12 +24,9 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/refs"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
 )
 
 // cancelledPool is a database whose every call is cancelled beneath its
@@ -86,14 +83,21 @@ func (b beneath) File(context.Context, string, string, string) (capture.Filed, e
 func (b beneath) FetchURL(context.Context, string) (string, error) { return "", b() }
 func (b beneath) PushURL(context.Context, string) (string, error)  { return "", b() }
 func (b beneath) Bearer(context.Context) (string, error)           { return "", b() }
-func (b beneath) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
-	return nil, b()
+
+// projectsBeneath is qits-projects as the readable ids ask it.
+type projectsBeneath struct {
+	agents.Projects
+	beneath func() error
 }
-func (b beneath) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return nil, b()
+
+func (p projectsBeneath) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
+	return nil, p.beneath()
 }
-func (b beneath) WorkItem(context.Context, string) (agents.WorkItem, bool, error) {
-	return agents.WorkItem{}, false, b()
+func (p projectsBeneath) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
+	return nil, p.beneath()
+}
+func (p projectsBeneath) WorkItem(context.Context, string) (agents.WorkItem, bool, error) {
+	return agents.WorkItem{}, false, p.beneath()
 }
 
 // A request its own caller cancelled is no ERROR; a call beneath that is
@@ -113,20 +117,14 @@ func TestOnlyACallerWhoLeftIsNoError(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h := workspaceapi.Handlers(lifecycle.New(&lifecycle.Service{DB: pool, Repositories: repos, Log: log}), log)
-			maps.Copy(h, agentapi.Handlers(agents.New(&agents.Service{DB: pool, Repositories: repos, Log: log}), log))
-			maps.Copy(h, branches.Handlers(&branches.Service{DB: pool, Mirrors: mirrors, Repositories: repos, Log: log}))
-			maps.Copy(h, readapi.Handlers(&readapi.Reads{DB: pool, Repositories: repos, Log: log}))
-			maps.Copy(h, capture.Handlers(&capture.Ingest{Repositories: repos, Filer: beneath(call), MaxPayload: 1 << 20, Log: log}))
-			maps.Copy(h, events.Handlers(events.NewHub(), store.New(pool), nil, repos, log))
-			maps.Copy(h, sessionapi.Handlers(sessionapi.Options{DB: pool, Repositories: repos, Log: log}))
-			maps.Copy(h, waits.New(&waits.Service{DB: pool, Repositories: repos, Log: log}).Handlers())
-			ids := &refs.Resolver{Queries: store.New(pool), Projects: beneath(call), Log: log}
-			for pattern, handler := range h {
-				h[pattern] = ids.Wrap(pattern, handler)
-			}
 			mux := http.NewServeMux()
-			api.Register(mux, idp.Validator(), h, api.Tables...)
+			server.Register(mux, &app.Deps{DB: pool, Auth: idp.Validator(), Log: log, Hints: events.NewHub(),
+				Lifecycle: lifecycle.New(&lifecycle.Service{DB: pool, Repositories: repos, Log: log}),
+				Agents:    agents.New(&agents.Service{DB: pool, Repositories: repos, Projects: projectsBeneath{beneath: call}, Log: log}),
+				Branches:  &branches.Service{DB: pool, Mirrors: mirrors, Repositories: repos, Log: log},
+				Reads:     &readapi.Reads{DB: pool, Repositories: repos, Log: log},
+				Capture:   &capture.Ingest{Repositories: repos, Filer: beneath(call), MaxPayload: 1 << 20, Log: log},
+				Waits:     waits.New(&waits.Service{DB: pool, Repositories: repos, Log: log})}, &health.Registry{})
 			return mux
 		}
 	}
@@ -144,7 +142,7 @@ func TestOnlyACallerWhoLeftIsNoError(t *testing.T) {
 		{"capture, the repository", "POST", "/capture", `{"identity":{"qits.repository.id":"` + lt.RepoID + `"}}`, "a capture failed", nil},
 		{"capture, the ticket", "POST", "/capture", `{"identity":{"qits.repository.id":"` + lt.RepoID + `"}}`, "a capture failed", held},
 		{"events", "GET", "/workspaces/1/events", "", "could not read a workspace for its event stream", held},
-		{"sessionapi", "GET", agent + "/sessions", "", "a session or prompt request failed", held},
+		{"sessionapi", "GET", agent + "/sessions", "", "an agent request failed", held},
 		{"waits", "GET", agent + "/waits", "", "a wait request failed", held},
 		{"refs", "GET", "/agents/qits-1", "", "an id could not be resolved", held},
 	} {

@@ -7,23 +7,18 @@ package workspaceapi
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
-
-const prefix = "/workspaces/api/workspaces"
 
 // Lifecycle is what the handlers ask of the lifecycle. *lifecycle.Service is one.
 type Lifecycle interface {
@@ -39,82 +34,38 @@ type Lifecycle interface {
 	Discard(ctx context.Context, id int64, result string) error
 }
 
-// Handlers are the built routes, by their ServeMux pattern, for app.Deps.
-func Handlers(l Lifecycle, log *slog.Logger) map[string]http.Handler {
-	if log == nil {
-		log = slog.Default()
-	}
-	h := &handlers{l: l, log: log}
-	return map[string]http.Handler{
-		"GET " + prefix:                               http.HandlerFunc(h.list),
-		"GET " + prefix + "/{id}":                     h.row(h.get),
-		"GET " + prefix + "/{id}/active-process":      h.row(h.activeProcess),
-		"POST " + prefix + "/{id}/ensure-container":   h.row(h.bound(h.ensure)),
-		"POST " + prefix + "/{id}/stop-container":     h.row(h.bound(h.stop)),
-		"POST " + prefix + "/{id}/delete-container":   h.row(h.bound(h.delete)),
-		"POST " + prefix + "/{id}/recreate-container": h.row(h.bound(h.recreate)),
-		"POST " + prefix + "/{id}/discard":            h.row(h.bound(h.discard)),
-	}
+// API is the operations of the workspaces.
+type API struct {
+	Lifecycle Lifecycle
+	// Log is where the container verbs are audited; the default log when nil.
+	Log *slog.Logger
 }
 
-type handlers struct {
-	l   Lifecycle
-	log *slog.Logger
-}
-
-type rowHandler func(w http.ResponseWriter, r *http.Request, id int64)
-
-// row reads the {id} path parameter: a number, else 404 as JAX-RS answers.
-func (h *handlers) row(next rowHandler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := r.PathValue("id")
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			app.JSON(w, http.StatusNotFound, app.Problem{Message: "Workspace not found: " + cut(raw, 64)})
-			return
-		}
-		next(w, r, id)
-	})
-}
-
-// The desk binding (Java DeskBinding.requireWorkspace).
-const (
-	roleDesk      = "qits:desk"
-	roleDeskAdmin = "qits:desk-admin"
-	ownProject    = "The delivery desk may act only within its own project."
-)
-
-var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
-
-// bound refuses a delivery desk acting on a workspace of another project: a
-// caller with qits:desk or qits:desk-admin and none of admin, admin-agent and
-// system may act only on a workspace whose repository is in its token's
-// project. An unknown row is left to the route's 404; a row whose project
-// cannot be resolved counts as another's.
-func (h *handlers) bound(next rowHandler) rowHandler {
-	return func(w http.ResponseWriter, r *http.Request, id int64) {
-		c := auth.ClaimsFrom(r.Context())
-		if c == nil || !(c.HasRole(roleDesk) || c.HasRole(roleDeskAdmin)) || slices.ContainsFunc(unbound, c.HasRole) {
-			next(w, r, id)
-			return
-		}
-		project, found, err := h.l.ProjectOf(r.Context(), id)
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		if found && !desk.InProject(r, project) {
-			app.JSON(w, http.StatusForbidden, app.Problem{Message: ownProject})
-			return
-		}
-		next(w, r, id)
+// bound is the {id} path parameter, a row's number, for an operation that acts
+// on the workspace: a bound desk acts only on one whose repository is in its
+// project (Java DeskBinding.requireWorkspace). An unknown row is left to the
+// operation's 404; a row whose project cannot be resolved counts as another's.
+func (a API) bound(ctx context.Context, id int64, err error) (int64, error) {
+	if err != nil {
+		return 0, calls.NoWorkspace(err)
 	}
+	if !desk.Bound(ctx) {
+		return id, nil
+	}
+	project, found, err := a.Lifecycle.ProjectOf(ctx, id)
+	if err != nil {
+		return id, err
+	}
+	if found && !desk.InProject(ctx, project) {
+		return id, calls.Refuse(http.StatusForbidden, desk.OwnProject)
+	}
+	return id, nil
 }
 
 // principal is the caller's name, as Quarkus names a token's principal: upn,
 // then preferred_username, then sub. "" when there is none.
-func principal(r *http.Request) string {
-	c := auth.ClaimsFrom(r.Context())
+func principal(ctx context.Context) string {
+	c := auth.ClaimsFrom(ctx)
 	if c == nil {
 		return ""
 	}
@@ -129,170 +80,129 @@ func principal(r *http.Request) string {
 	return c.Subject
 }
 
-type entry struct {
-	Workspace lifecycle.Workspace `json:"workspace"`
+func (a API) listWorkspaces(ctx context.Context, call apigen.ListWorkspacesCall) (apigen.ListWorkspacesAnswer, error) {
+	list, err := a.Lifecycle.List(ctx, call.RepositoryID())
+	entries := make([]apigen.Entry1, len(list))
+	for i, w := range list {
+		entries[i] = apigen.Entry1{Workspace: w}
+	}
+	return apigen.ListWorkspaces200(apigen.Response8{Entries: entries}), err
 }
 
-func (h *handlers) list(w http.ResponseWriter, r *http.Request) {
-	list, err := h.l.List(r.Context(), r.URL.Query().Get("repositoryId"))
+func (a API) getWorkspace(ctx context.Context, call apigen.GetWorkspaceCall) (none apigen.GetWorkspaceAnswer, _ error) {
+	id, err := call.ID()
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, calls.NoWorkspace(err)
 	}
-	entries := make([]entry, len(list))
-	for i, ws := range list {
-		entries[i] = entry{ws}
-	}
-	app.JSON(w, http.StatusOK, struct {
-		Entries []entry `json:"entries"`
-	}{entries})
+	w, err := a.Lifecycle.Get(ctx, id)
+	return apigen.GetWorkspace200(apigen.Response9{Workspace: w}), err
 }
 
-func (h *handlers) get(w http.ResponseWriter, r *http.Request, id int64) {
-	ws, err := h.l.Get(r.Context(), id)
+func (a API) getWorkspaceActiveProcess(ctx context.Context, call apigen.GetWorkspaceActiveProcessCall) (none apigen.GetWorkspaceActiveProcessAnswer, _ error) {
+	id, err := call.ID()
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, calls.NoWorkspace(err)
 	}
-	app.JSON(w, http.StatusOK, entry{ws})
+	p, err := a.Lifecycle.ActiveProcess(ctx, id)
+	return apigen.GetWorkspaceActiveProcess200(apigen.Response3{TechnicalProcessID: nullable(p)}), err
 }
 
-func (h *handlers) activeProcess(w http.ResponseWriter, r *http.Request, id int64) {
-	p, err := h.l.ActiveProcess(r.Context(), id)
+func (a API) ensureWorkspaceContainer(ctx context.Context, call apigen.EnsureWorkspaceContainerCall) (none apigen.EnsureWorkspaceContainerAnswer, _ error) {
+	raw, err := call.ID()
+	id, err := a.bound(ctx, raw, err)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, struct {
-		TechnicalProcessID *string `json:"technicalProcessId"`
-	}{nullable(p)})
-}
-
-type started struct {
-	Workspace          lifecycle.Workspace `json:"workspace"`
-	TechnicalProcessID *string             `json:"technicalProcessId"`
-}
-
-func (h *handlers) ensure(w http.ResponseWriter, r *http.Request, id int64) {
-	p, err := h.l.Start(r.Context(), id)
+	p, err := a.Lifecycle.Start(ctx, id)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	ws, err := h.l.Get(r.Context(), id)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	app.JSON(w, http.StatusOK, started{ws, nullable(p)})
+	w, err := a.Lifecycle.Get(ctx, id)
+	return apigen.EnsureWorkspaceContainer200(apigen.Response10{Workspace: w, TechnicalProcessID: nullable(p)}), err
 }
 
 // verb runs a container verb on the row and answers the row, its
 // affectedAgentIds the live agents read before the verb.
-func (h *handlers) verb(w http.ResponseWriter, r *http.Request, id int64, name string,
-	run func(ctx context.Context, id int64, by string) error) {
-	affected, err := h.l.LiveAgentIDs(r.Context(), id)
+func (a API) verb(ctx context.Context, id int64, name string, run func(ctx context.Context, id int64, by string) error) (none lifecycle.Workspace, _ error) {
+	affected, err := a.Lifecycle.LiveAgentIDs(ctx, id)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	by := principal(r)
-	if err := run(r.Context(), id, by); err != nil {
-		h.fail(w, r, err)
-		return
+	by := principal(ctx)
+	if err := run(ctx, id, by); err != nil {
+		return none, err
 	}
-	h.audit(id, name, by, affected)
-	ws, err := h.l.Get(r.Context(), id)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	ws.AffectedAgentIDs = nonNil(affected)
-	app.JSON(w, http.StatusOK, ws)
+	a.audit(id, name, by, affected)
+	w, err := a.Lifecycle.Get(ctx, id)
+	w.AffectedAgentIds = nonNil(affected)
+	return w, err
 }
 
-func (h *handlers) stop(w http.ResponseWriter, r *http.Request, id int64) {
-	h.verb(w, r, id, "stop-container", h.l.Stop)
+func (a API) stopWorkspaceContainer(ctx context.Context, call apigen.StopWorkspaceContainerCall) (none apigen.StopWorkspaceContainerAnswer, _ error) {
+	raw, err := call.ID()
+	id, err := a.bound(ctx, raw, err)
+	if err != nil {
+		return none, err
+	}
+	w, err := a.verb(ctx, id, "stop-container", a.Lifecycle.Stop)
+	return apigen.StopWorkspaceContainer200(w), err
 }
 
-func (h *handlers) delete(w http.ResponseWriter, r *http.Request, id int64) {
-	h.verb(w, r, id, "delete-container", h.l.Delete)
+func (a API) deleteWorkspaceContainer(ctx context.Context, call apigen.DeleteWorkspaceContainerCall) (none apigen.DeleteWorkspaceContainerAnswer, _ error) {
+	raw, err := call.ID()
+	id, err := a.bound(ctx, raw, err)
+	if err != nil {
+		return none, err
+	}
+	w, err := a.verb(ctx, id, "delete-container", a.Lifecycle.Delete)
+	return apigen.DeleteWorkspaceContainer200(w), err
 }
 
-func (h *handlers) recreate(w http.ResponseWriter, r *http.Request, id int64) {
-	affected, err := h.l.LiveAgentIDs(r.Context(), id)
+func (a API) recreateWorkspaceContainer(ctx context.Context, call apigen.RecreateWorkspaceContainerCall) (none apigen.RecreateWorkspaceContainerAnswer, _ error) {
+	raw, err := call.ID()
+	id, err := a.bound(ctx, raw, err)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	by := principal(r)
-	p, err := h.l.Recreate(r.Context(), id, by)
+	affected, err := a.Lifecycle.LiveAgentIDs(ctx, id)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	h.audit(id, "recreate-container", by, affected)
-	ws, err := h.l.Get(r.Context(), id)
+	by := principal(ctx)
+	p, err := a.Lifecycle.Recreate(ctx, id, by)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return none, err
 	}
-	app.JSON(w, http.StatusOK, struct {
-		Workspace          lifecycle.Workspace `json:"workspace"`
-		TechnicalProcessID *string             `json:"technicalProcessId"`
-		AffectedAgentIDs   []string            `json:"affectedAgentIds"`
-	}{ws, nullable(p), nonNil(affected)})
+	a.audit(id, "recreate-container", by, affected)
+	w, err := a.Lifecycle.Get(ctx, id)
+	return apigen.RecreateWorkspaceContainer200(apigen.Response7{Workspace: w, TechnicalProcessID: nullable(p), AffectedAgentIds: nonNil(affected)}), err
 }
 
-// maxBody bounds a request body.
-const maxBody = 1 << 20
+var bodies = calls.Bodies{Invalid: func(err error) string {
+	return "The request body is not a discard request: " + calls.Cut(err.Error(), 200)
+}}
 
-func (h *handlers) discard(w http.ResponseWriter, r *http.Request, id int64) {
-	var body struct {
-		Result *string `json:"result"`
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+func (a API) discardWorkspace(ctx context.Context, call apigen.DiscardWorkspaceCall) (none apigen.DiscardWorkspaceAnswer, _ error) {
+	raw, err := call.ID()
+	id, err := a.bound(ctx, raw, err)
 	if err != nil {
-		app.JSON(w, http.StatusRequestEntityTooLarge, app.Problem{Message: "The request body is too large."})
-		return
+		return none, err
 	}
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		if err := json.Unmarshal(raw, &body); err != nil {
-			app.JSON(w, http.StatusBadRequest, app.Problem{Message: "The request body is not a discard request: " + cut(err.Error(), 200)})
-			return
-		}
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
 	}
-	result := ""
-	if body.Result != nil {
-		result = *body.Result
-	}
-	if err := h.l.Discard(r.Context(), id, result); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	app.JSON(w, http.StatusOK, struct {
-		Success bool `json:"success"`
-	}{true})
+	return apigen.DiscardWorkspace200(apigen.Response11{Success: true}), a.Lifecycle.Discard(ctx, id, b.Result)
 }
 
 // audit is the one line each container verb writes.
-func (h *handlers) audit(id int64, verb, by string, affected []string) {
-	h.log.Info("Workspace "+strconv.FormatInt(id, 10)+" "+verb+" by "+by+"; affected agents ["+strings.Join(affected, ", ")+"]",
+func (a API) audit(id int64, verb, by string, affected []string) {
+	log := a.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("Workspace "+strconv.FormatInt(id, 10)+" "+verb+" by "+by+"; affected agents ["+strings.Join(affected, ", ")+"]",
 		"workspace", id, "verb", verb, "by", by)
-}
-
-// fail answers a lifecycle refusal as it is, and anything else as a 500
-// that names nothing internal.
-func (h *handlers) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if ref, ok := lifecycle.AsRefusal(err); ok {
-		app.JSON(w, ref.Status, app.Problem{Message: ref.Message, Code: ref.Code})
-		return
-	}
-	if httpx.CallerGone(r, err) {
-		return
-	}
-	h.log.Error("a workspace request failed", "error", err)
-	app.JSON(w, http.StatusInternalServerError, app.Problem{Message: "The request could not be completed."})
 }
 
 func nullable(s string) *string {
@@ -305,13 +215,6 @@ func nullable(s string) *string {
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}
-	}
-	return s
-}
-
-func cut(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
 	}
 	return s
 }

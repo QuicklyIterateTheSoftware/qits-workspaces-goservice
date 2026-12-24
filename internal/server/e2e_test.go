@@ -60,7 +60,7 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 	d.Daemons = daemonhost.New(pool, d.Config.DaemonAPIToken, log)
 	env.Service.UseDaemons(d.Daemons)
 	var probes health.Registry
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 
 	person := idp.MintWith(t, map[string]any{"preferred_username": "alice"}, api.Admin)
@@ -186,7 +186,7 @@ func TestRecreateAsksTheDaemon(t *testing.T) {
 	d.Daemons = daemonhost.New(pool, d.Config.DaemonAPIToken, log)
 	env.Service.UseDaemons(d.Daemons)
 	var probes health.Registry
-	srv := httptest.NewServer(server.New(d, &probes, api.Tables...))
+	srv := httptest.NewServer(server.New(d, &probes))
 	t.Cleanup(srv.Close)
 
 	w, err := store.New(pool).InsertSlot(t.Context(), store.InsertSlotParams{RepositoryID: lt.RepoID})

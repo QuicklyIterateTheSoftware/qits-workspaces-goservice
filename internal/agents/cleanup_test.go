@@ -44,7 +44,7 @@ func TestAReleasedBranchMakesAVerifiedItemsAgentObsoleteAndTheSweepRemovesItOnce
 	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
 	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-released", ptr("2026.101.120000"), ptr("abc"))
-	if err != nil || !r.Resolved || !slices.Equal(r.AgentIDs, []string{id}) {
+	if err != nil || !r.Resolved || !slices.Equal(r.AgentIds, []string{id}) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if o := e.payloads(agents.EventObsolete); len(o) != 1 || o[0]["version"] != "2026.101.120000" {
@@ -88,7 +88,7 @@ func TestAnOpenItemsAgentStaysActiveAcrossAReleaseOfItsBranch(t *testing.T) {
 	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
 	r, err := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-open", ptr("v1"), nil)
-	if err != nil || !r.Resolved || len(r.AgentIDs) != 0 {
+	if err != nil || !r.Resolved || len(r.AgentIds) != 0 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if e.row(id).State != store.AgentActive || e.row(id).BranchConsumedAt == nil {
@@ -347,7 +347,7 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 		t.Fatal("a placed agent holds its token")
 	}
 	a, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice")
-	if err != nil || a.State != store.AgentRemoved {
+	if err != nil || a.State.String() != store.AgentRemoved {
 		t.Fatalf("%+v %v", a, err)
 	}
 	removed := e.payloads(agents.EventRemoved)
@@ -358,7 +358,7 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 	if removed[0]["tokenSubject"] != *subject || e.row(id).CommissionedTokenSubject != nil {
 		t.Fatalf("AgentRemoved tokenSubject %v, row %v", removed[0]["tokenSubject"], e.row(id).CommissionedTokenSubject)
 	}
-	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State != store.AgentRemoved {
+	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State.String() != store.AgentRemoved {
 		t.Fatal("a second discard answers the removed agent")
 	}
 }
@@ -372,7 +372,7 @@ func TestAPersonsDiscardOfAnAgentItsDaemonForgotNeedsNoForce(t *testing.T) {
 		}
 		return nil, nil
 	})
-	if a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, ""); err != nil || a.State != store.AgentRemoved {
+	if a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, ""); err != nil || a.State.String() != store.AgentRemoved {
 		t.Fatalf("%+v %v", a, err)
 	}
 	if p := e.payloads(agents.EventRemoved); p[0]["discardedBy"] != nil {
@@ -548,7 +548,7 @@ func TestAStoppedSlotOfAFinishedAgentIsNeverStartedAgainAndItsAgentDiscardsWitho
 		t.Fatalf("the slot queued for a lease: %+v", w)
 	}
 	a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, "alice")
-	if err != nil || a.State != store.AgentRemoved {
+	if err != nil || a.State.String() != store.AgentRemoved {
 		t.Fatalf("a plain discard of a finished agent on a stopped slot: %+v %v", a, err)
 	}
 }

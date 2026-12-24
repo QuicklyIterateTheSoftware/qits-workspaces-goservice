@@ -16,20 +16,17 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/reqbody"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
-
-const prefix = "/workspaces/api"
 
 // maxRef bounds a work reference and a repository id from a request.
 const maxRef = 255
@@ -49,88 +46,41 @@ type Reads struct {
 
 func (s *Reads) q() *store.Queries { return store.New(s.DB) }
 
-func (s *Reads) log() *slog.Logger {
-	if s.Log != nil {
-		return s.Log
-	}
-	return slog.Default()
-}
+// API is the operations of the reads.
+type API struct{ Reads *Reads }
 
-// Handlers are the built routes, by their ServeMux pattern.
-func Handlers(s *Reads) map[string]http.Handler {
-	return map[string]http.Handler{
-		"GET " + prefix + "/history":                   http.HandlerFunc(s.listHistory),
-		"GET " + prefix + "/history/{id}":              s.row(s.getHistory),
-		"PATCH " + prefix + "/history/{id}":            s.row(s.updateHistory),
-		"GET " + prefix + "/work/workspaces":           http.HandlerFunc(s.openWorkspaces),
-		"GET " + prefix + "/work/{workRef}/workspaces": http.HandlerFunc(s.workItemWorkspaces),
-		"GET " + prefix + "/pins":                      http.HandlerFunc(s.pins),
-	}
-}
+var bodies = calls.Bodies{Invalid: calls.Saying("The request body is not valid JSON for this request.")}
 
 // --- the history ---
 
 // HistoryEntry is a workspace in the history list (Java WorkspaceHistoryDto).
-type HistoryEntry struct {
-	ID          int64      `json:"id"`
-	WorkspaceID string     `json:"workspaceId"`
-	Parent      *string    `json:"parent"`
-	Status      string     `json:"status"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	ResolvedAt  *time.Time `json:"resolvedAt"`
-}
+type HistoryEntry = apigen.WorkspaceHistoryDto
 
 // HistoryEvent is one event of a workspace's timeline (Java
 // WorkspaceEventDto).
-type HistoryEvent struct {
-	Type   string    `json:"type"`
-	Branch *string   `json:"branch"`
-	Parent *string   `json:"parent"`
-	Target *string   `json:"target"`
-	Commit *string   `json:"commit"`
-	Note   *string   `json:"note"`
-	At     time.Time `json:"at"`
-}
+type HistoryEvent = apigen.WorkspaceEventDto
 
 // HistoryDetail is one workspace's record (Java WorkspaceHistoryDetailDto).
-type HistoryDetail struct {
-	ID          int64          `json:"id"`
-	WorkspaceID string         `json:"workspaceId"`
-	Parent      *string        `json:"parent"`
-	Status      string         `json:"status"`
-	Preamble    *string        `json:"preamble"`
-	Result      *string        `json:"result"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	ResolvedAt  *time.Time     `json:"resolvedAt"`
-	Events      []HistoryEvent `json:"events"`
-	Placement   string         `json:"placement"`
-}
+type HistoryDetail = apigen.WorkspaceHistoryDetailDto
 
-type entry struct {
-	Workspace HistoryEntry `json:"workspace"`
-}
-
-func (s *Reads) listHistory(w http.ResponseWriter, r *http.Request) {
-	repoID := r.URL.Query().Get("repositoryId")
-	entries := []entry{}
-	if repoID != "" && !desk.MayUse(r, s.Repositories, repoID) {
-		apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
-		return
+func (a API) listWorkspaceHistory(ctx context.Context, call apigen.ListWorkspaceHistoryCall) (none apigen.ListWorkspaceHistoryAnswer, _ error) {
+	repoID := call.RepositoryID()
+	entries := []apigen.Entry2{}
+	if repoID != "" && !desk.MayUse(ctx, a.Reads.Repositories, repoID) {
+		return none, calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	}
 	if repoID != "" && len(repoID) <= maxRef {
-		rows, err := s.q().ListWorkspacesByRepository(r.Context(), repoID)
+		rows, err := a.Reads.q().ListWorkspacesByRepository(ctx, repoID)
 		if err != nil {
-			s.fail(w, r, err)
-			return
+			return none, err
 		}
 		for _, row := range rows {
-			entries = append(entries, entry{HistoryEntry{ID: row.ID, WorkspaceID: row.WorkspaceID, Status: row.Status,
-				CreatedAt: row.CreatedAt.UTC(), ResolvedAt: utc(row.ResolvedAt)}})
+			entries = append(entries, apigen.Entry2{Workspace: HistoryEntry{ID: row.ID, WorkspaceID: row.WorkspaceID,
+				Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), CreatedAt: row.CreatedAt.UTC(), ResolvedAt: utc(row.ResolvedAt),
+				Parent: nil}})
 		}
 	}
-	apijson.Write(w, http.StatusOK, struct {
-		Entries []entry `json:"entries"`
-	}{entries})
+	return apigen.ListWorkspaceHistory200(apigen.Response14{Entries: entries}), nil
 }
 
 func (s *Reads) detail(ctx context.Context, row store.Workspace) (HistoryDetail, error) {
@@ -138,89 +88,61 @@ func (s *Reads) detail(ctx context.Context, row store.Workspace) (HistoryDetail,
 	if err != nil {
 		return HistoryDetail{}, err
 	}
-	d := HistoryDetail{ID: row.ID, WorkspaceID: row.WorkspaceID, Status: row.Status, Preamble: row.Preamble,
+	d := HistoryDetail{ID: row.ID, WorkspaceID: row.WorkspaceID, Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), Preamble: row.Preamble,
 		Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: utc(row.ResolvedAt),
-		Events: make([]HistoryEvent, 0, len(events)), Placement: store.Placement}
+		Events: make([]HistoryEvent, 0, len(events)), Placement: enum.Of(apigen.ParseWorkspacePlacement, store.Placement),
+		Parent: nil}
 	for _, e := range events {
-		d.Events = append(d.Events, HistoryEvent{Type: e.Type, Branch: e.Branch, Parent: e.Parent, Target: e.Target,
+		d.Events = append(d.Events, HistoryEvent{Type: enum.Of(apigen.ParseWorkspaceEventType, e.Type), Branch: e.Branch, Parent: e.Parent, Target: e.Target,
 			Commit: e.CommitHash, Note: e.Note, At: e.At.UTC()})
 	}
 	return d, nil
 }
 
-type detailBody struct {
-	Workspace HistoryDetail `json:"workspace"`
-}
-
-func (s *Reads) getHistory(w http.ResponseWriter, r *http.Request, row store.Workspace) {
-	if !s.deskOnRow(w, r, row) {
-		return
-	}
-	s.answerDetail(w, r, row)
-}
-
-func (s *Reads) answerDetail(w http.ResponseWriter, r *http.Request, row store.Workspace) {
-	d, err := s.detail(r.Context(), row)
+func (a API) getWorkspaceHistory(ctx context.Context, call apigen.GetWorkspaceHistoryCall) (none apigen.GetWorkspaceHistoryAnswer, _ error) {
+	id, err := call.ID()
+	row, err := a.row(ctx, id, err)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return none, err
 	}
-	apijson.Write(w, http.StatusOK, detailBody{d})
+	d, err := a.Reads.detail(ctx, row)
+	return apigen.GetWorkspaceHistory200(apigen.Response15{Workspace: d}), err
 }
 
-func (s *Reads) updateHistory(w http.ResponseWriter, r *http.Request, row store.Workspace) {
-	if !s.deskOnRow(w, r, row) {
-		return
-	}
-	var body struct {
-		Preamble *string `json:"preamble"`
-		Result   *string `json:"result"`
-	}
-	if _, ok := reqbody.Decode(w, r, reqbody.Max, &body); !ok {
-		return
-	}
-	updated, err := s.q().UpdateWorkspaceNarrative(r.Context(), store.UpdateWorkspaceNarrativeParams{
-		ID: row.ID, Preamble: body.Preamble, Result: body.Result})
+func (a API) updateWorkspaceHistory(ctx context.Context, call apigen.UpdateWorkspaceHistoryCall) (none apigen.UpdateWorkspaceHistoryAnswer, _ error) {
+	id, err := call.ID()
+	row, err := a.row(ctx, id, err)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return none, err
 	}
-	s.answerDetail(w, r, updated)
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	updated, err := a.Reads.q().UpdateWorkspaceNarrative(ctx, store.UpdateWorkspaceNarrativeParams{ID: row.ID, Preamble: b.Preamble, Result: b.Result})
+	if err != nil {
+		return none, err
+	}
+	d, err := a.Reads.detail(ctx, updated)
+	return apigen.UpdateWorkspaceHistory200(apigen.Response13{Workspace: d}), err
 }
 
-// deskOnRow is DeskBinding.requireWorkspace, for reads too: a bound desk
-// only on a row of a repository of its project. A row whose project cannot
-// be resolved counts as another's.
-func (s *Reads) deskOnRow(w http.ResponseWriter, r *http.Request, row store.Workspace) bool {
-	if desk.MayUse(r, s.Repositories, row.RepositoryID) {
-		return true
+// row reads the row {id}, any status: a number naming a row, else 404. For
+// reads too it is DeskBinding.requireWorkspace: a bound desk only on a row of a
+// repository of its project. A row whose project cannot be resolved counts as
+// another's.
+func (a API) row(ctx context.Context, id int64, err error) (store.Workspace, error) {
+	if err != nil {
+		return store.Workspace{}, calls.NoWorkspace(err)
 	}
-	apijson.Write(w, http.StatusForbidden, apijson.Problem{Message: desk.OwnProject})
-	return false
-}
-
-type rowHandler func(w http.ResponseWriter, r *http.Request, row store.Workspace)
-
-// row reads the {id} row, any status: a number naming a row, else 404.
-func (s *Reads) row(next rowHandler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := r.PathValue("id")
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + cut(raw, 64)})
-			return
-		}
-		row, err := s.q().GetWorkspace(r.Context(), id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			apijson.Write(w, http.StatusNotFound, apijson.Problem{Message: "Workspace not found: " + raw})
-			return
-		}
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		next(w, r, row)
-	})
+	row, err := a.Reads.q().GetWorkspace(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, calls.Refuse(http.StatusNotFound, "Workspace not found: "+calls.PathText(ctx, "id"))
+	}
+	if err == nil && !desk.MayUse(ctx, a.Reads.Repositories, row.RepositoryID) {
+		err = calls.Refuse(http.StatusForbidden, desk.OwnProject)
+	}
+	return row, err
 }
 
 // --- the workspaces of work items ---
@@ -228,29 +150,13 @@ func (s *Reads) row(next rowHandler) http.Handler {
 // WorkItemWorkspace is a workspace as a work list sees it (Java
 // WorkItemWorkspaceDto): one per agent, with the agent's work item and
 // wrapper branch and its workspace's row.
-type WorkItemWorkspace struct {
-	ID             int64      `json:"id"`
-	WorkID         *string    `json:"workId"`
-	QualifiedID    *string    `json:"qualifiedId"`
-	RepositoryName string     `json:"repositoryName,omitempty"`
-	WorkspaceID    string     `json:"workspaceId"`
-	Branch         *string    `json:"branch"`
-	Status         string     `json:"status"`
-	RuntimeStatus  *string    `json:"runtimeStatus"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	ResolvedAt     *time.Time `json:"resolvedAt"`
-}
+type WorkItemWorkspace = apigen.WorkItemWorkspaceDto
 
-type workEntry struct {
-	Workspace WorkItemWorkspace `json:"workspace"`
-}
-
-// openWorkspaces is every placed ACTIVE agent, oldest first.
-func (s *Reads) openWorkspaces(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.q().ListPlacedLiveAgents(r.Context())
+// listOpenWorkspaces is every placed ACTIVE agent, oldest first.
+func (a API) listOpenWorkspaces(ctx context.Context, _ apigen.ListOpenWorkspacesCall) (none apigen.ListOpenWorkspacesAnswer, _ error) {
+	agents, err := a.Reads.q().ListPlacedLiveAgents(ctx)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return none, err
 	}
 	active := agents[:0]
 	for _, a := range agents {
@@ -258,45 +164,37 @@ func (s *Reads) openWorkspaces(w http.ResponseWriter, r *http.Request) {
 			active = append(active, a)
 		}
 	}
-	s.answerViews(w, r, active)
+	out, err := a.Reads.workspacesOf(ctx, active)
+	return apigen.ListOpenWorkspaces200(out), err
 }
 
-// workItemWorkspaces is every placed agent of one work item, by its id or
+// listWorkItemWorkspaces is every placed agent of one work item, by its id or
 // its qualified id, newest first.
-func (s *Reads) workItemWorkspaces(w http.ResponseWriter, r *http.Request) {
-	ref := strings.TrimSpace(r.PathValue("workRef"))
-	if ref == "" || len(ref) > maxRef {
-		s.answerViews(w, r, nil)
-		return
+func (a API) listWorkItemWorkspaces(ctx context.Context, call apigen.ListWorkItemWorkspacesCall) (none apigen.ListWorkItemWorkspacesAnswer, _ error) {
+	var agents []store.AgentWorktree
+	if ref := strings.TrimSpace(call.WorkRef()); ref != "" && len(ref) <= maxRef {
+		var err error
+		if agents, err = a.Reads.q().ListPlacedAgentsByWorkRef(ctx, ref); err != nil {
+			return none, err
+		}
 	}
-	agents, err := s.q().ListPlacedAgentsByWorkRef(r.Context(), ref)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.answerViews(w, r, agents)
+	out, err := a.Reads.workspacesOf(ctx, agents)
+	return apigen.ListWorkItemWorkspaces200(out), err
 }
 
-func (s *Reads) answerViews(w http.ResponseWriter, r *http.Request, agents []store.AgentWorktree) {
-	agents = s.deskAgents(r, agents)
-	views, err := s.views(r.Context(), agents)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	entries := make([]workEntry, len(views))
+func (s *Reads) workspacesOf(ctx context.Context, agents []store.AgentWorktree) (apigen.WorkItemWorkspaces, error) {
+	views, err := s.views(ctx, s.deskAgents(ctx, agents))
+	entries := make([]apigen.WorkItemWorkspaceEntry, len(views))
 	for i, v := range views {
-		entries[i] = workEntry{v}
+		entries[i] = apigen.WorkItemWorkspaceEntry{Workspace: v}
 	}
-	apijson.Write(w, http.StatusOK, struct {
-		Entries []workEntry `json:"entries"`
-	}{entries})
+	return apigen.WorkItemWorkspaces{Entries: entries}, err
 }
 
 // deskAgents keeps, for a bound desk, only the agents of repositories in its
 // project; everyone else sees all. Each repository is looked up once.
-func (s *Reads) deskAgents(r *http.Request, agents []store.AgentWorktree) []store.AgentWorktree {
-	if !desk.Bound(r) {
+func (s *Reads) deskAgents(ctx context.Context, agents []store.AgentWorktree) []store.AgentWorktree {
+	if !desk.Bound(ctx) {
 		return agents
 	}
 	allowed := map[string]bool{}
@@ -304,7 +202,7 @@ func (s *Reads) deskAgents(r *http.Request, agents []store.AgentWorktree) []stor
 	for _, a := range agents {
 		ok, seen := allowed[a.RepositoryID]
 		if !seen {
-			ok = desk.MayUse(r, s.Repositories, a.RepositoryID)
+			ok = desk.MayUse(ctx, s.Repositories, a.RepositoryID)
 			allowed[a.RepositoryID] = ok
 		}
 		if ok {
@@ -381,21 +279,14 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 // --- the pins ---
 
 // LaunchPin is one image a launch would pull.
-type LaunchPin struct {
-	Image    string `json:"image"`
-	Version  string `json:"version"`
-	Launches string `json:"launches"`
-}
+type LaunchPin = apigen.LaunchPin
 
-func (s *Reads) pins(w http.ResponseWriter, _ *http.Request) {
+func (a API) listLaunchPins(context.Context, apigen.ListLaunchPinsCall) (apigen.ListLaunchPinsAnswer, error) {
 	now := time.Now
-	if s.Now != nil {
-		now = s.Now
+	if a.Reads.Now != nil {
+		now = a.Reads.Now
 	}
-	apijson.Write(w, http.StatusOK, struct {
-		GeneratedAt time.Time   `json:"generatedAt"`
-		Pins        []LaunchPin `json:"pins"`
-	}{now().UTC(), Pins(s.ImageRepo, s.ImageVersion)})
+	return apigen.ListLaunchPins200(apigen.LaunchPins{GeneratedAt: now().UTC(), Pins: Pins(a.Reads.ImageRepo, a.Reads.ImageVersion)}), nil
 }
 
 // Pins are the images a launch by this process pulls, in image then
@@ -431,25 +322,10 @@ func RegistryRelative(repo string) string {
 
 // --- helpers ---
 
-func (s *Reads) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if httpx.CallerGone(r, err) {
-		return
-	}
-	s.log().Error("a read failed", "error", err)
-	apijson.Write(w, http.StatusInternalServerError, apijson.Problem{Message: "The request could not be completed."})
-}
-
 func utc(t *time.Time) *time.Time {
 	if t == nil {
 		return nil
 	}
 	u := t.UTC()
 	return &u
-}
-
-func cut(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
 }

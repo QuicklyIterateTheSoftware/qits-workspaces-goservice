@@ -14,7 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
@@ -71,7 +72,11 @@ func startAPI(t *testing.T) *apiServer {
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), svc.Handlers(), api.Tables...)
+	served, gate := waits.API{Service: svc}, apitest.Gate(idp.Validator())
+	apigen.RegisterWaitController(mux, served, gate, apitest.Failed)
+	apigen.RegisterAgentWaitController(mux, served, gate, apitest.Failed)
+	apigen.RegisterDeskWaitController(mux, served, gate, apitest.Failed)
+	apigen.RegisterProjectAgentWaitController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &apiServer{url: srv.URL, idp: idp, svc: svc, q: store.New(pool), items: items, repos: repos}

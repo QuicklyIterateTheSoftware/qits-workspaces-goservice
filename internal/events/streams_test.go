@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -72,8 +74,11 @@ func serve(t *testing.T) *env {
 	}}}
 	e.hub.Heartbeat = 200 * time.Millisecond
 	mux := http.NewServeMux()
-	api.Register(mux, e.idp.Validator(),
-		events.Handlers(e.hub, workspaces{}, e.procs, e.repos, slog.New(slog.NewTextHandler(io.Discard, nil))), api.Tables...)
+	served, gate := events.API{Hub: e.hub, Workspaces: workspaces{}, Processes: e.procs, Repositories: e.repos,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, apitest.Gate(e.idp.Validator())
+	apigen.RegisterGlobalEventsController(mux, served, gate, apitest.Failed)
+	apigen.RegisterWorkspaceEventsController(mux, served, gate, apitest.Failed)
+	apigen.RegisterTechnicalProcessEventsController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	e.url = srv.URL

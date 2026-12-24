@@ -1,5 +1,6 @@
-# The API of qits-workspaces. Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the
-# routes and to the roles they enforce.
+# The API of qits-workspaces. Edit by hand, then run openapigen (README.md): internal/apigen, the types
+# and routes the service is made of, is generated from it. Properties stand in the order they are sent,
+# and required says that a field is always there.
 ---
 openapi: 3.1.0
 components:
@@ -31,11 +32,16 @@ components:
       - ENDED
     AgentDto:
       type: object
+      required: [agentId, workspaceRowId, repositoryId, workId, entityId, epicId, wrapperBranch,
+        branches, state, runState, admin, harness, sessionId, entityTitle, entityStatus,
+        entityBlocked, activity, waitingSince, waitingOn, waitingOnSince, lastActivityAt,
+        createdAt, obsoleteAt, removedAt, startRefusal, startRefusedAt, waits, attention,
+        blockedAt, deskAskedAt, phase, phaseSince, phaseDetail, slot]
       properties:
         agentId:
           type: string
         workspaceRowId:
-          type: integer
+          type: [integer, "null"]
           format: int64
         repositoryId:
           type: string
@@ -45,9 +51,9 @@ components:
         workId:
           type: string
         entityId:
-          type: string
+          type: [string, "null"]
         epicId:
-          type: string
+          type: [string, "null"]
         wrapperBranch:
           type: string
         branches:
@@ -64,62 +70,72 @@ components:
         harness:
           $ref: "#/components/schemas/AgentHarness"
         sessionId:
-          type: string
+          type: [string, "null"]
         entityTitle:
-          type: string
+          type: [string, "null"]
         entityStatus:
-          type: string
+          type: [string, "null"]
         entityBlocked:
-          type: boolean
+          type: [boolean, "null"]
         activity:
-          $ref: "#/components/schemas/AgentActivityState"
+          oneOf:
+          - $ref: "#/components/schemas/AgentActivityState"
+          - type: "null"
         waitingSince:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         waitingOn:
-          type: string
+          type: [string, "null"]
         waitingOnSince:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         messageUnheard:
           type: boolean
           description: "True while a message for the agent was not heard yet, also while it works or is
             stopped; `waitingOn` names the message only once the agent waits. Left out otherwise."
         lastActivityAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         createdAt:
           $ref: "#/components/schemas/Instant"
         obsoleteAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         removedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         startRefusal:
-          type: string
+          type: [string, "null"]
         startRefusedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         waits:
           type: array
           items:
             $ref: "#/components/schemas/WaitView"
         attention:
-          $ref: "#/components/schemas/Attention"
+          oneOf:
+          - $ref: "#/components/schemas/Attention"
+          - type: "null"
         blockedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         deskAskedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         phase:
-          $ref: "#/components/schemas/AgentPhase"
+          oneOf:
+          - $ref: "#/components/schemas/AgentPhase"
+          - type: "null"
         phaseSince:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         phaseDetail:
-          type: string
+          type: [string, "null"]
         slot:
           $ref: "#/components/schemas/AgentSlot"
         kind:
-          type: string
-          enum:
-          - WORK
-          - STANDING
-          - ADHOC
-          - PROJECT
+          $ref: "#/components/schemas/AgentKind"
         name:
           type: string
         projectId:
@@ -144,8 +160,7 @@ components:
       - type: object
         properties:
           commandId:
-            type: string
-            nullable: true
+            type: [string, "null"]
             description: "The harness's command in the daemon, to attach to. Null while none runs."
           workItems:
             type: array
@@ -153,7 +168,7 @@ components:
               $ref: "#/components/schemas/AdhocWorkItem"
           workspace:
             $ref: "#/components/schemas/AdhocWorkspace"
-        required: [workItems, workspace]
+        required: [commandId, workItems, workspace]
     AdhocAgentList:
       type: object
       required: [agents]
@@ -174,7 +189,8 @@ components:
           type: string
     AdhocWorkspace:
       type: object
-      required: [id, workspaceId, runtimeStatus, daemonConnected, imageVersion, daemonOutdated]
+      required: [id, workspaceId, leaseId, runtimeStatus, runtimeError, host, daemonConnected,
+        daemonVersion, imageVersion, daemonOutdated]
       properties:
         id:
           type: integer
@@ -184,23 +200,19 @@ components:
           type: string
           description: "The label, such as ws-18."
         leaseId:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: "The lease to claim at qits-system. Null while the workspace is stopped."
         runtimeStatus:
           $ref: "#/components/schemas/WorkspaceRuntimeStatus"
           description: "QUEUED: the lease waits to be claimed. PROVISIONING: claimed, its daemon is not ready. RUNNING: ready. STOPPED or FAILED: start an agent to get a new lease."
         runtimeError:
-          type: string
-          nullable: true
+          type: [string, "null"]
         host:
-          type: string
-          nullable: true
+          type: [string, "null"]
         daemonConnected:
           type: boolean
         daemonVersion:
-          type: string
-          nullable: true
+          type: [string, "null"]
           description: "The connected daemon's release, as its hello said. Null when no daemon is connected, or it said none."
         imageVersion:
           type: string
@@ -243,6 +255,8 @@ components:
           type: string
           description: "The work item the agent starts on, by its id or qualified id. It is not assigned to the agent."
         harness:
+          # Refused in the service's own words, after the ids.
+          x-qits-raw: true
           $ref: "#/components/schemas/AgentHarness"
     AvailableHarnesses:
       type: object
@@ -268,29 +282,40 @@ components:
       type: object
       properties:
         label:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "What the holder waits on, in a few words: the platform shows it as `waiting on <label>`.
             Default: a text made from what the wait is on."
         selection:
+          # Checked by the grammar of selections, in its words.
+          x-qits-raw: true
           $ref: "#/components/schemas/EventSelection"
-          type: object
         timeout:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "Close the wait and wake the holder after this long, if nothing fitted: 30m, 2h, 1h30m, 1d or
             ISO-8601 (PT2H). Default: 8h; at most 24h. A timer needs one."
           examples:
           - 2h
         branch:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "Wait on this branch's delivery, by its whole name: ticket/qits-123."
           examples:
           - ticket/qits-123
         repository:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "With `branch`: only this repository's delivery, by name. Default:\
             \ every repository that knows the branch, by their least advanced step\
             \ (`everywhere`)."
         until:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           enum: [joined, released, live, failed]
           description: "With `branch`, what to wait for: joined (in a release request), released (tagged), live (deployed,
@@ -298,11 +323,15 @@ components:
           examples:
           - live
         releaseRequest:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12) or its whole uuid."
           examples:
           - qits-ci-service-rr-12
         workItem:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "Wait on this work item to reach one of `statuses`: its id (qits-123)."
           examples:
@@ -314,24 +343,33 @@ components:
           description: "With `workItem`, a status to wait for: a word of the item's lifecycle, such as VERIFIED, DONE or
             DROPPED for a ticket, RESOLVED or OBSOLETE for an issue. The wait fires on whichever is reached first."
         agent:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
         desk:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default: the holder the caller's token belongs to."
         work:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           description: "The work item the wait is held for (qits-123, or its id): an EPIC or a TICKET. Only a project's
             long-running agent holds a wait for an item, and always for one. Default: `workItem`, or the <id> of a
             `branch` ticket/<id> or epic/<id>."
         project:
+          # A number or a boolean is taken for its text, as Jackson took it.
+          x-qits-raw: true
           type: string
           deprecated: true
           description: "Ignored: a branch wait is not scoped by project. Narrow it with `repository`."
     DeclaredWait:
       allOf:
-      - $ref: "#/components/schemas/ProjectAgentWaitView"
+      - $ref: "#/components/schemas/HeldWait"
       - type: object
+        required: [note]
         properties:
           note:
             type: string
@@ -376,16 +414,12 @@ components:
           type: boolean
     MeDto:
       type: object
+      required: [id, kind]
       properties:
         id:
           type: string
         kind:
-          type: string
-          enum:
-          - WORK
-          - STANDING
-          - ADHOC
-          - PROJECT
+          $ref: "#/components/schemas/AgentKind"
         project:
           type: string
         projectId:
@@ -403,6 +437,8 @@ components:
       - context
       properties:
         kind:
+          # Refused with the agent's name.
+          x-qits-raw: true
           type: string
           enum:
           - desk-delivery
@@ -433,6 +469,8 @@ components:
         description:
           type: string
         state:
+          # Refused with the agent's name.
+          x-qits-raw: true
           type: string
           enum:
           - RUNNING
@@ -461,6 +499,8 @@ components:
             $ref: "#/components/schemas/ProjectAgent"
     ProjectAgentView:
       type: object
+      required: [agentId, name, surface, runState, sessionId, commandId, tokenSubject,
+        workspaceRowId, activity, waitingSince, messageUnheard, startRefusal]
       properties:
         agentId:
           type: string
@@ -469,44 +509,43 @@ components:
         surface:
           type: string
         runState:
-          type: string
+          $ref: "#/components/schemas/AgentRunState"
         sessionId:
-          type: string
+          type: [string, "null"]
         commandId:
-          type: string
+          type: [string, "null"]
         tokenSubject:
-          type: string
+          type: [string, "null"]
           description: Who it is at qits-idp; the token itself is never answered
         workspaceRowId:
-          type: integer
+          type: [integer, "null"]
           format: int64
         activity:
-          type: string
           description: "What its harness does, as its daemon reports it"
-          enum:
-          - IDLE
-          - BUSY
-          - WAITING
-          - ENDED
+          oneOf:
+          - $ref: "#/components/schemas/AgentActivityState"
+          - type: "null"
         waitingSince:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         messageUnheard:
           type: boolean
           description: Its session has not taken everything it was told yet
         startRefusal:
-          type: string
+          type: [string, "null"]
     ProjectAgentAnswer:
       type: object
+      required: [agentId, sessionId, text, at]
       properties:
         agentId:
           type: string
         sessionId:
-          type: string
+          type: [string, "null"]
         text:
-          type: string
+          type: [string, "null"]
           description: "What it said since its last prompt; null while there is nothing"
         at:
-          type: string
+          type: [string, "null"]
           description: When the last of it came
     AgentHarness:
       type: string
@@ -521,6 +560,13 @@ components:
           type: string
           pattern: "^/[A-Za-z0-9/._-]+$"
           description: The image's absolute path in the agent's container.
+    AgentKind:
+      type: string
+      enum:
+      - WORK
+      - STANDING
+      - ADHOC
+      - PROJECT
     AgentLaunch:
       type: string
       enum:
@@ -563,34 +609,37 @@ components:
     ApiError:
       description: "The error envelope: a message, plus a reason or a code on a 409."
       type: object
+      required: [message]
       properties:
         message:
           type: string
           description: "What went wrong, in words. Always present."
+        code:
+          type: string
+          description: "The refusal's own name, where it has one (e.g. TARGET_UNAVAILABLE).\
+            \ Absent otherwise."
         reason:
           $ref: "#/components/schemas/Reason"
           description: "Which refusal this is. Present on the 409s the release and\
             \ integrate flows raise, absent on every other error. A value a client\
             \ does not recognise is shown as the message verbatim."
-          type: string
         conflicts:
           type: array
           items:
             type: string
           description: The conflicted paths. Present only for CONFLICT and MERGE_CONFLICT.
-        code:
-          type: string
-          description: "The refusal's own name, where it has one (e.g. TARGET_UNAVAILABLE).\
-            \ Absent otherwise."
     ArchivedSessionDto:
       type: object
+      required: [sessionId, startedAt, endedAt, messageCount, subagents]
       properties:
         sessionId:
           type: string
         startedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         endedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         messageCount:
           type: integer
           format: int32
@@ -600,18 +649,20 @@ components:
             $ref: "#/components/schemas/ArchivedSubagentDto"
     ArchivedSubagentDto:
       type: object
+      required: [agentId, agentType, description, messageCount]
       properties:
         agentId:
           type: string
         agentType:
-          type: string
+          type: [string, "null"]
         description:
-          type: string
+          type: [string, "null"]
         messageCount:
           type: integer
           format: int32
     Attention:
       type: object
+      required: [code, reason, since, waitId]
       properties:
         code:
           type: string
@@ -623,13 +674,15 @@ components:
           - TARGET_LOGIN_ABSENT
           - MESSAGE_UNHEARD
         reason:
-          type: string
+          type: [string, "null"]
         since:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         waitId:
-          type: string
+          type: [string, "null"]
     Branch:
       type: object
+      required: [repositoryId, branch, sha, pushedAt]
       properties:
         repositoryId:
           type: string
@@ -639,11 +692,13 @@ components:
         branch:
           type: string
         sha:
-          type: string
+          type: [string, "null"]
         pushedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     BranchSweepReport:
       type: object
+      required: [dryRun, repositoriesExamined, branchesExamined, removed, errors]
       properties:
         dryRun:
           type: boolean
@@ -661,6 +716,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SweepError"
+    Captured:
+      type: object
+      required: [work]
+      properties:
+        work:
+          $ref: "#/components/schemas/CapturedWork"
+    CapturedWork:
+      type: object
+      required: [qualifiedId]
+      properties:
+        qualifiedId:
+          type: string
+          description: "The ticket's qualified id (qits-123)."
     CleanupBranchRequest:
       type: object
       required:
@@ -686,7 +754,7 @@ components:
           description: "The work item: its qualified id (qits-123)."
           pattern: \S
         entityId:
-          type: string
+          type: [string, "null"]
           description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
         kind:
           type: string
@@ -695,10 +763,14 @@ components:
         admin:
           type: boolean
         harness:
+          # Refused in the service's own words, after the ids.
+          x-qits-raw: true
           $ref: "#/components/schemas/AgentHarness"
         instruction:
-          type: string
+          type: [string, "null"]
     CreateProjectAgentWaitRequest:
+      # Read as a DeclareWaitRequest, which has these fields and more.
+      x-qits-raw: true
       type: object
       properties:
         label:
@@ -707,7 +779,6 @@ components:
             \ line, or `timer until <expiresAt>` for a timer"
         selection:
           $ref: "#/components/schemas/EventSelection"
-          type: object
         timeout:
           type: string
           description: "ISO-8601; none = the platform's ceiling of 8 hours; at most\
@@ -758,6 +829,8 @@ components:
           examples:
           - qits-ci-service-rr-12
     CreateWaitRequest:
+      # Read as a DeclareWaitRequest, which has these fields and more.
+      x-qits-raw: true
       type: object
       properties:
         label:
@@ -766,7 +839,6 @@ components:
             \ line, or `timer until <expiresAt>` for a timer"
         selection:
           $ref: "#/components/schemas/EventSelection"
-          type: object
         timeout:
           type: string
           description: "ISO-8601; none = the platform's ceiling of 8 hours; at most\
@@ -824,9 +896,10 @@ components:
           type: boolean
     Delivery:
       type: object
+      required: [agentId, delivered, launched, resumed, detail]
       properties:
         agentId:
-          type: string
+          type: [string, "null"]
         delivered:
           type: boolean
         launched:
@@ -848,6 +921,7 @@ components:
           type: string
     Dispatch:
       type: object
+      required: [agent, fresh, agentLaunch, agentIdentity]
       properties:
         agent:
           $ref: "#/components/schemas/AgentDto"
@@ -856,7 +930,7 @@ components:
         agentLaunch:
           $ref: "#/components/schemas/AgentLaunch"
         agentIdentity:
-          type: string
+          type: [string, "null"]
     DispatchAgentRequest:
       type: object
       required:
@@ -876,45 +950,51 @@ components:
           description: "The work item: its qualified id (qits-123)."
           pattern: \S
         entityId:
-          type: string
+          type: [string, "null"]
           description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
         entityTitle:
-          type: string
+          type: [string, "null"]
         entityStatus:
-          type: string
+          type: [string, "null"]
         entityBlocked:
           type: boolean
         ticketId:
-          type: string
+          type: [string, "null"]
           description: "The ticket: its qualified id (qits-123)."
         epicId:
-          type: string
+          type: [string, "null"]
           description: "The epic: its qualified id (qits-123)."
         admin:
           type: boolean
         harness:
+          # Refused in the service's own words, after the ids.
+          x-qits-raw: true
           $ref: "#/components/schemas/AgentHarness"
         instruction:
-          type: string
+          type: [string, "null"]
     EntityMark:
       type: object
+      required: [agentId, applied]
       properties:
         agentId:
-          type: string
+          type: [string, "null"]
         applied:
           type: boolean
     Entry:
       type: object
+      required: [agent]
       properties:
         agent:
           $ref: "#/components/schemas/AgentDto"
     Entry1:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceDto"
     Entry2:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceHistoryDto"
@@ -963,15 +1043,17 @@ components:
       - 2022-03-10T16:15:50Z
     Interrupt:
       type: object
+      required: [agentId, interrupted, detail]
       properties:
         agentId:
           type: string
         interrupted:
           type: boolean
         detail:
-          type: string
+          type: [string, "null"]
     LaunchPin:
       type: object
+      required: [image, version, launches]
       properties:
         image:
           type: string
@@ -981,6 +1063,7 @@ components:
           type: string
     LaunchPins:
       type: object
+      required: [generatedAt, pins]
       properties:
         generatedAt:
           $ref: "#/components/schemas/Instant"
@@ -1000,9 +1083,9 @@ components:
         blocked:
           type: boolean
         blockSource:
-          type: string
+          type: [string, "null"]
         blockedBy:
-          type: string
+          type: [string, "null"]
     MarkEntityRequest:
       type: object
       required:
@@ -1014,15 +1097,17 @@ components:
           description: "The work item: its qualified id (qits-123)."
           pattern: \S
         title:
-          type: string
+          type: [string, "null"]
         status:
-          type: string
+          type: [string, "null"]
         blocked:
+          # Refused in words when it is missing.
+          x-qits-raw: true
           type: boolean
         blockSource:
-          type: string
+          type: [string, "null"]
         blockedBy:
-          type: string
+          type: [string, "null"]
     MergeBranchRequest:
       type: object
       required:
@@ -1045,6 +1130,7 @@ components:
             $ref: "#/components/schemas/InstalledPlugin"
     ProjectAgentWaitList:
       type: object
+      required: [waits]
       properties:
         waits:
           type: array
@@ -1052,72 +1138,80 @@ components:
             $ref: "#/components/schemas/ProjectAgentWaitView"
     ProjectAgentWaitView:
       type: object
+      required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
+        subjectStateAt, subjectExpectedBy, subjectError, brokenReason, work]
       properties:
         id:
           type: string
         agentId:
-          type: string
+          type: [string, "null"]
         label:
           type: string
         selection:
+          # As it is stored: the text itself where it is no JSON, null for a timer.
+          x-qits-raw: true
           $ref: "#/components/schemas/EventSelection"
-          type: object
         state:
           $ref: "#/components/schemas/AgentWaitState"
         createdAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           $ref: "#/components/schemas/Instant"
         expiresAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: "When it times out: the timeout it asked for, else the platform's\
             \ ceiling of 8 h"
-          type: string
+          type: [string, "null"]
+          format: date-time
         matchedEventId:
-          type: string
+          type: [string, "null"]
         closedAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          type: [string, "null"]
+          format: date-time
         subjectKind:
-          type: string
-          description: "What the selection waits on; TIMER for a timer, whose selection\
-            \ is null"
-          enum:
-          - RELEASE_REQUEST
-          - CI_RUN
-          - WORK_ITEM
-          - COMMENTS
-          - BRANCH
-          - OTHER
-          - TIMER
+          oneOf:
+          - $ref: "#/components/schemas/WaitSubjectKind"
+          - type: "null"
+          description: "What the selection waits on; TIMER for a timer (qits-2309), whose selection is null"
         subjectRef:
-          type: string
+          type: [string, "null"]
           description: The subject's id as the selection names it; null for OTHER
             and TIMER
         subjectQualifiedId:
-          type: string
+          type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run"
         targetStates:
-          type: array
+          type: [array, "null"]
           items:
             type: string
           description: The states the selection waits for; empty when it names none
         subjectState:
-          type: string
+          type: [string, "null"]
           description: The subject's last known state
         subjectStateAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: When that state was seen to begin
-          type: string
+          type: [string, "null"]
+          format: date-time
         subjectExpectedBy:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: "Runs only: when the run should have finished"
-          type: string
+          type: [string, "null"]
+          format: date-time
         subjectError:
-          type: string
+          type: [string, "null"]
           description: The last failure to look the subject up
         brokenReason:
-          type: string
+          type: [string, "null"]
           description: Why the wait is BROKEN; null in every other state
         work:
-          type: string
+          type: [string, "null"]
           description: "The work item the wait is held for, by its qualified id; only of a project's agent"
           examples:
           - qits-123
@@ -1185,6 +1279,7 @@ components:
         - oldTokenDeleted
     Resolution:
       type: object
+      required: [resolved, agentIds]
       properties:
         resolved:
           type: boolean
@@ -1208,6 +1303,7 @@ components:
           type: string
     Response:
       type: object
+      required: [lines]
       properties:
         lines:
           type: array
@@ -1215,6 +1311,7 @@ components:
             type: string
     Response1:
       type: object
+      required: [sessions]
       properties:
         sessions:
           type: array
@@ -1222,18 +1319,21 @@ components:
             $ref: "#/components/schemas/ArchivedSessionDto"
     Response10:
       type: object
+      required: [workspace, technicalProcessId]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceDto"
         technicalProcessId:
-          type: string
+          type: [string, "null"]
     Response11:
       type: object
+      required: [success]
       properties:
         success:
           type: boolean
     Response12:
       type: object
+      required: [agents]
       properties:
         agents:
           type: array
@@ -1241,11 +1341,13 @@ components:
             $ref: "#/components/schemas/AgentDto"
     Response13:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceHistoryDetailDto"
     Response14:
       type: object
+      required: [entries]
       properties:
         entries:
           type: array
@@ -1253,11 +1355,13 @@ components:
             $ref: "#/components/schemas/Entry2"
     Response15:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceHistoryDetailDto"
     Response16:
       type: object
+      required: [id, mimeType, label, source, createdAt]
       properties:
         id:
           type: string
@@ -1271,6 +1375,7 @@ components:
           $ref: "#/components/schemas/Instant"
     Response17:
       type: object
+      required: [attachments]
       properties:
         attachments:
           type: array
@@ -1278,16 +1383,19 @@ components:
             $ref: "#/components/schemas/WorkspacePromptAttachmentDataDto"
     Response18:
       type: object
+      required: [draft]
       properties:
         draft:
           $ref: "#/components/schemas/WorkspacePromptDraftDto"
     Response19:
       type: object
+      required: [draft]
       properties:
         draft:
           $ref: "#/components/schemas/WorkspacePromptDraftDto"
     Response2:
       type: object
+      required: [agents]
       properties:
         agents:
           type: array
@@ -1295,11 +1403,13 @@ components:
             $ref: "#/components/schemas/AgentDto"
     Response3:
       type: object
+      required: [technicalProcessId]
       properties:
         technicalProcessId:
-          type: string
+          type: [string, "null"]
     Response4:
       type: object
+      required: [entries]
       properties:
         entries:
           type: array
@@ -1307,33 +1417,37 @@ components:
             $ref: "#/components/schemas/Entry"
     Response5:
       type: object
+      required: [commitHash, hasConflicts, output, cleanedUp]
       properties:
         commitHash:
-          type: string
+          type: [string, "null"]
         hasConflicts:
           type: boolean
         output:
-          type: string
+          type: [string, "null"]
         cleanedUp:
           type: boolean
     Response6:
       type: object
+      required: [success]
       properties:
         success:
           type: boolean
     Response7:
       type: object
+      required: [workspace, technicalProcessId, affectedAgentIds]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceDto"
         technicalProcessId:
-          type: string
+          type: [string, "null"]
         affectedAgentIds:
           type: array
           items:
             type: string
     Response8:
       type: object
+      required: [entries]
       properties:
         entries:
           type: array
@@ -1341,6 +1455,7 @@ components:
             $ref: "#/components/schemas/Entry1"
     Response9:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkspaceDto"
@@ -1349,18 +1464,20 @@ components:
       description: Either `text`, or `content` with its `serializedPrompt`.
       properties:
         text:
-          type: string
+          type: [string, "null"]
           description: The draft's text. The service makes `content` and `serializedPrompt` of it.
         content:
-          type: string
+          type: [string, "null"]
           description: "The prompt editor's state, a JSON document of its own."
         serializedPrompt:
-          type: string
+          type: [string, "null"]
           description: The prompt that `content` stands for.
     SweepBranchesRequest:
       type: object
       properties:
         dryRun:
+          # Refused in words when it is missing: a sweep deletes.
+          x-qits-raw: true
           type: boolean
         repositories:
           type: array
@@ -1375,11 +1492,12 @@ components:
       - repositories
     SweepError:
       type: object
+      required: [repositoryId, branch, error]
       properties:
         repositoryId:
           type: string
         branch:
-          type: string
+          type: [string, "null"]
         error:
           type: string
     SweepRepository:
@@ -1393,9 +1511,10 @@ components:
           type: string
     SweptBranch:
       type: object
+      required: [repositoryName, branch]
       properties:
         repositoryName:
-          type: string
+          type: [string, "null"]
         branch:
           type: string
     UUID:
@@ -1406,11 +1525,107 @@ components:
       type: object
       properties:
         preamble:
-          type: string
+          type: [string, "null"]
         result:
+          type: [string, "null"]
+    HeldWait:
+      description: "A wait as its holder's own API shows it: an agent's or a desk's has subjectId, that of a project's long-running agent has work."
+      type: object
+      required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
+        subjectStateAt, subjectExpectedBy, subjectError, brokenReason]
+      properties:
+        id:
           type: string
+        agentId:
+          type: [string, "null"]
+        label:
+          type: string
+        selection:
+          # As it is stored: the text itself where it is no JSON, null for a timer.
+          x-qits-raw: true
+          $ref: "#/components/schemas/EventSelection"
+        state:
+          $ref: "#/components/schemas/AgentWaitState"
+        createdAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          $ref: "#/components/schemas/Instant"
+        expiresAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          description: "When it times out: the timeout it asked for, else the platform's\
+            \ ceiling of 8 h"
+          type: [string, "null"]
+          format: date-time
+        matchedEventId:
+          type: [string, "null"]
+        closedAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          type: [string, "null"]
+          format: date-time
+        subjectKind:
+          oneOf:
+          - $ref: "#/components/schemas/WaitSubjectKind"
+          - type: "null"
+          description: "What the selection waits on; TIMER for a timer (qits-2309), whose selection is null"
+        subjectRef:
+          type: [string, "null"]
+          description: The subject's id as the selection names it; null for OTHER
+            and TIMER
+        subjectId:
+          # Absent, null and a value are three things.
+          x-qits-raw: true
+          type: [string, "null"]
+          description: "The subject's uuid, once resolved"
+        subjectQualifiedId:
+          type: [string, "null"]
+          description: "The subject's qualified id, once resolved; null for a run"
+        targetStates:
+          type: [array, "null"]
+          items:
+            type: string
+          description: The states the selection waits for; empty when it names none
+        subjectState:
+          type: [string, "null"]
+          description: The subject's last known state
+        subjectStateAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          description: When that state was seen to begin
+          type: [string, "null"]
+          format: date-time
+        subjectExpectedBy:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          description: "Runs only: when the run should have finished"
+          type: [string, "null"]
+          format: date-time
+        subjectError:
+          type: [string, "null"]
+          description: The last failure to look the subject up
+        brokenReason:
+          type: [string, "null"]
+          description: Why the wait is BROKEN; null in every other state
+        work:
+          # Absent, null and a value are three things.
+          x-qits-raw: true
+          type: [string, "null"]
+          description: "The work item the wait is held for, by its qualified id; only of a project's agent"
+          examples:
+          - qits-123
+    HeldWaits:
+      type: object
+      required: [waits]
+      properties:
+        waits:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeldWait"
     WaitList:
       type: object
+      required: [waits]
       properties:
         waits:
           type: array
@@ -1524,108 +1739,131 @@ components:
       type: string
       description: A hash of the tree's paths. A listing and a detection with one hash are of one
         tree.
+    WaitSubjectKind:
+      type: string
+      enum:
+      - RELEASE_REQUEST
+      - CI_RUN
+      - WORK_ITEM
+      - COMMENTS
+      - BRANCH
+      - OTHER
+      - TIMER
     WaitView:
       type: object
+      required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
+        closedAt, subjectKind, subjectRef, subjectId, subjectQualifiedId, targetStates,
+        subjectState, subjectStateAt, subjectExpectedBy, subjectError, brokenReason]
       properties:
         id:
           type: string
         agentId:
-          type: string
+          type: [string, "null"]
         label:
           type: string
         selection:
+          # As it is stored: the text itself where it is no JSON, null for a timer.
+          x-qits-raw: true
           $ref: "#/components/schemas/EventSelection"
-          type: object
         state:
           $ref: "#/components/schemas/AgentWaitState"
         createdAt:
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           $ref: "#/components/schemas/Instant"
         expiresAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: "When it times out: the timeout it asked for, else the platform's\
             \ ceiling of 8 h; never null on a wait declared since qits-1961"
-          type: string
+          type: [string, "null"]
+          format: date-time
         matchedEventId:
-          type: string
+          type: [string, "null"]
         closedAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
+          type: [string, "null"]
+          format: date-time
         subjectKind:
-          type: string
-          description: "What the selection waits on; TIMER for a timer (qits-2309),\
-            \ whose selection is null"
-          enum:
-          - RELEASE_REQUEST
-          - CI_RUN
-          - WORK_ITEM
-          - COMMENTS
-          - BRANCH
-          - OTHER
-          - TIMER
+          oneOf:
+          - $ref: "#/components/schemas/WaitSubjectKind"
+          - type: "null"
+          description: "What the selection waits on; TIMER for a timer (qits-2309), whose selection is null"
         subjectRef:
-          type: string
+          type: [string, "null"]
           description: The subject's id as the selection names it; null for OTHER
             and TIMER
         subjectId:
-          type: string
+          type: [string, "null"]
           description: "The subject's uuid, once resolved"
         subjectQualifiedId:
-          type: string
+          type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run"
         targetStates:
-          type: array
+          type: [array, "null"]
           items:
             type: string
           description: The states the selection waits for; empty when it names none
         subjectState:
-          type: string
+          type: [string, "null"]
           description: The subject's last known state
         subjectStateAt:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: When that state was seen to begin
-          type: string
+          type: [string, "null"]
+          format: date-time
         subjectExpectedBy:
-          $ref: "#/components/schemas/Instant"
+          # Written with 0, 3, 6 or 9 digits of the second by /waits, as Java does, and as Go does on an agent.
+          x-qits-raw: true
           description: "Runs only: when the run should have finished"
-          type: string
+          type: [string, "null"]
+          format: date-time
         subjectError:
-          type: string
+          type: [string, "null"]
           description: The last failure to look the subject up
         brokenReason:
-          type: string
+          type: [string, "null"]
           description: "Why the wait is BROKEN: its subject, looked up, can no longer\
             \ reach what it waits for; null in every other state"
     WorkItemWorkspaceDto:
       type: object
+      required: [id, workId, qualifiedId, workspaceId, branch, status, runtimeStatus, createdAt,
+        resolvedAt]
       properties:
         id:
           type: integer
           format: int64
         workId:
-          type: string
+          type: [string, "null"]
         qualifiedId:
-          type: string
+          type: [string, "null"]
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
         workspaceId:
           type: string
         branch:
-          type: string
+          type: [string, "null"]
         status:
           type: string
         runtimeStatus:
-          type: string
+          type: [string, "null"]
         createdAt:
           $ref: "#/components/schemas/Instant"
         resolvedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     WorkItemWorkspaceEntry:
       type: object
+      required: [workspace]
       properties:
         workspace:
           $ref: "#/components/schemas/WorkItemWorkspaceDto"
     WorkItemWorkspaces:
       type: object
+      required: [entries]
       properties:
         entries:
           type: array
@@ -1633,6 +1871,11 @@ components:
             $ref: "#/components/schemas/WorkItemWorkspaceEntry"
     WorkspaceDto:
       type: object
+      required: [id, workspaceId, parent, branch, repositoryMainBranch, ahead, behind,
+        conflictsWithParent, status, runtimeStatus, runtimeError, clean, agentActivity, preamble,
+        result, createdAt, resolvedAt, daemonConnectedAt, daemonVersion, daemonBuildTime,
+        daemonOutdated, admin, placement, leaseId, targetId, oomKills, oomScope, queuedAt,
+        affectedAgentIds]
       properties:
         id:
           type: integer
@@ -1640,11 +1883,11 @@ components:
         workspaceId:
           type: string
         parent:
-          type: string
+          type: [string, "null"]
         branch:
-          type: string
+          type: [string, "null"]
         repositoryMainBranch:
-          type: string
+          type: [string, "null"]
         ahead:
           type: integer
           format: int32
@@ -1658,43 +1901,53 @@ components:
         runtimeStatus:
           $ref: "#/components/schemas/WorkspaceRuntimeStatus"
         runtimeError:
-          type: string
+          type: [string, "null"]
         clean:
-          type: boolean
+          type: [boolean, "null"]
         agentActivity:
-          $ref: "#/components/schemas/AgentActivityState"
+          oneOf:
+          - $ref: "#/components/schemas/AgentActivityState"
+          - type: "null"
         preamble:
-          type: string
+          type: [string, "null"]
         result:
-          type: string
+          type: [string, "null"]
         createdAt:
           $ref: "#/components/schemas/Instant"
         resolvedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         daemonConnectedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         daemonVersion:
-          type: string
+          type: [string, "null"]
         daemonBuildTime:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         daemonOutdated:
-          type: boolean
+          type: [boolean, "null"]
         admin:
           type: boolean
           description: "True for an ad-hoc workspace made for admin agents; no other agent joins it."
         placement:
           $ref: "#/components/schemas/WorkspacePlacement"
         leaseId:
-          $ref: "#/components/schemas/UUID"
+          oneOf:
+          - $ref: "#/components/schemas/UUID"
+          - type: "null"
         targetId:
-          $ref: "#/components/schemas/UUID"
+          oneOf:
+          - $ref: "#/components/schemas/UUID"
+          - type: "null"
         oomKills:
-          type: integer
+          type: [integer, "null"]
           format: int64
         oomScope:
-          type: string
+          type: [string, "null"]
         queuedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         affectedAgentIds:
           type: array
           items:
@@ -1710,19 +1963,20 @@ components:
           description: "The leading person's machine, once it claimed the lease. Ad-hoc workspaces only."
     WorkspaceEventDto:
       type: object
+      required: [type, branch, parent, target, commit, note, at]
       properties:
         type:
           $ref: "#/components/schemas/WorkspaceEventType"
         branch:
-          type: string
+          type: [string, "null"]
         parent:
-          type: string
+          type: [string, "null"]
         target:
-          type: string
+          type: [string, "null"]
         commit:
-          type: string
+          type: [string, "null"]
         note:
-          type: string
+          type: [string, "null"]
         at:
           $ref: "#/components/schemas/Instant"
     WorkspaceEventType:
@@ -1735,6 +1989,8 @@ components:
       - ABANDONED
     WorkspaceHistoryDetailDto:
       type: object
+      required: [id, workspaceId, parent, status, preamble, result, createdAt, resolvedAt, events,
+        placement]
       properties:
         id:
           type: integer
@@ -1742,17 +1998,18 @@ components:
         workspaceId:
           type: string
         parent:
-          type: string
+          type: [string, "null"]
         status:
           $ref: "#/components/schemas/WorkspaceStatus"
         preamble:
-          type: string
+          type: [string, "null"]
         result:
-          type: string
+          type: [string, "null"]
         createdAt:
           $ref: "#/components/schemas/Instant"
         resolvedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         events:
           type: array
           items:
@@ -1761,6 +2018,7 @@ components:
           $ref: "#/components/schemas/WorkspacePlacement"
     WorkspaceHistoryDto:
       type: object
+      required: [id, workspaceId, parent, status, createdAt, resolvedAt]
       properties:
         id:
           type: integer
@@ -1768,13 +2026,14 @@ components:
         workspaceId:
           type: string
         parent:
-          type: string
+          type: [string, "null"]
         status:
           $ref: "#/components/schemas/WorkspaceStatus"
         createdAt:
           $ref: "#/components/schemas/Instant"
         resolvedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     WorkspacePlacement:
       type: string
       enum:
@@ -1782,6 +2041,7 @@ components:
       - TARGET
     WorkspacePromptAttachmentDataDto:
       type: object
+      required: [id, mimeType, label, source, createdAt, dataBase64]
       properties:
         id:
           type: string
@@ -1797,21 +2057,24 @@ components:
           type: string
     WorkspacePromptDraftDto:
       type: object
+      required: [content, serializedPrompt, promptVersion, lastRunAt, lastRunPromptVersion,
+        lastRunCommandId, updatedAt]
       properties:
         content:
           type: string
         serializedPrompt:
-          type: string
+          type: [string, "null"]
         promptVersion:
           type: integer
           format: int64
         lastRunAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         lastRunPromptVersion:
-          type: integer
+          type: [integer, "null"]
           format: int64
         lastRunCommandId:
-          type: string
+          type: [string, "null"]
         updatedAt:
           $ref: "#/components/schemas/Instant"
     WorkspaceRuntimeStatus:
@@ -1912,6 +2175,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Adhoc Controller
       security:
@@ -1953,6 +2222,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Adhoc Controller
       security:
@@ -2004,6 +2279,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Adhoc Controller
       security:
@@ -2098,6 +2379,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Adhoc Controller
       security:
@@ -2204,6 +2491,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Dispatch
       tags:
       - Agent Dispatch Controller
@@ -2247,6 +2552,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Blocked
       tags:
       - Agent Dispatch Controller
@@ -2295,6 +2618,30 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Deliver
       tags:
       - Agent Dispatch Controller
@@ -2339,6 +2686,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Entity
       tags:
       - Agent Dispatch Controller
@@ -2385,6 +2750,24 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: References
       tags:
       - Agent Dispatch Controller
@@ -2462,6 +2845,18 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -2508,6 +2903,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Create
       tags:
       - Agent Controller
@@ -2584,6 +2997,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Wait Controller
       security:
@@ -2653,6 +3078,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Wait Controller
       security:
@@ -2702,6 +3139,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Wait Controller
       security:
@@ -2755,6 +3198,12 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Get
       tags:
       - Agent Controller
@@ -2794,6 +3243,12 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Active Process
       tags:
       - Agent Controller
@@ -2867,6 +3322,28 @@ paths:
           description: Not Authorized
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Discard
       tags:
       - Agent Controller
@@ -3031,6 +3508,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -3043,6 +3532,7 @@ paths:
   /workspaces/api/agents/{id}/prompt-attachments:
     get:
       operationId: listAgentPromptAttachments
+      x-qits-raw: "the images are written one by one, never held together"
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -3068,6 +3558,12 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: List
       tags:
       - Workspace Prompt Attachment Controller
@@ -3127,6 +3623,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Add
       tags:
       - Workspace Prompt Attachment Controller
@@ -3179,6 +3681,10 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "413":
           description: The image exceeds the configured limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "403":
           description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
             claim is not the agent's project. Nothing was changed.
@@ -3188,6 +3694,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Update
       tags:
       - Workspace Prompt Attachment Controller
@@ -3230,6 +3742,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Delete
       tags:
       - Workspace Prompt Attachment Controller
@@ -3242,6 +3760,7 @@ paths:
   /workspaces/api/agents/{id}/prompt-attachments/{attachmentId}/content:
     get:
       operationId: getAgentPromptAttachmentContent
+      x-qits-raw: "an image"
       parameters:
       - name: attachmentId
         in: path
@@ -3351,6 +3870,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Save
       tags:
       - Workspace Prompt Draft Controller
@@ -3387,6 +3912,12 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Get
       tags:
       - Workspace Prompt Draft Controller
@@ -3435,6 +3966,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Delete
       tags:
       - Workspace Prompt Draft Controller
@@ -3625,6 +4162,16 @@ paths:
           description: Not Authorized
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -3682,6 +4229,16 @@ paths:
           description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
             only the sessions of its token's project, unless it is
             the platform's delivery desk."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -3696,6 +4253,7 @@ paths:
     get:
       summary: "One of the agent's sessions, raw"
       operationId: getAgentTranscript
+      x-qits-raw: "a transcript is written line by line, never held whole"
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -3729,6 +4287,16 @@ paths:
           description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
             only the sessions of its token's project, unless it is
             the platform's delivery desk."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -3802,6 +4370,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -3858,6 +4432,34 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "500":
+          description: "The service or git failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Cleanup Branch
       tags:
       - Branch Controller
@@ -3918,6 +4520,28 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "500":
+          description: "The service or git failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Merge Branch
       tags:
       - Branch Controller
@@ -3982,6 +4606,30 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "500":
+          description: "The service or git failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Resolve Released Branch
       tags:
       - Branch Resolution Controller
@@ -3996,6 +4644,7 @@ paths:
     post:
       summary: File a page capture as a ticket of the repository's project
       operationId: captureWork
+      x-qits-raw: "the body may be gzip, and is counted while it inflates"
       requestBody:
         description: "The capture library's payload, plain or gzip. `identity` names the
           repository in `qits.repository.id`."
@@ -4010,13 +4659,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  work:
-                    type: object
-                    properties:
-                      qualifiedId:
-                        type: string
+                $ref: "#/components/schemas/Captured"
         "400":
           description: The payload cannot be read.
           content:
@@ -4082,6 +4725,30 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Desk Wait Controller
       security:
@@ -4141,6 +4808,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Desk Wait Controller
       security:
@@ -4187,6 +4872,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Desk Wait Controller
       security:
@@ -4198,6 +4901,7 @@ paths:
     get:
       summary: Hints of every workspace (Server-Sent Events)
       operationId: streamEvents
+      x-qits-raw: "a stream of events"
       responses:
         "200":
           description: The stream. It stays open.
@@ -4252,6 +4956,16 @@ paths:
           description: Not Authorized
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Sweep Branches
       tags:
       - Gc Controller
@@ -4289,6 +5003,28 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: List
       tags:
       - Workspace History Controller
@@ -4331,6 +5067,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Update
       tags:
       - Workspace History Controller
@@ -4360,6 +5114,16 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Get
       tags:
       - Workspace History Controller
@@ -4392,6 +5156,16 @@ paths:
           description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
             sessions of its token's project, unless it is
             the platform's delivery desk."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Agent Sessions
       tags:
       - Workspace History Controller
@@ -4404,6 +5178,7 @@ paths:
   /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript:
     get:
       operationId: getWorkspaceAgentTranscript
+      x-qits-raw: "a transcript is written line by line, never held whole"
       parameters:
       - name: id
         in: path
@@ -4429,6 +5204,16 @@ paths:
           description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
             sessions of its token's project, unless it is
             the platform's delivery desk."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Agent Transcript
       tags:
       - Workspace History Controller
@@ -4532,6 +5317,24 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Project Agent Controller
       security:
@@ -4672,6 +5475,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Project Agent Wait Controller
       security:
@@ -4715,6 +5524,7 @@ paths:
     get:
       summary: "The log of one technical process, from its first frame until it is done (Server-Sent Events)"
       operationId: streamTechnicalProcess
+      x-qits-raw: "a stream of events"
       parameters:
       - name: id
         in: path
@@ -4811,7 +5621,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ProjectAgentWaitList"
+                $ref: "#/components/schemas/HeldWaits"
         "400":
           description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; or no such state."
           content:
@@ -4832,6 +5642,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Wait Controller
       security:
@@ -4977,6 +5799,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Wait Controller
       security:
@@ -5036,7 +5870,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ProjectAgentWaitView"
+                $ref: "#/components/schemas/HeldWait"
         "400":
           description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named."
           content:
@@ -5057,6 +5891,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Wait Controller
       security:
@@ -5195,6 +6041,24 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Workspace Controller
       security:
@@ -5373,6 +6237,24 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "504":
+          description: "The previous lease did not end in time"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Delete Container
       tags:
       - Workspace Controller
@@ -5422,6 +6304,28 @@ paths:
           description: Not Authorized
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "It is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "It cannot be done now, or the name names several"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Discard
       tags:
       - Workspace Controller
@@ -5491,6 +6395,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "504":
+          description: "The previous lease did not end in time"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Ensure Container
       tags:
       - Workspace Controller
@@ -5504,6 +6414,7 @@ paths:
     get:
       summary: Hints of one workspace (Server-Sent Events)
       operationId: streamWorkspaceEvents
+      x-qits-raw: "a stream of events"
       parameters:
       - name: id
         in: path
@@ -5686,6 +6597,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "504":
+          description: "The previous lease did not end in time"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       summary: Stop Container
       tags:
       - Workspace Controller
@@ -5701,6 +6618,7 @@ paths:
       description: The daemon of the agent's slot answers. This service only checks the caller and
         passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: detectAgentFiles
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: agents files detect
@@ -5787,6 +6705,7 @@ paths:
         A daemon from before this operation answers `404` with the message `No such endpoint` and no
         `code`. Without an agent, the message is another one or there is a `code`.
       operationId: uploadAgentImage
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       parameters:
       - name: agentId
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -5866,6 +6785,7 @@ paths:
       description: The daemon of the agent's slot answers. This service only checks the caller and
         passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: listAgentFiles
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       parameters:
       - name: agentId
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -5941,6 +6861,7 @@ paths:
       description: The daemon of the agent's slot answers. This service only checks the caller and
         passes the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: readAgentFile
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: agents files read
@@ -6034,6 +6955,7 @@ paths:
       description: The slot's daemon answers. This service only checks the caller and passes
         the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: listWorkspacePlugins
+      x-qits-in-subtree: "the container proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: workspaces agents plugins list
@@ -6114,6 +7036,7 @@ paths:
       description: The slot's daemon answers. This service only checks the caller and passes
         the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: installWorkspacePlugin
+      x-qits-in-subtree: "the container proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: workspaces agents plugins install
@@ -6210,6 +7133,7 @@ paths:
       description: The slot's daemon answers. This service only checks the caller and passes
         the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: listWorkspaceHarnesses
+      x-qits-in-subtree: "the container proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: workspaces agents sign-in status
@@ -6284,6 +7208,7 @@ paths:
       description: The slot's daemon answers. This service only checks the caller and passes
         the call on. The operation is copied from the spec of qits-workspace-godaemon.
       operationId: refineWorkspacePrompt
+      x-qits-in-subtree: "the container proxy hands it on to the workspace's daemon"
       x-qits-action:
         version: 1
         command: workspaces agents refine
@@ -6368,31 +7293,6 @@ paths:
         - qits:admin-agent
         - qits:system
         - qits:agent
-  /workspaces/daemon/{id}:
-    get:
-      summary: The control socket of a workspace's daemon (WebSocket)
-      operationId: connectDaemon
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      responses:
-        "101":
-          description: The socket is open.
-        "401":
-          description: Not Authorized
-        "403":
-          description: "Not Allowed. A `qits:agent` caller reaches only the workspace its
-            token is bound to."
-      tags:
-      - Daemon
-      security:
-      - SecurityScheme:
-        - qits:system
-        - qits:agent
 x-qits-action-groups:
   agents:
     summary: "The platform's agents: list them, show one, prompt, interrupt, stop or restart it,
@@ -6442,6 +7342,12 @@ x-qits-subtrees:
     get:
       operationId: probes
       x-qits-open: Health probes and this document.
+  # The control socket of a workspace's daemon, a WebSocket.
+  /workspaces/daemon/{id}:
+    get:
+      operationId: connectDaemon
+      security:
+      - SecurityScheme: [qits:system, qits:agent]
   /workspaces/daemon/stream/:
     get:
       operationId: dialBackDaemonStream

@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
@@ -68,8 +70,8 @@ func (h *hints) topics() []string {
 	return append([]string(nil), h.seen...)
 }
 
-func options(env *lt.Env, st *transcripthost.Store, h *hints) sessionapi.Options {
-	return sessionapi.Options{DB: env.Service.DB, Transcripts: st, Repositories: env.Repos,
+func options(env *lt.Env, st *transcripthost.Store, h *hints) sessionapi.API {
+	return sessionapi.API{DB: env.Service.DB, Transcripts: st, Repositories: env.Repos,
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Prompts: &prompts.Service{DB: env.Service.DB, Hint: h.hint}}
 }
@@ -84,7 +86,31 @@ func start(t *testing.T) *server {
 	}
 	h := &hints{}
 	mux := http.NewServeMux()
-	api.Register(mux, idp.Validator(), sessionapi.Handlers(options(env, st, h)), api.Tables...)
+	// The operations of a tag that other packages serve.
+	type agentOthers struct {
+		apigen.AgentControllerEndpoints
+	}
+	type projectOthers struct {
+		apigen.ProjectAgentControllerEndpoints
+	}
+	type historyOthers struct {
+		apigen.WorkspaceHistoryControllerEndpoints
+	}
+	served, gate := options(env, st, h), apitest.Gate(idp.Validator())
+	apigen.RegisterAgentController(mux, struct {
+		sessionapi.API
+		agentOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterProjectAgentController(mux, struct {
+		sessionapi.API
+		projectOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterWorkspaceHistoryController(mux, struct {
+		sessionapi.API
+		historyOthers
+	}{API: served}, gate, apitest.Failed)
+	apigen.RegisterWorkspacePromptDraftController(mux, served, gate, apitest.Failed)
+	apigen.RegisterWorkspacePromptAttachmentController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &server{env: env, url: srv.URL, idp: idp, store: st, hints: h,
@@ -206,33 +232,28 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	s.agent(t, agentID)
 	stranger := s.idp.Mint(t, "qits:ci-run")
 	agent := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Agent)
-	built := sessionapi.Handlers(options(s.env, s.store, &hints{}))
+	built := apitest.Served(sessionapi.API{})
 	n := 0
-	for _, table := range api.Tables {
-		for _, r := range table.Routes {
-			if _, ok := built[r.Pattern()]; !ok {
-				continue
-			}
-			n++
-			path := strings.NewReplacer("{id}", agentID.String(), "{sessionId}", sessionID, "{attachmentId}", attachmentID).Replace(r.Path)
-			if strings.HasPrefix(r.Path, "/workspaces/api/history/") {
-				path = strings.Replace(r.Path, "{id}", "1", 1)
-				path = strings.Replace(path, "{sessionId}", sessionID, 1)
-			}
-			if code, _, _ := s.do(t, r.Method, path, "", nil); code != http.StatusUnauthorized {
-				t.Errorf("%s with no bearer: %d", r.Pattern(), code)
-			}
-			if code, _, _ := s.do(t, r.Method, path, stranger, nil); code != http.StatusForbidden {
-				t.Errorf("%s as a stranger: %d", r.Pattern(), code)
-			}
-			code, body, _ := s.do(t, r.Method, path, agent, nil)
-			admitted := false
-			for _, role := range r.Roles {
-				admitted = admitted || role == api.Agent
-			}
-			if admitted == (code == http.StatusForbidden) || code == http.StatusNotImplemented {
-				t.Errorf("%s as an agent (admitted %v): %d %s", r.Pattern(), admitted, code, body)
-			}
+	for _, r := range built {
+		n++
+		path := strings.NewReplacer("{id}", agentID.String(), "{sessionId}", sessionID, "{attachmentId}", attachmentID).Replace(r.Path)
+		if strings.HasPrefix(r.Path, "/workspaces/api/history/") {
+			path = strings.Replace(r.Path, "{id}", "1", 1)
+			path = strings.Replace(path, "{sessionId}", sessionID, 1)
+		}
+		if code, _, _ := s.do(t, r.Method, path, "", nil); code != http.StatusUnauthorized {
+			t.Errorf("%s with no bearer: %d", r.Key(), code)
+		}
+		if code, _, _ := s.do(t, r.Method, path, stranger, nil); code != http.StatusForbidden {
+			t.Errorf("%s as a stranger: %d", r.Key(), code)
+		}
+		code, body, _ := s.do(t, r.Method, path, agent, nil)
+		admitted := false
+		for _, role := range r.Roles {
+			admitted = admitted || role == api.Agent
+		}
+		if admitted == (code == http.StatusForbidden) || code == http.StatusNotImplemented {
+			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
 	if n != 13 {

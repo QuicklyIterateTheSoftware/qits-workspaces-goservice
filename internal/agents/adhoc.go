@@ -13,8 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -110,19 +112,10 @@ type AdhocRequest struct {
 }
 
 // AdhocAgent is an ad-hoc agent as its leader sees it.
-type AdhocAgent struct {
-	Agent
-	CommandID *string         `json:"commandId"`
-	WorkItems []AdhocWorkItem `json:"workItems"`
-	Workspace AdhocWorkspace  `json:"workspace"`
-}
+type AdhocAgent = apigen.AdhocAgentDto
 
 // AdhocWorkItem is an open work item assigned to the agent.
-type AdhocWorkItem struct {
-	QualifiedID string `json:"qualifiedId"`
-	Archetype   string `json:"archetype"`
-	Title       string `json:"title"`
-}
+type AdhocWorkItem = apigen.AdhocWorkItem
 
 // AdhocWorkspace is the workspace an ad-hoc agent is in. RuntimeStatus QUEUED
 // means its lease waits for the leader to claim it.
@@ -131,18 +124,7 @@ type AdhocWorkItem struct {
 // image its lease was given (qits-4990): DaemonVersion is the connected
 // daemon's release, ImageVersion the image tag a new lease gets now, and
 // DaemonOutdated says that they differ, which a replace (ReplaceAdhoc) mends.
-type AdhocWorkspace struct {
-	ID              int64   `json:"id"`
-	WorkspaceID     string  `json:"workspaceId"`
-	LeaseID         *string `json:"leaseId"`
-	RuntimeStatus   string  `json:"runtimeStatus"`
-	RuntimeError    *string `json:"runtimeError"`
-	Host            *string `json:"host"`
-	DaemonConnected bool    `json:"daemonConnected"`
-	DaemonVersion   *string `json:"daemonVersion"`
-	ImageVersion    string  `json:"imageVersion"`
-	DaemonOutdated  bool    `json:"daemonOutdated"`
-}
+type AdhocWorkspace = apigen.AdhocWorkspace
 
 // adhocDaemon is the version of the daemon connected for row rowID, nil when
 // none is or it said none, and whether it is not the image's. A service that
@@ -160,13 +142,7 @@ func (s *Service) adhocDaemon(rowID int64) (version *string, outdated bool) {
 }
 
 // AdhocRemoval is a removal's answer.
-type AdhocRemoval struct {
-	AgentID     string `json:"agentId"`
-	WorkspaceID string `json:"workspaceId"`
-	// WorkspaceRemoved: it was the last agent there, so its workspace is gone
-	// too and the leader's machine may drop the container and its volumes.
-	WorkspaceRemoved bool `json:"workspaceRemoved"`
-}
+type AdhocRemoval = apigen.AdhocRemoval
 
 // adhocNamePattern: lower-case words joined by "-". No word is only digits,
 // so external/<name> never reads as a work item's branch (workBranch).
@@ -552,7 +528,7 @@ func (s *Service) RemoveAdhoc(ctx context.Context, leader, ref string, force boo
 	if err := s.discard(ctx, a, force, by); err != nil {
 		return AdhocRemoval{}, err
 	}
-	out := AdhocRemoval{AgentID: a.ID.String(), WorkspaceID: w.WorkspaceID}
+	out := AdhocRemoval{AgentID: a.ID.String(), WorkspaceID: w.WorkspaceID, WorkspaceRemoved: false}
 	left, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
 	if err != nil {
 		return AdhocRemoval{}, err
@@ -804,7 +780,9 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 	}
 	out := make([]AdhocAgent, 0, len(rows))
 	for i, a := range rows {
-		v := AdhocAgent{Agent: plain[i], CommandID: a.CommandID, WorkItems: []AdhocWorkItem{}}
+		var v AdhocAgent
+		spread(&v, plain[i])
+		v.CommandID, v.WorkItems = a.CommandID, []AdhocWorkItem{}
 		if a.RunState != store.RunRunning || a.StartedAt == nil {
 			v.CommandID = nil // nothing runs to attach to
 		}
@@ -821,8 +799,9 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 				return nil, err
 			}
 			if w != nil {
-				v.Workspace = AdhocWorkspace{ID: w.ID, WorkspaceID: w.WorkspaceID, RuntimeStatus: w.RuntimeStatus,
-					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID), ImageVersion: s.ImageVersion}
+				v.Workspace = AdhocWorkspace{ID: w.ID, WorkspaceID: w.WorkspaceID, RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, w.RuntimeStatus),
+					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID), ImageVersion: s.ImageVersion,
+					LeaseID: nil, DaemonVersion: nil, DaemonOutdated: false}
 				v.Workspace.DaemonVersion, v.Workspace.DaemonOutdated = s.adhocDaemon(w.ID)
 				if w.LeaseID != nil {
 					v.Workspace.LeaseID = ptr(w.LeaseID.String())

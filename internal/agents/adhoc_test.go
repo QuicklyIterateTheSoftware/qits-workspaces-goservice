@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -96,11 +97,11 @@ func (e *env) sent(row int64, f daemonproto.Message) {
 func TestAnAdhocAgentIsCreatedAndStarted(t *testing.T) {
 	e := newAdhocEnv(t)
 	a := e.adhoc("red-fox")
-	if a.Kind != store.KindAdhoc || !a.Adhoc || *a.Name != "red-fox" || *a.Leader != alice || a.Host != nil ||
-		a.RunState != store.RunRunning || a.WrapperBranch != "external/red-fox" || a.WorkID != "" || a.CommandID != nil {
+	if a.Kind.String() != store.KindAdhoc || !enum.Or(a.Adhoc) || a.Name != "red-fox" || a.Leader != alice || a.Host != "" ||
+		a.RunState.String() != store.RunRunning || a.WrapperBranch != "external/red-fox" || a.WorkID != "" || a.CommandID != nil {
 		t.Fatalf("agent %+v", a)
 	}
-	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus != store.RuntimeQueued || a.Workspace.DaemonConnected {
+	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus.String() != store.RuntimeQueued || a.Workspace.DaemonConnected {
 		t.Fatalf("workspace %+v", a.Workspace)
 	}
 	if w := e.workspace(a.Workspace.ID); !w.Adhoc || *w.Leader != alice || w.RepositoryID != repoID {
@@ -176,8 +177,8 @@ func TestAnAdhocNameIsUniqueInItsProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := e.adhoc("")
-	if !strings.HasPrefix(*made.Name, "adhoc-") {
-		t.Fatalf("made up %s", *made.Name)
+	if !strings.HasPrefix(made.Name, "adhoc-") {
+		t.Fatalf("made up %s", made.Name)
 	}
 	// A refused create leaves no workspace behind.
 	slots, err := e.q.ListActiveAdhocWorkspaceIDs(ctx)
@@ -250,7 +251,7 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 
 	// The workspace stops with the last one that runs.
 	for i, name := range []string{"fox", "owl"} {
-		if a, err := e.svc.StopAdhoc(ctx, alice, name, "alice"); err != nil || a.RunState != store.RunStopped || a.CommandID != nil {
+		if a, err := e.svc.StopAdhoc(ctx, alice, name, "alice"); err != nil || a.RunState.String() != store.RunStopped || a.CommandID != nil {
 			t.Fatalf("stop %+v %v", a, err)
 		}
 		if len(e.life.adhocStops) != 0 {
@@ -258,7 +259,7 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 		}
 	}
 	a, err := e.svc.StopAdhoc(ctx, alice, "crane", "alice")
-	if err != nil || a.Workspace.RuntimeStatus != store.RuntimeStopped || a.Workspace.LeaseID != nil {
+	if err != nil || a.Workspace.RuntimeStatus.String() != store.RuntimeStopped || a.Workspace.LeaseID != nil {
 		t.Fatalf("stop %+v %v", a, err)
 	}
 	if !slices.Equal(e.life.adhocStops, []int64{one.Workspace.ID}) {
@@ -284,8 +285,8 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 	e.daemon.setLive(a.Workspace.ID, false)
 	e.pass()
 	back, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice")
-	if err != nil || back.RunState != store.RunRunning || back.Workspace.LeaseID == nil || *back.Workspace.LeaseID == first ||
-		back.Workspace.RuntimeStatus != store.RuntimeQueued || back.CommandID != nil {
+	if err != nil || back.RunState.String() != store.RunRunning || back.Workspace.LeaseID == nil || *back.Workspace.LeaseID == first ||
+		back.Workspace.RuntimeStatus.String() != store.RuntimeQueued || back.CommandID != nil {
 		t.Fatalf("back %+v %v", back, err)
 	}
 	e.idle()
@@ -343,7 +344,7 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 	}
 	// Others see that it exists.
 	v, err := e.svc.Get(ctx, id)
-	if err != nil || !v.Adhoc || *v.Leader != alice || v.Slot != "HELD" {
+	if err != nil || !enum.Or(v.Adhoc) || v.Leader != alice || v.Slot.String() != "HELD" {
 		t.Fatalf("view %+v %v", v, err)
 	}
 }
@@ -590,11 +591,15 @@ func TestAReconnectNeverLaunchesAnAdhocHarness(t *testing.T) {
 }
 
 func TestAnAdhocAgentIsNeverNudgedOrCleanedUp(t *testing.T) {
-	e := newAdhocEnv(t, func(c *config.Agents) { c.NudgeAfter, c.StaleIdleAfter, c.CleanupIdle, c.AttentionIdleAfter = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond })
+	e := newAdhocEnv(t, func(c *config.Agents) {
+		c.NudgeAfter, c.StaleIdleAfter, c.CleanupIdle, c.AttentionIdleAfter = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
+	})
 	a := e.runningAdhoc("fox", func(r *agents.AdhocRequest) { r.WorkID = "qits-101" })
 	e.daemon.forget()
 	old := time.Now().Add(-240 * time.Hour)
-	e.setAgent(a.AgentID, func(r *store.AgentWorktree) { r.LastActivityAt, r.StartedAt, r.PlacedAt, r.WaitingSince = &old, &old, &old, &old })
+	e.setAgent(a.AgentID, func(r *store.AgentWorktree) {
+		r.LastActivityAt, r.StartedAt, r.PlacedAt, r.WaitingSince = &old, &old, &old, &old
+	})
 	if _, err := e.db.Exec(context.Background(), "update workspace set created_at = $1", old); err != nil {
 		t.Fatal(err)
 	}
@@ -778,7 +783,7 @@ func TestAnotherMachinesDaemonIsNotBelieved(t *testing.T) {
 		t.Fatalf("%d exits announced, run state %s", n, e.row(work).RunState)
 	}
 	e.sent(mine.Workspace.ID, daemonproto.AgentActivity{AgentID: &work, CommandID: &command, State: ptr("WAITING"), At: time.Now().UnixMilli()})
-	if v, err := e.svc.Get(context.Background(), uuid.MustParse(work)); err != nil || (v.Activity != nil && *v.Activity == "WAITING") {
+	if v, err := e.svc.Get(context.Background(), uuid.MustParse(work)); err != nil || (v.Activity != nil && v.Activity.String() == "WAITING") {
 		t.Fatalf("activity %+v %v", v.Activity, err)
 	}
 	// Its own daemon is.

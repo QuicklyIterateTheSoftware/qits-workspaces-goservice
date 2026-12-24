@@ -14,7 +14,8 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/apijson"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
@@ -29,9 +30,7 @@ const DefaultMaxPayload = 10_485_760
 const maxRepositoryID = 255
 
 // Filed is the ticket qits-projects filed.
-type Filed struct {
-	QualifiedID string `json:"qualifiedId"`
-}
+type Filed = apigen.CapturedWork
 
 // Filer files a ticket in a project. *WorkFiler is one.
 type Filer interface {
@@ -47,11 +46,6 @@ type Ingest struct {
 	MaxPayload int64
 	Log        *slog.Logger
 	Now        func() time.Time
-}
-
-// Handlers is the capture route by its ServeMux pattern. Its CORS is CORS.
-func Handlers(i *Ingest) map[string]http.Handler {
-	return map[string]http.Handler{"POST " + Path: i}
 }
 
 // CORS opens exactly the capture path to every origin (Java
@@ -132,7 +126,8 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.message }
 
-func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// CaptureWork answers POST /workspaces/api/capture. Its CORS is CORS.
+func (i *Ingest) CaptureWork(w http.ResponseWriter, r *http.Request) {
 	work, err := i.capture(w, r)
 	if err != nil {
 		var ref *refusal
@@ -144,12 +139,10 @@ func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			i.log().Log(r.Context(), level, "a capture failed", "error", err)
 			ref = &refusal{http.StatusInternalServerError, "The capture could not be filed."}
 		}
-		apijson.Write(w, ref.status, apijson.Problem{Message: ref.message})
+		calls.Write(w, ref.status, apigen.APIError{Message: ref.message})
 		return
 	}
-	apijson.Write(w, http.StatusCreated, struct {
-		Work Filed `json:"work"`
-	}{work})
+	calls.Write(w, http.StatusCreated, apigen.Captured{Work: work})
 }
 
 // capture files the ticket. Its error is a *refusal, or why it failed.
@@ -180,7 +173,7 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, error) 
 	if len(repoID) > maxRepositoryID || strings.ContainsAny(repoID, "/\\") {
 		return Filed{}, &refusal{http.StatusNotFound, "Repository not found: " + echo(repoID)}
 	}
-	if !desk.MayUse(r, i.Repositories, repoID) {
+	if !desk.MayUse(r.Context(), i.Repositories, repoID) {
 		return Filed{}, &refusal{http.StatusForbidden, desk.OwnProject}
 	}
 	repo, found, err := i.Repositories.Find(r.Context(), repoID)
