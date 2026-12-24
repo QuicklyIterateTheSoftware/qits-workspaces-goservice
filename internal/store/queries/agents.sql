@@ -92,6 +92,11 @@ update agent_worktree set
   description = @description
 where id = @id;
 
+-- name: AreWorkIDsMissing :one
+-- Whether an agent holds its item by the qualified id alone, so that a caller that knows only the item's
+-- UUID may miss it (V0022).
+select exists (select 1 from agent_worktree where kind = 'WORK' and state <> 'REMOVED' and work_id is null);
+
 -- name: FindActiveAgentByWork :one
 -- The ACTIVE agent of a work item (at most one).
 select * from agent_worktree

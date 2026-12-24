@@ -98,8 +98,8 @@ func (w ProjectAgents) check() error {
 }
 
 // technicalTokens puts the UUIDs into the tokens of want, which is what they are minted with. The
-// project may name itself by its slug and an item by qits-123: an item that a known agent holds has its
-// UUID there, any other is looked up. An item that is of another project, that is not there or that
+// project may name itself by its slug and an item by qits-123: an item that a known agent holds is as it
+// is there, any other is looked up. An item that is of another project, that is not there or that
 // cannot be looked up refuses the whole statement, before anything of it is done.
 func (s *Service) technicalTokens(ctx context.Context, project projectRef, known []store.AgentWorktree, want *ProjectAgents) error {
 	want.Agents = slices.Clone(want.Agents)
@@ -116,7 +116,7 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 		}
 		if q := workids.Qualified(ref); q != "" {
 			if k := slices.IndexFunc(known, func(row store.AgentWorktree) bool {
-				return deref(row.TokenEntityQualifiedID) == q && uuidShaped.MatchString(deref(row.TokenEntity))
+				return deref(row.TokenEntityQualifiedID) == q && (row.TokenEntity == nil || uuidShaped.MatchString(*row.TokenEntity))
 			}); k >= 0 {
 				a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(deref(known[k].TokenEntity)), q
 				continue

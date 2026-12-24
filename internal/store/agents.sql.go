@@ -12,6 +12,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const areWorkIDsMissing = `-- name: AreWorkIDsMissing :one
+select exists (select 1 from agent_worktree where kind = 'WORK' and state <> 'REMOVED' and work_id is null)
+`
+
+// Whether an agent holds its item by the qualified id alone, so that a caller that knows only the item's
+// UUID may miss it (V0022).
+func (q *Queries) AreWorkIDsMissing(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, areWorkIDsMissing)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const existsLiveAgentWithTokenSubject = `-- name: ExistsLiveAgentWithTokenSubject :one
 select exists (
   select 1 from agent_worktree

@@ -159,7 +159,10 @@ func (s *Service) qualifiedID(ctx context.Context, workID string, given *string)
 	item, found, err := s.Projects.WorkItem(ctx, workID)
 	if err != nil {
 		if given == nil {
-			return nil, nil
+			// The item may have an agent that only its qualified id finds: not a second one for it.
+			if missing, unread := s.q.AreWorkIDsMissing(ctx); unread == nil && !missing {
+				return nil, nil
+			}
 		}
 		return nil, err
 	}

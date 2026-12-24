@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -276,6 +277,7 @@ func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string
 	want := strings.ToLower(slug + "-" + slug)
 	for _, r := range repos {
 		if strings.ToLower(strings.TrimSpace(r.Name)) == want {
+			r.ProjectSlug = cmp.Or(r.ProjectSlug, slug)
 			return r.Ref(), nil
 		}
 	}

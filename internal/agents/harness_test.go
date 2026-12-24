@@ -85,7 +85,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 	e := &env{t: t, db: pool, q: store.New(pool), bus: &testkit.Bus{}, daemon: newDaemon(), tokens: &fakeTokens{},
 		projects: newProjects(),
 		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
-			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, MainBranch: "main"},
+			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"},
 			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
 		}}}
 	e.life = &fakeLife{q: e.q}
@@ -316,6 +316,14 @@ type fakeLife struct {
 	startErr, stopErr                      error
 }
 
+// columnsOf are the columns of a repository's store.Repository.Key, as the lifecycle writes them.
+func columnsOf(key string) (id string, project, name *string) {
+	if p, n, named := strings.Cut(key, "/"); named {
+		return "", &p, &n
+	}
+	return key, nil, nil
+}
+
 func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
 	f.mu.Lock()
 	err := f.createErr
@@ -323,7 +331,8 @@ func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.W
 	if err != nil {
 		return store.Workspace{}, err
 	}
-	w, err := f.q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID})
+	id, project, name := columnsOf(repositoryID)
+	w, err := f.q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: id, RepositoryProject: project, RepositoryName: name})
 	if err == nil {
 		f.mu.Lock()
 		f.created = append(f.created, w.ID)
@@ -339,7 +348,8 @@ func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) 
 	if err != nil {
 		return store.Workspace{}, err
 	}
-	w, err := f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID})
+	id, project, name := columnsOf(repositoryID)
+	w, err := f.q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: id, RepositoryProject: project, RepositoryName: name})
 	if err == nil {
 		f.mu.Lock()
 		f.created = append(f.created, w.ID)
@@ -355,7 +365,8 @@ func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (
 	if err != nil {
 		return store.Workspace{}, err
 	}
-	w, err := f.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID})
+	id, project, name := columnsOf(repositoryID)
+	w, err := f.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: id, RepositoryProject: project, RepositoryName: name})
 	if err == nil {
 		f.mu.Lock()
 		f.created = append(f.created, w.ID)

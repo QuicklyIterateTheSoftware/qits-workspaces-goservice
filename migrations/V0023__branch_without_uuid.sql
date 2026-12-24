@@ -3,6 +3,8 @@
 --
 -- A branch of a repository that is deleted has a UUID and no name. It is told apart by the UUID, and the
 -- index on the names holds only rows without one.
+--
+-- The new key rewrites the table, which is small.
 set local lock_timeout = '3s';
 
 alter table agent_branch
