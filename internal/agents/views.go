@@ -293,6 +293,9 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			Phase: enum.Ptr(apigen.ParseAgentPhase, ph.phase), PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: enum.Of(apigen.ParseAgentSlot, slotOf(a, slot)),
 			WaitingOn: nil, WaitingOnSince: nil, Attention: nil,
 		}
+		if slot != nil {
+			v.AgentConfigurationError = enum.Or(slot.AgentConfigurationError)
+		}
 		if isAdhoc(a) {
 			v.Adhoc = enum.Set(true)
 			if slot != nil {

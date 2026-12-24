@@ -136,7 +136,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "every agent surface at its shipped default",
-			OperationID: "getAgentConfigurationDocument", Client: "internal/lifecycle.AgentConfigurationClient.Fetch",
+			OperationID: "getAgentConfigurationDocument", Client: "internal/lifecycle.AgentConfigurationClient.fetchOnce",
 			Consumes: []string{"version", "surfaces[].configuration.surface", "surfaces[].configuration.initialPrompt"},
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				res, err := (&lifecycle.AgentConfigurationClient{URL: base}).Fetch(ctx)

@@ -157,6 +157,11 @@ components:
         host:
           type: string
           description: "The leading person's machine, once it claimed the lease. Ad-hoc agents only."
+        agentConfigurationError:
+          type: string
+          description: "Why its workspace runs without the agent configuration: the agent has none of its
+            configured prompts and MCP servers until the workspace is stopped and started again. Left out
+            when the workspace has the configuration."
     AdhocAgentDto:
       description: "An ad-hoc agent as its leader sees it: the agent, its workspace, and the open work items assigned to its name."
       allOf:
@@ -1947,6 +1952,10 @@ components:
           $ref: "#/components/schemas/WorkspaceRuntimeStatus"
         runtimeError:
           type: [string, "null"]
+        agentConfigurationError:
+          type: string
+          description: "Why its last start had no agent configuration: its agents run without their configured
+            prompts and MCP servers until it is stopped and started again. Left out when it had one."
         clean:
           type: [boolean, "null"]
         agentActivity:
@@ -3224,8 +3233,8 @@ paths:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
           columns: [agentId, entityId, name, entityTitle, entityStatus, state, runState, phase, phaseDetail,
-            startRefusal, workspaceRowId, slot, repositoryName, wrapperBranch, harness, sessionId, activity,
-            waitingOn, attention.reason, createdAt, lastActivityAt]
+            startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
+            sessionId, activity, waitingOn, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -6139,7 +6148,8 @@ paths:
           id: { position: 1, label: workspace }
         output:
           columns: [workspace.id, workspace.workspaceId, workspace.runtimeStatus, workspace.runtimeError,
-            workspace.placement, workspace.queuedAt, workspace.agentActivity, workspace.daemonConnectedAt,
+            workspace.agentConfigurationError, workspace.placement, workspace.queuedAt,
+            workspace.agentActivity, workspace.daemonConnectedAt,
             workspace.daemonVersion, workspace.daemonOutdated, workspace.createdAt]
       parameters:
       - name: id

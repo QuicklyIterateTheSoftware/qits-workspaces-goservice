@@ -281,7 +281,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if isStanding(fresh) {
 		surface = surfaceOrDefault(fresh.Surface)
 		if withTurn && instruction == nil && (fresh.SessionID == nil || strings.TrimSpace(*fresh.SessionID) == "") {
-			instruction = ptr(s.standingInitialPrompt(ctx, surface))
+			prompt, ok := s.standingInitialPrompt(ctx, surface)
+			if !ok {
+				return // nothing is claimed or said yet; a later pass starts it
+			}
+			instruction = &prompt
 		}
 	}
 	workID, entityID := fresh.Item(), fresh.EntityID

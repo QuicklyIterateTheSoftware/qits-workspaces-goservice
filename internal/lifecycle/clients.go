@@ -325,7 +325,8 @@ func (c *RepositoryClient) List(ctx context.Context, project string) ([]Reposito
 	return list, nil
 }
 
-// firstLine is the start of an answer, for an error message.
+// firstLine is the start of an answer, for an error message: text a database
+// column takes, whatever the answer was.
 func firstLine(raw []byte) string {
 	s := strings.TrimSpace(string(raw))
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -334,5 +335,5 @@ func firstLine(raw []byte) string {
 	if len(s) > 200 {
 		s = s[:200]
 	}
-	return s
+	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 }

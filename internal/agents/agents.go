@@ -187,6 +187,7 @@ type Service struct {
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
 	requeued               map[uuid.UUID]backoff
+	agentConfigHeldUntil   time.Time // standingInitialPrompt
 	slotStarts             map[int64]backoff
 	stoppedSlotSince       map[int64]time.Time
 	waitingForCapacity     map[uuid.UUID]bool

@@ -79,6 +79,9 @@ type Lifecycle struct {
 	// AdhocConnectTimeout is the same wait for a workspace on a person's own machine (qits-4755).
 	AdhocConnectTimeout time.Duration // QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT, 5m
 	ProvisionTimeout    time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
+	// AgentConfigurationPatience is how long a start waits out a qits-projects that does not answer
+	// the agent configuration (qits-5154).
+	AgentConfigurationPatience time.Duration // QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE, 15s
 }
 
 // goPrefixRule is a prefix QITS_GO_MODULE_PREFIX takes, the rule of
@@ -148,6 +151,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.LoginReconcile, "QITS_WORKSPACES_LOGIN_RECONCILE_INTERVAL", 5 * time.Minute},
 		{&l.CommissionReconcile, "QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL", time.Hour},
 		{&l.CommissionPatience, "QITS_WORKSPACES_COMMISSION_PATIENCE", 30 * time.Second},
+		{&l.AgentConfigurationPatience, "QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE", 15 * time.Second},
 		{&l.ProvisionConnectTimeout, "QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", 30 * time.Second},
 		{&l.AdhocConnectTimeout, "QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT", 5 * time.Minute},
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
