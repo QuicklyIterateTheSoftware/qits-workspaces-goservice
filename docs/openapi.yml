@@ -32,7 +32,7 @@ components:
       - ENDED
     AgentDto:
       type: object
-      required: [agentId, workspaceRowId, repositoryId, workId, entityId, wrapperBranch,
+      required: [agentId, workspaceRowId, entityId, wrapperBranch,
         branches, state, runState, admin, harness, sessionId, entityTitle, entityStatus,
         entityBlocked, activity, waitingSince, waitingOn, waitingOnSince, lastActivityAt,
         createdAt, obsoleteAt, removedAt, startRefusal, startRefusedAt, waits, attention,
@@ -43,8 +43,6 @@ components:
         workspaceRowId:
           type: [integer, "null"]
           format: int64
-        repositoryId:
-          type: string
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -58,13 +56,10 @@ components:
           type: boolean
           description: >-
             True when the git host just answered, with its own code no-such-repository, that it has no
-            repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left out
+            such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left out
             then. Left out otherwise, also when the git host could not be asked, failed or answered any
             other 404: with neither repositoryName nor repositoryGone it is not known whether the repository
             exists. A deletion shows up to ten minutes late, and later when the git host is away.
-        workId:
-          type: string
-          description: The work item's technical id; entityId is its readable one.
         entityId:
           type: [string, "null"]
           description: >-
@@ -717,10 +712,8 @@ components:
           type: [string, "null"]
     Branch:
       type: object
-      required: [repositoryId, branch, sha, pushedAt]
+      required: [branch, sha, pushedAt]
       properties:
-        repositoryId:
-          type: string
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -734,7 +727,7 @@ components:
           type: boolean
           description: >-
             True when the git host just answered, with its own code no-such-repository, that it has no
-            repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left out
+            such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left out
             then. Left out otherwise, also when the git host could not be asked, failed or answered any
             other 404: with neither repositoryName nor repositoryGone it is not known whether the repository
             exists. A deletion shows up to ten minutes late, and later when the git host is away.

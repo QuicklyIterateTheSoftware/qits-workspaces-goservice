@@ -1,10 +1,8 @@
 {
   "agentId": "00000000-0000-4000-8000-0000000000a0",
   "workspaceRowId": 1,
-  "repositoryId": "00000000-0000-4000-8000-000000000013",
   "repositoryName": "invoices",
   "repositoryProjectSlug": "contract-qits",
-  "workId": "",
   "entityId": null,
   "wrapperBranch": "",
   "branches": [],

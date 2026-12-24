@@ -243,7 +243,7 @@ func TestAnAgentIsNamedByItsWorkItem(t *testing.T) {
 
 	// Without the githost an answer only lacks the repository's name.
 	f.life.Repos.Down = true
-	f.want(admin, "GET", ws+"/agents/"+workTwo, "", 200, `"repositoryId":"`+otherRepo+`"`)
+	f.want(admin, "GET", ws+"/agents/"+workTwo, "", 200, f.theirs.ID.String())
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents/qits-1", "", 503, "qits-projects could not be asked for work item qits-1")
 	f.want(admin, "GET", ws+"/agents/"+f.mine.ID.String(), "", 200, mine)
@@ -450,8 +450,11 @@ func TestAListOfItemsIsAnsweredWhateverIDsItNames(t *testing.T) {
 		if n := strings.Count(body, `"agentId"`); code != 200 || n != len(want) {
 			t.Errorf("%s: %d, %d agents: %s", query, code, n, body)
 		}
+		if strings.Contains(body, `"workId"`) || strings.Contains(body, `"repositoryId"`) { // readable ones only (qits-4915)
+			t.Errorf("%s: a technical id in %s", query, body)
+		}
 		for _, a := range want {
-			for _, part := range []string{a.ID.String(), `"workId":"` + *a.WorkID + `"`, `"entityId":"` + *a.EntityID + `"`} {
+			for _, part := range []string{a.ID.String(), `"entityId":"` + *a.EntityID + `"`} {
 				if !strings.Contains(body, part) {
 					t.Errorf("%s: no %s in %s", query, part, body)
 				}
@@ -481,7 +484,7 @@ func TestADispatchFindsTheAgentTheOtherIDStarted(t *testing.T) {
 				var out struct {
 					Agent agents.Agent `json:"agent"`
 				}
-				if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || out.Agent.WorkID != workIdle ||
+				if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || strings.Contains(body, workIdle) ||
 					!strings.Contains(body, `"entityId":"qits-3"`) {
 					t.Fatalf("%s: %d %s", id, code, body)
 				}
@@ -559,12 +562,13 @@ func TestBodiesTakeReadableIDs(t *testing.T) {
 	admin := f.idp.Mint(t, api.Admin)
 	code, body := f.do(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"QITS-3","instruction":"go"}`)
 	var made struct{ Agent agents.Agent }
-	if json.Unmarshal([]byte(body), &made) != nil || code != 200 || made.Agent.WorkID != workIdle || made.Agent.RepositoryID != lt.RepoID ||
+	if json.Unmarshal([]byte(body), &made) != nil || code != 200 || strings.Contains(body, workIdle) || strings.Contains(body, lt.RepoID) ||
+		made.Agent.EntityID == nil || *made.Agent.EntityID != "qits-3" ||
 		made.Agent.WrapperBranch != "ticket/qits-3" || made.Agent.RepositoryName == "" || made.Agent.RepositoryName != "invoices" {
 		t.Errorf("create: %d %s", code, body)
 	}
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-4","workId":"qits-4","ticketId":"qits-4"}`,
-		200, `"workId":"`+workUnnamed+`"`)
+		200, `"entityId":"qits-4"`)
 	unnamed := workUnnamed
 	if row, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{WorkID: unnamed}); err != nil || row.TicketID == nil || *row.TicketID != workUnnamed {
 		t.Errorf("the ticket of the dispatch is stored as %v (%v)", row.TicketID, err)

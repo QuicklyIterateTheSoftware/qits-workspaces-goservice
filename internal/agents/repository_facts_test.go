@@ -114,8 +114,8 @@ func (e *env) facts(id string) string {
 	}
 	b := a.Branches[0]
 	agent, branch := said(a.RepositoryName, a.RepositoryProjectSlug, a.RepositoryGone), said(b.RepositoryName, b.RepositoryProjectSlug, b.RepositoryGone)
-	if agent != branch || a.RepositoryID == "" || b.RepositoryID != a.RepositoryID {
-		e.t.Errorf("the agent says %q (%s), its branch %q (%s)", agent, a.RepositoryID, branch, b.RepositoryID)
+	if agent != branch {
+		e.t.Errorf("the agent says %q, its branch %q", agent, branch)
 	}
 	return agent
 }

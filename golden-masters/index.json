@@ -511,10 +511,7 @@
           "file": "a-project-with-agents-bound-to-work-items/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId",
-              "$.entries[*].agent.branches[*].repositoryId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.branches[*].pushedAt",
@@ -541,10 +538,7 @@
           "file": "a-project-with-agents-bound-to-work-items/listAgents.json",
           "frozen": {
             "ids": [
-              "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
-              "$.agents[*].branches[*].repositoryId"
+              "$.agents[*].agentId"
             ],
             "instants": [
               "$.agents[*].branches[*].pushedAt",
@@ -589,8 +583,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value",
@@ -646,9 +638,7 @@
           "file": "a-project-with-agents-starting-up/listAgents.json",
           "frozen": {
             "ids": [
-              "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId"
+              "$.agents[*].agentId"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -687,8 +677,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value",
@@ -739,8 +727,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value"
@@ -1070,9 +1056,7 @@
           "file": "a-stopped-workspace-slot/restartAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -1191,8 +1175,6 @@
           "frozen": {
             "ids": [
               "$.agent.agentId",
-              "$.agent.repositoryId",
-              "$.agent.workId",
               "$.agent.waits[*].id",
               "$.agent.waits[*].agentId",
               "$.agent.waits[*].selection.when[*][*].value"
@@ -1271,8 +1253,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value"
@@ -1300,8 +1280,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value"
@@ -1427,9 +1405,7 @@
           "file": "a-wrapper-repository-and-a-ticket-to-dispatch/createAgent.json",
           "frozen": {
             "ids": [
-              "$.agent.agentId",
-              "$.agent.repositoryId",
-              "$.agent.workId"
+              "$.agent.agentId"
             ],
             "instants": [
               "$.agent.createdAt",
@@ -1461,9 +1437,7 @@
           "file": "a-wrapper-repository-and-a-ticket-to-dispatch/dispatchAgent.json",
           "frozen": {
             "ids": [
-              "$.agent.agentId",
-              "$.agent.repositoryId",
-              "$.agent.workId"
+              "$.agent.agentId"
             ],
             "instants": [
               "$.agent.createdAt",
@@ -1848,9 +1822,7 @@
           "file": "an-agent-holding-a-commissioned-token/renewAgentToken.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -1951,9 +1923,7 @@
           "file": "an-agent-waiting-for-a-workspace-slot/discardAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -2087,8 +2057,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value"
@@ -2247,9 +2215,7 @@
           "file": "an-agent-with-a-saved-prompt-draft/getAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -2661,9 +2627,7 @@
           "file": "an-agent-working-on-a-ticket/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.lastActivityAt",
@@ -2688,9 +2652,7 @@
           "file": "an-agent-working-on-a-ticket/listAgents.json",
           "frozen": {
             "ids": [
-              "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId"
+              "$.agents[*].agentId"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -2773,9 +2735,7 @@
           "file": "an-agent-working-on-a-ticket/stopAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -3168,9 +3128,7 @@
           "file": "an-agent-named-by-its-work-item/getAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.repositoryId",
-              "$.workId"
+              "$.agentId"
             ],
             "instants": [
               "$.lastActivityAt",
@@ -3196,9 +3154,7 @@
           "file": "an-agent-named-by-its-work-item/listAgents.json",
           "frozen": {
             "ids": [
-              "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId"
+              "$.agents[*].agentId"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -3294,7 +3250,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.projectId",
               "$.workspace.leaseId"
             ],
@@ -3329,7 +3284,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
               "$.agents[*].projectId",
               "$.agents[*].workspace.leaseId"
             ],
@@ -3354,7 +3308,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.projectId",
               "$.workspace.leaseId"
             ],
@@ -3379,7 +3332,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.projectId",
               "$.workspace.leaseId"
             ],
@@ -3404,7 +3356,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.projectId"
             ],
             "instants": [
@@ -3456,7 +3407,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.sessionId",
               "$.projectId",
               "$.commandId",
@@ -3521,7 +3471,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.sessionId",
               "$.projectId"
             ],
@@ -3545,7 +3494,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.repositoryId",
               "$.sessionId",
               "$.projectId",
               "$.workspace.leaseId"
@@ -3762,9 +3710,7 @@
           "file": "an-agent-working-on-a-ticket-asked-for-by-its-qualified-id/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.lastActivityAt",
@@ -3789,9 +3735,7 @@
           "file": "an-agent-working-on-a-ticket-asked-for-by-its-qualified-id/listAgents.json",
           "frozen": {
             "ids": [
-              "$.agents[*].agentId",
-              "$.agents[*].repositoryId",
-              "$.agents[*].workId"
+              "$.agents[*].agentId"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -3877,9 +3821,7 @@
           "file": "a-wrapper-repository-and-a-ticket-to-dispatch-by-its-qualified-id/dispatchAgent.json",
           "frozen": {
             "ids": [
-              "$.agent.agentId",
-              "$.agent.repositoryId",
-              "$.agent.workId"
+              "$.agent.agentId"
             ],
             "instants": [
               "$.agent.createdAt",
@@ -3923,9 +3865,7 @@
           "file": "an-agent-working-on-a-ticket-that-is-dispatched-again-by-its-qualified-id/dispatchAgent.json",
           "frozen": {
             "ids": [
-              "$.agent.agentId",
-              "$.agent.repositoryId",
-              "$.agent.workId"
+              "$.agent.agentId"
             ],
             "instants": [
               "$.agent.createdAt",
@@ -4062,10 +4002,7 @@
           "file": "an-agent-whose-repository-belongs-to-another-project/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId",
-              "$.entries[*].agent.branches[*].repositoryId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.branches[*].pushedAt",
@@ -4100,10 +4037,7 @@
           "file": "an-agent-whose-repository-is-gone/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId",
-              "$.entries[*].agent.branches[*].repositoryId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.branches[*].pushedAt",
@@ -4138,10 +4072,7 @@
           "file": "an-agent-whose-repository-cannot-be-looked-up/listAgentDispatchReferences.json",
           "frozen": {
             "ids": [
-              "$.entries[*].agent.agentId",
-              "$.entries[*].agent.repositoryId",
-              "$.entries[*].agent.workId",
-              "$.entries[*].agent.branches[*].repositoryId"
+              "$.entries[*].agent.agentId"
             ],
             "instants": [
               "$.entries[*].agent.branches[*].pushedAt",

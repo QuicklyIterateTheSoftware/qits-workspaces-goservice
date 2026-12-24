@@ -3,10 +3,8 @@
     {
       "agentId": "00000000-0000-4000-8000-0000000000a4",
       "workspaceRowId": 1,
-      "repositoryId": "00000000-0000-4000-8000-000000000013",
       "repositoryName": "invoices",
       "repositoryProjectSlug": "contract-qits",
-      "workId": "00000000-0000-4000-8000-000000000005",
       "entityId": "contract-00000001-1",
       "wrapperBranch": "epic/contract-00000001-1",
       "branches": [],
@@ -40,10 +38,8 @@
     {
       "agentId": "00000000-0000-4000-8000-0000000000a1",
       "workspaceRowId": 1,
-      "repositoryId": "00000000-0000-4000-8000-000000000013",
       "repositoryName": "invoices",
       "repositoryProjectSlug": "contract-qits",
-      "workId": "00000000-0000-4000-8000-000000000001",
       "entityId": "contract-00000001-9",
       "wrapperBranch": "ticket/contract-00000001-9",
       "branches": [],

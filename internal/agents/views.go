@@ -227,7 +227,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 	}
 	for _, b := range branches {
 		repo := repository(b.Repository())
-		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: deref(b.RepositoryID), RepositoryName: repo.value,
+		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryName: repo.value,
 			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
 	}
 	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
@@ -272,8 +272,8 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		repo := repository(a.Repository())
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: deref(a.RepositoryID), RepositoryName: repo.value,
-			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone), WorkID: deref(a.WorkID),
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryName: repo.value,
+			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone),
 			EntityID: a.ItemQualifiedID(), WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,

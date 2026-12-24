@@ -100,7 +100,7 @@ func TestAnAdhocAgentIsCreatedAndStarted(t *testing.T) {
 	e := newAdhocEnv(t)
 	a := e.adhoc("red-fox")
 	if a.Kind.String() != apigen.AgentKindAdhoc.String() || !enum.Or(a.Adhoc) || a.Name != "red-fox" || a.Leader != alice || a.Host != "" ||
-		a.RunState.String() != apigen.AgentRunStateRunning.String() || a.WrapperBranch != "external/red-fox" || a.WorkID != "" || a.CommandID != nil {
+		a.RunState.String() != apigen.AgentRunStateRunning.String() || a.WrapperBranch != "external/red-fox" || e.row(a.AgentID).WorkID != nil || a.CommandID != nil {
 		t.Fatalf("agent %+v", a)
 	}
 	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() || a.Workspace.DaemonConnected {
@@ -790,7 +790,7 @@ func TestAnAdhocAgentCreatedForAnItem(t *testing.T) {
 	e := newAdhocEnv(t)
 	e.projects.assigned["fox"] = []agents.WorkItem{adhocItem}
 	a := e.runningAdhoc("fox", func(r *agents.AdhocRequest) { r.WorkID = "qits-101" })
-	if a.EntityID == nil || *a.EntityID != "qits-101" || a.WorkID != "" || len(a.WorkItems) != 1 {
+	if a.EntityID == nil || *a.EntityID != "qits-101" || e.row(a.AgentID).WorkID != nil || len(a.WorkItems) != 1 {
 		t.Fatalf("agent %+v", a)
 	}
 	if b := e.daemon.starts()[0].body; b["workId"] != adhocItem.ID || b["entityId"] != "qits-101" ||

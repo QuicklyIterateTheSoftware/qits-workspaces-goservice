@@ -4,15 +4,12 @@
       "agent": {
         "agentId": "00000000-0000-4000-8000-0000000000a1",
         "workspaceRowId": 1,
-        "repositoryId": "00000000-0000-4000-8000-0000000000e1",
         "repositoryName": "ledger",
         "repositoryProjectSlug": "ledger",
-        "workId": "00000000-0000-4000-8000-000000000001",
         "entityId": "contract-00000001-9",
         "wrapperBranch": "ticket/contract-00000001-9",
         "branches": [
           {
-            "repositoryId": "00000000-0000-4000-8000-0000000000e1",
             "repositoryName": "ledger",
             "repositoryProjectSlug": "ledger",
             "branch": "ticket/contract-00000001-9-totals",
