@@ -198,7 +198,7 @@ func TestADeskPassesNoCheckWithAnotherFormOfAnID(t *testing.T) {
 		}
 	}
 	code, out := post(" "+strings.ToUpper(mine), `,"ticketId":"`+mine+`"`)
-	expect(t, "its own item", code, out, http.StatusOK, `"workId":"`+mine+`"`)
+	expect(t, "its own item", code, out, http.StatusOK, `"entityId":"qits-7"`)
 }
 
 // qits-3344 review, finding 2: a delivery or a mark is checked against

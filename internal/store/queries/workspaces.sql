@@ -95,7 +95,9 @@ update workspace set
   target_id = @target_id,
   oom_kills = @oom_kills,
   oom_scope = @oom_scope,
-  queued_at = @queued_at
+  queued_at = @queued_at,
+  recreate_requested_at = @recreate_requested_at,
+  recreate_requested_by = @recreate_requested_by
 where id = @id;
 
 -- name: ListWorkspacesByIDs :many
@@ -170,7 +172,8 @@ order by id;
 -- name: StopLeaseless :execrows
 -- A ListLeaselessLive row written STOPPED with a detail, on the same condition, so a start that
 -- recorded a lease in between changes nothing. Answers 0 or 1.
-update workspace set runtime_status = 'STOPPED', runtime_error = @detail, queued_at = null
+update workspace set runtime_status = 'STOPPED', runtime_error = @detail, queued_at = null,
+  recreate_requested_at = null, recreate_requested_by = null
 where id = @id and status = 'ACTIVE' and lease_id is null
   and runtime_status in ('RUNNING', 'PROVISIONING');
 
@@ -178,7 +181,8 @@ where id = @id and status = 'ACTIVE' and lease_id is null
 -- A start's write once qits-system answered the lease: the row names the lease and its target and
 -- waits QUEUED. The OOM reading starts again. Only on an ACTIVE row with no lease that still holds
 -- the token the lease was asked with (qits-2979). It also says why the container has no agent
--- configuration, null when it has one (qits-5154). Answers 0 or 1.
+-- configuration, null when it has one (qits-5154). A request to recreate the container (qits-5215)
+-- meant the last one, so it goes. Answers 0 or 1.
 update workspace set
   lease_id = @lease_id::uuid,
   target_id = @target_id,
@@ -187,7 +191,9 @@ update workspace set
   queued_at = @queued_at,
   oom_kills = null,
   oom_scope = null,
-  agent_configuration_error = @agent_configuration_error
+  agent_configuration_error = @agent_configuration_error,
+  recreate_requested_at = null,
+  recreate_requested_by = null
 where id = @id and status = 'ACTIVE' and lease_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
   and commissioned_token_id = @token_id::varchar;

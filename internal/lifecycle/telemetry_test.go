@@ -69,7 +69,7 @@ func TestEveryWorkspaceTokenNamesItsWorkspace(t *testing.T) {
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Service.Recreate(ctx, w.ID, "alice"); err != nil {
+	if _, err := e.Service.Recreate(ctx, w.ID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{claimOf(w), claimOf(w), claimOf(w)}

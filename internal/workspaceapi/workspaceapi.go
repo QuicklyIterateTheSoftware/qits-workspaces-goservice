@@ -30,7 +30,7 @@ type Lifecycle interface {
 	Start(ctx context.Context, id int64) (string, error)
 	Stop(ctx context.Context, id int64, by string) error
 	Delete(ctx context.Context, id int64, by string) error
-	Recreate(ctx context.Context, id int64, by string) (string, error)
+	Recreate(ctx context.Context, id int64, subject, by string) (lifecycle.Recreation, error)
 	Discard(ctx context.Context, id int64, result string) error
 }
 
@@ -168,14 +168,23 @@ func (a API) recreateWorkspaceContainer(ctx context.Context, call apigen.Recreat
 	if err != nil {
 		return none, err
 	}
-	by := principal(ctx)
-	p, err := a.Lifecycle.Recreate(ctx, id, by)
+	by, subject := principal(ctx), ""
+	if c := auth.ClaimsFrom(ctx); c != nil {
+		subject = c.Subject
+	}
+	done, err := a.Lifecycle.Recreate(ctx, id, subject, by)
 	if err != nil {
 		return none, err
 	}
-	a.audit(id, "recreate-container", by, affected)
+	if done.RequestedAt == nil {
+		a.audit(id, "recreate-container", by, affected)
+	}
 	w, err := a.Lifecycle.Get(ctx, id)
-	return apigen.RecreateWorkspaceContainer200(apigen.Response7{Workspace: w, TechnicalProcessID: nullable(p), AffectedAgentIds: nonNil(affected)}), err
+	if done.RequestedAt != nil {
+		// Also when the scheduler carried it out since: the answer says what this call did.
+		w.RecreateRequestedAt = done.RequestedAt
+	}
+	return apigen.RecreateWorkspaceContainer200(apigen.Response7{Workspace: w, TechnicalProcessID: nullable(done.ProcessID), AffectedAgentIds: nonNil(affected)}), err
 }
 
 var bodies = calls.Bodies{Invalid: func(err error) string {

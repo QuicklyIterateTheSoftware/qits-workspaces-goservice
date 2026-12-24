@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -20,6 +21,12 @@ const renewQuiet = 10 * time.Minute
 // on the same volume, and each agent goes on with its session. Each image is
 // tried once, so a daemon that says another version than its image's tag is
 // not replaced for ever.
+//
+// An agent of the workspace may also ask for it (qits-5215,
+// lifecycle.Service.Recreate). Then neither the daemon's version nor the last
+// renewal nor a quiet time matters, only that no agent there is busy. The
+// texts that wait are no reason to wait: they stay on the rows and are said
+// after the restart.
 func (s *Service) renewProjects(ctx context.Context) {
 	placed, err := s.q.ListPlacedLiveAgents(ctx)
 	if err != nil {
@@ -33,25 +40,82 @@ func (s *Service) renewProjects(ctx context.Context) {
 		}
 		id := *a.WorkspaceID
 		seen[id] = true
-		version, outdated := s.adhocDaemon(id)
-		if !outdated || s.replaceBegun(id) || s.renewedOnto(id) == s.ImageVersion {
-			continue
-		}
-		if quiet, err := s.quietForRenewal(ctx, id); err != nil || !quiet {
+		w, err := s.workspace(ctx, id)
+		if err != nil || w == nil {
 			s.warn("renew", err)
 			continue
 		}
-		s.markReplace(id, *version, nil)
-		if err := s.Lifecycle.Stop(ctx, id, renewedBy); err != nil {
+		if s.replaceBegun(id) {
+			continue
+		}
+		version, outdated := s.adhocDaemon(id)
+		by, why := renewedBy, "its daemon is not the image's"
+		var lease *uuid.UUID // of a requested recreate
+		if w.RecreateRequestedAt != nil {
+			waits, err := s.recreateWaitsFor(ctx, *w)
+			if err != nil {
+				s.warn("renew", err)
+				continue
+			}
+			if s.noteRecreateWait(id, waits); waits != "" {
+				continue
+			}
+			if lease = w.LeaseID; lease == nil {
+				lease = &uuid.UUID{} // any lease is another one
+			}
+			by, why = "the recreate that "+deref(w.RecreateRequestedBy)+" asked for", "one of them asked for it"
+		} else {
+			s.noteRecreateWait(id, "")
+			if !outdated || s.renewedOnto(id) == s.ImageVersion {
+				continue
+			}
+			if quiet, err := s.quietForRenewal(ctx, id); err != nil || !quiet {
+				s.warn("renew", err)
+				continue
+			}
+		}
+		s.markReplace(id, deref(version), lease, nil)
+		// The stop clears a request with the row it writes; one that fails leaves it for the next pass.
+		if err := s.Lifecycle.Stop(ctx, id, by); err != nil {
 			s.unmarkReplace(id)
 			s.warn("renew", err)
 			continue
 		}
 		s.markRenewed(id)
-		s.log().Info("a project workspace's container is replaced while its agents are quiet: its daemon is not the image's",
-			"workspace", id, "daemon", *version, "image", s.ImageVersion)
+		s.log().Info("a project workspace's container is replaced while its agents are quiet: "+why,
+			"workspace", id, "daemon", deref(version), "image", s.ImageVersion, "by", by)
 		// Should it fail, the end of the container has them started again too.
-		s.warn("renew", s.restartOnNewDaemon(ctx, id, renewedBy))
+		s.warn("renew", s.restartOnNewDaemon(ctx, id, by))
+	}
+}
+
+// recreateWaitsFor says why a requested recreate has to wait, "" when it need
+// not. Without its daemon nobody knows what the agents do, so nothing is
+// stopped: either the daemon comes back, or the lease ends, which clears the
+// request, as the next container is a new one.
+func (s *Service) recreateWaitsFor(ctx context.Context, w store.Workspace) (string, error) {
+	switch {
+	case w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String():
+		return "The container is ending already.", nil
+	case !s.daemonLive(w.ID):
+		return "Its daemon is not connected.", nil
+	}
+	return s.busyForReplace(ctx, w.ID)
+}
+
+// noteRecreateWait logs why a requested recreate waits, once for each new
+// reason and not in every pass; "" is that it waits no more.
+func (s *Service) noteRecreateWait(rowID int64, why string) {
+	s.mu.Lock()
+	last := s.recreateWaits[rowID]
+	if why == "" {
+		delete(s.recreateWaits, rowID)
+	} else {
+		s.recreateWaits[rowID] = why
+	}
+	s.mu.Unlock()
+	if why != "" && why != last {
+		s.log().Info("a requested recreate of a project workspace's container waits", "workspace", rowID, "why", why)
 	}
 }
 

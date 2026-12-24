@@ -209,10 +209,13 @@ func TestAPushedBranchIsRecordedOnItsAgent(t *testing.T) {
 		Branch: ptr("ticket/w-push"), SHA: ptr("def")})
 	e.idle()
 	a, _ := e.svc.Get(context.Background(), uuid.MustParse(id))
-	slices.SortFunc(a.Branches, func(x, y agents.Branch) int { return strings.Compare(*x.Sha, *y.Sha) })
-	if len(a.Branches) != 2 || a.Branches[0].Branch != "ticket/w-push" || a.Branches[0].RepositoryID != repoID || *a.Branches[0].Sha != "abc" ||
-		a.Branches[1].RepositoryID != "shared-id" || *a.Branches[1].Sha != "def" {
-		t.Fatalf("branches %+v", a.Branches)
+	kept, err := e.q.ListAgentBranchesOfAgents(context.Background(), []uuid.UUID{uuid.MustParse(id)})
+	if err != nil || len(a.Branches) != 2 || a.Branches[0].Branch != "ticket/w-push" || len(kept) != 2 {
+		t.Fatalf("branches %+v, stored %+v, %v", a.Branches, kept, err)
+	}
+	slices.SortFunc(kept, func(x, y store.AgentBranch) int { return strings.Compare(*x.Sha, *y.Sha) })
+	if *kept[0].RepositoryID != repoID || *kept[0].Sha != "abc" || *kept[1].RepositoryID != "shared-id" || *kept[1].Sha != "def" {
+		t.Fatalf("stored %+v", kept)
 	}
 }
 

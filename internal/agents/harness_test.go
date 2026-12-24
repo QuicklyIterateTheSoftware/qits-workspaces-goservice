@@ -287,7 +287,8 @@ func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
 		RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result, ResolvedAt: w.ResolvedAt,
 		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
-		OomScope: w.OomScope, QueuedAt: w.QueuedAt}
+		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy}
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -314,7 +315,7 @@ type fakeLife struct {
 	discards  []int64
 	removed   []string
 	createErr error
-	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers, stopErr StopAdhoc.
+	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers, stopErr StopAdhoc and Stop.
 	adhocStarts, adhocStops, adhocDiscards []int64
 	startErr, stopErr                      error
 }
@@ -388,12 +389,17 @@ func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {
 	f.mu.Lock()
 	f.stops = append(f.stops, id)
+	stopErr := f.stopErr
 	f.mu.Unlock()
+	if stopErr != nil {
+		return stopErr
+	}
 	w, err := f.q.GetWorkspace(ctx, id)
 	if err != nil {
 		return err
 	}
 	w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	w.RecreateRequestedAt, w.RecreateRequestedBy = nil, nil // as the lifecycle's stop does
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }

@@ -228,6 +228,8 @@ erDiagram
     text preamble
     boolean project_agents "not null"
     timestamptz queued_at
+    timestamptz recreate_requested_at
+    text recreate_requested_by
     varchar repository_id "length 255"
     text repository_name
     timestamptz repository_named_at

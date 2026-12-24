@@ -1,0 +1,220 @@
+package lifecycle_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// A project's agent that asks for a new container of its own workspace (qits-5215).
+
+// answers makes the daemon answer each agent's cleanup check so.
+func answers(e *lt.Env, checks map[uuid.UUID]lifecycle.CleanupCheck) {
+	e.Daemons.Answers = map[string]lifecycle.CleanupAnswer{}
+	for id, c := range checks {
+		e.Daemons.Answers[id.String()] = lifecycle.CleanupAnswer{Found: true, Check: c}
+	}
+}
+
+func notAsked(t *testing.T, e *lt.Env, id int64) {
+	t.Helper()
+	if w := row(t, e, id); w.RecreateRequestedAt != nil || w.RecreateRequestedBy != nil {
+		t.Fatalf("a request is recorded: %v by %v", w.RecreateRequestedAt, str(w.RecreateRequestedBy))
+	}
+}
+
+func TestAnAgentsRecreateOfItsOwnWorkspaceIsRecorded(t *testing.T) {
+	for name, busy := range map[string]bool{"in its turn": true, "reads as idle": false} {
+		t.Run(name, func(t *testing.T) {
+			e := lt.New(t, "")
+			w, l := started(t, e)
+			desk, subject := e.ProjectAgent(t, w.ID, "desk")
+			builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+			check := lifecycle.CleanupCheck{Clean: true, Busy: busy}
+			answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: check, builder: check})
+			now := time.Now()
+			lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+			first, err := e.Service.Recreate(ctx, w.ID, subject, "the desk")
+			if err != nil || first.ProcessID != "" || first.RequestedAt == nil || first.RequestedAt.Sub(now).Abs() > time.Millisecond {
+				t.Fatalf("%+v %v", first, err)
+			}
+			now = now.Add(time.Minute)
+			again, err := e.Service.Recreate(ctx, w.ID, subject, "somebody")
+			if err != nil || again.ProcessID != "" || again.RequestedAt == nil || !again.RequestedAt.Equal(*first.RequestedAt) {
+				t.Fatalf("asked again: %+v %v", again, err)
+			}
+			got := row(t, e, w.ID)
+			if got.RecreateRequestedAt == nil || !got.RecreateRequestedAt.Equal(*first.RequestedAt) || str(got.RecreateRequestedBy) != "the desk" ||
+				got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.LeaseID == nil || got.LeaseID.String() != l.ID {
+				t.Fatalf("row: %+v", got)
+			}
+			if shown, err := e.Service.Get(ctx, w.ID); err != nil || shown.RecreateRequestedAt == nil || !shown.RecreateRequestedAt.Equal(*first.RequestedAt) {
+				t.Fatalf("shown: %+v %v", shown, err)
+			}
+			e.System.Snapshot(func(s *lt.System) {
+				if len(s.Ends) != 0 || len(s.Purged) != 0 || len(s.Created) != 1 {
+					t.Fatalf("ended %v, purged %v, created %d", s.Ends, s.Purged, len(s.Created))
+				}
+			})
+		})
+	}
+}
+
+func TestAnAgentsRecreateOfItsOwnWorkspaceStillGuardsTheWork(t *testing.T) {
+	e := lt.New(t, "")
+	w, _ := started(t, e)
+	desk, subject := e.ProjectAgent(t, w.ID, "desk")
+	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+	// Busy as well: the work is what counts.
+	answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: {Clean: true, Busy: true}, builder: {Busy: true, Dirty: []string{"invoices"}}})
+	_, err := e.Service.Recreate(ctx, w.ID, subject, "desk")
+	if r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK"); !strings.Contains(r.Message, "standing agent ui-builder: uncommitted changes in invoices") {
+		t.Fatalf("message %q", r.Message)
+	}
+	notAsked(t, e, w.ID)
+	e.Daemons.Disconnect(w.ID)
+	_, err = e.Service.Recreate(ctx, w.ID, subject, "desk")
+	refusal(t, err, 400, "AGENT_DAEMON_UNREACHABLE")
+	notAsked(t, e, w.ID)
+}
+
+// Everybody else is refused at once while an agent there is busy.
+func TestARecreateFromOutsideIsRefusedWhileAnAgentIsBusy(t *testing.T) {
+	e := lt.New(t, "")
+	w, l := started(t, e)
+	desk, _ := e.ProjectAgent(t, w.ID, "desk")
+	_, elsewhere := e.ProjectAgent(t, slot(t, e).ID, "desk-of-another")
+	// Placed there, but the scheduler carries out only what a project's agent asks for.
+	worker := agentOn(t, e, w.ID, true)
+	if _, err := e.Service.DB.Exec(ctx, "update agent_worktree set commissioned_token_subject = 'tok-worker' where id = $1", worker); err != nil {
+		t.Fatal(err)
+	}
+	answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: {Clean: true, Busy: true}})
+	for name, subject := range map[string]string{"nobody": "", "a person": "alice", "another workspace's agent": elsewhere, "a work item's agent": "tok-worker"} {
+		_, err := e.Service.Recreate(ctx, w.ID, subject, name)
+		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != 400 || r.Code != "AGENT_BUSY" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	notAsked(t, e, w.ID)
+	if ends := e.System.EndsOf(l.ID); len(ends) != 0 {
+		t.Fatalf("ends %v", ends)
+	}
+	// At rest, the old path serves the work item's agent at once.
+	answers(e, nil)
+	if done, err := e.Service.Recreate(ctx, w.ID, "tok-worker", "worker"); err != nil || done.ProcessID == "" || done.RequestedAt != nil {
+		t.Fatalf("%+v %v", done, err)
+	}
+}
+
+func TestTheRefusalSaysWhatRuns(t *testing.T) {
+	e := lt.New(t, "")
+	w, _ := started(t, e)
+	checks, works := map[uuid.UUID]lifecycle.CleanupCheck{}, map[uuid.UUID]lifecycle.Work{}
+	for name, work := range map[string]lifecycle.Work{"desk": lifecycle.WorkTurn, "ui-builder": lifecycle.WorkBackground, "mole": lifecycle.WorkUnknown} {
+		id, _ := e.ProjectAgent(t, w.ID, name)
+		checks[id], works[id] = lifecycle.CleanupCheck{Clean: true, Busy: true}, work
+	}
+	answers(e, checks)
+	e.Agents.Read(func(a *lt.Agents) { a.Works = works })
+	_, err := e.Service.Recreate(ctx, w.ID, "alice", "alice")
+	r := refusal(t, err, 400, "AGENT_BUSY")
+	for _, want := range []string{
+		"Cannot recreate workspace '" + w.WorkspaceID + "': ",
+		"standing agent desk is in a turn",
+		"standing agent ui-builder has background work running (a subagent, a monitor or a background shell)",
+		"standing agent mole is busy (a turn or background work)",
+		". Wait for it to finish first.",
+	} {
+		if strings.Count(r.Message, want) != 1 {
+			t.Errorf("%q is not in %q", want, r.Message)
+		}
+	}
+}
+
+// Whatever ends the container clears the request, with the row it writes: it is carried out once.
+func TestARequestedRecreateGoesWithTheContainer(t *testing.T) {
+	leaseIs := func(state leases.LeaseState) func(*lt.Env, int64) error {
+		return func(e *lt.Env, _ int64) error {
+			e.System.Set(e.System.Last().ID, state)
+			e.Service.ReconcileLeases(ctx)
+			return nil
+		}
+	}
+	for name, end := range map[string]func(e *lt.Env, id int64) error{
+		"stop":     func(e *lt.Env, id int64) error { return e.Service.Stop(ctx, id, "alice") },
+		"delete":   func(e *lt.Env, id int64) error { return e.Service.Delete(ctx, id, "alice") },
+		"recreate": func(e *lt.Env, id int64) error { _, err := e.Service.Recreate(ctx, id, "", "alice"); return err },
+		"discard":  func(e *lt.Env, id int64) error { return e.Service.Discard(ctx, id, "") },
+		"exited":   leaseIs(leases.StateExited),
+		"failed":   leaseIs(leases.StateFailed),
+		"ended":    leaseIs(leases.StateEnded),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := lt.New(t, "")
+			w, _ := started(t, e)
+			_, subject := e.ProjectAgent(t, w.ID, "desk")
+			if name == "stop" {
+				e.System.Ending = -1 // only the stop's own write counts
+			}
+			if _, err := e.Service.Recreate(ctx, w.ID, subject, "desk"); err != nil {
+				t.Fatal(err)
+			}
+			if err := end(e, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			notAsked(t, e, w.ID)
+		})
+	}
+	t.Run("a stop of a row with no lease", func(t *testing.T) {
+		e := lt.New(t, "")
+		w := slot(t, e)
+		w.RuntimeStatus, w.RecreateRequestedAt = apigen.WorkspaceRuntimeStatusRunning.String(), new(time.Time)
+		e.Row(t, w)
+		if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		notAsked(t, e, w.ID)
+	})
+}
+
+// A stop that fails and every other write of the row keep the request.
+func TestARequestedRecreateOutlivesOtherWrites(t *testing.T) {
+	e := lt.New(t, "")
+	w, l := started(t, e)
+	_, subject := e.ProjectAgent(t, w.ID, "desk")
+	done, err := e.Service.Recreate(ctx, w.ID, subject, "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.System.Misroute(true)
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err == nil {
+		t.Fatal("the stop did not fail")
+	}
+	e.System.Misroute(false)
+	kills := int64(2)
+	e.System.Set(l.ID, leases.StateRunning, func(l *leases.Lease) { l.OOMKills = &kills })
+	e.Service.ReconcileLeases(ctx)
+	if _, err := q(e).UpdateWorkspaceNarrative(ctx, store.UpdateWorkspaceNarrativeParams{ID: w.ID, Preamble: &l.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got := row(t, e, w.ID)
+	if got.OomKills == nil || *got.OomKills != kills {
+		t.Fatalf("the lease was not observed: %+v", got)
+	}
+	if got.RecreateRequestedAt == nil || !got.RecreateRequestedAt.Equal(*done.RequestedAt) || str(got.RecreateRequestedBy) != "desk" {
+		t.Fatalf("row: %+v", got)
+	}
+	if ends := e.System.EndsOf(l.ID); !slices.Equal(ends, nil) {
+		t.Fatalf("ends %v", ends)
+	}
+}

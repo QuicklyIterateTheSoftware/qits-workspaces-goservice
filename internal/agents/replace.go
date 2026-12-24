@@ -74,7 +74,7 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref string, force bo
 		// The lease ends first: one that does not end leaves the agents to the
 		// daemon that still runs them. No pass runs between the stop and the
 		// restart, passLock is held.
-		s.markReplace(w.ID, *version, cutOff)
+		s.markReplace(w.ID, *version, nil, cutOff)
 		if err := s.Lifecycle.StopAdhoc(ctx, w.ID, by); err != nil {
 			s.unmarkReplace(w.ID)
 			s.Kick()
@@ -187,9 +187,12 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 
 // replacement is a replace begun: when it ended the lease, the version of the
 // daemon it replaced, and the agents whose turn it cut off that have no word of
-// it in their pending text yet.
+// it in their pending text yet. lease is the lease it ended, set only for a
+// requested recreate, which may bring the same version again: every other
+// replace is made for another version, and by that its new daemon is known.
 type replacement struct {
 	since  time.Time
+	lease  *uuid.UUID
 	old    string
 	cutOff map[uuid.UUID]bool
 }
@@ -206,11 +209,11 @@ func (s *Service) toldOfCutOff(rowID int64, id uuid.UUID) {
 	delete(s.replacing[rowID].cutOff, id)
 }
 
-func (s *Service) markReplace(rowID int64, oldVersion string, cutOff map[uuid.UUID]bool) {
+func (s *Service) markReplace(rowID int64, oldVersion string, lease *uuid.UUID, cutOff map[uuid.UUID]bool) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replacing[rowID] = replacement{since: now, old: strings.TrimSpace(oldVersion), cutOff: cutOff}
+	s.replacing[rowID] = replacement{since: now, lease: lease, old: strings.TrimSpace(oldVersion), cutOff: cutOff}
 }
 
 func (s *Service) unmarkReplace(rowID int64) {
@@ -244,7 +247,7 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 	d := s.daemons[w.ID]
 	switch {
 	case !r.since.Add(replaceHold).After(now), w.Status != apigen.WorkspaceStatusActive.String():
-	case liveRuntime(*w) && live && d.connectedAt.After(r.since) && d.version != "" && d.version != r.old:
+	case liveRuntime(*w) && live && d.connectedAt.After(r.since) && (d.version != "" && d.version != r.old || runsOnAnotherLease(*w, r)):
 		// The new container's daemon: it starts them. The old one, back for a
 		// moment before its lease ended, still says the version it replaced.
 		// The new one need not be the image's now: a release may have moved
@@ -254,4 +257,14 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 	}
 	delete(s.replacing, w.ID)
 	return false
+}
+
+// runsOnAnotherLease: after a requested recreate (qits-5215) the workspace runs
+// on another lease than the one it ended, so its daemon is the new container's,
+// whatever version it says. A new lease is asked for only
+// once the old one ended, and the row is RUNNING only once the new container's
+// daemon was there; before that, a daemon may be the old one.
+func runsOnAnotherLease(w store.Workspace, r replacement) bool {
+	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() &&
+		w.LeaseID != nil && r.lease != nil && *w.LeaseID != *r.lease
 }

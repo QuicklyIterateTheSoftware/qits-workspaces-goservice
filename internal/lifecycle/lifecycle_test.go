@@ -713,7 +713,7 @@ func TestRecreate(t *testing.T) {
 	w, l := started(t, e)
 	agent := agentOn(t, e, w.ID, true)
 	e.Daemons.Disconnect(w.ID)
-	_, err := e.Service.Recreate(ctx, w.ID, "alice")
+	_, err := e.Service.Recreate(ctx, w.ID, "", "alice")
 	r := refusal(t, err, 400, "AGENT_DAEMON_UNREACHABLE")
 	want := "Cannot recreate workspace '" + w.WorkspaceID + "': its daemon cannot be asked whether the worktrees of agent " +
 		agent.String() + " (work item contract-00000001-9) (the daemon is not connected) hold unpushed work. Wait for the daemon to connect, or discard the agent, first."
@@ -723,13 +723,13 @@ func TestRecreate(t *testing.T) {
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID})
 	e.Daemons.Answers = map[string]lifecycle.CleanupAnswer{agent.String(): {Found: true, Check: lifecycle.CleanupCheck{
 		Dirty: []string{"invoices"}, Unpushed: []lifecycle.Unpushed{{Repository: "invoices", Branch: "ticket/x", Commits: 2}}}}}
-	_, err = e.Service.Recreate(ctx, w.ID, "alice")
+	_, err = e.Service.Recreate(ctx, w.ID, "", "alice")
 	if r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK"); !strings.Contains(r.Message, "uncommitted changes in invoices; 2 unpushed commit(s) in invoices on ticket/x") {
 		t.Fatalf("message %q", r.Message)
 	}
 	e.Daemons.Answers = nil
-	pid, err := e.Service.Recreate(ctx, w.ID, "alice")
-	if err != nil || pid == "" {
+	done, err := e.Service.Recreate(ctx, w.ID, "", "alice")
+	if err != nil || done.ProcessID == "" || done.RequestedAt != nil {
 		t.Fatalf("recreate: %v", err)
 	}
 	if ends := e.System.EndsOf(l.ID); !slices.Equal(ends, []string{"recreate by alice"}) {

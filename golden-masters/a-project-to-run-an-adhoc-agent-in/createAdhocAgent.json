@@ -1,10 +1,8 @@
 {
   "agentId": "00000000-0000-4000-8000-000000000100",
   "workspaceRowId": 1,
-  "repositoryId": "00000000-0000-4000-8000-00000000001b",
   "repositoryName": "contract-qits-contract-qits",
   "repositoryProjectSlug": "contract-qits",
-  "workId": "",
   "entityId": null,
   "wrapperBranch": "external/fox",
   "branches": [],

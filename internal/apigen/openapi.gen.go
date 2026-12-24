@@ -69,7 +69,6 @@ func (e *AgentActivityState) UnmarshalText(text []byte) (err error) {
 type AgentDto struct {
 	AgentID        string `json:"agentId"`
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
-	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
 	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
@@ -78,14 +77,12 @@ type AgentDto struct {
 	// instead.
 	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
 	// True when the git host just answered, with its own code no-such-repository, that it has no
-	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left
 	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
 	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
 	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
 	// away.
 	RepositoryGone *bool `json:"repositoryGone,omitempty"`
-	// The work item's technical id; entityId is its readable one.
-	WorkID string `json:"workId"`
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
 	// it could not be told then, a minute or so later. An answer to a question for the agents of
 	// an item by its qualified id always has it. Null in others until it could be told, for good
@@ -151,7 +148,6 @@ type AgentDto struct {
 type AdhocAgentDto struct {
 	AgentID        string `json:"agentId"`
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
-	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
 	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
@@ -160,14 +156,12 @@ type AdhocAgentDto struct {
 	// instead.
 	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
 	// True when the git host just answered, with its own code no-such-repository, that it has no
-	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left
 	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
 	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
 	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
 	// away.
 	RepositoryGone *bool `json:"repositoryGone,omitempty"`
-	// The work item's technical id; entityId is its readable one.
-	WorkID string `json:"workId"`
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
 	// it could not be told then, a minute or so later. An answer to a question for the agents of
 	// an item by its qualified id always has it. Null in others until it could be told, for good
@@ -1067,7 +1061,6 @@ type Attention struct {
 
 // Branch is the document's schema.
 type Branch struct {
-	RepositoryID string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
 	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
@@ -1075,7 +1068,7 @@ type Branch struct {
 	// when the git host names no project.
 	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
 	// True when the git host just answered, with its own code no-such-repository, that it has no
-	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left
 	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
 	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
 	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
@@ -1502,7 +1495,6 @@ type RenewAgentTokenRequest struct {
 type RenewedToken struct {
 	AgentID        string `json:"agentId"`
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
-	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
 	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
@@ -1511,14 +1503,12 @@ type RenewedToken struct {
 	// instead.
 	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
 	// True when the git host just answered, with its own code no-such-repository, that it has no
-	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left
 	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
 	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
 	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
 	// away.
 	RepositoryGone *bool `json:"repositoryGone,omitempty"`
-	// The work item's technical id; entityId is its readable one.
-	WorkID string `json:"workId"`
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
 	// it could not be told then, a minute or so later. An answer to a question for the agents of
 	// an item by its qualified id always has it. Null in others until it could be told, for good
@@ -2030,11 +2020,14 @@ type WorkspaceDto struct {
 	// The name of the target the workspace is placed on, as qits-system last told it. Left out
 	// without a target, and while the name is not known: a missing name never proves that there
 	// is no target.
-	TargetName       string     `json:"targetName,omitempty"`
-	OomKills         *int64     `json:"oomKills"`
-	OomScope         *string    `json:"oomScope"`
-	QueuedAt         *time.Time `json:"queuedAt"`
-	AffectedAgentIds []string   `json:"affectedAgentIds"`
+	TargetName string     `json:"targetName,omitempty"`
+	OomKills   *int64     `json:"oomKills"`
+	OomScope   *string    `json:"oomScope"`
+	QueuedAt   *time.Time `json:"queuedAt"`
+	// When an agent of the workspace asked for a new container (recreate-container). It is
+	// replaced once every agent there rests; null when nothing is asked for, or it is done.
+	RecreateRequestedAt *time.Time `json:"recreateRequestedAt"`
+	AffectedAgentIds    []string   `json:"affectedAgentIds"`
 	// True for a workspace on a person's own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc workspaces only.
@@ -3385,9 +3378,10 @@ func DiscardAgent200(body AgentDto) DiscardAgentAnswer {
 	return DiscardAgentAnswer{apicall.JSON(200, body)}
 }
 
-// DiscardAgent409 answers 409. AGENT_BUSY (harness still working in the background),
-// AGENT_HAS_LEFTOVER_WORK (uncommitted or unpushed work, named) or AGENT_DAEMON_UNREACHABLE;
-// nothing was removed. Send `force: true` to remove anyway.
+// DiscardAgent409 answers 409. AGENT_BUSY (the agent is in a turn or has background work
+// running; the message says which), AGENT_HAS_LEFTOVER_WORK (uncommitted or unpushed work,
+// named) or AGENT_DAEMON_UNREACHABLE; nothing was removed. Send `force: true` to remove
+// anyway.
 func DiscardAgent409(body APIError) DiscardAgentAnswer {
 	return DiscardAgentAnswer{apicall.JSON(409, body)}
 }
@@ -5851,7 +5845,10 @@ func (a RecreateWorkspaceContainerAnswer) With(name, value string) RecreateWorks
 	return RecreateWorkspaceContainerAnswer{a.isRecreateWorkspaceContainerAnswer.With(name, value)}
 }
 
-// RecreateWorkspaceContainer200 answers 200. The recreate this call started.
+// RecreateWorkspaceContainer200 answers 200. The recreate this call started, narrated by
+// `technicalProcessId`. For a project's agent that asks for its own workspace, the request
+// that is now recorded (or was already) - `workspace.recreateRequestedAt` is set,
+// `technicalProcessId` is null, and nothing ended yet.
 func RecreateWorkspaceContainer200(body Response7) RecreateWorkspaceContainerAnswer {
 	return RecreateWorkspaceContainerAnswer{apicall.JSON(200, body)}
 }
@@ -5864,8 +5861,10 @@ func RecreateWorkspaceContainer403(body APIError) RecreateWorkspaceContainerAnsw
 }
 
 // RecreateWorkspaceContainer400 answers 400. An agent in the workspace holds work that never
-// reached the git host, is still busy, or cannot be checked because the daemon is not
-// connected. `code` says which. Nothing was changed.
+// reached the git host (AGENT_HAS_LEFTOVER_WORK), is in a turn or has background work running
+// (AGENT_BUSY; the message says which, per agent), or cannot be checked because the daemon is
+// not connected (AGENT_DAEMON_UNREACHABLE). A project's agent that asks for its own workspace
+// never gets AGENT_BUSY. Nothing was changed.
 func RecreateWorkspaceContainer400(body APIError) RecreateWorkspaceContainerAnswer {
 	return RecreateWorkspaceContainerAnswer{apicall.JSON(400, body)}
 }

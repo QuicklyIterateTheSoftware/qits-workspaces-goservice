@@ -244,6 +244,8 @@ type Workspace struct {
 	RepositoryName           *string
 	RepositoryNamedAt        *time.Time
 	AgentConfigurationError  *string
+	RecreateRequestedAt      *time.Time
+	RecreateRequestedBy      *string
 }
 
 type WorkspaceEvent struct {

@@ -909,8 +909,7 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 				return conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
-				return conflict(CodeBusy, "The agent's harness is still working in the background (a subagent, a monitor "+
-					"or a background shell); discard with force to stop it anyway.")
+				return conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
 				return conflict(CodeLeftoverWork, "The agent's worktrees hold work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")

@@ -2,16 +2,20 @@ package workspaceapi_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -173,5 +177,62 @@ func TestBadInput(t *testing.T) {
 	if code, body := s.do(t, http.MethodGet, "/workspaces/api/workspaces?repositoryId="+lt.RepoID, s.bearer, nil); code != http.StatusInternalServerError ||
 		strings.Contains(string(body), "connection refused") {
 		t.Fatalf("qits-projects down: %d %s", code, body)
+	}
+}
+
+// The delivery desk asks for a new container of its own workspace from inside its turn, and gets its
+// answer (qits-5215); a person is refused meanwhile, and a plain agent's token never may.
+func TestTheDeskRecreatesItsOwnWorkspace(t *testing.T) {
+	s := start(t, "")
+	lease := uuid.New()
+	s.slot(t, apigen.WorkspaceRuntimeStatusRunning.String(), &lease, nil)
+	desk, subject := s.env.ProjectAgent(t, 1, "desk")
+	s.env.Daemons.Connect(lifecycle.DaemonInfo{RowID: 1})
+	s.env.Daemons.Answers = map[string]lifecycle.CleanupAnswer{desk.String(): {Found: true, Check: lifecycle.CleanupCheck{Clean: true, Busy: true}}}
+	s.env.Agents.Read(func(a *lt.Agents) { a.Works = map[uuid.UUID]lifecycle.Work{desk: lifecycle.WorkTurn} })
+	const path = "/workspaces/api/workspaces/1/recreate-container"
+
+	if code, body := s.do(t, http.MethodPost, path, s.bearer, nil); code != http.StatusBadRequest ||
+		!strings.Contains(string(body), "AGENT_BUSY") || !strings.Contains(string(body), "standing agent desk is in a turn") {
+		t.Fatalf("a person: %d %s", code, body)
+	}
+	if code, _ := s.do(t, http.MethodPost, path, s.idp.MintSubject(t, subject, api.Agent), nil); code != http.StatusForbidden {
+		t.Fatalf("qits:agent: %d", code)
+	}
+	// Its name is no proof: the subject decides.
+	named := s.idp.MintWith(t, map[string]any{"preferred_username": subject, "project": lt.ProjectID}, api.DeskAdmin)
+	if code, body := s.do(t, http.MethodPost, path, named, nil); code != http.StatusBadRequest {
+		t.Fatalf("somebody with the desk's name: %d %s", code, body)
+	}
+	bearer := s.idp.MintWith(t, map[string]any{"sub": subject, "preferred_username": "the desk", "project": lt.ProjectID}, api.DeskAdmin)
+	read := func(raw []byte) (out struct {
+		Workspace struct {
+			RuntimeStatus       string
+			LeaseID             string
+			RecreateRequestedAt *time.Time
+		}
+		TechnicalProcessID *string
+		AffectedAgentIDs   []string
+	}) {
+		t.Helper()
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+		return out
+	}
+	code, body := s.do(t, http.MethodPost, path, bearer, nil)
+	got := read(body)
+	if code != http.StatusOK || got.TechnicalProcessID != nil || got.Workspace.RecreateRequestedAt == nil ||
+		got.Workspace.RuntimeStatus != "RUNNING" || got.Workspace.LeaseID != lease.String() || !slices.Equal(got.AffectedAgentIDs, []string{desk.String()}) {
+		t.Fatalf("the desk: %d %s", code, body)
+	}
+	code, body = s.do(t, http.MethodGet, "/workspaces/api/workspaces/1", bearer, nil)
+	if shown := read(body); code != http.StatusOK || shown.Workspace.RecreateRequestedAt == nil ||
+		!shown.Workspace.RecreateRequestedAt.Equal(*got.Workspace.RecreateRequestedAt) {
+		t.Fatalf("shown: %d %s", code, body)
+	}
+	w, err := store.New(s.env.Service.DB).GetWorkspace(t.Context(), 1)
+	if err != nil || w.RecreateRequestedBy == nil || *w.RecreateRequestedBy != "the desk" {
+		t.Fatalf("%+v %v", w, err)
 	}
 }

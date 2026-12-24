@@ -186,6 +186,30 @@ type Agents interface {
 	LoginsChanged()
 	// Unqueued says a start ended other than by a launch.
 	Unqueued(rowID int64, message string)
+	// Working says what keeps an agent busy whose daemon says that it is.
+	Working(agent store.AgentWorktree) Work
+}
+
+// Work is what keeps an agent busy. Its String completes "agent X ...".
+type Work int
+
+const (
+	// WorkUnknown: it is busy, and this service has not heard with what.
+	WorkUnknown Work = iota
+	// WorkTurn: it is in a turn.
+	WorkTurn
+	// WorkBackground: its turn is over, and work it started runs on.
+	WorkBackground
+)
+
+func (w Work) String() string {
+	switch w {
+	case WorkTurn:
+		return "is in a turn"
+	case WorkBackground:
+		return "has background work running (a subagent, a monitor or a background shell)"
+	}
+	return "is busy (a turn or background work)"
 }
 
 // NoDaemons is the Registry and AgentDaemons before the daemon socket is
@@ -208,3 +232,4 @@ func (NoAgents) ContainerStopped(context.Context, int64, string, string, string)
 func (NoAgents) Deliver(context.Context, string, string)                         {}
 func (NoAgents) LoginsChanged()                                                  {}
 func (NoAgents) Unqueued(int64, string)                                          {}
+func (NoAgents) Working(store.AgentWorktree) Work                                { return WorkUnknown }

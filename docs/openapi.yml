@@ -32,7 +32,7 @@ components:
       - ENDED
     AgentDto:
       type: object
-      required: [agentId, workspaceRowId, repositoryId, workId, entityId, wrapperBranch,
+      required: [agentId, workspaceRowId, entityId, wrapperBranch,
         branches, state, runState, admin, harness, sessionId, entityTitle, entityStatus,
         entityBlocked, activity, waitingSince, waitingOn, waitingOnSince, lastActivityAt,
         createdAt, obsoleteAt, removedAt, startRefusal, startRefusedAt, waits, attention,
@@ -43,8 +43,6 @@ components:
         workspaceRowId:
           type: [integer, "null"]
           format: int64
-        repositoryId:
-          type: string
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -58,13 +56,10 @@ components:
           type: boolean
           description: >-
             True when the git host just answered, with its own code no-such-repository, that it has no
-            repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left out
+            such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left out
             then. Left out otherwise, also when the git host could not be asked, failed or answered any
             other 404: with neither repositoryName nor repositoryGone it is not known whether the repository
             exists. A deletion shows up to ten minutes late, and later when the git host is away.
-        workId:
-          type: string
-          description: The work item's technical id; entityId is its readable one.
         entityId:
           type: [string, "null"]
           description: >-
@@ -717,10 +712,8 @@ components:
           type: [string, "null"]
     Branch:
       type: object
-      required: [repositoryId, branch, sha, pushedAt]
+      required: [branch, sha, pushedAt]
       properties:
-        repositoryId:
-          type: string
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -734,7 +727,7 @@ components:
           type: boolean
           description: >-
             True when the git host just answered, with its own code no-such-repository, that it has no
-            repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left out
+            such repository any more: it was deleted. repositoryName and repositoryProjectSlug are left out
             then. Left out otherwise, also when the git host could not be asked, failed or answered any
             other 404: with neither repositoryName nor repositoryGone it is not known whether the repository
             exists. A deletion shows up to ten minutes late, and later when the git host is away.
@@ -1955,7 +1948,7 @@ components:
         conflictsWithParent, status, runtimeStatus, runtimeError, clean, agentActivity, preamble,
         result, createdAt, resolvedAt, daemonConnectedAt, daemonVersion, daemonBuildTime,
         daemonOutdated, admin, placement, leaseId, oomKills, oomScope, queuedAt,
-        affectedAgentIds]
+        recreateRequestedAt, affectedAgentIds]
       properties:
         id:
           type: integer
@@ -2032,6 +2025,11 @@ components:
         queuedAt:
           type: [string, "null"]
           format: date-time
+        recreateRequestedAt:
+          type: [string, "null"]
+          format: date-time
+          description: "When an agent of the workspace asked for a new container (recreate-container). It is
+            replaced once every agent there rests; null when nothing is asked for, or it is done."
         affectedAgentIds:
           type: array
           items:
@@ -3404,7 +3402,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AgentDto"
         "409":
-          description: "AGENT_BUSY (harness still working in the background), AGENT_HAS_LEFTOVER_WORK\
+          description: "AGENT_BUSY (the agent is in a turn or has background work running; the message says which), AGENT_HAS_LEFTOVER_WORK\
             \ (uncommitted or unpushed work, named) or AGENT_DAEMON_UNREACHABLE; nothing\
             \ was removed. Send `force: true` to remove anyway."
           content:
@@ -6187,7 +6185,7 @@ paths:
         output:
           columns: [workspace.id, workspace.workspaceId, workspace.runtimeStatus, workspace.runtimeError,
             workspace.agentConfigurationError, workspace.placement, workspace.queuedAt,
-            workspace.agentActivity, workspace.daemonConnectedAt,
+            workspace.recreateRequestedAt, workspace.agentActivity, workspace.daemonConnectedAt,
             workspace.daemonVersion, workspace.daemonOutdated, workspace.createdAt]
       parameters:
       - name: id
@@ -6573,14 +6571,22 @@ paths:
           its own project), which a person's token or the desk's carries. qits:agent alone
           is refused (HTTP 403) by design.
         - "Refused (HTTP 400) unless the service can prove the working tree clean: commit
-          or discard the changes, and have the daemon connected, first. A target that is
+          or discard the changes, and have the daemon connected, first. It is also refused
+          while an agent there is in a turn or has background work running. A target that is
           not available is HTTP 409."
+        - "An agent of a project's workspace that may call this (the delivery desk) and asks for
+          its own workspace is not refused for a turn or background work: the request is recorded,
+          `workspace.recreateRequestedAt` says when, and `technicalProcessId` is null. End your turn:
+          the container is replaced once every agent there rests, also on the same image, and the
+          agents go on with their sessions. The files of the workspace stay. Asking again changes
+          nothing. Any other caller, an agent of another kind of workspace too, gets the
+          recreate or the refusal at once."
         examples:
         - qits workspaces recreate 1
         args:
           id: { position: 1, label: workspace }
         output:
-          columns: [workspace.id, workspace.runtimeStatus, technicalProcessId]
+          columns: [workspace.id, workspace.runtimeStatus, workspace.recreateRequestedAt, technicalProcessId]
       parameters:
       - name: id
         description: The slot's number.
@@ -6592,7 +6598,9 @@ paths:
           minimum: 1
       responses:
         "200":
-          description: The recreate this call started.
+          description: The recreate this call started, narrated by `technicalProcessId`. For a project's agent
+            that asks for its own workspace, the request that is now recorded (or was already) -
+            `workspace.recreateRequestedAt` is set, `technicalProcessId` is null, and nothing ended yet.
           content:
             application/json:
               schema:
@@ -6606,9 +6614,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "400":
-          description: An agent in the workspace holds work that never reached the git host, is
-            still busy, or cannot be checked because the daemon is not connected. `code`
-            says which. Nothing was changed.
+          description: "An agent in the workspace holds work that never reached the git host
+            (AGENT_HAS_LEFTOVER_WORK), is in a turn or has background work running (AGENT_BUSY; the
+            message says which, per agent), or cannot be checked because the daemon is not connected
+            (AGENT_DAEMON_UNREACHABLE). A project's agent that asks for its own workspace never gets
+            AGENT_BUSY. Nothing was changed."
           content:
             application/json:
               schema:

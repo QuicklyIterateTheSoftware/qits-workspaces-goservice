@@ -186,6 +186,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		}
 	case leases.StateExited:
 		a.token = clearToken(&row)
+		clearRecreate(&row)
 		a.endLease = true
 		if isLive {
 			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
@@ -194,6 +195,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		}
 	case leases.StateFailed:
 		a.token = clearToken(&row)
+		clearRecreate(&row)
 		a.endLease = true
 		if isLive {
 			detail := strings.TrimSpace(l.Detail)
@@ -207,6 +209,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		}
 	case leases.StateEnded:
 		a.token = clearToken(&row)
+		clearRecreate(&row)
 		row.LeaseID = nil
 		row.TargetID = nil
 		if isLive {
@@ -629,6 +632,12 @@ func clearToken(row *store.Workspace) string {
 	return id
 }
 
+// clearRecreate drops an open request to recreate the container (requestRecreate):
+// that container ends, so the next start brings a new one anyway.
+func clearRecreate(row *store.Workspace) {
+	row.RecreateRequestedAt, row.RecreateRequestedBy = nil, nil
+}
+
 func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
 	return store.UpdateWorkspaceParams{
 		ID: w.ID, Status: w.Status, RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError,
@@ -636,6 +645,7 @@ func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
 		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID,
 		OomKills: w.OomKills, OomScope: w.OomScope, QueuedAt: w.QueuedAt,
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
 	}
 }
 

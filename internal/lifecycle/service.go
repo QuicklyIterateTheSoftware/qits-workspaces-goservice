@@ -258,7 +258,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
 		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID),
 		TargetName: s.logins.targetName(row.TargetID), AgentConfigurationError: enum.Or(row.AgentConfigurationError),
-		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
+		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt, RecreateRequestedAt: row.RecreateRequestedAt,
 		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
 		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}
@@ -905,6 +905,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 			}
 			was = w.RuntimeStatus
 			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+			clearRecreate(&w)
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
 			return err
 		})
@@ -928,6 +929,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 			}
 			was = w.RuntimeStatus
 			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+			clearRecreate(&w)
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
 			return err
 		})
@@ -978,6 +980,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 			return nil
 		}
 		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil, nil
+		clearRecreate(&w)
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})
@@ -990,25 +993,97 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 	return nil
 }
 
+// Recreation is what a Recreate did.
+type Recreation struct {
+	// ProcessID is the technical process that narrates the start, "" when none began.
+	ProcessID string
+	// RequestedAt is set when the container is replaced later: when that was asked for first.
+	RequestedAt *time.Time
+}
+
 // Recreate recreates the row's container (recreate-container): refused with
 // 400 while an agent on it could lose work, then deleted and started afresh
 // with a new lease on any target.
-func (s *Service) Recreate(ctx context.Context, id int64, by string) (string, error) {
+//
+// A project agent that asks for its own workspace is always in a turn, so for
+// it the request is only recorded (qits-5215), and the agent scheduler
+// replaces the container once every agent there rests. That is so also when
+// the agent reads as idle: the answer has to arrive before the container ends.
+// subject is the subject of the caller's token, and by its name, for people to read.
+func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (Recreation, error) {
 	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
-		return "", err
+		return Recreation{}, err
 	}
-	if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate"); r != nil {
-		return "", r
+	later, err := s.isProjectAgentOf(ctx, subject, id)
+	if err != nil {
+		return Recreation{}, err
+	}
+	if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate", later); r != nil {
+		return Recreation{}, r
+	}
+	if later {
+		at, err := s.requestRecreate(ctx, id, by)
+		return Recreation{RequestedAt: at}, err
 	}
 	if err := s.deleteOnTarget(ctx, row, reason("recreate", by)); err != nil {
-		return "", err
+		return Recreation{}, err
 	}
 	fresh, err := s.requireActive(ctx, id)
 	if err != nil {
-		return "", err
+		return Recreation{}, err
 	}
-	return s.beginStart(ctx, fresh, true)
+	p, err := s.beginStart(ctx, fresh, true)
+	return Recreation{ProcessID: p}, err
+}
+
+// isProjectAgentOf: the token subject is that of an ACTIVE project agent
+// placed in the row. Agents of other kinds are not: the scheduler replaces
+// only a project workspace's container and keeps its agents running, so a
+// request of theirs would stay open for ever. They are served as a person is.
+func (s *Service) isProjectAgentOf(ctx context.Context, subject string, rowID int64) (bool, error) {
+	if subject = strings.TrimSpace(subject); subject == "" {
+		return false, nil
+	}
+	a, err := s.q.FindActiveAgentByTokenSubject(ctx, subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && a.Kind == apigen.AgentKindProject.String() && a.WorkspaceID != nil && *a.WorkspaceID == rowID, err
+}
+
+// requestRecreate records on the row that its container is to be replaced, and
+// answers since when that is asked for: an open request stays as it is.
+func (s *Service) requestRecreate(ctx context.Context, rowID int64, by string) (*time.Time, error) {
+	var w store.Workspace
+	recorded := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		var err error
+		if w, err = q.LockWorkspace(ctx, rowID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err != nil || w.Status != apigen.WorkspaceStatusActive.String() {
+			return notFound("Workspace not found: %d", rowID)
+		}
+		if w.RecreateRequestedAt != nil {
+			return nil
+		}
+		at := s.now().UTC().Truncate(time.Microsecond) // as the column keeps it
+		w.RecreateRequestedAt, w.RecreateRequestedBy = &at, nullable(by)
+		recorded = true
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if recorded {
+		s.log().Info("an agent asked for a new container of its own workspace; it is replaced once all agents there rest",
+			"workspace", rowID, "by", by)
+		s.changedHint(w.Repository().Key(), rowID)
+	}
+	at := w.RecreateRequestedAt.UTC()
+	return &at, nil
 }
 
 // Discard abandons the row (discard): ABANDONED, its token deleted, and its
@@ -1036,6 +1111,7 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 			return notFound("Workspace not found: %d", row.ID)
 		}
 		token = clearToken(&w)
+		clearRecreate(&w)
 		now := s.now().UTC()
 		w.Status, w.ResolvedAt, w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceStatusAbandoned.String(), &now, apigen.WorkspaceRuntimeStatusStopped.String(), nil
 		if strings.TrimSpace(result) != "" {
@@ -1177,8 +1253,9 @@ func refusalText(err error) string {
 // --- the agent worktree guard ---------------------------------------------------------------
 
 // refusal is Java's AgentWorktreeGuard.refusal: what an operation on the
-// slot would lose, as a 400 naming the agents; nil when nothing.
-func (s *Service) refusal(ctx context.Context, rowID int64, label, operation string) *Refusal {
+// slot would lose, as a 400 naming the agents; nil when nothing. With later
+// the operation waits for the agents to rest, so a busy one refuses nothing.
+func (s *Service) refusal(ctx context.Context, rowID int64, label, operation string, later bool) *Refusal {
 	agents, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil || len(agents) == 0 {
 		return nil
@@ -1193,8 +1270,8 @@ func (s *Service) refusal(ctx context.Context, rowID int64, label, operation str
 		case answer.UnknownAgent:
 		case !answer.Found:
 			unchecked = append(unchecked, agentName(a)+" ("+answer.Detail+")")
-		case answer.Check.Busy:
-			busy = append(busy, agentName(a))
+		case answer.Check.Busy && !later:
+			busy = append(busy, agentName(a)+" "+s.Agents.Working(a).String())
 		case !answer.Check.Clean:
 			leftover = append(leftover, agentName(a)+": "+describe(answer.Check))
 		}
@@ -1206,8 +1283,8 @@ func (s *Service) refusal(ctx context.Context, rowID int64, label, operation str
 			": its agents' worktrees hold work that never reached the git host — " + strings.Join(leftover, "; ") +
 			". Release or discard that work, or discard the agent, first."}
 	case len(busy) > 0:
-		return &Refusal{Status: 400, Code: codeAgentBusy, Message: subject + ": the harness of " + strings.Join(busy, ", ") +
-			" is still working in the background (a subagent, a monitor or a background shell). Wait for it to finish first."}
+		return &Refusal{Status: 400, Code: codeAgentBusy, Message: subject + ": " + strings.Join(busy, "; ") +
+			". Wait for it to finish first."}
 	case len(unchecked) > 0:
 		which := "the agent"
 		if len(unchecked) > 1 {
