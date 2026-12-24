@@ -62,6 +62,7 @@ const (
 	maxBrokenReason    = 400
 	maxResolvedPerPass = 20
 	resolveBudget      = 10 * time.Second
+	defaultWorkBudget  = 2 * time.Second
 	lookupLocks        = 64
 )
 
@@ -234,8 +235,9 @@ type Declaration struct {
 	// Preset is the preset that composed it (qits-3651): PresetBranch or
 	// PresetReleaseRequest; "" for a wait declared by its selection.
 	Preset string
-	// Work is the item an agent named with its wait (qits-5106), nil for none. A
-	// project agent's item is an argument of its own, for each of its waits has one.
+	// Work is the item an agent named with its wait (qits-5106), nil for none:
+	// Create then takes the one the wait is on. A project agent's item is an
+	// argument of its own, for each of its waits has one.
 	Work *HeldFor
 	// join is the add the wait answers for (qits-5060); only the listener
 	// names one.
@@ -372,6 +374,9 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	}
 	id := uuid.Must(uuid.NewV7())
 	subject := subjectOfDeclaration(d.Selection)
+	if d.Work == nil {
+		d.Work = s.workOfSubject(ctx, agentID, subject)
+	}
 	var agent store.AgentWorktree
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, err := q.LockAgent(ctx, agentID)
@@ -460,21 +465,55 @@ func (s *Service) List(ctx context.Context, agentID uuid.UUID, work *workids.Ref
 // project, of any archetype. Unlike a project agent's, the wait changes
 // nothing about the item, so it need not be an EPIC or a TICKET.
 func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work string) (*HeldFor, error) {
+	item, err := s.findWorkOfAgent(ctx, agentID, work)
+	var unread *unreadWork
+	if errors.As(err, &unread) {
+		ref := bounded(javaTrim(work), maxEcho)
+		s.log().Warn("the work item of an agent's wait could not be read", "agent", agentID, "work", ref, "error", err)
+		return nil, &Error{503, "", "Work item " + ref + " cannot be read now, so nothing was done. Try again, or leave out `work`."}
+	}
+	return item, err
+}
+
+// workOfSubject is the item of an agent's wait that names none: the one it is
+// on, or the one its branch is worked for (qits-5109). Nobody asked for it, so
+// one that is not there, is of another project or cannot be read soon is nil.
+func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject Subject) *HeldFor {
+	var ref string
+	switch subject.Kind {
+	case KindWorkItem:
+		ref = subject.Ref
+	case KindBranch:
+		ref = itemNamedBy(subject.Ref)
+	}
+	if javaBlank(ref) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaultWorkBudget)
+	defer cancel()
+	item, err := s.findWorkOfAgent(ctx, agentID, ref)
+	if err != nil {
+		s.log().Info("an agent's wait is declared without the item it is on", "agent", agentID, "work", bounded(ref, maxEcho), "reason", err)
+		return nil
+	}
+	return item
+}
+
+// unreadWork: whether the item is there and of the project is not known now.
+type unreadWork struct{ error }
+
+func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work string) (*HeldFor, error) {
 	agent, err := s.requireAgent(ctx, agentID)
 	if err != nil {
 		return nil, err
 	}
 	ref := bounded(javaTrim(work), maxEcho)
-	unread := func(err error) error {
-		s.log().Warn("the work item of an agent's wait could not be read", "agent", agentID, "work", ref, "error", err)
-		return &Error{503, "", "Work item " + ref + " cannot be read now, so nothing was done. Try again, or leave out `work`."}
-	}
 	if s.WorkItems == nil {
-		return nil, unread(errors.New("no work item lookup is configured"))
+		return nil, &unreadWork{errors.New("no work item lookup is configured")}
 	}
 	item, found, err := s.WorkItems.FindWorkItem(ctx, javaTrim(work))
 	if err != nil {
-		return nil, unread(err)
+		return nil, &unreadWork{err}
 	}
 	if !found {
 		return nil, notFound("Work item not found: " + ref)
@@ -490,7 +529,7 @@ func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work strin
 			return nil, badRequest("Work item " + ref + " is not of this agent's project " + slug + ".")
 		}
 	case projectID == "":
-		return nil, unread(errors.New("the project of the agent's repository is not known"))
+		return nil, &unreadWork{errors.New("the project of the agent's repository is not known")}
 	case !strings.EqualFold(projectID, item.ProjectID):
 		return nil, badRequest("Work item " + ref + " is not of the project of agent " + agentID.String() + ".")
 	}

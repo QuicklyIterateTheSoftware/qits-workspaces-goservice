@@ -163,3 +163,54 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 		t.Errorf("%s", l.body)
 	}
 }
+
+// An agent's wait that names no item is held for the one it is on, on both APIs (qits-5109).
+func TestAnAgentsWaitIsHeldForTheItemItIsOn(t *testing.T) {
+	s := startAPI(t)
+	agent := uuid.New()
+	s.agent(t, agent, lifecycletest.RepoID, "tok-mine")
+	me := s.bearer(t, "tok-mine", map[string]any{"agent": agent.String()}, "qits:agent")
+	mine := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "qits-7", Archetype: "TICKET", ProjectID: lifecycletest.ProjectID}
+	s.items.add(mine)
+	s.items.add(waits.WorkItem{ID: uuid.NewString(), QualifiedID: "other-7", Archetype: "TICKET", ProjectID: uuid.NewString()})
+	named := item(s, lifecycletest.ProjectID, "TASK")
+	branch := func(name string) map[string]any { return map[string]any{"branch": name} }
+	reaches := func(id string) map[string]any {
+		return map[string]any{"selection": map[string]any{"event": "EntityTransitioned", "when": []any{[]any{
+			map[string]any{"path": "entities[].entityId", "op": "exact", "value": id},
+			map[string]any{"path": "entities[].status", "op": "exact", "value": "DONE"}}}}}
+	}
+	declare := func(path string, body map[string]any, work any) {
+		t.Helper()
+		r := s.do(t, http.MethodPost, path, me, body)
+		want(t, r, 201)
+		if got := r.json(t)["work"]; got != work {
+			t.Errorf("%s %v is held for %v, want %v", path, body, got, work)
+		}
+		s.exec(t, "delete from agent_wait")
+	}
+	onItem := map[string]any{"workItem": "qits-7", "statuses": []string{"DONE"}}
+	own := "/workspaces/api/agents/" + agent.String() + "/waits"
+	declare(anyWaits, onItem, "qits-7")
+	for _, path := range []string{own, anyWaits} {
+		for _, body := range []map[string]any{branch("ticket/qits-7"), branch(" epic/qits-7-web "), reaches("qits-7"), reaches(mine.ID)} {
+			declare(path, body, "qits-7")
+		}
+		declare(path, with(branch("ticket/qits-7"), "work", named.QualifiedID), named.QualifiedID)
+		for _, body := range []map[string]any{branch("ticket/qits-8"), branch("ticket/other-7"), branch("feature/qits-7"),
+			reaches("qits-8"), reaches("other-7"), {"releaseRequest": "qits-rr-7"}, {"timeout": "PT1H"}} {
+			declare(path, body, nil)
+		}
+	}
+	project := lifecycletest.ProjectID
+	desk := s.bearer(t, "desk", map[string]any{"project": project, "context_kind": "desk-session"}, "qits:desk-admin")
+	r := s.do(t, http.MethodPost, anyWaits, desk, branch("ticket/qits-7"))
+	want(t, r, 201)
+	if r.json(t)["work"] != nil {
+		t.Errorf("the desk's: %s", r.body)
+	}
+	s.svc.WorkItems = awayItems{}
+	for _, path := range []string{own, anyWaits} {
+		declare(path, branch("ticket/qits-7"), nil)
+	}
+}

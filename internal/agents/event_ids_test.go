@@ -218,3 +218,46 @@ func TestABranchsStepIsToldByEitherIDOfItsProject(t *testing.T) {
 		})
 	}
 }
+
+// The holder of an epic is told which of its items was commented on, whichever ids the event has (qits-5111).
+func TestACommentIsNamedByItsOwnItem(t *testing.T) {
+	const child = "01a250f3-0000-7000-8000-0000000f0003" // qits-101, of qits-100
+	roots := map[string]map[string]any{
+		"by its id":                     {"rootEntityId": eventItem, "rootQualifiedId": "qits-100"},
+		"by its qualified id as the id": {"rootEntityId": "qits-100"},
+		"by its qualified id alone":     {"rootQualifiedId": "qits-100"},
+	}
+	for form, say := range itemForms {
+		t.Run(form, func(t *testing.T) {
+			e, id, dev := holding(t)
+			e.knowsEventItems()
+			e.projects.mu.Lock()
+			e.projects.items["qits-101"] = agents.WorkItem{ID: child, QualifiedID: "qits-101", ProjectID: projectID, Status: "IMPLEMENTING"}
+			e.projects.mu.Unlock()
+			told := func(name, event string, bodies ...map[string]any) string {
+				t.Helper()
+				if err := e.hear(agents.StandingAgentsID, name, event, append([]map[string]any{byAlice, {"author": "alice"}}, bodies...)...); err != nil {
+					t.Fatal(err)
+				}
+				got := deref(e.row(id).PendingText)
+				e.exec("update agent_worktree set pending_text = null where id = $1", uuid.MustParse(id))
+				return got
+			}
+			mention := map[string]any{"mentions": []string{"developer"}}
+			if got := told(agents.NameEntityCommented, "ev-1", say(child, "qits-101", false), roots[form], mention); got != "(alice just commented on qits-101)" {
+				t.Errorf("mentioned, it was told %q", got)
+			}
+			told(agents.NameEntityAssigned, "ev-2", say(eventItem, "qits-100", false), map[string]any{"archetype": "EPIC", "title": "x"},
+				dev.fields("assignee", "assigneeType", "assigneeId"))
+			if got := told(agents.NameEntityCommented, "ev-3", say(child, "qits-101", false), roots[form], mention); got != "(alice just commented on qits-101, of qits-100)" {
+				t.Errorf("of a task it was told %q", got)
+			}
+			if got := told(agents.NameEntityCommented, "ev-4", say(eventItem, "qits-100", false), roots[form]); got != "(alice just commented on qits-100)" {
+				t.Errorf("of the held item it was told %q", got)
+			}
+			if got := told(agents.NameEntityCommented, "ev-5", say(eventNeed, "qits-50", true)); got != "(alice just commented on qits-50, which qits-100 needs)" {
+				t.Errorf("of a needed item it was told %q", got)
+			}
+		})
+	}
+}

@@ -679,8 +679,8 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 	return nil
 }
 
-// OnStandingEntityCommented delivers COMMENTED turns to open claim holders of
-// rootEntityId, @<name> mentions in the project, and neededBy root holders.
+// OnStandingEntityCommented delivers COMMENTED turns, which name the commented
+// item, to open claim holders of rootEntityId, @<name> mentions in the project, and neededBy root holders.
 func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string, e EntityCommentedEvent) error {
 	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
 	if err != nil {
@@ -721,7 +721,11 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 			return err
 		}
 		if found {
-			if err := tell(agent, c.QualifiedID); err != nil {
+			on := c.QualifiedID
+			if !item.IsZero() && !item.Is(root) {
+				on = standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number) + ", of " + on
+			}
+			if err := tell(agent, on); err != nil {
 				return err
 			}
 		}

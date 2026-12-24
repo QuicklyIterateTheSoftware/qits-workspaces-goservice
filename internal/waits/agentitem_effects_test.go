@@ -1,9 +1,12 @@
 package waits
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -55,4 +58,54 @@ func TestTheTurnsNameTheItem(t *testing.T) {
 	contains(t, brokenTurn(w, WhyFinal, "r"), `Your wait "l" for qits-7 can no longer`)
 	contains(t, lookedUpTurn(w, KindWorkItem), `Your wait "l" for qits-7 matched when`)
 	contains(t, joinedTurn(calledBy(w), joined{branch: "b", qualifiedID: "r-rr-1"}), `Your wait "l" for qits-7 is still open: b joined r-rr-1.`)
+}
+
+// The membership wait too is held for the item its branch names, and its turn says the item once (qits-5109).
+func TestAJoinedBranchsWaitIsHeldForItsItem(t *testing.T) {
+	e, project, it := memberEnv(t)
+	e.repos.byID[testRepo] = lifecycle.Repository{ID: testRepo, ProjectID: project.String()}
+	id := e.agent("w-joined")
+	e.step(t, "ticket/"+it.qid, "JOINED", *e.row(id).CommissionedTokenSubject)
+	open := must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)
+	eq(t, len(open), 1)
+	eq(t, deref(open[0].WorkQualifiedID), it.qid)
+	e.step(t, "ticket/"+it.qid, "LIVE", "")
+	contains(t, e.pending(id), `Your wait "branch ticket/`+it.qid+` live in qits-ci-service" matched: BranchDeliveryChanged`)
+}
+
+type hangingItems struct{}
+
+func (hangingItems) FindWorkItem(ctx context.Context, _ string) (WorkItem, bool, error) {
+	<-ctx.Done()
+	return WorkItem{}, false, ctx.Err()
+}
+
+func TestAnItemThatIsNotAnsweredHoldsNoDeclarationUp(t *testing.T) {
+	e := newEnv(t)
+	id := e.agent("w-hanging")
+	e.s.WorkItems = hangingItems{}
+	d := must(BranchDeclaration(BranchPreset{Branch: "ticket/qits-1"}))(t)
+	began := time.Now()
+	w := must(e.s.Create(e.ctx(), id, d))(t)
+	if took := time.Since(began); took > defaultWorkBudget+3*time.Second {
+		t.Errorf("it took %s", took)
+	}
+	eq(t, w.State, store.WaitOpen)
+	if w.WorkID != nil || w.WorkQualifiedID != nil {
+		t.Errorf("held for %v", w.WorkQualifiedID)
+	}
+	eq(t, len(e.logs.with("the work item of an agent's wait could not be read")), 0)
+}
+
+func TestATurnSaysTheItemOnce(t *testing.T) {
+	for label, want := range map[string]string{
+		"branch ticket/qits-7 live in r":    `"branch ticket/qits-7 live in r"`,
+		"branch epic/qits-7-web live":       `"branch epic/qits-7-web live"`,
+		"QITS-7 to reach DONE":              `"QITS-7 to reach DONE"`,
+		"branch ticket/qits-70 live in r":   `"branch ticket/qits-70 live in r" for qits-7`,
+		"branch ticket/my-qits-7 live in r": `"branch ticket/my-qits-7 live in r" for qits-7`,
+		"release request r-rr-1 to end":     `"release request r-rr-1 to end" for qits-7`,
+	} {
+		eq(t, calledBy(store.AgentWait{Label: label, AgentID: ptr(uuid.New()), WorkQualifiedID: ptr("qits-7")}), want)
+	}
 }
