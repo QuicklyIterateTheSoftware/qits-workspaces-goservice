@@ -141,13 +141,21 @@ func (q *Queries) InsertAdhocAgent(ctx context.Context, arg InsertAdhocAgentPara
 const listActiveAdhocAgentIDsByClaimedEntity = `-- name: ListActiveAdhocAgentIDsByClaimedEntity :many
 select distinct a.id from agent_worktree a
 join standing_agent_claim c on c.agent_id = a.id
-where a.kind = 'ADHOC' and a.state = 'ACTIVE' and c.entity_id = $1::text
+where a.kind = 'ADHOC' and a.state = 'ACTIVE'
+  and (c.qualified_id = nullif($1::text, '')
+       or (c.entity_id = $2::text
+           and ($1::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
 order by a.id
 `
 
+type ListActiveAdhocAgentIDsByClaimedEntityParams struct {
+	QualifiedID string
+	EntityID    string
+}
+
 // The ad-hoc agents that hold an item or held it once.
-func (q *Queries) ListActiveAdhocAgentIDsByClaimedEntity(ctx context.Context, entityID string) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listActiveAdhocAgentIDsByClaimedEntity, entityID)
+func (q *Queries) ListActiveAdhocAgentIDsByClaimedEntity(ctx context.Context, arg ListActiveAdhocAgentIDsByClaimedEntityParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listActiveAdhocAgentIDsByClaimedEntity, arg.QualifiedID, arg.EntityID)
 	if err != nil {
 		return nil, err
 	}

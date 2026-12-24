@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // CleanupPrompt is said to a released item's agent whose worktree holds
@@ -239,16 +240,16 @@ func (s *Service) cleanUp(ctx context.Context) {
 		s.warn("cleanup", err)
 		return
 	}
-	current := map[string]*string{}
+	current := map[workids.Ref]*string{}
 	for _, a := range obsolete {
 		if holdsNoItem(a) {
 			continue
 		}
-		wid := deref(a.WorkID)
-		if _, ok := current[wid]; ok || wid == "" {
+		wid := workOf(a)
+		if _, ok := current[wid]; ok || wid.IsZero() {
 			continue
 		}
-		live, err := s.q.ListLiveAgentsByWork(ctx, a.WorkID)
+		live, err := s.q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(wid))
 		if err == nil && len(live) > 0 {
 			current[wid] = live[0].EntityStatus
 		} else {
@@ -274,7 +275,7 @@ func (s *Service) cleanUp(ctx context.Context) {
 		if holdsNoItem(a) {
 			continue
 		}
-		status := current[deref(a.WorkID)]
+		status := current[workOf(a)]
 		if status == nil {
 			status = a.EntityStatus
 		}

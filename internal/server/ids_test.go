@@ -242,7 +242,7 @@ func TestADispatchKeepsTheQualifiedIDOfItsItem(t *testing.T) {
 	f.owners.down = false
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`"}`, 200, `"entityId":"qits-3"`)
 	kept := func(work string) string {
-		a, err := f.q.FindActiveAgentByWork(t.Context(), &work)
+		a, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{WorkID: work})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -281,7 +281,8 @@ func TestAnIDGivenTwiceOpensNothing(t *testing.T) {
 	f.want(admin, "GET", ws+"/agents?workId="+strings.ToUpper(workOne), "", 200, f.mine.ID.String())
 }
 
-// One request costs a bounded number of lookups.
+// One request costs a bounded number of lookups. These agents' rows lack their qualified ids, so an item
+// named by its own is looked up: for being there, and for its UUID, which is kept.
 func TestTheLookupsOfARequestAreBounded(t *testing.T) {
 	f := startIDs(t)
 	admin := f.idp.Mint(t, api.Admin)
@@ -293,8 +294,8 @@ func TestTheLookupsOfARequestAreBounded(t *testing.T) {
 			t.Errorf("%.80s: %d lookups, want %d", path, got, want)
 		}
 	}
-	lookups("/agents?workId=qits-1&workId=qits-3&workId=qits-99", 200, 1)
-	lookups("/agent-dispatches/references?"+strings.Repeat("workId=qits-1&epicId=qits-1&", 100), 200, 1)
+	lookups("/agents?workId=qits-1&workId=qits-3&workId=qits-99", 200, 2)
+	lookups("/agent-dispatches/references?"+strings.Repeat("workId=qits-1&epicId=qits-1&", 100), 200, 0)
 	many := ""
 	for i := range 51 {
 		many += fmt.Sprintf("workId=no-%d&", i)
@@ -466,7 +467,14 @@ func TestADispatchFindsTheAgentTheOtherIDStarted(t *testing.T) {
 			f.want(service, "POST", ws+"/agent-dispatches/entity", `{"workId":"`+ids[1]+`","blocked":false}`, 200, "")
 			f.owners.down = true
 			f.want(service, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/qits-3","workId":"qits-3"}`,
-				503, "qits-projects could not be asked for work item qits-3")
+				200, `"agentId":"`+first+`"`) // the agent's row has both ids of its item
+			if _, err := f.life.Service.DB.Exec(t.Context(), `update agent_worktree set work_qualified_id = entity_id where work_qualified_id is null`); err != nil {
+				t.Fatal(err)
+			}
+			f.want(service, "POST", ws+"/agent-dispatches/delivery", `{"workId":"qits-3","text":"y"}`, 200, "")
+			f.want(service, "GET", ws+"/agents/QITS-3", "", 200, first)
+			f.want(service, "GET", ws+"/agent-dispatches/references?workId=qits-3&workId=qits-99", "", 200, first)
+			f.want(service, "GET", ws+"/agents/qits-99", "", 503, "qits-projects could not be asked for work item qits-99")
 		})
 	}
 }
@@ -520,7 +528,7 @@ func TestBodiesTakeReadableIDs(t *testing.T) {
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-4","workId":"qits-4","ticketId":"qits-4"}`,
 		200, `"workId":"`+workUnnamed+`"`)
 	unnamed := workUnnamed
-	if row, err := f.q.FindActiveAgentByWork(t.Context(), &unnamed); err != nil || row.TicketID == nil || *row.TicketID != workUnnamed {
+	if row, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{WorkID: unnamed}); err != nil || row.TicketID == nil || *row.TicketID != workUnnamed {
 		t.Errorf("the ticket of the dispatch is stored as %v (%v)", row.TicketID, err)
 	}
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-1","blocked":true}`, 200, "")

@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // maxRef bounds a work reference and a repository id from a request.
@@ -174,7 +175,8 @@ func (a API) listWorkItemWorkspaces(ctx context.Context, call apigen.ListWorkIte
 	var agents []store.AgentWorktree
 	if ref := strings.TrimSpace(call.WorkRef()); ref != "" && len(ref) <= maxRef {
 		var err error
-		if agents, err = a.Reads.q().ListPlacedAgentsByWorkRef(ctx, ref); err != nil {
+		if agents, err = a.Reads.q().ListPlacedAgentsByWorkRef(ctx,
+			store.ListPlacedAgentsByWorkRefParams(workids.RefOf(ref, ""))); err != nil {
 			return none, err
 		}
 	}

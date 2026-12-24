@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 type kind int
@@ -21,6 +22,8 @@ const (
 	work
 	project
 	repository
+	// named is a work item whose agents are looked for: Resolver.Named.
+	named
 )
 
 // fields are the ids of one route, by where they are. A query field holds one id, and only its first
@@ -43,13 +46,13 @@ const projectQuery = "project"
 
 // routes are the ids beside an agent's own, which fieldsOf finds in the path.
 var routes = map[string]fields{
-	"GET " + prefix + "/agents":                      {query: map[string]kind{"workId": work, "projectId": project}},
+	"GET " + prefix + "/agents":                      {query: map[string]kind{"workId": named, "projectId": project}},
 	"POST " + prefix + "/agents":                     {body: map[string]kind{"workId": work, "repositoryId": repository}},
 	"POST " + prefix + "/agent-dispatches":           {body: map[string]kind{"workId": work, "ticketId": work, "epicId": work, "repositoryId": repository}},
-	"POST " + prefix + "/agent-dispatches/delivery":  {body: map[string]kind{"workId": work}},
-	"POST " + prefix + "/agent-dispatches/blocked":   {body: map[string]kind{"workId": work}},
-	"POST " + prefix + "/agent-dispatches/entity":    {body: map[string]kind{"workId": work}},
-	"GET " + prefix + "/agent-dispatches/references": {query: map[string]kind{"workId": work, "ticketId": work, "epicId": work}, lists: true},
+	"POST " + prefix + "/agent-dispatches/delivery":  {body: map[string]kind{"workId": named}},
+	"POST " + prefix + "/agent-dispatches/blocked":   {body: map[string]kind{"workId": named}},
+	"POST " + prefix + "/agent-dispatches/entity":    {body: map[string]kind{"workId": named}},
+	"GET " + prefix + "/agent-dispatches/references": {query: map[string]kind{"workId": named, "ticketId": named, "epicId": named}, lists: true},
 	"GET " + prefix + "/workspaces":                  {query: map[string]kind{"repositoryId": repository}},
 	"GET " + prefix + "/history":                     {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/merge":             {query: map[string]kind{"repositoryId": repository}},
@@ -109,6 +112,8 @@ func (r *Resolver) resolve(ctx context.Context, k kind, project, ref string) (st
 		return r.Agent(ctx, ref)
 	case work:
 		return r.Work(ctx, ref)
+	case named:
+		return r.Named(ctx, ref)
 	case repository:
 		return r.Repository(ctx, project, ref)
 	}
@@ -126,18 +131,18 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 	}
 	if len(f.query) > 0 {
 		q, changed := req.URL.Query(), false
-		type named struct {
+		type id struct {
 			kind kind
 			ref  string
 		}
-		ids := map[named]string{} // each looked up once
+		ids := map[id]string{} // each looked up once
 		for name, k := range f.query {
 			if !f.lists && len(q[name]) > 1 {
 				q[name], changed = q[name][:1], true
 			}
 			for _, ref := range q[name] {
 				if ref = strings.TrimSpace(ref); ref != "" && !isUUID(ref) {
-					ids[named{k, ref}] = ""
+					ids[id{k, ref}] = ""
 				}
 			}
 		}
@@ -145,19 +150,11 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 			return req, refuse(http.StatusBadRequest, "The request names %d things; at most %d are looked up at once.", len(ids), maxNames)
 		}
 		if f.lists {
-			var refs []string
+			// An item that is not there has no agent, and matches none. Not asking here leaves the
+			// others their answer.
 			for n := range ids {
-				if n.kind == work {
-					refs = append(refs, n.ref)
-				}
-			}
-			if len(refs) > 0 && r.Projects != nil {
-				found, err := r.works(ctx, refs)
-				if err != nil {
-					return req, err
-				}
-				for ref, id := range found {
-					ids[named{work, ref}] = id
+				if n.kind == named {
+					ids[n] = workids.RefOf(n.ref, "").String()
 				}
 			}
 		}
@@ -165,20 +162,20 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 			if known != "" {
 				continue
 			}
-			id, err := r.resolve(ctx, n.kind, q.Get(projectQuery), n.ref)
+			found, err := r.resolve(ctx, n.kind, q.Get(projectQuery), n.ref)
 			if err != nil {
 				return req, err
 			}
-			ids[n] = id
+			ids[n] = found
 		}
 		for name, k := range f.query {
 			for i, ref := range q[name] {
-				id := ids[named{k, strings.TrimSpace(ref)}]
-				if id == "" { // a technical id, or none
-					id = strings.ToLower(strings.TrimSpace(ref))
+				found := ids[id{k, strings.TrimSpace(ref)}]
+				if found == "" { // a technical id, or none
+					found = strings.ToLower(strings.TrimSpace(ref))
 				}
-				if id != ref {
-					q[name][i], changed = id, true
+				if found != ref {
+					q[name][i], changed = found, true
 				}
 			}
 		}
@@ -228,9 +225,13 @@ func (r *Resolver) body(req *http.Request, kinds map[string]kind) error {
 			if err != nil {
 				return err
 			}
-			if item.ID != ref {
+			id := item.ID
+			if q := workids.Qualified(ref); k == named && q != "" {
+				id = q
+			}
+			if id != ref || (k == named && item.QualifiedID != "") {
 				changed = true
-				object[name], _ = json.Marshal(item.ID)
+				object[name], _ = json.Marshal(id)
 				// The item's qualified id names the agent's branch.
 				if given := object["entityId"]; item.QualifiedID != "" && (len(given) == 0 || string(given) == "null") {
 					object["entityId"], _ = json.Marshal(item.QualifiedID)

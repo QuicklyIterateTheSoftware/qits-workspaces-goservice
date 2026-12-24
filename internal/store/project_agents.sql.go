@@ -14,16 +14,20 @@ import (
 
 const findActiveProjectAgent = `-- name: FindActiveProjectAgent :one
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
-where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower($1::text) and agent_name = $2::text
+where kind = 'PROJECT' and state = 'ACTIVE' and agent_name = $1::text
+  and (project_slug = nullif($2::text, '')
+       or (lower(project_id) = lower($3::text) and ($2::text = '' or coalesce(project_slug, '') = '')))
+limit 1
 `
 
 type FindActiveProjectAgentParams struct {
-	ProjectID string
-	AgentName string
+	AgentName   string
+	ProjectSlug string
+	ProjectID   string
 }
 
 func (q *Queries) FindActiveProjectAgent(ctx context.Context, arg FindActiveProjectAgentParams) (AgentWorktree, error) {
-	row := q.db.QueryRow(ctx, findActiveProjectAgent, arg.ProjectID, arg.AgentName)
+	row := q.db.QueryRow(ctx, findActiveProjectAgent, arg.AgentName, arg.ProjectSlug, arg.ProjectID)
 	var i AgentWorktree
 	err := row.Scan(
 		&i.ID,
@@ -100,8 +104,31 @@ func (q *Queries) FindActiveProjectAgent(ctx context.Context, arg FindActiveProj
 	return i, err
 }
 
-const insertProjectAgent = `-- name: InsertProjectAgent :one
+const findProjectSlug = `-- name: FindProjectSlug :one
 
+select s.slug::text as slug from (
+  select project_slug as slug from agent_worktree
+  where lower(project_id) = lower($1::text) and project_slug <> ''
+  union all
+  select project_slug from agent_wait
+  where coalesce(desk_project_id, project_agent_project_id)::text = lower($1::text) and project_slug <> ''
+) s
+limit 1
+`
+
+// Project agents (qits-4851): a project's desk, its named agents and its refinement sessions.
+//
+// A project is found by its slug (qits-4935). project_id, its UUID, decides only for a row without a slug
+// and for a caller that knows the UUID alone.
+// The slug this service holds of a project, from its named agents or its waits.
+func (q *Queries) FindProjectSlug(ctx context.Context, projectID string) (string, error) {
+	row := q.db.QueryRow(ctx, findProjectSlug, projectID)
+	var slug string
+	err := row.Scan(&slug)
+	return slug, err
+}
+
+const insertProjectAgent = `-- name: InsertProjectAgent :one
 insert into agent_worktree (
   id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
   token_entity_qualified_id, description,
@@ -133,7 +160,6 @@ type InsertProjectAgentParams struct {
 	QueuedAt               *time.Time
 }
 
-// Project agents (qits-4851): a project's desk, its named agents and its refinement sessions.
 func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgentParams) (AgentWorktree, error) {
 	row := q.db.QueryRow(ctx, insertProjectAgent,
 		arg.ID,
@@ -231,12 +257,19 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 
 const listActiveProjectAgents = `-- name: ListActiveProjectAgents :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
-where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower($1::text)
+where kind = 'PROJECT' and state = 'ACTIVE'
+  and (project_slug = nullif($1::text, '')
+       or (lower(project_id) = lower($2::text) and ($1::text = '' or coalesce(project_slug, '') = '')))
 order by created_at, agent_name
 `
 
-func (q *Queries) ListActiveProjectAgents(ctx context.Context, projectID string) ([]AgentWorktree, error) {
-	rows, err := q.db.Query(ctx, listActiveProjectAgents, projectID)
+type ListActiveProjectAgentsParams struct {
+	ProjectSlug string
+	ProjectID   string
+}
+
+func (q *Queries) ListActiveProjectAgents(ctx context.Context, arg ListActiveProjectAgentsParams) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveProjectAgents, arg.ProjectSlug, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -330,13 +363,13 @@ const updateProjectAgent = `-- name: UpdateProjectAgent :execrows
 update agent_worktree set
   repository_id = $1, project_slug = $2, surface = $3, description = $4,
   token_kind = $5, token_context = $6, token_entity = $7,
-  token_entity_qualified_id = case when token_entity is distinct from $7 then $8::text
-    else coalesce(token_entity_qualified_id, $8::text) end,
-  readable_id_unknown_at = case when token_entity is distinct from $7 then null else readable_id_unknown_at end,
-  commissioned_token_id = case when $9::boolean then null else commissioned_token_id end,
-  commissioned_token_subject = case when $9::boolean then null else commissioned_token_subject end,
-  commissioned_token = case when $9::boolean then null else commissioned_token end
-where id = $10 and kind = 'PROJECT' and state = 'ACTIVE'
+  token_entity_qualified_id = case when $8::boolean then $9::text
+    else coalesce(token_entity_qualified_id, $9::text) end,
+  readable_id_unknown_at = case when $8::boolean then null else readable_id_unknown_at end,
+  commissioned_token_id = case when $10::boolean then null else commissioned_token_id end,
+  commissioned_token_subject = case when $10::boolean then null else commissioned_token_subject end,
+  commissioned_token = case when $10::boolean then null else commissioned_token end
+where id = $11 and kind = 'PROJECT' and state = 'ACTIVE'
 `
 
 type UpdateProjectAgentParams struct {
@@ -347,14 +380,15 @@ type UpdateProjectAgentParams struct {
 	TokenKind              *string
 	TokenContext           *string
 	TokenEntity            *string
+	NewItem                bool
 	TokenEntityQualifiedID *string
 	DropToken              bool
 	ID                     uuid.UUID
 }
 
 // What its project says of it. A token of another kind, context or work item is a new one: with
-// drop_token the held one is let go, and the next start mints it. Another work item takes the readable
-// id of the one before with it.
+// drop_token the held one is let go, and the next start mints it. Whether it is another work item says
+// the caller, for the same one may be named by either id; it takes the readable id of the one before with it.
 func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateProjectAgent,
 		arg.RepositoryID,
@@ -364,6 +398,7 @@ func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgent
 		arg.TokenKind,
 		arg.TokenContext,
 		arg.TokenEntity,
+		arg.NewItem,
 		arg.TokenEntityQualifiedID,
 		arg.DropToken,
 		arg.ID,

@@ -502,7 +502,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 	}
 	open := func() int {
 		t.Helper()
-		claims, err := e.q.ListOpenStandingClaimsByEntity(ctx, "01a250f3-0000-7000-8000-0000000e0001")
+		claims, err := e.q.ListOpenStandingClaimsByEntity(ctx, store.ListOpenStandingClaimsByEntityParams{EntityID: "01a250f3-0000-7000-8000-0000000e0001"})
 		if err != nil {
 			t.Fatal(err)
 		}

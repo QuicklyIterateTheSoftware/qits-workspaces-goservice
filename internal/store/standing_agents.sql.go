@@ -50,18 +50,27 @@ func (q *Queries) ClearStandingClaimReleasedOn(ctx context.Context, id uuid.UUID
 
 const countExistingStandingClaim = `-- name: CountExistingStandingClaim :one
 select count(*) from standing_agent_claim
-where agent_id = $1 and entity_id = $2::text
-  and (released_at is null or claimed_at = $3)
+where agent_id = $1
+  and (qualified_id = nullif($2::text, '')
+       or (entity_id = $3::text
+           and ($2::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
+  and (released_at is null or claimed_at = $4)
 `
 
 type CountExistingStandingClaimParams struct {
-	AgentID   uuid.UUID
-	EntityID  string
-	ClaimedAt time.Time
+	AgentID     uuid.UUID
+	QualifiedID string
+	EntityID    string
+	ClaimedAt   time.Time
 }
 
 func (q *Queries) CountExistingStandingClaim(ctx context.Context, arg CountExistingStandingClaimParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countExistingStandingClaim, arg.AgentID, arg.EntityID, arg.ClaimedAt)
+	row := q.db.QueryRow(ctx, countExistingStandingClaim,
+		arg.AgentID,
+		arg.QualifiedID,
+		arg.EntityID,
+		arg.ClaimedAt,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -69,11 +78,19 @@ func (q *Queries) CountExistingStandingClaim(ctx context.Context, arg CountExist
 
 const countOpenStandingClaimsByEntity = `-- name: CountOpenStandingClaimsByEntity :one
 select count(*) from standing_agent_claim
-where entity_id = $1::text and released_at is null
+where (qualified_id = nullif($1::text, '')
+       or (entity_id = $2::text
+           and ($1::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
+  and released_at is null
 `
 
-func (q *Queries) CountOpenStandingClaimsByEntity(ctx context.Context, entityID string) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenStandingClaimsByEntity, entityID)
+type CountOpenStandingClaimsByEntityParams struct {
+	QualifiedID string
+	EntityID    string
+}
+
+func (q *Queries) CountOpenStandingClaimsByEntity(ctx context.Context, arg CountOpenStandingClaimsByEntityParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenStandingClaimsByEntity, arg.QualifiedID, arg.EntityID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -82,18 +99,20 @@ func (q *Queries) CountOpenStandingClaimsByEntity(ctx context.Context, entityID 
 const findActiveStandingAgentByProjectAndName = `-- name: FindActiveStandingAgentByProjectAndName :one
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
-  and lower(project_id) = lower($1::text)
-  and lower(agent_name) = lower($2::text)
+  and (project_slug = nullif($1::text, '')
+       or (lower(project_id) = lower($2::text) and ($1::text = '' or coalesce(project_slug, '') = '')))
+  and lower(agent_name) = lower($3::text)
 limit 1
 `
 
 type FindActiveStandingAgentByProjectAndNameParams struct {
-	ProjectID string
-	AgentName string
+	ProjectSlug string
+	ProjectID   string
+	AgentName   string
 }
 
 func (q *Queries) FindActiveStandingAgentByProjectAndName(ctx context.Context, arg FindActiveStandingAgentByProjectAndNameParams) (AgentWorktree, error) {
-	row := q.db.QueryRow(ctx, findActiveStandingAgentByProjectAndName, arg.ProjectID, arg.AgentName)
+	row := q.db.QueryRow(ctx, findActiveStandingAgentByProjectAndName, arg.ProjectSlug, arg.ProjectID, arg.AgentName)
 	var i AgentWorktree
 	err := row.Scan(
 		&i.ID,
@@ -172,18 +191,22 @@ func (q *Queries) FindActiveStandingAgentByProjectAndName(ctx context.Context, a
 
 const findLatestStandingClaimByAgentAndEntity = `-- name: FindLatestStandingClaimByAgentAndEntity :one
 select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
-where agent_id = $1 and entity_id = $2::text
+where agent_id = $1
+  and (qualified_id = nullif($2::text, '')
+       or (entity_id = $3::text
+           and ($2::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 order by claimed_at desc, id
 limit 1
 `
 
 type FindLatestStandingClaimByAgentAndEntityParams struct {
-	AgentID  uuid.UUID
-	EntityID string
+	AgentID     uuid.UUID
+	QualifiedID string
+	EntityID    string
 }
 
 func (q *Queries) FindLatestStandingClaimByAgentAndEntity(ctx context.Context, arg FindLatestStandingClaimByAgentAndEntityParams) (StandingAgentClaim, error) {
-	row := q.db.QueryRow(ctx, findLatestStandingClaimByAgentAndEntity, arg.AgentID, arg.EntityID)
+	row := q.db.QueryRow(ctx, findLatestStandingClaimByAgentAndEntity, arg.AgentID, arg.QualifiedID, arg.EntityID)
 	var i StandingAgentClaim
 	err := row.Scan(
 		&i.ID,
@@ -203,13 +226,20 @@ func (q *Queries) FindLatestStandingClaimByAgentAndEntity(ctx context.Context, a
 
 const findLatestStandingClaimByEntity = `-- name: FindLatestStandingClaimByEntity :one
 select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
-where entity_id = $1::text
+where (qualified_id = nullif($1::text, '')
+       or (entity_id = $2::text
+           and ($1::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 order by claimed_at desc, id
 limit 1
 `
 
-func (q *Queries) FindLatestStandingClaimByEntity(ctx context.Context, entityID string) (StandingAgentClaim, error) {
-	row := q.db.QueryRow(ctx, findLatestStandingClaimByEntity, entityID)
+type FindLatestStandingClaimByEntityParams struct {
+	QualifiedID string
+	EntityID    string
+}
+
+func (q *Queries) FindLatestStandingClaimByEntity(ctx context.Context, arg FindLatestStandingClaimByEntityParams) (StandingAgentClaim, error) {
+	row := q.db.QueryRow(ctx, findLatestStandingClaimByEntity, arg.QualifiedID, arg.EntityID)
 	var i StandingAgentClaim
 	err := row.Scan(
 		&i.ID,
@@ -229,17 +259,21 @@ func (q *Queries) FindLatestStandingClaimByEntity(ctx context.Context, entityID 
 
 const findOpenStandingClaimByAgentAndEntity = `-- name: FindOpenStandingClaimByAgentAndEntity :one
 select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
-where agent_id = $1 and entity_id = $2::text and released_at is null
+where agent_id = $1 and released_at is null
+  and (qualified_id = nullif($2::text, '')
+       or (entity_id = $3::text
+           and ($2::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 limit 1
 `
 
 type FindOpenStandingClaimByAgentAndEntityParams struct {
-	AgentID  uuid.UUID
-	EntityID string
+	AgentID     uuid.UUID
+	QualifiedID string
+	EntityID    string
 }
 
 func (q *Queries) FindOpenStandingClaimByAgentAndEntity(ctx context.Context, arg FindOpenStandingClaimByAgentAndEntityParams) (StandingAgentClaim, error) {
-	row := q.db.QueryRow(ctx, findOpenStandingClaimByAgentAndEntity, arg.AgentID, arg.EntityID)
+	row := q.db.QueryRow(ctx, findOpenStandingClaimByAgentAndEntity, arg.AgentID, arg.QualifiedID, arg.EntityID)
 	var i StandingAgentClaim
 	err := row.Scan(
 		&i.ID,
@@ -255,54 +289,6 @@ func (q *Queries) FindOpenStandingClaimByAgentAndEntity(ctx context.Context, arg
 		&i.ReleasedOn,
 	)
 	return i, err
-}
-
-const findOpenStandingClaimByQualifiedIDInProject = `-- name: FindOpenStandingClaimByQualifiedIDInProject :many
-select c.id, c.agent_id, c.entity_id, c.qualified_id, c.archetype, c.title, c.claimed_by, c.claimed_at, c.released_at, c.released_by, c.released_on from standing_agent_claim c
-join agent_worktree a on a.id = c.agent_id
-where c.released_at is null
-  and a.kind in ('STANDING', 'ADHOC')
-  and a.state = 'ACTIVE'
-  and lower(c.qualified_id) = lower($1::text)
-  and (lower(a.project_id) = lower($2::text) or lower(a.project_slug) = lower($2::text))
-order by c.claimed_at, c.id
-`
-
-type FindOpenStandingClaimByQualifiedIDInProjectParams struct {
-	QualifiedID string
-	Project     string
-}
-
-func (q *Queries) FindOpenStandingClaimByQualifiedIDInProject(ctx context.Context, arg FindOpenStandingClaimByQualifiedIDInProjectParams) ([]StandingAgentClaim, error) {
-	rows, err := q.db.Query(ctx, findOpenStandingClaimByQualifiedIDInProject, arg.QualifiedID, arg.Project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []StandingAgentClaim
-	for rows.Next() {
-		var i StandingAgentClaim
-		if err := rows.Scan(
-			&i.ID,
-			&i.AgentID,
-			&i.EntityID,
-			&i.QualifiedID,
-			&i.Archetype,
-			&i.Title,
-			&i.ClaimedBy,
-			&i.ClaimedAt,
-			&i.ReleasedAt,
-			&i.ReleasedBy,
-			&i.ReleasedOn,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const insertStandingAgent = `-- name: InsertStandingAgent :one
@@ -442,6 +428,10 @@ type InsertStandingClaimParams struct {
 }
 
 // --- claims -----------------------------------------------------------------------------------
+//
+// A claim's item is found by its qualified id (workids.Ref, qits-4935). entity_id, its UUID, decides only
+// for a claim whose qualified_id is none (it holds the UUID, or a number 0), and for a caller that knows
+// the UUID alone.
 func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingClaimParams) (StandingAgentClaim, error) {
 	row := q.db.QueryRow(ctx, insertStandingClaim,
 		arg.ID,
@@ -473,13 +463,19 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 const listActiveNamedAgentsByProject = `-- name: ListActiveNamedAgentsByProject :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
 where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
-  and (lower(project_id) = lower($1::text) or lower(project_slug) = lower($1::text))
+  and (project_slug = nullif($1::text, '')
+       or (lower(project_id) = lower($2::text) and ($1::text = '' or coalesce(project_slug, '') = '')))
 order by agent_name, created_at
 `
 
+type ListActiveNamedAgentsByProjectParams struct {
+	ProjectSlug string
+	ProjectID   string
+}
+
 // The agents a work item's assignee may name: standing and ad-hoc ones.
-func (q *Queries) ListActiveNamedAgentsByProject(ctx context.Context, project string) ([]AgentWorktree, error) {
-	rows, err := q.db.Query(ctx, listActiveNamedAgentsByProject, project)
+func (q *Queries) ListActiveNamedAgentsByProject(ctx context.Context, arg ListActiveNamedAgentsByProjectParams) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveNamedAgentsByProject, arg.ProjectSlug, arg.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -744,12 +740,20 @@ func (q *Queries) ListOpenStandingClaimsByAgent(ctx context.Context, agentID uui
 
 const listOpenStandingClaimsByEntity = `-- name: ListOpenStandingClaimsByEntity :many
 select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
-where entity_id = $1::text and released_at is null
+where (qualified_id = nullif($1::text, '')
+       or (entity_id = $2::text
+           and ($1::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
+  and released_at is null
 order by claimed_at, id
 `
 
-func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, entityID string) ([]StandingAgentClaim, error) {
-	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntity, entityID)
+type ListOpenStandingClaimsByEntityParams struct {
+	QualifiedID string
+	EntityID    string
+}
+
+func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, arg ListOpenStandingClaimsByEntityParams) ([]StandingAgentClaim, error) {
+	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntity, arg.QualifiedID, arg.EntityID)
 	if err != nil {
 		return nil, err
 	}
@@ -780,20 +784,34 @@ func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, entityID s
 	return items, nil
 }
 
-const listOpenStandingClaimsByEntityAndAgents = `-- name: ListOpenStandingClaimsByEntityAndAgents :many
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
-where entity_id = $1::text and released_at is null
-  and agent_id = any($2::uuid[])
-order by claimed_at, id
+const listOpenStandingClaimsByEntityInProject = `-- name: ListOpenStandingClaimsByEntityInProject :many
+select c.id, c.agent_id, c.entity_id, c.qualified_id, c.archetype, c.title, c.claimed_by, c.claimed_at, c.released_at, c.released_by, c.released_on from standing_agent_claim c
+join agent_worktree a on a.id = c.agent_id
+where c.released_at is null
+  and a.kind in ('STANDING', 'ADHOC')
+  and a.state = 'ACTIVE'
+  and (c.qualified_id = nullif($1::text, '')
+       or (c.entity_id = $2::text
+           and ($1::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
+  and (a.project_slug = nullif($3::text, '')
+       or (lower(a.project_id) = lower($4::text) and ($3::text = '' or coalesce(a.project_slug, '') = '')))
+order by c.claimed_at, c.id
 `
 
-type ListOpenStandingClaimsByEntityAndAgentsParams struct {
-	EntityID string
-	AgentIds []uuid.UUID
+type ListOpenStandingClaimsByEntityInProjectParams struct {
+	QualifiedID string
+	EntityID    string
+	ProjectSlug string
+	ProjectID   string
 }
 
-func (q *Queries) ListOpenStandingClaimsByEntityAndAgents(ctx context.Context, arg ListOpenStandingClaimsByEntityAndAgentsParams) ([]StandingAgentClaim, error) {
-	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntityAndAgents, arg.EntityID, arg.AgentIds)
+func (q *Queries) ListOpenStandingClaimsByEntityInProject(ctx context.Context, arg ListOpenStandingClaimsByEntityInProjectParams) ([]StandingAgentClaim, error) {
+	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntityInProject,
+		arg.QualifiedID,
+		arg.EntityID,
+		arg.ProjectSlug,
+		arg.ProjectID,
+	)
 	if err != nil {
 		return nil, err
 	}

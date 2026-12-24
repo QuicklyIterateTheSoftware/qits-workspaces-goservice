@@ -1,7 +1,7 @@
 // Package readableids fills the readable ids that stand beside the UUIDs of work items and projects in
 // agent_worktree and agent_wait (qits-4935), and counts the rows of living things that lack one.
 //
-// Nothing reads these columns yet. A row that knows its readable id when it is written has it from
+// Agents, claims and waits are found by them; a row that lacks one is found by its UUID. A row that knows its readable id when it is written has it from
 // there; the others, those from before the columns, those the version before this one writes during a
 // deployment and a desk's waits, get it here: in small batches, by one replica at a time, each id asked
 // once. An id qits-projects does not know is marked on its rows and not asked for again. A qualified id
@@ -10,12 +10,14 @@ package readableids
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -25,8 +27,7 @@ import (
 )
 
 // Metric is the gauge of the living rows without a readable id, by row (what they name) and state:
-// pending, or unknown when qits-projects does not know the id. The reads may move to the readable ids
-// once pending is 0 and somebody has looked at each unknown one.
+// pending, or unknown when qits-projects does not know the id.
 const Metric = "qits.workspaces.readable_ids.missing"
 
 const (
@@ -88,6 +89,7 @@ func (f *Filler) now() time.Time {
 
 // Run fills and counts until ctx ends.
 func (f *Filler) Run(ctx context.Context) {
+	checked := false
 	for wait := startAfter; ; {
 		select {
 		case <-ctx.Done():
@@ -101,6 +103,10 @@ func (f *Filler) Run(ctx context.Context) {
 		}
 		if err == nil {
 			_, err = f.Count(ctx)
+		}
+		if err == nil && !checked {
+			err = f.checkKeys(ctx)
+			checked = err == nil
 		}
 		if err != nil && ctx.Err() == nil {
 			f.Log.Warn("the readable ids could not be filled or counted; tried again", "error", err)
@@ -193,10 +199,7 @@ func (f *Filler) items(ctx context.Context, q *store.Queries) (more bool, _ erro
 		}
 		if err != nil {
 			f.failed[item] = err
-			if f.retryAt == nil {
-				f.retryAt = map[string]time.Time{}
-			}
-			f.retryAt[item] = f.now().Add(retryAfter)
+			f.later(item)
 			if failures++; failures == maxFailures {
 				break
 			}
@@ -204,12 +207,39 @@ func (f *Filler) items(ctx context.Context, q *store.Queries) (more bool, _ erro
 		}
 		failures = 0
 		n, err := f.write(ctx, q, item, qualified)
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == uniqueViolation {
+			// Another ACTIVE agent has this qualified id under another UUID. Its row stays found by its UUID.
+			f.failed[item] = err
+			f.later(item)
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
 		written += n
 	}
 	return len(items) == maxItems && written > 0, nil
+}
+
+const uniqueViolation = "23505"
+
+// later leaves an item out for retryAfter.
+func (f *Filler) later(item string) {
+	if f.retryAt == nil {
+		f.retryAt = map[string]time.Time{}
+	}
+	f.retryAt[item] = f.now().Add(retryAfter)
+}
+
+// checkKeys says once which of the unique indexes on the readable ids the migration left out.
+func (f *Filler) checkKeys(ctx context.Context) error {
+	missing, err := store.New(f.DB).ListMissingReadableKeys(ctx)
+	if err == nil && len(missing) > 0 {
+		f.Log.Warn("rows had one readable id twice when the schema was migrated, so unique indexes are missing; "+
+			"the indexes on the UUIDs still hold", "indexes", missing)
+	}
+	return err
 }
 
 func (f *Filler) write(ctx context.Context, q *store.Queries, item, qualified string) (int64, error) {

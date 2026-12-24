@@ -90,14 +90,14 @@ func (s *Service) onEntityCommented(ctx context.Context, f eventstream.Frame) er
 	if !desk {
 		return nil
 	}
-	entityID, err := s.eventWork(ctx, f.ID, e.EntityID, e.QualifiedID)
-	if err != nil || entityID == "" {
+	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
+	if err != nil || item.IsZero() {
 		return err
 	}
 	at := f.OccurredAt
 	if e.CommentedAt != nil {
 		at = *e.CommentedAt
 	}
-	s.OnDeskMention(ctx, entityID, at)
+	s.OnDeskMention(ctx, item, at)
 	return nil
 }

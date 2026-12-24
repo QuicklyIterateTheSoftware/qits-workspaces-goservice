@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Standing agent constants (qits-4213).
@@ -206,14 +207,17 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 	if err != nil {
 		return false, nil, fmt.Errorf("could not list projects: %w", err)
 	}
-	type agentKey struct {
-		projectID string
-		name      string
-	}
+	// Declared under the project's slug and under its UUID: an agent is retired only when neither is.
+	type agentKey struct{ project, name string }
 	declared := map[agentKey]bool{}
+	declare := func(proj ProjectDecl, name string) {
+		for _, project := range []string{proj.Slug, strings.ToLower(proj.ID)} {
+			declared[agentKey{project, strings.ToLower(name)}] = true
+		}
+	}
 
 	for _, proj := range projects {
-		if strings.TrimSpace(proj.ID) == "" || strings.TrimSpace(proj.Slug) == "" {
+		if proj.Slug = strings.ToLower(strings.TrimSpace(proj.Slug)); strings.TrimSpace(proj.ID) == "" || proj.Slug == "" {
 			continue
 		}
 		if len(proj.StandingAgents) == 0 {
@@ -225,7 +229,7 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 				"project", proj.Slug, "projectId", proj.ID, "error", err)
 			// Keep existing agents in this project alive rather than falsely retiring them.
 			for _, decl := range proj.StandingAgents {
-				declared[agentKey{strings.ToLower(proj.ID), strings.ToLower(strings.TrimSpace(decl.Name))}] = true
+				declare(proj, strings.TrimSpace(decl.Name))
 			}
 			continue
 		}
@@ -234,8 +238,7 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 			if name == "" {
 				continue
 			}
-			key := agentKey{strings.ToLower(proj.ID), strings.ToLower(name)}
-			declared[key] = true
+			declare(proj, name)
 			changed, err := s.reconcileOneStanding(ctx, proj, wrapperRepoID, decl)
 			if err != nil {
 				s.log().Warn("standing agent reconcile failed", "project", proj.Slug, "agent", name, "error", err)
@@ -249,7 +252,8 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 
 	// Retire the ACTIVE standing agents no project declares any more.
 	for _, a := range existing {
-		if declared[agentKey{strings.ToLower(deref(a.ProjectID)), strings.ToLower(deref(a.AgentName))}] {
+		name := strings.ToLower(deref(a.AgentName))
+		if declared[agentKey{strings.ToLower(deref(a.ProjectSlug)), name}] || declared[agentKey{strings.ToLower(deref(a.ProjectID)), name}] {
 			continue
 		}
 		was, ok, err := s.markRetired(ctx, locked, a)
@@ -287,8 +291,9 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 	changed := false
 
 	row, err := s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
-		ProjectID: proj.ID,
-		AgentName: name,
+		ProjectSlug: proj.Slug,
+		ProjectID:   proj.ID,
+		AgentName:   name,
 	})
 	if isNoRows(err) {
 		id := uuid.Must(uuid.NewV7())
@@ -308,8 +313,9 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		if err != nil {
 			if uniqueViolation(err) {
 				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
-					ProjectID: proj.ID,
-					AgentName: name,
+					ProjectSlug: proj.Slug,
+					ProjectID:   proj.ID,
+					AgentName:   name,
 				})
 			}
 			if err != nil {
@@ -384,23 +390,29 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 		return false, err
 	}
 	now := s.now().Truncate(time.Microsecond)
-	openByEntity := map[string]store.StandingAgentClaim{}
 	existingOpen, err := s.q.ListOpenStandingClaimsByAgent(ctx, agent.ID)
 	if err != nil {
 		return false, err
 	}
-	for _, c := range existingOpen {
-		openByEntity[c.EntityID] = c
+	// openOn are the open claims on the item: the queries' rule, as a claim's qualified id may be none.
+	openOn := func(item workids.Ref) (on []store.StandingAgentClaim) {
+		for _, c := range existingOpen {
+			if workids.RefOf(c.EntityID, c.QualifiedID).Is(item) {
+				on = append(on, c)
+			}
+		}
+		return on
 	}
 
-	seenOpen := map[string]bool{}
+	seenOpen := map[uuid.UUID]bool{}
 	changed := false
 	for _, item := range items {
 		if strings.TrimSpace(item.ID) == "" {
 			continue
 		}
 		if isClosedClaimStatus(item.Status) {
-			if open, ok := openByEntity[item.ID]; ok {
+			for _, open := range openOn(workids.RefOf(item.ID, item.QualifiedID)) {
+				seenOpen[open.ID] = true // settled here
 				if _, err := s.q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{
 					ID:         open.ID,
 					ReleasedAt: &now,
@@ -413,8 +425,11 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			}
 			continue
 		}
-		seenOpen[item.ID] = true
-		if _, ok := openByEntity[item.ID]; !ok {
+		held := openOn(workids.RefOf(item.ID, item.QualifiedID))
+		for _, c := range held {
+			seenOpen[c.ID] = true
+		}
+		if len(held) == 0 {
 			qid := strings.TrimSpace(item.QualifiedID)
 			if qid == "" {
 				qid = item.ID
@@ -441,8 +456,8 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 	}
 
 	// Release any open claim no longer assigned to this agent.
-	for entityID, open := range openByEntity {
-		if seenOpen[entityID] {
+	for _, open := range existingOpen {
+		if seenOpen[open.ID] {
 			continue
 		}
 		if _, err := s.q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{

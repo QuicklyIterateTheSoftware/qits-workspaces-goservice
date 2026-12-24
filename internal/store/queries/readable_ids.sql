@@ -73,6 +73,22 @@ with picked as (
 )
 update agent_wait set project_unknown_at = @at::timestamptz from picked where agent_wait.id = picked.id;
 
+-- name: AreReadableIDsMissing :one
+-- Whether an agent of a work item, or a claim, of any state is not findable by the item's qualified id
+-- alone: then the item's UUID is asked for. One qits-projects does not know has no qualified id to be named by.
+select (exists (
+    select 1 from agent_worktree where kind = 'WORK' and work_qualified_id is null and readable_id_unknown_at is null
+  ) or exists (
+    select 1 from standing_agent_claim where qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$'
+  ))::boolean as missing;
+
+-- name: ListMissingReadableKeys :many
+-- The unique indexes of V0018 and V0019 that were left out because rows violated them.
+select k.name::text from unnest(array['uq_agent_worktree_active_work_qualified', 'uq_agent_worktree_active_slug_name',
+  'uq_standing_agent_claim_open_qualified']) as k(name)
+where to_regclass(k.name) is null
+order by 1;
+
 -- name: CountWithoutReadableID :many
 -- The rows of living things that lack a readable id, by what they name: agents that are not REMOVED,
 -- their open claims, and OPEN waits. unknown are those qits-projects does not know. A claim always has

@@ -114,11 +114,14 @@ func TestTheReadableIDsOfARowThatChanges(t *testing.T) {
 		ProjectSlug: ptr("qits"), AgentName: ptr("room"), Surface: ptr("refinement"), TokenKind: ptr("refinement"), TokenContext: ptr("7"),
 		TokenEntity: ptr("w1"), Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: at(1)})
 	must(t, "project agent", err)
-	for _, c := range []struct{ entity, qualified, want string }{
-		{"w1", "", ""}, {"w1", "qits-1", "qits-1"}, {"w1", "", "qits-1"}, {"w2", "qits-2", "qits-2"}, {"w3", "", ""},
+	for _, c := range []struct {
+		entity, qualified, want string
+		newItem                 bool
+	}{
+		{"w1", "", "", false}, {"w1", "qits-1", "qits-1", false}, {"w1", "", "qits-1", false}, {"w2", "qits-2", "qits-2", true}, {"w3", "", "", true},
 	} {
 		in := store.UpdateProjectAgentParams{ID: p.ID, RepositoryID: "r1", ProjectSlug: ptr("qits"), Surface: ptr("refinement"),
-			TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntity: &c.entity}
+			TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntity: &c.entity, NewItem: c.newItem}
 		if c.qualified != "" {
 			in.TokenEntityQualifiedID = &c.qualified
 		}

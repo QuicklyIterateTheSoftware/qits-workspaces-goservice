@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 type memberItems struct {
@@ -52,7 +53,7 @@ func (e *env) step(t *testing.T, branch, step, addedBy string) int {
 }
 
 func (e *env) projectAgentWaits(t *testing.T, project uuid.UUID, it item, state *string) []store.AgentWait {
-	return must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &it.id, state))(t)
+	return must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{QualifiedID: it.qid}, state))(t)
 }
 
 func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {

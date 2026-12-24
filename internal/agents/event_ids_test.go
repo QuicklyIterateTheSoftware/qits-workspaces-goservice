@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const (
@@ -90,7 +91,7 @@ func TestTheEventsOfAnItemAreHeardByEitherID(t *testing.T) {
 				}
 				claims := func(want int) {
 					t.Helper()
-					got, err := e.q.ListOpenStandingClaimsByEntity(t.Context(), eventItem)
+					got, err := e.q.ListOpenStandingClaimsByEntity(t.Context(), store.ListOpenStandingClaimsByEntityParams{EntityID: eventItem})
 					if err != nil || len(got) != want || want == 1 && got[0].QualifiedID != "qits-100" {
 						t.Fatalf("the claims are %+v, %v", got, err)
 					}
@@ -131,8 +132,9 @@ func TestTheEventsOfAnItemAreHeardByEitherID(t *testing.T) {
 	}
 }
 
-// An event whose item cannot be looked up is owed, and does nothing until it can be; one of an item
-// that is not there is settled.
+// An event whose item has to be looked up and cannot be is owed, and does nothing until it can be: a
+// claim is stored with the item's UUID, and an agent whose row lacks the qualified id is found by it. One
+// of an item that is not there is settled, and so is one no row can be of.
 func TestAnEventOfAnItemThatCannotBeToldIsOwed(t *testing.T) {
 	e, id, dev := holding(t)
 	e.knowsEventItems()
@@ -140,11 +142,20 @@ func TestAnEventOfAnItemThatCannotBeToldIsOwed(t *testing.T) {
 		return e.hear(agents.StandingAgentsID, agents.NameEntityAssigned, event, map[string]any{"entityId": item, "qualifiedId": item, "projectId": "qits"},
 			dev.fields("assignee", "assigneeType", "assigneeId"))
 	}
+	mentioned := func() error {
+		return e.hear(agents.DeskMentionsID, agents.NameEntityCommented, "ev-2", map[string]any{"qualifiedId": "qits-100", "mentions": []string{"desk"}})
+	}
 	e.projects.down = true
 	if err := assigned("ev-1", "qits-100"); err == nil {
 		t.Error("the event is settled, although its item is not known")
 	}
-	if err := e.hear(agents.DeskMentionsID, agents.NameEntityCommented, "ev-2", map[string]any{"qualifiedId": "qits-100", "mentions": []string{"desk"}}); err == nil {
+	if err := mentioned(); err != nil {
+		t.Errorf("no agent lacks its qualified id, so the item's UUID is not needed: %v", err)
+	}
+	e.projects.down = false
+	e.stoppedAgent(uuid.NewString()) // of an item qits-projects gives no qualified id, not yet looked at
+	e.projects.down = true
+	if err := mentioned(); err == nil {
 		t.Error("the comment is settled, although its item is not known")
 	}
 	e.wantPending(id, "")

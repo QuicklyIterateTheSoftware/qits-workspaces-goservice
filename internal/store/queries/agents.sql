@@ -1,5 +1,9 @@
 -- The agent rows: AgentWorktreeRepository of the Java service, and the row reads and writes its
 -- services make through Hibernate. "Live" means not REMOVED: ACTIVE or OBSOLETE.
+--
+-- A work item is found by its qualified id (workids.Ref, qits-4935). work_id, its UUID, decides only for a
+-- row whose qualified id is not filled yet, so that such a row is never "no agent", and for a caller that
+-- knows the UUID alone.
 
 -- name: InsertAgent :one
 -- AgentService.create: a new ACTIVE, QUEUED agent. uq_agent_worktree_active_work refuses a second
@@ -85,22 +89,43 @@ where id = @id;
 
 -- name: FindActiveAgentByWork :one
 -- The ACTIVE agent of a work item (at most one).
-select * from agent_worktree where work_id = $1 and state = 'ACTIVE';
+select * from agent_worktree
+where (work_qualified_id = nullif(@qualified_id::text, '')
+       or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
+  and state = 'ACTIVE'
+limit 1;
 
 -- name: ListLiveAgentsByWork :many
 -- Every live agent of a work item: the ACTIVE one first, then the OBSOLETE ones newest first. The
 -- first row is Java's findLiveByWorkId.
 select * from agent_worktree
-where work_id = $1 and state in ('ACTIVE', 'OBSOLETE')
+where (work_qualified_id = nullif(@qualified_id::text, '')
+       or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
+  and state in ('ACTIVE', 'OBSOLETE')
 order by (state = 'ACTIVE') desc, created_at desc;
 
 -- name: ListRemovedAgentsByWork :many
 -- Every REMOVED agent of a work item, newest first (qits-1779).
-select * from agent_worktree where work_id = $1 and state = 'REMOVED' order by created_at desc;
+select * from agent_worktree
+where (work_qualified_id = nullif(@qualified_id::text, '')
+       or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
+  and state = 'REMOVED'
+order by created_at desc;
 
 -- name: ListAgentsByWorks :many
--- Every agent of these work items, whatever its state, newest first.
-select * from agent_worktree where work_id = any(@work_ids::text[]) order by created_at desc;
+-- Every agent of these work items, whatever its state, newest first. work_ids are the UUIDs of items
+-- whose qualified id is among qualified_ids, bare_work_ids those of items named by nothing else.
+select * from agent_worktree
+where work_qualified_id = any(@qualified_ids::text[])
+   or (work_id = any(@work_ids::text[]) and work_qualified_id is null)
+   or work_id = any(@bare_work_ids::text[])
+order by created_at desc;
+
+-- name: FindWorkIDByQualifiedID :one
+-- The UUID of the item with this qualified id, as qits-projects said it for an agent's row.
+select work_id::text from agent_worktree
+where kind = 'WORK' and work_qualified_id = @qualified_id::text
+limit 1;
 
 -- name: ListAgentsByWorkspace :many
 select * from agent_worktree where workspace_id = @workspace_id::bigint order by created_at;
@@ -172,15 +197,21 @@ select * from agent_worktree where state = 'ACTIVE' or attention_code is not nul
 -- name: SearchAgents :many
 -- The agent list API's query. Each filter is optional (null); newest first.
 select * from agent_worktree
-where (sqlc.narg(work_id)::text is null or work_id = sqlc.narg(work_id)::text)
+where (not @by_work::boolean
+       or work_qualified_id = nullif(@qualified_id::text, '')
+       or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
   and (sqlc.narg(workspace_id)::bigint is null or workspace_id = sqlc.narg(workspace_id)::bigint)
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
 order by created_at desc;
 
 -- name: ListPlacedAgentsByWorkRef :many
--- Every placed agent of a work item, by its id or its qualified id, newest first.
+-- Every placed agent of a work item, newest first. entity_id is the item an ad-hoc agent was created for;
+-- of a dispatched agent it counts only while the row has no proven qualified id.
 select * from agent_worktree
-where workspace_id is not null and (work_id = @ref::text or entity_id = @ref::text)
+where workspace_id is not null
+  and (work_qualified_id = nullif(@qualified_id::text, '')
+       or (work_qualified_id is null and entity_id in (nullif(@qualified_id::text, ''), nullif(@work_id::text, '')))
+       or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
 order by created_at desc;
 
 -- name: LiveAgentTokenIDs :many

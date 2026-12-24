@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The session name of an ad-hoc agent (qits-5063): what its Claude session is called says how much of
@@ -92,8 +93,9 @@ func (s *Service) sessionNameDue(id uuid.UUID) {
 }
 
 // namesAfterTransition marks the ad-hoc agents that hold the item or held it.
-func (s *Service) namesAfterTransition(ctx context.Context, entityID string) {
-	ids, err := s.q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, entityID)
+func (s *Service) namesAfterTransition(ctx context.Context, item workids.Ref) {
+	ids, err := s.q.ListActiveAdhocAgentIDsByClaimedEntity(ctx,
+		store.ListActiveAdhocAgentIDsByClaimedEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 	if err != nil {
 		s.warn("session name", err)
 		return

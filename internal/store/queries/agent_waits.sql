@@ -1,5 +1,9 @@
 -- The declared waits of an agent, the desk of a project or a project agent: AgentWaitRepository of the
 -- Java service, and the row reads and writes its services make through Hibernate.
+--
+-- The project of a desk or a project agent is found by its slug, and a work item by its qualified id
+-- (qits-4935), which every wait held for an item has. The UUIDs decide only for a wait whose slug is not
+-- filled yet, and for a caller that knows the UUID alone.
 
 -- name: InsertWait :one
 insert into agent_wait (
@@ -67,43 +71,62 @@ select count(*) from agent_wait where agent_id = @agent_id::uuid and state = 'OP
 -- name: ListWaitsOfDesk :many
 -- A project desk's waits, newest first; a null state is every state.
 select * from agent_wait
-where desk_project_id = @project_id::uuid
+where desk_project_id is not null
+  and (project_slug = nullif(@project_slug::text, '')
+       or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)))
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
 order by created_at desc;
 
 -- name: CountOpenWaitsOfDesk :one
-select count(*) from agent_wait where desk_project_id = @project_id::uuid and state = 'OPEN';
+select count(*) from agent_wait
+where desk_project_id is not null and state = 'OPEN'
+  and (project_slug = nullif(@project_slug::text, '')
+       or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)));
 
 -- name: LockDesk :exec
 -- Serialises one project desk's declarations until the transaction ends, so two cannot both pass
 -- the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
+-- The version before knows this lock alone, so it is taken first, and LockDeskBySlug after it.
 select pg_advisory_xact_lock(hashtextextended('desk:' || cast(sqlc.arg(project_id) as uuid)::text, 0));
+
+-- name: LockDeskBySlug :exec
+-- LockDesk by the project's slug, which stays when the UUID goes. Always after LockDesk.
+select pg_advisory_xact_lock(hashtextextended('desk-of:' || @project_slug::text, 0));
 
 -- name: ListWaitsOfProjectAgent :many
 -- A project agent's waits in its project, newest first; a null work item is every item, a null
 -- state every state.
 select * from agent_wait
-where project_agent_subject = @subject::text and project_agent_project_id = @project_id::uuid
-  and (sqlc.narg(work_id)::uuid is null or work_id = sqlc.narg(work_id)::uuid)
+where project_agent_subject = @subject::text
+  and (project_slug = nullif(@project_slug::text, '')
+       or (project_agent_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)))
+  and (not @by_work::boolean
+       or work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid))
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
 order by created_at desc;
 
 -- name: CountOpenWaitsOfProjectAgent :one
 -- How many OPEN waits a project agent holds on one item: what its cap counts.
 select count(*) from agent_wait
-where project_agent_subject = @subject::text and work_id = @work_id::uuid and state = 'OPEN';
+where project_agent_subject = @subject::text and state = 'OPEN'
+  and (work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid));
 
 -- name: ListOpenProjectAgentWaitsOnItem :many
 -- Every project agent's OPEN waits on one item, oldest first.
 select * from agent_wait
-where project_agent_subject is not null and work_id = @work_id::uuid and state = 'OPEN'
+where project_agent_subject is not null and state = 'OPEN'
+  and (work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid))
 order by created_at;
 
 -- name: LockProjectAgent :exec
--- LockDesk for one project agent on one item.
+-- LockDesk for one project agent on one item, and as there LockProjectAgentByItem comes after it.
 select pg_advisory_xact_lock(
   hashtextextended('project-agent:' || cast(sqlc.arg(subject) as text) || ':'
     || cast(sqlc.arg(work_id) as uuid)::text, 0));
+
+-- name: LockProjectAgentByItem :exec
+select pg_advisory_xact_lock(
+  hashtextextended('project-agent-on:' || @subject::text || ':' || @qualified_id::text, 0));
 
 -- name: ListUnannouncedWaits :many
 -- Closed waits whose announcement the bus never took, oldest close first: what the sweep

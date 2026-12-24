@@ -24,11 +24,19 @@ func (q *Queries) CountOpenWaitsOfAgent(ctx context.Context, agentID uuid.UUID) 
 }
 
 const countOpenWaitsOfDesk = `-- name: CountOpenWaitsOfDesk :one
-select count(*) from agent_wait where desk_project_id = $1::uuid and state = 'OPEN'
+select count(*) from agent_wait
+where desk_project_id is not null and state = 'OPEN'
+  and (project_slug = nullif($1::text, '')
+       or (desk_project_id = $2::uuid and ($1::text = '' or project_slug is null)))
 `
 
-func (q *Queries) CountOpenWaitsOfDesk(ctx context.Context, projectID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenWaitsOfDesk, projectID)
+type CountOpenWaitsOfDeskParams struct {
+	ProjectSlug string
+	ProjectID   uuid.UUID
+}
+
+func (q *Queries) CountOpenWaitsOfDesk(ctx context.Context, arg CountOpenWaitsOfDeskParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenWaitsOfDesk, arg.ProjectSlug, arg.ProjectID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -36,17 +44,19 @@ func (q *Queries) CountOpenWaitsOfDesk(ctx context.Context, projectID uuid.UUID)
 
 const countOpenWaitsOfProjectAgent = `-- name: CountOpenWaitsOfProjectAgent :one
 select count(*) from agent_wait
-where project_agent_subject = $1::text and work_id = $2::uuid and state = 'OPEN'
+where project_agent_subject = $1::text and state = 'OPEN'
+  and (work_qualified_id = nullif($2::text, '') or ($2::text = '' and work_id = $3::uuid))
 `
 
 type CountOpenWaitsOfProjectAgentParams struct {
-	Subject string
-	WorkID  uuid.UUID
+	Subject     string
+	QualifiedID string
+	WorkID      *uuid.UUID
 }
 
 // How many OPEN waits a project agent holds on one item: what its cap counts.
 func (q *Queries) CountOpenWaitsOfProjectAgent(ctx context.Context, arg CountOpenWaitsOfProjectAgentParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenWaitsOfProjectAgent, arg.Subject, arg.WorkID)
+	row := q.db.QueryRow(ctx, countOpenWaitsOfProjectAgent, arg.Subject, arg.QualifiedID, arg.WorkID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -147,6 +157,10 @@ type InsertWaitParams struct {
 
 // The declared waits of an agent, the desk of a project or a project agent: AgentWaitRepository of the
 // Java service, and the row reads and writes its services make through Hibernate.
+//
+// The project of a desk or a project agent is found by its slug, and a work item by its qualified id
+// (qits-4935), which every wait held for an item has. The UUIDs decide only for a wait whose slug is not
+// filled yet, and for a caller that knows the UUID alone.
 func (q *Queries) InsertWait(ctx context.Context, arg InsertWaitParams) (AgentWait, error) {
 	row := q.db.QueryRow(ctx, insertWait,
 		arg.ID,
@@ -303,13 +317,19 @@ func (q *Queries) ListOpenDueWaits(ctx context.Context, arg ListOpenDueWaitsPara
 
 const listOpenProjectAgentWaitsOnItem = `-- name: ListOpenProjectAgentWaitsOnItem :many
 select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
-where project_agent_subject is not null and work_id = $1::uuid and state = 'OPEN'
+where project_agent_subject is not null and state = 'OPEN'
+  and (work_qualified_id = nullif($1::text, '') or ($1::text = '' and work_id = $2::uuid))
 order by created_at
 `
 
+type ListOpenProjectAgentWaitsOnItemParams struct {
+	QualifiedID string
+	WorkID      *uuid.UUID
+}
+
 // Every project agent's OPEN waits on one item, oldest first.
-func (q *Queries) ListOpenProjectAgentWaitsOnItem(ctx context.Context, workID uuid.UUID) ([]AgentWait, error) {
-	rows, err := q.db.Query(ctx, listOpenProjectAgentWaitsOnItem, workID)
+func (q *Queries) ListOpenProjectAgentWaitsOnItem(ctx context.Context, arg ListOpenProjectAgentWaitsOnItemParams) ([]AgentWait, error) {
+	rows, err := q.db.Query(ctx, listOpenProjectAgentWaitsOnItem, arg.QualifiedID, arg.WorkID)
 	if err != nil {
 		return nil, err
 	}
@@ -561,19 +581,22 @@ func (q *Queries) ListWaitsOfAgent(ctx context.Context, arg ListWaitsOfAgentPara
 
 const listWaitsOfDesk = `-- name: ListWaitsOfDesk :many
 select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
-where desk_project_id = $1::uuid
-  and ($2::text is null or state = $2::text)
+where desk_project_id is not null
+  and (project_slug = nullif($1::text, '')
+       or (desk_project_id = $2::uuid and ($1::text = '' or project_slug is null)))
+  and ($3::text is null or state = $3::text)
 order by created_at desc
 `
 
 type ListWaitsOfDeskParams struct {
-	ProjectID uuid.UUID
-	State     *string
+	ProjectSlug string
+	ProjectID   uuid.UUID
+	State       *string
 }
 
 // A project desk's waits, newest first; a null state is every state.
 func (q *Queries) ListWaitsOfDesk(ctx context.Context, arg ListWaitsOfDeskParams) ([]AgentWait, error) {
-	rows, err := q.db.Query(ctx, listWaitsOfDesk, arg.ProjectID, arg.State)
+	rows, err := q.db.Query(ctx, listWaitsOfDesk, arg.ProjectSlug, arg.ProjectID, arg.State)
 	if err != nil {
 		return nil, err
 	}
@@ -630,17 +653,23 @@ func (q *Queries) ListWaitsOfDesk(ctx context.Context, arg ListWaitsOfDeskParams
 
 const listWaitsOfProjectAgent = `-- name: ListWaitsOfProjectAgent :many
 select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
-where project_agent_subject = $1::text and project_agent_project_id = $2::uuid
-  and ($3::uuid is null or work_id = $3::uuid)
-  and ($4::text is null or state = $4::text)
+where project_agent_subject = $1::text
+  and (project_slug = nullif($2::text, '')
+       or (project_agent_project_id = $3::uuid and ($2::text = '' or project_slug is null)))
+  and (not $4::boolean
+       or work_qualified_id = nullif($5::text, '') or ($5::text = '' and work_id = $6::uuid))
+  and ($7::text is null or state = $7::text)
 order by created_at desc
 `
 
 type ListWaitsOfProjectAgentParams struct {
-	Subject   string
-	ProjectID uuid.UUID
-	WorkID    *uuid.UUID
-	State     *string
+	Subject     string
+	ProjectSlug string
+	ProjectID   uuid.UUID
+	ByWork      bool
+	QualifiedID string
+	WorkID      *uuid.UUID
+	State       *string
 }
 
 // A project agent's waits in its project, newest first; a null work item is every item, a null
@@ -648,7 +677,10 @@ type ListWaitsOfProjectAgentParams struct {
 func (q *Queries) ListWaitsOfProjectAgent(ctx context.Context, arg ListWaitsOfProjectAgentParams) ([]AgentWait, error) {
 	rows, err := q.db.Query(ctx, listWaitsOfProjectAgent,
 		arg.Subject,
+		arg.ProjectSlug,
 		arg.ProjectID,
+		arg.ByWork,
+		arg.QualifiedID,
 		arg.WorkID,
 		arg.State,
 	)
@@ -712,8 +744,19 @@ select pg_advisory_xact_lock(hashtextextended('desk:' || cast($1 as uuid)::text,
 
 // Serialises one project desk's declarations until the transaction ends, so two cannot both pass
 // the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
+// The version before knows this lock alone, so it is taken first, and LockDeskBySlug after it.
 func (q *Queries) LockDesk(ctx context.Context, projectID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockDesk, projectID)
+	return err
+}
+
+const lockDeskBySlug = `-- name: LockDeskBySlug :exec
+select pg_advisory_xact_lock(hashtextextended('desk-of:' || $1::text, 0))
+`
+
+// LockDesk by the project's slug, which stays when the UUID goes. Always after LockDesk.
+func (q *Queries) LockDeskBySlug(ctx context.Context, projectSlug string) error {
+	_, err := q.db.Exec(ctx, lockDeskBySlug, projectSlug)
 	return err
 }
 
@@ -921,9 +964,24 @@ type LockProjectAgentParams struct {
 	WorkID  uuid.UUID
 }
 
-// LockDesk for one project agent on one item.
+// LockDesk for one project agent on one item, and as there LockProjectAgentByItem comes after it.
 func (q *Queries) LockProjectAgent(ctx context.Context, arg LockProjectAgentParams) error {
 	_, err := q.db.Exec(ctx, lockProjectAgent, arg.Subject, arg.WorkID)
+	return err
+}
+
+const lockProjectAgentByItem = `-- name: LockProjectAgentByItem :exec
+select pg_advisory_xact_lock(
+  hashtextextended('project-agent-on:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockProjectAgentByItemParams struct {
+	Subject     string
+	QualifiedID string
+}
+
+func (q *Queries) LockProjectAgentByItem(ctx context.Context, arg LockProjectAgentByItemParams) error {
+	_, err := q.db.Exec(ctx, lockProjectAgentByItem, arg.Subject, arg.QualifiedID)
 	return err
 }
 

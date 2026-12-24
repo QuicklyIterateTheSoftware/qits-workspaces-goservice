@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // A branch's membership wait (qits-3636): an agent that puts its branch on a
@@ -114,8 +115,9 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 				continue
 			}
 			id, _ := text(eo, pathEntityID)
-			if workID, err := uuid.Parse(id); err == nil {
-				if err := s.endMembershipOfItem(ctx, workID); err != nil {
+			qualified, _ := text(eo, pathQualifiedID)
+			if item := workids.RefOf(id, qualified); item.QualifiedID != "" || uuidPtr(item.WorkID) != nil {
+				if err := s.endMembershipOfItem(ctx, item); err != nil {
 					return err
 				}
 			}
@@ -207,8 +209,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID
 	if err1 != nil || err2 != nil || item.QualifiedID == "" {
 		return nil
 	}
-	open, err := s.q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: addedBy,
-		ProjectID: projectID, WorkID: &workID, State: ptr(store.WaitOpen)})
+	open, err := s.ListForProjectAgent(ctx, addedBy, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(store.WaitOpen))
 	if err != nil {
 		return err
 	}
@@ -240,10 +241,11 @@ func (s *Service) declared(err error, addedBy, branch, repository string) error 
 // dropped item: nobody is waiting on that delivery any more. Their lifetime
 // waits (a review thread's, qits-3639) go too: with no expiry, nothing else
 // would end them for a holder that is gone.
-func (s *Service) endMembershipOfItem(ctx context.Context, workID uuid.UUID) error {
+func (s *Service) endMembershipOfItem(ctx context.Context, item workids.Ref) error {
 	var closed []store.AgentWait
 	err := s.tx(ctx, func(q *store.Queries) error {
-		open, err := q.ListOpenProjectAgentWaitsOnItem(ctx, workID)
+		open, err := q.ListOpenProjectAgentWaitsOnItem(ctx,
+			store.ListOpenProjectAgentWaitsOnItemParams{QualifiedID: item.QualifiedID, WorkID: uuidPtr(item.WorkID)})
 		if err != nil {
 			return err
 		}
@@ -271,9 +273,9 @@ func (s *Service) endMembershipOfItem(ctx context.Context, workID uuid.UUID) err
 	}
 	s.refreshNames(ctx)
 	for _, w := range closed {
-		s.log().Info("a dropped item's branch wait was cancelled", "work", workID, "wait", w.ID)
+		s.log().Info("a dropped item's branch wait was cancelled", "work", item, "wait", w.ID)
 		s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
 	}
-	s.relayItem(ctx, workID, CauseCancelled)
+	s.relayItem(ctx, *closed[0].WorkQualifiedID, *closed[0].WorkID, CauseCancelled)
 	return nil
 }

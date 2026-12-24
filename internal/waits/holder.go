@@ -336,7 +336,7 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 	}
 	switch {
 	case h.subject != "":
-		item, err := s.itemOf(ctx, h.project, work)
+		item, err := s.itemOf(ctx, h.subject, h.project, work)
 		if err != nil {
 			return nil, err
 		}

@@ -1,11 +1,13 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // An agent whose work item goes to somebody else, or to nobody, gets a turn
@@ -52,7 +54,7 @@ func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store
 	}
 	if s.Projects != nil {
 		// The item as it is now: the event may be late.
-		item, found, err := s.Projects.WorkItem(ctx, strings.TrimSpace(e.EntityID))
+		item, found, err := s.Projects.WorkItem(ctx, cmp.Or(strings.TrimSpace(e.EntityID), strings.TrimSpace(e.QualifiedID)))
 		switch {
 		case err != nil:
 			s.log().Warn("a work item could not be read; its previous holder is told by the event alone", "entity", e.EntityID, "agent", agent.ID, "error", err)
@@ -72,7 +74,7 @@ func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store
 
 // dispatchedHolder is the ACTIVE agent dispatched for a work item that held
 // the item of e before it moved. The named agents are the roster's.
-func (s *Service) dispatchedHolder(ctx context.Context, e EntityAssignedEvent) (store.AgentWorktree, bool, error) {
+func (s *Service) dispatchedHolder(ctx context.Context, item workids.Ref, e EntityAssignedEvent) (store.AgentWorktree, bool, error) {
 	none := store.AgentWorktree{}
 	was := e.previousHolder()
 	var a store.AgentWorktree
@@ -80,7 +82,7 @@ func (s *Service) dispatchedHolder(ctx context.Context, e EntityAssignedEvent) (
 		if strings.TrimSpace(deref(was.name)) == "" {
 			return none, false, nil
 		}
-		row, err := s.q.FindActiveAgentByWork(ctx, ptr(strings.TrimSpace(e.EntityID)))
+		row, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(item))
 		if isNoRows(err) {
 			return none, false, nil
 		}

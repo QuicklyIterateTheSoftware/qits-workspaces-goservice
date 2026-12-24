@@ -478,6 +478,34 @@ func (s *Service) Cancel(ctx context.Context, agentID, waitID uuid.UUID) (store.
 	return s.Get(ctx, agentID, waitID)
 }
 
+// project is what the waits of a desk or a project agent are found by: the project's slug, and its
+// UUID for a wait without one, or when this service holds no slug of the project ("").
+type project struct {
+	slug string
+	id   uuid.UUID
+}
+
+// projectOfHolder is the project a holder's token names by its UUID. Nobody is asked for the slug.
+func (s *Service) projectOfHolder(ctx context.Context, id uuid.UUID) (project, error) {
+	slug, err := s.q.FindProjectSlug(ctx, id.String())
+	if err != nil && !isNoRows(err) {
+		return project{}, err
+	}
+	return project{slug: slug, id: id}, nil
+}
+
+// has tells whether the project a wait names is p, as the queries do.
+func (p project) has(slug *string, id *uuid.UUID) bool {
+	if p.slug != "" && slug != nil {
+		return p.slug == *slug
+	}
+	return id != nil && *id == p.id
+}
+
+func (p project) hasDesk(w store.AgentWait) bool {
+	return w.DeskProjectID != nil && p.has(w.ProjectSlug, w.DeskProjectID)
+}
+
 // --- the desk's APIs (qits-1618) -----------------------------------------------------------
 
 // CreateForDesk declares a wait for a project's front desk. The project is not
@@ -490,11 +518,21 @@ func (s *Service) CreateForDesk(ctx context.Context, projectID uuid.UUID, d Decl
 	}
 	id := uuid.Must(uuid.NewV7())
 	subject := subjectOfDeclaration(d.Selection)
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
 	err = s.tx(ctx, func(q *store.Queries) error {
+		// Always in this order: the version before takes the first alone.
 		if err := q.LockDesk(ctx, projectID); err != nil {
 			return err
 		}
-		n, err := q.CountOpenWaitsOfDesk(ctx, projectID)
+		if project.slug != "" {
+			if err := q.LockDeskBySlug(ctx, project.slug); err != nil {
+				return err
+			}
+		}
+		n, err := q.CountOpenWaitsOfDesk(ctx, store.CountOpenWaitsOfDeskParams{ProjectSlug: project.slug, ProjectID: projectID})
 		if err != nil {
 			return err
 		}
@@ -503,7 +541,7 @@ func (s *Service) CreateForDesk(ctx context.Context, projectID uuid.UUID, d Decl
 				strconv.Itoa(MaxOpen)+" open waits; cancel one first.")
 		}
 		p := insertParams(id, label, d, subject, declaredAt)
-		p.DeskProjectID = &projectID
+		p.DeskProjectID, p.ProjectSlug = &projectID, optional(project.slug)
 		p.WaiterSubject = optional(waiter)
 		_, err = q.InsertWait(ctx, p)
 		return err
@@ -524,13 +562,21 @@ func (s *Service) CreateForDesk(ctx context.Context, projectID uuid.UUID, d Decl
 
 // ListForDesk is a desk's waits, newest first; a nil state is every state.
 func (s *Service) ListForDesk(ctx context.Context, projectID uuid.UUID, state *string) ([]store.AgentWait, error) {
-	return s.q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectID: projectID, State: state})
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: project.slug, ProjectID: projectID, State: state})
 }
 
 // GetForDesk is one wait of the desk; another holder's is not found.
 func (s *Service) GetForDesk(ctx context.Context, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
 	w, err := s.q.GetWait(ctx, waitID)
-	if isNoRows(err) || (err == nil && (w.DeskProjectID == nil || *w.DeskProjectID != projectID)) {
+	if isNoRows(err) || (err == nil && !project.hasDesk(w)) {
 		return w, waitNotFound(waitID)
 	}
 	return w, err
@@ -538,10 +584,14 @@ func (s *Service) GetForDesk(ctx context.Context, projectID, waitID uuid.UUID) (
 
 // CancelForDesk cancels a desk's wait; it announces nothing.
 func (s *Service) CancelForDesk(ctx context.Context, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
 	closed := false
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWait(ctx, waitID)
-		if isNoRows(err) || (err == nil && (w.DeskProjectID == nil || *w.DeskProjectID != projectID)) {
+		if isNoRows(err) || (err == nil && !project.hasDesk(w)) {
 			return waitNotFound(waitID)
 		}
 		if err != nil || w.State != store.WaitOpen {
@@ -594,7 +644,8 @@ func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UU
 }
 
 // CreateForProjectAgent declares a wait for a project's long-running agent,
-// held for one work item. projectSlug may be "": the background pass finds it.
+// held for one work item. projectSlug may be "": then the one this service holds counts, or the
+// background pass finds it.
 func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID, workID uuid.UUID,
 	workQualifiedID, projectSlug string, d Declaration) (store.AgentWait, error) {
 	declaredAt := micros(s.now())
@@ -604,11 +655,22 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 	}
 	id := uuid.Must(uuid.NewV7())
 	parsed := subjectOfDeclaration(d.Selection)
+	if projectSlug == "" {
+		held, err := s.projectOfHolder(ctx, projectID)
+		if err != nil {
+			return store.AgentWait{}, err
+		}
+		projectSlug = held.slug
+	}
 	err = s.tx(ctx, func(q *store.Queries) error {
+		// Always in this order: the version before takes the first alone.
 		if err := q.LockProjectAgent(ctx, store.LockProjectAgentParams{Subject: subject, WorkID: workID}); err != nil {
 			return err
 		}
-		n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: subject, WorkID: workID})
+		if err := q.LockProjectAgentByItem(ctx, store.LockProjectAgentByItemParams{Subject: subject, QualifiedID: workQualifiedID}); err != nil {
+			return err
+		}
+		n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: subject, QualifiedID: workQualifiedID})
 		if err != nil {
 			return err
 		}
@@ -634,7 +696,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		s.resolveSubject(ctx, id, micros(s.now()))
 	}
 	if s.isOpen(ctx, id) {
-		s.relayItem(ctx, workID, CauseWait)
+		s.relayItem(ctx, workQualifiedID, workID, CauseWait)
 		s.catchUp(ctx, id, d.Selection, declaredAt, d.join)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, id)
@@ -642,22 +704,41 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 
 // ListForProjectAgent is a project agent's waits in its project, newest
 // first; a nil item is every item, a nil state every state.
-func (s *Service) ListForProjectAgent(ctx context.Context, subject string, projectID uuid.UUID, workID *uuid.UUID,
+func (s *Service) ListForProjectAgent(ctx context.Context, subject string, projectID uuid.UUID, work *workids.Ref,
 	state *string) ([]store.AgentWait, error) {
-	return s.q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: subject, ProjectID: projectID,
-		WorkID: workID, State: state})
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	in := store.ListWaitsOfProjectAgentParams{Subject: subject, ProjectSlug: project.slug, ProjectID: projectID,
+		ByWork: work != nil, State: state}
+	if work != nil {
+		in.QualifiedID, in.WorkID = work.QualifiedID, uuidPtr(work.WorkID)
+	}
+	return s.q.ListWaitsOfProjectAgent(ctx, in)
 }
 
-func heldBy(w store.AgentWait, subject string, projectID uuid.UUID) bool {
-	return w.ProjectAgentSubject != nil && *w.ProjectAgentSubject == subject &&
-		w.ProjectAgentProjectID != nil && *w.ProjectAgentProjectID == projectID
+func uuidPtr(raw string) *uuid.UUID {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	return &id
+}
+
+func heldBy(w store.AgentWait, subject string, project project) bool {
+	return w.ProjectAgentSubject != nil && *w.ProjectAgentSubject == subject && project.has(w.ProjectSlug, w.ProjectAgentProjectID)
 }
 
 // GetForProjectAgent is one wait of the project agent; another holder's is
 // not found.
 func (s *Service) GetForProjectAgent(ctx context.Context, subject string, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
 	w, err := s.q.GetWait(ctx, waitID)
-	if isNoRows(err) || (err == nil && !heldBy(w, subject, projectID)) {
+	if isNoRows(err) || (err == nil && !heldBy(w, subject, project)) {
 		return w, waitNotFound(waitID)
 	}
 	return w, err
@@ -666,10 +747,14 @@ func (s *Service) GetForProjectAgent(ctx context.Context, subject string, projec
 // CancelForProjectAgent cancels a project agent's wait: its
 // ProjectAgentWaitClosed is announced and its item relayed.
 func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, projectID, waitID uuid.UUID) (store.AgentWait, error) {
+	project, err := s.projectOfHolder(ctx, projectID)
+	if err != nil {
+		return store.AgentWait{}, err
+	}
 	var closed *store.AgentWait
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWait(ctx, waitID)
-		if isNoRows(err) || (err == nil && !heldBy(w, subject, projectID)) {
+		if isNoRows(err) || (err == nil && !heldBy(w, subject, project)) {
 			return waitNotFound(waitID)
 		}
 		if err != nil || w.State != store.WaitOpen {
@@ -686,7 +771,7 @@ func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, pro
 		s.refreshNames(ctx)
 		s.log().Info("a project agent cancelled its wait", "agent", subject, "wait", waitID)
 		s.announceClosed(ctx, projectAgentClosedEvent(*closed), closed.ID)
-		s.relayItem(ctx, *closed.WorkID, CauseCancelled)
+		s.relayItem(ctx, *closed.WorkQualifiedID, *closed.WorkID, CauseCancelled)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, waitID)
 }
@@ -694,10 +779,10 @@ func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, pro
 // relayItem relays a work item's project-agent waits: while any is OPEN,
 // waiting with cause Wait and their labels; once none is, not waiting with
 // the close's cause.
-func (s *Service) relayItem(ctx context.Context, workID uuid.UUID, cause string) {
-	open, err := s.q.ListOpenProjectAgentWaitsOnItem(ctx, workID)
+func (s *Service) relayItem(ctx context.Context, qualifiedID string, workID uuid.UUID, cause string) {
+	open, err := s.q.ListOpenProjectAgentWaitsOnItem(ctx, store.ListOpenProjectAgentWaitsOnItemParams{QualifiedID: qualifiedID})
 	if err != nil {
-		s.log().Warn("a work item's waits could not be read; not relayed", "work", workID, "error", err)
+		s.log().Warn("a work item's waits could not be read; not relayed", "work", qualifiedID, "error", err)
 		return
 	}
 	now := s.now()
@@ -884,16 +969,16 @@ func (s *Service) afterMatched(ctx context.Context, c *closing) int {
 }
 
 func (s *Service) relayItems(ctx context.Context, closed []store.AgentWait) {
-	var order []uuid.UUID
-	causes := map[uuid.UUID]string{}
+	var order []store.AgentWait // one of each item
+	causes := map[string]string{}
 	for _, w := range closed {
-		if _, ok := causes[*w.WorkID]; !ok {
-			order = append(order, *w.WorkID)
+		if _, ok := causes[*w.WorkQualifiedID]; !ok {
+			order = append(order, w)
 		}
-		causes[*w.WorkID] = causeOf(w.State)
+		causes[*w.WorkQualifiedID] = causeOf(w.State)
 	}
-	for _, id := range order {
-		s.relayItem(ctx, id, causes[id])
+	for _, w := range order {
+		s.relayItem(ctx, *w.WorkQualifiedID, *w.WorkID, causes[*w.WorkQualifiedID])
 	}
 }
 

@@ -367,7 +367,15 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Agent, error) {
 // List are the agents, newest first, each filter optional; projectID keeps
 // those whose repository is in that project.
 func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, state *string, projectID string) ([]Agent, error) {
-	rows, err := s.q.SearchAgents(ctx, store.SearchAgentsParams{WorkID: workID, WorkspaceID: workspaceID, State: state})
+	in := store.SearchAgentsParams{ByWork: workID != nil, WorkspaceID: workspaceID, State: state}
+	if workID != nil {
+		work, err := s.workRef(ctx, *workID)
+		if err != nil {
+			return nil, err
+		}
+		in.QualifiedID, in.WorkID = work.QualifiedID, work.WorkID
+	}
+	rows, err := s.q.SearchAgents(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -405,12 +413,33 @@ func (s *Service) ListLiveInWorkspace(ctx context.Context, rowID int64) ([]Agent
 	return s.views(ctx, rows)
 }
 
+// agentsOfWorks are every agent of these work items, each named by either id, newest first.
+func (s *Service) agentsOfWorks(ctx context.Context, works []string) ([]store.AgentWorktree, error) {
+	refs, err := s.workRefs(ctx, works)
+	if err != nil {
+		return nil, err
+	}
+	in := store.ListAgentsByWorksParams{QualifiedIds: []string{}, WorkIds: []string{}, BareWorkIds: []string{}}
+	for _, r := range refs {
+		switch {
+		case r.QualifiedID == "":
+			in.BareWorkIds = append(in.BareWorkIds, r.WorkID)
+		default:
+			in.QualifiedIds = append(in.QualifiedIds, r.QualifiedID)
+			if r.WorkID != "" {
+				in.WorkIds = append(in.WorkIds, r.WorkID)
+			}
+		}
+	}
+	return s.q.ListAgentsByWorks(ctx, in)
+}
+
 // Referencing are every agent of these work items, newest first.
 func (s *Service) Referencing(ctx context.Context, workIDs []string) ([]Agent, error) {
 	if len(workIDs) == 0 {
 		return []Agent{}, nil
 	}
-	rows, err := s.q.ListAgentsByWorks(ctx, workIDs)
+	rows, err := s.agentsOfWorks(ctx, workIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +463,7 @@ func (s *Service) ActiveProcessOf(ctx context.Context, id uuid.UUID) (string, er
 // its state: the set a delivery or a mark can touch. "" stands for a
 // project that cannot be named.
 func (s *Service) ProjectsOfWork(ctx context.Context, workID string) ([]string, error) {
-	rows, err := s.q.ListAgentsByWorks(ctx, []string{workID})
+	rows, err := s.agentsOfWorks(ctx, []string{workID})
 	if err != nil {
 		return nil, err
 	}

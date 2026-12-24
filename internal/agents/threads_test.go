@@ -159,9 +159,10 @@ func TestTheCommentsAuthorIsNotTold(t *testing.T) {
 
 func TestAnAnchorBranchAddedByAPersonReachesTheAgentOfItsItem(t *testing.T) {
 	e := newEnv(t)
-	id, _ := e.stoppedAgent("w-thread-item")
+	item := uuid.NewString()
+	id, _ := e.stoppedAgent(item)
 	e.projects.mu.Lock()
-	e.projects.items["qits-77"] = agents.WorkItem{ID: "w-thread-item", QualifiedID: "qits-77", Archetype: "TICKET"}
+	e.projects.items["qits-77"] = agents.WorkItem{ID: item, QualifiedID: "qits-77", Archetype: "TICKET"}
 	e.projects.mu.Unlock()
 	e.commented(map[string]any{"anchorBranches": []any{anchorBranch("ticket/qits-77", "alice", "qits-77")}})
 	if e.heard(id, "(bob commented on review thread t-1") != 1 {

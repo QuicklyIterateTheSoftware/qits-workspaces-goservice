@@ -22,7 +22,10 @@ update agent_worktree set session_name = @session_name::text where id = @id;
 -- The ad-hoc agents that hold an item or held it once.
 select distinct a.id from agent_worktree a
 join standing_agent_claim c on c.agent_id = a.id
-where a.kind = 'ADHOC' and a.state = 'ACTIVE' and c.entity_id = @entity_id::text
+where a.kind = 'ADHOC' and a.state = 'ACTIVE'
+  and (c.qualified_id = nullif(@qualified_id::text, '')
+       or (c.entity_id = @entity_id::text
+           and (@qualified_id::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
 order by a.id;
 
 -- name: ListLiveAdhocAgentsByLeader :many

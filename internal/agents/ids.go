@@ -4,10 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Partners name a work item by its UUID or its qualified id, and a project by its UUID or its slug
-// (workids has the rules). What comes from qits-projects is given its UUIDs here.
+// (workids has the rules). Agents, claims and waits are found by the readable ids (workids.Ref, projectRef).
 
 // complete gives an item of qits-projects the ids this service works with. An answer without the
 // item's UUID is an error: nothing here may take it for "no such item". The project's UUID, when
@@ -59,86 +65,129 @@ func (c *ProjectsClient) projectID(ctx context.Context, slug string) (string, er
 	return "", fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
 }
 
-// LookupWorkID is how workids.IDs finds an item through projects.
-func LookupWorkID(projects interface {
-	WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
-}) func(ctx context.Context, ref string) (string, bool, error) {
-	return func(ctx context.Context, ref string) (string, bool, error) {
-		w, found, err := projects.WorkItem(ctx, ref)
-		return w.ID, found, err
-	}
-}
-
 func (s *Service) lookUpWork(ctx context.Context, ref string) (string, bool, error) {
 	if s.Projects == nil {
 		return "", false, errors.New("qits-projects is not configured")
 	}
-	return LookupWorkID(s.Projects)(ctx, ref)
+	w, found, err := s.Projects.WorkItem(ctx, ref)
+	return w.ID, found, err
 }
 
-// eventWork is the UUID of the item an event names by id, by its qualified id in the place of id, or
-// by its qualified id alone. It is "" for an event that names none, and for an item qits-projects does
-// not know: the event says nothing to an agent, and the reconcile settles what is left. An item that
-// cannot be looked up is an error, for which the event is delivered again.
-func (s *Service) eventWork(ctx context.Context, eventID, id, qualifiedID string) (string, error) {
-	ref := trimSpace(id)
-	if ref == "" {
-		ref = trimSpace(qualifiedID)
-	}
-	if ref == "" {
-		return "", nil
-	}
-	found, ok, err := s.workIDs.Find(ctx, ref)
+// workRef is what the agents of the work item a request names by either id are found by.
+func (s *Service) workRef(ctx context.Context, ref string) (workids.Ref, error) {
+	refs, err := s.workRefs(ctx, []string{ref})
 	if err != nil {
-		return "", err
+		return workids.Ref{}, err
 	}
-	if !ok {
-		s.log().Warn("an event names a work item qits-projects does not know; ignored for it", "event", eventID, "item", cut(ref, 100))
-		return "", nil
-	}
-	return found, nil
+	return refs[0], nil
 }
 
-// eventWorks are the UUIDs of the items a list of an event names by ids, or else by qualified ids.
-func (s *Service) eventWorks(ctx context.Context, eventID string, ids, qualifiedIDs []string) ([]string, error) {
-	if len(ids) == 0 {
-		ids = qualifiedIDs
+func (s *Service) workRefs(ctx context.Context, refs []string) ([]workids.Ref, error) {
+	in := make([]workids.Ref, len(refs))
+	for i, ref := range refs {
+		in[i] = workids.RefOf(ref, "")
 	}
-	out := make([]string, 0, len(ids))
-	for _, ref := range ids {
-		id, err := s.eventWork(ctx, eventID, ref, "")
-		if err != nil {
-			return nil, err
-		}
-		if id != "" {
-			out = append(out, id)
-		}
+	out, err := s.workIDs.Refs(ctx, in)
+	var failed *workids.LookupError
+	if errors.As(err, &failed) && !errors.Is(err, context.Canceled) {
+		s.log().Warn("a work item could not be looked up", "item", cut(failed.Ref, 100), "error", failed.Err)
+		return nil, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
+			Message: "qits-projects could not be asked for work item " + cut(failed.Ref, 100) + "; try again shortly."}
 	}
-	return out, nil
+	return out, err
 }
 
-// eventProject is the UUID of the project an event names by id, by its slug in the place of id, or by
-// its slug alone; "" when the event names none. known is false for a project qits-projects does not
-// list, which has no agent here.
-func (s *Service) eventProject(ctx context.Context, id, slug string) (_ string, known bool, _ error) {
-	ref := trimSpace(id)
-	if ref == "" {
-		ref = trimSpace(slug)
+// workOf is what the other agents of a's work item are found by.
+func workOf(a store.AgentWorktree) workids.Ref {
+	return workids.Ref{QualifiedID: deref(a.WorkQualifiedID), WorkID: deref(a.WorkID)}
+}
+
+// eventRef is what the rows of the item an event names are found by: by id, by its qualified id in the
+// place of id, or by its qualified id alone. An item that has to be looked up and cannot be is an error,
+// for which the event is delivered again.
+func (s *Service) eventRef(ctx context.Context, id, qualifiedID string) (workids.Ref, error) {
+	return s.workIDs.Ref(ctx, id, qualifiedID)
+}
+
+// eventRefs are eventRef for a list an event names by ids, by qualified ids beside them, or by those alone.
+func (s *Service) eventRefs(ctx context.Context, ids, qualifiedIDs []string) ([]workids.Ref, error) {
+	var refs []workids.Ref
+	switch {
+	case len(ids) == len(qualifiedIDs):
+		// Whether both lists have one order does not matter: together the pairs name every item.
+		for i := range ids {
+			refs = append(refs, workids.RefOf(ids[i], qualifiedIDs[i]))
+		}
+	case len(qualifiedIDs) > 0:
+		for _, q := range qualifiedIDs {
+			refs = append(refs, workids.RefOf(q, ""))
+		}
+	default:
+		for _, id := range ids {
+			refs = append(refs, workids.RefOf(id, ""))
+		}
 	}
-	if ref == "" || uuidShaped.MatchString(ref) {
-		return ref, true, nil
+	return s.workIDs.Refs(ctx, refs)
+}
+
+// projectRef is what the rows of a project are found by: its slug, and its UUID for a row without a slug
+// or when the slug is "".
+type projectRef struct{ slug, id string }
+
+// projectRefOf reads a project's ids: id is either, and slug the readable one beside it, or "".
+func projectRefOf(id, slug string) projectRef {
+	id = trimSpace(id)
+	p := projectRef{slug: workids.Slug(slug)}
+	if uuidShaped.MatchString(id) {
+		p.id = strings.ToLower(id)
+	} else if id != "" {
+		p.slug = workids.Slug(id)
 	}
+	return p
+}
+
+func (p projectRef) isZero() bool { return p == projectRef{} }
+
+// has tells whether the project with this UUID and slug, each of which may be "", is p, as the queries do.
+func (p projectRef) has(id, slug string) bool {
+	if p.slug != "" && slug != "" {
+		return p.slug == slug
+	}
+	return p.id != "" && strings.EqualFold(p.id, id)
+}
+
+// project is projectRefOf, with the slug this service holds of a project named by its UUID alone.
+func (s *Service) project(ctx context.Context, id, slug string) (projectRef, error) {
+	p := projectRefOf(id, slug)
+	if p.slug != "" || p.id == "" {
+		return p, nil
+	}
+	held, err := s.q.FindProjectSlug(ctx, p.id)
+	if err != nil && !isNoRows(err) {
+		return p, err
+	}
+	p.slug = held
+	return p, nil
+}
+
+// projectID is the UUID of the project with this slug, "" when qits-projects lists none.
+func (s *Service) projectID(ctx context.Context, slug string) (string, error) {
 	if s.Projects == nil {
-		return "", false, errors.New("qits-projects is not configured; the project " + cut(ref, 100) + " cannot be read")
+		return "", errors.New("qits-projects is not configured; the project " + cut(slug, 100) + " cannot be read")
 	}
 	all, err := s.Projects.ProjectSlugs(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("the project %s could not be looked up: %w", cut(ref, 100), err)
+		return "", fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
 	}
-	for id, slug := range all {
-		if slug == ref {
-			return id, true, nil
+	for id, of := range all {
+		if of == slug {
+			return id, nil
 		}
 	}
-	return "", false, nil
+	return "", nil
+}
+
+// namedAgents are the ACTIVE agents of the project that a work item's assignee may name.
+func (s *Service) namedAgents(ctx context.Context, p projectRef) ([]store.AgentWorktree, error) {
+	return s.q.ListActiveNamedAgentsByProject(ctx, store.ListActiveNamedAgentsByProjectParams{ProjectSlug: p.slug, ProjectID: p.id})
 }

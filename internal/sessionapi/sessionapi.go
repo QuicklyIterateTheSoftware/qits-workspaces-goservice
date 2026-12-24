@@ -160,7 +160,11 @@ func (a API) GetWorkspaceAgentTranscript(w http.ResponseWriter, r *http.Request)
 // null while it has said nothing since its last prompt, or has no session.
 func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProjectAgentLastAnswerCall) (none apigen.GetProjectAgentLastAnswerAnswer, _ error) {
 	name := call.Name()
-	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectID: call.ProjectID(), AgentName: name})
+	slug, err := a.q().FindProjectSlug(ctx, call.ProjectID())
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return none, err
+	}
+	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, ProjectID: call.ProjectID(), AgentName: name})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, notFound("The project has no agent " + cut(name))
 	}

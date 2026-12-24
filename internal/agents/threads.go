@@ -179,8 +179,8 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 			}
 		}
 	}
-	if len(e.Mentions) > 0 && trimSpace(e.ProjectID) != "" {
-		roster, err := s.q.ListActiveNamedAgentsByProject(ctx, trimSpace(e.ProjectID))
+	if project := projectRefOf(e.ProjectID, e.ProjectSlug); len(e.Mentions) > 0 && !project.isZero() {
+		roster, err := s.namedAgents(ctx, project)
 		if err != nil {
 			return err
 		}
@@ -225,14 +225,11 @@ func (s *Service) activeBySubject(ctx context.Context, subject string) (store.Ag
 // liveOfItem is the live agent of the work item named by its qualified id, as
 // DeliverToWork picks it.
 func (s *Service) liveOfItem(ctx context.Context, qualifiedID string) (store.AgentWorktree, bool, error) {
-	if s.Projects == nil {
-		return store.AgentWorktree{}, false, nil
-	}
-	item, found, err := s.Projects.WorkItem(ctx, qualifiedID)
-	if err != nil || !found {
+	item, err := s.eventRef(ctx, "", qualifiedID)
+	if err != nil || item.IsZero() {
 		return store.AgentWorktree{}, false, err
 	}
-	live, err := s.q.ListLiveAgentsByWork(ctx, &item.ID)
+	live, err := s.q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(item))
 	if err != nil || len(live) == 0 {
 		return store.AgentWorktree{}, false, err
 	}

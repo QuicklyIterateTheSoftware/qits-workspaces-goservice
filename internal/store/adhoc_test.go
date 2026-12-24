@@ -121,7 +121,9 @@ func TestAdhocAgentQueries(t *testing.T) {
 	owl, err := q.InsertAdhocAgent(ctx, adhocAgent(mine.ID, "p1", "owl", 2))
 	must(t, "owl", err)
 	// One name, two projects.
-	other, err := q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p2", "fox", 3))
+	in = adhocAgent(theirs.ID, "p2", "fox", 3)
+	in.ProjectSlug = ptr("other")
+	other, err := q.InsertAdhocAgent(ctx, in)
 	must(t, "other fox", err)
 	// The name counts in any case, and beside the standing agents.
 	_, err = q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p1", "Fox", 4))
@@ -136,7 +138,7 @@ func TestAdhocAgentQueries(t *testing.T) {
 	own, err := q.ListLiveAdhocAgentsByLeader(ctx, "alice")
 	must(t, "alice's", err)
 	sameAgents(t, "alice's, newest first", own, owl, fox)
-	named, err := q.ListActiveNamedAgentsByProject(ctx, "p1")
+	named, err := q.ListActiveNamedAgentsByProject(ctx, store.ListActiveNamedAgentsByProjectParams{ProjectID: "p1"})
 	must(t, "named", err)
 	if len(named) != 2 {
 		t.Fatalf("named %v", agentIDs(named))
@@ -183,7 +185,7 @@ func TestAgentSessionNameQueries(t *testing.T) {
 	owl.State = store.AgentRemoved
 	save(t, q, owl)
 	for entity, want := range map[string]int{"e1": 1, "e2": 0} {
-		if ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, entity); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {
+		if ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, store.ListActiveAdhocAgentIDsByClaimedEntityParams{EntityID: entity}); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {
 			t.Fatalf("%s: %v %v", entity, ids, err)
 		}
 	}

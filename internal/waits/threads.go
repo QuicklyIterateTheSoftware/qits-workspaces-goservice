@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // A review thread's wait (qits-3639): whoever starts a review thread on a
@@ -127,8 +128,7 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 	if err1 != nil || err2 != nil || item.QualifiedID == "" {
 		return nil
 	}
-	open, err := s.q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: starter,
-		ProjectID: projectID, WorkID: &workID, State: ptr(store.WaitOpen)})
+	open, err := s.ListForProjectAgent(ctx, starter, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(store.WaitOpen))
 	if err != nil {
 		return err
 	}

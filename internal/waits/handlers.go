@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The wait APIs (Java AgentWaitController, DeskWaitController and
@@ -558,7 +559,7 @@ func (a API) listProjectAgentWaits(ctx context.Context, call apigen.ListProjectA
 	if err != nil {
 		return none, err
 	}
-	item, err := a.Service.itemOf(ctx, project, call.Work())
+	item, err := a.Service.itemOf(ctx, subject, project, call.Work())
 	if err != nil {
 		return none, err
 	}
@@ -570,17 +571,23 @@ func (a API) listProjectAgentWaits(ctx context.Context, call apigen.ListProjectA
 	return apigen.ListProjectAgentWaits200(out), err
 }
 
-// itemOf is the work item a project agent's waits are narrowed to: a uuid as it
-// is, another name looked up, nil for none.
-func (s *Service) itemOf(ctx context.Context, project uuid.UUID, work string) (*uuid.UUID, error) {
+// itemOf is the work item a project agent's waits are narrowed to, nil for none. An item none of them is
+// held for is looked up, to say when it is not there or not one a wait is held for.
+func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID, work string) (*workids.Ref, error) {
 	if javaBlank(work) {
 		return nil, nil
 	}
-	if id, ok := uuidOf(javaTrim(work)); ok {
-		return &id, nil
+	ref := workids.RefOf(javaTrim(work), "")
+	if _, ok := uuidOf(javaTrim(work)); ok {
+		return &ref, nil
 	}
-	_, id, err := s.workOfProjectAgent(ctx, project, work)
-	return &id, err
+	if ref.QualifiedID != "" {
+		if held, err := s.ListForProjectAgent(ctx, subject, project, &ref, nil); err != nil || len(held) > 0 {
+			return &ref, err
+		}
+	}
+	item, _, err := s.workOfProjectAgent(ctx, project, work)
+	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, err
 }
 
 func (a API) cancelProjectAgentWait(ctx context.Context, call apigen.CancelProjectAgentWaitCall) (none apigen.CancelProjectAgentWaitAnswer, _ error) {

@@ -19,13 +19,15 @@ order by project_slug, agent_name, created_at;
 -- The agents a work item's assignee may name: standing and ad-hoc ones.
 select * from agent_worktree
 where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
-  and (lower(project_id) = lower(@project::text) or lower(project_slug) = lower(@project::text))
+  and (project_slug = nullif(@project_slug::text, '')
+       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
 order by agent_name, created_at;
 
 -- name: FindActiveStandingAgentByProjectAndName :one
 select * from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
-  and lower(project_id) = lower(@project_id::text)
+  and (project_slug = nullif(@project_slug::text, '')
+       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
   and lower(agent_name) = lower(@agent_name::text)
 limit 1;
 
@@ -43,6 +45,10 @@ where id = @id;
 select pg_advisory_xact_lock(hashtextextended('standing-reconcile:' || current_schema(), 0));
 
 -- --- claims -----------------------------------------------------------------------------------
+--
+-- A claim's item is found by its qualified id (workids.Ref, qits-4935). entity_id, its UUID, decides only
+-- for a claim whose qualified_id is none (it holds the UUID, or a number 0), and for a caller that knows
+-- the UUID alone.
 
 -- name: InsertStandingClaim :one
 insert into standing_agent_claim (
@@ -59,7 +65,10 @@ order by claimed_at, id;
 
 -- name: ListOpenStandingClaimsByEntity :many
 select * from standing_agent_claim
-where entity_id = @entity_id::text and released_at is null
+where (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
+  and released_at is null
 order by claimed_at, id;
 
 -- name: ListOpenOrReopenableStandingClaimsByAgent :many
@@ -69,28 +78,42 @@ order by claimed_at, id;
 
 -- name: FindOpenStandingClaimByAgentAndEntity :one
 select * from standing_agent_claim
-where agent_id = @agent_id and entity_id = @entity_id::text and released_at is null
+where agent_id = @agent_id and released_at is null
+  and (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 limit 1;
 
 -- name: FindLatestStandingClaimByAgentAndEntity :one
 select * from standing_agent_claim
-where agent_id = @agent_id and entity_id = @entity_id::text
+where agent_id = @agent_id
+  and (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 order by claimed_at desc, id
 limit 1;
 
 -- name: FindLatestStandingClaimByEntity :one
 select * from standing_agent_claim
-where entity_id = @entity_id::text
+where (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
 order by claimed_at desc, id
 limit 1;
 
 -- name: CountOpenStandingClaimsByEntity :one
 select count(*) from standing_agent_claim
-where entity_id = @entity_id::text and released_at is null;
+where (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
+  and released_at is null;
 
 -- name: CountExistingStandingClaim :one
 select count(*) from standing_agent_claim
-where agent_id = @agent_id and entity_id = @entity_id::text
+where agent_id = @agent_id
+  and (qualified_id = nullif(@qualified_id::text, '')
+       or (entity_id = @entity_id::text
+           and (@qualified_id::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
   and (released_at is null or claimed_at = @claimed_at);
 
 -- name: ReleaseStandingClaim :execrows
@@ -105,20 +128,17 @@ update standing_agent_claim set
   released_on = null
 where id = @id;
 
--- name: ListOpenStandingClaimsByEntityAndAgents :many
-select * from standing_agent_claim
-where entity_id = @entity_id::text and released_at is null
-  and agent_id = any(@agent_ids::uuid[])
-order by claimed_at, id;
-
--- name: FindOpenStandingClaimByQualifiedIDInProject :many
+-- name: ListOpenStandingClaimsByEntityInProject :many
 select c.* from standing_agent_claim c
 join agent_worktree a on a.id = c.agent_id
 where c.released_at is null
   and a.kind in ('STANDING', 'ADHOC')
   and a.state = 'ACTIVE'
-  and lower(c.qualified_id) = lower(@qualified_id::text)
-  and (lower(a.project_id) = lower(@project::text) or lower(a.project_slug) = lower(@project::text))
+  and (c.qualified_id = nullif(@qualified_id::text, '')
+       or (c.entity_id = @entity_id::text
+           and (@qualified_id::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
+  and (a.project_slug = nullif(@project_slug::text, '')
+       or (lower(a.project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(a.project_slug, '') = '')))
 order by c.claimed_at, c.id;
 
 -- --- event-turn deduplication -----------------------------------------------------------------

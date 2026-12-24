@@ -133,16 +133,16 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 		t.Fatalf("an unknown agent: %v", err)
 	}
 
-	if a, err := q.FindActiveAgentByWork(ctx, ptr("w2")); err != nil || a.ID != running.ID {
+	if a, err := q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams{WorkID: "w2"}); err != nil || a.ID != running.ID {
 		t.Fatalf("active by work: %v %v", a.ID, err)
 	}
-	live, err := q.ListLiveAgentsByWork(ctx, ptr("w2"))
+	live, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams{WorkID: "w2"})
 	must(t, "live by work", err)
 	sameAgents(t, "live by work, ACTIVE first", live, running, obsolete)
-	gone, err := q.ListRemovedAgentsByWork(ctx, ptr("w2"))
+	gone, err := q.ListRemovedAgentsByWork(ctx, store.ListRemovedAgentsByWorkParams{WorkID: "w2"})
 	must(t, "removed by work", err)
 	sameAgents(t, "removed by work", gone, removed)
-	byWorks, err := q.ListAgentsByWorks(ctx, []string{"w1", "w2"})
+	byWorks, err := q.ListAgentsByWorks(ctx, store.ListAgentsByWorksParams{BareWorkIds: []string{"w1", "w2"}})
 	must(t, "by works", err)
 	sameAgents(t, "by works, newest first", byWorks, removed, running, queued, obsolete)
 	inSlot, err := q.ListAgentsByWorkspace(ctx, slot.ID)
@@ -200,13 +200,13 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	search, err := q.SearchAgents(ctx, store.SearchAgentsParams{})
 	must(t, "search all", err)
 	sameAgents(t, "search all", search, removed, running, queued, obsolete)
-	search, err = q.SearchAgents(ctx, store.SearchAgentsParams{WorkID: ptr("w2"), WorkspaceID: &slot.ID, State: ptr(store.AgentActive)})
+	search, err = q.SearchAgents(ctx, store.SearchAgentsParams{ByWork: true, WorkID: "w2", WorkspaceID: &slot.ID, State: ptr(store.AgentActive)})
 	must(t, "search", err)
 	sameAgents(t, "search", search, running)
-	byRef, err := q.ListPlacedAgentsByWorkRef(ctx, "qits-w1")
+	byRef, err := q.ListPlacedAgentsByWorkRef(ctx, store.ListPlacedAgentsByWorkRefParams{WorkID: "qits-w1"})
 	must(t, "by ref", err)
 	sameAgents(t, "an unplaced agent by ref", byRef)
-	byRef, err = q.ListPlacedAgentsByWorkRef(ctx, "w2")
+	byRef, err = q.ListPlacedAgentsByWorkRef(ctx, store.ListPlacedAgentsByWorkRefParams{WorkID: "w2"})
 	must(t, "by ref", err)
 	sameAgents(t, "by ref", byRef, removed, running, obsolete)
 	tokens, err := q.LiveAgentTokenIDs(ctx)

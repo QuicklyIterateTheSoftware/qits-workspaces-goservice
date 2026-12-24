@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Why an agent needs a person (Java AgentAttention and AgentAttentions,
@@ -481,8 +482,8 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 
 // OnDeskMention records that a work item's thread asked the desk: its ACTIVE
 // agent's deskAskedAt moves to the comment's time.
-func (s *Service) OnDeskMention(ctx context.Context, entityID string, commentedAt time.Time) (uuid.UUID, bool) {
-	if strings.TrimSpace(entityID) == "" {
+func (s *Service) OnDeskMention(ctx context.Context, item workids.Ref, commentedAt time.Time) (uuid.UUID, bool) {
+	if item.IsZero() {
 		return uuid.Nil, false
 	}
 	if commentedAt.IsZero() {
@@ -492,7 +493,7 @@ func (s *Service) OnDeskMention(ctx context.Context, entityID string, commentedA
 	var id uuid.UUID
 	found := false
 	err := s.tx(ctx, func(q *store.Queries) error {
-		active, err := q.FindActiveAgentByWork(ctx, &entityID)
+		active, err := q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(item))
 		if isNoRows(err) {
 			return nil
 		}
@@ -511,11 +512,11 @@ func (s *Service) OnDeskMention(ctx context.Context, entityID string, commentedA
 		return update(ctx, q, a)
 	})
 	if err != nil {
-		s.log().Warn("could not record a desk mention", "entity", entityID, "error", err)
+		s.log().Warn("could not record a desk mention", "entity", item, "error", err)
 		return uuid.Nil, false
 	}
 	if found {
-		s.log().Info("an agent's item asked the desk", "agent", id, "entity", entityID, "at", at)
+		s.log().Info("an agent's item asked the desk", "agent", id, "entity", item, "at", at)
 		s.reevaluate(ctx, id)
 	}
 	return id, found

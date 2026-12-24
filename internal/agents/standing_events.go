@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // StandingAgentsID is the durable listener consumer id for standing agent
@@ -109,53 +110,7 @@ type EntityBlockChangedEvent struct {
 }
 
 // The events name their items and project by the UUIDs, by the readable ids beside them, or by the
-// readable ids alone (qits-4935). The claims are kept by the UUIDs, so each technical method puts them
-// into its event; the readable ids stay for the texts. A project is looked for by either id already.
-
-func (e *EntityAssignedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
-	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
-	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
-		return err
-	}
-	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
-	return err
-}
-
-func (e *EntityTransitionedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
-	for i := range e.Entities {
-		n := &e.Entities[i]
-		if n.EntityID, err = s.eventWork(ctx, event, n.EntityID, n.QualifiedID); err != nil {
-			return err
-		}
-		if n.NeededBy, err = s.eventWorks(ctx, event, n.NeededBy, n.NeededByQualifiedIDs); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (e *EntityCommentedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
-	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
-	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
-		return err
-	}
-	root, err := s.eventWork(ctx, event, deref(e.RootEntityID), e.RootQualifiedID)
-	if err != nil {
-		return err
-	}
-	e.RootEntityID = trimmed(&root)
-	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
-	return err
-}
-
-func (e *EntityBlockChangedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
-	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
-	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
-		return err
-	}
-	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
-	return err
-}
+// readable ids alone (qits-4935): eventRef and projectRefOf read them.
 
 func (s *Service) standingListener() eventstream.Listener {
 	return eventstream.Listener{
@@ -180,18 +135,12 @@ func (s *Service) standingListener() eventstream.Listener {
 					s.log().Warn("an EntityAssigned names no assignee; ignored, the reconcile settles the claims", "event", f.ID, "entity", e.EntityID)
 					return nil
 				}
-				if err := e.technical(ctx, s, f.ID); err != nil {
-					return err
-				}
 				return s.OnStandingEntityAssigned(ctx, f.ID, e, f.OccurredAt)
 			case NameEntityTransitioned:
 				var e EntityTransitionedEvent
 				if err := f.Decode(&e); err != nil {
 					s.log().Debug("EntityTransitioned did not bind; ignored", "event", f.ID, "error", err)
 					return nil
-				}
-				if err := e.technical(ctx, s, f.ID); err != nil {
-					return err
 				}
 				return s.OnStandingEntityTransitioned(ctx, f.ID, e, f.OccurredAt)
 			case NameEntityCommented:
@@ -200,18 +149,12 @@ func (s *Service) standingListener() eventstream.Listener {
 					s.log().Debug("EntityCommented did not bind; ignored", "event", f.ID, "error", err)
 					return nil
 				}
-				if err := e.technical(ctx, s, f.ID); err != nil {
-					return err
-				}
 				return s.OnStandingEntityCommented(ctx, f.ID, e)
 			case NameEntityBlockChanged:
 				var e EntityBlockChangedEvent
 				if err := f.Decode(&e); err != nil {
 					s.log().Debug("EntityBlockChanged did not bind; ignored", "event", f.ID, "error", err)
 					return nil
-				}
-				if err := e.technical(ctx, s, f.ID); err != nil {
-					return err
 				}
 				return s.OnStandingEntityBlockChanged(ctx, f.ID, e)
 			}
@@ -363,20 +306,28 @@ func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEven
 	return true, nil
 }
 
+// openClaimsOn are the open claims on the item, of every agent.
+func (s *Service) openClaimsOn(ctx context.Context, item workids.Ref) ([]store.StandingAgentClaim, error) {
+	return s.q.ListOpenStandingClaimsByEntity(ctx, store.ListOpenStandingClaimsByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
+}
+
 // heldNeeding returns the active named agents holding an open claim on any root
-// in neededBy (excluding itemID itself and any agent holding itemID directly).
-func (s *Service) heldNeeding(ctx context.Context, itemID string, neededBy []string) (map[uuid.UUID][]string, []uuid.UUID, error) {
+// in neededBy (excluding item itself and any agent holding item directly).
+func (s *Service) heldNeeding(ctx context.Context, item workids.Ref, neededBy, neededByQualified []string) (map[uuid.UUID][]string, []uuid.UUID, error) {
 	held := map[uuid.UUID][]string{}
 	var order []uuid.UUID
-	if len(neededBy) == 0 || itemID == "" {
+	if item.IsZero() {
 		return held, order, nil
 	}
-	for _, root := range neededBy {
-		root = strings.TrimSpace(root)
-		if root == "" || root == itemID {
+	roots, err := s.eventRefs(ctx, neededBy, neededByQualified)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, root := range roots {
+		if root.IsZero() || root.Is(item) {
 			continue
 		}
-		claims, err := s.q.ListOpenStandingClaimsByEntity(ctx, root)
+		claims, err := s.openClaimsOn(ctx, root)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -400,7 +351,7 @@ func (s *Service) heldNeeding(ctx context.Context, itemID string, neededBy []str
 	if len(held) == 0 {
 		return held, order, nil
 	}
-	direct, err := s.q.ListOpenStandingClaimsByEntity(ctx, itemID)
+	direct, err := s.openClaimsOn(ctx, item)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -420,12 +371,13 @@ func (s *Service) heldNeeding(ctx context.Context, itemID string, neededBy []str
 // NEED turns, tells the previous holder (taken_over.go), and syncs IDP git-refs
 // outside DB transactions.
 func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, e EntityAssignedEvent, occurredAt time.Time) error {
-	entityID := strings.TrimSpace(e.EntityID)
-	if entityID == "" || strings.TrimSpace(e.ProjectID) == "" {
-		return nil
+	project := projectRefOf(e.ProjectID, e.ProjectSlug)
+	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
+	if err != nil || item.IsZero() || project.isZero() {
+		return err
 	}
 	at := microsTime(e.AssignedAt, occurredAt)
-	roster, err := s.q.ListActiveNamedAgentsByProject(ctx, e.ProjectID)
+	roster, err := s.namedAgents(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -444,13 +396,13 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		}
 		if was && !is {
 			losers = append(losers, agent)
-			changed, err = s.releaseStandingClaimForMove(ctx, agent, entityID, at, e.ChangedBy)
+			changed, err = s.releaseStandingClaimForMove(ctx, agent, item, at, e.ChangedBy)
 			if err != nil {
 				failed = append(failed, err)
 			}
 		}
 		if is {
-			opened, notifyText, err := s.openStandingClaimForMove(ctx, agent, entityID, at, e)
+			opened, notifyText, err := s.openStandingClaimForMove(ctx, agent, item, at, e)
 			if err != nil {
 				failed = append(failed, err)
 			}
@@ -470,7 +422,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		s.syncStandingAgentByID(ctx, agentID)
 	}
 
-	agent, found, err := s.dispatchedHolder(ctx, e)
+	agent, found, err := s.dispatchedHolder(ctx, item, e)
 	if err != nil {
 		failed = append(failed, err)
 	} else if found {
@@ -486,7 +438,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	}
 
 	// NEED turns for holders of roots needing this item.
-	held, order, err := s.heldNeeding(ctx, entityID, e.NeededBy)
+	held, order, err := s.heldNeeding(ctx, item, e.NeededBy, e.NeededByQualifiedIDs)
 	if err != nil {
 		return err
 	}
@@ -519,14 +471,14 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	return nil
 }
 
-func (s *Service) releaseStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, entityID string, at time.Time, by *string) (bool, error) {
+func (s *Service) releaseStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, item workids.Ref, at time.Time, by *string) (bool, error) {
 	open, err := s.q.FindOpenStandingClaimByAgentAndEntity(ctx, store.FindOpenStandingClaimByAgentAndEntityParams{
-		AgentID: agent.ID, EntityID: entityID,
+		AgentID: agent.ID, QualifiedID: item.QualifiedID, EntityID: item.WorkID,
 	})
 	if isNoRows(err) {
 		// Forget closure so a later reopen does not hand back an item reassigned away while closed.
 		last, err := s.q.FindLatestStandingClaimByAgentAndEntity(ctx, store.FindLatestStandingClaimByAgentAndEntityParams{
-			AgentID: agent.ID, EntityID: entityID,
+			AgentID: agent.ID, QualifiedID: item.QualifiedID, EntityID: item.WorkID,
 		})
 		if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
 			_, _ = s.q.ClearStandingClaimReleasedOn(ctx, last.ID)
@@ -551,14 +503,23 @@ func (s *Service) releaseStandingClaimForMove(ctx context.Context, agent store.A
 	return true, nil
 }
 
-func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, entityID string, at time.Time, e EntityAssignedEvent) (bool, string, error) {
+func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, item workids.Ref, at time.Time, e EntityAssignedEvent) (bool, string, error) {
 	count, err := s.q.CountExistingStandingClaim(ctx, store.CountExistingStandingClaimParams{
-		AgentID: agent.ID, EntityID: entityID, ClaimedAt: at,
+		AgentID: agent.ID, QualifiedID: item.QualifiedID, EntityID: item.WorkID, ClaimedAt: at,
 	})
 	if err != nil {
 		return false, "", err
 	}
 	if count > 0 {
+		return false, "", nil
+	}
+	// The claim is stored with the item's UUID too.
+	entityID, found, err := s.workIDs.Find(ctx, cmp.Or(item.WorkID, item.QualifiedID))
+	if err != nil {
+		return false, "", err
+	}
+	if !found {
+		s.log().Warn("an event assigns a work item qits-projects does not know; no claim is made", "agent", agent.ID, "item", item)
 		return false, "", nil
 	}
 	qid := standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)
@@ -613,20 +574,26 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 	var needOrder []uuid.UUID
 
 	for _, ent := range e.Entities {
-		entityID := strings.TrimSpace(ent.EntityID)
-		if entityID == "" || strings.TrimSpace(ent.Status) == "" {
+		if strings.TrimSpace(ent.Status) == "" {
 			continue
 		}
 		if ent.StatusBefore != nil && *ent.StatusBefore == ent.Status {
 			continue
 		}
-		s.namesAfterTransition(ctx, entityID)
+		item, err := s.eventRef(ctx, ent.EntityID, ent.QualifiedID)
+		if err != nil {
+			return err
+		}
+		if item.IsZero() {
+			continue
+		}
+		s.namesAfterTransition(ctx, item)
 		by := "unknown"
 		if ent.ChangedBy != nil && strings.TrimSpace(*ent.ChangedBy) != "" {
 			by = strings.TrimSpace(*ent.ChangedBy)
 		}
 		if isClosedClaimStatus(ent.Status) {
-			open, err := s.q.ListOpenStandingClaimsByEntity(ctx, entityID)
+			open, err := s.openClaimsOn(ctx, item)
 			if err != nil {
 				return err
 			}
@@ -645,19 +612,21 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 				}
 			}
 		} else if ent.StatusBefore != nil && isClosedClaimStatus(*ent.StatusBefore) {
-			count, err := s.q.CountOpenStandingClaimsByEntity(ctx, entityID)
+			count, err := s.q.CountOpenStandingClaimsByEntity(ctx,
+				store.CountOpenStandingClaimsByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 			if err != nil {
 				return err
 			}
 			if count == 0 {
-				last, err := s.q.FindLatestStandingClaimByEntity(ctx, entityID)
+				last, err := s.q.FindLatestStandingClaimByEntity(ctx,
+					store.FindLatestStandingClaimByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 				if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
 					agent, found, err := s.getAgent(ctx, last.AgentID)
 					if err == nil && found && agent.State == store.AgentActive && isNamed(agent) {
 						_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 							ID:          uuid.Must(uuid.NewV7()),
 							AgentID:     last.AgentID,
-							EntityID:    entityID,
+							EntityID:    last.EntityID,
 							QualifiedID: last.QualifiedID,
 							Archetype:   last.Archetype,
 							Title:       last.Title,
@@ -673,7 +642,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 		}
 
 		// Collect NEED turns for holders of roots needing this item.
-		held, order, err := s.heldNeeding(ctx, entityID, ent.NeededBy)
+		held, order, err := s.heldNeeding(ctx, item, ent.NeededBy, ent.NeededByQualifiedIDs)
 		if err != nil {
 			return err
 		}
@@ -686,8 +655,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
 				continue
 			}
-			item := standingItemID(ent.QualifiedID, agent.ProjectSlug, ent.Number)
-			line := "(" + item + ", " + whichNeeds(held[agentID]) + ", moved to " + ent.Status
+			line := "(" + standingItemID(ent.QualifiedID, agent.ProjectSlug, ent.Number) + ", " + whichNeeds(held[agentID]) + ", moved to " + ent.Status
 			if who != "" {
 				line += " by " + who
 			}
@@ -714,13 +682,21 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 // OnStandingEntityCommented delivers COMMENTED turns to open claim holders of
 // rootEntityId, @<name> mentions in the project, and neededBy root holders.
 func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string, e EntityCommentedEvent) error {
-	root := strings.TrimSpace(e.EntityID)
-	if e.RootEntityID != nil && strings.TrimSpace(*e.RootEntityID) != "" {
-		root = strings.TrimSpace(*e.RootEntityID)
+	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
+	if err != nil {
+		return err
 	}
-	if root == "" {
+	root, err := s.eventRef(ctx, deref(e.RootEntityID), e.RootQualifiedID)
+	if err != nil {
+		return err
+	}
+	if root.IsZero() {
+		root = item
+	}
+	if root.IsZero() {
 		return nil
 	}
+	project := projectRefOf(e.ProjectID, e.ProjectSlug)
 	who := commentWho(e)
 	told := map[uuid.UUID]bool{}
 	tell := func(agent store.AgentWorktree, qid string) error {
@@ -735,7 +711,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 		return err
 	}
 
-	open, err := s.q.ListOpenStandingClaimsByEntity(ctx, root)
+	open, err := s.openClaimsOn(ctx, root)
 	if err != nil {
 		return err
 	}
@@ -752,8 +728,8 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 	}
 
 	// @<name> mentions in the project.
-	if len(e.Mentions) > 0 && strings.TrimSpace(e.ProjectID) != "" {
-		roster, err := s.q.ListActiveNamedAgentsByProject(ctx, e.ProjectID)
+	if len(e.Mentions) > 0 && !project.isZero() {
+		roster, err := s.namedAgents(ctx, project)
 		if err != nil {
 			return err
 		}
@@ -773,8 +749,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 	}
 
 	// neededBy root holders.
-	itemID := strings.TrimSpace(e.EntityID)
-	held, order, err := s.heldNeeding(ctx, itemID, e.NeededBy)
+	held, order, err := s.heldNeeding(ctx, item, e.NeededBy, e.NeededByQualifiedIDs)
 	if err != nil {
 		return err
 	}
@@ -787,8 +762,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 			return err
 		}
 		if found {
-			item := standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)
-			if err := tell(agent, item+", "+whichNeeds(held[agentID])); err != nil {
+			if err := tell(agent, standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)+", "+whichNeeds(held[agentID])); err != nil {
 				return err
 			}
 		}
@@ -799,11 +773,11 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 // OnStandingEntityBlockChanged delivers BLOCK turns to neededBy root holders
 // (unless cleared by a transition) and to the item's filer, never self or direct holder.
 func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID string, e EntityBlockChangedEvent) error {
-	itemID := strings.TrimSpace(e.EntityID)
-	if itemID == "" {
-		return nil
+	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
+	if err != nil || item.IsZero() {
+		return err
 	}
-	direct, err := s.q.ListOpenStandingClaimsByEntity(ctx, itemID)
+	direct, err := s.openClaimsOn(ctx, item)
 	if err != nil {
 		return err
 	}
@@ -812,7 +786,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		holders[c.AgentID] = true
 	}
 
-	held, order, err := s.heldNeeding(ctx, itemID, e.NeededBy)
+	held, order, err := s.heldNeeding(ctx, item, e.NeededBy, e.NeededByQualifiedIDs)
 	if err != nil {
 		return err
 	}
@@ -859,10 +833,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		filer, err := s.q.FindActiveAgentByTokenSubject(ctx, strings.TrimSpace(*e.CreatedBy))
 		if err == nil && isNamed(filer) && !holders[filer.ID] {
 			if _, inHeld := held[filer.ID]; !inHeld {
-				sameProject := strings.TrimSpace(e.ProjectID) == "" ||
-					strings.EqualFold(deref(filer.ProjectID), e.ProjectID) ||
-					strings.EqualFold(deref(filer.ProjectSlug), e.ProjectID)
-				if sameProject {
+				if p := projectRefOf(e.ProjectID, e.ProjectSlug); p.isZero() || p.has(deref(filer.ProjectID), deref(filer.ProjectSlug)) {
 					if err := tell(filer, "which you filed"); err != nil {
 						return err
 					}

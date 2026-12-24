@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Branch-delivery notices (qits-4036; Java BranchDeliveryNotices, qits-1722
@@ -181,17 +182,7 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 	if !occurredAt.IsZero() && s.now().Sub(occurredAt) > deliveryNoticeFresh {
 		return nil
 	}
-	// The repositories and items are compared by the project's UUID.
-	projectID, known, err := s.eventProject(ctx, e.ProjectID, e.ProjectSlug)
-	if err != nil {
-		return err
-	}
-	if !known {
-		s.log().Warn("qits-projects lists no such project; nobody was told of the branch's step", "project", cut(e.ProjectID+e.ProjectSlug, 100),
-			"branch", e.Branch, "step", e.Step)
-		return nil
-	}
-	owner, found, err := s.branchOwner(ctx, trimSpace(e.Branch), projectID)
+	owner, found, err := s.branchOwner(ctx, trimSpace(e.Branch), projectRefOf(e.ProjectID, e.ProjectSlug))
 	if err != nil || !found {
 		if err == nil {
 			s.log().Debug("no ACTIVE agent owns the branch; nobody was told of its step", "branch", e.Branch,
@@ -204,13 +195,24 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 
 // branchOwner is the ACTIVE agent that may push the branch, in a repository
 // of the project: the longest wrapper branch that claims it.
-func (s *Service) branchOwner(ctx context.Context, branch, projectID string) (uuid.UUID, bool, error) {
+func (s *Service) branchOwner(ctx context.Context, branch string, project projectRef) (uuid.UUID, bool, error) {
 	if branch == "" {
 		return uuid.Nil, false, nil
 	}
 	candidates, err := s.q.ListActiveAgentsOwningBranch(ctx, branch)
 	if err != nil {
 		return uuid.Nil, false, err
+	}
+	projectID := project.id
+	if len(candidates) > 0 && projectID == "" && project.slug != "" {
+		// A repository names its project by the UUID alone.
+		if projectID, err = s.projectID(ctx, project.slug); err != nil {
+			return uuid.Nil, false, err
+		}
+		if projectID == "" {
+			s.log().Warn("qits-projects lists no such project; nobody is told of the branch's step", "project", cut(project.slug, 100), "branch", branch)
+			return uuid.Nil, false, nil
+		}
 	}
 	for _, a := range candidates {
 		if projectID != "" && s.Repositories != nil {
@@ -224,7 +226,7 @@ func (s *Service) branchOwner(ctx context.Context, branch, projectID string) (uu
 		}
 		return a.ID, true, nil
 	}
-	return s.itemOwner(ctx, branch, projectID)
+	return s.itemOwner(ctx, branch, project)
 }
 
 // workBranch is a branch named for a work item, as qits-projects' desk reads
@@ -236,34 +238,31 @@ var workBranch = regexp.MustCompile(`^(?:ticket|epic|external)/([A-Za-z][A-Za-z0
 // is named for (an external/ branch a person pushed for the item): the
 // agent qits-projects' desk counts as owning the failure, so it does not
 // tell the desk either.
-func (s *Service) itemOwner(ctx context.Context, branch, projectID string) (uuid.UUID, bool, error) {
+func (s *Service) itemOwner(ctx context.Context, branch string, project projectRef) (uuid.UUID, bool, error) {
 	m := workBranch.FindStringSubmatch(branch)
 	if m == nil {
 		return uuid.Nil, false, nil
 	}
-	qualifiedID := m[1]
-	if s.Projects != nil {
-		item, found, err := s.Projects.WorkItem(ctx, qualifiedID)
-		if err != nil {
+	item, err := s.eventRef(ctx, "", m[1])
+	if err != nil || item.IsZero() {
+		return uuid.Nil, false, err
+	}
+	of, err := s.isOfProject(ctx, item, project)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	if of {
+		a, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(item))
+		if err == nil {
+			return a.ID, true, nil
+		}
+		if !isNoRows(err) {
 			return uuid.Nil, false, err
 		}
-		if found && item.ID != "" {
-			if projectID == "" || item.ProjectID == "" || strings.EqualFold(item.ProjectID, projectID) {
-				a, err := s.q.FindActiveAgentByWork(ctx, &item.ID)
-				if err == nil {
-					return a.ID, true, nil
-				}
-				if !isNoRows(err) {
-					return uuid.Nil, false, err
-				}
-			}
-		}
 	}
-	if projectID != "" {
-		claims, err := s.q.FindOpenStandingClaimByQualifiedIDInProject(ctx, store.FindOpenStandingClaimByQualifiedIDInProjectParams{
-			QualifiedID: qualifiedID,
-			Project:     projectID,
-		})
+	if !project.isZero() {
+		claims, err := s.q.ListOpenStandingClaimsByEntityInProject(ctx, store.ListOpenStandingClaimsByEntityInProjectParams{
+			QualifiedID: item.QualifiedID, EntityID: item.WorkID, ProjectSlug: project.slug, ProjectID: project.id})
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -272,6 +271,27 @@ func (s *Service) itemOwner(ctx context.Context, branch, projectID string) (uuid
 		}
 	}
 	return uuid.Nil, false, nil
+}
+
+// isOfProject tells whether the item, which has a qualified id, is one of the project; every item is of
+// none. The slug is the first part of the qualified id. Only when this service does not know the
+// project's is qits-projects asked, for the item's project.
+func (s *Service) isOfProject(ctx context.Context, item workids.Ref, project projectRef) (bool, error) {
+	if project.isZero() {
+		return true, nil
+	}
+	p, err := s.project(ctx, project.id, project.slug)
+	if err != nil {
+		return false, err
+	}
+	if p.slug != "" {
+		return item.QualifiedID[:strings.LastIndexByte(item.QualifiedID, '-')] == p.slug, nil
+	}
+	if s.Projects == nil {
+		return false, nil
+	}
+	w, found, err := s.Projects.WorkItem(ctx, item.QualifiedID)
+	return found && strings.EqualFold(w.ProjectID, p.id), err
 }
 
 // deliverDeliveryNotice appends the turn to the agent's pending_text, once

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -238,7 +239,7 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 	e.p.down = true
 	var rows []uuid.UUID
 	for n := range 10 {
-		e.p.names[item(n)] = "qits-1"
+		e.p.names[item(n)] = "qits-" + strconv.Itoa(n+1)
 		rows = append(rows, e.agent(item(n), store.AgentActive))
 	}
 	desk := e.wait(project, "", "OPEN")
@@ -260,8 +261,8 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 		e.clock = e.clock.Add(time.Minute)
 		e.pass(f)
 	}
-	for _, id := range rows[1:] {
-		e.want("agent_worktree", "work_qualified_id", id, "qits-1")
+	for n, id := range rows[1:] {
+		e.want("agent_worktree", "work_qualified_id", id, "qits-"+strconv.Itoa(n+2))
 	}
 	e.want("agent_worktree", "work_qualified_id", rows[0], "")
 	e.want("agent_wait", "project_slug", desk, "qits")
@@ -319,5 +320,26 @@ func TestABusyRowIsNotWaitedFor(t *testing.T) {
 	e.want("agent_worktree", "work_qualified_id", id, "qits-1")
 	if len(e.p.asked) != 1 {
 		t.Errorf("asked %d times", len(e.p.asked))
+	}
+}
+
+// A qualified id another ACTIVE agent has is not written twice: that row stays as it is, is told of once,
+// and the others are filled.
+func TestAQualifiedIDTwiceStopsNoOther(t *testing.T) {
+	e := newEnv(t)
+	e.p.names[item(1)], e.p.names[item(2)], e.p.names[item(3)] = "qits-1", "qits-1", "qits-3"
+	first := e.agent(item(1), store.AgentActive)
+	f := e.filler()
+	e.pass(f)
+	twin, other := e.agent(item(2), store.AgentActive), e.agent(item(3), store.AgentActive)
+	for range 8 {
+		e.pass(f)
+		e.clock = e.clock.Add(time.Minute)
+	}
+	e.want("agent_worktree", "work_qualified_id", first, "qits-1")
+	e.want("agent_worktree", "work_qualified_id", twin, "")
+	e.want("agent_worktree", "work_qualified_id", other, "qits-3")
+	if n := strings.Count(e.log.String(), "level=WARN"); n != 1 {
+		t.Errorf("logged:\n%s", &e.log)
 	}
 }

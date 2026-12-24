@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 const paSubject = "tok-project-agent-qits-developer"
@@ -50,7 +51,7 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	other := newItem("1")
 	must(e.paCreate(project, other, decl("x", runEnds(t, "8"), nil)))(t)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, nil))(t)), 3)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &it.id, nil))(t)), 2)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{WorkID: it.id.String()}, nil))(t)), 2)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, ptr(store.WaitMatched)))(t)), 0)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), "tok-project-agent-other", project, nil, nil))(t)), 0)
 	_, err := e.s.GetForProjectAgent(e.ctx(), "tok-project-agent-other", project, w.ID)

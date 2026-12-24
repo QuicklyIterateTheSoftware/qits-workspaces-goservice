@@ -168,22 +168,22 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 	}
 	pa1, pa2, pa3 := pa("pa 1", item, 4), pa("pa 2", item, 5), pa("pa 3", otherItem, 6)
 
-	if n, err := q.CountOpenWaitsOfDesk(ctx, project); err != nil || n != 2 {
+	if n, err := q.CountOpenWaitsOfDesk(ctx, store.CountOpenWaitsOfDeskParams{ProjectID: project}); err != nil || n != 2 {
 		t.Fatalf("open of the desk: %d %v", n, err)
 	}
 	ofDesk, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectID: project})
 	must(t, "desk", err)
 	sameWaits(t, "desk, newest first", ofDesk, desk2, desk1)
-	if n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", WorkID: item}); err != nil || n != 2 {
+	if n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", WorkID: &item}); err != nil || n != 2 {
 		t.Fatalf("open of the project agent on the item: %d %v", n, err)
 	}
 	ofPA, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project})
 	must(t, "project agent", err)
 	sameWaits(t, "project agent, every item", ofPA, pa3, pa2, pa1)
-	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project, WorkID: &item, State: ptr(store.WaitOpen)})
+	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project, ByWork: true, WorkID: &item, State: ptr(store.WaitOpen)})
 	must(t, "project agent on an item", err)
 	sameWaits(t, "project agent on an item", ofPA, pa2, pa1)
-	onItem, err := q.ListOpenProjectAgentWaitsOnItem(ctx, item)
+	onItem, err := q.ListOpenProjectAgentWaitsOnItem(ctx, store.ListOpenProjectAgentWaitsOnItemParams{WorkID: &item})
 	must(t, "on item", err)
 	sameWaits(t, "on item, oldest first", onItem, pa1, pa2)
 

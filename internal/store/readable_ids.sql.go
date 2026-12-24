@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const areReadableIDsMissing = `-- name: AreReadableIDsMissing :one
+select (exists (
+    select 1 from agent_worktree where kind = 'WORK' and work_qualified_id is null and readable_id_unknown_at is null
+  ) or exists (
+    select 1 from standing_agent_claim where qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$'
+  ))::boolean as missing
+`
+
+// Whether an agent of a work item, or a claim, of any state is not findable by the item's qualified id
+// alone: then the item's UUID is asked for. One qits-projects does not know has no qualified id to be named by.
+func (q *Queries) AreReadableIDsMissing(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, areReadableIDsMissing)
+	var missing bool
+	err := row.Scan(&missing)
+	return missing, err
+}
+
 const countWithoutReadableID = `-- name: CountWithoutReadableID :many
 select 'agent_item'::text as what, count(*) as missing, count(readable_id_unknown_at) as unknown from agent_worktree
 where kind = 'WORK' and state <> 'REMOVED' and work_qualified_id is null
@@ -164,6 +181,34 @@ func (q *Queries) ListItemsWithoutReadableID(ctx context.Context, arg ListItemsW
 			return nil, err
 		}
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMissingReadableKeys = `-- name: ListMissingReadableKeys :many
+select k.name::text from unnest(array['uq_agent_worktree_active_work_qualified', 'uq_agent_worktree_active_slug_name',
+  'uq_standing_agent_claim_open_qualified']) as k(name)
+where to_regclass(k.name) is null
+order by 1
+`
+
+// The unique indexes of V0018 and V0019 that were left out because rows violated them.
+func (q *Queries) ListMissingReadableKeys(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listMissingReadableKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var k_name string
+		if err := rows.Scan(&k_name); err != nil {
+			return nil, err
+		}
+		items = append(items, k_name)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

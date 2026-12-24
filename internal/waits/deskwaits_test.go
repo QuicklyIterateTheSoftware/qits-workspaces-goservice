@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 func deskRun(t *testing.T, run string) Declaration {
@@ -199,4 +200,97 @@ func jsonOf(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// A desk's and a project agent's waits are its project's by the slug, and by the UUID when they have none:
+// the version before writes a desk's without it (qits-4935).
+func TestTheWaitsOfTwoVersionsAreOneList(t *testing.T) {
+	e := newEnv(t)
+	project, other, it := uuid.New(), uuid.New(), newItem("9")
+	set := func(id uuid.UUID, slug any) {
+		t.Helper()
+		if _, err := e.db.Exec(e.ctx(), `update agent_wait set project_slug = $2 where id = $1`, id, slug); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No slug is known yet: found by the UUID alone.
+	old := must(e.s.CreateForDesk(e.ctx(), project, deskRun(t, "1"), ""))(t)
+	eq(t, deref(old.ProjectSlug), "")
+	// A project agent's wait tells the slug, and the desk's next wait has it.
+	held := must(e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)))(t)
+	filled := must(e.s.CreateForDesk(e.ctx(), project, deskRun(t, "2"), ""))(t)
+	eq(t, deref(filled.ProjectSlug), "qits")
+	set(must(e.s.CreateForDesk(e.ctx(), other, deskRun(t, "3"), ""))(t).ID, "ledger")
+	eq(t, len(must(e.s.ListForDesk(e.ctx(), project, nil))(t)), 2)
+	eq(t, len(must(e.s.ListForDesk(e.ctx(), other, nil))(t)), 1)
+	for _, w := range []store.AgentWait{old, filled} {
+		must(e.s.GetForDesk(e.ctx(), project, w.ID))(t)
+		_, err := e.s.CancelForDesk(e.ctx(), other, w.ID)
+		eq(t, status(err), 404)
+	}
+	// The cap counts both, so eight stay eight whoever declared them.
+	for range MaxOpen - 2 {
+		set(must(e.s.CreateForDesk(e.ctx(), project, deskRun(t, "4"), ""))(t).ID, nil)
+	}
+	_, err := e.s.CreateForDesk(e.ctx(), project, deskRun(t, "5"), "")
+	eq(t, status(err), 409)
+	eq(t, must(e.s.CancelForDesk(e.ctx(), project, old.ID))(t).State, store.WaitCancelled)
+
+	set(held.ID, nil)
+	for _, ref := range []workids.Ref{{QualifiedID: it.qid}, {WorkID: it.id.String()}, {QualifiedID: it.qid, WorkID: it.id.String()}} {
+		eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &ref, nil))(t)), 1)
+	}
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{QualifiedID: "ledger-9"}, nil))(t)), 0)
+	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, held.ID))(t).State, store.WaitCancelled)
+}
+
+// Each of the two locks holds a declaration back: the UUID's, which the version before takes alone, and
+// the readable one.
+func TestADeclarationTakesBothLocksOfItsHolder(t *testing.T) {
+	project, it := uuid.New(), newItem("9")
+	desk := func(e *env) error { _, err := e.s.CreateForDesk(e.ctx(), project, deskRun(t, "1"), ""); return err }
+	agent := func(e *env) error { _, err := e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)); return err }
+	for name, c := range map[string]struct {
+		declare func(*env) error
+		lock    func(*env, *store.Queries) error
+	}{
+		"a desk by the UUID": {desk, func(e *env, q *store.Queries) error { return q.LockDesk(e.ctx(), project) }},
+		"a desk by the slug": {desk, func(e *env, q *store.Queries) error { return q.LockDeskBySlug(e.ctx(), "qits") }},
+		"an agent by the UUID": {agent, func(e *env, q *store.Queries) error {
+			return q.LockProjectAgent(e.ctx(), store.LockProjectAgentParams{Subject: paSubject, WorkID: it.id})
+		}},
+		"an agent by the item's": {agent, func(e *env, q *store.Queries) error {
+			return q.LockProjectAgentByItem(e.ctx(), store.LockProjectAgentByItemParams{Subject: paSubject, QualifiedID: it.qid})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			must(e.paCreate(project, newItem("1"), decl("tells the slug", runEnds(t, "6"), nil)))(t)
+			tx, err := e.db.Begin(e.ctx())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.lock(e, store.New(tx)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.declare(e) }()
+			select {
+			case err := <-done:
+				t.Errorf("declared while the lock is held: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := tx.Rollback(e.ctx()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("never declared")
+			}
+		})
+	}
 }

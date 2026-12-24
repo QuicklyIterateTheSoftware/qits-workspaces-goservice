@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // branchPattern is a branch git and the daemon both take.
@@ -87,7 +88,8 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if _, refused := lifecycle.AsRefusal(unverified); refused {
 		return Dispatch{}, unverified
 	}
-	if found, ok, err := s.activeOrRevived(ctx, workID, branch, repo.ID); err != nil || ok {
+	work := workids.RefOf(workID, deref(entityID))
+	if found, ok, err := s.activeOrRevived(ctx, work, branch, repo.ID); err != nil || ok {
 		if err != nil {
 			return Dispatch{}, err
 		}
@@ -114,7 +116,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx),
 		WorkQualifiedID: entityID}) // qits-projects' answer, or nil for the background pass (qits-4935)
 	if err != nil {
-		found, ok, again := s.activeOrRevived(ctx, workID, branch, repo.ID)
+		found, ok, again := s.activeOrRevived(ctx, work, branch, repo.ID)
 		if _, refused := lifecycle.AsRefusal(again); refused {
 			return Dispatch{}, again
 		}
@@ -225,8 +227,9 @@ type foundAgent struct {
 // agent in another repository is refused (409), an OBSOLETE one there is
 // not revived. Java answers either: a caller bound to the repository's
 // project would reach another project's agent through its work id.
-func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositoryID string) (foundAgent, bool, error) {
-	active, err := s.q.FindActiveAgentByWork(ctx, &workID)
+func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch, repositoryID string) (foundAgent, bool, error) {
+	workID := work.WorkID
+	active, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
 	if err == nil {
 		if active.RepositoryID != repositoryID {
 			return foundAgent{}, false, otherRepository(workID)
@@ -238,7 +241,7 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositor
 	}
 	var revived *uuid.UUID
 	err = s.tx(ctx, func(q *store.Queries) error {
-		live, err := q.ListLiveAgentsByWork(ctx, &workID)
+		live, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(work))
 		if err != nil || len(live) == 0 {
 			return err
 		}
@@ -256,7 +259,7 @@ func (s *Service) activeOrRevived(ctx context.Context, workID, branch, repositor
 		return update(ctx, q, a)
 	})
 	if err != nil {
-		winner, again := s.q.FindActiveAgentByWork(ctx, &workID)
+		winner, again := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
 		if again != nil {
 			return foundAgent{}, false, err
 		}
@@ -387,12 +390,16 @@ func (s *Service) turnWindowPhrase() string {
 	return itoa(min) + " minutes"
 }
 
-// DeliverToWork says a turn to the work item's live agent.
+// DeliverToWork says a turn to the live agent of the work item, named by either id.
 func (s *Service) DeliverToWork(ctx context.Context, workID, text string, compactFirst bool) (Delivery, error) {
 	if trimSpace(text) == "" {
 		return Delivery{}, badRequest("A turn needs text.")
 	}
-	live, err := s.q.ListLiveAgentsByWork(ctx, &workID)
+	work, err := s.workRef(ctx, workID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	live, err := s.q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(work))
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -690,13 +697,17 @@ func (s *Service) MarkBlocked(ctx context.Context, workID string, blocked bool, 
 }
 
 func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string, blockedOnly bool) (EntityMark, error) {
+	work, err := s.workRef(ctx, workID)
+	if err != nil {
+		return EntityMark{}, err
+	}
 	var live []store.AgentWorktree
-	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListLiveAgentsByWork(ctx, &workID)
+	err = s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(work))
 		if err != nil {
 			return err
 		}
-		removed, err := q.ListRemovedAgentsByWork(ctx, &workID)
+		removed, err := q.ListRemovedAgentsByWork(ctx, store.ListRemovedAgentsByWorkParams(work))
 		if err != nil {
 			return err
 		}
@@ -912,7 +923,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		token = deref(a.CommissionedTokenID)
 		subject := deref(a.CommissionedTokenSubject)
 		if a.WaitingSince != nil && a.WorkID != nil {
-			others, err := q.ListLiveAgentsByWork(ctx, a.WorkID)
+			others, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(workOf(a)))
 			if err != nil {
 				return err
 			}

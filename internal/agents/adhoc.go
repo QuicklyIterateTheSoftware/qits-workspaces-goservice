@@ -193,7 +193,7 @@ func adhocClash(name, other string) string {
 
 // adhocName checks the name asked for, or makes one up that is free.
 func (s *Service) adhocName(ctx context.Context, proj ProjectDecl, asked string) (string, error) {
-	named, err := s.q.ListActiveNamedAgentsByProject(ctx, proj.ID)
+	named, err := s.namedAgents(ctx, projectRefOf(proj.ID, proj.Slug))
 	if err != nil {
 		return "", err
 	}

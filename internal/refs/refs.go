@@ -2,7 +2,8 @@
 // work item's qualified id (qits-123), a project's slug or name, a repository's name, and for an
 // agent the work item it works on. There is one resolver per kind. Wrap applies them to the path,
 // query and body fields of a route, before the handler, so that every check of the handler is made
-// on the resolved object. A technical id passes as it is, and costs no call to another service.
+// on the resolved object. A technical id passes as it is, and costs no call to another service. A route
+// that only looks for the agents of an item gets its qualified id: they are found by it (workids).
 // What a partner compares by is its own business: the answers give both ids (qits-4935).
 package refs
 
@@ -42,17 +43,11 @@ type Resolver struct {
 	mu       sync.Mutex
 	projects []agents.ProjectDecl
 	readAt   time.Time
-	// listed are the work items of the lists.
-	listed workids.IDs
 }
 
 // New is a Resolver that asks projects; nil resolves nothing, and every id passes as it is.
 func New(q *store.Queries, projects Projects, log *slog.Logger) *Resolver {
-	r := &Resolver{Queries: q, Projects: projects, Log: log}
-	if projects != nil {
-		r.listed.Lookup = agents.LookupWorkID(projects)
-	}
-	return r
+	return &Resolver{Queries: q, Projects: projects, Log: log}
 }
 
 // projectsKept is how long the project list is kept. A project it does not hold is asked for again.
@@ -84,26 +79,29 @@ func (r *Resolver) unreachable(service, what, ref string, err error) error {
 }
 
 // Agent is the id of the agent ref names: an agent's own id, or a work item, by its qualified id or
-// its id, for the one ACTIVE agent that works on it. The agent is selected by the item's id alone:
-// the qualified id an agent carries came with its dispatch and proves nothing. A UUID that names
-// neither passes as it is: the handler answers it as an unknown agent.
+// its id, for the one ACTIVE agent that works on it. The agent is selected by the qualified id that
+// qits-projects answered for its item, never by the one its dispatch gave; qits-projects is asked only
+// when no agent has it. A UUID that names neither passes as it is: the handler answers it as an unknown
+// agent.
 func (r *Resolver) Agent(ctx context.Context, ref string) (string, error) {
-	work := ref
-	switch {
-	case isUUID(ref):
+	if isUUID(ref) {
 		if _, err := r.Queries.GetAgent(ctx, uuid.MustParse(ref)); !errors.Is(err, pgx.ErrNoRows) {
 			return ref, nil // an agent; or the handler meets the same error
 		}
-		work = strings.ToLower(ref)
-	case r.Projects == nil:
-		return ref, nil // the handler answers it as an unknown agent
-	default:
-		var err error
-		if work, err = r.Work(ctx, ref); err != nil {
-			return "", err
-		}
 	}
-	found, err := r.Queries.FindActiveAgentByWork(ctx, &work)
+	work := workids.RefOf(ref, "")
+	found, err := r.Queries.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
+	if errors.Is(err, pgx.ErrNoRows) && !isUUID(ref) {
+		if r.Projects == nil {
+			return ref, nil // the handler answers it as an unknown agent
+		}
+		// The item may not be there, or its agent's row may lack the qualified id.
+		item, again := r.asked(ctx, ref)
+		if again != nil {
+			return "", again
+		}
+		found, err = r.Queries.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(workids.RefOf(item.ID, item.QualifiedID)))
+	}
 	switch {
 	case err == nil:
 		return found.ID.String(), nil
@@ -121,53 +119,14 @@ func (r *Resolver) Work(ctx context.Context, ref string) (string, error) {
 	return item.ID, err
 }
 
-// atOnce is how many items of a list are looked up at the same time.
-const atOnce = 8
-
-// works are the ids of the work items a list names by their qualified ids. The list asks which of the
-// items have an agent, and qits-projects sends all it shows, within three seconds: they are looked up
-// side by side, and each once for good. An item that is not there any more has no agent, so it is
-// left as it is and matches none, as an unknown id does; the others keep their answer. An item that
-// could not be looked up fails the list: left out, it would read as "no agent works on it".
-func (r *Resolver) works(ctx context.Context, refs []string) (map[string]string, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var (
-		wg     sync.WaitGroup
-		mu     sync.Mutex
-		failed error
-		out    = make(map[string]string, len(refs))
-		slots  = make(chan struct{}, atOnce)
-	)
-	for _, ref := range refs {
-		slots <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer func() { <-slots; wg.Done() }()
-			if ctx.Err() != nil {
-				return
-			}
-			id, found, err := r.listed.Find(ctx, ref)
-			mu.Lock()
-			defer mu.Unlock()
-			switch {
-			case err != nil && failed == nil:
-				failed = r.unreachable("qits-projects", "work item", ref, err)
-				cancel()
-			case err != nil:
-			case found:
-				out[ref] = id
-			default:
-				r.Log.Info("a list names a work item qits-projects does not know; no agent is answered for it", "ref", short(ref))
-				out[ref] = ref
-			}
-		}()
+// Named is the work item ref names by either id, for a route that only looks for its agents: a qualified
+// id as qits-projects writes it. It must be there.
+func (r *Resolver) Named(ctx context.Context, ref string) (string, error) {
+	item, err := r.item(ctx, ref)
+	if q := workids.Qualified(ref); err == nil && q != "" {
+		return q, nil
 	}
-	wg.Wait()
-	if failed == nil {
-		failed = ctx.Err()
-	}
-	return out, failed
+	return item.ID, err
 }
 
 // item is the work item ref names; of a technical id it holds only the id.
@@ -178,6 +137,21 @@ func (r *Resolver) item(ctx context.Context, ref string) (agents.WorkItem, error
 	if r.Projects == nil {
 		return agents.WorkItem{ID: ref}, nil
 	}
+	// An agent's row has both ids of its item, as qits-projects said them, and they never change.
+	if q := workids.Qualified(ref); q != "" {
+		id, err := r.Queries.FindWorkIDByQualifiedID(ctx, q)
+		if err == nil {
+			return agents.WorkItem{ID: id, QualifiedID: q}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return agents.WorkItem{}, err
+		}
+	}
+	return r.asked(ctx, ref)
+}
+
+// asked is the work item as qits-projects answers it now.
+func (r *Resolver) asked(ctx context.Context, ref string) (agents.WorkItem, error) {
 	item, found, err := r.Projects.WorkItem(ctx, ref)
 	if err != nil {
 		return item, r.unreachable("qits-projects", "work item", ref, err)
