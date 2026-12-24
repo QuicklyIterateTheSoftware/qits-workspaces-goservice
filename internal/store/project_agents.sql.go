@@ -375,6 +375,115 @@ func (q *Queries) ListActiveProjectAgents(ctx context.Context, arg ListActivePro
 	return items, nil
 }
 
+const listRunningRefinementsOfItem = `-- name: ListRunningRefinementsOfItem :many
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at from agent_worktree
+where kind = 'PROJECT' and state = 'ACTIVE' and run_state = 'RUNNING'
+  and (token_entity_qualified_id = nullif($1::text, '')
+       or (token_entity = nullif($2::text, '') and ($1::text = '' or token_entity_qualified_id is null)))
+order by created_at
+`
+
+type ListRunningRefinementsOfItemParams struct {
+	QualifiedID string
+	ItemID      string
+}
+
+// The running refinement sessions about a work item, which is what their token is for and never an
+// item they work on.
+func (q *Queries) ListRunningRefinementsOfItem(ctx context.Context, arg ListRunningRefinementsOfItemParams) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listRunningRefinementsOfItem, arg.QualifiedID, arg.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentWorktree
+	for rows.Next() {
+		var i AgentWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RepositoryID,
+			&i.WorkID,
+			&i.EntityID,
+			&i.TicketID,
+			&i.EpicID,
+			&i.WrapperBranch,
+			&i.Harness,
+			&i.State,
+			&i.RunState,
+			&i.SessionID,
+			&i.CommandID,
+			&i.EntityTitle,
+			&i.EntityStatus,
+			&i.EntityBlocked,
+			&i.BlockSource,
+			&i.BlockAuthor,
+			&i.PendingText,
+			&i.PendingCompact,
+			&i.CommissionedTokenID,
+			&i.CommissionedTokenSubject,
+			&i.CommissionedToken,
+			&i.GitRefs,
+			&i.WaitingSince,
+			&i.LastActivityAt,
+			&i.CleanupPromptedAt,
+			&i.ObsoleteAt,
+			&i.BranchConsumedAt,
+			&i.ConsumedVersion,
+			&i.ConsumedCommit,
+			&i.StartRefusal,
+			&i.StartRefusedAt,
+			&i.StartedWorkspaceID,
+			&i.NudgedAt,
+			&i.NudgeCount,
+			&i.BlockedAt,
+			&i.DeskAskedAt,
+			&i.AttentionCode,
+			&i.AttentionReason,
+			&i.AttentionSince,
+			&i.AttentionWaitID,
+			&i.PlacedAt,
+			&i.StartedAt,
+			&i.QueuedAt,
+			&i.ProvisionFailures,
+			&i.ProvisionFailureCause,
+			&i.ProvisionFailureSlots,
+			&i.CreatedAt,
+			&i.RemovedAt,
+			&i.CausationID,
+			&i.Kind,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.AgentName,
+			&i.Surface,
+			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
+			&i.TokenKind,
+			&i.TokenContext,
+			&i.TokenEntity,
+			&i.SessionName,
+			&i.AdminAgent,
+			&i.WorkQualifiedID,
+			&i.TokenEntityQualifiedID,
+			&i.ReadableIDUnknownAt,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateProjectAgent = `-- name: UpdateProjectAgent :execrows
 update agent_worktree set
   repository_id = nullif($1::text, ''), repository_project = $2::text,

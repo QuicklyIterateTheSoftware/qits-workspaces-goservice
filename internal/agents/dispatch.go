@@ -711,23 +711,32 @@ func (s *Service) audit(a store.AgentWorktree, verb, by, before, after string) {
 
 // --- the entity marks ------------------------------------------------------------------------
 
-// MarkEntity records the item's facts on its agents and tells the running one.
+// MarkEntity records the item's facts on its agents and tells the running one. The item's refinement
+// session is told them too, for its name alone: it is in no answer and no row (room_name.go).
 func (s *Service) MarkEntity(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string) (EntityMark, error) {
-	return s.mark(ctx, workID, f, blockSource, blockedBy, false)
-}
-
-// MarkBlocked records only whether the item is blocked.
-func (s *Service) MarkBlocked(ctx context.Context, workID string, blocked bool, blockSource, blockedBy *string) (EntityMark, error) {
-	return s.mark(ctx, workID, Facts{Blocked: blocked}, blockSource, blockedBy, true)
-}
-
-func (s *Service) mark(ctx context.Context, workID string, f Facts, blockSource, blockedBy *string, blockedOnly bool) (EntityMark, error) {
 	work, err := s.workRef(ctx, workID)
 	if err != nil {
 		return EntityMark{}, err
 	}
+	m, err := s.mark(ctx, work, f, blockSource, blockedBy, false)
+	if err == nil {
+		s.tellRooms(ctx, work, f, blockSource)
+	}
+	return m, err
+}
+
+// MarkBlocked records only whether the item is blocked.
+func (s *Service) MarkBlocked(ctx context.Context, workID string, blocked bool, blockSource, blockedBy *string) (EntityMark, error) {
+	work, err := s.workRef(ctx, workID)
+	if err != nil {
+		return EntityMark{}, err
+	}
+	return s.mark(ctx, work, Facts{Blocked: blocked}, blockSource, blockedBy, true)
+}
+
+func (s *Service) mark(ctx context.Context, work workids.Ref, f Facts, blockSource, blockedBy *string, blockedOnly bool) (EntityMark, error) {
 	var live []store.AgentWorktree
-	err = s.tx(ctx, func(q *store.Queries) error {
+	err := s.tx(ctx, func(q *store.Queries) error {
 		rows, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(work))
 		if err != nil {
 			return err
