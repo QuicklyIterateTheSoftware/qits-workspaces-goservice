@@ -39,7 +39,8 @@
     "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events.",
     "On 2026-12-23 (qits-4876, qits-4970): the readable ids beside the technical ones, from the internal/events of qits-release-service (also StepChanged's pipelineId and jobId) and qits-projects, and the uncatalogued ReleaseRequestStalled, ReleaseRequestCheckoutChanged, ReleaseRequestAutomationChanged and PitchChanged.",
     "On 2026-12-24 (qits-4935): projectSlug beside projectId in qits-workspaces' own events.",
-    "On 2026-12-24 (qits-4986): qits-system's TargetRenamed (qits-4999), from its internal/targets/events.go, and nodes-control-goservice's NodeDirectConnectionSuggested, from its docs/contract.md section 9.4 and internal/bus before its first release."
+    "On 2026-12-24 (qits-4986): qits-system's TargetRenamed (qits-4999), from its internal/targets/events.go, and nodes-control-goservice's NodeDirectConnectionSuggested, from its docs/contract.md section 9.4 and internal/bus before its first release.",
+    "On 2026-12-24 (qits-4986): nodes-control-goservice's NodesChanged, from its docs/contract.md section 11 at 2026.1224.170133; and qits-projects' WorkNeedMet at, branch, kind, neededProject, releaseRequest and repository (qits-5194), from its internal/events at a6fda98, before their release."
   ],
   "events": {
     "ReleaseRequestThreadCommented": {
@@ -268,13 +269,19 @@
     },
     "WorkNeedMet": {
       "allMet": "scalar",
+      "at": "scalar",
+      "branch": "scalar",
       "entityId": "scalar",
+      "kind": "scalar",
       "metAt": "scalar",
       "neededEntityId": "scalar",
+      "neededProject": "scalar",
       "neededQualifiedId": "scalar",
       "neededStatus": "scalar",
       "projectId": "scalar",
       "qualifiedId": "scalar",
+      "releaseRequest": "scalar",
+      "repository": "scalar",
       "status": "scalar"
     },
     "ProjectCreated": {
@@ -794,6 +801,9 @@
       "port": "scalar",
       "roundTripMicros": "scalar",
       "suggestionId": "scalar"
+    },
+    "NodesChanged": {
+      "nodes": [{"changes": ["scalar"], "nodeId": "scalar"}]
     },
     "ApplicationRollbackRequested": {
       "applicationName": "scalar",
