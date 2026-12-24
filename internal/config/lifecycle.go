@@ -59,7 +59,7 @@ type Lifecycle struct {
 	// (QITS_WORKSPACES_AUTO_PUSH_ENABLED, default true).
 	AutoPush bool
 	// Telemetry is QITS_WORKSPACE_DAEMON_TELEMETRY in the container, never on
-	// a person's own machine (QITS_WORKSPACES_TELEMETRY_ENABLED, default false).
+	// a person's own machine (QITS_WORKSPACES_TELEMETRY_ENABLED, default true).
 	Telemetry bool
 	// The container's limits (QITS_WORKSPACES_MEMORY_LIMIT 6g,
 	// _MEMORY_SWAP_LIMIT 8g, _PIDS_LIMIT and _CPUS unset, _OOM_SCORE_ADJ 600).
@@ -122,7 +122,7 @@ func loadLifecycle() (Lifecycle, error) {
 	if l.AutoPush, err = onOff("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "true"); err != nil {
 		return l, err
 	}
-	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "false"); err != nil {
+	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
 		return l, err
 	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
