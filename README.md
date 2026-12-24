@@ -165,6 +165,25 @@ the service reaches the daemon's API through a reverse tunnel.
   `state` (`pending`, `unknown`), and a change is one INFO line. The unique indexes on the readable ids
   (V0018, V0019) stand beside those on the UUIDs; one that existing rows violated is left out, which is
   a WARN at the start.
+- **A repository** (qits-4935) is the pair `store.Repository`: its UUID and its project's slug with its
+  name. Two are the same by the UUID where both have one, else by the slug and the name. A name can
+  change and be another's later, so it never outweighs a UUID. `Key()` is what a lookup takes: the
+  UUID, or `<project>/<name>`. The dispatch, the creation of an agent, the statement of a project's
+  agents (`projectSlug`, `repositoryName`) and the branch sweep (`projectSlug`, `name`) take the name;
+  `repositoryId` and the sweep's `id` are deprecated and decide when both are said. A name without its
+  project is 400. While the git host cannot say which repository is meant, the sweep deletes nothing.
+- **The names of repositories stored beside the UUIDs** (`internal/readableids/repositories.go`):
+  `repository_project`, `repository_name` and `repository_named_at` on `workspace`, `agent_worktree` and
+  `agent_branch`. The filler asks the git host about rows without a name and marks one it does not know
+  by `repository_named_at` alone, to ask again after a day. A repository of the platform that was deleted
+  stays without a name; its rows keep apart by the UUID. `RepositoryRenamed` (listener
+  `qits-workspaces-repository-names`) moves the names: a row with a UUID gets the name the git host says
+  now, one without follows from the old name. A project's slug and an item's qualified id never change.
+- **A row without UUIDs** (V0021 to V0025, qits-4935) is allowed and read by every part of the service,
+  but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
+  whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
+  V0025. The service learns a project's slug from a row that holds the pair
+  (`FindProjectSlug`); while tokens name a project by its UUID, a desk's wait has to keep it.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
@@ -547,6 +566,10 @@ The Java service's schema as it stands after its V44, as one fresh schema
   DIRECT placement, editor, the branch and work item of a workspace from before qits-1152). The
   migration's header names each one and why. The API answers them as constants: `admin: false`,
   `placement: "TARGET"`, null for the rest (`store.Placement`).
+- **What keeps rows apart without a UUID** (V0021 to V0025): the project agents' slot by
+  `repository_project` and `repository_name`; an agent by `work_qualified_id`, or by `project_slug` and
+  its name; a push by agent, repository and branch, in either form (`agent_branch.id` is the key); an
+  open claim by `qualified_id`. The indexes on the UUIDs stay for the rows that have them.
 - **Queries** are SQL in `internal/store/queries`, one file per Java repository, compiled by sqlc
   (`sqlc.yaml`) into `internal/store`. Run `sqlc generate` after changing a query or a migration,
   and commit the result; CI runs `sqlc diff` and `sqlc vet`.
