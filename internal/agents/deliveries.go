@@ -190,7 +190,7 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 		}
 		return err
 	}
-	return s.deliverDeliveryNotice(ctx, owner, key, eventID, text)
+	return s.deliverBranchNotice(ctx, owner, key, eventID, text, func(a store.AgentWorktree) bool { return a.State == store.AgentActive })
 }
 
 // branchOwner is the ACTIVE agent that may push the branch, in a repository
@@ -294,14 +294,14 @@ func (s *Service) isOfProject(ctx context.Context, item workids.Ref, project pro
 	return found && strings.EqualFold(w.ProjectID, p.id), err
 }
 
-// deliverDeliveryNotice appends the turn to the agent's pending_text, once
-// per notice: the claim and the append commit together.
-func (s *Service) deliverDeliveryNotice(ctx context.Context, id uuid.UUID, key, eventID, text string) error {
+// deliverBranchNotice appends the turn to the pending_text of an agent that
+// may takes, once per notice: the claim and the append commit together.
+func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, key, eventID, text string, may func(store.AgentWorktree) bool) error {
 	var a store.AgentWorktree
 	said := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || row.State != store.AgentActive {
+		if err != nil || !found || !may(row) {
 			return err
 		}
 		n, err := q.ClaimBranchDeliveryNotice(ctx, store.ClaimBranchDeliveryNoticeParams{NoticeKey: key, AgentID: id,
@@ -316,7 +316,7 @@ func (s *Service) deliverDeliveryNotice(ctx context.Context, id uuid.UUID, key, 
 	if err != nil || !said {
 		return err
 	}
-	s.log().Info("an agent was told of its branch's delivery", "agent", id, "notice", key)
+	s.log().Info("an agent was told of its branch", "agent", id, "notice", key)
 	if a.RunState != store.RunStopped {
 		s.bringUp(ctx, a)
 		s.Kick()

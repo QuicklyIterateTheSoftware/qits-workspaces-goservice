@@ -145,6 +145,23 @@ func TestWorkspaceChanged(t *testing.T) {
 	}
 }
 
+// The same bytes as qits-workspace-godaemon's internal/workspacemode TestTheRefusalsFrame.
+func TestAgentPushRefused(t *testing.T) {
+	const frame = `{"type":"agentPushRefused","agentId":"a-1","repository":"qits-ci-service","branch":"ticket/qits-1","sha":"cafebabe","kind":"REFUSED","reason":"line one\nline \"two\""}`
+	m, err := Decode([]byte(frame))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := m.(AgentPushRefused)
+	if !ok || V(r.AgentID) != "a-1" || V(r.Repository) != "qits-ci-service" || V(r.Branch) != "ticket/qits-1" ||
+		V(r.SHA) != "cafebabe" || V(r.Kind) != PushRefused || V(r.Reason) != "line one\nline \"two\"" {
+		t.Fatalf("%+v", m)
+	}
+	if b, err := Encode(m); err != nil || string(b) != frame {
+		t.Fatalf("%s %v", b, err)
+	}
+}
+
 func jsonNumber(s string) json.Number { return json.Number(s) }
 
 // What the Java constructors refuse cannot be encoded either.
