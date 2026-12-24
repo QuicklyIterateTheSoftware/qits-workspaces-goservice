@@ -137,7 +137,7 @@
             "assigneeId": "00000000-0000-4000-8000-000000000012",
             "assigneeType": "USER",
             "id": "00000000-0000-4000-8000-000000000001",
-            "projectId": "00000000-0000-4000-8000-00000000000e",
+            "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
           },
@@ -192,12 +192,11 @@
                 }
               ]
             },
-            "$.projectId": {
+            "$.projectSlug": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -396,7 +395,7 @@
             "assigneeId": "00000000-0000-4000-8000-000000000012",
             "assigneeType": "USER",
             "id": "00000000-0000-4000-8000-000000000001",
-            "projectId": "00000000-0000-4000-8000-00000000000e",
+            "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
           },
@@ -451,12 +450,11 @@
                 }
               ]
             },
-            "$.projectId": {
+            "$.projectSlug": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -859,9 +857,7 @@
       "response": {
         "body": {
           "content": {
-            "archetype": "TICKET",
             "id": "00000000-0000-4000-8000-000000000001",
-            "projectId": "00000000-0000-4000-8000-00000000000e",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING",
             "updatedAt": "2026-01-01T00:00:00Z"
@@ -876,24 +872,7 @@
         },
         "matchingRules": {
           "body": {
-            "$.archetype": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
             "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
-            "$.projectId": {
               "combine": "AND",
               "matchers": [
                 {
@@ -1097,7 +1076,7 @@
           "content": {
             "archetype": "TICKET",
             "id": "00000000-0000-4000-8000-000000000001",
-            "projectId": "00000000-0000-4000-8000-00000000000e",
+            "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING",
             "updatedAt": "2026-01-01T00:00:00Z"
@@ -1129,12 +1108,11 @@
                 }
               ]
             },
-            "$.projectId": {
+            "$.projectSlug": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -1565,7 +1543,7 @@
           "content": {
             "archetype": "TICKET",
             "id": "00000000-0000-4000-8000-000000000001",
-            "projectId": "00000000-0000-4000-8000-00000000000e",
+            "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
           },
@@ -1596,12 +1574,11 @@
                 }
               ]
             },
-            "$.projectId": {
+            "$.projectSlug": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },

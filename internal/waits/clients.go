@@ -104,8 +104,15 @@ type workItemAnswer struct {
 	Status      string   `json:"status"`
 	UpdatedAt   javaTime `json:"updatedAt"`
 	Archetype   string   `json:"archetype"`
-	ProjectID   string   `json:"projectId"`
+	// ProjectID is the project's UUID; FindWorkItem reads it by the slug when
+	// the answer names the project by ProjectSlug alone (qits-4935).
+	ProjectID   string `json:"projectId"`
+	ProjectSlug string `json:"projectSlug"`
 }
+
+// noID tells whether the answer lacks the item's UUID. It is then no "not
+// found": the item is there, and the waits cannot be held for it.
+func (w *workItemAnswer) noID() bool { return w == nil || w.ID == "" || w.ID == w.QualifiedID }
 
 // The codes qits-projects and qits-release name a missing subject with
 // (qits-4385). Versions before it send only the sentence.
@@ -151,7 +158,8 @@ func (c *ProjectsClient) work(ctx context.Context, ref string) (int, *workItemAn
 }
 
 // FindWorkItem is Java HttpWorkItemLookup: a 404 that names the item as
-// missing, or an answer with no id, is not found.
+// missing is not found. An answer without the UUIDs of the item and of its
+// project is an error.
 func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
 	status, w, err := c.work(ctx, ref)
 	if err != nil {
@@ -162,10 +170,52 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 		return WorkItem{}, false, nil
 	case status != http.StatusOK:
 		return WorkItem{}, false, fmt.Errorf("qits-projects answered %d for the work item %s.", status, ref)
-	case w == nil || w.ID == "":
-		return WorkItem{}, false, nil
+	case w.noID():
+		return WorkItem{}, false, fmt.Errorf("qits-projects answered the work item %s without its technical id", ref)
 	}
-	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: w.ProjectID}, true, nil
+	project, err := c.projectID(ctx, w.ProjectID, w.ProjectSlug)
+	if err != nil {
+		return WorkItem{}, false, fmt.Errorf("the project of the work item %s is not known: %w", ref, err)
+	}
+	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: project}, true, nil
+}
+
+// projectID is a project's UUID: id when it is one, else the project's with
+// the slug, or with id as its slug, from the project list.
+func (c *ProjectsClient) projectID(ctx context.Context, id, slug string) (string, error) {
+	if uuidShaped.MatchString(id) {
+		return id, nil
+	}
+	if javaBlank(slug) {
+		slug = id
+	}
+	if slug = javaTrim(slug); slug == "" {
+		return "", errors.New("qits-projects named none")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id, ok := idOfSlug(c.slugs, slug); ok {
+		return id, nil // a slug never changes
+	}
+	read, err := c.readSlugs(ctx)
+	if err != nil {
+		return "", err
+	}
+	c.slugs, c.slugsAt = read, c.now()
+	if id, ok := idOfSlug(read, slug); ok {
+		return id, nil
+	}
+	return "", errors.New("qits-projects lists no project " + bounded(slug, maxEcho))
+}
+
+// idOfSlug is the id whose slug it is, in the slugs by their ids.
+func idOfSlug(slugs map[string]string, slug string) (string, bool) {
+	for id, s := range slugs {
+		if s == slug {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // Lifecycles reads qits-projects' registry of archetypes.
@@ -395,7 +445,7 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 	if err := r.get(ctx, "qits-projects", "work item "+ref, u, codeNoSuchEntity, noEntity(ref), &w); err != nil {
 		return nil, err
 	}
-	if w.ID == "" {
+	if w.noID() {
 		return nil, errors.New("qits-projects answered no work item for " + ref + ".")
 	}
 	if kind == KindComments {

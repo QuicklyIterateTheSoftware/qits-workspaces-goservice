@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/google/uuid"
@@ -23,7 +24,9 @@ type WorkItem struct {
 	QualifiedID string `json:"qualifiedId"`
 	Status      string `json:"status"`
 	Archetype   string `json:"archetype"`
+	// ProjectID is the project's UUID, also when qits-projects names it by ProjectSlug alone.
 	ProjectID   string `json:"projectId"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
 	Title       string `json:"title,omitempty"`
 	// The holder; see EntityAssignedEvent.
 	Assignee     *string `json:"assignee,omitempty"`
@@ -68,7 +71,8 @@ const (
 // Projects is what the agents ask qits-projects. *ProjectsClient is one.
 type Projects interface {
 	// WorkItem reads a work item by its id or qualified id; found = false
-	// for an unknown one.
+	// for an unknown one. An answer without the UUIDs of the item and of its
+	// project is an error.
 	WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
 	// ReportWaiting says whether the item's agent waits for input. An item
 	// qits-projects does not know is no failure.
@@ -103,6 +107,10 @@ type ProjectsClient struct {
 	HTTP *http.Client
 
 	absenceLogged atomic.Bool
+
+	slugsMu sync.Mutex
+	// bySlug holds the projects' UUIDs as last read. A slug never changes.
+	bySlug map[string]string
 }
 
 // maxAnswer bounds what a client reads of an answer.
@@ -211,7 +219,10 @@ func (c *ProjectsClient) WorkItem(ctx context.Context, ref string) (WorkItem, bo
 	if err != nil {
 		return WorkItem{}, false, err
 	}
-	return w, w.ID != "", nil
+	if err := c.complete(ctx, ref, &w); err != nil {
+		return WorkItem{}, false, err
+	}
+	return w, true, nil
 }
 
 func (c *ProjectsClient) ReportWaiting(ctx context.Context, workID string, w Waiting) error {

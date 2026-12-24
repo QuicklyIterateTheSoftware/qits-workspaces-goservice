@@ -576,7 +576,7 @@ func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UU
 	if !found {
 		return WorkItem{}, notFound("Work item not found: " + ref)
 	}
-	if projectID.String() != item.ProjectID {
+	if !strings.EqualFold(projectID.String(), item.ProjectID) {
 		return WorkItem{}, badRequest("Work item " + ref + " is not of this agent's project " + projectID.String() + ".")
 	}
 	if item.Archetype != "EPIC" && item.Archetype != "TICKET" {

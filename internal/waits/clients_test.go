@@ -363,7 +363,19 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 	p := servePeer(t, func(q *http.Request) (int, string) {
 		switch q.URL.Path {
 		case "/projects/api/work/qits-1":
-			return 200, `{"id":"u-1","qualifiedId":"qits-1","archetype":"TICKET","projectId":"p-1","status":"DONE"}`
+			return 200, `{"id":"u-1","qualifiedId":"qits-1","archetype":"TICKET","projectId":"` + slugQits + `","status":"DONE"}`
+		case "/projects/api/work/qits-2":
+			return 200, `{"id":"u-2","qualifiedId":"qits-2","archetype":"TICKET","projectSlug":"qits"}`
+		case "/projects/api/work/qits-3":
+			return 200, `{"id":"u-3","qualifiedId":"qits-3","archetype":"TICKET","projectId":"other"}`
+		case "/projects/api/work/unlisted":
+			return 200, `{"id":"u-4","qualifiedId":"qits-4","archetype":"TICKET","projectSlug":"nowhere"}`
+		case "/projects/api/work/homeless":
+			return 200, `{"id":"u-5","qualifiedId":"qits-5","archetype":"TICKET"}`
+		case "/projects/api/work/renamed":
+			return 200, `{"id":"qits-6","qualifiedId":"qits-6","archetype":"TICKET","projectSlug":"qits"}`
+		case "/projects/api/projects":
+			return 200, `{"entries":[{"project":{"id":"` + slugQits + `","slug":"qits"}},{"project":{"id":"` + slugOther + `","slug":"other"}}]}`
 		case "/projects/api/work/no-id":
 			return 200, `{"qualifiedId":"x"}`
 		case "/projects/api/work/broken":
@@ -382,10 +394,22 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	pEq(t, item, WorkItem{ID: "u-1", QualifiedID: "qits-1", Archetype: "TICKET", ProjectID: "p-1"})
-	for _, ref := range []string{"qits-404", "qits-405", "no-id"} {
+	pEq(t, item, WorkItem{ID: "u-1", QualifiedID: "qits-1", Archetype: "TICKET", ProjectID: slugQits})
+	for _, ref := range []string{"qits-404", "qits-405"} {
 		if _, ok, err := c.FindWorkItem(t.Context(), ref); ok || err != nil {
 			t.Fatal(ref, err)
+		}
+	}
+	// A project named by its slug alone, in either field, is known by its UUID (qits-4935).
+	for ref, project := range map[string]string{"qits-2": slugQits, "qits-3": slugOther} {
+		if item, ok, err := c.FindWorkItem(t.Context(), ref); err != nil || !ok || item.ProjectID != project {
+			t.Fatal(ref, item, ok, err)
+		}
+	}
+	// An item that is there, but whose ids cannot be told, is an error and not "no such item".
+	for _, ref := range []string{"no-id", "renamed", "homeless", "unlisted"} {
+		if _, ok, err := c.FindWorkItem(t.Context(), ref); ok || err == nil {
+			t.Fatal(ref, ok, err)
 		}
 	}
 	// A 404 that does not name the item is a failure (qits-4385).
