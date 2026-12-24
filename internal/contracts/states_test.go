@@ -312,6 +312,15 @@ var stateSetups = map[string]stateSetup{
 		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(openWaitID), AgentID: ptr(uuid.MustParse(agentActive)),
 			Label: "release-request " + releaseRequestID, Selection: &sel, EventName: ptr("ReleaseRequestStateChanged")})
 	}),
+	// An agent names the item its wait is for (qits-5106).
+	"an-agent-with-an-open-wait-for-a-work-item": seed(func(t testing.TB, b *backend) {
+		b.waitingAgent(t)
+		b.work.add(waits.WorkItem{ID: projectWorkID, QualifiedID: projectWork, Archetype: "TICKET", ProjectID: projectID})
+		sel := releaseRequestSelection(t, releaseRequestID)
+		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(openWaitID), AgentID: ptr(uuid.MustParse(agentActive)),
+			WorkID: ptr(uuid.MustParse(projectWorkID)), WorkQualifiedID: ptr(projectWork),
+			Label: "release-request " + releaseRequestID, Selection: &sel, EventName: ptr("ReleaseRequestStateChanged")})
+	}),
 	"an-agent-declaring-a-wait-on-a-release-request": seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
 	"an-agent-declaring-a-wait-on-a-ci-run":          seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
 	"an-agent-declaring-a-timer":                     seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),

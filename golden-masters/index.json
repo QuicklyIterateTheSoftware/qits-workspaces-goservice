@@ -2475,6 +2475,97 @@
       ]
     },
     {
+      "name": "an agent with an open wait for a work item",
+      "slug": "an-agent-with-an-open-wait-for-a-work-item",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "waitId": "00000000-0000-4000-8000-0000000000b1",
+        "work": "qits-123",
+        "workId": "00000000-0000-4000-8000-0000000000d2"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createAgentWait",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "body": {
+            "label": "look at the deploy again",
+            "timeout": "PT30M",
+            "work": "{work}"
+          },
+          "callerRole": "qits:agent",
+          "status": 201,
+          "file": "an-agent-with-an-open-wait-for-a-work-item/createAgentWait.json",
+          "frozen": {
+            "ids": [
+              "$.id",
+              "$.agentId"
+            ],
+            "instants": [
+              "$.createdAt",
+              "$.expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentWaits",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/waits",
+          "query": {
+            "work": "{work}"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait-for-a-work-item/listAgentWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].agentId",
+              "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWaits",
+          "method": "GET",
+          "path": "/workspaces/api/waits",
+          "query": {
+            "agent": "{agentId}",
+            "work": "{work}"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "an-agent-with-an-open-wait-for-a-work-item/listWaits.json",
+          "frozen": {
+            "ids": [
+              "$.waits[*].id",
+              "$.waits[*].agentId",
+              "$.waits[*].selection.when[*][*].value"
+            ],
+            "instants": [
+              "$.waits[*].createdAt",
+              "$.waits[*].expiresAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "an agent with leftover work",
       "slug": "an-agent-with-leftover-work",
       "params": {
