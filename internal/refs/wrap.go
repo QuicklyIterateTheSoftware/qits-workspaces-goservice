@@ -70,6 +70,8 @@ func fieldsOf(pattern string) (fields, bool) {
 		prefix + "/agents/{id}":        {"id", agent},
 		prefix + "/agents/{agentId}":   {"agentId", agent},
 		prefix + "/desks/{projectId}/": {"projectId", project},
+		// qits-projects states and reads a project's agents (qits-4851).
+		prefix + "/projects/{projectId}/": {"projectId", project},
 	} {
 		if path == part || strings.HasPrefix(path, strings.TrimSuffix(part, "/")+"/") {
 			return fields{path: map[string]kind{of.name: of.kind}}, true
@@ -142,7 +144,27 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 		if len(ids) > maxNames {
 			return req, refuse(http.StatusBadRequest, "The request names %d things; at most %d are looked up at once.", len(ids), maxNames)
 		}
-		for n := range ids {
+		if f.lists {
+			var refs []string
+			for n := range ids {
+				if n.kind == work {
+					refs = append(refs, n.ref)
+				}
+			}
+			if len(refs) > 0 && r.Projects != nil {
+				found, err := r.works(ctx, refs)
+				if err != nil {
+					return req, err
+				}
+				for ref, id := range found {
+					ids[named{work, ref}] = id
+				}
+			}
+		}
+		for n, known := range ids {
+			if known != "" {
+				continue
+			}
 			id, err := r.resolve(ctx, n.kind, q.Get(projectQuery), n.ref)
 			if err != nil {
 				return req, err

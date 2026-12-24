@@ -2,6 +2,8 @@ package agents
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -46,11 +48,17 @@ type ProjectAgent struct {
 }
 
 // ProjectAgentToken is what the agent's token is minted with; never a token.
+// Context is the project's id, but a refinement session's room; Entity is the
+// work item of a refinement session. Both take the readable id too, and are
+// kept, compared and minted as UUIDs (technicalTokens).
 type ProjectAgentToken struct {
 	Kind    string
 	Context string
 	Entity  string
 }
+
+// kindRefinement is the token kind of a refinement session.
+const kindRefinement = "refinement"
 
 // ProjectAgentView is a project agent as its project reads it back.
 type ProjectAgentView = apigen.ProjectAgentView
@@ -76,12 +84,54 @@ func (w ProjectAgents) check() error {
 			return badRequest("The agent " + a.Name + " needs a token kind of a project agent: " + strings.Join(lifecycle.ProjectTokenKinds, ", "))
 		case strings.TrimSpace(a.Token.Context) == "":
 			return badRequest("The agent " + a.Name + " needs a token context")
-		case (a.Token.Kind == "refinement") != (a.Token.Entity != ""):
+		case (a.Token.Kind == kindRefinement) != (a.Token.Entity != ""):
 			return badRequest("A token entity is a refinement session's work item: it names one, and no other agent does")
 		}
 		seen[a.Name] = true
 	}
 	return nil
+}
+
+// technicalTokens puts the UUIDs into the tokens of want. A token of another
+// context or entity is a new one, for which the old is revoked and the agent
+// started again: that the project says the same thing by its slug or by qits-123
+// must not look so (qits-4935). An item that is of another project, that is not
+// there or that cannot be looked up refuses the whole statement, before
+// anything of it is done.
+func (s *Service) technicalTokens(ctx context.Context, projectID string, want *ProjectAgents) error {
+	projectID, want.Agents = strings.ToLower(projectID), slices.Clone(want.Agents)
+	for i := range want.Agents {
+		a := &want.Agents[i]
+		if a.Token.Kind != kindRefinement {
+			if context := strings.TrimSpace(a.Token.Context); strings.EqualFold(context, want.ProjectSlug) || strings.EqualFold(context, projectID) {
+				a.Token.Context = projectID
+			}
+			continue
+		}
+		ref := strings.TrimSpace(a.Token.Entity)
+		if uuidShaped.MatchString(ref) {
+			a.Token.Entity = strings.ToLower(ref)
+			continue
+		}
+		if s.Projects == nil {
+			return itemAway(ref, errors.New("qits-projects is not configured"))
+		}
+		item, found, err := s.Projects.WorkItem(ctx, ref)
+		switch {
+		case err != nil:
+			return itemAway(ref, err)
+		case !found:
+			return badRequest("The agent " + a.Name + " names a work item that is not there: " + cut(ref, 100))
+		case !strings.EqualFold(item.ProjectID, projectID):
+			return badRequest("The agent " + a.Name + " names a work item of another project: " + cut(ref, 100))
+		}
+		a.Token.Entity = strings.ToLower(item.ID)
+	}
+	return nil
+}
+
+func itemAway(ref string, err error) error {
+	return &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "The work item " + cut(ref, 100) + " could not be looked up; try again shortly: " + cut(err.Error(), 300)}
 }
 
 // WantProjectAgents makes projectID's project agents those of want, and
@@ -97,6 +147,9 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	}
 	if !found || !strings.EqualFold(owner, projectID) {
 		return nil, badRequest("The repository " + want.RepositoryID + " is not one of the project's")
+	}
+	if err := s.technicalTokens(ctx, projectID, &want); err != nil {
+		return nil, err
 	}
 	s.projectLock.Lock()
 	defer s.projectLock.Unlock()

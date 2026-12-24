@@ -19,8 +19,11 @@ func wantDesk() agents.ProjectAgent {
 
 func wantRoom() agents.ProjectAgent {
 	return agents.ProjectAgent{Name: "refinement-qits-9", Surface: "epic.chat", State: "RUNNING",
-		Token: agents.ProjectAgentToken{Kind: "refinement", Context: "7", Entity: "entity-9"}}
+		Token: agents.ProjectAgentToken{Kind: "refinement", Context: "7", Entity: roomItem}}
 }
+
+// roomItem is qits-9.
+const roomItem = "01a250f3-0000-7000-8000-000000000009"
 
 // want states the project's agents and answers them by name.
 func (e *env) want(list ...agents.ProjectAgent) map[string]agents.ProjectAgentView {
@@ -104,6 +107,67 @@ func TestAProjectAgentWhoseTokenKindChangesLosesTheOldToken(t *testing.T) {
 	}
 	if deref(now.SessionID) != deref(old.SessionID) {
 		t.Fatalf("the desk's session went from %q to %q", deref(old.SessionID), deref(now.SessionID))
+	}
+}
+
+// Its project names itself and the refinement's work item by either id: saying the same by the other
+// is no change, or the agent would lose its token and be started again (qits-4935).
+func TestAProjectAgentIsTheSameByEitherIDOfItsProjectAndItem(t *testing.T) {
+	byName := func() []agents.ProjectAgent {
+		desk, room := wantDesk(), wantRoom()
+		desk.Token.Context, room.Token.Entity = "qits", "qits-9"
+		return []agents.ProjectAgent{desk, room}
+	}
+	byID := func() []agents.ProjectAgent { return []agents.ProjectAgent{wantDesk(), wantRoom()} }
+	for name, c := range map[string]struct{ first, then func() []agents.ProjectAgent }{
+		"by the ids, then by name": {byID, byName}, "by name, then by the ids": {byName, byID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.projects.items["qits-9"] = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}
+			up, _ := e.wantedUp(c.first()...)
+			e.want(c.then()...)
+			e.pass()
+			for agent, was := range up {
+				before, now := was, e.row(was.AgentID)
+				if now.CommissionedTokenID == nil || slices.Contains(e.tokens.deletedIDs(), *now.CommissionedTokenID) || now.RunState != store.RunRunning ||
+					before.RunState.String() != store.RunRunning {
+					t.Errorf("%s: %s with token %v", agent, now.RunState, deref(now.CommissionedTokenID))
+				}
+			}
+			desk, room := e.row(up["desk"].AgentID), e.row(up["refinement-qits-9"].AgentID)
+			if deref(desk.TokenContext) != projectID || deref(room.TokenEntity) != roomItem || deref(room.TokenContext) != "7" {
+				t.Errorf("kept are %q, %q and %q", deref(desk.TokenContext), deref(room.TokenEntity), deref(room.TokenContext))
+			}
+			if len(e.tokens.deletedIDs()) != 0 {
+				t.Errorf("tokens deleted: %v", e.tokens.deletedIDs())
+			}
+		})
+	}
+}
+
+// A refinement's item is one of the project, or the statement is refused and nothing is changed.
+func TestARefinementOfAnItemThatCannotBeToldIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.projects.items["qits-9"] = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}
+	e.projects.items["other-9"] = agents.WorkItem{ID: "01a250f3-0000-7000-8000-000000000008", QualifiedID: "other-9", ProjectID: "another"}
+	e.want(wantDesk(), wantRoom())
+	refused := func(ref string, status int) {
+		t.Helper()
+		room := wantRoom()
+		room.Token.Entity = ref
+		_, err := e.svc.WantProjectAgents(t.Context(), projectID, agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID,
+			Agents: []agents.ProjectAgent{room}})
+		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != status {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	refused("qits-99", http.StatusBadRequest)
+	refused("other-9", http.StatusBadRequest)
+	e.projects.down = true
+	refused("qits-9", http.StatusServiceUnavailable)
+	if got := e.want(wantDesk(), wantRoom()); len(got) != 2 {
+		t.Errorf("left are %+v", got)
 	}
 }
 

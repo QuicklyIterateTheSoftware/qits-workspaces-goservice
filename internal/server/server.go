@@ -53,10 +53,11 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 		app.JSON(w, http.StatusOK, health.Response{Status: health.Up, Checks: []health.CheckResult{}})
 	})
 	mux.Handle("/workspaces/q/", http.StripPrefix("/workspaces", q))
-	ids := &refs.Resolver{Queries: store.New(d.DB), Log: d.Log}
-	if d.Agents != nil {
-		ids.Projects = d.Agents.Projects
+	var projects refs.Projects
+	if d.Agents != nil && d.Agents.Projects != nil {
+		projects = d.Agents.Projects
 	}
+	ids := refs.New(store.New(d.DB), projects, d.Log)
 	if d.Daemons != nil {
 		registerDaemons(mux, d, ids)
 	}

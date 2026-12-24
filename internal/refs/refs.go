@@ -3,6 +3,7 @@
 // agent the work item it works on. There is one resolver per kind. Wrap applies them to the path,
 // query and body fields of a route, before the handler, so that every check of the handler is made
 // on the resolved object. A technical id passes as it is, and costs no call to another service.
+// What a partner compares by is its own business: the answers give both ids (qits-4935).
 package refs
 
 import (
@@ -40,6 +41,17 @@ type Resolver struct {
 	mu       sync.Mutex
 	projects []agents.ProjectDecl
 	readAt   time.Time
+	// listed are the work items of the lists.
+	listed agents.WorkIDs
+}
+
+// New is a Resolver that asks projects; nil resolves nothing, and every id passes as it is.
+func New(q *store.Queries, projects Projects, log *slog.Logger) *Resolver {
+	r := &Resolver{Queries: q, Projects: projects, Log: log}
+	if projects != nil {
+		r.listed.Items = projects
+	}
+	return r
 }
 
 // projectsKept is how long the project list is kept. A project it does not hold is asked for again.
@@ -108,6 +120,55 @@ func (r *Resolver) Work(ctx context.Context, ref string) (string, error) {
 	return item.ID, err
 }
 
+// atOnce is how many items of a list are looked up at the same time.
+const atOnce = 8
+
+// works are the ids of the work items a list names by their qualified ids. The list asks which of the
+// items have an agent, and qits-projects sends all it shows, within three seconds: they are looked up
+// side by side, and each once for good. An item that is not there any more has no agent, so it is
+// left as it is and matches none, as an unknown id does; the others keep their answer. An item that
+// could not be looked up fails the list: left out, it would read as "no agent works on it".
+func (r *Resolver) works(ctx context.Context, refs []string) (map[string]string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		failed error
+		out    = make(map[string]string, len(refs))
+		slots  = make(chan struct{}, atOnce)
+	)
+	for _, ref := range refs {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			if ctx.Err() != nil {
+				return
+			}
+			id, found, err := r.listed.Find(ctx, ref)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err != nil && failed == nil:
+				failed = r.unreachable("qits-projects", "work item", ref, err)
+				cancel()
+			case err != nil:
+			case found:
+				out[ref] = id
+			default:
+				r.Log.Info("a list names a work item qits-projects does not know; no agent is answered for it", "ref", short(ref))
+				out[ref] = ref
+			}
+		}()
+	}
+	wg.Wait()
+	if failed == nil {
+		failed = ctx.Err()
+	}
+	return out, failed
+}
+
 // item is the work item ref names; of a technical id it holds only the id.
 func (r *Resolver) item(ctx context.Context, ref string) (agents.WorkItem, error) {
 	if isUUID(ref) {
@@ -140,7 +201,9 @@ func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 			return "", r.unreachable("qits-projects", "project", ref, err)
 		}
 		found := matching(all, func(p agents.ProjectDecl) string { return p.Slug })
-		if len(found) == 0 {
+		// A name counts only in a list read now: in the kept one, the project with this slug may be
+		// missing for being new, and another may have the slug for its name.
+		if len(found) == 0 && fresh {
 			found = matching(all, func(p agents.ProjectDecl) string { return p.Name })
 		}
 		if len(found) == 1 {

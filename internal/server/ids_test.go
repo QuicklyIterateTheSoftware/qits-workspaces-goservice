@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ const (
 // owners is qits-projects and the githost as the ids are looked up there.
 type owners struct {
 	agents.Projects
+	mu        sync.Mutex // the items of a list are looked up side by side
 	down      bool
 	lists     int
 	lookups   int // of work items
@@ -55,6 +57,8 @@ type owners struct {
 var errDown = errors.New("connection refused")
 
 func (o *owners) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.lookups++
 	if o.down {
 		return agents.WorkItem{}, false, errDown
@@ -280,6 +284,9 @@ func TestTheLookupsOfARequestAreBounded(t *testing.T) {
 		many += fmt.Sprintf("workId=no-%d&", i)
 	}
 	lookups("/agent-dispatches/references?"+many, 400, 0)
+	// What a qualified id of a list stands for is kept; what is not there is asked for again.
+	lookups("/agent-dispatches/references?workId=qits-1&workId=ledger-2&workId=no-1", 200, 2)
+	lookups("/agent-dispatches/references?workId=qits-1&workId=ledger-2&workId=no-1", 200, 1)
 	lookups("/agent-dispatches/references?"+strings.Repeat("workId="+uuid.NewString()+"&", 60), 200, 0)
 }
 
@@ -378,6 +385,111 @@ func TestFiltersTakeReadableIDs(t *testing.T) {
 	count("/agents?projectId=new", 0)
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents?projectId=newer", "", 503, "qits-projects could not be asked for project newer")
+}
+
+// qits-projects asks which of the items it shows have an agent, by either id. An item it deleted
+// meanwhile has none, and takes the others' agents from no answer; an item that cannot be looked up
+// is not "without an agent" (qits-4935).
+func TestAListOfItemsIsAnsweredWhateverIDsItNames(t *testing.T) {
+	f := startIDs(t)
+	service := f.idp.Mint(t, api.Admin)
+	const list = ws + "/agent-dispatches/references?"
+	agentsOf := func(query string, want ...store.AgentWorktree) {
+		t.Helper()
+		code, body := f.do(service, "GET", list+query, "")
+		if n := strings.Count(body, `"agentId"`); code != 200 || n != len(want) {
+			t.Errorf("%s: %d, %d agents: %s", query, code, n, body)
+		}
+		for _, a := range want {
+			for _, part := range []string{a.ID.String(), `"workId":"` + *a.WorkID + `"`, `"entityId":"` + *a.EntityID + `"`} {
+				if !strings.Contains(body, part) {
+					t.Errorf("%s: no %s in %s", query, part, body)
+				}
+			}
+		}
+	}
+	agentsOf("workId="+workOne, f.mine)
+	agentsOf("workId=qits-1", f.mine)
+	agentsOf("workId=qits-1&workId="+workOne, f.mine)
+	agentsOf("workId=qits-1&workId="+workTwo+"&workId=qits-3&workId=qits-99&workId="+uuid.NewString(), f.mine, f.theirs)
+	agentsOf("workId=qits-99")
+	f.owners.down = true
+	agentsOf("workId=qits-1&workId="+workTwo, f.mine, f.theirs) // known by now
+	f.want(service, "GET", list+"workId="+workOne+"&workId=ledger-2", "", 503, "qits-projects could not be asked for work item ledger-2")
+}
+
+// A second dispatch reaches the agent the first one started, whichever id each of them names, and so
+// does every message (qits-4935).
+func TestADispatchFindsTheAgentTheOtherIDStarted(t *testing.T) {
+	for _, ids := range [][2]string{{workIdle, "qits-3"}, {"qits-3", workIdle}, {"qits-3", "qits-3"}} {
+		t.Run(ids[0]+" then "+ids[1], func(t *testing.T) {
+			f := startIDs(t)
+			service := f.idp.Mint(t, api.Admin)
+			dispatch := func(id string) string {
+				t.Helper()
+				code, body := f.do(service, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/qits-3","workId":"`+id+`"}`)
+				var out struct {
+					Agent agents.Agent `json:"agent"`
+				}
+				if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || out.Agent.WorkID != workIdle ||
+					!strings.Contains(body, `"entityId":"qits-3"`) {
+					t.Fatalf("%s: %d %s", id, code, body)
+				}
+				return out.Agent.AgentID
+			}
+			first := dispatch(ids[0])
+			if again := dispatch(ids[1]); again != first {
+				t.Errorf("%s is the agent %s, %s is %s", ids[0], first, ids[1], again)
+			}
+			if _, body := f.do(service, "GET", ws+"/agents?state=active", ""); strings.Count(body, `"agentId"`) != 3 { // mine, theirs and this one
+				t.Errorf("not one agent more: %s", body)
+			}
+			f.want(service, "GET", ws+"/agents?workId="+ids[1]+"&state=active", "", 200, first)
+			f.want(service, "POST", ws+"/agent-dispatches/delivery", `{"workId":"`+ids[1]+`","text":"x"}`, 200, "")
+			f.want(service, "POST", ws+"/agent-dispatches/blocked", `{"workId":"`+ids[1]+`","blocked":true}`, 200, "")
+			f.want(service, "POST", ws+"/agent-dispatches/entity", `{"workId":"`+ids[1]+`","blocked":false}`, 200, "")
+			f.owners.down = true
+			f.want(service, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/qits-3","workId":"qits-3"}`,
+				503, "qits-projects could not be asked for work item qits-3")
+		})
+	}
+}
+
+// A project's agents are stated and read by its id or its slug (qits-4935).
+func TestAProjectsAgentsAreFoundByItsSlug(t *testing.T) {
+	f := startIDs(t)
+	service := f.idp.Mint(t, api.System)
+	desk := func(context string) string {
+		return `{"projectSlug":"billing","repositoryId":"` + lt.RepoID + `","agents":[{"name":"desk","surface":"project.work","state":"RUNNING",` +
+			`"token":{"kind":"desk-session","context":"` + context + `"}}]}`
+	}
+	var before string
+	for _, c := range [][2]string{{lt.ProjectID, lt.ProjectID}, {"billing", "billing"}, {lt.ProjectID, "billing"}} {
+		code, body := f.do(service, "PUT", ws+"/projects/"+c[0]+"/agents", desk(c[1]))
+		if code != 200 || before != "" && body != before {
+			t.Errorf("%s with %s: %d %s; before %s", c[0], c[1], code, body, before)
+		}
+		before = body
+		if code, listed := f.do(service, "GET", ws+"/projects/"+c[0]+"/agents", ""); code != 200 || listed != body {
+			t.Errorf("%s lists %d %s", c[0], code, listed)
+		}
+		f.want(service, "GET", ws+"/projects/"+c[0]+"/agents/desk/last-answer", "", 200, `"text":null`)
+	}
+	f.want(service, "GET", ws+"/projects/ledger/agents", "", 200, "[]")
+	f.want(service, "PUT", ws+"/projects/nobody/agents", desk("nobody"), 404, "Project not found: nobody")
+	f.owners.down = true
+	f.want(service, "GET", ws+"/projects/newer/agents", "", 503, "qits-projects could not be asked for project newer")
+}
+
+// A slug never means the project that only has it for its name (qits-4935).
+func TestASlugIsNotAnotherProjectsName(t *testing.T) {
+	f := startIDs(t)
+	service := f.idp.Mint(t, api.Admin)
+	named := agents.ProjectDecl{ID: lt.ProjectID, Slug: "x", Name: "New"}
+	f.owners.extra = []agents.ProjectDecl{named}
+	f.want(service, "GET", ws+"/agents?projectId=new", "", 200, f.mine.ID.String()) // the list is kept from here
+	f.owners.extra = []agents.ProjectDecl{named, {ID: otherProject, Slug: "new", Name: "Newer"}}
+	f.want(service, "GET", ws+"/agents?projectId=new", "", 200, f.theirs.ID.String())
 }
 
 func TestBodiesTakeReadableIDs(t *testing.T) {
