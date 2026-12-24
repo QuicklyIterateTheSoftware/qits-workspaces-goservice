@@ -126,7 +126,7 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 		return a.ID
 	}
 	claim := func(agent uuid.UUID, entity, qualified string) error {
-		_, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: agent, EntityID: entity,
+		_, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: agent, EntityID: &entity,
 			QualifiedID: qualified, Archetype: "TICKET", Title: "x", ClaimedAt: at(2)})
 		return err
 	}

@@ -13,17 +13,29 @@ import (
 )
 
 const agentsOnBranch = `-- name: AgentsOnBranch :many
-select agent_id from agent_branch where repository_id = $1 and branch = $2 order by pushed_at
+select agent_id from agent_branch
+where (repository_id = nullif($1::text, '')
+       or (repository_project = $2::text and repository_name = $3::text
+           and ($1::text = '' or repository_id is null)))
+  and branch = $4
+order by pushed_at
 `
 
 type AgentsOnBranchParams struct {
-	RepositoryID string
-	Branch       string
+	RepositoryID      string
+	RepositoryProject string
+	RepositoryName    string
+	Branch            string
 }
 
 // The agents that pushed this branch of this repository.
 func (q *Queries) AgentsOnBranch(ctx context.Context, arg AgentsOnBranchParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, agentsOnBranch, arg.RepositoryID, arg.Branch)
+	rows, err := q.db.Query(ctx, agentsOnBranch,
+		arg.RepositoryID,
+		arg.RepositoryProject,
+		arg.RepositoryName,
+		arg.Branch,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -42,8 +54,43 @@ func (q *Queries) AgentsOnBranch(ctx context.Context, arg AgentsOnBranchParams) 
 	return items, nil
 }
 
+const insertAgentBranch = `-- name: InsertAgentBranch :execrows
+insert into agent_branch (agent_id, repository_id, branch, sha, pushed_at, repository_project, repository_name, repository_named_at)
+values ($1, nullif($2::text, ''), $3, $4, $5,
+  $6::text, $7::text,
+  case when $7::text is not null then now() end)
+on conflict do nothing
+`
+
+type InsertAgentBranchParams struct {
+	AgentID           uuid.UUID
+	RepositoryID      string
+	Branch            string
+	Sha               *string
+	PushedAt          time.Time
+	RepositoryProject *string
+	RepositoryName    *string
+}
+
+// Records the first push. One that another writer recorded in between changes nothing (0).
+func (q *Queries) InsertAgentBranch(ctx context.Context, arg InsertAgentBranchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertAgentBranch,
+		arg.AgentID,
+		arg.RepositoryID,
+		arg.Branch,
+		arg.Sha,
+		arg.PushedAt,
+		arg.RepositoryProject,
+		arg.RepositoryName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listAgentBranches = `-- name: ListAgentBranches :many
-select agent_id, repository_id, branch, sha, pushed_at from agent_branch where agent_id = $1 order by pushed_at
+select agent_id, repository_id, branch, sha, pushed_at, id, repository_project, repository_name, repository_named_at from agent_branch where agent_id = $1 order by pushed_at
 `
 
 func (q *Queries) ListAgentBranches(ctx context.Context, agentID uuid.UUID) ([]AgentBranch, error) {
@@ -61,6 +108,10 @@ func (q *Queries) ListAgentBranches(ctx context.Context, agentID uuid.UUID) ([]A
 			&i.Branch,
 			&i.Sha,
 			&i.PushedAt,
+			&i.ID,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -73,7 +124,7 @@ func (q *Queries) ListAgentBranches(ctx context.Context, agentID uuid.UUID) ([]A
 }
 
 const listAgentBranchesOfAgents = `-- name: ListAgentBranchesOfAgents :many
-select agent_id, repository_id, branch, sha, pushed_at from agent_branch where agent_id = any($1::uuid[]) order by pushed_at
+select agent_id, repository_id, branch, sha, pushed_at, id, repository_project, repository_name, repository_named_at from agent_branch where agent_id = any($1::uuid[]) order by pushed_at
 `
 
 func (q *Queries) ListAgentBranchesOfAgents(ctx context.Context, agentIds []uuid.UUID) ([]AgentBranch, error) {
@@ -91,6 +142,10 @@ func (q *Queries) ListAgentBranchesOfAgents(ctx context.Context, agentIds []uuid
 			&i.Branch,
 			&i.Sha,
 			&i.PushedAt,
+			&i.ID,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -102,31 +157,47 @@ func (q *Queries) ListAgentBranchesOfAgents(ctx context.Context, agentIds []uuid
 	return items, nil
 }
 
-const upsertAgentBranch = `-- name: UpsertAgentBranch :exec
+const updateAgentBranch = `-- name: UpdateAgentBranch :execrows
 
-insert into agent_branch (agent_id, repository_id, branch, sha, pushed_at)
-values ($1, $2, $3, $4, $5)
-on conflict (agent_id, repository_id, branch) do update
-set sha = excluded.sha, pushed_at = excluded.pushed_at
+update agent_branch set sha = $1, pushed_at = $2,
+  repository_project = coalesce($3::text, repository_project),
+  repository_name = coalesce($4::text, repository_name),
+  repository_named_at = case when $4::text is not null then now() else repository_named_at end
+where agent_id = $5 and branch = $6
+  and (repository_id = nullif($7::text, '')
+       or (repository_project = $8::text and repository_name = $9::text
+           and ($7::text = '' or repository_id is null)))
 `
 
-type UpsertAgentBranchParams struct {
-	AgentID      uuid.UUID
-	RepositoryID string
-	Branch       string
-	Sha          *string
-	PushedAt     time.Time
+type UpdateAgentBranchParams struct {
+	Sha               *string
+	PushedAt          time.Time
+	NewProject        *string
+	NewName           *string
+	AgentID           uuid.UUID
+	Branch            string
+	RepositoryID      string
+	RepositoryProject string
+	RepositoryName    string
 }
 
-// The branches agents pushed: AgentBranchRepository of the Java service.
-// Records a push. A later push of the same branch moves its sha and time.
-func (q *Queries) UpsertAgentBranch(ctx context.Context, arg UpsertAgentBranchParams) error {
-	_, err := q.db.Exec(ctx, upsertAgentBranch,
-		arg.AgentID,
-		arg.RepositoryID,
-		arg.Branch,
+// The branches agents pushed: AgentBranchRepository of the Java service. agents.sql says how a repository
+// is found.
+// A later push of the same branch moves its sha and time, and brings the repository's name of today.
+func (q *Queries) UpdateAgentBranch(ctx context.Context, arg UpdateAgentBranchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateAgentBranch,
 		arg.Sha,
 		arg.PushedAt,
+		arg.NewProject,
+		arg.NewName,
+		arg.AgentID,
+		arg.Branch,
+		arg.RepositoryID,
+		arg.RepositoryProject,
+		arg.RepositoryName,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

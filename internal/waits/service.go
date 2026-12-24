@@ -425,13 +425,13 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	}
 	s.addName(eventOf(d.Selection))
 	s.log().Info("an agent waits", "agent", agentID, "label", label, "wait", id)
-	ids := agentIDs{agentID: agent.ID.String(), workID: deref(agent.WorkID), repositoryID: agent.RepositoryID,
-		projectID: s.projectOf(ctx, agent.RepositoryID)}
+	ids := agentIDs{agentID: agent.ID.String(), workID: deref(agent.WorkID), repositoryID: deref(agent.RepositoryID),
+		projectID: s.projectOf(ctx, agent.Repository().Key()), rowTwins: twinsOf(agent)}
 	if agent.WorkspaceID != nil {
 		ids.workspaceID = ptr(itoa(*agent.WorkspaceID))
 	}
 	s.publish(ctx, eventstream.Event{Name: NameAgentWaitOpened, OccurredAt: declaredAt, Payload: agentWaitOpened{
-		AgentID: ids.agentID, WorkID: ids.workID, WorkspaceID: ids.workspaceID, RepositoryID: ids.repositoryID,
+		rowTwins: ids.rowTwins, AgentID: ids.agentID, WorkID: ids.workID, WorkspaceID: ids.workspaceID, RepositoryID: ids.repositoryID,
 		ProjectID: ids.projectID, WaitID: id.String(), Label: label, EventName: eventOf(d.Selection),
 		SubjectKind: subject.Kind, SubjectRef: subject.Ref, TargetStates: subject.TargetStates}})
 	if looksUp(subject.Kind) {
@@ -520,7 +520,7 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 	}
 	projectID := deref(agent.ProjectID)
 	if projectID == "" {
-		projectID = s.projectOf(ctx, agent.RepositoryID)
+		projectID = s.projectOf(ctx, agent.Repository().Key())
 	}
 	slug := deref(agent.ProjectSlug)
 	switch {
@@ -606,7 +606,7 @@ func (p project) has(slug *string, id *uuid.UUID) bool {
 }
 
 func (p project) hasDesk(w store.AgentWait) bool {
-	return w.DeskProjectID != nil && p.has(w.ProjectSlug, w.DeskProjectID)
+	return w.IsDesk() && p.has(w.ProjectSlug, w.DeskProjectID)
 }
 
 // --- the desk's APIs (qits-1618) -----------------------------------------------------------
@@ -799,7 +799,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		s.resolveSubject(ctx, id, micros(s.now()))
 	}
 	if s.isOpen(ctx, id) {
-		s.relayItem(ctx, workQualifiedID, workID, CauseWait)
+		s.relayItem(ctx, workQualifiedID, workID.String(), CauseWait)
 		s.catchUp(ctx, id, d.Selection, declaredAt, d.join)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, id)
@@ -874,15 +874,15 @@ func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, pro
 		s.refreshNames(ctx)
 		s.log().Info("a project agent cancelled its wait", "agent", subject, "wait", waitID)
 		s.announceClosed(ctx, projectAgentClosedEvent(*closed), closed.ID)
-		s.relayItem(ctx, *closed.WorkQualifiedID, *closed.WorkID, CauseCancelled)
+		s.relayItem(ctx, *closed.WorkQualifiedID, closed.Item(), CauseCancelled)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, waitID)
 }
 
 // relayItem relays a work item's project-agent waits: while any is OPEN,
 // waiting with cause Wait and their labels; once none is, not waiting with
-// the close's cause.
-func (s *Service) relayItem(ctx context.Context, qualifiedID string, workID uuid.UUID, cause string) {
+// the close's cause. workID names the item to qits-projects, by either id.
+func (s *Service) relayItem(ctx context.Context, qualifiedID, workID, cause string) {
 	open, err := s.q.ListOpenProjectAgentWaitsOnItem(ctx, store.ListOpenProjectAgentWaitsOnItemParams{QualifiedID: qualifiedID})
 	if err != nil {
 		s.log().Warn("a work item's waits could not be read; not relayed", "work", qualifiedID, "error", err)
@@ -890,14 +890,14 @@ func (s *Service) relayItem(ctx context.Context, qualifiedID string, workID uuid
 	}
 	now := s.now()
 	if len(open) == 0 {
-		s.relay(ctx, workID.String(), false, cause, nil, nil, now)
+		s.relay(ctx, workID, false, cause, nil, nil, now)
 		return
 	}
 	labels := make([]string, len(open))
 	for i, w := range open {
 		labels[i] = w.Label
 	}
-	s.relay(ctx, workID.String(), true, CauseWait, ptr(bounded(strings.Join(labels, "; "), 4*maxLabel)), nil, now)
+	s.relay(ctx, workID, true, CauseWait, ptr(bounded(strings.Join(labels, "; "), 4*maxLabel)), nil, now)
 }
 
 // --- closing --------------------------------------------------------------------------------
@@ -913,7 +913,7 @@ func (s *Service) close(w *store.AgentWait, state string, eventID *string) {
 func (s *Service) closeRecorded(w *store.AgentWait, state string, eventID, turn *string) {
 	s.close(w, state, eventID)
 	w.ClosedEventID = ptr(uuid.Must(uuid.NewV7()))
-	if w.DeskProjectID != nil {
+	if w.IsDesk() {
 		w.ClosedTurn = turn
 	}
 }
@@ -947,7 +947,7 @@ type placed struct {
 	workspaceID  *int64
 }
 
-func placedOfRow(a store.AgentWorktree) placed { return placed{a.RepositoryID, a.WorkspaceID} }
+func placedOfRow(a store.AgentWorktree) placed { return placed{a.Repository().Key(), a.WorkspaceID} }
 
 // closeMatched closes the OPEN, locked wait MATCHED with turn as its wake.
 // eventID is nil for a lookup.
@@ -968,19 +968,19 @@ func (s *Service) closeBroken(ctx context.Context, q *store.Queries, w *store.Ag
 func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.AgentWait, state string, eventID *string,
 	turn, cause string, c *closing, reason *string) error {
 	c.closed++
-	if w.DeskProjectID != nil || w.ProjectAgentSubject != nil {
+	if w.IsDesk() || w.ProjectAgentSubject != nil {
 		s.closeRecorded(w, state, eventID, &turn)
 		if err := writeWait(ctx, q, *w); err != nil {
 			return err
 		}
-		if w.DeskProjectID != nil {
+		if w.IsDesk() {
 			c.deskClosed = append(c.deskClosed, *w)
 		} else {
 			c.projectAgentClosed = append(c.projectAgentClosed, *w)
 			if agent, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(*w), w.ClosedEventID); err != nil {
 				return err
 			} else if agent != nil {
-				c.woken = append(c.woken, woken{agent.ID, deref(agent.WorkID), agent.SessionID, cause})
+				c.woken = append(c.woken, woken{agent.ID, agent.Item(), agent.SessionID, cause})
 			}
 		}
 		return nil
@@ -1004,7 +1004,7 @@ func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.Agen
 		c.closedFor = append(c.closedFor, p)
 	}
 	if agent != nil {
-		c.woken = append(c.woken, woken{agent.ID, deref(agent.WorkID), agent.SessionID, cause})
+		c.woken = append(c.woken, woken{agent.ID, agent.Item(), agent.SessionID, cause})
 	}
 	return nil
 }
@@ -1081,7 +1081,7 @@ func (s *Service) relayItems(ctx context.Context, closed []store.AgentWait) {
 		causes[*w.WorkQualifiedID] = causeOf(w.State)
 	}
 	for _, w := range order {
-		s.relayItem(ctx, *w.WorkQualifiedID, *w.WorkID, causes[*w.WorkQualifiedID])
+		s.relayItem(ctx, *w.WorkQualifiedID, w.Item(), causes[*w.WorkQualifiedID])
 	}
 }
 
@@ -1129,19 +1129,19 @@ func (s *Service) Sweep(ctx context.Context) {
 		}
 		for _, w := range expired {
 			turn := timedOutTurn(w)
-			if w.DeskProjectID != nil || w.ProjectAgentSubject != nil {
+			if w.IsDesk() || w.ProjectAgentSubject != nil {
 				s.closeRecorded(&w, store.WaitTimedOut, nil, &turn)
 				if err := writeWait(ctx, q, w); err != nil {
 					return err
 				}
-				if w.DeskProjectID != nil {
+				if w.IsDesk() {
 					c.deskClosed = append(c.deskClosed, w)
 				} else {
 					c.projectAgentClosed = append(c.projectAgentClosed, w)
 					if a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(w), w.ClosedEventID); err != nil {
 						return err
 					} else if a != nil {
-						timedOut = append(timedOut, woken{a.ID, deref(a.WorkID), a.SessionID, CauseTimedOut})
+						timedOut = append(timedOut, woken{a.ID, a.Item(), a.SessionID, CauseTimedOut})
 					}
 				}
 				s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
@@ -1162,7 +1162,7 @@ func (s *Service) Sweep(ctx context.Context) {
 				c.closedFor = append(c.closedFor, p)
 			}
 			if a != nil {
-				timedOut = append(timedOut, woken{a.ID, deref(a.WorkID), a.SessionID, CauseTimedOut})
+				timedOut = append(timedOut, woken{a.ID, a.Item(), a.SessionID, CauseTimedOut})
 			}
 			s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
 		}
@@ -1242,7 +1242,7 @@ func (s *Service) announceUnannounced(ctx context.Context) {
 	}
 	for _, w := range rows {
 		switch {
-		case w.DeskProjectID != nil:
+		case w.IsDesk():
 			s.announceClosed(ctx, deskClosedEvent(w), w.ID)
 		case w.ProjectAgentSubject != nil:
 			s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
@@ -1283,10 +1283,10 @@ func (s *Service) relayWaits(ctx context.Context, a *store.AgentWorktree, cause 
 	if on != nil {
 		cause = CauseWait
 	}
-	if a.WorkID == nil || *a.WorkID == "" {
+	if a.Item() == "" {
 		return
 	}
-	s.relay(ctx, *a.WorkID, a.WaitingSince != nil, cause, on, a.SessionID, s.now())
+	s.relay(ctx, a.Item(), a.WaitingSince != nil, cause, on, a.SessionID, s.now())
 }
 
 func (s *Service) relay(ctx context.Context, workID string, waiting bool, cause string, on, sessionID *string, at time.Time) {
@@ -1445,7 +1445,7 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 			}
 			sel, why := storedSelection(w.Selection)
 			dirty := false
-			if w.DeskProjectID == nil {
+			if !w.IsDesk() {
 				if changed := s.recordSubjectState(&w, sel, name, occurredAt, event.technical); changed != nil {
 					dirty = true
 					if w.AgentID != nil {
@@ -1544,7 +1544,7 @@ func ownComment(w store.AgentWait, name string, tree any) bool {
 			return true
 		}
 	}
-	if w.DeskProjectID == nil && w.AgentID != nil {
+	if !w.IsDesk() && w.AgentID != nil {
 		author, ok := text(obj, "author")
 		return ok && author == w.AgentID.String()
 	}
@@ -2100,7 +2100,7 @@ func projectAgentJoinedTurn(w store.AgentWait, j joined) string {
 }
 
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
-	return store.UpdateAgentParams{WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+	return store.UpdateAgentParams{WorkspaceID: a.WorkspaceID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch, Harness: a.Harness,
 		State: a.State, RunState: a.RunState, SessionID: a.SessionID, CommandID: a.CommandID, EntityTitle: a.EntityTitle,
 		EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked, BlockSource: a.BlockSource, BlockAuthor: a.BlockAuthor,

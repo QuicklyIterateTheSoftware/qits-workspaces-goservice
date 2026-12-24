@@ -352,7 +352,7 @@ func TestCleanupKeepsABranchWhoseMirrorCouldNotBeRefreshed(t *testing.T) {
 	}
 	f.server.Mirrors = mirrors
 	ctx := context.Background()
-	if commit, err := f.server.CanCleanup(ctx, repoID, "merged-work", "master"); err != nil || commit != bt.Sha(t, f.bare, "merged-work") {
+	if commit, err := f.server.CanCleanup(ctx, store.Repository{RepositoryID: repoID}, "merged-work", "master"); err != nil || commit != bt.Sha(t, f.bare, "merged-work") {
 		t.Fatalf("a merged branch: %q %v", commit, err)
 	}
 	bt.CommitOn(t, f.bare, "merged-work", "master", "late.txt", "pushed after the refresh\n")

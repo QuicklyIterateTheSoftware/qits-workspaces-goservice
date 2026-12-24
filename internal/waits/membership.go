@@ -284,6 +284,6 @@ func (s *Service) endMembershipOfItem(ctx context.Context, item workids.Ref) err
 		s.log().Info("a dropped item's branch wait was cancelled", "work", item, "wait", w.ID)
 		s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
 	}
-	s.relayItem(ctx, *closed[0].WorkQualifiedID, *closed[0].WorkID, CauseCancelled)
+	s.relayItem(ctx, *closed[0].WorkQualifiedID, closed[0].Item(), CauseCancelled)
 	return nil
 }

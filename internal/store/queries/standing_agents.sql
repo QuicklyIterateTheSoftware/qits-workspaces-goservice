@@ -3,10 +3,13 @@
 -- name: InsertStandingAgent :one
 insert into agent_worktree (
   id, repository_id, kind, project_id, project_slug, agent_name, surface, description,
-  harness, state, run_state, created_at, queued_at
+  harness, state, run_state, created_at, queued_at,
+  repository_project, repository_name, repository_named_at
 ) values (
-  @id, @repository_id, 'STANDING', @project_id, @project_slug, @agent_name, @surface, @description,
-  @harness, 'ACTIVE', 'QUEUED', @created_at, @queued_at
+  @id, nullif(@repository_id::text, ''), 'STANDING', @project_id, @project_slug, @agent_name, @surface, @description,
+  @harness, 'ACTIVE', 'QUEUED', @created_at, @queued_at,
+  sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+  case when sqlc.narg(repository_name)::text is not null then now() end
 )
 returning *;
 
@@ -36,7 +39,10 @@ update agent_worktree set
   project_slug = @project_slug,
   surface = @surface,
   description = @description,
-  repository_id = @repository_id
+  repository_id = nullif(@repository_id::text, ''),
+  repository_project = sqlc.narg(repository_project)::text,
+  repository_name = sqlc.narg(repository_name)::text,
+  repository_named_at = case when sqlc.narg(repository_name)::text is not null then now() end
 where id = @id;
 
 -- name: LockStandingReconcile :exec

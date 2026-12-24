@@ -440,7 +440,7 @@ func (a API) boundAgent(ctx context.Context, raw string) (uuid.UUID, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return id, nil
 	}
-	if err == nil && !desk.InProject(ctx, a.projectOfRepository(ctx, row.RepositoryID)) {
+	if err == nil && !desk.InProject(ctx, a.projectOfRepository(ctx, row.Repository().Key())) {
 		err = calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	}
 	return id, err
@@ -467,7 +467,7 @@ func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
 	if a.ProjectID != nil {
 		return *a.ProjectID
 	}
-	return ofRepository(a.RepositoryID)
+	return ofRepository(a.Repository().Key())
 }
 
 // readableAgent is the id of an agent whose sessions the caller may read: any agent for admin,
@@ -505,7 +505,7 @@ func (a API) readableAgents(ctx context.Context, id int64) ([]store.AgentWorktre
 		}
 		return project
 	}
-	if !desk.InProject(ctx, ofRepository(row.RepositoryID)) {
+	if !desk.InProject(ctx, ofRepository(row.Repository().Key())) {
 		return nil, errOtherSessions
 	}
 	own := []store.AgentWorktree{}

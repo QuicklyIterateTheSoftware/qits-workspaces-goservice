@@ -15,7 +15,7 @@ update workspace set
   preamble = coalesce($1::text, preamble),
   result = coalesce($2::text, result)
 where id = $3
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at
 `
 
 type UpdateWorkspaceNarrativeParams struct {
@@ -56,6 +56,9 @@ func (q *Queries) UpdateWorkspaceNarrative(ctx context.Context, arg UpdateWorksp
 		&i.DaemonApiToken,
 		&i.ProjectAgents,
 		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
 	)
 	return i, err
 }

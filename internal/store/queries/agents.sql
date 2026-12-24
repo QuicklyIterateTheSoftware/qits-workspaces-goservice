@@ -4,6 +4,9 @@
 -- A work item is found by its qualified id (workids.Ref, qits-4935). work_id, its UUID, decides only for a
 -- row whose qualified id is not filled yet, so that such a row is never "no agent", and for a caller that
 -- knows the UUID alone.
+--
+-- A repository is found by its UUID, as its name can change; by its project and name a row without the UUID,
+-- and every row for a caller that knows the name alone (store.Repository).
 
 -- name: InsertAgent :one
 -- AgentService.create: a new ACTIVE, QUEUED agent. uq_agent_worktree_active_work refuses a second
@@ -11,11 +14,14 @@
 insert into agent_worktree (
   id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness,
   pending_text, git_refs, entity_title, entity_status, entity_blocked, block_source, block_author,
-  blocked_at, created_at, queued_at, causation_id, work_qualified_id
+  blocked_at, created_at, queued_at, causation_id, work_qualified_id,
+  repository_project, repository_name, repository_named_at
 ) values (
-  @id, @repository_id, @work_id, @entity_id, @ticket_id, @epic_id, @wrapper_branch, @harness,
+  @id, nullif(@repository_id::text, ''), @work_id, @entity_id, @ticket_id, @epic_id, @wrapper_branch, @harness,
   @pending_text, @git_refs, @entity_title, @entity_status, @entity_blocked, @block_source,
-  @block_author, @blocked_at, @created_at, @queued_at, @causation_id, @work_qualified_id
+  @block_author, @blocked_at, @created_at, @queued_at, @causation_id, @work_qualified_id,
+  sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+  case when sqlc.narg(repository_name)::text is not null then now() end
 )
 returning *;
 
@@ -28,10 +34,9 @@ select * from agent_worktree where id = $1 for update;
 
 -- name: UpdateAgent :execrows
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
--- does. Read the row with LockAgent first. The readable ids of V0016 are left alone too.
+-- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too.
 update agent_worktree set
   workspace_id = @workspace_id,
-  repository_id = @repository_id,
   work_id = @work_id,
   entity_id = @entity_id,
   ticket_id = @ticket_id,
@@ -87,6 +92,11 @@ update agent_worktree set
   description = @description
 where id = @id;
 
+-- name: AreWorkIDsMissing :one
+-- Whether an agent holds its item by the qualified id alone, so that a caller that knows only the item's
+-- UUID may miss it (V0022).
+select exists (select 1 from agent_worktree where kind = 'WORK' and state <> 'REMOVED' and work_id is null);
+
 -- name: FindActiveAgentByWork :one
 -- The ACTIVE agent of a work item (at most one).
 select * from agent_worktree
@@ -124,7 +134,7 @@ order by created_at desc;
 -- name: FindWorkIDByQualifiedID :one
 -- The UUID of the item with this qualified id, as qits-projects said it for an agent's row.
 select work_id::text from agent_worktree
-where kind = 'WORK' and work_qualified_id = @qualified_id::text
+where kind = 'WORK' and work_qualified_id = @qualified_id::text and work_id is not null
 limit 1;
 
 -- name: ListAgentsByWorkspace :many
@@ -166,7 +176,10 @@ select * from agent_worktree where state = 'OBSOLETE' and kind = 'WORK' order by
 
 -- name: ListActiveAgentsByWrapperBranch :many
 select * from agent_worktree
-where repository_id = $1 and wrapper_branch = $2 and state = 'ACTIVE'
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+  and wrapper_branch = @branch::text and state = 'ACTIVE'
 order by created_at;
 
 -- name: ListActiveAgentsByEntityStatus :many

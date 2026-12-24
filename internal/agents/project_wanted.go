@@ -30,9 +30,11 @@ const projectWantedBy = "qits-projects"
 // list, so one it leaves out is removed.
 type ProjectAgents struct {
 	ProjectSlug string
-	// RepositoryID is the project's wrapper, whose checkout they read.
+	// RepositoryID is the project's wrapper, whose checkout they read: its UUID, or <project>/<name>.
 	RepositoryID string
 	Agents       []ProjectAgent
+
+	repository store.Repository
 }
 
 // ProjectAgent is one agent a project wants.
@@ -96,8 +98,8 @@ func (w ProjectAgents) check() error {
 }
 
 // technicalTokens puts the UUIDs into the tokens of want, which is what they are minted with. The
-// project may name itself by its slug and an item by qits-123: an item that a known agent holds has its
-// UUID there, any other is looked up. An item that is of another project, that is not there or that
+// project may name itself by its slug and an item by qits-123: an item that a known agent holds is as it
+// is there, any other is looked up. An item that is of another project, that is not there or that
 // cannot be looked up refuses the whole statement, before anything of it is done.
 func (s *Service) technicalTokens(ctx context.Context, project projectRef, known []store.AgentWorktree, want *ProjectAgents) error {
 	want.Agents = slices.Clone(want.Agents)
@@ -114,7 +116,7 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 		}
 		if q := workids.Qualified(ref); q != "" {
 			if k := slices.IndexFunc(known, func(row store.AgentWorktree) bool {
-				return deref(row.TokenEntityQualifiedID) == q && uuidShaped.MatchString(deref(row.TokenEntity))
+				return deref(row.TokenEntityQualifiedID) == q && (row.TokenEntity == nil || uuidShaped.MatchString(*row.TokenEntity))
 			}); k >= 0 {
 				a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(deref(known[k].TokenEntity)), q
 				continue
@@ -139,10 +141,10 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 }
 
 // tokenContext is a token's context with the project named by its UUID, whichever id names it. A
-// refinement session's is its room.
+// refinement session's is its room. No context is the project too: a row may leave it out (V0022).
 func tokenContext(kind, context string, project projectRef) string {
 	c := strings.TrimSpace(context)
-	if kind != kindRefinement && (strings.EqualFold(c, project.slug) || strings.EqualFold(c, project.id)) {
+	if kind != kindRefinement && (c == "" || strings.EqualFold(c, project.slug) || strings.EqualFold(c, project.id)) {
 		return project.id
 	}
 	return c
@@ -169,12 +171,16 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if err := want.check(); err != nil {
 		return nil, err
 	}
-	owner, found, err := s.ProjectOfRepository(ctx, want.RepositoryID)
+	repo, found, err := s.Repositories.Find(ctx, want.RepositoryID)
 	if err != nil {
 		return nil, err
 	}
-	if !found || !strings.EqualFold(owner, projectID) {
+	if !found || !strings.EqualFold(repo.ProjectID, projectID) {
 		return nil, badRequest("The repository " + want.RepositoryID + " is not one of the project's")
+	}
+	want.repository = repo.Ref()
+	if id := store.RepositoryID(want.RepositoryID); id != "" {
+		want.repository.RepositoryID = id // as it was sent
 	}
 	projectID, want.ProjectSlug = strings.ToLower(projectID), strings.ToLower(strings.TrimSpace(want.ProjectSlug))
 	project := projectRef{slug: want.ProjectSlug, id: projectID}
@@ -212,7 +218,7 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 		s.removeProjectAgent(ctx, a)
 	}
 	if len(want.Agents) == 0 {
-		s.stopProjectSlot(ctx, want.RepositoryID)
+		s.stopProjectSlot(ctx, want.repository)
 	}
 	// Read before the scheduler is woken, so the answer is what the statement made of them.
 	out, err := s.ProjectAgentsOf(ctx, projectID)
@@ -228,7 +234,7 @@ func (s *Service) projectAgents(ctx context.Context, p projectRef) ([]store.Agen
 // knows by another slug: the agents are found by the slug, so it would remove the other project's.
 func (s *Service) slugIsOf(ctx context.Context, project projectRef, rows []store.AgentWorktree) error {
 	for _, a := range rows {
-		if !strings.EqualFold(deref(a.ProjectID), project.id) {
+		if a.ProjectID != nil && !strings.EqualFold(*a.ProjectID, project.id) {
 			return badRequest("The slug " + cut(project.slug, 100) + " is another project's")
 		}
 	}
@@ -268,8 +274,9 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 
 func (s *Service) insertProjectAgent(ctx context.Context, projectID string, want ProjectAgents, w ProjectAgent) error {
 	now := s.now()
-	a, err := s.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.RepositoryID,
-		ProjectID: &projectID, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
+	repoProject, repoName := want.repository.Names()
+	a, err := s.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.repository.RepositoryID,
+		RepositoryProject: repoProject, RepositoryName: repoName, ProjectID: &projectID, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
 		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: store.HarnessClaude,
@@ -294,10 +301,11 @@ func startState(wanted string) string {
 
 func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a store.AgentWorktree, want ProjectAgents, w ProjectAgent) error {
 	newToken, newItem := tokenChange(a, w.Token, project)
-	if newToken || a.RepositoryID != want.RepositoryID || deref(a.ProjectSlug) != want.ProjectSlug || deref(a.Surface) != w.Surface ||
+	if newToken || !a.Repository().Is(want.repository) || deref(a.ProjectSlug) != want.ProjectSlug || deref(a.Surface) != w.Surface ||
 		deref(a.Description) != strings.TrimSpace(w.Description) || (a.TokenEntityQualifiedID == nil && w.Token.entityQualifiedID != "") {
-		if _, err := s.q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{ID: a.ID, RepositoryID: want.RepositoryID,
-			ProjectSlug: &want.ProjectSlug, Surface: &w.Surface, Description: trimmed(&w.Description), TokenKind: &w.Token.Kind,
+		repoProject, repoName := want.repository.Names()
+		if _, err := s.q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{ID: a.ID, RepositoryID: want.repository.RepositoryID,
+			RepositoryProject: repoProject, RepositoryName: repoName, ProjectSlug: &want.ProjectSlug, Surface: &w.Surface, Description: trimmed(&w.Description), TokenKind: &w.Token.Kind,
 			TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 			TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID), NewItem: newItem, DropToken: newToken}); err != nil {
 			return err
@@ -332,8 +340,8 @@ func (s *Service) removeProjectAgent(ctx context.Context, a store.AgentWorktree)
 
 // stopProjectSlot gives the project workspace's lease back. The row stays,
 // and its volume with it, for the next agent the project wants.
-func (s *Service) stopProjectSlot(ctx context.Context, repositoryID string) {
-	w, err := s.q.FindProjectSlot(ctx, repositoryID)
+func (s *Service) stopProjectSlot(ctx context.Context, repository store.Repository) {
+	w, err := s.q.FindProjectSlot(ctx, store.FindProjectSlotParams(repository))
 	if err != nil || w.LeaseID == nil {
 		if err != nil && !isNoRows(err) {
 			s.warn("stop the project workspace", err)

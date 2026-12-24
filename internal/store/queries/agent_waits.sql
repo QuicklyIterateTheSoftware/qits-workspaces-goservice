@@ -3,7 +3,8 @@
 --
 -- The project of a desk or a project agent is found by its slug, and a work item by its qualified id
 -- (qits-4935), which every wait held for an item has. The UUIDs decide only for a wait whose slug is not
--- filled yet, and for a caller that knows the UUID alone.
+-- filled yet, and for a caller that knows the UUID alone. A wait of neither an agent nor a project agent is
+-- a desk's.
 
 -- name: InsertWait :one
 insert into agent_wait (
@@ -75,7 +76,7 @@ select count(*) from agent_wait where agent_id = @agent_id::uuid and state = 'OP
 -- name: ListWaitsOfDesk :many
 -- A project desk's waits, newest first; a null state is every state.
 select * from agent_wait
-where desk_project_id is not null
+where agent_id is null and project_agent_subject is null
   and (project_slug = nullif(@project_slug::text, '')
        or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)))
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
@@ -83,7 +84,7 @@ order by created_at desc;
 
 -- name: CountOpenWaitsOfDesk :one
 select count(*) from agent_wait
-where desk_project_id is not null and state = 'OPEN'
+where agent_id is null and project_agent_subject is null and state = 'OPEN'
   and (project_slug = nullif(@project_slug::text, '')
        or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)));
 

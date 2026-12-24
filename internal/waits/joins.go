@@ -112,7 +112,7 @@ func (s *Service) announceJoin(ctx context.Context, j joined, occurredAt *time.T
 	lookups := map[string]*Resolved{}
 	var errs []error
 	for _, w := range open {
-		if w.DeskProjectID != nil || occurredBefore(occurredAt, w.CreatedAt) {
+		if w.IsDesk() || occurredBefore(occurredAt, w.CreatedAt) {
 			continue
 		}
 		if w.WaiterSubject != nil && *w.WaiterSubject == j.addedBy {
@@ -222,8 +222,8 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 // projectAgentNoticeEvent is the ProjectAgentWaitNotice of a joined branch.
 func projectAgentNoticeEvent(w store.AgentWait, id uuid.UUID, at time.Time, j joined) eventstream.Event {
 	return eventstream.Event{ID: id.String(), Name: NameProjectAgentWaitNotice, OccurredAt: at,
-		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: w.ProjectAgentProjectID.String(),
-			AgentSubject: deref(w.ProjectAgentSubject), WorkID: w.WorkID.String(), WorkQualifiedID: w.WorkQualifiedID,
+		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: w.HolderProject(),
+			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
 			Label: w.Label, Kind: NoticeJoined, Branch: j.branch, Repository: j.repository,
 			ReleaseRequestID: j.requestID, ReleaseRequestQualifiedID: j.qualifiedID, MatchedEventID: j.eventID}}
 }

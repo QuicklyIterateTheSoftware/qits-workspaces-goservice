@@ -454,7 +454,7 @@ func update(ctx context.Context, q *store.Queries, a store.AgentWorktree) error 
 // Params is the UpdateAgent of the whole row a.
 func Params(a store.AgentWorktree) store.UpdateAgentParams {
 	return store.UpdateAgentParams{
-		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		ID: a.ID, WorkspaceID: a.WorkspaceID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
 		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
 		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,

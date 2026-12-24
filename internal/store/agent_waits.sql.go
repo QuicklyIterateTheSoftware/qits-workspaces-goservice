@@ -25,7 +25,7 @@ func (q *Queries) CountOpenWaitsOfAgent(ctx context.Context, agentID uuid.UUID) 
 
 const countOpenWaitsOfDesk = `-- name: CountOpenWaitsOfDesk :one
 select count(*) from agent_wait
-where desk_project_id is not null and state = 'OPEN'
+where agent_id is null and project_agent_subject is null and state = 'OPEN'
   and (project_slug = nullif($1::text, '')
        or (desk_project_id = $2::uuid and ($1::text = '' or project_slug is null)))
 `
@@ -160,7 +160,8 @@ type InsertWaitParams struct {
 //
 // The project of a desk or a project agent is found by its slug, and a work item by its qualified id
 // (qits-4935), which every wait held for an item has. The UUIDs decide only for a wait whose slug is not
-// filled yet, and for a caller that knows the UUID alone.
+// filled yet, and for a caller that knows the UUID alone. A wait of neither an agent nor a project agent is
+// a desk's.
 func (q *Queries) InsertWait(ctx context.Context, arg InsertWaitParams) (AgentWait, error) {
 	row := q.db.QueryRow(ctx, insertWait,
 		arg.ID,
@@ -594,7 +595,7 @@ func (q *Queries) ListWaitsOfAgent(ctx context.Context, arg ListWaitsOfAgentPara
 
 const listWaitsOfDesk = `-- name: ListWaitsOfDesk :many
 select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
-where desk_project_id is not null
+where agent_id is null and project_agent_subject is null
   and (project_slug = nullif($1::text, '')
        or (desk_project_id = $2::uuid and ($1::text = '' or project_slug is null)))
   and ($3::text is null or state = $3::text)

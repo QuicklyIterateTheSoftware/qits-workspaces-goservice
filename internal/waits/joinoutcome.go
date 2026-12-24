@@ -44,7 +44,7 @@ func account(ctx context.Context, q *store.Queries, waitID uuid.UUID, join *bran
 // answersForJoins tells whether a wait may answer for a join: a desk adds no
 // branch.
 func answersForJoins(w store.AgentWait) bool {
-	return KindOf(w.SubjectKind) == KindBranch && w.DeskProjectID == nil
+	return KindOf(w.SubjectKind) == KindBranch && !w.IsDesk()
 }
 
 // joinsOf are the times the wait accounts for its branch's delivery from, per

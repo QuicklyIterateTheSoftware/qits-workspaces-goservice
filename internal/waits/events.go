@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 )
 
 type agentWaitOpened struct {
+	rowTwins
 	AgentID         string   `json:"agentId"`
 	WorkID          string   `json:"workId,omitempty"`
 	WorkspaceID     *string  `json:"workspaceId,omitempty"`
@@ -39,6 +41,7 @@ type agentWaitOpened struct {
 }
 
 type agentWaitChanged struct {
+	rowTwins
 	AgentID            string  `json:"agentId"`
 	WorkID             string  `json:"workId,omitempty"`
 	WorkspaceID        *string `json:"workspaceId,omitempty"`
@@ -56,6 +59,7 @@ type agentWaitChanged struct {
 }
 
 type agentWaitClosed struct {
+	rowTwins
 	AgentID         string  `json:"agentId"`
 	WorkID          string  `json:"workId,omitempty"`
 	WorkspaceID     *string `json:"workspaceId,omitempty"`
@@ -110,6 +114,20 @@ type projectAgentWaitClosed struct {
 type agentIDs struct {
 	agentID, workID, repositoryID, projectID string
 	workspaceID                              *string
+	rowTwins
+}
+
+// rowTwins are the row's store.Repository.Key and Item: an event's twins are looked up by them, also for
+// a row without the UUIDs.
+type rowTwins struct{ repository, item string }
+
+func twinsOf(a store.AgentWorktree) rowTwins { return rowTwins{a.Repository().Key(), a.Item()} }
+
+func idOrNone(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }
 
 // pending is an announcement about one agent's wait, built from its ids once
@@ -126,7 +144,7 @@ type pending struct {
 func (s *Service) closedEvent(agentID, waitID uuid.UUID, state string, matched *string, label, reason *string) pending {
 	at := s.now()
 	return pending{agentID: agentID, name: NameAgentWaitClosed, at: at, build: func(a agentIDs) any {
-		return agentWaitClosed{AgentID: a.agentID, WorkID: a.workID, WorkspaceID: a.workspaceID,
+		return agentWaitClosed{rowTwins: a.rowTwins, AgentID: a.agentID, WorkID: a.workID, WorkspaceID: a.workspaceID,
 			RepositoryID: a.repositoryID, ProjectID: a.projectID, WaitID: waitID.String(), State: state,
 			MatchedEventID: matched, Label: label, Reason: reason}
 	}}
@@ -142,7 +160,7 @@ func (s *Service) changedEvent(w store.AgentWait, kind string) pending {
 	ref, qid, state := w.SubjectRef, w.SubjectQualifiedID, w.SubjectState
 	waitID := w.ID.String()
 	return pending{agentID: deref2(w.AgentID), name: NameAgentWaitChanged, at: s.now(), build: func(a agentIDs) any {
-		return agentWaitChanged{AgentID: a.agentID, WorkID: a.workID, WorkspaceID: a.workspaceID,
+		return agentWaitChanged{rowTwins: a.rowTwins, AgentID: a.agentID, WorkID: a.workID, WorkspaceID: a.workspaceID,
 			RepositoryID: a.repositoryID, ProjectID: a.projectID, WaitID: waitID, SubjectKind: kind,
 			SubjectRef: ref, SubjectQualifiedID: qid, SubjectState: state, SubjectStateAt: at}
 	}}
@@ -162,7 +180,7 @@ func deskClosedEvent(w store.AgentWait) eventstream.Event {
 		closedAt = *w.ClosedAt
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameDeskWaitClosed, OccurredAt: closedAt,
-		Payload: deskWaitClosed{WaitID: w.ID.String(), ProjectID: w.DeskProjectID.String(), Label: w.Label,
+		Payload: deskWaitClosed{WaitID: w.ID.String(), ProjectID: w.HolderProject(), Label: w.Label,
 			State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Turn: w.ClosedTurn,
 			ClosedAt: javaInstant(closedAt)}}
 }
@@ -182,8 +200,8 @@ func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
 		outcome = w.SubjectState
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameProjectAgentWaitClosed, OccurredAt: closedAt,
-		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: w.ProjectAgentProjectID.String(),
-			AgentSubject: deref(w.ProjectAgentSubject), WorkID: w.WorkID.String(), WorkQualifiedID: w.WorkQualifiedID,
+		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: w.HolderProject(),
+			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
 			Label: w.Label, State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Reason: reason,
 			Outcome: outcome}}
 }
@@ -214,15 +232,15 @@ func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstrea
 	switch p := e.Payload.(type) {
 	case agentWaitOpened:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
 		e.Payload = p
 	case agentWaitChanged:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
 		e.Payload = p
 	case agentWaitClosed:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
 		e.Payload = p
 	case deskWaitClosed:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
@@ -292,8 +310,8 @@ func (s *Service) announceAll(ctx context.Context, ps []pending) {
 			rows[p.agentID] = nil
 			continue
 		}
-		ids := &agentIDs{agentID: a.ID.String(), workID: deref(a.WorkID), repositoryID: a.RepositoryID,
-			projectID: s.projectOf(ctx, a.RepositoryID)}
+		ids := &agentIDs{agentID: a.ID.String(), workID: deref(a.WorkID), repositoryID: deref(a.RepositoryID),
+			projectID: s.projectOf(ctx, a.Repository().Key()), rowTwins: twinsOf(a)}
 		if a.WorkspaceID != nil {
 			ids.workspaceID = ptr(itoa(*a.WorkspaceID))
 		}

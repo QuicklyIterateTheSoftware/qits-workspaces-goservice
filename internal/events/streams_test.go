@@ -41,11 +41,11 @@ const otherRepo = "00000000-0000-4000-8000-0000000000ee"
 func (workspaces) GetWorkspace(_ context.Context, id int64) (store.Workspace, error) {
 	switch id {
 	case 1:
-		return store.Workspace{ID: 1, RepositoryID: lt.RepoID, Status: store.WorkspaceActive}, nil
+		return store.Workspace{ID: 1, RepositoryID: ptrTo(lt.RepoID), Status: store.WorkspaceActive}, nil
 	case 2:
-		return store.Workspace{ID: 2, RepositoryID: otherRepo, Status: store.WorkspaceActive}, nil
+		return store.Workspace{ID: 2, RepositoryID: ptrTo(otherRepo), Status: store.WorkspaceActive}, nil
 	case 3:
-		return store.Workspace{ID: 3, RepositoryID: lt.RepoID, Status: store.WorkspaceIntegrated}, nil
+		return store.Workspace{ID: 3, RepositoryID: ptrTo(lt.RepoID), Status: store.WorkspaceIntegrated}, nil
 	}
 	return store.Workspace{}, pgx.ErrNoRows
 }
@@ -371,3 +371,5 @@ func TestTheStreamsBindTheDesk(t *testing.T) {
 		t.Fatalf("a registry that does not answer: %d", s.res.StatusCode)
 	}
 }
+
+func ptrTo(s string) *string { return &s }

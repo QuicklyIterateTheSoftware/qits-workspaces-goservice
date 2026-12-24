@@ -172,7 +172,7 @@ func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 		uuid.New(), session, item(1), uuid.New(), item(2))
 
 	f := e.filler()
-	want := map[string][2]int64{"agent_item": {2, 0}, "refinement_item": {1, 0}, "claim_item": {1, 0}, "wait_project": {3, 0}, "wait_subject": {1, 0}}
+	want := map[string][2]int64{"agent_repository": {3, 0}, "agent_item": {2, 0}, "refinement_item": {1, 0}, "claim_item": {1, 0}, "wait_project": {3, 0}, "wait_subject": {1, 0}}
 	got := e.count(f)
 	for what, n := range want {
 		if got[what] != n || len(got) != len(want) {

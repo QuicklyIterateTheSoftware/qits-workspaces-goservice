@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"strings"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -20,6 +21,11 @@ func (a API) putProjectAgents(ctx context.Context, call apigen.PutProjectAgentsC
 	b, err := calls.Body(bodies, call.Body)
 	if err != nil {
 		return none, err
+	}
+	if strings.TrimSpace(b.RepositoryID) == "" && strings.TrimSpace(b.ProjectSlug) != "" && strings.TrimSpace(b.RepositoryName) != "" {
+		if b.RepositoryID, err = repositoryKey("", b.ProjectSlug, b.RepositoryName); err != nil {
+			return none, err
+		}
 	}
 	want := agents.ProjectAgents{ProjectSlug: b.ProjectSlug, RepositoryID: b.RepositoryID}
 	for _, w := range b.Agents {

@@ -257,11 +257,11 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 			return AdhocAgent{}, badRequest("Work item " + item.QualifiedID + " is not of the project " + proj.Slug + ".")
 		}
 	}
-	repositoryID, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+	repository, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
 	if err != nil {
 		return AdhocAgent{}, projectsAway(err)
 	}
-	if repositoryID == "" {
+	if repository.RepositoryID == "" {
 		return AdhocAgent{}, notFound("The project " + proj.Slug + " has no wrapper repository " + proj.Slug + "-" + proj.Slug + ".")
 	}
 
@@ -274,7 +274,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	var w store.Workspace
 	fresh := trimSpace(r.Workspace) == ""
 	if fresh {
-		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repositoryID, r.Leader, r.Admin)
+		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Leader, r.Admin)
 	} else {
 		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Leader)
 	}
@@ -286,7 +286,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 			s.warn("undo an ad-hoc workspace", s.Lifecycle.DiscardAdhoc(context.WithoutCancel(ctx), w.ID, "Its agent could not be created."))
 		}
 	}
-	if w.RepositoryID != repositoryID {
+	if !w.Repository().Is(repository) {
 		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.Slug+".")
 	}
 	// They share a container, so one could read the other's token.
@@ -302,7 +302,9 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		return AdhocAgent{}, err
 	}
 	now := s.now()
-	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repositoryID,
+	repoProject, repoName := repository.Names()
+	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repository.RepositoryID,
+		RepositoryProject: repoProject, RepositoryName: repoName,
 		ProjectID: &proj.ID, ProjectSlug: &proj.Slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
 		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
 	if item.ID != "" {
@@ -545,7 +547,7 @@ func (s *Service) removeAdhocWorkspace(ctx context.Context, w store.Workspace) e
 		return err
 	}
 	s.log().Info("an ad-hoc workspace was removed: no agent left in it", "workspace", w.ID)
-	s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.RepositoryID, lifecycle.RemovedNoAgentLeft)
+	s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)
 	return nil
 }
 
@@ -631,7 +633,7 @@ func (s *Service) driveAdhoc(ctx context.Context, a store.AgentWorktree, w *stor
 			s.mu.Unlock()
 			return update(ctx, q, row)
 		}))
-		s.changed(a.RepositoryID, &w.ID, TopicAgents)
+		s.changed(a.Repository().Key(), &w.ID, TopicAgents)
 	}
 	return false
 }
@@ -686,8 +688,8 @@ func (s *Service) adhocStopped(ctx context.Context, a store.AgentWorktree, why s
 	}
 	s.forget(a.ID)
 	s.audit(a, "stopped: "+why, "their machine", store.RunRunning, a.RunState)
-	s.announce(ctx, EventStopped, s.now(), a.RepositoryID, "", &Stopped{AgentID: a.ID.String(),
-		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: provisionFailedBy, Previous: store.RunRunning})
+	s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), "", &Stopped{AgentID: a.ID.String(),
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: store.RunRunning})
 	s.settled(ctx, a)
 	s.Kick()
 }
@@ -724,7 +726,7 @@ func (s *Service) reconcileAdhocClaims(ctx context.Context) {
 	}
 	for _, a := range rows {
 		s.sessionNameDue(a.ID) // makes good what a missed event or a failed read left
-		if _, err := s.settleStandingClaims(ctx, a, deref(a.ProjectID), deref(a.AgentName)); err != nil {
+		if _, err := s.settleStandingClaims(ctx, a, a.Project(), deref(a.AgentName)); err != nil {
 			s.log().Warn("ad-hoc agent claim settle failed", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue
 		}
@@ -758,7 +760,7 @@ func (s *Service) adhocWork(ctx context.Context, a store.AgentWorktree) (id, qua
 	if err != nil || len(open) != 1 {
 		return "", ""
 	}
-	return open[0].EntityID, open[0].QualifiedID
+	return deref(open[0].EntityID), open[0].QualifiedID
 }
 
 func (s *Service) adhocByID(ctx context.Context, id uuid.UUID) (AdhocAgent, error) {

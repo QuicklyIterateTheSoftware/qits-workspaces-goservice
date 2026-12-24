@@ -1,44 +1,62 @@
 -- The workspace rows: WorkspaceRepository of the Java service, and the row reads and writes its
 -- services make through Hibernate. A workspace is soft-deleted: a resolved row stays.
+-- agents.sql says how a repository is found.
 
 -- name: InsertSlot :one
 -- WorkspaceService.createSlot: a new ACTIVE, STOPPED slot named after its own id (`ws-<id>`).
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, causation_id)
-select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED',
-       sqlc.narg(causation_id)::uuid
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, causation_id,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED',
+       sqlc.narg(causation_id)::uuid,
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
 from next
 returning *;
 
 -- name: InsertStandingSlot :one
 -- A dedicated ACTIVE, STOPPED slot for a standing project agent (qits-4213).
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, standing, causation_id)
-select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
-       sqlc.narg(causation_id)::uuid
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, standing, causation_id,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED', true,
+       sqlc.narg(causation_id)::uuid,
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
 from next
 returning *;
 
 -- name: InsertProjectSlot :one
 -- The ACTIVE, STOPPED workspace a project's agents share (qits-4851); a repository has one.
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, project_agents, causation_id)
-select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
-       sqlc.narg(causation_id)::uuid
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, project_agents, causation_id,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED', true,
+       sqlc.narg(causation_id)::uuid,
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
 from next
 returning *;
 
 -- name: FindProjectSlot :one
 -- The ACTIVE workspace the project agents of a repository share.
 select * from workspace
-where repository_id = sqlc.arg(repository_id)::varchar and status = 'ACTIVE' and project_agents;
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+  and status = 'ACTIVE' and project_agents
+order by id
+limit 1;
 
 -- name: InsertAdhocSlot :one
 -- An ACTIVE, STOPPED workspace that runs on its leader's own machine (qits-4755).
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
-insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id, admin_agents)
-select next.id, 'ws-' || next.id, sqlc.arg(repository_id)::varchar, 'ACTIVE', 'STOPPED', true,
-       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid, sqlc.arg(admin_agents)::boolean
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, leader, causation_id, admin_agents,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED', true,
+       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid, sqlc.arg(admin_agents)::boolean,
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
 from next
 returning *;
 
@@ -91,12 +109,20 @@ select * from workspace where id = $1 and status = 'ACTIVE';
 select * from workspace where id = any(@ids::bigint[]) and status = 'ACTIVE' order by id;
 
 -- name: ListActiveWorkspacesByRepository :many
-select * from workspace where repository_id = $1 and status = 'ACTIVE' order by id;
+select * from workspace
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+  and status = 'ACTIVE'
+order by id;
 
 -- name: FindActiveWorkspaceByLabel :one
 -- The ACTIVE row with this label in the repository. The label is not the identity: prefer the id.
 select * from workspace
-where repository_id = $1 and workspace_id = $2 and status = 'ACTIVE'
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+  and workspace_id = @workspace_id::text and status = 'ACTIVE'
 order by id
 limit 1;
 
@@ -106,7 +132,11 @@ select * from workspace where status = 'ACTIVE' order by id;
 
 -- name: ListWorkspacesByRepository :many
 -- Every row of a repository, ACTIVE and resolved, newest first: the history.
-select * from workspace where repository_id = $1 order by id desc;
+select * from workspace
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+order by id desc;
 
 -- name: LiveWorkspaceTokenIDs :many
 -- The token ids an ACTIVE row holds for a container, which the commission reconcile keeps: a row

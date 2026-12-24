@@ -180,7 +180,7 @@ func (c *TokenClient) log() *slog.Logger {
 
 // RepositoryClient reads the repository rows at the githost
 // (GET /githost/api/repository-records/{id} and
-// GET /githost/api/projects/{project}/repositories, qits-3383). qits-projects
+// GET /githost/api/projects/{project}/repositories[/{name}], qits-3383). qits-projects
 // served these reads as /projects/api/repositories/{id} and
 // /projects/api/projects/{id}/repositories until its Go service left them to
 // the githost (epic qits-3368); asking it there answers 404 for every
@@ -195,14 +195,15 @@ type RepositoryClient struct {
 
 // repositoryRow is a repository row as the githost answers it.
 type repositoryRow struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	ProjectID  string `json:"projectId"`
-	MainBranch string `json:"mainBranch"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ProjectID   string `json:"projectId"`
+	ProjectSlug string `json:"projectSlug"`
+	MainBranch  string `json:"mainBranch"`
 }
 
 func (r *repositoryRow) repository() Repository {
-	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, MainBranch: r.MainBranch}
+	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, MainBranch: r.MainBranch}
 }
 
 func (c *RepositoryClient) client() *http.Client {
@@ -212,13 +213,21 @@ func (c *RepositoryClient) client() *http.Client {
 	return c.HTTP
 }
 
-// Find reads one repository row, whatever its archetype: the project's
-// wrapper (PROJECT) is a row like any other. 404 is found = false.
-func (c *RepositoryClient) Find(ctx context.Context, id string) (Repository, bool, error) {
-	if strings.TrimSpace(id) == "" {
+// Find reads one repository row by its UUID, or by <project>/<name>, whatever
+// its archetype: the project's wrapper (PROJECT) is a row like any other. 404 is
+// found = false.
+func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bool, error) {
+	if strings.TrimSpace(key) == "" {
 		return Repository{}, false, nil
 	}
-	u := strings.TrimRight(c.URL, "/") + "/githost/api/repository-records/" + url.PathEscape(id)
+	path := "/githost/api/repository-records/" + url.PathEscape(key)
+	if project, name, named := strings.Cut(key, "/"); named {
+		if !PathRef(project) || !segment(name) {
+			return Repository{}, false, nil
+		}
+		path = "/githost/api/projects/" + project + "/repositories/" + url.PathEscape(name)
+	}
+	u := strings.TrimRight(c.URL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return Repository{}, false, err
@@ -243,6 +252,11 @@ func (c *RepositoryClient) Find(ctx context.Context, id string) (Repository, boo
 		return Repository{}, false, errors.New("qits-githost's answer names no repository")
 	}
 	return out.Repository.repository(), true, nil
+}
+
+// segment tells whether name is one path segment that stays where it is put.
+func segment(name string) bool {
+	return strings.TrimSpace(name) != "" && name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
 // List reads a project's repository rows, the wrapper among them.

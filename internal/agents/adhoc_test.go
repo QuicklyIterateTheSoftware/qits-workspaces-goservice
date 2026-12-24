@@ -105,7 +105,7 @@ func TestAnAdhocAgentIsCreatedAndStarted(t *testing.T) {
 	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus.String() != store.RuntimeQueued || a.Workspace.DaemonConnected {
 		t.Fatalf("workspace %+v", a.Workspace)
 	}
-	if w := e.workspace(a.Workspace.ID); !w.Adhoc || *w.Leader != alice || w.RepositoryID != repoID {
+	if w := e.workspace(a.Workspace.ID); !w.Adhoc || *w.Leader != alice || w.Repository().Key() != repoID {
 		t.Fatalf("row %+v", w)
 	}
 	// Nothing runs before the leader's daemon is there.

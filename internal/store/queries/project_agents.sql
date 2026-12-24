@@ -18,11 +18,14 @@ limit 1;
 insert into agent_worktree (
   id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
   token_entity_qualified_id, description,
-  session_id, harness, state, run_state, created_at, queued_at
+  session_id, harness, state, run_state, created_at, queued_at,
+  repository_project, repository_name, repository_named_at
 ) values (
-  @id, @repository_id, 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
+  @id, nullif(@repository_id::text, ''), 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
   @token_entity_qualified_id, @description,
-  @session_id, @harness, 'ACTIVE', @run_state, @created_at, @queued_at
+  @session_id, @harness, 'ACTIVE', @run_state, @created_at, @queued_at,
+  sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+  case when sqlc.narg(repository_name)::text is not null then now() end
 )
 returning *;
 
@@ -45,7 +48,10 @@ limit 1;
 -- drop_token the held one is let go, and the next start mints it. Whether it is another work item says
 -- the caller, for the same one may be named by either id; it takes the readable id of the one before with it.
 update agent_worktree set
-  repository_id = @repository_id, project_slug = @project_slug, surface = @surface, description = @description,
+  repository_id = nullif(@repository_id::text, ''), repository_project = sqlc.narg(repository_project)::text,
+  repository_name = sqlc.narg(repository_name)::text,
+  repository_named_at = case when sqlc.narg(repository_name)::text is not null then now() end,
+  project_slug = @project_slug, surface = @surface, description = @description,
   token_kind = @token_kind, token_context = @token_context, token_entity = @token_entity,
   token_entity_qualified_id = case when @new_item::boolean then sqlc.narg(token_entity_qualified_id)::text
     else coalesce(token_entity_qualified_id, sqlc.narg(token_entity_qualified_id)::text) end,

@@ -105,6 +105,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	agentsSvc := agentService(cfg, pool, life, tokens, logs.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
 	declared := waitsService(cfg, pool, tokens, hints, life, agentsSvc, log)
+	renames := &readableids.Renames{DB: pool, Repositories: life.Repositories}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
 		Client:        httpx.NewClient(nil),
@@ -114,7 +115,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        logs.Logger("eventstream"),
 		Publisher:     Publisher,
-		Listeners:     certificateListener(append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener()), certificate),
+		Listeners:     certificateListener(append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener(), renames.Listener()), certificate),
 	})
 	if err != nil {
 		return err
@@ -161,7 +162,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// The readable ids beside the stored UUIDs (qits-4935), until the database closes.
 	fillCtx, stopFill := context.WithCancel(ctx)
 	filled := make(chan struct{})
-	filler := &readableids.Filler{DB: pool, Projects: agentsSvc.Projects, Log: logs.Logger("readableids")}
+	filler := &readableids.Filler{DB: pool, Projects: agentsSvc.Projects, Repositories: life.Repositories, Log: logs.Logger("readableids")}
 	go func() { filler.Run(fillCtx); close(filled) }()
 	defer func() { stopFill(); <-filled }()
 

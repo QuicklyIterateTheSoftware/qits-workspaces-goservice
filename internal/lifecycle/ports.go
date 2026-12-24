@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // Leases is the part of qits-system's lease client the lifecycle uses.
@@ -31,17 +32,25 @@ type Leases interface {
 
 // Repository is a repository row as the githost answers it.
 type Repository struct {
-	ID         string
-	Name       string
-	ProjectID  string
-	MainBranch string
+	ID        string
+	Name      string
+	ProjectID string
+	// ProjectSlug is "" when the githost does not know it.
+	ProjectSlug string
+	MainBranch  string
 }
 
-// Repositories looks repositories up at the githost. Find answers found =
-// false for an unknown id, and an error when the githost did not answer.
-// *RepositoryClient is one.
+// Ref is how a row names the repository (qits-4935).
+func (r Repository) Ref() store.Repository {
+	return store.Repository{RepositoryID: r.ID, RepositoryProject: r.ProjectSlug, RepositoryName: r.Name}
+}
+
+// Repositories looks repositories up at the githost. Find takes a
+// store.Repository's Key, the repository's UUID or <project>/<name>. It answers
+// found = false for an unknown one, and an error when the githost did not
+// answer. *RepositoryClient is one.
 type Repositories interface {
-	Find(ctx context.Context, id string) (Repository, bool, error)
+	Find(ctx context.Context, key string) (Repository, bool, error)
 }
 
 // Token is a workspace token qits-idp minted for one lease's container.

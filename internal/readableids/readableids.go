@@ -1,5 +1,5 @@
-// Package readableids fills the readable ids that stand beside the UUIDs of work items and projects in
-// agent_worktree and agent_wait (qits-4935), and counts the rows of living things that lack one.
+// Package readableids fills the readable ids that stand beside the UUIDs of work items, projects and
+// repositories (repositories.go) in the tables (qits-4935), and counts the rows of living things that lack one.
 //
 // Agents, claims and waits are found by them; a row that lacks one is found by its UUID. A row that knows its readable id when it is written has it from
 // there; the others, those from before the columns, those the version before this one writes during a
@@ -27,7 +27,7 @@ import (
 )
 
 // Metric is the gauge of the living rows without a readable id, by row (what they name) and state:
-// pending, or unknown when qits-projects does not know the id.
+// pending, or unknown when qits-projects or the git host does not know the id.
 const Metric = "qits.workspaces.readable_ids.missing"
 
 const (
@@ -65,15 +65,18 @@ type DB interface {
 type Filler struct {
 	DB       DB
 	Projects Projects
-	Log      *slog.Logger
+	// Repositories is the git host, for the names of repositories; nil fills none.
+	Repositories Repositories
+	Log          *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
-	known   map[string]string    // an item's qualified id as answered, "" for one that is not there
-	retryAt map[string]time.Time // the items that could not be asked for
-	away    bool                 // qits-projects answered nothing in the last pass that asked, and that is logged
-	told    map[string]bool      // the items logged as failing while others were answered
-	counted string               // the counts logged last
+	known       map[string]string    // an item's qualified id as answered, "" for one that is not there
+	retryAt     map[string]time.Time // the items that could not be asked for
+	away        bool                 // qits-projects answered nothing in the last pass that asked, and that is logged
+	told        map[string]bool      // the items logged as failing while others were answered
+	counted     string               // the counts logged last
+	githostAway bool                 // a name could not be asked for, and that is logged
 
 	// What qits-projects answered in this pass.
 	answers int
@@ -136,7 +139,11 @@ func (f *Filler) Pass(ctx context.Context) (more bool, _ error) {
 		return false, err
 	}
 	items, err := f.items(ctx, q)
-	return waits || items, err
+	if err != nil {
+		return false, err
+	}
+	repositories, err := f.repositories(ctx, q)
+	return waits || items || repositories, err
 }
 
 // waits fills the slugs of the projects that hold waits. One question answers for all of them.
@@ -177,8 +184,8 @@ func (f *Filler) waits(ctx context.Context, q *store.Queries) (more bool, _ erro
 	return more, nil
 }
 
-// items fills the qualified ids of one batch of work items.
-func (f *Filler) items(ctx context.Context, q *store.Queries) (more bool, _ error) {
+// skipped are the ids that failed a moment ago.
+func (f *Filler) skipped() []string {
 	skip := []string{}
 	for item, at := range f.retryAt {
 		if f.now().Before(at) {
@@ -187,7 +194,12 @@ func (f *Filler) items(ctx context.Context, q *store.Queries) (more bool, _ erro
 			delete(f.retryAt, item)
 		}
 	}
-	items, err := q.ListItemsWithoutReadableID(ctx, store.ListItemsWithoutReadableIDParams{Skip: skip, MaxItems: maxItems})
+	return skip
+}
+
+// items fills the qualified ids of one batch of work items.
+func (f *Filler) items(ctx context.Context, q *store.Queries) (more bool, _ error) {
+	items, err := q.ListItemsWithoutReadableID(ctx, store.ListItemsWithoutReadableIDParams{Skip: f.skipped(), MaxItems: maxItems})
 	if err != nil {
 		return false, err
 	}
@@ -322,7 +334,7 @@ func (f *Filler) Count(ctx context.Context) ([]store.CountWithoutReadableIDRow, 
 		return nil, err
 	}
 	gauge, _ := otel.Meter("qits-workspaces-goservice/readableids").Int64Gauge(Metric, metric.WithUnit("{row}"),
-		metric.WithDescription("Rows of living agents, claims and waits without a readable id beside the UUID."))
+		metric.WithDescription("Rows of living agents, claims, waits and workspaces without a readable id beside the UUID."))
 	missing, unknown, counts := int64(0), int64(0), []any{}
 	for _, r := range rows {
 		record := func(state string, n int64) {

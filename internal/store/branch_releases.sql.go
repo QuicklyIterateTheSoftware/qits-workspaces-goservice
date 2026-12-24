@@ -24,17 +24,22 @@ update agent_worktree set
   obsolete_at = case when upper(coalesce(entity_status, '')) = 'DROPPED'
                        or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any($4::uuid[]))
                      then $1 else obsolete_at end
-where repository_id = $5 and wrapper_branch = $6 and state = 'ACTIVE'
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at
+where (repository_id = nullif($5::text, '')
+       or (repository_project = $6::text and repository_name = $7::text
+           and ($5::text = '' or repository_id is null)))
+  and wrapper_branch = $8::text and state = 'ACTIVE'
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at
 `
 
 type ConsumeWrapperBranchParams struct {
-	At           *time.Time
-	Version      *string
-	CommitSha    *string
-	StillWorking []uuid.UUID
-	RepositoryID string
-	Branch       *string
+	At                *time.Time
+	Version           *string
+	CommitSha         *string
+	StillWorking      []uuid.UUID
+	RepositoryID      string
+	RepositoryProject string
+	RepositoryName    string
+	Branch            string
 }
 
 // What a release does to the agents standing on a branch it consumed: AgentService.
@@ -50,6 +55,8 @@ func (q *Queries) ConsumeWrapperBranch(ctx context.Context, arg ConsumeWrapperBr
 		arg.CommitSha,
 		arg.StillWorking,
 		arg.RepositoryID,
+		arg.RepositoryProject,
+		arg.RepositoryName,
 		arg.Branch,
 	)
 	if err != nil {
@@ -130,6 +137,9 @@ func (q *Queries) ConsumeWrapperBranch(ctx context.Context, arg ConsumeWrapperBr
 			&i.WorkQualifiedID,
 			&i.TokenEntityQualifiedID,
 			&i.ReadableIDUnknownAt,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
 		); err != nil {
 			return nil, err
 		}

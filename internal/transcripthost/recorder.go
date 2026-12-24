@@ -127,7 +127,7 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 		s := strconv.FormatInt(*workspace, 10)
 		workspaceID = &s
 	}
-	projectID := r.projectOf(ctx, agent.RepositoryID)
+	projectID := r.projectOf(ctx, agent.Repository().Key())
 	workID := agent.WorkID
 	var qualified *string
 	var projectSlug string // beside projectId, "" when it is not known

@@ -519,8 +519,12 @@ type ProjectAgent struct {
 // ProjectAgents is the document's schema.
 type ProjectAgents struct {
 	ProjectSlug string `json:"projectSlug"`
-	// The project's wrapper, whose checkout they read
-	RepositoryID string `json:"repositoryId"`
+	// The project's wrapper, whose checkout they read: its name in the project `projectSlug`.
+	// Either this or `repositoryId` must be given.
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The project's wrapper by its technical id. Give `repositoryName` instead; where both are
+	// given, this decides.
+	RepositoryID string `json:"repositoryId,omitempty"`
 	// Every project agent the project wants; one left out is removed
 	Agents []ProjectAgent `json:"agents"`
 }
@@ -1041,8 +1045,15 @@ type CleanupBranchRequest struct {
 
 // CreateAgentRequest is the document's schema.
 type CreateAgentRequest struct {
-	// The repository: its name.
-	RepositoryID string `json:"repositoryId"`
+	// The slug of the repository's project. `repositoryName` needs it, as names are unique only
+	// within a project.
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	// The repository: its name in the project `projectSlug`. Either this or `repositoryId` must
+	// be given.
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The repository: its technical id, or its name where only one project has it. Give
+	// `projectSlug` and `repositoryName` instead; where this is given too, it decides.
+	RepositoryID string `json:"repositoryId,omitempty"`
 	// The work item: its qualified id (qits-123).
 	WorkID string `json:"workId"`
 	// The item's qualified id; it may be left out. Another item's is HTTP 400.
@@ -1098,8 +1109,15 @@ type Dispatch struct {
 
 // DispatchAgentRequest is the document's schema.
 type DispatchAgentRequest struct {
-	// The repository: its name.
-	RepositoryID  string `json:"repositoryId"`
+	// The slug of the repository's project. `repositoryName` needs it, as names are unique only
+	// within a project.
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	// The repository: its name in the project `projectSlug`. Either this or `repositoryId` must
+	// be given.
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The repository: its technical id, or its name where only one project has it. Give
+	// `projectSlug` and `repositoryName` instead; where this is given too, it decides.
+	RepositoryID  string `json:"repositoryId,omitempty"`
 	WrapperBranch string `json:"wrapperBranch"`
 	// The work item: its qualified id (qits-123).
 	WorkID string `json:"workId"`
@@ -1609,7 +1627,8 @@ type SavePromptDraftRequest struct {
 
 // SweepBranchesRequest is the document's schema.
 type SweepBranchesRequest struct {
-	DryRun       json.RawMessage   `json:"dryRun"`
+	DryRun json.RawMessage `json:"dryRun"`
+	// Each named by its `id`, or by `projectSlug` and `name`; one that names neither is left out.
 	Repositories []SweepRepository `json:"repositories"`
 	KeepPrefixes []string          `json:"keepPrefixes,omitempty"`
 }
@@ -1625,8 +1644,14 @@ type SweepError struct {
 
 // SweepRepository is the document's schema.
 type SweepRepository struct {
-	ID         string `json:"id,omitempty"`
-	Name       string `json:"name,omitempty"`
+	// The repository's technical id. Give `projectSlug` and `name` instead; where the id is given
+	// too, it decides.
+	ID string `json:"id,omitempty"`
+	// The slug of the repository's project, which `name` is unique in.
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Name        string `json:"name,omitempty"`
+	// The branch the others are compared with. Without an `id` it may be left out: it is then the
+	// repository's own.
 	MainBranch string `json:"mainBranch,omitempty"`
 }
 

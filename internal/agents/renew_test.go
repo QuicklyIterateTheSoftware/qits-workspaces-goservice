@@ -201,7 +201,7 @@ func TestARenewalOfAStandingAgentRotatesItsTokenInPlace(t *testing.T) {
 	ctx := context.Background()
 	sa := e.insertStanding()
 	if _, err := e.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.Must(uuid.NewV7()), AgentID: sa.ID,
-		EntityID: "item-1", QualifiedID: "qits-10", Archetype: "TICKET", Title: "Open", ClaimedAt: time.Now()}); err != nil {
+		EntityID: ptr("item-1"), QualifiedID: "qits-10", Archetype: "TICKET", Title: "Open", ClaimedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	e.setAgent(sa.ID.String(), func(a *store.AgentWorktree) {

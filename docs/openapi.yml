@@ -490,14 +490,17 @@ components:
       type: object
       required:
       - projectSlug
-      - repositoryId
       - agents
       properties:
         projectSlug:
           type: string
+        repositoryName:
+          type: string
+          description: "The project's wrapper, whose checkout they read: its name in the project `projectSlug`. Either this or `repositoryId` must be given."
         repositoryId:
           type: string
-          description: "The project's wrapper, whose checkout they read"
+          deprecated: true
+          description: "The project's wrapper by its technical id. Give `repositoryName` instead; where both are given, this decides."
         agents:
           type: array
           description: Every project agent the project wants; one left out is removed
@@ -748,13 +751,18 @@ components:
     CreateAgentRequest:
       type: object
       required:
-      - repositoryId
       - workId
       properties:
+        projectSlug:
+          type: string
+          description: "The slug of the repository's project. `repositoryName` needs it, as names are unique only within a project."
+        repositoryName:
+          type: string
+          description: "The repository: its name in the project `projectSlug`. Either this or `repositoryId` must be given."
         repositoryId:
           type: string
-          description: "The repository: its name."
-          pattern: \S
+          deprecated: true
+          description: "The repository: its technical id, or its name where only one project has it. Give `projectSlug` and `repositoryName` instead; where this is given too, it decides."
         workId:
           type: string
           description: "The work item: its qualified id (qits-123)."
@@ -948,14 +956,19 @@ components:
     DispatchAgentRequest:
       type: object
       required:
-      - repositoryId
       - wrapperBranch
       - workId
       properties:
+        projectSlug:
+          type: string
+          description: "The slug of the repository's project. `repositoryName` needs it, as names are unique only within a project."
+        repositoryName:
+          type: string
+          description: "The repository: its name in the project `projectSlug`. Either this or `repositoryId` must be given."
         repositoryId:
           type: string
-          description: "The repository: its name."
-          pattern: \S
+          deprecated: true
+          description: "The repository: its technical id, or its name where only one project has it. Give `projectSlug` and `repositoryName` instead; where this is given too, it decides."
         wrapperBranch:
           type: string
           pattern: \S
@@ -1495,6 +1508,7 @@ components:
           type: boolean
         repositories:
           type: array
+          description: "Each named by its `id`, or by `projectSlug` and `name`; one that names neither is left out."
           items:
             $ref: "#/components/schemas/SweepRepository"
         keepPrefixes:
@@ -1522,10 +1536,16 @@ components:
       properties:
         id:
           type: string
+          deprecated: true
+          description: "The repository's technical id. Give `projectSlug` and `name` instead; where the id is given too, it decides."
+        projectSlug:
+          type: string
+          description: "The slug of the repository's project, which `name` is unique in."
         name:
           type: string
         mainBranch:
           type: string
+          description: "The branch the others are compared with. Without an `id` it may be left out: it is then the repository's own."
     SweptBranch:
       type: object
       required: [repositoryName, branch]

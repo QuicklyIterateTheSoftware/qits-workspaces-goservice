@@ -1,7 +1,10 @@
 package agents
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -28,9 +31,9 @@ func alwaysPlaced(a store.AgentWorktree) bool { return isStanding(a) || isProjec
 // or it failed and is started again in place, since its volume holds the
 // checkout and a repository has only the one.
 func (s *Service) projectSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
-	w, err := s.q.FindProjectSlot(ctx, a.RepositoryID)
+	w, err := s.q.FindProjectSlot(ctx, store.FindProjectSlotParams(a.Repository()))
 	if isNoRows(err) {
-		w, err = s.Lifecycle.CreateProjectSlot(ctx, a.RepositoryID)
+		w, err = s.Lifecycle.CreateProjectSlot(ctx, a.Repository().Key())
 	}
 	if err != nil {
 		s.log().Warn("no project workspace for an agent; it stays queued", "agent", a.ID, "error", err)
@@ -53,8 +56,36 @@ func onlyProjectAgents(live []store.AgentWorktree) bool {
 	return true
 }
 
+// projectUUID is the UUID of the agent's project, which a token's claims name it by: the row's, else the
+// one its slug has.
+func (s *Service) projectUUID(ctx context.Context, a store.AgentWorktree) (string, error) {
+	if a.ProjectID != nil {
+		return *a.ProjectID, nil
+	}
+	id, err := s.projectID(ctx, deref(a.ProjectSlug))
+	if err == nil && id == "" {
+		err = errors.New("qits-projects lists no project " + deref(a.ProjectSlug))
+	}
+	return id, err
+}
+
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
-	return s.Tokens.CommissionProjectAgent(ctx, deref(a.TokenKind), deref(a.TokenContext), deref(a.ProjectID), deref(a.TokenEntity))
+	project, err := s.projectUUID(ctx, a)
+	if err != nil {
+		return lifecycle.Token{}, err
+	}
+	entity := deref(a.TokenEntity)
+	if q := deref(a.TokenEntityQualifiedID); entity == "" && q != "" {
+		id, found, err := s.lookUpWork(ctx, q)
+		if err != nil {
+			return lifecycle.Token{}, err
+		}
+		if !found {
+			return lifecycle.Token{}, errors.New("qits-projects knows no work item " + q)
+		}
+		entity = strings.ToLower(id)
+	}
+	return s.Tokens.CommissionProjectAgent(ctx, deref(a.TokenKind), cmp.Or(deref(a.TokenContext), project), project, entity)
 }
 
 // mintProjectToken gives a project agent without a token its own. One another

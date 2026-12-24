@@ -27,7 +27,7 @@ func newAgent(t *testing.T, q *store.Queries, work string, minute int) store.Age
 // agentUpdate is the update that writes a back as it is.
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 	return store.UpdateAgentParams{
-		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		ID: a.ID, WorkspaceID: a.WorkspaceID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
 		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
 		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,
@@ -179,7 +179,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	obsoleteList, err := q.ListObsoleteAgents(ctx)
 	must(t, "obsolete", err)
 	sameAgents(t, "obsolete", obsoleteList, obsolete)
-	onBranch, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: "wrapper", WrapperBranch: ptr("ticket/w2")})
+	onBranch, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: "wrapper", Branch: "ticket/w2"})
 	must(t, "by wrapper branch", err)
 	sameAgents(t, "by wrapper branch", onBranch, running)
 	byStatus, err := q.ListActiveAgentsByEntityStatus(ctx, "implementing")
@@ -279,7 +279,7 @@ func TestAgentBranches(t *testing.T) {
 
 	branches, err := q.ListAgentBranches(ctx, a.ID)
 	must(t, "branches", err)
-	if len(branches) != 2 || branches[0].RepositoryID != "r2" || *branches[1].Sha != "s4" || !branches[1].PushedAt.Equal(at(4)) {
+	if len(branches) != 2 || branches[0].Repository().Key() != "r2" || *branches[1].Sha != "s4" || !branches[1].PushedAt.Equal(at(4)) {
 		t.Fatalf("branches of a, oldest push first: %+v", branches)
 	}
 	both, err := q.ListAgentBranchesOfAgents(ctx, []uuid.UUID{a.ID, b.ID})

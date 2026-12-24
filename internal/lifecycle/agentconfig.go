@@ -17,32 +17,32 @@ const AgentConfigurationPath = "/tmp/qits/agent-configuration.json"
 // AgentConfigurationDocument matches GET /projects/api/agent-configuration/document
 // field-for-field (qits-projects-goservice golden master).
 type AgentConfigurationDocument struct {
-	Version     int                          `json:"version"`
-	GeneratedAt string                       `json:"generatedAt"`
-	Surfaces    []AgentSurfaceDocumentEntry  `json:"surfaces"`
+	Version     int                         `json:"version"`
+	GeneratedAt string                      `json:"generatedAt"`
+	Surfaces    []AgentSurfaceDocumentEntry `json:"surfaces"`
 }
 
 // AgentSurfaceDocumentEntry pairs a surface configuration with its resolved external MCP servers.
 type AgentSurfaceDocumentEntry struct {
-	Configuration      AgentSurfaceConfiguration  `json:"configuration"`
-	ExternalMcpServers []AgentResolvedMcpServer   `json:"externalMcpServers"`
+	Configuration      AgentSurfaceConfiguration `json:"configuration"`
+	ExternalMcpServers []AgentResolvedMcpServer  `json:"externalMcpServers"`
 }
 
 // AgentSurfaceConfiguration is one surface's configuration block.
 type AgentSurfaceConfiguration struct {
-	Surface            string                  `json:"surface"`
-	Harness            string                  `json:"harness"`
-	Model              string                  `json:"model"`
-	Effort             string                  `json:"effort"`
-	RemoteControl      bool                    `json:"remoteControl"`
-	PermissionMode     string                  `json:"permissionMode"`
-	ActivityTracking   bool                    `json:"activityTracking"`
-	SystemPrompt       string                  `json:"systemPrompt"`
-	InitialPrompt      string                  `json:"initialPrompt"`
-	McpServers         []AgentMcpAttachment    `json:"mcpServers"`
-	ExternalMcpServers []AgentMcpCatalogEntry  `json:"externalMcpServers"`
-	DisabledPlugins    []string                `json:"disabledPlugins"`
-	Shipped            bool                    `json:"shipped"`
+	Surface            string                 `json:"surface"`
+	Harness            string                 `json:"harness"`
+	Model              string                 `json:"model"`
+	Effort             string                 `json:"effort"`
+	RemoteControl      bool                   `json:"remoteControl"`
+	PermissionMode     string                 `json:"permissionMode"`
+	ActivityTracking   bool                   `json:"activityTracking"`
+	SystemPrompt       string                 `json:"systemPrompt"`
+	InitialPrompt      string                 `json:"initialPrompt"`
+	McpServers         []AgentMcpAttachment   `json:"mcpServers"`
+	ExternalMcpServers []AgentMcpCatalogEntry `json:"externalMcpServers"`
+	DisabledPlugins    []string               `json:"disabledPlugins"`
+	Shipped            bool                   `json:"shipped"`
 }
 
 // AgentMcpAttachment is a built-in MCP server attachment.

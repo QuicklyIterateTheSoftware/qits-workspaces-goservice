@@ -176,7 +176,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 		} else if isStanding(agent) {
 			slot = s.standingSlotFor(ctx, agent)
 			if slot == nil {
-				w, err := s.Lifecycle.CreateStandingSlot(ctx, agent.RepositoryID)
+				w, err := s.Lifecycle.CreateStandingSlot(ctx, agent.Repository().Key())
 				if err != nil {
 					s.log().Warn("could not create a dedicated standing workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
 				} else {
@@ -205,7 +205,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 			if slot == nil {
 				waiting, err = s.q.CountWaitingForTarget(ctx)
 				if err == nil && waiting == 0 {
-					w, err := s.Lifecycle.CreateSlot(ctx, agent.RepositoryID)
+					w, err := s.Lifecycle.CreateSlot(ctx, agent.Repository().Key())
 					if err != nil {
 						s.log().Warn("could not create a workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
 					} else {
@@ -266,9 +266,9 @@ func (s *Service) placeQueued(ctx context.Context) {
 		delete(s.waitingForCapacity, agent.ID)
 		s.mu.Unlock()
 		s.log().Info("an agent was placed", "agent", agent.ID, "workspace", chosen)
-		s.announce(ctx, EventPlaced, s.now(), agent.RepositoryID, deref(agent.WorkID), &Placed{AgentID: agent.ID.String(),
-			WorkID: deref(agent.WorkID), WorkspaceID: ptr(itoa(chosen)), RepositoryID: agent.RepositoryID})
-		s.changed(agent.RepositoryID, &chosen, TopicAgents)
+		s.announce(ctx, EventPlaced, s.now(), agent.Repository().Key(), agent.Item(), &Placed{AgentID: agent.ID.String(),
+			WorkID: deref(agent.WorkID), WorkspaceID: ptr(itoa(chosen)), RepositoryID: deref(agent.RepositoryID)})
+		s.changed(agent.Repository().Key(), &chosen, TopicAgents)
 	}
 }
 
@@ -336,7 +336,7 @@ func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
 // slotsOf are the ACTIVE, not FAILED slots of the agent's repository, without
 // the standing and the project agents' and the ones on a person's own machine.
 func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Workspace {
-	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
+	all, err := s.q.ListActiveWorkspacesByRepository(ctx, store.ListActiveWorkspacesByRepositoryParams(a.Repository()))
 	if err != nil {
 		s.warn("slots", err)
 		return nil
@@ -528,23 +528,24 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 			}
 			reason := NudgedIdle
 			if self {
-				a.PendingText, reason = ptr(SelfBlockedNudgeText(deref(a.WorkID))), NudgedSelfBlocked
+				a.PendingText, reason = ptr(SelfBlockedNudgeText(a.Item())), NudgedSelfBlocked
 			} else {
-				a.PendingText = ptr(NudgeText(deref(a.WorkID)))
+				a.PendingText = ptr(NudgeText(a.Item()))
 			}
 			a.NudgedAt = &now
 			a.NudgeCount++
 			event = &Nudged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, NudgeCount: a.NudgeCount, Reason: reason}
+				RepositoryID: deref(a.RepositoryID), NudgeCount: a.NudgeCount, Reason: reason,
+				repository: a.Repository().Key(), item: a.Item()}
 			return update(ctx, q, a)
 		})
 		if err != nil || event == nil {
 			s.warn("nudge", err)
 			continue
 		}
-		s.log().Info("an agent ended its turn with nothing open and was quiet: nudged", "agent", id, "work", event.WorkID,
+		s.log().Info("an agent ended its turn with nothing open and was quiet: nudged", "agent", id, "work", event.item,
 			"nudge", event.NudgeCount, "limit", limit)
-		s.announce(ctx, EventNudged, now, event.RepositoryID, event.WorkID, event)
+		s.announce(ctx, EventNudged, now, event.repository, event.item, event)
 		nudged = true
 	}
 	if nudged {
@@ -554,7 +555,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
 	if holdsNoItem(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
-		a.StartRefusal != nil || deref(a.WorkID) == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
+		a.StartRefusal != nil || a.Item() == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false
 	}

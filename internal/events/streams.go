@@ -85,7 +85,7 @@ func (a API) StreamWorkspaceEvents(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusInternalServerError, "The request could not be completed.")
 		return
 	}
-	if !desk.MayUse(r.Context(), a.Repositories, row.RepositoryID) {
+	if !desk.MayUse(r.Context(), a.Repositories, row.Repository().Key()) {
 		refuse(w, http.StatusForbidden, desk.OwnProject)
 		return
 	}
@@ -153,7 +153,7 @@ func (a API) StreamTechnicalProcess(w http.ResponseWriter, r *http.Request) {
 	}
 	if desk.Bound(r.Context()) {
 		row, err := a.Workspaces.GetWorkspace(r.Context(), p.RowID)
-		if err != nil || !desk.MayUse(r.Context(), a.Repositories, row.RepositoryID) {
+		if err != nil || !desk.MayUse(r.Context(), a.Repositories, row.Repository().Key()) {
 			refuse(w, http.StatusForbidden, desk.OwnProject)
 			return
 		}

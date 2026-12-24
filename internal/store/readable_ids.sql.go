@@ -29,6 +29,41 @@ func (q *Queries) AreReadableIDsMissing(ctx context.Context) (bool, error) {
 	return missing, err
 }
 
+const countRepositoryRowsBehind = `-- name: CountRepositoryRowsBehind :one
+select ((select count(*) from workspace w
+    where (w.repository_id = $1::text
+           or (w.repository_id is null and w.repository_project = $2::text and w.repository_name = $3::text))
+      and (w.repository_named_at is null or w.repository_named_at < $4::timestamptz))
+  + (select count(*) from agent_worktree a
+    where (a.repository_id = $1::text
+           or (a.repository_id is null and a.repository_project = $2::text and a.repository_name = $3::text))
+      and (a.repository_named_at is null or a.repository_named_at < $4::timestamptz))
+  + (select count(*) from agent_branch b
+    where (b.repository_id = $1::text
+           or (b.repository_id is null and b.repository_project = $2::text and b.repository_name = $3::text))
+      and (b.repository_named_at is null or b.repository_named_at < $4::timestamptz)))::bigint as rows_behind
+`
+
+type CountRepositoryRowsBehindParams struct {
+	RepositoryID string
+	Project      string
+	OldName      string
+	At           time.Time
+}
+
+// The rows of a renamed repository that were busy: they still have what was said before the time.
+func (q *Queries) CountRepositoryRowsBehind(ctx context.Context, arg CountRepositoryRowsBehindParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRepositoryRowsBehind,
+		arg.RepositoryID,
+		arg.Project,
+		arg.OldName,
+		arg.At,
+	)
+	var rows_behind int64
+	err := row.Scan(&rows_behind)
+	return rows_behind, err
+}
+
 const countWithoutReadableID = `-- name: CountWithoutReadableID :many
 select 'agent_item'::text as what, count(*) as missing, count(readable_id_unknown_at) as unknown from agent_worktree
 where kind = 'WORK' and state <> 'REMOVED' and work_qualified_id is null
@@ -48,6 +83,16 @@ where state = 'OPEN' and agent_id is null and project_slug is null
 union all
 select 'wait_subject', count(*), 0 from agent_wait
 where state = 'OPEN' and subject_kind in ('WORK_ITEM', 'COMMENTS') and subject_qualified_id is null
+union all
+select 'workspace_repository', count(*), count(repository_named_at) from workspace
+where status = 'ACTIVE' and repository_name is null
+union all
+select 'agent_repository', count(*), count(repository_named_at) from agent_worktree
+where state <> 'REMOVED' and repository_name is null
+union all
+select 'branch_repository', count(*), count(b.repository_named_at) from agent_branch b
+join agent_worktree a on a.id = b.agent_id
+where a.state <> 'REMOVED' and b.repository_name is null
 `
 
 type CountWithoutReadableIDRow struct {
@@ -57,7 +102,7 @@ type CountWithoutReadableIDRow struct {
 }
 
 // The rows of living things that lack a readable id, by what they name: agents that are not REMOVED,
-// their open claims, and OPEN waits. unknown are those qits-projects does not know. A claim always has
+// their open claims, OPEN waits, and ACTIVE workspaces. unknown are those qits-projects or the githost does not know. A claim always has
 // a text in qualified_id; a UUID in it, or no number at its end, is none.
 func (q *Queries) CountWithoutReadableID(ctx context.Context) ([]CountWithoutReadableIDRow, error) {
 	rows, err := q.db.Query(ctx, countWithoutReadableID)
@@ -77,6 +122,39 @@ func (q *Queries) CountWithoutReadableID(ctx context.Context) ([]CountWithoutRea
 		return nil, err
 	}
 	return items, nil
+}
+
+const dropBranchesUnderTakenName = `-- name: DropBranchesUnderTakenName :execrows
+delete from agent_branch o
+where o.repository_id is null and o.repository_project = $1::text and o.repository_name = $2::text
+  and (o.repository_named_at is null or o.repository_named_at < $3::timestamptz)
+  and exists (
+    select 1 from agent_branch b
+    where b.agent_id = o.agent_id and b.branch = o.branch and b.repository_id is null
+      and b.repository_project = $1::text and b.repository_name = $4::text
+      and (b.repository_named_at is null or b.repository_named_at < $3::timestamptz))
+`
+
+type DropBranchesUnderTakenNameParams struct {
+	Project string
+	NewName string
+	At      time.Time
+	OldName string
+}
+
+// The new name was another repository's, which is gone: its rows without a UUID make way where an agent
+// pushed the same branch to both.
+func (q *Queries) DropBranchesUnderTakenName(ctx context.Context, arg DropBranchesUnderTakenNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropBranchesUnderTakenName,
+		arg.Project,
+		arg.NewName,
+		arg.At,
+		arg.OldName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const fillTokenEntityQualifiedID = `-- name: FillTokenEntityQualifiedID :execrows
@@ -216,6 +294,49 @@ func (q *Queries) ListMissingReadableKeys(ctx context.Context) ([]string, error)
 	return items, nil
 }
 
+const listRepositoriesToName = `-- name: ListRepositoriesToName :many
+select m.repository_id::text as repository_id from (
+  select repository_id, repository_named_at, status = 'ACTIVE' as living from workspace
+  union all
+  select repository_id, repository_named_at, state <> 'REMOVED' from agent_worktree
+  union all
+  select repository_id, repository_named_at, false from agent_branch
+) m
+where m.repository_id <> '' and (m.repository_named_at is null or m.repository_named_at < $1::timestamptz)
+  and not m.repository_id = any($2::text[])
+group by m.repository_id
+order by bool_or(m.repository_named_at is null) desc, bool_or(m.living) desc, m.repository_id
+limit $3
+`
+
+type ListRepositoriesToNameParams struct {
+	AskedBefore     time.Time
+	Skip            []string
+	MaxRepositories int32
+}
+
+// The repositories whose name a row lacks, those of living rows first, then those whose name was asked
+// for before asked_before: a name can change, and an event can be missed.
+func (q *Queries) ListRepositoriesToName(ctx context.Context, arg ListRepositoriesToNameParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRepositoriesToName, arg.AskedBefore, arg.Skip, arg.MaxRepositories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var repository_id string
+		if err := rows.Scan(&repository_id); err != nil {
+			return nil, err
+		}
+		items = append(items, repository_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitProjectsWithoutSlug = `-- name: ListWaitProjectsWithoutSlug :many
 select distinct coalesce(desk_project_id, project_agent_project_id)::uuid as project_id from agent_wait
 where agent_id is null and project_slug is null and project_unknown_at is null
@@ -294,13 +415,190 @@ func (q *Queries) MarkWaitProjectUnknown(ctx context.Context, arg MarkWaitProjec
 	return result.RowsAffected(), nil
 }
 
+const nameAgentRepository = `-- name: NameAgentRepository :execrows
+update agent_worktree set repository_project = coalesce($1::text, repository_project),
+  repository_name = coalesce($2::text, repository_name), repository_named_at = $3::timestamptz
+where id in (
+  select a.id from agent_worktree a
+  where a.repository_id = $4::text and (a.repository_named_at is null or a.repository_named_at < $3::timestamptz)
+  for update skip locked)
+`
+
+type NameAgentRepositoryParams struct {
+	Project      *string
+	Name         *string
+	At           time.Time
+	RepositoryID string
+}
+
+func (q *Queries) NameAgentRepository(ctx context.Context, arg NameAgentRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, nameAgentRepository,
+		arg.Project,
+		arg.Name,
+		arg.At,
+		arg.RepositoryID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const nameBranchRepository = `-- name: NameBranchRepository :execrows
+update agent_branch set repository_project = coalesce($1::text, repository_project),
+  repository_name = coalesce($2::text, repository_name), repository_named_at = $3::timestamptz
+where id in (
+  select b.id from agent_branch b
+  where b.repository_id = $4::text and (b.repository_named_at is null or b.repository_named_at < $3::timestamptz)
+  for update skip locked)
+`
+
+type NameBranchRepositoryParams struct {
+	Project      *string
+	Name         *string
+	At           time.Time
+	RepositoryID string
+}
+
+func (q *Queries) NameBranchRepository(ctx context.Context, arg NameBranchRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, nameBranchRepository,
+		arg.Project,
+		arg.Name,
+		arg.At,
+		arg.RepositoryID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const nameWorkspaceRepository = `-- name: NameWorkspaceRepository :execrows
+update workspace set repository_project = coalesce($1::text, repository_project),
+  repository_name = coalesce($2::text, repository_name), repository_named_at = $3::timestamptz
+where id in (
+  select w.id from workspace w
+  where w.repository_id = $4::text and (w.repository_named_at is null or w.repository_named_at < $3::timestamptz)
+  for update skip locked)
+`
+
+type NameWorkspaceRepositoryParams struct {
+	Project      *string
+	Name         *string
+	At           time.Time
+	RepositoryID string
+}
+
+// What the githost said of the repository at the time: without a name it knows none, and one that was
+// known stays. A row that was told something later is left.
+func (q *Queries) NameWorkspaceRepository(ctx context.Context, arg NameWorkspaceRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, nameWorkspaceRepository,
+		arg.Project,
+		arg.Name,
+		arg.At,
+		arg.RepositoryID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameAgentRepository = `-- name: RenameAgentRepository :execrows
+update agent_worktree set repository_name = $1::text, repository_named_at = $2::timestamptz
+where id in (
+  select a.id from agent_worktree a
+  where a.repository_id is null and a.repository_project = $3::text and a.repository_name = $4::text
+    and (a.repository_named_at is null or a.repository_named_at < $2::timestamptz)
+  for update skip locked)
+`
+
+type RenameAgentRepositoryParams struct {
+	NewName string
+	At      time.Time
+	Project string
+	OldName string
+}
+
+func (q *Queries) RenameAgentRepository(ctx context.Context, arg RenameAgentRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameAgentRepository,
+		arg.NewName,
+		arg.At,
+		arg.Project,
+		arg.OldName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameBranchRepository = `-- name: RenameBranchRepository :execrows
+update agent_branch set repository_name = $1::text, repository_named_at = $2::timestamptz
+where id in (
+  select b.id from agent_branch b
+  where b.repository_id is null and b.repository_project = $3::text and b.repository_name = $4::text
+    and (b.repository_named_at is null or b.repository_named_at < $2::timestamptz)
+  for update skip locked)
+`
+
+type RenameBranchRepositoryParams struct {
+	NewName string
+	At      time.Time
+	Project string
+	OldName string
+}
+
+func (q *Queries) RenameBranchRepository(ctx context.Context, arg RenameBranchRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameBranchRepository,
+		arg.NewName,
+		arg.At,
+		arg.Project,
+		arg.OldName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameWorkspaceRepository = `-- name: RenameWorkspaceRepository :execrows
+update workspace set repository_name = $1::text, repository_named_at = $2::timestamptz
+where id in (
+  select w.id from workspace w
+  where w.repository_id is null and w.repository_project = $3::text and w.repository_name = $4::text
+    and (w.repository_named_at is null or w.repository_named_at < $2::timestamptz)
+  for update skip locked)
+`
+
+type RenameWorkspaceRepositoryParams struct {
+	NewName string
+	At      time.Time
+	Project string
+	OldName string
+}
+
+// A repository got another name: the rows that have no UUID and got their name before that follow.
+func (q *Queries) RenameWorkspaceRepository(ctx context.Context, arg RenameWorkspaceRepositoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameWorkspaceRepository,
+		arg.NewName,
+		arg.At,
+		arg.Project,
+		arg.OldName,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const tryLockReadableIDs = `-- name: TryLockReadableIDs :one
 
 select pg_try_advisory_xact_lock(hashtextextended('readable-ids:' || current_schema(), 0))
 `
 
 // The readable ids stored beside the UUIDs of work items and projects (qits-4935): what the
-// background pass fills (internal/readableids). A row somebody holds is left for the next pass.
+// background pass fills (internal/readableids), and the names of repositories. A row somebody holds is left for the next pass.
 // Whether this transaction is the one that fills now, over every process on this schema.
 func (q *Queries) TryLockReadableIDs(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, tryLockReadableIDs)

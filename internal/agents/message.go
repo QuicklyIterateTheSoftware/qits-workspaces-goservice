@@ -538,7 +538,7 @@ func (s *Service) reportUnheard(ctx context.Context) {
 	now := s.now()
 	for _, a := range placed {
 		s.unheard(a, now)
-		if deref(a.WorkID) == "" {
+		if a.Item() == "" {
 			continue
 		}
 		label := s.UnheardLabel(a)

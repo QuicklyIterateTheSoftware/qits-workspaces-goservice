@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // API is the operations of the agent machinery.
@@ -181,6 +182,20 @@ func required(name, v string) error {
 	return nil
 }
 
+// repositoryKey is the repository a body names, as a lookup takes it: its repositoryId, which decides
+// because a name can change, else <project>/<name> (qits-4935). A name without its project could be
+// another project's, so it is refused.
+func repositoryKey(id, projectSlug, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if strings.TrimSpace(id) != "" || name == "" {
+		return id, required("repositoryId", id)
+	}
+	if err := required("projectSlug", projectSlug); err != nil {
+		return "", err
+	}
+	return store.Repository{RepositoryProject: strings.ToLower(strings.TrimSpace(projectSlug)), RepositoryName: name}.Key(), nil
+}
+
 // workItem normalizes the id of a work item in place, before any check, so
 // that every check, the call and the database see one value: without spaces
 // around it, and a uuid in lower case. A text that cannot be an id is no item.
@@ -276,7 +291,7 @@ func (a API) createAgent(ctx context.Context, call apigen.CreateAgentCall) (none
 	if err != nil {
 		return none, err
 	}
-	if err := required("repositoryId", b.RepositoryID); err != nil {
+	if b.RepositoryID, err = repositoryKey(b.RepositoryID, b.ProjectSlug, b.RepositoryName); err != nil {
 		return none, err
 	}
 	if err := requiredWorkItem(&b.WorkID); err != nil {
@@ -434,7 +449,10 @@ func (a API) dispatchAgent(ctx context.Context, call apigen.DispatchAgentCall) (
 	if err != nil {
 		return none, err
 	}
-	for _, f := range []struct{ name, v string }{{"repositoryId", b.RepositoryID}, {"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
+	if b.RepositoryID, err = repositoryKey(b.RepositoryID, b.ProjectSlug, b.RepositoryName); err != nil {
+		return none, err
+	}
+	for _, f := range []struct{ name, v string }{{"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
 		if err := required(f.name, f.v); err != nil {
 			return none, err
 		}

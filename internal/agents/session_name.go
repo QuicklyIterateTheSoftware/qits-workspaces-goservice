@@ -141,7 +141,7 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 	agent := deref(a.AgentName)
 	call, cancel := context.WithTimeout(ctx, sessionNameWait)
 	defer cancel()
-	work, err := s.Projects.ListAssignedWork(call, deref(a.ProjectID), a.ID, agent)
+	work, err := s.Projects.ListAssignedWork(call, a.Project(), a.ID, agent)
 	if err != nil {
 		s.log().Warn("could not read an ad-hoc agent's work for its session name; the reconcile will", "agent", a.ID, "error", err)
 		return a.SessionName

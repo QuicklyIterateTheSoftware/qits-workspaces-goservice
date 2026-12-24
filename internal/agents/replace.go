@@ -81,7 +81,7 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (Adh
 	if _, err := s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
 		return AdhocAgent{}, err
 	}
-	s.changed(w.RepositoryID, &w.ID, TopicAgents)
+	s.changed(w.Repository().Key(), &w.ID, TopicAgents)
 	s.Kick()
 	return s.adhocByID(ctx, a.ID)
 }
