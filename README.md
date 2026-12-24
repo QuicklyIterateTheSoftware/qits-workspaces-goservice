@@ -320,7 +320,8 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   running agent stays RUNNING, and the new daemon starts each again on its session with what it still
   had to hear. It refuses 409 `ADHOC_DAEMON_CURRENT` (not outdated, or no daemon), `ADHOC_AGENT_BUSY`
   (an agent is not IDLE, or a message to it is on its way) and `ADHOC_STILL_STOPPING` (asked again, it
-  goes on). The scheduler leaves the agents alone until the new daemon connects, 30 minutes at most
+  goes on). With `?force=true` (qits-5151) a busy agent is no refusal: its turn is cut off, and a line
+  after its other messages tells it to go on once it runs again. The scheduler leaves the agents alone until the new daemon connects, 30 minutes at most
   (`internal/agents/replace.go`).
 
 ## Branches, reads and event streams

@@ -137,8 +137,26 @@ func (a API) replaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgen
 	if err != nil {
 		return none, err
 	}
-	v, err := a.Service.ReplaceAdhoc(ctx, p, call.ID(), principal(ctx))
+	force, err := forced(ctx)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.ReplaceAdhoc(ctx, p, call.ID(), force, principal(ctx))
 	return apigen.ReplaceAdhocAgent200(v), err
+}
+
+// forced is the call's force, false when left out. It is read as strconv reads it, as its callers
+// know it: 1 and t are true, and tRuE is refused.
+func forced(ctx context.Context) (bool, error) {
+	v := calls.QueryText(ctx, "force")
+	if v == "" {
+		return false, nil
+	}
+	force, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, badRequest("force must be true or false")
+	}
+	return force, nil
 }
 
 func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentCall) (none apigen.RemoveAdhocAgentAnswer, _ error) {
@@ -146,12 +164,9 @@ func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentC
 	if err != nil {
 		return none, err
 	}
-	// Read as strconv reads it, as its callers know it: 1 and t are true, and tRuE is refused.
-	force := false
-	if v := calls.QueryText(ctx, "force"); v != "" {
-		if force, err = strconv.ParseBool(v); err != nil {
-			return none, badRequest("force must be true or false")
-		}
+	force, err := forced(ctx)
+	if err != nil {
+		return none, err
 	}
 	v, err := a.Service.RemoveAdhoc(ctx, p, call.ID(), force, principal(ctx))
 	return apigen.RemoveAdhocAgent200(v), err

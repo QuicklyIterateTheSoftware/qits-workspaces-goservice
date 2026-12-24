@@ -2476,6 +2476,13 @@ type ReplaceAdhocAgentCall struct{ isReplaceAdhocAgentCall apicall.Call }
 // ID is the path parameter id. The agent, by its id or its name.
 func (c ReplaceAdhocAgentCall) ID() string { return c.isReplaceAdhocAgentCall.Text("path", "id") }
 
+// Force is the query parameter force. Replace it also while an agent is mid-turn. The turn is
+// cut off, what ran in the background is gone, and the agent is told to go on once it runs
+// again. A daemon that is not outdated is still refused.
+func (c ReplaceAdhocAgentCall) Force() (*bool, error) {
+	return apicall.Optional(c.isReplaceAdhocAgentCall, "query", "force", apicall.Bool)
+}
+
 // ReplaceAdhocAgentAnswer is an answer of replaceAdhocAgent. Only the functions below make one.
 type ReplaceAdhocAgentAnswer struct{ isReplaceAdhocAgentAnswer apicall.Answer }
 
@@ -2489,6 +2496,11 @@ func ReplaceAdhocAgent200(body AdhocAgentDto) ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.JSON(200, body)}
 }
 
+// ReplaceAdhocAgent400 answers 400. A malformed request
+func ReplaceAdhocAgent400(body APIError) ReplaceAdhocAgentAnswer {
+	return ReplaceAdhocAgentAnswer{apicall.JSON(400, body)}
+}
+
 // ReplaceAdhocAgent404 answers 404. No such ad-hoc agent.
 func ReplaceAdhocAgent404(body APIError) ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.JSON(404, body)}
@@ -2496,8 +2508,9 @@ func ReplaceAdhocAgent404(body APIError) ReplaceAdhocAgentAnswer {
 
 // ReplaceAdhocAgent409 answers 409. ADHOC_DAEMON_CURRENT: the daemon is not outdated, or none
 // is connected; there is nothing to replace. ADHOC_AGENT_BUSY: an agent of the workspace is
-// mid-turn, or has not said that it is idle; ask again once it is. ADHOC_STILL_STOPPING: the
-// old container is still stopping; ask again in a moment, and the replace goes on.
+// mid-turn, or has not said that it is idle; ask again once it is, or send force=true to cut
+// its turn off. ADHOC_STILL_STOPPING: the old container is still stopping; ask again in a
+// moment, and the replace goes on.
 func ReplaceAdhocAgent409(body APIError) ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.JSON(409, body)}
 }

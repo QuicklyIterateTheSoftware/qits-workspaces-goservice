@@ -111,6 +111,13 @@ func TestTheAdhocAPIFromCreateToRemove(t *testing.T) {
 			t.Fatalf("force=%s: %d %s", word, code, raw)
 		}
 	}
+	// A replace takes force too, and a daemon that is not outdated is refused all the same.
+	if code, _, raw := s.adhoc("POST", adhocPath+"/red-fox/replace?force=maybe", alice, ""); code != 400 {
+		t.Fatalf("replace force=maybe: %d %s", code, raw)
+	}
+	if code, v, raw := s.adhoc("POST", adhocPath+"/red-fox/replace?force=true", alice, ""); code != 409 || v.Code != "ADHOC_DAEMON_CURRENT" {
+		t.Fatalf("replace force=true: %d %s", code, raw)
+	}
 	if code, g, raw := s.adhoc("DELETE", adhocPath+"/red-fox?force=true", alice, ""); code != 200 || g.WorkspaceRemoved {
 		t.Fatalf("remove: %d %s", code, raw)
 	}

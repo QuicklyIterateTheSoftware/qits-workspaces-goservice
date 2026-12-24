@@ -2444,7 +2444,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}/replace:
     post:
       summary: Replace an ad-hoc agent's container
-      description: "Replaces the container of the agent's workspace with one of the current image, when its daemon is outdated: the lease ends and a new one, on the current image, waits to be claimed. Every agent of the workspace that runs stays RUNNING, and the new container's daemon starts each again on its session, with what it still had to hear. Refused while any of them is mid-turn. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Replaces the container of the agent's workspace with one of the current image, when its daemon is outdated: the lease ends and a new one, on the current image, waits to be claimed. Every agent of the workspace that runs stays RUNNING, and the new container's daemon starts each again on its session, with what it still had to hear. Without force it is refused while any of them is mid-turn. Only a person signed in with the qits CLI, and only for the agents they lead."
       operationId: replaceAdhocAgent
       parameters:
       - name: id
@@ -2453,6 +2453,11 @@ paths:
         required: true
         schema:
           type: string
+      - name: force
+        description: "Replace it also while an agent is mid-turn. The turn is cut off, what ran in the background is gone, and the agent is told to go on once it runs again. A daemon that is not outdated is still refused."
+        in: query
+        schema:
+          type: boolean
       responses:
         "200":
           description: "The agent, and the new lease to claim."
@@ -2460,6 +2465,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdhocAgentDto"
+        "400":
+          description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "No such ad-hoc agent."
           content:
@@ -2467,7 +2478,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_DAEMON_CURRENT: the daemon is not outdated, or none is connected; there is nothing to replace. ADHOC_AGENT_BUSY: an agent of the workspace is mid-turn, or has not said that it is idle; ask again once it is. ADHOC_STILL_STOPPING: the old container is still stopping; ask again in a moment, and the replace goes on."
+          description: "ADHOC_DAEMON_CURRENT: the daemon is not outdated, or none is connected; there is nothing to replace. ADHOC_AGENT_BUSY: an agent of the workspace is mid-turn, or has not said that it is idle; ask again once it is, or send force=true to cut its turn off. ADHOC_STILL_STOPPING: the old container is still stopping; ask again in a moment, and the replace goes on."
           content:
             application/json:
               schema:

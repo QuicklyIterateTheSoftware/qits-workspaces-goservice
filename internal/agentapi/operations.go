@@ -126,7 +126,7 @@ func (a API) GetAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (
 
 // ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 func (a API) ReplaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (apigen.ReplaceAdhocAgentAnswer, error) {
-	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))
+	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{400: apigen.ReplaceAdhocAgent400, 403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))
 }
 
 // StartAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/start.

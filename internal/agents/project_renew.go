@@ -40,7 +40,7 @@ func (s *Service) renewProjects(ctx context.Context) {
 			s.warn("renew", err)
 			continue
 		}
-		s.markReplace(id, *version)
+		s.markReplace(id, *version, nil)
 		if err := s.Lifecycle.Stop(ctx, id, renewedBy); err != nil {
 			s.unmarkReplace(id)
 			s.warn("renew", err)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -28,11 +29,15 @@ const (
 // writes them STOPPED, as for any other stop.
 const replaceHold = 30 * time.Minute
 
+// cutOffTurn is what an agent hears whose turn a forced replace cut off.
+const cutOffTurn = "(your workspace was updated while you were working: go on; what ran in the background is gone)"
+
 // ReplaceAdhoc replaces the container of the agent's workspace with one of
-// the current image. It refuses while the daemon is current or an agent is
-// mid-turn. One that finds the last lease still ending answers
+// the current image. It refuses while the daemon is current and, without
+// force, while an agent is mid-turn; with force that turn is cut off and the
+// agent is told to go on (qits-5151). One that finds the last lease still ending answers
 // lifecycle.CodeStillStopping, and asked again, goes on where it stopped.
-func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (AdhocAgent, error) {
+func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref string, force bool, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
 	// No pass drives the workspace's agents halfway through.
@@ -53,23 +58,29 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (Adh
 			}
 			return AdhocAgent{}, conflict(CodeAdhocDaemonCurrent, why)
 		}
-		if why, err := s.busyForReplace(ctx, w.ID); err != nil || why != "" {
-			if err != nil {
-				return AdhocAgent{}, err
-			}
+		why, err := s.busyForReplace(ctx, w.ID)
+		if err != nil {
+			return AdhocAgent{}, err
+		}
+		if why != "" && !force {
 			return AdhocAgent{}, conflict(CodeAdhocAgentBusy, why+" No container is replaced in the middle of a turn; try again once it is idle.")
+		}
+		// Read before the lease ends: with the daemon goes what it said of its agents.
+		cutOff, err := s.midTurn(ctx, w.ID)
+		if err != nil {
+			return AdhocAgent{}, err
 		}
 		// The lease ends first: one that does not end leaves the agents to the
 		// daemon that still runs them. No pass runs between the stop and the
 		// restart, passLock is held.
-		s.markReplace(w.ID, *version)
+		s.markReplace(w.ID, *version, cutOff)
 		if err := s.Lifecycle.StopAdhoc(ctx, w.ID, by); err != nil {
 			s.unmarkReplace(w.ID)
 			s.Kick()
 			return AdhocAgent{}, err
 		}
 		s.log().Info("an ad-hoc workspace's container is replaced: its daemon is not the image's", "workspace", w.ID,
-			"daemon", deref(version), "image", s.ImageVersion)
+			"daemon", deref(version), "image", s.ImageVersion, "force", force, "cutOff", len(cutOff))
 	}
 	// Again when asked again: the replace stays begun, so a restart that failed
 	// after the stop is finished here, and while it is begun no new daemon has
@@ -115,9 +126,30 @@ func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, erro
 	return "", nil
 }
 
+// midTurn are the workspace's agents that work now, also when only their own
+// background work runs. One that rests, asks a person something or has said
+// nothing is not among them.
+func (s *Service) midTurn(ctx context.Context, rowID int64) (map[uuid.UUID]bool, error) {
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]bool{}
+	for _, a := range live {
+		if a.RunState != store.RunRunning || a.StartedAt == nil {
+			continue // no harness runs
+		}
+		if st, ok := s.activity.reportedOf(a); ok && st == ActivityBusy {
+			out[a.ID] = true
+		}
+	}
+	return out, nil
+}
+
 // restartOnNewDaemon keeps the running agents of the workspace RUNNING with
 // no harness: the next daemon there starts each again on its session, as a
-// start does (StartAdhoc), and an end the old one reports stops none.
+// start does (StartAdhoc), and an end the old one reports stops none. One whose
+// turn was cut off hears so there, once, after what it still had to hear.
 func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string) error {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
@@ -135,12 +167,16 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 			}
 			row.PlacedAt, row.StartedAt = ptr(s.now()), nil
 			row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
+			if s.wasCutOff(rowID, a.ID) {
+				s.appendTurn(&row, cutOffTurn, false)
+			}
 			a, restarted = row, true
 			return update(ctx, q, row)
 		}); err != nil {
 			return err
 		}
 		if restarted {
+			s.toldOfCutOff(rowID, a.ID)
 			s.forget(a.ID)
 			s.audit(a, "its container is replaced", by, store.RunRunning, a.RunState)
 		}
@@ -148,18 +184,32 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 	return nil
 }
 
-// replacement is a replace begun: when it ended the lease, and the version
-// of the daemon it replaced.
+// replacement is a replace begun: when it ended the lease, the version of the
+// daemon it replaced, and the agents whose turn it cut off that have no word of
+// it in their pending text yet.
 type replacement struct {
-	since time.Time
-	old   string
+	since  time.Time
+	old    string
+	cutOff map[uuid.UUID]bool
 }
 
-func (s *Service) markReplace(rowID int64, oldVersion string) {
+func (s *Service) wasCutOff(rowID int64, id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replacing[rowID].cutOff[id]
+}
+
+func (s *Service) toldOfCutOff(rowID int64, id uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.replacing[rowID].cutOff, id)
+}
+
+func (s *Service) markReplace(rowID int64, oldVersion string, cutOff map[uuid.UUID]bool) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replacing[rowID] = replacement{since: now, old: strings.TrimSpace(oldVersion)}
+	s.replacing[rowID] = replacement{since: now, old: strings.TrimSpace(oldVersion), cutOff: cutOff}
 }
 
 func (s *Service) unmarkReplace(rowID int64) {
