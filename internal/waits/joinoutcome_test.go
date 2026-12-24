@@ -36,7 +36,7 @@ func asEachJoiner(t *testing.T, run func(t *testing.T, j *joiner)) {
 		id := e.agent("qits-2573")
 		run(t, &joiner{env: e, t: t, subject: deref(e.row(id).CommissionedTokenSubject),
 			declare: func(d Declaration) store.AgentWait { t.Helper(); return must(e.s.Create(e.ctx(), id, d))(t) },
-			waits:   func() []store.AgentWait { t.Helper(); return must(e.s.List(e.ctx(), id, nil))(t) },
+			waits:   func() []store.AgentWait { t.Helper(); return must(e.s.List(e.ctx(), id, nil, nil))(t) },
 			heard: func() []string {
 				var out []string
 				for _, l := range strings.Split(e.pending(id), "\n") {
@@ -377,7 +377,7 @@ func TestTwoOpenWaitsThatCloseOnOneConflictAreOneWake(t *testing.T) {
 	before := e.agents.kicked()
 	conflict := j.moved(joinRepo, "CONFLICTED", time.Now())
 	j.deliver(conflict, conflict, join)
-	eq(t, len(must(e.s.List(e.ctx(), id, ptr(store.WaitOpen)))(t)), 0)
+	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)), 0)
 	eq(t, e.agents.kicked()-before, 1)
 }
 

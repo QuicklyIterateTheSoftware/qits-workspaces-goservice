@@ -513,18 +513,31 @@ func (q *Queries) ListUnannouncedWaits(ctx context.Context) ([]AgentWait, error)
 
 const listWaitsOfAgent = `-- name: ListWaitsOfAgent :many
 select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
-where agent_id = $1::uuid and ($2::text is null or state = $2::text)
+where agent_id = $1::uuid
+  and (not $2::boolean
+       or work_qualified_id = nullif($3::text, '') or ($3::text = '' and work_id = $4::uuid))
+  and ($5::text is null or state = $5::text)
 order by created_at desc
 `
 
 type ListWaitsOfAgentParams struct {
-	AgentID uuid.UUID
-	State   *string
+	AgentID     uuid.UUID
+	ByWork      bool
+	QualifiedID string
+	WorkID      *uuid.UUID
+	State       *string
 }
 
-// An agent's waits, newest first; a null state is every state.
+// An agent's waits, newest first; without by_work every item's and those of none, a null state every
+// state.
 func (q *Queries) ListWaitsOfAgent(ctx context.Context, arg ListWaitsOfAgentParams) ([]AgentWait, error) {
-	rows, err := q.db.Query(ctx, listWaitsOfAgent, arg.AgentID, arg.State)
+	rows, err := q.db.Query(ctx, listWaitsOfAgent,
+		arg.AgentID,
+		arg.ByWork,
+		arg.QualifiedID,
+		arg.WorkID,
+		arg.State,
+	)
 	if err != nil {
 		return nil, err
 	}

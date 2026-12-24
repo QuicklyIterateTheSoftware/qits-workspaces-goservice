@@ -24,6 +24,7 @@ import (
 const (
 	bothHolders = "A wait belongs to one agent or to one project's desk: give `agent` or `desk`, not both."
 	noHolder    = "No holder: name an `agent` or a `desk`. This credential is not that of an agent, a desk or a project's long-running agent."
+	noDeskItem  = "A desk's waits are held for no work item: leave out `work`."
 	desksOnly   = "This credential's roles do not allow a desk's waits."
 
 	codeBroken = "WAIT_BROKEN"
@@ -103,6 +104,9 @@ func heldView(w store.AgentWait) apigen.HeldWait {
 		v.Work = nameOrNull(w.WorkQualifiedID)
 	} else {
 		v.SubjectID = nameOrNull(w.SubjectID)
+		if w.WorkQualifiedID != nil {
+			v.Work = textOf(*w.WorkQualifiedID)
+		}
 	}
 	return v
 }
@@ -146,6 +150,10 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 	if h.subject != "" && workOf(b) == "" {
 		return store.AgentWait{}, badRequest("a project agent's wait names its work item: work")
 	}
+	named, _ := scalar(b.Work)
+	if h.desk != uuid.Nil && !javaBlank(deref(named)) {
+		return store.AgentWait{}, badRequest(noDeskItem)
+	}
 	d, err := s.declaration(ctx, b)
 	if err != nil {
 		return store.AgentWait{}, err
@@ -170,6 +178,12 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, work.ProjectSlug, d)
 	case h.desk != uuid.Nil:
 		return s.CreateForDesk(ctx, h.desk, d, waiter)
+	}
+	if !javaBlank(deref(named)) {
+		// Only what the caller names: an agent's wait has no default item.
+		if d.Work, err = s.workOfAgent(ctx, h.agent, *named); err != nil {
+			return store.AgentWait{}, err
+		}
 	}
 	return s.Create(ctx, h.agent, d)
 }
@@ -327,8 +341,24 @@ func (a API) listWaits(ctx context.Context, call apigen.ListWaitsCall) (none api
 	return apigen.ListWaits200(out), err
 }
 
-// waitsOf are the holder's waits. Only a project agent's are held for a work
-// item, so only they are narrowed to one.
+// ownAgentOf is the agent that a project's long-running agent is in this
+// service, nil for none. Its token names its project and no agent, so the
+// credential's subject finds it, as RequireOwnAgent checks it.
+func (s *Service) ownAgentOf(ctx context.Context, h holder) (*uuid.UUID, error) {
+	if h.subject == "" {
+		return nil, nil
+	}
+	a, err := s.q.FindActiveAgentByTokenSubject(ctx, h.subject)
+	if isNoRows(err) || (err == nil && a.Kind != store.KindStanding) {
+		return nil, nil
+	}
+	return &a.ID, err
+}
+
+// waitsOf are the holder's waits, all or those held for a work item. A
+// long-running agent holds some as an agent and some as its project's agent
+// (qits-5106): the CLI in its container declares the former, the MCP server
+// the latter. Both wake it, so it sees both.
 func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]store.AgentWait, error) {
 	in, err := stateOf(state)
 	if err != nil {
@@ -336,15 +366,36 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 	}
 	switch {
 	case h.subject != "":
-		item, err := s.itemOf(ctx, h.subject, h.project, work)
+		own, err := s.ownAgentOf(ctx, h)
 		if err != nil {
 			return nil, err
 		}
-		return s.ListForProjectAgent(ctx, h.subject, h.project, item, in)
+		item, err := s.itemOf(ctx, h.subject, h.project, work)
+		if err != nil && own != nil {
+			item, err = s.itemOfAgent(ctx, *own, work) // which may be of any archetype
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows, err := s.ListForProjectAgent(ctx, h.subject, h.project, item, in)
+		if err != nil || own == nil {
+			return rows, err
+		}
+		asAgent, err := s.List(ctx, *own, item, in)
+		rows = append(rows, asAgent...)
+		slices.SortStableFunc(rows, func(a, b store.AgentWait) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		return rows, err
 	case h.desk != uuid.Nil:
+		if !javaBlank(work) {
+			return nil, badRequest(noDeskItem)
+		}
 		return s.ListForDesk(ctx, h.desk, in)
 	}
-	return s.List(ctx, h.agent, in)
+	item, err := s.itemOfAgent(ctx, h.agent, work)
+	if err != nil {
+		return nil, err
+	}
+	return s.List(ctx, h.agent, item, in)
 }
 
 func (a API) cancelWait(ctx context.Context, call apigen.CancelWaitCall) (none apigen.CancelWaitAnswer, _ error) {
@@ -355,6 +406,14 @@ func (a API) cancelWait(ctx context.Context, call apigen.CancelWaitCall) (none a
 	id, err := waitID(call.WaitID())
 	if err != nil {
 		return none, err
+	}
+	if own, err := a.Service.ownAgentOf(ctx, h); err != nil {
+		return none, err
+	} else if own != nil {
+		// What its list shows, it may cancel.
+		if _, err := a.Service.Get(ctx, *own, id); err == nil {
+			h = holder{agent: *own}
+		}
 	}
 	var cancelled store.AgentWait
 	switch {

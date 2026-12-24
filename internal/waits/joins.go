@@ -71,8 +71,8 @@ func (j joined) request() string {
 }
 
 // joinedTurn is a workspace agent's notice.
-func joinedTurn(label string, j joined) string {
-	return `Your wait "` + label + `" is still open: ` + bounded(j.branch, maxValueShown) + " joined " +
+func joinedTurn(called string, j joined) string {
+	return `Your wait ` + called + ` is still open: ` + bounded(j.branch, maxValueShown) + " joined " +
 		bounded(j.request(), maxValueShown) + "."
 }
 
@@ -197,7 +197,7 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 				kick = true
 			}
 		case w.AgentID != nil:
-			a, err := s.wake(ctx, q, *w.AgentID, joinedTurn(w.Label, j))
+			a, err := s.wake(ctx, q, *w.AgentID, joinedTurn(calledBy(w), j))
 			if err != nil {
 				return err
 			}

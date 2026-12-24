@@ -297,7 +297,7 @@ func TestAFinalSubjectThatIsNoTargetBreaksTheAgentsWaitAtDeclarationWithTheTurn(
 	last := e.reporter.last(t, *e.row(id).WorkID)
 	eq(t, last.Cause, CauseBroken)
 	eq(t, last.Waiting, false)
-	broken := must(e.s.List(e.ctx(), id, ptr(store.WaitBroken)))(t)
+	broken := must(e.s.List(e.ctx(), id, nil, ptr(store.WaitBroken)))(t)
 	eq(t, len(broken), 1)
 	eq(t, broken[0].ID, w.ID)
 }

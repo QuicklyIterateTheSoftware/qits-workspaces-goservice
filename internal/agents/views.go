@@ -37,7 +37,7 @@ func waitView(w store.AgentWait) WaitView {
 		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: stamp(w.SubjectStateAt), SubjectExpectedBy: stamp(w.SubjectExpectedBy),
 		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
-		AgentID: nil}
+		AgentID: nil, Work: deref(w.WorkQualifiedID)}
 	if w.AgentID != nil {
 		v.AgentID = ptr(w.AgentID.String())
 	}

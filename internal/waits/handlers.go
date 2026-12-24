@@ -78,7 +78,7 @@ func ViewOf(w store.AgentWait) View {
 		ExpiresAt: h.ExpiresAt, MatchedEventID: h.MatchedEventID, ClosedAt: h.ClosedAt, SubjectKind: h.SubjectKind,
 		SubjectRef: h.SubjectRef, SubjectID: w.SubjectID, SubjectQualifiedID: h.SubjectQualifiedID, TargetStates: h.TargetStates,
 		SubjectState: h.SubjectState, SubjectStateAt: h.SubjectStateAt, SubjectExpectedBy: h.SubjectExpectedBy,
-		SubjectError: h.SubjectError, BrokenReason: h.BrokenReason}
+		SubjectError: h.SubjectError, BrokenReason: h.BrokenReason, Work: deref(w.WorkQualifiedID)}
 }
 
 func projectAgentViewOf(w store.AgentWait) ProjectAgentView {
@@ -365,12 +365,15 @@ func (a API) createAgentWait(ctx context.Context, call apigen.CreateAgentWaitCal
 	if err != nil {
 		return none, err
 	}
-	d, err := a.Service.declaration(ctx, b)
-	if err != nil {
-		return none, err
-	}
-	created, err := a.Service.Create(ctx, id, d)
+	created, err := a.Service.declareFor(ctx, holder{agent: id}, onItsOwnAPI(b), "")
 	return apigen.CreateAgentWait201(ViewOf(created)), err
+}
+
+// onItsOwnAPI is a body of the agents' or the desks' own API, which know no
+// wait on a work item: those fields are left alone there, as ever.
+func onItsOwnAPI(b createBody) createBody {
+	b.WorkItem, b.Statuses = nil, nil
+	return b
 }
 
 // stateOf is a ?state of every state: OPEN, MATCHED, BROKEN, TIMED_OUT or
@@ -397,7 +400,11 @@ func (a API) listAgentWaits(ctx context.Context, call apigen.ListAgentWaitsCall)
 	if err != nil {
 		return none, err
 	}
-	rows, err := a.Service.List(ctx, id, state)
+	item, err := a.Service.itemOfAgent(ctx, id, call.Work())
+	if err != nil {
+		return none, err
+	}
+	rows, err := a.Service.List(ctx, id, item, state)
 	return apigen.ListAgentWaits200(viewsOf(rows)), err
 }
 
@@ -446,11 +453,7 @@ func (a API) createDeskWait(ctx context.Context, call apigen.CreateDeskWaitCall)
 	if err != nil {
 		return none, err
 	}
-	d, err := a.Service.declaration(ctx, b)
-	if err != nil {
-		return none, err
-	}
-	created, err := a.Service.CreateForDesk(ctx, project, d, principal(ctx))
+	created, err := a.Service.declareFor(ctx, holder{desk: project}, onItsOwnAPI(b), principal(ctx))
 	return apigen.CreateDeskWait201(ViewOf(created)), err
 }
 
@@ -588,6 +591,27 @@ func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID,
 	}
 	item, _, err := s.workOfProjectAgent(ctx, project, work)
 	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, err
+}
+
+// itemOfAgent is itemOf for an agent's waits.
+func (s *Service) itemOfAgent(ctx context.Context, agent uuid.UUID, work string) (*workids.Ref, error) {
+	if javaBlank(work) {
+		return nil, nil
+	}
+	ref := workids.RefOf(javaTrim(work), "")
+	if _, ok := uuidOf(javaTrim(work)); ok {
+		return &ref, nil
+	}
+	if ref.QualifiedID != "" {
+		if held, err := s.List(ctx, agent, &ref, nil); err != nil || len(held) > 0 {
+			return &ref, err
+		}
+	}
+	item, err := s.workOfAgent(ctx, agent, work)
+	if err != nil {
+		return nil, err
+	}
+	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID.String()}, nil
 }
 
 func (a API) cancelProjectAgentWait(ctx context.Context, call apigen.CancelProjectAgentWaitCall) (none apigen.CancelProjectAgentWaitAnswer, _ error) {

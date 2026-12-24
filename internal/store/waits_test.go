@@ -70,6 +70,8 @@ func TestAgentWaitQueries(t *testing.T) {
 	}
 	preset := agentWait(a.ID, "ReleaseRequestChanged", 2)
 	preset.Preset = ptr("RELEASE_REQUEST") // qits-3651
+	itemID := uuid.New()                   // qits-5106
+	preset.WorkID, preset.WorkQualifiedID = &itemID, ptr("qits-7")
 	second := insertWait(t, q, preset)
 	if second.Preset == nil || *second.Preset != "RELEASE_REQUEST" {
 		t.Fatalf("the preset is stored: %+v", second)
@@ -86,6 +88,18 @@ func TestAgentWaitQueries(t *testing.T) {
 	ofA, err := q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: a.ID})
 	must(t, "waits of a", err)
 	sameWaits(t, "waits of a, newest first", ofA, second, first)
+	for _, in := range []store.ListWaitsOfAgentParams{{QualifiedID: "qits-7"}, {WorkID: &itemID}, {QualifiedID: "qits-7", WorkID: ptr(uuid.New())}} {
+		in.AgentID, in.ByWork = a.ID, true
+		ofA, err := q.ListWaitsOfAgent(ctx, in)
+		must(t, "waits of a for an item", err)
+		sameWaits(t, "waits of a for an item", ofA, second)
+	}
+	for _, in := range []store.ListWaitsOfAgentParams{{QualifiedID: "qits-8"}, {WorkID: ptr(uuid.New())}, {}} {
+		in.AgentID, in.ByWork = a.ID, true
+		if none, err := q.ListWaitsOfAgent(ctx, in); err != nil || len(none) != 0 {
+			t.Fatalf("waits of a for another item: %v %v", none, err)
+		}
+	}
 	open, err := q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{a.ID, b.ID})
 	must(t, "open of both", err)
 	sameWaits(t, "open of both, oldest first", open, first, second, other, timerWait)

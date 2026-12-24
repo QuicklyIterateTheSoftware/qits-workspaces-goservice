@@ -54,9 +54,13 @@ update agent_wait set
 where id = @id;
 
 -- name: ListWaitsOfAgent :many
--- An agent's waits, newest first; a null state is every state.
+-- An agent's waits, newest first; without by_work every item's and those of none, a null state every
+-- state.
 select * from agent_wait
-where agent_id = @agent_id::uuid and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
+where agent_id = @agent_id::uuid
+  and (not @by_work::boolean
+       or work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid))
+  and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
 order by created_at desc;
 
 -- name: ListOpenWaitsOfAgents :many

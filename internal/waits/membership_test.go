@@ -83,7 +83,7 @@ func TestAWorkspaceAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	agent := e.agent("qits-9")
 	e.step(t, "ticket/qits-9", "JOINED", deref(e.row(agent).CommissionedTokenSubject))
 
-	open := must(e.s.List(e.ctx(), agent, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)
 	eq(t, len(open), 1)
 	eq(t, open[0].Label, "branch ticket/qits-9 live in qits-ci-service")
 	eq(t, deref(open[0].SubjectKind), KindBranch)

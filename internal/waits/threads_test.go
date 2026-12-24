@@ -43,7 +43,7 @@ func TestAThreadsFirstCommentDeclaresItsStartersLifetimeWait(t *testing.T) {
 	thread := uuid.NewString()
 	e.threadComment(t, thread, subject, true, "")
 
-	open := must(e.s.List(e.ctx(), agent, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)
 	eq(t, len(open), 1)
 	w := open[0]
 	eq(t, w.Label, "review thread "+thread+" on "+threadRR)
@@ -64,7 +64,7 @@ func TestAThreadsFirstCommentDeclaresItsStartersLifetimeWait(t *testing.T) {
 	// A reply and a second first comment declare nothing more.
 	e.threadComment(t, thread, subject, false, "")
 	e.threadComment(t, thread, subject, true, "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil))(t)), 1, "one wait per thread")
+	eq(t, len(must(e.s.List(e.ctx(), agent, nil, nil))(t)), 1, "one wait per thread")
 
 	// Another thread's end, and an unresolve, leave it open.
 	e.threadResolved(t, uuid.NewString(), true, false)
@@ -82,7 +82,7 @@ func TestAThreadWaitClosesWhenItsRequestEnds(t *testing.T) {
 	agent := e.agent("qits-10")
 	thread := uuid.NewString()
 	e.threadComment(t, thread, deref(e.row(agent).CommissionedTokenSubject), true, "")
-	w := must(e.s.List(e.ctx(), agent, nil))(t)[0]
+	w := must(e.s.List(e.ctx(), agent, nil, nil))(t)[0]
 	eq(t, e.threadResolved(t, thread, false, true), 1)
 	eq(t, e.wait(w.ID).State, store.WaitMatched)
 }
@@ -92,7 +92,7 @@ func TestAThreadWaitEndsWithItsAgent(t *testing.T) {
 	agent := e.agent("qits-11")
 	thread := uuid.NewString()
 	e.threadComment(t, thread, deref(e.row(agent).CommissionedTokenSubject), true, "")
-	w := must(e.s.List(e.ctx(), agent, nil))(t)[0]
+	w := must(e.s.List(e.ctx(), agent, nil, nil))(t)[0]
 	e.setAgent(agent, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
 	e.s.Sweep(e.ctx())
 	eq(t, e.wait(w.ID).State, store.WaitCancelled)
@@ -105,7 +105,7 @@ func TestAThreadWaitIsSkippedAtTheCap(t *testing.T) {
 		must(e.s.Create(e.ctx(), agent, decl(fmt.Sprint("w", i), entityVerified(t, fmt.Sprint("e-", i)), nil)))(t)
 	}
 	e.threadComment(t, uuid.NewString(), deref(e.row(agent).CommissionedTokenSubject), true, "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil))(t)), MaxOpen, "no ninth wait, and no failure")
+	eq(t, len(must(e.s.List(e.ctx(), agent, nil, nil))(t)), MaxOpen, "no ninth wait, and no failure")
 	eq(t, len(e.logs.with("a review thread's wait was refused")), 1)
 }
 
@@ -143,7 +143,7 @@ func TestNobodyElseHoldsAThreadWait(t *testing.T) {
 	agent := e.agent("qits-13")
 	e.threadComment(t, uuid.NewString(), "alice", true, "")
 	e.threadComment(t, uuid.NewString(), "", true, "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil))(t)), 0)
+	eq(t, len(must(e.s.List(e.ctx(), agent, nil, nil))(t)), 0)
 }
 
 func TestALifetimeDeclarationTakesASelectionAndNoTimeout(t *testing.T) {

@@ -374,9 +374,10 @@ type DeclareWaitRequest struct {
 	// The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default:
 	// the holder the caller's token belongs to.
 	Desk json.RawMessage `json:"desk,omitempty"`
-	// The work item the wait is held for (qits-123, or its id): an EPIC or a TICKET. Only a
-	// project's long-running agent holds a wait for an item, and always for one. Default:
-	// `workItem`, or the <id> of a `branch` ticket/<id> or epic/<id>.
+	// The work item the wait is for (qits-123, or its id), one of the holder's project. A
+	// project's long-running agent holds every wait for one, an EPIC or a TICKET. Its default is
+	// `workItem`, or the <id> of a `branch` ticket/<id> or epic/<id>. Another agent may name one,
+	// and has no default. A desk's wait takes none.
 	Work json.RawMessage `json:"work,omitempty"`
 	// Ignored: a branch wait is not scoped by project. Narrow it with `repository`.
 	Project json.RawMessage `json:"project,omitempty"`
@@ -414,7 +415,9 @@ type DeclaredWait struct {
 	SubjectError *string `json:"subjectError"`
 	// Why the wait is BROKEN; null in every other state
 	BrokenReason *string `json:"brokenReason"`
-	// The work item the wait is held for, by its qualified id; only of a project's agent
+	// The work item the wait is held for, by its qualified id. A project's long-running agent
+	// holds each for one; another agent only when it named one, else this is absent, as it is for
+	// a desk
 	Work json.RawMessage `json:"work,omitempty"`
 	// What the holder does now, and where the wait's subject stands
 	Note string `json:"note"`
@@ -1642,7 +1645,8 @@ type UpdateHistoryRequest struct {
 }
 
 // HeldWait: A wait as its holder's own API shows it: an agent's or a desk's has subjectId,
-// that of a project's long-running agent has work.
+// and an agent's has work when it named an item; that of a project's long-running agent
+// always has work.
 type HeldWait struct {
 	ID        string          `json:"id"`
 	AgentID   *string         `json:"agentId"`
@@ -1674,7 +1678,9 @@ type HeldWait struct {
 	SubjectError *string `json:"subjectError"`
 	// Why the wait is BROKEN; null in every other state
 	BrokenReason *string `json:"brokenReason"`
-	// The work item the wait is held for, by its qualified id; only of a project's agent
+	// The work item the wait is held for, by its qualified id. A project's long-running agent
+	// holds each for one; another agent only when it named one, else this is absent, as it is for
+	// a desk
 	Work json.RawMessage `json:"work,omitempty"`
 }
 
@@ -1843,6 +1849,8 @@ type WaitView struct {
 	// Why the wait is BROKEN: its subject, looked up, can no longer reach what it waits for; null
 	// in every other state
 	BrokenReason *string `json:"brokenReason"`
+	// The work item an agent named with the wait, by its qualified id; absent when it named none
+	Work string `json:"work,omitempty"`
 }
 
 // WorkItemWorkspaceDto is the document's schema.
@@ -2966,6 +2974,13 @@ func (c ListAgentWaitsCall) State() string { return c.isListAgentWaitsCall.Text(
 // HasState reports whether the call has the parameter state, be it empty.
 func (c ListAgentWaitsCall) HasState() bool { return c.isListAgentWaitsCall.Given("query", "state") }
 
+// Work is the query parameter work. Only the waits that name this work item (qits-123, or its
+// id).
+func (c ListAgentWaitsCall) Work() string { return c.isListAgentWaitsCall.Text("query", "work") }
+
+// HasWork reports whether the call has the parameter work, be it empty.
+func (c ListAgentWaitsCall) HasWork() bool { return c.isListAgentWaitsCall.Given("query", "work") }
+
 // ListAgentWaitsAnswer is an answer of listAgentWaits. Only the functions below make one.
 type ListAgentWaitsAnswer struct{ isListAgentWaitsAnswer apicall.Answer }
 
@@ -2984,7 +2999,7 @@ func ListAgentWaits403(body APIError) ListAgentWaitsAnswer {
 	return ListAgentWaitsAnswer{apicall.JSON(403, body)}
 }
 
-// ListAgentWaits404 answers 404. No such agent.
+// ListAgentWaits404 answers 404. No such agent, or no such work item.
 func ListAgentWaits404(body APIError) ListAgentWaitsAnswer {
 	return ListAgentWaitsAnswer{apicall.JSON(404, body)}
 }
@@ -3039,7 +3054,8 @@ func CreateAgentWait201(body WaitView) CreateAgentWaitAnswer {
 }
 
 // CreateAgentWait400 answers 400. Neither a selection nor a timeout, an invalid selection
-// (the matcher's reason), or a bad timeout: not positive, or longer than the 24-hour cap.
+// (the matcher's reason), or a bad timeout: not positive, or longer than the 24-hour cap; or
+// a `work` of another project.
 func CreateAgentWait400(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(400, body)}
 }
@@ -3050,7 +3066,7 @@ func CreateAgentWait403(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(403, body)}
 }
 
-// CreateAgentWait404 answers 404. No such agent.
+// CreateAgentWait404 answers 404. No such agent, or no such work item.
 func CreateAgentWait404(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(404, body)}
 }
@@ -4346,7 +4362,8 @@ func CreateDeskWait201(body WaitView) CreateDeskWaitAnswer {
 }
 
 // CreateDeskWait400 answers 400. Neither a selection nor a timeout, an invalid selection (the
-// matcher's reason), a bad timeout, or a project id that is not a UUID.
+// matcher's reason), a bad timeout, a project id that is not a UUID, or a `work`, which a
+// desk's wait does not take.
 func CreateDeskWait400(body APIError) CreateDeskWaitAnswer {
 	return CreateDeskWaitAnswer{apicall.JSON(400, body)}
 }
@@ -5059,8 +5076,7 @@ func (c ListWaitsCall) Desk() string { return c.isListWaitsCall.Text("query", "d
 func (c ListWaitsCall) HasDesk() bool { return c.isListWaitsCall.Given("query", "desk") }
 
 // Work is the query parameter work. Only the waits held for this work item (qits-123, or its
-// id). Only a project's long-running agent holds waits for an item; any other holder's list
-// is not narrowed.
+// id). A desk holds none for an item: HTTP 400.
 func (c ListWaitsCall) Work() string { return c.isListWaitsCall.Text("query", "work") }
 
 // HasWork reports whether the call has the parameter work, be it empty.
@@ -5132,7 +5148,8 @@ func (a ListWaitsAnswer) With(name, value string) ListWaitsAnswer {
 func ListWaits200(body HeldWaits) ListWaitsAnswer { return ListWaitsAnswer{apicall.JSON(200, body)} }
 
 // ListWaits400 answers 400. No holder: neither `agent` nor `desk`, and the token is not that
-// of an agent, a desk or a project's long-running agent; or both named; or no such state.
+// of an agent, a desk or a project's long-running agent; or both named; no such state; or a
+// `work` of another project, or for a desk.
 func ListWaits400(body APIError) ListWaitsAnswer { return ListWaitsAnswer{apicall.JSON(400, body)} }
 
 // ListWaits403 answers 403. The caller may not act for that holder; ADHOC_NOT_LEADER for an
@@ -5181,8 +5198,8 @@ func CreateWait201(body DeclaredWait) CreateWaitAnswer {
 
 // CreateWait400 answers 400. No holder: neither `agent` nor `desk`, and the token is not that
 // of an agent, a desk or a project's long-running agent; or both named; nothing to wait on,
-// or two things; an invalid selection; a status the item's archetype does not have; or a bad
-// timeout.
+// or two things; an invalid selection; a status the item's archetype does not have; a `work`
+// of another project, or for a desk; or a bad timeout.
 func CreateWait400(body APIError) CreateWaitAnswer { return CreateWaitAnswer{apicall.JSON(400, body)} }
 
 // CreateWait403 answers 403. The caller may not act for that holder; ADHOC_NOT_LEADER for an

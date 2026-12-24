@@ -153,8 +153,8 @@ func TestAnAgentHoldsAtMostEightOpenWaitsAndACancelIsIdempotent(t *testing.T) {
 	eq(t, len(e.bus.of(NameAgentWaitClosed, first.ID)), 1, "one close announced")
 
 	must(e.s.Create(e.ctx(), id, decl("w", entityVerified(t, "e-1"), nil)))(t)
-	eq(t, len(must(e.s.List(e.ctx(), id, nil))(t)), 9)
-	eq(t, len(must(e.s.List(e.ctx(), id, ptr(store.WaitOpen)))(t)), 8)
+	eq(t, len(must(e.s.List(e.ctx(), id, nil, nil))(t)), 9)
+	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)), 8)
 }
 
 func TestOnlyTheAgentsOwnCredentialActsOnItsWaits(t *testing.T) {
@@ -486,9 +486,9 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 
 func TestAnUnknownAgentHasNoWaitsToList(t *testing.T) {
 	e := newEnv(t)
-	_, err := e.s.List(e.ctx(), uuid.New(), nil)
+	_, err := e.s.List(e.ctx(), uuid.New(), nil, nil)
 	eq(t, status(err), 404)
-	eq(t, len(must(e.s.List(e.ctx(), e.agent("w-empty"), nil))(t)), 0)
+	eq(t, len(must(e.s.List(e.ctx(), e.agent("w-empty"), nil, nil))(t)), 0)
 }
 
 func TestOnlyAnActiveAgentDeclares(t *testing.T) {

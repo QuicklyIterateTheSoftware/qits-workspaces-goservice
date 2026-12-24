@@ -32,6 +32,15 @@ func isTimer(w store.AgentWait) bool {
 	return w.EventName == nil || deref(w.SubjectKind) == KindTimer
 }
 
+// calledBy is how a turn names a wait: its label and, for an agent that named
+// one, the item it is held for, as a project agent's turns do (qits-5106).
+func calledBy(w store.AgentWait) string {
+	if w.AgentID != nil && w.WorkQualifiedID != nil {
+		return `"` + w.Label + `" for ` + *w.WorkQualifiedID
+	}
+	return `"` + w.Label + `"`
+}
+
 // timedOutTurn is the wake of a wait that timed out.
 func timedOutTurn(w store.AgentWait) string {
 	var after time.Duration
@@ -39,23 +48,23 @@ func timedOutTurn(w store.AgentWait) string {
 		after = w.ExpiresAt.Sub(w.CreatedAt)
 	}
 	if isTimer(w) {
-		return `Your timer "` + w.Label + `" is up (set ` + human(after) + " ago)."
+		return `Your timer ` + calledBy(w) + ` is up (set ` + human(after) + " ago)."
 	}
 	if w.ExpiryIsCeiling {
-		return `Your wait "` + w.Label + `" timed out after ` + human(after) +
+		return `Your wait ` + calledBy(w) + ` timed out after ` + human(after) +
 			", the platform's ceiling for a wait that asks for no timeout (or for more than " + human(MaxTimeout) +
 			"): no " + javaNullable(w.EventName) +
 			" event matched it. It is closed; declare a new one if you still need to wait, with a timeout of at most " +
 			human(MaxTimeout) + " if it waits on a person."
 	}
-	return `Your wait "` + w.Label + `" timed out after ` + human(after) + ": no " + javaNullable(w.EventName) +
+	return `Your wait ` + calledBy(w) + ` timed out after ` + human(after) + ": no " + javaNullable(w.EventName) +
 		" event matched it. It is closed; declare a new one if you still need to wait."
 }
 
-// matchedTurn is the wake of a match.
-func matchedTurn(label string, sel selection.Selection, eventID string, occurredAt *time.Time, payload any) string {
+// matchedTurn is the wake of a match of the wait called so (calledBy).
+func matchedTurn(called string, sel selection.Selection, eventID string, occurredAt *time.Time, payload any) string {
 	var b strings.Builder
-	b.WriteString(`Your wait "` + label + `" matched: ` + sel.Event + " at ")
+	b.WriteString(`Your wait ` + called + ` matched: ` + sel.Event + " at ")
 	if occurredAt == nil {
 		b.WriteString("an unknown time")
 	} else {
@@ -158,7 +167,7 @@ func lookedUpTurn(w store.AgentWait, kind string) string {
 	if w.SubjectStateAt != nil {
 		since = " since " + hhmm(*w.SubjectStateAt) + " UTC"
 	}
-	return `Your wait "` + w.Label + `" matched when its subject was looked up: ` + nameOf(w, kind) +
+	return `Your wait ` + calledBy(w) + ` matched when its subject was looked up: ` + nameOf(w, kind) +
 		" is already " + bounded(deref(w.SubjectState), maxValueShown) + since +
 		", as looked up. No event matched it, so there is none to read; the wait is closed."
 }
@@ -184,6 +193,6 @@ func brokenTurn(w store.AgentWait, why Why, reason string) string {
 	default:
 		replan = "Re-plan: fix and push, or declare a wait on what you need now."
 	}
-	return `Your wait "` + w.Label + `" can no longer be satisfied and is closed (BROKEN): ` + reason +
+	return `Your wait ` + calledBy(w) + ` can no longer be satisfied and is closed (BROKEN): ` + reason +
 		". It waited for " + waitedFor + ". " + replan
 }

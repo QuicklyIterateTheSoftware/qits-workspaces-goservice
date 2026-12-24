@@ -99,7 +99,7 @@ func TestADesksMatchIsAnnouncedOnceWithItsTurn(t *testing.T) {
 	eq(t, ev.OccurredAt.Equal(*row.ClosedAt), true)
 	eq(t, deref(p.Turn), deref(row.ClosedTurn))
 	sl := sel(t, "DeskTestBuildStatusChanged", group(exact("runId", "9")))
-	eq(t, deref(p.Turn), matchedTurn("ci run 9", *sl, "m-1", &when, map[string]any{"runId": "9"}))
+	eq(t, deref(p.Turn), matchedTurn(`"ci run 9"`, *sl, "m-1", &when, map[string]any{"runId": "9"}))
 	if row.AnnouncedAt == nil {
 		t.Fatal("not marked announced")
 	}

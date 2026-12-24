@@ -133,7 +133,7 @@ func TestAWorkspaceAgentHearsOfAJoinAsATurn(t *testing.T) {
 	agent := e.agent("qits-9")
 	e.inRequest("ticket/qits-9", joinRequest)
 	e.step(t, "ticket/qits-9", "JOINED", deref(e.row(agent).CommissionedTokenSubject))
-	w := must(e.s.List(e.ctx(), agent, ptr(store.WaitOpen)))(t)[0]
+	w := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)[0]
 	before := e.pending(agent)
 
 	e.add(t, "w-1", "ticket/qits-99", joinRequest, otherAdder)

@@ -360,9 +360,10 @@ components:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
           type: string
-          description: "The work item the wait is held for (qits-123, or its id): an EPIC or a TICKET. Only a project's
-            long-running agent holds a wait for an item, and always for one. Default: `workItem`, or the <id> of a
-            `branch` ticket/<id> or epic/<id>."
+          description: "The work item the wait is for (qits-123, or its id), one of the holder's project. A project's
+            long-running agent holds every wait for one, an EPIC or a TICKET. Its default is `workItem`, or the <id>
+            of a `branch` ticket/<id> or epic/<id>. Another agent may name one, and has no default. A desk's wait
+            takes none."
         project:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
@@ -883,6 +884,13 @@ components:
             \ it."
           examples:
           - qits-ci-service-rr-12
+        work:
+          type: string
+          description: "The work item the wait is for, by qualified id or uuid: one of the agent's project.
+            Lists, answers and the turn of its close name it; the item's own state does not change. A desk's
+            wait takes none: HTTP 400."
+          examples:
+          - qits-123
     DeliverTurnRequest:
       type: object
       required:
@@ -1536,7 +1544,7 @@ components:
         result:
           type: [string, "null"]
     HeldWait:
-      description: "A wait as its holder's own API shows it: an agent's or a desk's has subjectId, that of a project's long-running agent has work."
+      description: "A wait as its holder's own API shows it: an agent's or a desk's has subjectId, and an agent's has work when it named an item; that of a project's long-running agent always has work."
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
         closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
@@ -1619,7 +1627,8 @@ components:
           # Absent, null and a value are three things.
           x-qits-raw: true
           type: [string, "null"]
-          description: "The work item the wait is held for, by its qualified id; only of a project's agent"
+          description: "The work item the wait is held for, by its qualified id. A project's long-running agent holds
+            each for one; another agent only when it named one, else this is absent, as it is for a desk"
           examples:
           - qits-123
     HeldWaits:
@@ -1834,6 +1843,11 @@ components:
           type: [string, "null"]
           description: "Why the wait is BROKEN: its subject, looked up, can no longer\
             \ reach what it waits for; null in every other state"
+        work:
+          type: string
+          description: "The work item an agent named with the wait, by its qualified id; absent when it named none"
+          examples:
+          - qits-123
     WorkItemWorkspaceDto:
       type: object
       required: [id, workId, qualifiedId, workspaceId, branch, status, runtimeStatus, createdAt,
@@ -2986,6 +3000,11 @@ paths:
         in: query
         schema:
           type: string
+      - name: work
+        in: query
+        description: "Only the waits that name this work item (qits-123, or its id)."
+        schema:
+          type: string
       responses:
         "200":
           description: "The agent's waits, newest first."
@@ -3000,7 +3019,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "404":
-          description: No such agent.
+          description: "No such agent, or no such work item."
           content:
             application/json:
               schema:
@@ -3061,7 +3080,7 @@ paths:
         "400":
           description: "Neither a selection nor a timeout, an invalid selection (the\
             \ matcher's reason), or a bad timeout: not positive, or longer than the\
-            \ 24-hour cap."
+            \ 24-hour cap; or a `work` of another project."
           content:
             application/json:
               schema:
@@ -3074,7 +3093,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "404":
-          description: No such agent.
+          description: "No such agent, or no such work item."
           content:
             application/json:
               schema:
@@ -4798,7 +4817,8 @@ paths:
                 $ref: "#/components/schemas/WaitView"
         "400":
           description: "Neither a selection nor a timeout, an invalid selection (the\
-            \ matcher's reason), a bad timeout, or a project id that is not a UUID."
+            \ matcher's reason), a bad timeout, a project id that is not a UUID,\
+            \ or a `work`, which a desk's wait does not take."
           content:
             application/json:
               schema:
@@ -5580,13 +5600,14 @@ paths:
     get:
       summary: "The holder's waits, newest first, optionally of one state"
       description: "The holder is the named agent or project's desk, else the one the caller's token belongs to.
-        The caller needs the rights that the holder's own API asks for."
+        The caller needs the rights that the holder's own API asks for. A project's long-running agent that
+        names nobody sees the waits it declared as an agent too."
       operationId: listWaits
       x-qits-action:
         version: 1
         command: wait list
         summary: "The holder's waits: id, state, event (none for a timer), label, when it was declared, when it
-          times out and, for a BROKEN wait, why. WORK is the item a project's long-running agent holds it for."
+          times out and, for a BROKEN wait, why. WORK is the item an agent holds it for."
         notes:
         - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
           agent, a project's desk, or a project's long-running agent. Any other caller names one."
@@ -5615,8 +5636,7 @@ paths:
           type: string
       - name: work
         in: query
-        description: "Only the waits held for this work item (qits-123, or its id). Only a project's long-running
-          agent holds waits for an item; any other holder's list is not narrowed."
+        description: "Only the waits held for this work item (qits-123, or its id). A desk holds none for an item: HTTP 400."
         schema:
           type: string
       - name: state
@@ -5633,7 +5653,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/HeldWaits"
         "400":
-          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; or no such state."
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; no such state; or a `work` of another project, or for a desk."
           content:
             application/json:
               schema:
@@ -5784,7 +5804,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeclaredWait"
         "400":
-          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; nothing to wait on, or two things; an invalid selection; a status the item's archetype does not have; or a bad timeout."
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; nothing to wait on, or two things; an invalid selection; a status the item's archetype does not have; a `work` of another project, or for a desk; or a bad timeout."
           content:
             application/json:
               schema:

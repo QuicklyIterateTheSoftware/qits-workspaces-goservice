@@ -234,9 +234,18 @@ type Declaration struct {
 	// Preset is the preset that composed it (qits-3651): PresetBranch or
 	// PresetReleaseRequest; "" for a wait declared by its selection.
 	Preset string
+	// Work is the item an agent named with its wait (qits-5106), nil for none. A
+	// project agent's item is an argument of its own, for each of its waits has one.
+	Work *HeldFor
 	// join is the add the wait answers for (qits-5060); only the listener
 	// names one.
 	join *branchJoin
+}
+
+// HeldFor is the work item a wait is held for, by both its ids.
+type HeldFor struct {
+	ID          uuid.UUID
+	QualifiedID string
 }
 
 // validated is the label a wait is stored under, once its selection and
@@ -385,6 +394,11 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 		}
 		p := insertParams(id, label, d, subject, declaredAt)
 		p.AgentID = &agentID
+		if d.Work != nil {
+			// It tells what the wait is for. It says nothing to qits-projects: the queries that cap,
+			// relay and end the waits of an item take a project agent's only.
+			p.WorkID, p.WorkQualifiedID = &d.Work.ID, &d.Work.QualifiedID
+		}
 		// The agent waits, even when an admin declares for it (qits-1759).
 		p.WaiterSubject = row.CommissionedTokenSubject
 		if _, err := q.InsertWait(ctx, p); err != nil {
@@ -429,12 +443,62 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	return s.Get(ctx, agentID, id)
 }
 
-// List is an agent's waits, newest first; a nil state is every state.
-func (s *Service) List(ctx context.Context, agentID uuid.UUID, state *string) ([]store.AgentWait, error) {
+// List is an agent's waits, newest first; a nil item is every item and none,
+// a nil state every state.
+func (s *Service) List(ctx context.Context, agentID uuid.UUID, work *workids.Ref, state *string) ([]store.AgentWait, error) {
 	if _, err := s.requireAgent(ctx, agentID); err != nil {
 		return nil, err
 	}
-	return s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agentID, State: state})
+	in := store.ListWaitsOfAgentParams{AgentID: agentID, ByWork: work != nil, State: state}
+	if work != nil {
+		in.QualifiedID, in.WorkID = work.QualifiedID, uuidPtr(work.WorkID)
+	}
+	return s.q.ListWaitsOfAgent(ctx, in)
+}
+
+// workOfAgent is the work item an agent names with its wait: one of its own
+// project, of any archetype. Unlike a project agent's, the wait changes
+// nothing about the item, so it need not be an EPIC or a TICKET.
+func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work string) (*HeldFor, error) {
+	agent, err := s.requireAgent(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	ref := bounded(javaTrim(work), maxEcho)
+	unread := func(err error) error {
+		s.log().Warn("the work item of an agent's wait could not be read", "agent", agentID, "work", ref, "error", err)
+		return &Error{503, "", "Work item " + ref + " cannot be read now, so nothing was done. Try again, or leave out `work`."}
+	}
+	if s.WorkItems == nil {
+		return nil, unread(errors.New("no work item lookup is configured"))
+	}
+	item, found, err := s.WorkItems.FindWorkItem(ctx, javaTrim(work))
+	if err != nil {
+		return nil, unread(err)
+	}
+	if !found {
+		return nil, notFound("Work item not found: " + ref)
+	}
+	projectID := deref(agent.ProjectID)
+	if projectID == "" {
+		projectID = s.projectOf(ctx, agent.RepositoryID)
+	}
+	slug := deref(agent.ProjectSlug)
+	switch {
+	case slug != "" && item.ProjectSlug != "":
+		if !strings.EqualFold(slug, item.ProjectSlug) {
+			return nil, badRequest("Work item " + ref + " is not of this agent's project " + slug + ".")
+		}
+	case projectID == "":
+		return nil, unread(errors.New("the project of the agent's repository is not known"))
+	case !strings.EqualFold(projectID, item.ProjectID):
+		return nil, badRequest("Work item " + ref + " is not of the project of agent " + agentID.String() + ".")
+	}
+	id, err := uuid.Parse(item.ID)
+	if err != nil || item.QualifiedID == "" {
+		return nil, errors.New("qits-projects named work item " + ref + " by '" + item.ID + "' and '" + item.QualifiedID + "'")
+	}
+	return &HeldFor{ID: id, QualifiedID: item.QualifiedID}, nil
 }
 
 // Get is one wait of the agent.
@@ -1383,7 +1447,7 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 					return false, nil
 				}
 				s.log().Info("a wait matched", "holder", holderOf(w), "label", w.Label, "event", name, "id", eventID)
-				turn := matchedTurn(w.Label, *sel, eventID, occurredAt, tree)
+				turn := matchedTurn(calledBy(w), *sel, eventID, occurredAt, tree)
 				if isPreset(w) {
 					turn = s.namedOutcome(&w, *sel, tree, turn)
 				}
