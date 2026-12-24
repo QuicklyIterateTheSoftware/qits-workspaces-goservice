@@ -3,6 +3,7 @@ package agents_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -88,6 +89,76 @@ func (p *standingProjects) ListAssignedWork(_ context.Context, projID string, _ 
 
 type fakeAgentConfigs struct {
 	prompt string
+}
+
+// failingConfigs fails until it is given a configuration.
+type failingConfigs struct {
+	mu    sync.Mutex
+	asked int
+	found lifecycle.AgentConfigurations
+}
+
+func (c *failingConfigs) Fetch(ctx context.Context) (lifecycle.AgentConfigurationResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.asked++
+	if c.found == nil {
+		return lifecycle.AgentConfigurationResult{}, errors.New("qits-projects is away")
+	}
+	return c.found.Fetch(ctx)
+}
+
+// A named agent's first turn waits for the configuration (qits-5154): no default text, nothing claimed.
+func TestAStandingAgentStartsOnceItsConfigurationIsFetched(t *testing.T) {
+	for configured, want := range map[string]string{"configured first prompt": "configured first prompt", "": agents.DefaultStandingInitialPrompt} {
+		sp := &standingProjects{fakeProjects: newProjects(),
+			projects: []agents.ProjectDecl{{ID: projectID, Slug: "qits", Name: "Qits", StandingAgents: []agents.StandingAgentDecl{
+				{Name: "developer", Description: "dev"}, {Name: "reviewer", Description: "rev"}}}},
+			repos: map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}}
+		configs := &failingConfigs{}
+		e := newEnvWith(t, func(s *agents.Service) { s.Projects, s.AgentConfigs = sp, configs })
+		ctx := context.Background()
+		e.pass()
+		rows, err := e.q.ListActiveStandingAgents(ctx)
+		if err != nil || len(rows) != 2 || rows[0].WorkspaceID == nil || rows[1].WorkspaceID == nil {
+			t.Fatalf("agents: %+v %v", rows, err)
+		}
+		e.up(*rows[0].WorkspaceID)
+		e.up(*rows[1].WorkspaceID)
+		e.pass()
+		e.pass()
+		if n := len(e.daemon.starts()); n != 0 {
+			t.Fatalf("%d starts without the configuration", n)
+		}
+		// One failed fetch stands for both agents and for the passes right after it.
+		if configs.asked != 1 {
+			t.Fatalf("asked %d times", configs.asked)
+		}
+		for _, a := range rows {
+			got := e.agentRow(a.ID)
+			if got.RunState != store.RunRunning || got.StartedAt != nil || got.SaidID != nil || got.PendingText != nil || got.StartRefusal != nil {
+				t.Fatalf("not started: %+v", got)
+			}
+		}
+
+		configs.mu.Lock()
+		configs.found = fakeAgentConfigs{prompt: configured}
+		configs.mu.Unlock()
+		later := time.Now().Add(31 * time.Second)
+		e.svc.SetClock(func() time.Time { return later })
+		e.pass()
+		starts := e.daemon.starts()
+		if len(starts) != 2 {
+			t.Fatalf("%d starts with the configuration", len(starts))
+		}
+		for _, c := range starts {
+			raw, _ := json.Marshal(c.body)
+			var req agents.StartRequest
+			if err := json.Unmarshal(raw, &req); err != nil || deref(req.Instruction) != want {
+				t.Fatalf("first turn %q, want %q (%v)", deref(req.Instruction), want, err)
+			}
+		}
+	}
 }
 
 func (c fakeAgentConfigs) Fetch(context.Context) (lifecycle.AgentConfigurationResult, error) {

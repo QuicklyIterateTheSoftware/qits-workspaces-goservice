@@ -30,7 +30,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		Repositories:        &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), ProjectID: projects.ProjectID},
-		AgentConfigurations: &lifecycle.AgentConfigurationClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)},
+		AgentConfigurations: &lifecycle.AgentConfigurationClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens), Patience: cfg.Lifecycle.AgentConfigurationPatience},
 		TrustAnchors:        anchors,
 		Log:                 log,
 	}), nil

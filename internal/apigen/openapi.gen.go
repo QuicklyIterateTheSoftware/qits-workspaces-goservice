@@ -122,6 +122,10 @@ type AgentDto struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Why its workspace runs without the agent configuration: the agent has none of its
+	// configured prompts and MCP servers until the workspace is stopped and started again. Left
+	// out when the workspace has the configuration.
+	AgentConfigurationError string `json:"agentConfigurationError,omitempty"`
 }
 
 // AdhocAgentDto: An ad-hoc agent as its leader sees it: the agent, its workspace, and the
@@ -182,6 +186,10 @@ type AdhocAgentDto struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Why its workspace runs without the agent configuration: the agent has none of its
+	// configured prompts and MCP servers until the workspace is stopped and started again. Left
+	// out when the workspace has the configuration.
+	AgentConfigurationError string `json:"agentConfigurationError,omitempty"`
 	// The harness's command in the daemon, to attach to. Null while none runs.
 	CommandID *string         `json:"commandId"`
 	WorkItems []AdhocWorkItem `json:"workItems"`
@@ -1487,6 +1495,10 @@ type RenewedToken struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Why its workspace runs without the agent configuration: the agent has none of its
+	// configured prompts and MCP servers until the workspace is stopped and started again. Left
+	// out when the workspace has the configuration.
+	AgentConfigurationError string `json:"agentConfigurationError,omitempty"`
 	// qits-idp no longer holds the old token. Always true for a standing agent, whose token
 	// qits-idp rotates in place.
 	OldTokenDeleted bool `json:"oldTokenDeleted"`
@@ -1921,16 +1933,19 @@ type WorkspaceDto struct {
 	Status               WorkspaceStatus        `json:"status"`
 	RuntimeStatus        WorkspaceRuntimeStatus `json:"runtimeStatus"`
 	RuntimeError         *string                `json:"runtimeError"`
-	Clean                *bool                  `json:"clean"`
-	AgentActivity        *AgentActivityState    `json:"agentActivity"`
-	Preamble             *string                `json:"preamble"`
-	Result               *string                `json:"result"`
-	CreatedAt            Instant                `json:"createdAt"`
-	ResolvedAt           *time.Time             `json:"resolvedAt"`
-	DaemonConnectedAt    *time.Time             `json:"daemonConnectedAt"`
-	DaemonVersion        *string                `json:"daemonVersion"`
-	DaemonBuildTime      *time.Time             `json:"daemonBuildTime"`
-	DaemonOutdated       *bool                  `json:"daemonOutdated"`
+	// Why its last start had no agent configuration: its agents run without their configured
+	// prompts and MCP servers until it is stopped and started again. Left out when it had one.
+	AgentConfigurationError string              `json:"agentConfigurationError,omitempty"`
+	Clean                   *bool               `json:"clean"`
+	AgentActivity           *AgentActivityState `json:"agentActivity"`
+	Preamble                *string             `json:"preamble"`
+	Result                  *string             `json:"result"`
+	CreatedAt               Instant             `json:"createdAt"`
+	ResolvedAt              *time.Time          `json:"resolvedAt"`
+	DaemonConnectedAt       *time.Time          `json:"daemonConnectedAt"`
+	DaemonVersion           *string             `json:"daemonVersion"`
+	DaemonBuildTime         *time.Time          `json:"daemonBuildTime"`
+	DaemonOutdated          *bool               `json:"daemonOutdated"`
 	// True for an ad-hoc workspace made for admin agents; no other agent joins it.
 	Admin     bool               `json:"admin"`
 	Placement WorkspacePlacement `json:"placement"`

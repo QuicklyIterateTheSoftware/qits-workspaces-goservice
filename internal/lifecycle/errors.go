@@ -36,10 +36,11 @@ func notFound(format string, args ...any) *Refusal {
 }
 
 // The codes a row's runtime error starts with when a start was refused before
-// a lease, as in Java.
+// a lease, as in Java, and AGENT_CONFIGURATION_UNAVAILABLE (qits-5154).
 const (
 	codeTokenUnavailable   = "WORKSPACE_TOKEN_UNAVAILABLE"
 	codeProjectUnknown     = "WORKSPACE_PROJECT_UNKNOWN"
+	codeNoAgentConfig      = "AGENT_CONFIGURATION_UNAVAILABLE"
 	codeTargetRefused      = "TARGET_REFUSED"
 	codeTargetUnavailable  = "TARGET_UNAVAILABLE"
 	codeTargetTimeout      = "TARGET_TIMEOUT"

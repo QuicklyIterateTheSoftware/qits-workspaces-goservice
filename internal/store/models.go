@@ -242,6 +242,7 @@ type Workspace struct {
 	RepositoryProject        *string
 	RepositoryName           *string
 	RepositoryNamedAt        *time.Time
+	AgentConfigurationError  *string
 }
 
 type WorkspaceEvent struct {

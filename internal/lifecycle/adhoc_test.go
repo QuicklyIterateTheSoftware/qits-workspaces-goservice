@@ -141,6 +141,9 @@ func TestAnUnreadableAgentConfigurationStaysHere(t *testing.T) {
 		if _, err := e.Service.StartAdhoc(ctx, w.ID); err != nil {
 			t.Fatal(err)
 		}
+		if got := str(row(t, e, w.ID).AgentConfigurationError); !strings.Contains(got, "not a readable document") || strings.Contains(got, "secret") {
+			t.Errorf("%s: the mark is %q", raw, got)
+		}
 		e.System.Snapshot(func(s *lt.System) {
 			for k, v := range s.Created[0].Spec.Env {
 				if strings.Contains(v, "secret") && k != "QITS_TOKEN" || strings.HasPrefix(k, "QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION") {

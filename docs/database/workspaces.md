@@ -212,6 +212,7 @@ erDiagram
     bigint id PK "not null"
     boolean adhoc "not null"
     boolean admin_agents "not null"
+    text agent_configuration_error
     uuid causation_id
     text commissioned_token
     varchar commissioned_token_id "length 64"

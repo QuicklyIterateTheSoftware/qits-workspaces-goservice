@@ -24,6 +24,9 @@ const (
 	DefaultStandingInitialPrompt = "Run qits help guide to pick up the platform's current guide, then qits work list --assigned-to-me to see the items you hold and resume them with fresh subagents."
 	DefaultStandingReconcile     = 2 * time.Minute
 
+	// agentConfigHold is how long after a failed fetch of the agent configuration no first prompt asks again.
+	agentConfigHold = 30 * time.Second
+
 	standingGitRefMaxEntries = 500
 	standingGitRefMaxLength  = 255
 	standingReconcileBy      = "qits-workspaces-reconcile"
@@ -118,18 +121,30 @@ func usableRefSegment(qualifiedID string) bool {
 	return true
 }
 
-// standingInitialPrompt returns the configured initialPrompt for surface,
-// falling back to DefaultStandingInitialPrompt when unavailable.
-func (s *Service) standingInitialPrompt(ctx context.Context, surface string) string {
-	if s.AgentConfigs != nil {
-		res, err := s.AgentConfigs.Fetch(ctx)
-		if err != nil {
-			s.log().Warn("could not fetch agent configuration for initial prompt; using fallback", "surface", surface, "error", err)
-		} else if p := strings.TrimSpace(res.Document.InitialPrompt(surface)); p != "" {
-			return p
-		}
+// standingInitialPrompt returns the configured initialPrompt for surface, or
+// DefaultStandingInitialPrompt when the configuration has none. ok is false
+// while the configuration cannot be fetched (qits-5154). A failed fetch takes a
+// while and the scheduler's pass waits for it, so for agentConfigHold after one
+// nobody asks again.
+func (s *Service) standingInitialPrompt(ctx context.Context, surface string) (prompt string, ok bool) {
+	if s.AgentConfigs == nil {
+		return DefaultStandingInitialPrompt, true
 	}
-	return DefaultStandingInitialPrompt
+	s.mu.Lock()
+	held := s.agentConfigHeldUntil.After(s.now())
+	s.mu.Unlock()
+	if held {
+		return "", false
+	}
+	res, err := s.AgentConfigs.Fetch(ctx)
+	if err != nil {
+		s.mu.Lock()
+		s.agentConfigHeldUntil = s.now().Add(agentConfigHold)
+		s.mu.Unlock()
+		s.log().Warn("could not fetch agent configuration for a first prompt; the agent starts on a later pass", "surface", surface, "error", err)
+		return "", false
+	}
+	return cmp.Or(strings.TrimSpace(res.Document.InitialPrompt(surface)), DefaultStandingInitialPrompt), true
 }
 
 // standingReconcileLoop runs ReconcileStandingAgents on startup and every interval.

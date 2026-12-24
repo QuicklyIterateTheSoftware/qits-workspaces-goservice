@@ -109,7 +109,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_GIT_AUTHOR_NAME`, `QITS_GIT_AUTHOR_EMAIL` | Who merge commits are by. Default `qits`, `qits@local`. |
 | `QITS_WORKSPACES_GIT_NETWORK_TIMEOUT`, `_GIT_MIRROR_FRESHNESS` | One call to the git host, and how long a fetched mirror counts as fresh. Default `120s`, `5s`. |
-| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
+| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_AGENT_CONFIGURATION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `15s` (new, see "Workspace lifecycle"), `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
 
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -226,6 +226,12 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
+- **The agent configuration** (qits-5154), with the agents' prompts and MCP servers, is fetched from
+  qits-projects at every start. A fetch is tried again for `QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE`,
+  each attempt for 5s at most. When it still fails, the workspace of a project's own agents is FAILED with
+  `AGENT_CONFIGURATION_UNAVAILABLE`, and the scheduler starts it again. Every other workspace starts without
+  it and says why in `agentConfigurationError`, as its agents do, until its next start. A standing agent's
+  first turn is not said without it: the agent starts on a later pass.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
   work. **Discard** abandons the row and lets the lease go.

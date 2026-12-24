@@ -155,7 +155,9 @@ func (s *Service) newDaemonAPIToken(ctx context.Context, rowID int64) (string, e
 // carries no credential. The daemon sends no telemetry from there (qits-5124).
 // It names no project: the machine has no session files
 // of other projects, and qits-system refuses the key there (qits-4739).
-func forPerson(spec leases.LeaseSpec, daemonAPIToken string) leases.LeaseSpec {
+// readable is false when the agent configuration could not be read and was left out.
+func forPerson(spec leases.LeaseSpec, daemonAPIToken string) (_ leases.LeaseSpec, readable bool) {
+	readable = true
 	spec.Project = ""
 	delete(spec.Env, envDaemonTelemetry)
 	spec.Env["QITS_WORKSPACE_DAEMON_API_TOKEN"] = daemonAPIToken
@@ -167,9 +169,10 @@ func forPerson(spec leases.LeaseSpec, daemonAPIToken string) leases.LeaseSpec {
 		} else {
 			delete(spec.Env, doc)
 			delete(spec.Env, doc+"_PATH")
+			readable = false
 		}
 	}
-	return spec
+	return spec, readable
 }
 
 // withoutCredentials is the agent-configuration document without the external

@@ -80,7 +80,7 @@ select * from workspace where id = $1 for update;
 
 -- name: UpdateWorkspace :execrows
 -- Writes every column that changes after the insert, as a Hibernate flush of a loaded row does.
--- Read the row with LockWorkspace first.
+-- Read the row with LockWorkspace first. Not agent_configuration_error: only RecordLease writes it.
 update workspace set
   status = @status,
   runtime_status = @runtime_status,
@@ -177,7 +177,8 @@ where id = @id and status = 'ACTIVE' and lease_id is null
 -- name: RecordLease :execrows
 -- A start's write once qits-system answered the lease: the row names the lease and its target and
 -- waits QUEUED. The OOM reading starts again. Only on an ACTIVE row with no lease that still holds
--- the token the lease was asked with (qits-2979). Answers 0 or 1.
+-- the token the lease was asked with (qits-2979). It also says why the container has no agent
+-- configuration, null when it has one (qits-5154). Answers 0 or 1.
 update workspace set
   lease_id = @lease_id::uuid,
   target_id = @target_id,
@@ -185,7 +186,8 @@ update workspace set
   runtime_error = @detail,
   queued_at = @queued_at,
   oom_kills = null,
-  oom_scope = null
+  oom_scope = null,
+  agent_configuration_error = @agent_configuration_error
 where id = @id and status = 'ACTIVE' and lease_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
   and commissioned_token_id = @token_id::varchar;
