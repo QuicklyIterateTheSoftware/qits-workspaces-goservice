@@ -235,6 +235,10 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
+- **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
+  that finds another one's leaves the row, the events and the agents alone. A start that ends without a
+  lease writes why on the row, FAILED or not. One that died with the service in between is found by the
+  lease reconcile after `QITS_WORKSPACES_LEASELESS_GRACE`: `WORKSPACE_START_LOST`.
 - **The agent configuration** (qits-5154), with the agents' prompts and MCP servers, is fetched from
   qits-projects at every start. A fetch is tried again for `QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE`,
   each attempt for 5s at most. When it still fails, the workspace of a project's own agents is FAILED with

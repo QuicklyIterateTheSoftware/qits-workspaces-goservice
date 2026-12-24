@@ -307,11 +307,20 @@ type Tokens struct {
 	Held    []lifecycle.TokenView
 	// Fail answers the next mints.
 	Fail error
+	// OnCommission, when set, runs once, while the next mint is under way.
+	OnCommission func()
 	// Projects and Workspaces are what each mint claimed.
 	Projects, Workspaces []string
 }
 
 func (f *Tokens) Commission(_ context.Context, rowID int64, project, workspace string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	meanwhile := f.OnCommission
+	f.OnCommission = nil
+	f.mu.Unlock()
+	if meanwhile != nil {
+		meanwhile()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Fail != nil {

@@ -48,6 +48,7 @@ const (
 	codeDaemonUnreachable  = "AGENT_DAEMON_UNREACHABLE"
 	codeAgentBusy          = "AGENT_BUSY"
 	codeAgentLeftoverWork  = "AGENT_HAS_LEFTOVER_WORK"
+	codeStartLost          = "WORKSPACE_START_LOST"
 	codeStoppedDuringStart = "WORKSPACE_STOPPED_DURING_START"
 )
 

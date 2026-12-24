@@ -289,6 +289,7 @@ func (s *Service) ReconcileLeases(ctx context.Context) {
 	now := s.now()
 	moved := s.reconcile(ctx, now)
 	moved = append(moved, s.stopLeaseless(ctx, s.Settings.LeaselessGrace, now)...)
+	moved = append(moved, s.endDeadStarts(ctx, s.Settings.LeaselessGrace, now)...)
 	if len(moved) > 0 {
 		s.Agents.Kick()
 	}

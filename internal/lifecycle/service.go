@@ -35,6 +35,9 @@ const OwnerApp = "qits-workspaces-goservice"
 // endingDeadline is how long a verb waits for a previous lease to end.
 const endingDeadline = 60 * time.Second
 
+// endStartTimeout bounds the write that ends a start whose caller may be gone.
+const endStartTimeout = 10 * time.Second
+
 // DB is the database the lifecycle writes. *db.Pool is one.
 type DB interface {
 	store.DBTX
@@ -89,6 +92,7 @@ type Service struct {
 	awaiting       map[int64]bool
 	provisions     map[int64]*provisionSlot
 	leaselessSince map[int64]time.Time
+	tokenSince     map[int64]heldToken // the lease reconcile's alone
 	refreshedTo    map[string]refreshed
 	names          map[string]heldName
 	logins         *Logins
@@ -122,6 +126,7 @@ func New(s *Service) *Service {
 	s.awaiting = map[int64]bool{}
 	s.provisions = map[int64]*provisionSlot{}
 	s.leaselessSince = map[int64]time.Time{}
+	s.tokenSince = map[int64]heldToken{}
 	s.refreshedTo = map[string]refreshed{}
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
@@ -453,28 +458,43 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	pl, err := newPlane(s.Settings.Domain)
 	if err != nil {
-		return s.failUnplaceable(ctx, row, err.Error(), s.narration(row, narrate))
+		if err := s.decommission(ctx, row.ID); err != nil {
+			return "", err
+		}
+		return s.failUnplaceable(ctx, row, "", err.Error(), nil, narrate)
 	}
 	if err := s.retirePreviousLease(ctx, row.ID, "start", "retired by a new start"); err != nil {
 		return "", err
 	}
-	if unminted := s.mintLeaseToken(ctx, row); unminted != "" {
-		return s.failUnplaceable(ctx, row, unminted, s.narration(row, narrate))
+	// A token still there with no lease is a dead start's, or one of a start this one overtakes.
+	if err := s.decommission(ctx, row.ID); err != nil {
+		return "", err
+	}
+	tokenID, found, err := s.mintLeaseToken(ctx, row)
+	if err != nil {
+		return s.failUnplaceable(ctx, row, "", err.Error(), nil, narrate)
+	}
+	if found != startOurs {
+		return s.leaveAlone(row, found, "its token is another start's", nil, narrate)
 	}
 	current, err := s.requireActive(ctx, row.ID)
 	if err != nil {
+		if _, closed := AsRefusal(err); !closed {
+			s.noteNoStart(ctx, row, tokenID, "the workspace could not be read: "+err.Error())
+		}
 		return "", err
+	}
+	if deref(current.CommissionedTokenID) != tokenID {
+		return s.leaveAlone(row, startOvertaken, "its token was taken off", nil, narrate)
 	}
 	repo, err := s.requireRepositoryWithProject(ctx, current.Repository().Key())
 	if err != nil {
-		s.decommission(ctx, row.ID)
-		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
+		return s.failUnplaceable(ctx, row, tokenID, "the lease spec could not be composed: "+err.Error(), nil, narrate)
 	}
 	// Without its project the container would see every project's session files (qits-4739).
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
-		s.decommission(ctx, row.ID)
-		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
-			current.Repository().Key()+", and a workspace needs one for its session files", s.narration(row, narrate))
+		return s.failUnplaceable(ctx, row, tokenID, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
+			current.Repository().Key()+", and a workspace needs one for its session files", nil, narrate)
 	}
 	var agentConfigJSON, unconfigured string // unconfigured: why the container starts without the document
 	if s.AgentConfigurations != nil {
@@ -484,7 +504,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 			agentConfigJSON = res.Raw
 		case row.ProjectAgents:
 			// Without their prompts these are other agents with the same rights (qits-5154).
-			return s.failUnconfigured(ctx, row, deref(current.CommissionedTokenID), err, narrate)
+			return s.failUnplaceable(ctx, row, tokenID, codeNoAgentConfig+": "+err.Error(), nil, narrate)
 		default:
 			unconfigured = err.Error()
 		}
@@ -497,7 +517,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		slotType = leases.SlotAdhoc
 		token, err := s.newDaemonAPIToken(ctx, row.ID)
 		if err != nil {
-			s.decommission(ctx, row.ID)
+			s.noteNoStart(ctx, row, tokenID, codeTargetUnavailable+": "+err.Error())
 			return "", unavailable(row.ID, "start", err.Error())
 		}
 		var readable bool
@@ -532,11 +552,11 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if err != nil {
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
-		s.decommission(ctx, row.ID)
 		msg := refusalText(err)
 		if r, ok := leases.AsRefused(err); ok && r.Permanent() {
-			return s.failUnplaceable(ctx, row, codeTargetRefused+": "+msg, process)
+			return s.failUnplaceable(ctx, row, tokenID, codeTargetRefused+": "+msg, process, narrate)
 		}
+		s.noteNoStart(ctx, row, tokenID, codeTargetUnavailable+": "+msg)
 		if process != nil {
 			process.CompleteNoOp(segQueued, msg)
 		}
@@ -546,7 +566,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if leaseID == nil {
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
-		s.decommission(ctx, row.ID)
+		s.noteNoStart(ctx, row, tokenID, codeTargetUnavailable+": qits-system named no lease")
 		return "", unavailable(row.ID, "start", "qits-system named no lease")
 	}
 	s.mu.Lock()
@@ -554,7 +574,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	s.mu.Unlock()
 	now := s.now().UTC()
 	n, err := s.q.RecordLease(ctx, store.RecordLeaseParams{ID: row.ID, LeaseID: *leaseID, TargetID: parseUUID(l.TargetID),
-		Detail: truncated(strings.TrimSpace(l.Detail)), QueuedAt: &now, TokenID: deref(current.CommissionedTokenID),
+		Detail: truncated(strings.TrimSpace(l.Detail)), QueuedAt: &now, TokenID: tokenID,
 		AgentConfigurationError: truncated(unconfigured)})
 	if err != nil || n == 0 {
 		s.log().Info("a workspace moved while its lease was asked for; the lease is ended", "workspace", row.ID, "lease", l.ID, "error", err)
@@ -562,6 +582,9 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.forgetProvisionSlot(row.ID, slot)
 		if _, _, err := s.Leases.EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
 			s.log().Warn("could not end a lease nobody holds; the reconcile will", "lease", l.ID, "error", err)
+		}
+		if err != nil {
+			s.noteNoStart(ctx, row, tokenID, "the workspace's lease could not be written: "+err.Error())
 		}
 		if process != nil {
 			process.CompleteNoOp(segQueued, "The workspace is not stopped any more — nothing to start.")
@@ -584,65 +607,72 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	return "", nil
 }
 
-func (s *Service) narration(row store.Workspace, narrate bool) *Process {
-	if !narrate {
-		return nil
+// startFound is what a start finds when it ends without a lease.
+type startFound int
+
+const (
+	// startOurs: no other start has the row, so this one says why it ended.
+	startOurs startFound = iota
+	// startOvertaken: another start, or a stop, has the row now.
+	startOvertaken
+	// startClosed: the workspace is not ACTIVE any more.
+	startClosed
+)
+
+// startHolds tells whether a start has the row: its token is there and no
+// lease yet, or its lease lives.
+func startHolds(w store.Workspace) bool {
+	if w.LeaseID != nil {
+		return live(w.RuntimeStatus)
 	}
-	return s.Processes.Begin(row.ID)
+	return w.CommissionedTokenID != nil
 }
 
-// failUnconfigured refuses a start that got no agent configuration. The fetch
-// takes a while: when the row no longer holds this start's token, another start
-// or a stop has it now, and nothing is written.
-func (s *Service) failUnconfigured(ctx context.Context, row store.Workspace, tokenID string, why error, narrate bool) (string, error) {
-	if tokenID == "" || !s.decommissionOnly(ctx, row.ID, tokenID) {
-		s.log().Info("a workspace moved while its agent configuration was fetched; this start ends", "workspace", row.ID, "error", why)
-		s.mu.Lock()
-		theirs := s.starts[row.ID]
-		s.mu.Unlock()
+// leaveAlone ends a start that has nothing to do any more (qits-5219): the
+// row, its events and its agents belong to whoever overtook it.
+func (s *Service) leaveAlone(row store.Workspace, found startFound, why string, process *Process, narrate bool) (string, error) {
+	if found == startClosed {
+		s.log().Info("a workspace was closed while it was starting; this start ends", "workspace", row.ID, "reason", why)
+		if process != nil {
+			process.CompleteNoOp(segQueued, "The workspace was closed meanwhile — nothing to start.")
+		}
+		return "", notFound("Workspace not found: %d", row.ID)
+	}
+	s.log().Info("another start or a stop has the workspace; this start ends", "workspace", row.ID, "reason", why)
+	if process == nil {
 		if !narrate {
 			return "", nil
 		}
+		s.mu.Lock()
+		theirs := s.starts[row.ID]
+		s.mu.Unlock()
 		if theirs != nil {
 			return theirs.ID, nil
 		}
-		p := s.Processes.Begin(row.ID)
-		p.CompleteNoOp(segQueued, "The workspace was started or stopped meanwhile — nothing to start.")
-		return p.ID, nil
+		process = s.Processes.Begin(row.ID)
 	}
-	return s.failUnplaceable(ctx, row, codeNoAgentConfig+": "+why.Error(), s.narration(row, narrate))
+	process.CompleteNoOp(segQueued, "The workspace was started or stopped meanwhile — nothing to start.")
+	return process.ID, nil
 }
 
 // failUnplaceable writes the row FAILED with reason, a start refused before
-// a lease, and fails its process with one container segment saying so.
-func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why string, process *Process) (string, error) {
+// a lease, and fails its process with one container segment saying so. tokenID
+// is this start's token, "" before it has one. A row that is not this start's
+// any more is left alone.
+func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, tokenID, why string, process *Process, narrate bool) (string, error) {
+	found, err := s.endStart(ctx, row.ID, tokenID, why, true)
+	if err == nil && found != startOurs {
+		return s.leaveAlone(row, found, why, process, narrate)
+	}
 	s.log().Error("a workspace cannot be placed on a target", "workspace", row.ID, "reason", why)
-	var failed bool
-	err := s.tx(ctx, func(q *store.Queries) error {
-		w, err := q.LockWorkspace(ctx, row.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		failed = w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()
-		w.RuntimeStatus = apigen.WorkspaceRuntimeStatusFailed.String()
-		w.RuntimeError = truncated(why)
-		w.QueuedAt = nil
-		_, err = q.UpdateWorkspace(ctx, updateOf(w))
-		row = w
-		return err
-	})
 	if err != nil {
 		return "", err
 	}
-	s.changedHint(row.Repository().Key(), row.ID)
-	if failed {
-		s.announceFailed(ctx, row)
-	}
 	if process == nil {
-		return "", nil
+		if !narrate {
+			return "", nil
+		}
+		process = s.Processes.Begin(row.ID)
 	}
 	process.OpenSegment(segContainer)
 	process.AppendLine(segContainer, why)
@@ -651,13 +681,75 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why 
 	return process.ID, nil
 }
 
-// mintLeaseToken mints the token the row's next lease carries: "" when the
-// row holds it, else the runtime error saying why not.
-func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) string {
-	s.decommission(ctx, row.ID)
+// noteNoStart ends a start that may work when it is asked for again: the
+// caller is told, and the row says why too, since another start may have ended
+// trusting in this one.
+func (s *Service) noteNoStart(ctx context.Context, row store.Workspace, tokenID, why string) {
+	if _, err := s.endStart(ctx, row.ID, tokenID, why, false); err != nil {
+		s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "reason", why, "error", err)
+	}
+}
+
+// endStart takes the token of a start that got no lease off its row and writes
+// why, FAILED when fail says so, in one transaction and only while the row is
+// that start's. A caller that went away does not stop it; a start cut short
+// that way is no failure of the workspace, so it is not written FAILED.
+func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string, fail bool) (startFound, error) {
+	fail = fail && ctx.Err() == nil
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
+	defer cancel()
+	found := startClosed
+	var row store.Workspace
+	var was string
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, rowID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if w.Status != apigen.WorkspaceStatusActive.String() {
+			return nil
+		}
+		if tokenID == "" && startHolds(w) || tokenID != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != tokenID) {
+			found = startOvertaken
+			return nil
+		}
+		found, was = startOurs, w.RuntimeStatus
+		if tokenID != "" {
+			clearToken(&w)
+		}
+		if fail {
+			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
+		}
+		// A row FAILED before keeps its own reason: the agents read it.
+		if fail || was != apigen.WorkspaceRuntimeStatusFailed.String() {
+			w.RuntimeError = truncated(why)
+		}
+		row = w
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil || found != startOurs {
+		return found, err
+	}
+	s.Tokens.Delete(ctx, tokenID)
+	s.changedHint(row.Repository().Key(), row.ID)
+	if fail && was != apigen.WorkspaceRuntimeStatusFailed.String() {
+		s.announceFailed(ctx, row)
+	}
+	return found, nil
+}
+
+// mintLeaseToken mints the token the row's next lease carries and stores it on
+// the row, which it answers startOurs for. A row that got another start's
+// token or lease meanwhile, or was closed, keeps what it has. An error is the
+// runtime error saying why there is no token.
+func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) (string, startFound, error) {
 	repo, err := s.requireRepositoryWithProject(ctx, row.Repository().Key())
 	if err != nil {
-		return codeTokenUnavailable + ": " + err.Error()
+		return "", startOurs, errors.New(codeTokenUnavailable + ": " + err.Error())
 	}
 	project := ""
 	if p := parseUUID(repo.ProjectID); p != nil {
@@ -665,9 +757,9 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) strin
 	}
 	tok, err := s.Tokens.Commission(ctx, row.ID, project, workspaceClaim(repo.Repository, row.ID))
 	if err != nil {
-		return codeTokenUnavailable + ": " + err.Error()
+		return "", startOurs, errors.New(codeTokenUnavailable + ": " + err.Error())
 	}
-	stored := false
+	found := startClosed
 	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -676,29 +768,30 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) strin
 		if err != nil {
 			return err
 		}
-		if w.Status != apigen.WorkspaceStatusActive.String() || w.CommissionedTokenID != nil {
+		if w.Status != apigen.WorkspaceStatusActive.String() {
+			return nil
+		}
+		if w.LeaseID != nil || w.CommissionedTokenID != nil {
+			found = startOvertaken
 			return nil
 		}
 		w.CommissionedTokenID, w.CommissionedTokenSubject, w.CommissionedToken = &tok.ID, nullable(tok.Subject), &tok.Value
-		stored = true
+		found = startOurs
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})
-	if err != nil || !stored {
-		s.Tokens.Delete(ctx, tok.ID)
-		return codeTokenUnavailable + ": the workspace is no longer active, or is starting already"
+	if err != nil || found != startOurs {
+		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
 	}
-	return ""
+	if err != nil {
+		return "", startOurs, errors.New(codeTokenUnavailable + ": it could not be stored: " + err.Error())
+	}
+	return tok.ID, found, nil
 }
 
-// decommission takes the row's token off it and deletes it at qits-idp.
-func (s *Service) decommission(ctx context.Context, rowID int64) {
-	s.decommissionOnly(ctx, rowID, "")
-}
-
-// decommissionOnly is decommission for the token only, "" for any: it leaves
-// a row with another one alone. It answers whether it took a token off.
-func (s *Service) decommissionOnly(ctx context.Context, rowID int64, only string) bool {
+// decommission takes the token of a row with no lease off it and deletes it at
+// qits-idp. A lease's token goes with its lease.
+func (s *Service) decommission(ctx context.Context, rowID int64) error {
 	var token string
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, rowID)
@@ -708,7 +801,7 @@ func (s *Service) decommissionOnly(ctx context.Context, rowID int64, only string
 		if err != nil {
 			return err
 		}
-		if only != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != only) {
+		if w.LeaseID != nil {
 			return nil
 		}
 		if token = clearToken(&w); token == "" {
@@ -719,10 +812,10 @@ func (s *Service) decommissionOnly(ctx context.Context, rowID int64, only string
 	})
 	if err != nil {
 		s.log().Warn("could not take a token off a workspace", "workspace", rowID, "error", err)
-		return false
+		return err
 	}
 	s.Tokens.Delete(ctx, token)
-	return token != ""
+	return nil
 }
 
 // retirePreviousLease ends the lease the row still names and waits until it
@@ -841,7 +934,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 		if err != nil {
 			return err
 		}
-		s.decommission(ctx, row.ID)
+		_ = s.decommission(ctx, row.ID)
 	}
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
@@ -892,7 +985,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		return err
 	}
 	s.abandonStart(row.ID, "The container was deleted.", true)
-	s.decommission(ctx, row.ID)
+	_ = s.decommission(ctx, row.ID)
 	s.changedHint(row.Repository().Key(), row.ID)
 	return nil
 }

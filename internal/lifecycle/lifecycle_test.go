@@ -453,8 +453,8 @@ func TestAPermanentRefusalFailsTheRow(t *testing.T) {
 	}
 }
 
-// A qits-system that cannot be asked is 409 TARGET_UNAVAILABLE, and the row
-// is left as it was.
+// A qits-system that cannot be asked is 409 TARGET_UNAVAILABLE; the row
+// stays STOPPED and says why.
 func TestAnUnreachableSystemIs409(t *testing.T) {
 	e := lt.New(t, lt.DownURL(t))
 	w := slot(t, e)
@@ -464,8 +464,9 @@ func TestAnUnreachableSystemIs409(t *testing.T) {
 	if r.Message != want {
 		t.Fatalf("message %q", r.Message)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.CommissionedTokenID != nil {
-		t.Fatalf("row: %+v", got)
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.CommissionedTokenID != nil ||
+		str(got.RuntimeError) != "TARGET_UNAVAILABLE: qits-system could not be asked: Connection refused" {
+		t.Fatalf("row: %+v %s", got, str(got.RuntimeError))
 	}
 }
 

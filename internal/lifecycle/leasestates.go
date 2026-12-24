@@ -524,6 +524,56 @@ func (s *Service) stopLeaseless(ctx context.Context, grace time.Duration, now ti
 	return stopped
 }
 
+// heldToken is a token a row holds with no lease, and since when it was seen.
+type heldToken struct {
+	id    string
+	since time.Time
+}
+
+// endDeadStarts ends the starts that died between their token and their lease,
+// as a restart of this service leaves them (qits-5219): a row that holds the
+// same token and no lease for grace, which is longer than a start needs, says
+// so, and its token goes. A row that has a reason already keeps it.
+func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now time.Time) []int64 {
+	rows, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		s.log().Warn("could not read the workspaces whose start may have died", "error", err)
+		return nil
+	}
+	seen := map[int64]heldToken{}
+	var ended []int64
+	for _, row := range rows {
+		id := deref(row.CommissionedTokenID)
+		if id == "" || row.LeaseID != nil || live(row.RuntimeStatus) {
+			continue
+		}
+		held, ok := s.tokenSince[row.ID]
+		if !ok || held.id != id {
+			held = heldToken{id: id, since: now}
+		}
+		seen[row.ID] = held
+		if now.Before(held.since.Add(grace)) {
+			continue
+		}
+		why := deref(row.RuntimeError)
+		if strings.TrimSpace(why) == "" {
+			why = codeStartLost + ": the last start ended before it had a lease, as a restart of qits-workspaces does to it; start the workspace again"
+		}
+		found, err := s.endStart(ctx, row.ID, id, why, false)
+		if err != nil {
+			s.log().Warn("could not end a dead start; the next pass tries again", "workspace", row.ID, "error", err)
+			continue
+		}
+		delete(seen, row.ID)
+		if found == startOurs {
+			s.log().Warn("a workspace's start died before it had a lease", "workspace", row.ID, "runtime", row.RuntimeStatus)
+			ended = append(ended, row.ID)
+		}
+	}
+	s.tokenSince = seen
+	return ended
+}
+
 // javaDuration spells d as Java's Duration.toString() without "PT", lower
 // case: 5m, 1h30m, 45s.
 func javaDuration(d time.Duration) string {
