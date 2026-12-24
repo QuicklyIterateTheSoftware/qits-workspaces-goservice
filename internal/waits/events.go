@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The wait events, with the Java records' names and fields (workspaces-events).
@@ -26,6 +27,7 @@ type agentWaitOpened struct {
 	WorkspaceID     *string  `json:"workspaceId,omitempty"`
 	RepositoryID    string   `json:"repositoryId,omitempty"`
 	ProjectID       string   `json:"projectId,omitempty"`
+	ProjectSlug     string   `json:"projectSlug,omitempty"`
 	WaitID          string   `json:"waitId"`
 	Label           string   `json:"label"`
 	EventName       *string  `json:"eventName,omitempty"`
@@ -42,6 +44,7 @@ type agentWaitChanged struct {
 	WorkspaceID        *string `json:"workspaceId,omitempty"`
 	RepositoryID       string  `json:"repositoryId,omitempty"`
 	ProjectID          string  `json:"projectId,omitempty"`
+	ProjectSlug        string  `json:"projectSlug,omitempty"`
 	WaitID             string  `json:"waitId"`
 	SubjectKind        string  `json:"subjectKind,omitempty"`
 	SubjectRef         *string `json:"subjectRef,omitempty"`
@@ -58,6 +61,7 @@ type agentWaitClosed struct {
 	WorkspaceID     *string `json:"workspaceId,omitempty"`
 	RepositoryID    string  `json:"repositoryId,omitempty"`
 	ProjectID       string  `json:"projectId,omitempty"`
+	ProjectSlug     string  `json:"projectSlug,omitempty"`
 	WaitID          string  `json:"waitId"`
 	State           string  `json:"state"`
 	MatchedEventID  *string `json:"matchedEventId,omitempty"`
@@ -73,6 +77,7 @@ type agentWaitClosed struct {
 type deskWaitClosed struct {
 	WaitID         string  `json:"waitId"`
 	ProjectID      string  `json:"projectId"`
+	ProjectSlug    string  `json:"projectSlug,omitempty"`
 	Label          string  `json:"label"`
 	State          string  `json:"state"`
 	EventName      *string `json:"eventName,omitempty"`
@@ -86,6 +91,7 @@ type deskWaitClosed struct {
 type projectAgentWaitClosed struct {
 	WaitID          string  `json:"waitId"`
 	ProjectID       string  `json:"projectId"`
+	ProjectSlug     string  `json:"projectSlug,omitempty"`
 	AgentSubject    string  `json:"agentSubject"`
 	WorkID          string  `json:"workId"`
 	WorkQualifiedID *string `json:"workQualifiedId,omitempty"`
@@ -183,18 +189,21 @@ func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
 }
 
 // withTwins fills an event's readable twins, as Java EventTwins does on
-// every publish: the project id becomes its slug, and an agent event gains
-// repoName and workQualifiedId. A lookup that fails costs the twin, never the
+// every publish: the project id becomes its slug, which stands in projectSlug
+// too (qits-4935), and an agent event gains repoName and workQualifiedId. A lookup that fails costs the twin, never the
 // event.
 func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstream.Event {
-	slug := func(id string) string {
-		if s.Twins == nil || id == "" {
-			return id
+	// project is the slug in projectId's place, the id itself when the slug is not known, and the slug.
+	project := func(id string) (string, string) {
+		if s.Twins != nil && id != "" {
+			if v := s.Twins.ProjectSlug(ctx, id); v != "" {
+				id = v
+			}
 		}
-		if v := s.Twins.ProjectSlug(ctx, id); v != "" {
-			return v
+		if workids.IsUUID(id) {
+			return id, ""
 		}
-		return id
+		return id, id
 	}
 	qualified := func(workID string) string {
 		if s.Twins == nil || workID == "" {
@@ -204,19 +213,22 @@ func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstrea
 	}
 	switch p := e.Payload.(type) {
 	case agentWaitOpened:
-		p.ProjectID, p.RepoName, p.WorkQualifiedID = slug(p.ProjectID), s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
 		e.Payload = p
 	case agentWaitChanged:
-		p.ProjectID, p.RepoName, p.WorkQualifiedID = slug(p.ProjectID), s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
 		e.Payload = p
 	case agentWaitClosed:
-		p.ProjectID, p.RepoName, p.WorkQualifiedID = slug(p.ProjectID), s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
+		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, p.RepositoryID), qualified(p.WorkID)
 		e.Payload = p
 	case deskWaitClosed:
-		p.ProjectID = slug(p.ProjectID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
 		e.Payload = p
 	case projectAgentWaitClosed:
-		p.ProjectID = slug(p.ProjectID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
 		if p.WorkQualifiedID == nil {
 			if q := qualified(p.WorkID); q != "" {
 				p.WorkQualifiedID = &q
@@ -224,7 +236,7 @@ func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstrea
 		}
 		e.Payload = p
 	case projectAgentWaitNotice:
-		p.ProjectID = slug(p.ProjectID)
+		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
 		if p.WorkQualifiedID == nil {
 			if q := qualified(p.WorkID); q != "" {
 				p.WorkQualifiedID = &q

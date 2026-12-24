@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // EventUsageRecorded is the event a newly counted usage is announced as.
@@ -30,6 +31,7 @@ type usageRecorded struct {
 	WorkID              *string `json:"workId,omitempty"`
 	WorkspaceID         *string `json:"workspaceId,omitempty"`
 	ProjectID           *string `json:"projectId,omitempty"`
+	ProjectSlug         string  `json:"projectSlug,omitempty"`
 	SessionID           string  `json:"sessionId"`
 	Model               *string `json:"model,omitempty"`
 	Messages            int     `json:"messages"`
@@ -128,10 +130,14 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 	projectID := r.projectOf(ctx, agent.RepositoryID)
 	workID := agent.WorkID
 	var qualified *string
+	var projectSlug string // beside projectId, "" when it is not known
 	if r.Twins != nil {
 		if projectID != nil {
 			if slug := r.Twins.ProjectSlug(ctx, *projectID); slug != "" {
 				projectID = &slug
+				if !workids.IsUUID(slug) {
+					projectSlug = slug
+				}
 			}
 		}
 		if workID != nil && *workID != "" {
@@ -141,7 +147,7 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 		}
 	}
 	for _, k := range order {
-		p := usageRecorded{AgentID: agent.ID.String(), WorkID: workID, WorkspaceID: workspaceID, ProjectID: projectID,
+		p := usageRecorded{AgentID: agent.ID.String(), WorkID: workID, WorkspaceID: workspaceID, ProjectID: projectID, ProjectSlug: projectSlug,
 			SessionID: session, WorkQualifiedID: qualified}
 		if k.named {
 			m := k.model

@@ -401,7 +401,7 @@ func TestTheUsageEventCarriesJavasPayload(t *testing.T) {
 		t.Fatalf("%d %v", n, err)
 	}
 	raw, _ = json.Marshal(bus.Snapshot()[1].Payload)
-	if !strings.Contains(string(raw), `"projectId":"qits"`) || !strings.HasSuffix(string(raw), `"workQualifiedId":"qits-`+a.String()[32:]+`"}`) {
+	if !strings.Contains(string(raw), `"projectId":"qits","projectSlug":"qits"`) || !strings.HasSuffix(string(raw), `"workQualifiedId":"qits-`+a.String()[32:]+`"}`) {
 		t.Fatalf("%s", raw)
 	}
 	// Counted once: the whole file again publishes nothing.

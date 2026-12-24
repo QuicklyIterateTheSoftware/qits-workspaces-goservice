@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ var unattendedNamespace = uuid.MustParse("6f0b7d0e-3639-4c1a-9e57-7468726561ff")
 // read.
 type ThreadCommented struct {
 	ProjectID                 string `json:"projectId"`
+	ProjectSlug               string `json:"projectSlug"`
 	RepoID                    string `json:"repoId"`
 	RequestID                 string `json:"requestId"`
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
@@ -80,6 +82,7 @@ type ThreadCommented struct {
 // branches reached nobody.
 type ThreadUnattended struct {
 	ProjectID                 string   `json:"projectId"`
+	ProjectSlug               string   `json:"projectSlug,omitempty"`
 	RequestID                 string   `json:"requestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ThreadID                  string   `json:"threadId"`
@@ -133,6 +136,7 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 	if e.CommentID == "" || e.ThreadID == "" || e.ReleaseRequestQualifiedID == "" {
 		return nil
 	}
+	e.ProjectID = cmp.Or(trimSpace(e.ProjectID), trimSpace(e.ProjectSlug)) // either names the project (qits-4935)
 	var order []uuid.UUID
 	told := map[uuid.UUID]bool{}
 	tell := func(a store.AgentWorktree) {
@@ -282,6 +286,7 @@ func (s *Service) announceUnattended(ctx context.Context, e ThreadCommented, bra
 		id := uuid.NewSHA1(unattendedNamespace, []byte(e.CommentID+"/"+strconv.Itoa(e.Revision)))
 		if _, err := s.Bus.Publish(context.WithoutCancel(ctx), eventstream.Event{ID: id.String(), Name: NameThreadUnattended,
 			OccurredAt: occurredAt, Payload: ThreadUnattended{ProjectID: e.ProjectID, RequestID: e.RequestID,
+				ProjectSlug:               cmp.Or(trimSpace(e.ProjectSlug), slugOnly(s.twins.slug(ctx, e.ProjectID))),
 				ReleaseRequestQualifiedID: e.ReleaseRequestQualifiedID, ThreadID: e.ThreadID, CommentID: e.CommentID,
 				Revision: e.Revision, Branches: branches}}); err != nil {
 			return err

@@ -142,6 +142,15 @@ the service reaches the daemon's API through a reverse tunnel.
   things; a text that cannot be an id (`lifecycle.PathRef`) is asked of no other service.
   A body field with an id is given once and in its own case, else 400: the check and the action
   read one value. A desk bound to a project is refused an item qits-projects does not know.
+  In `references` the names are looked up side by side and kept, and an item nobody has matches no
+  agent, so the others keep their answer.
+- **Two ids of one thing** (`internal/workids`, qits-4935): the service stores and compares UUIDs. A
+  qualified id or a slug that comes in (a request, an event, a project agent's token, an answer of
+  qits-projects) is resolved at the edge; neither ever changes or is used again, so the pair is kept
+  in memory. What cannot be looked up is an error (503, or the event stays owed), never "no such
+  agent". A wait's selection may name an item at `entityId` by either id: the event is read both
+  ways (`waits/itemids.go`). `workQualifiedId` stands beside `workId` in the events, `entityId` in
+  the answers, and `projectSlug` beside `projectId`, which holds the slug in the events too.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
@@ -344,7 +353,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
 - **Usage**: each assistant message is claimed once in `transcript_usage_message`; the newly
   claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
-  twins (`workQualifiedId`, and `projectId` as the project slug) come through `transcripthost.Twins`,
+  twins (`workQualifiedId`, and the project's slug, in `projectSlug` and in `projectId`) come through `transcripthost.Twins`,
   the waits' qits-projects client (qits-3499).
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used

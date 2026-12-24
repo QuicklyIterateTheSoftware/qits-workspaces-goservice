@@ -190,7 +190,7 @@ func TestAnAnchorThatReachesNobodyIsAnnouncedUnattendedOnce(t *testing.T) {
 	}
 	p := e.payloads(agents.NameThreadUnattended)[0]
 	if p["commentId"] != "c-9" || p["revision"] != float64(3) || p["threadId"] != "t-1" || p["requestId"] != "r-12" ||
-		p["releaseRequestQualifiedId"] != threadRR || p["projectId"] != projectID {
+		p["releaseRequestQualifiedId"] != threadRR || p["projectId"] != projectID || p["projectSlug"] != "qits" {
 		t.Fatalf("payload %v", p)
 	}
 	if b, _ := json.Marshal(p["branches"]); string(b) != `["feature/x","ticket/qits-404"]` {

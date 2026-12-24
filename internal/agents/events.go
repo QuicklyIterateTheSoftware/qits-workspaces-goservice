@@ -75,6 +75,7 @@ type ActivityChanged struct {
 	WorkspaceID     *string `json:"workspaceId,omitempty"`
 	RepositoryID    string  `json:"repositoryId,omitempty"`
 	ProjectID       *string `json:"projectId,omitempty"`
+	ProjectSlug     string  `json:"projectSlug,omitempty"`
 	Activity        string  `json:"activity,omitempty"`
 	WaitingSince    *string `json:"waitingSince,omitempty"`
 	At              string  `json:"at"`
@@ -89,6 +90,7 @@ type AttentionChanged struct {
 	WorkspaceID     *string `json:"workspaceId,omitempty"`
 	RepositoryID    string  `json:"repositoryId,omitempty"`
 	ProjectID       *string `json:"projectId,omitempty"`
+	ProjectSlug     string  `json:"projectSlug,omitempty"`
 	Code            *string `json:"code,omitempty"`
 	Reason          *string `json:"reason,omitempty"`
 	Since           *string `json:"since,omitempty"`
@@ -227,7 +229,7 @@ type Stopped struct {
 
 // twinned is an event whose twins announce fills: repoName beside
 // repositoryId, workQualifiedId beside workId, and the project's slug in
-// place of its UUID (Java EventTwins).
+// place of its UUID (Java EventTwins) and in projectSlug (qits-4935).
 type twinned interface {
 	twin(t twinValues)
 }
@@ -237,16 +239,24 @@ type twinValues struct {
 	slug                      func(string) string
 }
 
+// slugOnly is ref when it is a slug, "" for the UUID of a project whose slug is not known.
+func slugOnly(ref string) string {
+	if uuidShaped.MatchString(ref) {
+		return ""
+	}
+	return ref
+}
+
 func (e *ActivityChanged) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 	if e.ProjectID != nil {
-		e.ProjectID = ptr(t.slug(*e.ProjectID))
+		e.ProjectID, e.ProjectSlug = ptr(t.slug(*e.ProjectID)), slugOnly(t.slug(*e.ProjectID))
 	}
 }
 func (e *AttentionChanged) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 	if e.ProjectID != nil {
-		e.ProjectID = ptr(t.slug(*e.ProjectID))
+		e.ProjectID, e.ProjectSlug = ptr(t.slug(*e.ProjectID)), slugOnly(t.slug(*e.ProjectID))
 	}
 }
 func (e *CleanupDeferred) twin(t twinValues) {

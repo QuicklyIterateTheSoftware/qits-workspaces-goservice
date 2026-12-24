@@ -44,6 +44,7 @@ const (
 type projectAgentWaitNotice struct {
 	WaitID                    string  `json:"waitId"`
 	ProjectID                 string  `json:"projectId"`
+	ProjectSlug               string  `json:"projectSlug,omitempty"`
 	AgentSubject              string  `json:"agentSubject"`
 	WorkID                    string  `json:"workId"`
 	WorkQualifiedID           *string `json:"workQualifiedId,omitempty"`
