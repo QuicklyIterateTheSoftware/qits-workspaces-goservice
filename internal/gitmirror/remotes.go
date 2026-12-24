@@ -29,12 +29,12 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
-// RepositoryLookup turns a repository row id into the project id and name
-// the git host's public route is addressed by.
-type RepositoryLookup func(ctx context.Context, repoID string) (projectID, name string, err error)
+// RepositoryLookup turns a repository row id into its project's slug and name,
+// which the git host's public route is addressed by.
+type RepositoryLookup func(ctx context.Context, repoID string) (project, name string, err error)
 
 // HostRemotes is the platform's Remotes, Java's ConfiguredGitHostAddress:
-// <BaseURL>/git/<projectId>/<name>, with the service's own bearer.
+// <BaseURL>/git/<projectSlug>/<name>, with the service's own bearer.
 //
 // The public route, never /git/<repoId>: qits-githost answers that one 403
 // to everyone but qits-projects.
@@ -47,16 +47,16 @@ type HostRemotes struct {
 }
 
 // FetchURL builds the public route. It fails, naming the id, when the lookup
-// does not know the repository or answers without a project id and a name.
+// does not know the repository or answers without a project slug and a name.
 func (h HostRemotes) FetchURL(ctx context.Context, repoID string) (string, error) {
-	projectID, name, err := h.Lookup(ctx, repoID)
+	project, name, err := h.Lookup(ctx, repoID)
 	if err != nil {
 		return "", fmt.Errorf("cannot address repository %s on the git host: %w", repoID, err)
 	}
-	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(name) == "" {
-		return "", fmt.Errorf("cannot address repository %s on the git host: the registry answered without a project id and name, so the public /git/<projectId>/<repoName> route cannot be built", repoID)
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" {
+		return "", fmt.Errorf("cannot address repository %s on the git host: the registry answered without a project slug and name, so the public /git/<projectSlug>/<repoName> route cannot be built", repoID)
 	}
-	return strings.TrimRight(strings.TrimSpace(h.BaseURL), "/") + "/git/" + projectID + "/" + name, nil
+	return strings.TrimRight(strings.TrimSpace(h.BaseURL), "/") + "/git/" + project + "/" + name, nil
 }
 
 // PushURL is FetchURL: one address, so reads and writes cannot drift apart.

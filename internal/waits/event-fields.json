@@ -35,6 +35,7 @@
     "On 2026-12-09 (qits-3636): qits-projects' BranchDeliveryChanged addedBy, the principal an add's JOINED names, from which the membership wait is declared.",
     "On 2026-12-09 (qits-3639): qits-release-service's review-thread events (ReleaseRequestThreadCommented, ReleaseRequestThreadResolved), from the ticket's event contract, and qits-workspaces' own ReleaseRequestThreadUnattended and AgentRemoved tokenSubject.",
     "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged).",
+    "On 2026-12-24 (qits-5142): qits-deployments' DeploymentSkipped (deployments-events), a release that is not deployed because its application is retired.",
     "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events.",
     "On 2026-12-23 (qits-4876, qits-4970): the readable ids beside the technical ones, from the internal/events of qits-release-service (also StepChanged's pipelineId and jobId) and qits-projects, and the uncatalogued ReleaseRequestStalled, ReleaseRequestCheckoutChanged, ReleaseRequestAutomationChanged and PitchChanged.",
     "On 2026-12-24 (qits-4935): projectSlug beside projectId in qits-workspaces' own events.",
@@ -478,6 +479,19 @@
       "projectId": "scalar",
       "runId": "scalar",
       "status": "scalar",
+      "variant": "scalar",
+      "version": "scalar"
+    },
+    "DeploymentSkipped": {
+      "applicationName": "scalar",
+      "commitSha": "scalar",
+      "deploymentId": "scalar",
+      "detail": "scalar",
+      "environmentId": "scalar",
+      "environmentName": "scalar",
+      "finishedAt": "scalar",
+      "projectId": "scalar",
+      "runId": "scalar",
       "variant": "scalar",
       "version": "scalar"
     },

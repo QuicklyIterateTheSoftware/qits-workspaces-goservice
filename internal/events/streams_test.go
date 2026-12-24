@@ -68,7 +68,7 @@ type env struct {
 
 func serve(t *testing.T) *env {
 	t.Helper()
-	e := &env{hub: testHub(), procs: lifecycle.NewProcesses(), idp: testkit.NewIdp(t), repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+	e := &env{hub: testHub(), procs: lifecycle.NewProcesses(), idp: testkit.NewIdp(t), repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 		lt.RepoID: {ID: lt.RepoID, Name: "invoices", ProjectID: lt.ProjectID, MainBranch: "master"},
 		otherRepo: {ID: otherRepo, Name: "elsewhere", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
 	}}}

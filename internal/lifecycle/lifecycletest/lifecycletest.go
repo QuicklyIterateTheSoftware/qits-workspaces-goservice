@@ -345,18 +345,35 @@ func (f *Tokens) DeletedIDs() []string {
 	return append([]string(nil), f.Deleted...)
 }
 
-// Repos is a fake qits-projects.
+// Repos is a fake git host, and the qits-projects that knows the projects' UUIDs.
 type Repos struct {
 	mu   sync.Mutex
-	Byid map[string]lifecycle.Repository
+	Byid map[string]lifecycle.RepositoryWithProject
 	Down bool
+	// ProjectsDown: qits-projects alone does not answer, and nothing it said is held.
+	ProjectsDown bool
 }
 
-func (f *Repos) Find(_ context.Context, key string) (lifecycle.Repository, bool, error) {
+func (f *Repos) Find(ctx context.Context, key string) (lifecycle.Repository, bool, error) {
+	r, found, err := f.find(key)
+	return r.Repository, found, err
+}
+
+func (f *Repos) FindWithProject(_ context.Context, key string) (lifecycle.RepositoryWithProject, bool, error) {
+	r, found, err := f.find(key)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil && found && f.ProjectsDown {
+		return lifecycle.RepositoryWithProject{}, false, errors.New("the project of the repository " + r.Name + " is not known: connection refused")
+	}
+	return r, found, err
+}
+
+func (f *Repos) find(key string) (none lifecycle.RepositoryWithProject, _ bool, _ error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Down {
-		return lifecycle.Repository{}, false, errors.New("qits-projects could not be asked: connection refused")
+		return none, false, errors.New("qits-githost could not be asked: connection refused")
 	}
 	if project, name, named := strings.Cut(key, "/"); named {
 		for _, r := range f.Byid {
@@ -364,7 +381,7 @@ func (f *Repos) Find(_ context.Context, key string) (lifecycle.Repository, bool,
 				return r, true, nil
 			}
 		}
-		return lifecycle.Repository{}, false, nil
+		return none, false, nil
 	}
 	r, ok := f.Byid[key]
 	return r, ok, nil
@@ -515,7 +532,7 @@ func pinned() string {
 func New(t testing.TB, systemURL string) *Env {
 	t.Helper()
 	e := &Env{Tokens: &Tokens{}, Daemons: &Daemons{}, Agents: &Agents{}, Bus: &testkit.Bus{},
-		Repos: &Repos{Byid: map[string]lifecycle.Repository{
+		Repos: &Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			RepoID: {ID: RepoID, Name: "invoices", ProjectID: ProjectID, MainBranch: "master"}}}}
 	if systemURL == "" {
 		e.System = NewSystem(t)

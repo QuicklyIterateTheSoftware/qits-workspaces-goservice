@@ -118,7 +118,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 			}},
 		}},
 		repos: map[string][]lifecycle.Repository{
-			projectID: {{ID: repoID, Name: "qits-qits", ProjectID: projectID, MainBranch: "main"}},
+			projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
 		},
 		assigned: map[string][]agents.WorkItem{
 			projectID + ":developer": {
@@ -313,7 +313,7 @@ func newStalePass(t *testing.T, before func(e *env)) *stalePass {
 	if before != nil {
 		before(e)
 	}
-	repos := map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", ProjectID: projectID, MainBranch: "main"}}}
+	repos := map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
 	project := agents.ProjectDecl{ID: projectID, Slug: "qits", Name: "Qits"}
 	old := &standingProjects{fakeProjects: e.projects, repos: repos, projects: []agents.ProjectDecl{project}}
 	project.StandingAgents = []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}

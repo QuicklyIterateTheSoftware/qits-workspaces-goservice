@@ -518,11 +518,10 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 	if !found {
 		return nil, notFound("Work item not found: " + ref)
 	}
-	projectID := deref(agent.ProjectID)
-	if projectID == "" {
-		projectID = s.projectOf(ctx, agent.Repository().Key())
+	projectID, slug := deref(agent.ProjectID), deref(agent.ProjectSlug)
+	if slug == "" && projectID == "" {
+		slug = s.projectOf(ctx, agent.Repository().Key())
 	}
-	slug := deref(agent.ProjectSlug)
 	switch {
 	case slug != "" && item.ProjectSlug != "":
 		if !strings.EqualFold(slug, item.ProjectSlug) {
@@ -1701,6 +1700,10 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	if found == nil && rerr == nil {
 		return false
 	}
+	if kind == KindBranch && rerr == nil {
+		sel, _ := storedSelection(w.Selection)
+		found, rerr = s.knowRepositories(ctx, sel, found)
+	}
 	now := s.now()
 	if rerr != nil {
 		if s.Settings.SubjectRetryEvery > 0 {
@@ -1759,7 +1762,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 			c.announced = append(c.announced, *changed)
 		}
 		reached, in := meets && reachedTarget(w, kind, read), ""
-		broke, err := deliveryOfJoin(ctx, q, w, read.Branch)
+		broke, err := deliveryOfJoin(ctx, q, w, sel, read.Branch)
 		if err != nil {
 			return err
 		}
@@ -1971,8 +1974,8 @@ func askedAfter(seen *time.Time) time.Time {
 
 // --- helpers -------------------------------------------------------------------------------
 
-// projectOf is the repository's project, remembered once known; "" when it
-// cannot be found.
+// projectOf is the slug of the repository's project, remembered once known; ""
+// when it cannot be found.
 func (s *Service) projectOf(ctx context.Context, repositoryID string) string {
 	if repositoryID == "" || s.Repositories == nil {
 		return ""
@@ -1984,16 +1987,16 @@ func (s *Service) projectOf(ctx context.Context, repositoryID string) string {
 		return known
 	}
 	repo, found, err := s.Repositories.Find(ctx, repositoryID)
-	if err != nil || !found || repo.ProjectID == "" {
+	if err != nil || !found || repo.ProjectSlug == "" {
 		return ""
 	}
 	s.mu.Lock()
-	s.projects[repositoryID] = repo.ProjectID
+	s.projects[repositoryID] = repo.ProjectSlug
 	if len(s.projects) > 10_000 {
 		clear(s.projects)
 	}
 	s.mu.Unlock()
-	return repo.ProjectID
+	return repo.ProjectSlug
 }
 
 // repoName is the repository's name for an event's twin, kept ten minutes.

@@ -83,8 +83,9 @@ type Projects interface {
 	// Block blocks the item with reason, or says the reason as a comment
 	// where qits-projects will not block it: Blocked or Commented.
 	Block(ctx context.Context, workID, reason string) (string, error)
-	// Repositories lists a project's repositories.
-	Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error)
+	// Repositories lists the repositories of a project, named by its slug or
+	// its UUID.
+	Repositories(ctx context.Context, project string) ([]lifecycle.Repository, error)
 	// ProjectSlugs are every project's slug by its id, in lower case.
 	ProjectSlugs(ctx context.Context) (map[string]string, error)
 	// ListProjects lists every project with its declared standing agents. A
@@ -271,8 +272,8 @@ func (c *ProjectsClient) Block(ctx context.Context, workID, reason string) (stri
 
 // Repositories lists a project's repositories at the githost, which holds
 // the rows since qits-projects left them (epic qits-3368, qits-3839).
-func (c *ProjectsClient) Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error) {
-	return (&lifecycle.RepositoryClient{URL: c.GithostURL, HTTP: c.HTTP}).List(ctx, projectID)
+func (c *ProjectsClient) Repositories(ctx context.Context, project string) ([]lifecycle.Repository, error) {
+	return (&lifecycle.RepositoryClient{URL: c.GithostURL, HTTP: c.HTTP}).List(ctx, project)
 }
 
 func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, error) {

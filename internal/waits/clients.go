@@ -409,10 +409,12 @@ func describe(err error) string {
 	return err.Error()
 }
 
+// releaseRequest reads a release request by its qualified id, which every one has; an answer without
+// it is a failure that is asked again. A wait's subject_id stays as it is (qits-4925): older versions
+// wrote the request's UUID there.
 func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolved, error) {
 	var answer struct {
 		Request *struct {
-			ID          string   `json:"id"`
 			QualifiedID string   `json:"qualifiedId"`
 			State       string   `json:"state"`
 			UpdatedAt   javaTime `json:"updatedAt"`
@@ -429,11 +431,10 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolve
 		return nil, err
 	}
 	q := answer.Request
-	if q == nil || q.ID == "" {
+	if q == nil || javaBlank(q.QualifiedID) {
 		return nil, errors.New("qits-release answered no release request for " + ref + ".")
 	}
-	return &Resolved{SubjectID: q.ID, SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t,
-		Detail: q.Detail}, nil
+	return &Resolved{SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t, Detail: q.Detail}, nil
 }
 
 func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolved, error) {
@@ -521,7 +522,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error
 		Everywhere string `json:"everywhere"`
 		Deliveries []*struct {
 			Repository  string   `json:"repository"`
-			RepoID      string   `json:"repoId"`
+			ProjectSlug string   `json:"projectSlug"`
 			Step        string   `json:"step"`
 			QualifiedID string   `json:"qualifiedId"`
 			RunID       string   `json:"runId"`
@@ -539,7 +540,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error
 	b := &Branch{Everywhere: answer.Everywhere}
 	for _, d := range answer.Deliveries {
 		if d != nil {
-			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, RepoID: d.RepoID, Step: d.Step,
+			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, ProjectSlug: d.ProjectSlug, Step: d.Step,
 				QualifiedID: d.QualifiedID, RunID: d.RunID, ChangedAt: d.ChangedAt.t})
 		}
 	}

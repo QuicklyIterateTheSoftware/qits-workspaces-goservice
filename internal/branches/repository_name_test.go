@@ -10,7 +10,7 @@ import (
 
 // named makes the githost answer with slugs.
 func (f *fixture) named() {
-	f.repos.Byid[repoID] = lifecycle.Repository{ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "master"}
+	f.repos.Byid[repoID] = lifecycle.RepositoryWithProject{ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "master"}
 }
 
 // The sweep takes a repository by project and name, and an agent keeps its branch whatever its row names

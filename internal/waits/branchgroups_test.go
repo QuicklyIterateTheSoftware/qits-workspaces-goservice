@@ -34,7 +34,7 @@ func ticketWait(t *testing.T) *selection.Selection {
 }
 
 func gRow(repository, step string, ago time.Duration) Delivery {
-	return Delivery{Repository: repository, RepoID: "id-" + repository, Step: step,
+	return Delivery{Repository: repository, repoID: "id-" + repository, ProjectSlug: "qits", Step: step,
 		QualifiedID: repository + "-rr-1", ChangedAt: ptr(time.Now().Add(-ago).Truncate(time.Second))}
 }
 
@@ -128,6 +128,11 @@ func TestABranchLookupMeetsAGroupOnlyAsAWhole(t *testing.T) {
 
 		"by the repository's id":  {groups{on("step=LIVE", "repoId=id-"+gHere)}, "LIVE", []Delivery{here("LIVE")}, "LIVE", gHere},
 		"by another's id":         {groups{on("step=LIVE", "repoId=id-"+gHere)}, "LIVE", []Delivery{there("LIVE")}, "LIVE", ""},
+		"by a row nobody knows":   {groups{on("step=LIVE", "repoId=id-"+gHere)}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
+		"no absence of an id":     {groups{append(on("step=LIVE"), selection.Condition{Path: "repoId", Op: selection.Absent})}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
+		"by its project":          {groups{on("step=LIVE", "projectSlug=qits")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", gHere},
+		"by another project":      {groups{on("step=LIVE", "projectSlug=other")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", ""},
+		"by a project not known":  {groups{on("step=LIVE", "projectSlug=qits")}, "LIVE", []Delivery{{Repository: gHere, Step: "LIVE"}}, "LIVE", ""},
 		"a condition no row has":  {groups{on("step=LIVE", "version=1")}, "LIVE", []Delivery{here("LIVE")}, "LIVE", ""},
 		"an absence no row tells": {groups{absent}, "JOINED", []Delivery{here("FAILED")}, "FAILED", ""},
 		"no target state":         {groups{on(), on("step=LIVE")}, "JOINED", []Delivery{here("JOINED")}, "JOINED", ""},

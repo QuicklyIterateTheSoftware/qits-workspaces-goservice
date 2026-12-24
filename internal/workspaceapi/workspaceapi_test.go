@@ -138,6 +138,10 @@ func TestTheDeskIsBoundToItsProject(t *testing.T) {
 	if code, _ := s.do(t, http.MethodPost, "/workspaces/api/workspaces/77/stop-container", other, nil); code != http.StatusNotFound {
 		t.Fatalf("an unknown row: %d", code)
 	}
+	s.env.Repos.ProjectsDown = true
+	if code, _ := s.do(t, http.MethodPost, "/workspaces/api/workspaces/1/stop-container", own, nil); code != http.StatusForbidden {
+		t.Fatalf("a project that cannot be told: %d", code)
+	}
 	s.env.Repos.Down = true
 	if code, _ := s.do(t, http.MethodPost, "/workspaces/api/workspaces/1/stop-container", other, nil); code != http.StatusForbidden {
 		t.Fatalf("a project that cannot be read: %d", code)

@@ -85,8 +85,9 @@ func newsOfJoin(ctx context.Context, q *store.Queries, w store.AgentWait, occurr
 
 // deliveryOfJoin is the newest looked-up delivery that broke after the join
 // the preset wait answers for, in a step it waits for; nil when there is none.
-// A delivery that went on instead (a refold) moves the wait's time on.
-func deliveryOfJoin(ctx context.Context, q *store.Queries, w store.AgentWait, b *Branch) (*Delivery, error) {
+// A delivery that went on instead (a refold) moves the wait's time on. Of a wait that names its repository
+// by id only that one's row counts.
+func deliveryOfJoin(ctx context.Context, q *store.Queries, w store.AgentWait, sel *selection.Selection, b *Branch) (*Delivery, error) {
 	if b == nil || !isPreset(w) {
 		return nil, nil
 	}
@@ -98,7 +99,7 @@ func deliveryOfJoin(ctx context.Context, q *store.Queries, w store.AgentWait, b 
 	var broke *Delivery
 	for _, d := range BranchRows(subjectOfWait(w), b) {
 		switch {
-		case !after(joins, d.Repository, d.ChangedAt):
+		case !after(joins, d.Repository, d.ChangedAt) || !mayBeOf(sel, d):
 		case IsStaleOutcome(KindBranch, d.Step) && slices.Contains(targets, d.Step):
 			broke = &d // the newest: the rows are oldest first
 		case d.Step == stepJoined || d.Step == stepMoved:

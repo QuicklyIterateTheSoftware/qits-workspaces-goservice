@@ -48,16 +48,20 @@ func (r *repos) Find(_ context.Context, id string) (lifecycle.Repository, bool, 
 	if r.down {
 		return lifecycle.Repository{}, false, errors.New("connection refused")
 	}
-	return lifecycle.Repository{ID: id, ProjectID: "project-of-" + id}, true, nil
+	return lifecycle.Repository{ID: id, ProjectSlug: "qits"}, true, nil
 }
 
-// twins names work items and projects for people.
+// FindWithProject is never asked: the usage names the project by its slug.
+func (r *repos) FindWithProject(context.Context, string) (lifecycle.RepositoryWithProject, bool, error) {
+	return lifecycle.RepositoryWithProject{}, false, errors.New("qits-projects was asked")
+}
+
+// twins names work items for people.
 type twins struct{}
 
 func (twins) WorkQualifiedID(_ context.Context, work string) string {
 	return "qits-" + work[len(work)-4:]
 }
-func (twins) ProjectSlug(context.Context, string) string { return "qits" }
 
 // slot inserts a workspace row.
 func slot(t *testing.T, db store.DBTX) int64 {
@@ -335,7 +339,7 @@ func TestTheSameChunkTwicePublishesOnce(t *testing.T) {
 	}
 	opus := events[0]
 	want := usageEvent{AgentID: a.String(), SessionID: session, Model: "claude-opus-5-5", WorkID: "w-" + a.String(),
-		WorkspaceID: strconv.FormatInt(row, 10), ProjectID: "project-of-repo-transcripts",
+		WorkspaceID: strconv.FormatInt(row, 10), ProjectID: "qits",
 		Messages: 1, InputTokens: 10, OutputTokens: 20, CacheCreationTokens: 30, CacheReadTokens: 40}
 	if opus != want || !times[0].Equal(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("%+v at %v", opus, times[0])
@@ -366,7 +370,8 @@ func TestTheUsageEventCarriesJavasPayload(t *testing.T) {
 	db := testkit.Database(t)
 	st, _ := transcripthost.NewStore(t.TempDir())
 	bus := &testkit.Bus{}
-	rec := &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: &repos{down: true}, Log: quiet,
+	host := &repos{down: true}
+	rec := &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: host, Log: quiet,
 		Now: func() time.Time { return time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) }}
 	row := slot(t, db)
 	a := agent(t, db, row, "")
@@ -390,9 +395,8 @@ func TestTheUsageEventCarriesJavasPayload(t *testing.T) {
 	if !bus.Snapshot()[0].OccurredAt.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
 		t.Fatal("a usage with no time is not stamped now")
 	}
-
 	rec.Twins = twins{}
-	rec.Repositories = &repos{}
+	host.down = false // the failed lookup was not kept
 	line2 := `{"type":"assistant","message":{"id":"msg_2","model":"m","usage":{}}}` + "\n"
 	if _, err := st.Append(a, session, "main", int64(len(line)), line2); err != nil {
 		t.Fatal(err)

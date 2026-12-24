@@ -400,7 +400,8 @@ type DeclaredWait struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's uuid, once resolved
+	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
+	// null for a release request, which subjectQualifiedId names
 	SubjectID json.RawMessage `json:"subjectId,omitempty"`
 	// The subject's qualified id, once resolved; null for a run
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
@@ -1688,7 +1689,8 @@ type HeldWait struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's uuid, once resolved
+	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
+	// null for a release request, which subjectQualifiedId names
 	SubjectID json.RawMessage `json:"subjectId,omitempty"`
 	// The subject's qualified id, once resolved; null for a run
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
@@ -1858,7 +1860,8 @@ type WaitView struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's uuid, once resolved
+	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
+	// null for a release request, which subjectQualifiedId names
 	SubjectID *string `json:"subjectId"`
 	// The subject's qualified id, once resolved; null for a run
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`

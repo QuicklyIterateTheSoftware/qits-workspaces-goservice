@@ -101,14 +101,40 @@ func TestTheLatestEventFindsTheSubjectByTheIdItsLookupResolved(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-lb")
 	request, rid := "qits-x-rr-"+uuid.NewString(), uuid.NewString()
-	e.resolver.answer(request, Resolved{SubjectID: rid, SubjectQualifiedID: request})
+	e.resolver.answer(rid, Resolved{SubjectQualifiedID: request})
 	now := time.Now()
-	e.recent.add("rr-rejected", "ReleaseRequestStateChanged", now.Add(-60*time.Second), requestPayload(request, "REJECTED"))
-	e.recent.add("rr-pending", "ReleaseRequestStateChanged", now.Add(-30*time.Second),
-		`{"releaseRequestId":"`+rid+`","state":"PENDING"}`)
-	w := must(e.s.Create(e.ctx(), id, decl("", requestFinals(t, request), hours(1))))(t)
-	eq(t, deref(w.SubjectID), rid)
+	e.recent.add("rr-rejected", "ReleaseRequestStateChanged", now.Add(-60*time.Second),
+		`{"releaseRequestId":"`+rid+`","releaseRequestQualifiedId":"`+request+`","state":"FAILED"}`)
+	e.recent.add("rr-pending", "ReleaseRequestStateChanged", now.Add(-30*time.Second), requestPayload(request, "PENDING"))
+	byUUID := sel(t, "ReleaseRequestStateChanged", group(exact("releaseRequestId", rid), exact("state", "FAILED")))
+	w := must(e.s.Create(e.ctx(), id, decl("", byUUID, hours(1))))(t)
+	eq(t, deref(w.SubjectQualifiedID), request)
 	eq(t, w.State, store.WaitOpen)
+}
+
+// A wait an older version looked up holds its request's UUID, which this version neither reads nor
+// clears (qits-4925): the request is still known by either id, and the wait still ends.
+func TestAWaitWithItsRequestsUUIDKeepsIt(t *testing.T) {
+	e := newEnv(t)
+	id := e.agent("w-old")
+	request, rid := "qits-x-rr-"+uuid.NewString(), uuid.NewString()
+	e.resolver.answer(request, Resolved{SubjectQualifiedID: request, State: "PENDING", StateAt: ptr(time.Now().Add(-time.Hour))})
+	byName := must(e.s.Create(e.ctx(), id, decl("name", requestFinals(t, request), hours(1))))(t)
+	byUUID := must(e.s.Create(e.ctx(), id, decl("uuid", sel(t, "ReleaseRequestStateChanged",
+		group(exact("releaseRequestId", rid), exact("state", "FINALIZED"))), hours(1))))(t)
+	eq(t, deref(byName.SubjectID), "")
+	e.exec(`update agent_wait set subject_id = $1, subject_qualified_id = $2, subject_resolved_at = null where id in ($3, $4)`,
+		rid, request, byName.ID, byUUID.ID)
+	e.s.ResolveUnresolved(e.ctx())
+	eq(t, deref(e.wait(byName.ID).SubjectID), rid)
+	now := time.Now()
+	must(e.s.OnEvent(e.ctx(), "o-1", "ReleaseRequestStateChanged", &now, `{"releaseRequestId":"`+rid+`","state":"RELEASED"}`))(t)
+	eq(t, deref(e.wait(byName.ID).SubjectState), "RELEASED")
+	eq(t, deref(e.wait(byUUID.ID).SubjectState), "RELEASED")
+	must(e.s.OnEvent(e.ctx(), "o-2", "ReleaseRequestStateChanged", &now,
+		`{"releaseRequestId":"`+rid+`","releaseRequestQualifiedId":"`+request+`","state":"FINALIZED"}`))(t)
+	eq(t, e.wait(byName.ID).State, store.WaitMatched)
+	eq(t, e.wait(byUUID.ID).State, store.WaitMatched)
 }
 
 func commentOn(entity string) string { return `{"entityId":"` + entity + `"}` }

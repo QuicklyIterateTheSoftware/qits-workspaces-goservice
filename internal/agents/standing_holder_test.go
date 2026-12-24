@@ -365,5 +365,5 @@ func (p *assignedByClient) ListAssignedWork(ctx context.Context, project string,
 }
 
 func qitsRepos() map[string][]lifecycle.Repository {
-	return map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", ProjectID: projectID, MainBranch: "main"}}}
+	return map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
 }

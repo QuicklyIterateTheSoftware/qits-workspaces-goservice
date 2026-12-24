@@ -65,8 +65,8 @@ type apiServer struct {
 func startAPI(t *testing.T) *apiServer {
 	t.Helper()
 	pool := testkit.Database(t)
-	repos := &lifecycletest.Repos{Byid: map[string]lifecycle.Repository{
-		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, MainBranch: "master"}}}
+	repos := &lifecycletest.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
+		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, ProjectSlug: "qits", MainBranch: "master"}}}
 	items := &fakeItems{}
 	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items,
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})

@@ -186,6 +186,19 @@ func (s *Service) requireRepository(ctx context.Context, id string) (Repository,
 	return repo, nil
 }
 
+// requireRepositoryWithProject is requireRepository with the project's UUID:
+// an error too when that cannot be told now.
+func (s *Service) requireRepositoryWithProject(ctx context.Context, id string) (RepositoryWithProject, error) {
+	repo, found, err := s.Repositories.FindWithProject(ctx, id)
+	if err != nil {
+		return RepositoryWithProject{}, err
+	}
+	if !found {
+		return RepositoryWithProject{}, notFound("Repository not found: %s", id)
+	}
+	return repo, nil
+}
+
 func (s *Service) requireActive(ctx context.Context, id int64) (store.Workspace, error) {
 	row, err := s.q.FindActiveWorkspace(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -332,7 +345,7 @@ func (s *Service) ProjectOf(ctx context.Context, rowID int64) (string, bool, err
 	if err != nil {
 		return "", false, err
 	}
-	repo, found, err := s.Repositories.Find(ctx, row.Repository().Key())
+	repo, found, err := s.Repositories.FindWithProject(ctx, row.Repository().Key())
 	if err != nil || !found {
 		return "", true, nil
 	}
@@ -452,7 +465,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if err != nil {
 		return "", err
 	}
-	repo, err := s.requireRepository(ctx, current.Repository().Key())
+	repo, err := s.requireRepositoryWithProject(ctx, current.Repository().Key())
 	if err != nil {
 		s.decommission(ctx, row.ID)
 		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
@@ -460,7 +473,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	// Without its project the container would see every project's session files (qits-4739).
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
 		s.decommission(ctx, row.ID)
-		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project for the repository "+
+		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
 			current.Repository().Key()+", and a workspace needs one for its session files", s.narration(row, narrate))
 	}
 	var agentConfigJSON string
@@ -606,7 +619,7 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why 
 // row holds it, else the runtime error saying why not.
 func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) string {
 	s.decommission(ctx, row.ID)
-	repo, err := s.requireRepository(ctx, row.Repository().Key())
+	repo, err := s.requireRepositoryWithProject(ctx, row.Repository().Key())
 	if err != nil {
 		return codeTokenUnavailable + ": " + err.Error()
 	}
@@ -614,7 +627,7 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) strin
 	if p := parseUUID(repo.ProjectID); p != nil {
 		project = p.String()
 	}
-	tok, err := s.Tokens.Commission(ctx, row.ID, project, workspaceClaim(repo, row.ID))
+	tok, err := s.Tokens.Commission(ctx, row.ID, project, workspaceClaim(repo.Repository, row.ID))
 	if err != nil {
 		return codeTokenUnavailable + ": " + err.Error()
 	}

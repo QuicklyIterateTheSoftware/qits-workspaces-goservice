@@ -102,7 +102,7 @@ func (j *joiner) deliver(ms ...moved) {
 func (j *joiner) ledger(last ...moved) {
 	b := &Branch{Everywhere: "JOINED"}
 	for _, m := range last {
-		b.Deliveries = append(b.Deliveries, Delivery{Repository: m.repository, RepoID: memberRepoID, Step: m.step, QualifiedID: "x-rr-1", ChangedAt: &m.at})
+		b.Deliveries = append(b.Deliveries, Delivery{Repository: m.repository, ProjectSlug: "qits", Step: m.step, QualifiedID: "x-rr-1", ChangedAt: &m.at})
 	}
 	j.resolver.answer(joinBranch, Resolved{Branch: b})
 }

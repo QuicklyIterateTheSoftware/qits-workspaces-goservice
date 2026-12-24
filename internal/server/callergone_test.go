@@ -77,6 +77,9 @@ type beneath func() error
 func (b beneath) Find(context.Context, string) (lifecycle.Repository, bool, error) {
 	return lifecycle.Repository{}, false, b()
 }
+func (b beneath) FindWithProject(context.Context, string) (lifecycle.RepositoryWithProject, bool, error) {
+	return lifecycle.RepositoryWithProject{}, false, b()
+}
 func (b beneath) File(context.Context, string, string, string) (capture.Filed, error) {
 	return capture.Filed{}, b()
 }
@@ -105,7 +108,7 @@ func (p projectsBeneath) WorkItem(context.Context, string) (agents.WorkItem, boo
 func TestOnlyACallerWhoLeftIsNoError(t *testing.T) {
 	idp := testkit.NewIdp(t)
 	admin := idp.MintWith(t, map[string]any{"preferred_username": "alice"}, api.Admin)
-	held := &lt.Repos{Byid: map[string]lifecycle.Repository{
+	held := &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 		lt.RepoID: {ID: lt.RepoID, Name: "invoices", ProjectID: lt.ProjectID, MainBranch: "master"}}}
 	build := func(known *lt.Repos) func(func() error, *db.Pool, *slog.Logger) http.Handler {
 		return func(call func() error, pool *db.Pool, log *slog.Logger) http.Handler {

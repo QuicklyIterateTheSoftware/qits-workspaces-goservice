@@ -789,7 +789,9 @@ func TestSessionsOfAProjectThatCannotBeLookedUpAreRefused(t *testing.T) {
 	}
 	s.env.Repos.Down = true
 	refused("the registry is down")
-	s.env.Repos.Down = false
+	s.env.Repos.Down, s.env.Repos.ProjectsDown = false, true
+	refused("the project cannot be told")
+	s.env.Repos.ProjectsDown = false
 	repo := s.env.Repos.Byid[lt.RepoID]
 	repo.ProjectID = ""
 	s.env.Repos.Byid[lt.RepoID] = repo
@@ -803,7 +805,7 @@ func TestSessionsOfAProjectThatCannotBeLookedUpAreRefused(t *testing.T) {
 func TestAProjectAgentsOwnProjectDecides(t *testing.T) {
 	s := start(t)
 	q := store.New(s.env.Service.DB)
-	s.env.Repos.Byid[otherRepo] = lifecycle.Repository{ID: otherRepo, Name: "moved", ProjectID: otherProject, MainBranch: "main"}
+	s.env.Repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "moved", ProjectID: otherProject, MainBranch: "main"}
 	w, err := q.InsertProjectSlot(t.Context(), store.InsertProjectSlotParams{RepositoryID: otherRepo})
 	if err != nil {
 		t.Fatal(err)

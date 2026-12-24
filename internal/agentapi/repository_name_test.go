@@ -62,8 +62,8 @@ func TestABodyNamesItsRepositoryByEitherForm(t *testing.T) {
 
 // named gives the wrapper and the other project's repository the names of a githost that sends slugs.
 func (s *server) named() {
-	s.repos.Byid[wrapperRepo] = lifecycle.Repository{ID: wrapperRepo, Name: "wrapper", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"}
-	s.repos.Byid[otherRepo] = lifecycle.Repository{ID: otherRepo, Name: "ledger", ProjectID: otherProjectID, ProjectSlug: "other", MainBranch: "main"}
+	s.repos.Byid[wrapperRepo] = lifecycle.RepositoryWithProject{ID: wrapperRepo, Name: "wrapper", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"}
+	s.repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "ledger", ProjectID: otherProjectID, ProjectSlug: "other", MainBranch: "main"}
 }
 
 // The statement of a project's agents takes the wrapper either way, and says the same agents after both.

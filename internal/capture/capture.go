@@ -176,7 +176,7 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, error) 
 	if !desk.MayUse(r.Context(), i.Repositories, repoID) {
 		return Filed{}, &refusal{http.StatusForbidden, desk.OwnProject}
 	}
-	repo, found, err := i.Repositories.Find(r.Context(), repoID)
+	repo, found, err := i.Repositories.FindWithProject(r.Context(), repoID)
 	if err != nil {
 		return Filed{}, err
 	}

@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Agent is the Java AgentDto, its fields in its order. Admin: its token holds
@@ -380,12 +381,18 @@ func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, 
 		return nil, err
 	}
 	if wanted := strings.TrimSpace(projectID); wanted != "" {
+		project, err := s.project(ctx, wanted, "")
+		if err != nil {
+			return nil, err
+		}
 		in := map[string]bool{}
 		kept := rows[:0]
 		for _, a := range rows {
 			ok, seen := in[a.Repository().Key()]
 			if !seen {
-				ok = s.projectOf(ctx, a.Repository().Key()) == wanted
+				if ok, err = s.isRepositoryOf(ctx, a.Repository().Key(), project); err != nil {
+					s.log().Warn("the project of an agent's repository could not be read; the list leaves the agent out", "agent", a.ID, "error", err)
+				}
 				in[a.Repository().Key()] = ok
 			}
 			if ok {
@@ -474,7 +481,11 @@ func (s *Service) ProjectsOfWork(ctx context.Context, workID string) ([]string, 
 			continue
 		}
 		seen[a.Repository().Key()] = true
-		out = append(out, s.projectOf(ctx, a.Repository().Key()))
+		project, err := s.projectOf(ctx, a.Repository().Key())
+		if err != nil {
+			s.log().Warn("the project of an agent's repository could not be read; it counts as unknown", "agent", a.ID, "error", err)
+		}
+		out = append(out, project)
 	}
 	return out, nil
 }
@@ -496,24 +507,52 @@ func (s *Service) ProjectOfAgent(ctx context.Context, id uuid.UUID) (string, boo
 	if err != nil || !found {
 		return "", found, err
 	}
-	return s.projectOf(ctx, a.Repository().Key()), true, nil
+	project, err := s.projectOf(ctx, a.Repository().Key())
+	if err != nil {
+		s.log().Warn("the project of an agent's repository could not be read; it counts as unknown", "agent", id, "error", err)
+	}
+	return project, true, nil
 }
 
 // ProjectOfRepository is a repository's project: found = false for an
 // unknown repository; an error when qits-projects did not answer.
 func (s *Service) ProjectOfRepository(ctx context.Context, repositoryID string) (string, bool, error) {
-	r, found, err := s.Repositories.Find(ctx, repositoryID)
+	r, found, err := s.Repositories.FindWithProject(ctx, repositoryID)
 	return r.ProjectID, found, err
 }
 
-// projectOf is a repository's project, "" when it cannot be named.
-func (s *Service) projectOf(ctx context.Context, repositoryID string) string {
+// projectOf is the UUID of a repository's project, by which tokens name it: ""
+// for none, an error when it cannot be told now.
+func (s *Service) projectOf(ctx context.Context, repositoryID string) (string, error) {
 	if repositoryID == "" || s.Repositories == nil {
-		return ""
+		return "", nil
+	}
+	r, _, err := s.Repositories.FindWithProject(ctx, repositoryID)
+	return r.ProjectID, err
+}
+
+// projectSlugOf is the slug of a repository's project for an event, nil when it cannot be named.
+func (s *Service) projectSlugOf(ctx context.Context, repositoryID string) *string {
+	if repositoryID == "" || s.Repositories == nil {
+		return nil
 	}
 	r, found, err := s.Repositories.Find(ctx, repositoryID)
-	if err != nil || !found {
-		return ""
+	if err != nil || !found || r.ProjectSlug == "" {
+		return nil
 	}
-	return r.ProjectID
+	return &r.ProjectSlug
+}
+
+// isRepositoryOf tells whether a repository is of the project: by the slug, and only for a project whose
+// slug is not known (Service.project) by the UUID.
+func (s *Service) isRepositoryOf(ctx context.Context, repositoryID string, project projectRef) (bool, error) {
+	if s.Repositories == nil {
+		return false, nil
+	}
+	if project.slug == "" {
+		r, found, err := s.Repositories.FindWithProject(ctx, repositoryID)
+		return found && project.has(r.ProjectID, ""), err
+	}
+	r, found, err := s.Repositories.Find(ctx, repositoryID)
+	return found && project.slug == workids.Slug(r.ProjectSlug), err
 }

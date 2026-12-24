@@ -363,6 +363,39 @@ func TestNoTokenFailsTheStart(t *testing.T) {
 	}
 }
 
+// While qits-projects cannot tell the project's UUID a start fails as it does without qits-idp, never as
+// one whose project is unknown, and the next one works. What needs no UUID goes on (qits-4950).
+func TestAStartWaitsForTheProjectAndNothingElseDoes(t *testing.T) {
+	e := lt.New(t, "")
+	w := slot(t, e)
+	e.Repos.ProjectsDown = true
+	_, _ = e.Service.Start(ctx, w.ID)
+	got := row(t, e, w.ID)
+	if got.RuntimeStatus != store.RuntimeFailed || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_TOKEN_UNAVAILABLE: ") ||
+		got.CommissionedTokenID != nil || got.LeaseID != nil || len(e.Tokens.Minted) != 0 {
+		t.Fatalf("row %+v %s", got, str(got.RuntimeError))
+	}
+	if list, err := e.Service.List(ctx, lt.RepoID); err != nil || len(list) != 1 {
+		t.Errorf("the list: %+v %v", list, err)
+	}
+	if project, found, err := e.Service.ProjectOf(ctx, w.ID); project != "" || !found || err != nil {
+		t.Errorf("a desk is not told the project: %q %v %v", project, found, err)
+	}
+	other, err := e.Service.CreateSlot(ctx, lt.RepoID)
+	if err != nil {
+		t.Errorf("a new slot: %v", err)
+	} else if err := e.Service.Discard(ctx, other.ID, ""); err != nil {
+		t.Errorf("a discard: %v", err)
+	}
+	e.Repos.ProjectsDown = false
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, asked := row(t, e, w.ID), e.System.Last(); got.LeaseID == nil || got.RuntimeStatus == store.RuntimeFailed || asked.Spec.Project != lt.ProjectID {
+		t.Fatalf("the next start: %+v %s", got, str(got.RuntimeError))
+	}
+}
+
 // No project, no lease (qits-4739): the row FAILED says so, the token is given
 // back, and a start works again once the githost names the project.
 func TestARepositoryWithoutAProjectGetsNoLease(t *testing.T) {
@@ -1027,7 +1060,7 @@ func TestPlaneAndDurations(t *testing.T) {
 			t.Errorf("%v: %s", d, got)
 		}
 	}
-	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, " ", "")
+	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.RepositoryWithProject{}, " ", "")
 	if _, ok := spec.Env["QITS_TOKEN"]; ok {
 		t.Fatal("a row without a token sends one")
 	}
@@ -1042,7 +1075,7 @@ func TestAWorkspaceIsToldAnotherModulePrefix(t *testing.T) {
 	for prefix, told := range map[string]string{"": "", "qits.example.test": "", "qits.sources.example": "qits.sources.example"} {
 		s := lt.Settings()
 		s.GoModulePrefix = prefix
-		spec := lifecycle.ComposeSpec(s, lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.Repository{}, "", "")
+		spec := lifecycle.ComposeSpec(s, lifecycle.Plane("example.test"), lifecycle.WorkspaceRow{ID: 1, WorkspaceID: "ws-1"}, lifecycle.RepositoryWithProject{}, "", "")
 		if got, ok := spec.Env["QITS_GO_MODULE_PREFIX"]; got != told || ok != (told != "") || spec.Env["QITS_DOMAIN"] != "example.test" {
 			t.Errorf("prefix %q: told %q (%t)", prefix, got, ok)
 		}

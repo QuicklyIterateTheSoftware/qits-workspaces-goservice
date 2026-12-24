@@ -203,24 +203,18 @@ func (s *Service) branchOwner(ctx context.Context, branch string, project projec
 	if err != nil {
 		return uuid.Nil, false, err
 	}
-	projectID := project.id
-	if len(candidates) > 0 && projectID == "" && project.slug != "" {
-		// A repository names its project by the UUID alone.
-		if projectID, err = s.projectID(ctx, project.slug); err != nil {
+	if len(candidates) > 0 {
+		if project, err = s.project(ctx, project.id, project.slug); err != nil {
 			return uuid.Nil, false, err
-		}
-		if projectID == "" {
-			s.log().Warn("qits-projects lists no such project; nobody is told of the branch's step", "project", cut(project.slug, 100), "branch", branch)
-			return uuid.Nil, false, nil
 		}
 	}
 	for _, a := range candidates {
-		if projectID != "" && s.Repositories != nil {
-			repo, found, err := s.Repositories.Find(ctx, a.Repository().Key())
+		if !project.isZero() && s.Repositories != nil {
+			of, err := s.isRepositoryOf(ctx, a.Repository().Key(), project)
 			if err != nil {
 				return uuid.Nil, false, err
 			}
-			if !found || !strings.EqualFold(repo.ProjectID, projectID) {
+			if !of {
 				continue
 			}
 		}

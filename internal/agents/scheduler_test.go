@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -195,14 +196,19 @@ func TestAStoppedAgentStaysStoppedAndADaemonFrameNeverResumesIt(t *testing.T) {
 
 func TestAPushedBranchIsRecordedOnItsAgent(t *testing.T) {
 	e := newEnv(t)
+	e.projects.repos = []lifecycle.Repository{{ID: "shared-id", Name: "shared", ProjectSlug: "qits"}} // as a list names them
 	id, slot := e.placed("w-push", "go")
 	e.svc.Listener().DaemonFrame(slot, daemonproto.AgentBranchPushed{AgentID: ptr(id), Repository: ptr("invoices"),
 		Branch: ptr("ticket/w-push"), SHA: ptr("abc")})
 	e.svc.Listener().DaemonFrame(slot, daemonproto.AgentBranchPushed{AgentID: ptr(id), Repository: ptr("elsewhere"),
 		Branch: ptr("ticket/w-push")})
+	e.svc.Listener().DaemonFrame(slot, daemonproto.AgentBranchPushed{AgentID: ptr(id), Repository: ptr("shared"),
+		Branch: ptr("ticket/w-push"), SHA: ptr("def")})
 	e.idle()
 	a, _ := e.svc.Get(context.Background(), uuid.MustParse(id))
-	if len(a.Branches) != 1 || a.Branches[0].Branch != "ticket/w-push" || a.Branches[0].RepositoryID != repoID || *a.Branches[0].Sha != "abc" {
+	slices.SortFunc(a.Branches, func(x, y agents.Branch) int { return strings.Compare(*x.Sha, *y.Sha) })
+	if len(a.Branches) != 2 || a.Branches[0].Branch != "ticket/w-push" || a.Branches[0].RepositoryID != repoID || *a.Branches[0].Sha != "abc" ||
+		a.Branches[1].RepositoryID != "shared-id" || *a.Branches[1].Sha != "def" {
 		t.Fatalf("branches %+v", a.Branches)
 	}
 }

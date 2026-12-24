@@ -451,7 +451,7 @@ func (a API) projectOfRepository(ctx context.Context, id string) string {
 	if id == "" || a.Repositories == nil {
 		return ""
 	}
-	repo, found, err := a.Repositories.Find(ctx, id)
+	repo, found, err := a.Repositories.FindWithProject(ctx, id)
 	if err != nil || !found {
 		return ""
 	}

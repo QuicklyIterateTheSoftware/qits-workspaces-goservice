@@ -36,10 +36,10 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 	return release.Pact(t, "qits-workspaces-goservice", nil,
 		contracts.GoldenRow{Trigger: waitCreated, State: "a release request named by its readable ids", OperationID: "getReleaseRequest",
 			// The qualified id is enough: no project in the query.
-			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.id", "request.qualifiedId", "request.state", "request.updatedAt"},
+			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.qualifiedId", "request.state", "request.updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindReleaseRequest, op.Params["requestId"])
-				if err == nil && (r == nil || r.SubjectID == "" || r.SubjectQualifiedID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
+				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
 					err = fmt.Errorf("the release request resolves to %+v", r)
 				}
 				return err
@@ -47,10 +47,10 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getBranchDeliveries",
 			// The branch alone, in every project.
 			Client:   waitsProjects,
-			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].repoId", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
+			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].projectSlug", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"])
-				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
+				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0 || r.Branch.Deliveries[0].ProjectSlug == "") {
 					err = fmt.Errorf("the branch resolves to %+v", r)
 				}
 				return err

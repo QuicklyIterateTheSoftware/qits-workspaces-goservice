@@ -63,7 +63,7 @@ func TestAgentConfigurationClientAndComposeSpec(t *testing.T) {
 	}
 	spec := lifecycle.ComposeSpec(lt.Settings(), lifecycle.Plane("example.test"),
 		lifecycle.WorkspaceRow{ID: 7, WorkspaceID: "ws-7", RepositoryID: "repo-1"},
-		lifecycle.Repository{ID: "repo-1", ProjectID: "proj-1", Name: "proj-proj"}, "", res.Raw)
+		lifecycle.RepositoryWithProject{ID: "repo-1", Name: "proj-proj", ProjectID: "proj-1"}, "", res.Raw)
 	if spec.Env["QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION"] != res.Raw {
 		t.Fatalf("agent config env missing or altered")
 	}

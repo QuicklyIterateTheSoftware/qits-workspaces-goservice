@@ -111,7 +111,7 @@ func startIDs(t *testing.T) *idsFixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pool := env.Service.DB.(*db.Pool)
 	f.q = store.New(pool)
-	env.Repos.Byid[otherRepo] = lifecycle.Repository{ID: otherRepo, Name: "ledger", ProjectID: otherProject}
+	env.Repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "ledger", ProjectID: otherProject}
 	st, err := transcripthost.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

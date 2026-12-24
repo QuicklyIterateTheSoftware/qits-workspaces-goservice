@@ -117,8 +117,10 @@ func TestTheDeliveryNoticeTexts(t *testing.T) {
 func TestTheBranchsAgentIsToldOfAFailedBuildOnce(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.stoppedAgent("w-fail")
+	e.repos.ProjectsDown = true // the slug tells whose the branch is (qits-4950)
 	text := "fyi: your ticket/w-fail failed its build in invoices-service-rr-7"
-	f := e.delivered(map[string]any{"branch": "ticket/w-fail", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
+	f := e.delivered(map[string]any{"branch": "ticket/w-fail", "step": "FAILED", "failure": "CI", "foldSha": "f1", "projectSlug": "qits"})
+	e.repos.ProjectsDown = false
 	if got := e.heard(id, text); got != 1 {
 		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
 	}

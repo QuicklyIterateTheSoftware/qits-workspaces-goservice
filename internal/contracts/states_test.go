@@ -315,7 +315,7 @@ var stateSetups = map[string]stateSetup{
 	// An agent names the item its wait is for (qits-5106).
 	"an-agent-with-an-open-wait-for-a-work-item": seed(func(t testing.TB, b *backend) {
 		b.waitingAgent(t)
-		b.work.add(waits.WorkItem{ID: projectWorkID, QualifiedID: projectWork, Archetype: "TICKET", ProjectID: projectID})
+		b.work.add(waits.WorkItem{ID: projectWorkID, QualifiedID: projectWork, Archetype: "TICKET", ProjectID: projectID, ProjectSlug: "contract-qits"})
 		sel := releaseRequestSelection(t, releaseRequestID)
 		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(openWaitID), AgentID: ptr(uuid.MustParse(agentActive)),
 			WorkID: ptr(uuid.MustParse(projectWorkID)), WorkQualifiedID: ptr(projectWork),
@@ -795,12 +795,12 @@ func deliveredTo(step string) *waits.Branch {
 // requestIn: the waiting agent, and the release request in state.
 func requestIn(t testing.TB, b *backend, state string) {
 	b.waitingAgent(t)
-	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{SubjectID: releaseRequestID,
+	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{
 		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
 }
 
 func (b *backend) adhocWrapper() {
-	b.life.Repos.Byid[adhocRepo] = lifecycle.Repository{ID: adhocRepo, Name: "contract-qits-contract-qits", MainBranch: "main", ProjectID: projectID}
+	b.life.Repos.Byid[adhocRepo] = lifecycle.RepositoryWithProject{ID: adhocRepo, Name: "contract-qits-contract-qits", ProjectID: projectID, MainBranch: "main"}
 }
 
 // adhocAgent is contractPerson's ad-hoc agent fox in a workspace with a lease in state, or with none.
