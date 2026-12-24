@@ -252,6 +252,10 @@ var stateSetups = map[string]stateSetup{
 	"an-agent-named-by-its-work-item": seed(func(t testing.TB, b *backend) {
 		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 		b.connectDaemon(t, agentInARunningSlot(t, b))
+		// Its first message is held (qits-5172).
+		b.change(t, agentActive, func(a *store.AgentWorktree) {
+			a.PendingText, a.SaidText, a.SaidID, a.SaidHeldReason = ptr("go"), ptr("go"), ptr(uuid.New()), ptr("STARTING")
+		})
 	}),
 	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped, lease: leaseID})

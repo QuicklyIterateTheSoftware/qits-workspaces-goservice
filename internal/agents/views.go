@@ -296,6 +296,9 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		if slot != nil {
 			v.AgentConfigurationError = enum.Or(slot.AgentConfigurationError)
 		}
+		if saidStands(a) {
+			v.MessageHeldReason = enum.Or(a.SaidHeldReason)
+		}
 		if isAdhoc(a) {
 			v.Adhoc = enum.Set(true)
 			if slot != nil {

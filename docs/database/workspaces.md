@@ -130,6 +130,7 @@ erDiagram
     varchar run_state "not null, length 16"
     timestamptz said_at
     timestamptz said_first_at
+    text said_held_reason
     uuid said_id
     text said_text
     integer said_tries "not null"

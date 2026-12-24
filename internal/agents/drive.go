@@ -367,6 +367,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		given = withTurn && answer.launched
 		if message != nil && sameUUID(row.SaidID, message.SaidID) {
 			given = settleStart(&row, answer, earlier, begun)
+			if given {
+				row.SaidHeldReason = nil
+			}
 		}
 		if answer.commandID != nil {
 			row.CommandID = answer.commandID

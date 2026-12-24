@@ -261,6 +261,9 @@ as far as the service knows. A message counts as heard only when the agent's ses
   before the daemon hears of it. Every scheduler pass asks the daemon with the same id until it answers
   `TAKEN`; the daemon types a message again only when the session did not take it. Then that
   text is cut from `pending_text`, and what came meanwhile goes out under the next id.
+- **Why it is held**: a daemon that did not type the message yet answers `HELD` and a reason, such as
+  `DIALOG` or `WORKING`. The last one is on the row (`said_held_reason`) until the message is typed or
+  taken, and an agent shows it as `messageHeldReason`.
 - **A daemon from before 2026.1222.221838** knows no ids and types whatever it gets. There the agent's
   hooks tell: a `UserPromptSubmit`, or the `Stop` of a later turn. Without either, the message is
   typed again after a minute of idleness, three times in all. For an ad-hoc agent and for a harness

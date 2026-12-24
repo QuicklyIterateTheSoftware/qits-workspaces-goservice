@@ -96,26 +96,30 @@ type AgentDto struct {
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
 	// `waitingOn` names the message only once the agent waits. Left out otherwise.
-	MessageUnheard *bool       `json:"messageUnheard,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectID      string      `json:"projectId,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	MessageUnheard *bool `json:"messageUnheard,omitempty"`
+	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
+	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
+	// message is not held or no reason is known.
+	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
+	LastActivityAt    *time.Time  `json:"lastActivityAt"`
+	CreatedAt         Instant     `json:"createdAt"`
+	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
+	RemovedAt         *time.Time  `json:"removedAt"`
+	StartRefusal      *string     `json:"startRefusal"`
+	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
+	Waits             []WaitView  `json:"waits"`
+	Attention         *Attention  `json:"attention"`
+	BlockedAt         *time.Time  `json:"blockedAt"`
+	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
+	Phase             *AgentPhase `json:"phase"`
+	PhaseSince        *time.Time  `json:"phaseSince"`
+	PhaseDetail       *string     `json:"phaseDetail"`
+	Slot              AgentSlot   `json:"slot"`
+	Kind              AgentKind   `json:"kind,omitzero"`
+	Name              string      `json:"name,omitempty"`
+	ProjectID         string      `json:"projectId,omitempty"`
+	ProjectSlug       string      `json:"projectSlug,omitempty"`
+	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -160,26 +164,30 @@ type AdhocAgentDto struct {
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
 	// `waitingOn` names the message only once the agent waits. Left out otherwise.
-	MessageUnheard *bool       `json:"messageUnheard,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectID      string      `json:"projectId,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	MessageUnheard *bool `json:"messageUnheard,omitempty"`
+	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
+	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
+	// message is not held or no reason is known.
+	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
+	LastActivityAt    *time.Time  `json:"lastActivityAt"`
+	CreatedAt         Instant     `json:"createdAt"`
+	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
+	RemovedAt         *time.Time  `json:"removedAt"`
+	StartRefusal      *string     `json:"startRefusal"`
+	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
+	Waits             []WaitView  `json:"waits"`
+	Attention         *Attention  `json:"attention"`
+	BlockedAt         *time.Time  `json:"blockedAt"`
+	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
+	Phase             *AgentPhase `json:"phase"`
+	PhaseSince        *time.Time  `json:"phaseSince"`
+	PhaseDetail       *string     `json:"phaseDetail"`
+	Slot              AgentSlot   `json:"slot"`
+	Kind              AgentKind   `json:"kind,omitzero"`
+	Name              string      `json:"name,omitempty"`
+	ProjectID         string      `json:"projectId,omitempty"`
+	ProjectSlug       string      `json:"projectSlug,omitempty"`
+	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -1481,26 +1489,30 @@ type RenewedToken struct {
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
 	// `waitingOn` names the message only once the agent waits. Left out otherwise.
-	MessageUnheard *bool       `json:"messageUnheard,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectID      string      `json:"projectId,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	MessageUnheard *bool `json:"messageUnheard,omitempty"`
+	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
+	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
+	// message is not held or no reason is known.
+	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
+	LastActivityAt    *time.Time  `json:"lastActivityAt"`
+	CreatedAt         Instant     `json:"createdAt"`
+	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
+	RemovedAt         *time.Time  `json:"removedAt"`
+	StartRefusal      *string     `json:"startRefusal"`
+	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
+	Waits             []WaitView  `json:"waits"`
+	Attention         *Attention  `json:"attention"`
+	BlockedAt         *time.Time  `json:"blockedAt"`
+	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
+	Phase             *AgentPhase `json:"phase"`
+	PhaseSince        *time.Time  `json:"phaseSince"`
+	PhaseDetail       *string     `json:"phaseDetail"`
+	Slot              AgentSlot   `json:"slot"`
+	Kind              AgentKind   `json:"kind,omitzero"`
+	Name              string      `json:"name,omitempty"`
+	ProjectID         string      `json:"projectId,omitempty"`
+	ProjectSlug       string      `json:"projectSlug,omitempty"`
+	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.

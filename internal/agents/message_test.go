@@ -224,16 +224,32 @@ func (k *talk) wantTicket(waiting bool, on string) {
 	}
 }
 
+// replica is another service on the same database, not running.
+func (k *talk) replica() *agents.Service {
+	was := k.svc
+	r := agents.New(&agents.Service{Settings: was.Settings, Domain: was.Domain, DB: was.DB, Lifecycle: was.Lifecycle,
+		Repositories: was.Repositories, Projects: was.Projects, Daemon: was.Daemon, Tokens: was.Tokens, Bus: was.Bus, Log: was.Log})
+	r.SetClock(k.now)
+	return r
+}
+
+// wantHeld: every replica shows that the agent's message is held for the reason, "" for none.
+func (k *talk) wantHeld(reason string) {
+	k.t.Helper()
+	for name, svc := range map[string]*agents.Service{"the service": k.svc, "its replica": k.replica()} {
+		if v, err := svc.Get(context.Background(), uuid.MustParse(k.id)); err != nil || v.MessageHeldReason != reason {
+			k.t.Fatalf("%s shows the reason %q, want %q (%v)", name, v.MessageHeldReason, reason, err)
+		}
+	}
+}
+
 // replaced is a new service on the same database, whose daemon connects anew and replays its last
 // frame with the time it had. The old service has ended.
 func (k *talk) replaced(version string, replay string, at time.Time) {
 	k.t.Helper()
 	k.cancel()
 	k.svc.Wait()
-	was := k.svc
-	k.svc = agents.New(&agents.Service{Settings: was.Settings, Domain: was.Domain, DB: was.DB, Lifecycle: was.Lifecycle,
-		Repositories: was.Repositories, Projects: was.Projects, Daemon: was.Daemon, Tokens: was.Tokens, Bus: was.Bus, Log: was.Log})
-	k.svc.SetClock(k.now)
+	k.svc = k.replica()
 	ctx, cancel := context.WithCancel(context.Background())
 	k.svc.Run(ctx)
 	svc := k.svc
@@ -279,6 +295,83 @@ func TestAMessageIsSaidUntilTheSessionTookIt(t *testing.T) {
 	}
 	k.on("Stop")
 	k.wantTicket(true, "")
+}
+
+// The reason is on the row, written once per change, and goes with the message (qits-5172).
+func TestAHeldMessageShowsItsReason(t *testing.T) {
+	held := func(t *testing.T) *talk {
+		k := newTalk(t, false)
+		k.on("Stop")
+		k.h.set(func(h *harness) { h.state, h.reason = "HELD", "WORKING" })
+		k.deliver("more")
+		k.pass()
+		k.wantHeld("WORKING")
+		return k
+	}
+	t.Run("another reason, none, typed", func(t *testing.T) {
+		k := held(t)
+		for _, c := range [][3]string{{"HELD", "MENU", "MENU"}, {"HELD", "", ""}, {"HELD", "NEW_ONE", "NEW_ONE"}, {"TYPED", "", ""}} {
+			k.h.set(func(h *harness) { h.state, h.reason = c[0], c[1] })
+			k.pass()
+			k.wantHeld(c[2])
+		}
+	})
+	t.Run("the same reason writes nothing", func(t *testing.T) {
+		k := held(t)
+		version := func() (v string) {
+			if err := k.db.QueryRow(context.Background(), "select xmin::text from agent_worktree where id = $1", k.id).Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		before, asked := version(), len(k.h.ids())
+		k.pass()
+		if len(k.h.ids()) == asked || version() != before {
+			t.Fatalf("asked %d times, then %d; the row moved: %v", asked, len(k.h.ids()), version() != before)
+		}
+	})
+	t.Run("taken, and the next message has no answer yet", func(t *testing.T) {
+		k := held(t)
+		k.deliver("and more")
+		answers := 0
+		k.h.set(func(h *harness) {
+			h.fail = func() (*daemonhostAnswer, error, bool) {
+				if answers++; answers == 1 {
+					return answer(200, `{"delivered":true,"state":"TAKEN"}`), nil, true
+				}
+				return nil, errors.New("no answer"), false
+			}
+		})
+		k.pass()
+		k.pass()
+		k.wantPending("and more")
+		k.wantHeld("")
+		if k.row(k.id).SaidHeldReason != nil {
+			t.Fatal("the reason stays on the row")
+		}
+	})
+	t.Run("a service from before the reason replaced the message", func(t *testing.T) {
+		k := held(t)
+		k.setAgent(k.id, func(a *store.AgentWorktree) { a.PendingText = ptr("news") })
+		k.wantHeld("")
+	})
+	t.Run("a launch types it", func(t *testing.T) {
+		k := held(t)
+		if _, err := k.svc.Stop(context.Background(), uuid.MustParse(k.id), "alice"); err != nil {
+			t.Fatal(err)
+		}
+		k.daemon.on(func(q call) (*daemonhostAnswer, error) {
+			if q.path == daemonhost.AgentWorktrees {
+				return answer(200, `{"commandId":"cmd-2","sessionId":"session-1","launched":true,"instructionState":"TYPED"}`), nil
+			}
+			return nil, errors.New("no answer")
+		})
+		if _, err := k.svc.Deliver(context.Background(), uuid.MustParse(k.id), "again", false, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		k.pass()
+		k.wantHeld("")
+	})
 }
 
 // It is asked while the agent works too, and a prompt asks at once.

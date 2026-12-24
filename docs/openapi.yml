@@ -97,6 +97,11 @@ components:
           type: boolean
           description: "True while a message for the agent was not heard yet, also while it works or is
             stopped; `waitingOn` names the message only once the agent waits. Left out otherwise."
+        messageHeldReason:
+          type: string
+          description: "Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT,
+            LINE_BUSY, WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when
+            the message is not held or no reason is known."
         lastActivityAt:
           type: [string, "null"]
           format: date-time
@@ -3246,7 +3251,7 @@ paths:
         output:
           columns: [agentId, entityId, name, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
-            sessionId, activity, waitingOn, attention.reason, createdAt, lastActivityAt]
+            sessionId, activity, waitingOn, messageHeldReason, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as

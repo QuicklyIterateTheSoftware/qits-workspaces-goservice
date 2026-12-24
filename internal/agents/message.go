@@ -126,7 +126,7 @@ func saidStands(a store.AgentWorktree) bool {
 }
 
 func clearSaid(a *store.AgentWorktree) {
-	a.SaidID, a.SaidText, a.SaidAt, a.SaidFirstAt, a.SaidTries = nil, nil, nil, nil, 0
+	a.SaidID, a.SaidText, a.SaidAt, a.SaidFirstAt, a.SaidTries, a.SaidHeldReason = nil, nil, nil, nil, 0, nil
 }
 
 // beginMessage gives the locked row's pending text an id, unless its message still stands.
@@ -222,6 +222,8 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 		s.noteTold(a, t.state, t.reason)
 		if t.state == messageTaken {
 			s.taken(ctx, a.ID, id, t.takenAt)
+		} else {
+			s.noteHeld(ctx, a, t)
 		}
 	case !t.read:
 		// Only the status came. A daemon that knows ids is asked again.
@@ -456,6 +458,25 @@ func (s *Service) noteTold(a store.AgentWorktree, state, reason string) {
 	if before != now && state != messageTaken {
 		s.log().Info("an agent's message is not taken yet", "agent", a.ID, "message", *a.SaidID, "state", state, "reason", reason)
 	}
+}
+
+// noteHeld keeps on the row why the daemon holds the message, for every replica to show.
+func (s *Service) noteHeld(ctx context.Context, a store.AgentWorktree, t told) {
+	var reason *string
+	if t.state == messageHeld && t.reason != "" {
+		reason = &t.reason
+	}
+	if sameString(a.SaidHeldReason, reason) {
+		return
+	}
+	s.warn("say", s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || !sameUUID(row.SaidID, a.SaidID) {
+			return err
+		}
+		row.SaidHeldReason = reason
+		return update(ctx, q, row)
+	}))
 }
 
 // told is a daemon's answer to a message with an id.

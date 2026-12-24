@@ -59,6 +59,7 @@ update agent_worktree set
   said_at = @said_at,
   said_first_at = @said_first_at,
   said_tries = @said_tries,
+  said_held_reason = @said_held_reason,
   commissioned_token_id = @commissioned_token_id,
   commissioned_token_subject = @commissioned_token_subject,
   commissioned_token = @commissioned_token,
