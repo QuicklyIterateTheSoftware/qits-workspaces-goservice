@@ -127,7 +127,8 @@ the service reaches the daemon's API through a reverse tunnel.
 
 - **`internal/daemonproto`**: the daemon protocol's frames and codec, byte for byte the Java
   `qits-workspace-daemon-protocol` jar. `testdata/` holds frames the jar wrote (`Gen.java` made
-  them); the tests decode and re-encode every one.
+  them); the tests decode and re-encode every one. `agentPushRefused` (qits-5113) is newer than the
+  jar. A frame of an unknown type is dropped with a DEBUG line, and the socket stays open.
 - **`internal/daemonhost`**: the control socket (`/workspaces/daemon/{id}`), the registry of
   connected daemons, the tunnel (`/workspaces/daemon/stream/<nonce>`) and `Client`, the typed
   calls into a daemon's API. Other packages use `Registry.Live`, `Registry.Listen` (connect, each
@@ -522,6 +523,15 @@ Each notice is said once: `branch_delivery_notice` (V0007) is claimed under the 
 request, fold sha or attempt, repository, branch; for a move both requests) in the transaction that
 appends the turn, so a redelivered event, or the same step announced again, tells nobody twice. A step
 older than a day is not said, and a STOPPED agent is not woken.
+
+**Refused pushes (qits-5113).** The workspace's daemon pushes what an agent commits. When the git host
+refuses a push for good, or the branch has diverged, the daemon says so once per head commit
+(`agentPushRefused`), and `internal/agents/refusals.go` tells the agent whose worktree it is, of any kind:
+repository, branch, commit, the git host's words as a quotation, and what to do. It is said as the
+branch-delivery notices are, and once for good: `branch_delivery_notice` holds
+`PUSH:<agent>:<repository>:<branch>:<commit>`, so a daemon or a service that starts again repeats
+nothing. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
+workspace than the daemon's, is told nothing.
 
 The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
 and attention re-evaluation are the waits' `Agents` port (`waits.go`).

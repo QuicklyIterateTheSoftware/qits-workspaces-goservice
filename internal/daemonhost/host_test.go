@@ -118,6 +118,24 @@ func TestHandshakeRegistersAndAcks(t *testing.T) {
 	}
 }
 
+// A daemon may be newer than this service: a frame it does not know is dropped, and the socket stays
+// open (qits-5113).
+func TestAFrameOfAnUnknownTypeLeavesTheSocketOpen(t *testing.T) {
+	env := testkit.Start(t)
+	rec := &recorder{}
+	env.Deps.Daemons.Registry.Listen(rec)
+	id := slot(t, env, "")
+	d := daemon(env, id, env.Idp.Mint(t, "qits:system"))
+	d.Connect(t)
+	d.Next(t) // ack
+	d.SendRaw(t, `{"type":"ofALaterDaemon","agentId":"a-1","reason":"x"}`)
+	d.Send(t, daemonproto.AgentPushRefused{AgentID: daemonproto.S("a-1")})
+	eventually(t, "the next frame", func() bool { return rec.has(fmt.Sprintf("frame %d agentPushRefused", id)) })
+	if rec.has(fmt.Sprintf("disconnected %d", id)) || !env.Deps.Daemons.Registry.Live(id) {
+		t.Fatal("the unknown frame closed the socket")
+	}
+}
+
 func TestRequestsRoundTripOverTheSocket(t *testing.T) {
 	env := testkit.Start(t)
 	id := slot(t, env, "")
