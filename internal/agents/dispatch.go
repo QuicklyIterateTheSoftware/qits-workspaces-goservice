@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -89,7 +90,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		return Dispatch{}, unverified
 	}
 	work := workids.RefOf(workID, deref(entityID))
-	if found, ok, err := s.activeOrRevived(ctx, work, branch, repo.ID); err != nil || ok {
+	if found, ok, err := s.activeOrRevived(ctx, work, branch, repo.Ref()); err != nil || ok {
 		if err != nil {
 			return Dispatch{}, err
 		}
@@ -109,14 +110,16 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	now := s.now()
 	a := store.AgentWorktree{}
 	s.applyFacts(&a, r.Facts, nil, nil)
-	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID, WorkID: &workID,
+	repoProject, repoName := repo.Ref().Names()
+	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID,
+		RepositoryProject: repoProject, RepositoryName: repoName, WorkID: &workID,
 		EntityID: entityID, TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
 		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx),
 		WorkQualifiedID: entityID}) // qits-projects' answer, or nil for the background pass (qits-4935)
 	if err != nil {
-		found, ok, again := s.activeOrRevived(ctx, work, branch, repo.ID)
+		found, ok, again := s.activeOrRevived(ctx, work, branch, repo.Ref())
 		if _, refused := lifecycle.AsRefusal(again); refused {
 			return Dispatch{}, again
 		}
@@ -185,6 +188,25 @@ func (s *Service) requireRepository(ctx context.Context, id string) (lifecycle.R
 	return r, nil
 }
 
+// repositoryRef is how the rows of the repository are found: also by its project and name, for a row
+// without the UUID (qits-4935). One that is not there or cannot be looked up has the id alone.
+func (s *Service) repositoryRef(ctx context.Context, key string) store.Repository {
+	ref := store.Repository{RepositoryID: store.RepositoryID(key)}
+	if s.Repositories == nil || strings.TrimSpace(key) == "" {
+		return ref
+	}
+	r, found, err := s.Repositories.Find(ctx, key)
+	if err != nil {
+		s.log().Warn("a repository's name could not be read; its agents are looked for by its id alone", "repository", key, "error", err)
+	}
+	if err != nil || !found {
+		return ref
+	}
+	of := r.Ref()
+	of.RepositoryID = cmp.Or(of.RepositoryID, ref.RepositoryID)
+	return of
+}
+
 func defaultBranchOf(r lifecycle.Repository) string {
 	if strings.TrimSpace(r.MainBranch) == "" {
 		return "master"
@@ -223,15 +245,15 @@ type foundAgent struct {
 }
 
 // activeOrRevived is the work item's ACTIVE agent, or its OBSOLETE one on the
-// same branch made ACTIVE again. Both must work in repositoryID: an ACTIVE
+// same branch made ACTIVE again. Both must work in repository: an ACTIVE
 // agent in another repository is refused (409), an OBSOLETE one there is
 // not revived. Java answers either: a caller bound to the repository's
 // project would reach another project's agent through its work id.
-func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch, repositoryID string) (foundAgent, bool, error) {
+func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch string, repository store.Repository) (foundAgent, bool, error) {
 	workID := work.WorkID
 	active, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
 	if err == nil {
-		if active.RepositoryID != repositoryID {
+		if !active.Repository().Is(repository) {
 			return foundAgent{}, false, otherRepository(workID)
 		}
 		return foundAgent{id: active.ID}, true, nil
@@ -246,7 +268,7 @@ func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch,
 			return err
 		}
 		a, found, err := lockAgent(ctx, q, live[0].ID)
-		if err != nil || !found || a.State != store.AgentObsolete || deref(a.WrapperBranch) != branch || a.RepositoryID != repositoryID {
+		if err != nil || !found || a.State != store.AgentObsolete || deref(a.WrapperBranch) != branch || !a.Repository().Is(repository) {
 			return err
 		}
 		a.State = store.AgentActive
@@ -263,7 +285,7 @@ func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch,
 		if again != nil {
 			return foundAgent{}, false, err
 		}
-		if winner.RepositoryID != repositoryID {
+		if !winner.Repository().Is(repository) {
 			return foundAgent{}, false, otherRepository(workID)
 		}
 		return foundAgent{id: winner.ID}, true, nil
@@ -526,8 +548,8 @@ func (s *Service) stopWhen(ctx context.Context, id uuid.UUID, by string, may fun
 	}
 	s.audit(a, "stopped", by, before, store.RunStopped)
 	if before != store.RunStopped {
-		s.announce(ctx, EventStopped, s.now(), a.RepositoryID, deref(a.WorkID), &Stopped{AgentID: id.String(), WorkID: deref(a.WorkID),
-			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, By: by, Previous: before})
+		s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), a.Item(), &Stopped{AgentID: id.String(), WorkID: deref(a.WorkID),
+			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: by, Previous: before})
 		s.settled(ctx, a)
 	}
 	return true, nil
@@ -672,7 +694,7 @@ func unreachable(a store.AgentWorktree) error {
 // is evaluated again.
 func (s *Service) settled(ctx context.Context, a store.AgentWorktree) {
 	if a.WorkspaceID != nil {
-		s.changed(a.RepositoryID, a.WorkspaceID, TopicAgents)
+		s.changed(a.Repository().Key(), a.WorkspaceID, TopicAgents)
 	}
 	s.reevaluate(ctx, a.ID)
 }
@@ -791,11 +813,13 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
 	}
 	version, sha := trimmed(target), trimmed(commit)
+	repository := s.repositoryRef(ctx, repositoryID)
 	var obsolete []*Obsolete
 	var open []string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repositoryID, WrapperBranch: &branch})
+		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repository.RepositoryID,
+			RepositoryProject: repository.RepositoryProject, RepositoryName: repository.RepositoryName, Branch: branch})
 		if err != nil {
 			return err
 		}
@@ -816,7 +840,8 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 			} else {
 				a.State, a.ObsoleteAt = store.AgentObsolete, &now
 				obsolete = append(obsolete, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-					RepositoryID: a.RepositoryID, Branch: branch, Version: version, CommitSha: sha})
+					RepositoryID: deref(a.RepositoryID), Branch: branch, Version: version, CommitSha: sha,
+					repository: a.Repository().Key(), item: a.Item()})
 			}
 			if err := update(ctx, q, a); err != nil {
 				return err
@@ -830,7 +855,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 	marked := []string{}
 	for _, e := range obsolete {
 		marked = append(marked, e.AgentID)
-		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
 	if len(open) > 0 {
 		s.log().Info("a release consumed a branch: its agents stay active, their items are open or they still work", "branch", branch, "agents", open)
@@ -911,6 +936,7 @@ func (s *Service) leftOnAStoppedSlot(ctx context.Context, a store.AgentWorktree)
 // markRemoved makes the agent REMOVED: its token, drafts and attachments go.
 func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, harnessStopped bool, detail, by string) {
 	var event *Removed
+	var repository, work string
 	var token string
 	var relay bool
 	var sessionID *string
@@ -922,7 +948,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		}
 		token = deref(a.CommissionedTokenID)
 		subject := deref(a.CommissionedTokenSubject)
-		if a.WaitingSince != nil && a.WorkID != nil {
+		if a.WaitingSince != nil && a.Item() != "" {
 			others, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(workOf(a)))
 			if err != nil {
 				return err
@@ -948,7 +974,8 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 			return err
 		}
 		sessionID = a.SessionID
-		event = &Removed{AgentID: id.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID,
+		repository, work = a.Repository().Key(), a.Item()
+		event = &Removed{AgentID: id.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID),
 			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by, TokenSubject: subject}
 		return update(ctx, q, a)
 	})
@@ -969,12 +996,12 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		return
 	}
 	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
-	s.announce(ctx, EventRemoved, now, event.RepositoryID, event.WorkID, event)
+	s.announce(ctx, EventRemoved, now, repository, work, event)
 	if token != "" && s.Tokens != nil {
 		s.Tokens.Delete(context.WithoutCancel(ctx), token)
 	}
 	if relay {
-		s.relayEnded(ctx, event.WorkID, causeRemoved, sessionID, s.now())
+		s.relayEnded(ctx, work, causeRemoved, sessionID, s.now())
 	}
 }
 
@@ -997,7 +1024,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 		raw, _ := json.Marshal(refs)
 		named = ptr(string(raw))
 	}
-	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), refs, a.AdminAgent)
+	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.Repository().Key()), refs, a.AdminAgent)
 	if err != nil {
 		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
 		return
@@ -1055,7 +1082,7 @@ func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 		env[guideVariantEnv] = guideVariant
 	}
 	if isProject(a) && strings.HasPrefix(deref(a.TokenKind), "desk-") {
-		env[deskProjectEnv] = deref(a.ProjectID)
+		env[deskProjectEnv] = a.Project()
 	}
 	domain := "local"
 	if d := trimSpace(s.Domain); edgeConfigured(d) {

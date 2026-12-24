@@ -84,7 +84,7 @@ func TestWorkspaceQueriesReadWhatTheyWrite(t *testing.T) {
 	active, err := q.ListActiveWorkspacesByIDs(ctx, []int64{a.ID, b.ID})
 	must(t, "active by ids", err)
 	sameIDs(t, "active by ids", ids(active), a.ID)
-	byRepo, err := q.ListActiveWorkspacesByRepository(ctx, "r1")
+	byRepo, err := q.ListActiveWorkspacesByRepository(ctx, store.ListActiveWorkspacesByRepositoryParams{RepositoryID: "r1"})
 	must(t, "active by repository", err)
 	sameIDs(t, "active by repository", ids(byRepo), a.ID)
 	if w, err := q.FindActiveWorkspaceByLabel(ctx, store.FindActiveWorkspaceByLabelParams{RepositoryID: "r1", WorkspaceID: a.WorkspaceID}); err != nil || w.ID != a.ID {
@@ -96,7 +96,7 @@ func TestWorkspaceQueriesReadWhatTheyWrite(t *testing.T) {
 	slots, err := q.ListActiveSlots(ctx)
 	must(t, "slots", err)
 	sameIDs(t, "slots", ids(slots), a.ID, c.ID)
-	history, err := q.ListWorkspacesByRepository(ctx, "r1")
+	history, err := q.ListWorkspacesByRepository(ctx, store.ListWorkspacesByRepositoryParams{RepositoryID: "r1"})
 	must(t, "history", err)
 	sameIDs(t, "history, newest first", ids(history), b.ID, a.ID)
 }

@@ -237,7 +237,7 @@ func applyToResolved(row store.Workspace, l leases.Lease) *applied {
 func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFollows bool) {
 	row := a.row
 	if a.changed {
-		s.changedHint(row.RepositoryID, row.ID)
+		s.changedHint(row.Repository().Key(), row.ID)
 	}
 	if a.token != "" {
 		s.Tokens.Delete(ctx, a.token)
@@ -301,7 +301,7 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		}
 		s.abandonStart(row.ID, msg, true)
 		if stopFollows {
-			s.containerStopped(ctx, row.ID, row.RepositoryID, "", stopReason(l))
+			s.containerStopped(ctx, row.ID, row.Repository().Key(), "", stopReason(l))
 		}
 	case followFailed:
 		s.announceFailed(ctx, row)
@@ -386,7 +386,7 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 	if written == nil {
 		return
 	}
-	s.changedHint(written.RepositoryID, written.ID)
+	s.changedHint(written.Repository().Key(), written.ID)
 	if errText == "" {
 		s.announceStarted(ctx, *written)
 		s.mu.Lock()
@@ -509,7 +509,7 @@ func (s *Service) stopLeaseless(ctx context.Context, grace time.Duration, now ti
 		s.mu.Unlock()
 		if n == 1 {
 			s.log().Info("a workspace with no lease and no daemon was stopped", "workspace", row.ID, "was", row.RuntimeStatus, "grace", grace)
-			s.changedHint(row.RepositoryID, row.ID)
+			s.changedHint(row.Repository().Key(), row.ID)
 			stopped = append(stopped, row.ID)
 		}
 	}

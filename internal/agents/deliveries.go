@@ -216,7 +216,7 @@ func (s *Service) branchOwner(ctx context.Context, branch string, project projec
 	}
 	for _, a := range candidates {
 		if projectID != "" && s.Repositories != nil {
-			repo, found, err := s.Repositories.Find(ctx, a.RepositoryID)
+			repo, found, err := s.Repositories.Find(ctx, a.Repository().Key())
 			if err != nil {
 				return uuid.Nil, false, err
 			}

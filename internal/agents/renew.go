@@ -52,11 +52,15 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 		if refs == nil {
 			refs = []string{}
 		}
-		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), deref(a.ProjectID), deref(a.AgentName), refs)
+		project, unknown := s.projectUUID(ctx, a)
+		if unknown != nil {
+			return RenewedToken{}, unknown
+		}
+		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), project, deref(a.AgentName), refs)
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.RepositoryID), gitRefsOf(a), a.AdminAgent)
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.Repository().Key()), gitRefsOf(a), a.AdminAgent)
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)

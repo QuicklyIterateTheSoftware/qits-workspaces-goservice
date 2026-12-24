@@ -11,11 +11,15 @@ import (
 )
 
 type AgentBranch struct {
-	AgentID      uuid.UUID
-	RepositoryID string
-	Branch       string
-	Sha          *string
-	PushedAt     time.Time
+	AgentID           uuid.UUID
+	RepositoryID      *string
+	Branch            string
+	Sha               *string
+	PushedAt          time.Time
+	ID                uuid.UUID
+	RepositoryProject *string
+	RepositoryName    *string
+	RepositoryNamedAt *time.Time
 }
 
 type AgentPromptAttachment struct {
@@ -80,7 +84,7 @@ type AgentWait struct {
 type AgentWorktree struct {
 	ID                       uuid.UUID
 	WorkspaceID              *int64
-	RepositoryID             string
+	RepositoryID             *string
 	WorkID                   *string
 	EntityID                 *string
 	TicketID                 *string
@@ -148,6 +152,9 @@ type AgentWorktree struct {
 	WorkQualifiedID          *string
 	TokenEntityQualifiedID   *string
 	ReadableIDUnknownAt      *time.Time
+	RepositoryProject        *string
+	RepositoryName           *string
+	RepositoryNamedAt        *time.Time
 }
 
 type BranchDeliveryNotice struct {
@@ -160,7 +167,7 @@ type BranchDeliveryNotice struct {
 type StandingAgentClaim struct {
 	ID          uuid.UUID
 	AgentID     uuid.UUID
-	EntityID    string
+	EntityID    *string
 	QualifiedID string
 	Archetype   string
 	Title       string
@@ -208,7 +215,7 @@ type WaitNotice struct {
 type Workspace struct {
 	ID                       int64
 	WorkspaceID              string
-	RepositoryID             string
+	RepositoryID             *string
 	Status                   string
 	RuntimeStatus            string
 	RuntimeError             *string
@@ -232,6 +239,9 @@ type Workspace struct {
 	DaemonApiToken           *string
 	ProjectAgents            bool
 	AdminAgents              bool
+	RepositoryProject        *string
+	RepositoryName           *string
+	RepositoryNamedAt        *time.Time
 }
 
 type WorkspaceEvent struct {

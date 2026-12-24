@@ -113,12 +113,12 @@ func (s *Service) heldByAnother(ctx context.Context, id uuid.UUID) bool {
 		return false
 	}
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || deref(a.WorkID) == "" {
+	if err != nil || !found || a.Item() == "" {
 		return false
 	}
-	item, found, err := s.Projects.WorkItem(ctx, *a.WorkID)
+	item, found, err := s.Projects.WorkItem(ctx, a.Item())
 	if err != nil {
-		s.log().Warn("a work item could not be read; its idle agent is nudged whoever holds it", "work", *a.WorkID, "agent", id, "error", err)
+		s.log().Warn("a work item could not be read; its idle agent is nudged whoever holds it", "work", a.Item(), "agent", id, "error", err)
 		return false
 	}
 	h := item.holder()

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -223,8 +224,8 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 		if len(proj.StandingAgents) == 0 {
 			continue
 		}
-		wrapperRepoID, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
-		if err != nil || wrapperRepoID == "" {
+		wrapper, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+		if err != nil || wrapper.Key() == "" {
 			s.log().Warn("standing agent reconcile: could not resolve wrapper repository",
 				"project", proj.Slug, "projectId", proj.ID, "error", err)
 			// Keep existing agents in this project alive rather than falsely retiring them.
@@ -239,7 +240,7 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 				continue
 			}
 			declare(proj, name)
-			changed, err := s.reconcileOneStanding(ctx, proj, wrapperRepoID, decl)
+			changed, err := s.reconcileOneStanding(ctx, proj, wrapper, decl)
 			if err != nil {
 				s.log().Warn("standing agent reconcile failed", "project", proj.Slug, "agent", name, "error", err)
 				continue
@@ -267,21 +268,21 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 	return anyChanged, retired, nil
 }
 
-func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string) (string, error) {
+func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string) (store.Repository, error) {
 	repos, err := s.Projects.Repositories(ctx, projectID)
 	if err != nil {
-		return "", err
+		return store.Repository{}, err
 	}
 	want := strings.ToLower(slug + "-" + slug)
 	for _, r := range repos {
 		if strings.ToLower(strings.TrimSpace(r.Name)) == want {
-			return r.ID, nil
+			return r.Ref(), nil
 		}
 	}
-	return "", nil
+	return store.Repository{}, nil
 }
 
-func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wrapperRepoID string, decl StandingAgentDecl) (bool, error) {
+func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wrapper store.Repository, decl StandingAgentDecl) (bool, error) {
 	name := strings.TrimSpace(decl.Name)
 	surface := strings.TrimSpace(decl.Surface)
 	if surface == "" {
@@ -289,6 +290,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 	}
 	desc := strings.TrimSpace(decl.Description)
 	changed := false
+	repoProject, repoName := wrapper.Names()
 
 	row, err := s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
 		ProjectSlug: proj.Slug,
@@ -299,16 +301,18 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		id := uuid.Must(uuid.NewV7())
 		now := s.now()
 		row, err = s.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
-			ID:           id,
-			RepositoryID: wrapperRepoID,
-			ProjectID:    ptr(proj.ID),
-			ProjectSlug:  ptr(proj.Slug),
-			AgentName:    ptr(name),
-			Surface:      ptr(surface),
-			Description:  ptr(desc),
-			Harness:      store.HarnessClaude,
-			CreatedAt:    now,
-			QueuedAt:     &now,
+			ID:                id,
+			RepositoryID:      wrapper.RepositoryID,
+			RepositoryProject: repoProject,
+			RepositoryName:    repoName,
+			ProjectID:         ptr(proj.ID),
+			ProjectSlug:       ptr(proj.Slug),
+			AgentName:         ptr(name),
+			Surface:           ptr(surface),
+			Description:       ptr(desc),
+			Harness:           store.HarnessClaude,
+			CreatedAt:         now,
+			QueuedAt:          &now,
 		})
 		if err != nil {
 			if uniqueViolation(err) {
@@ -327,20 +331,22 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		}
 	} else if err != nil {
 		return false, err
-	} else if deref(row.Description) != desc || deref(row.Surface) != surface || deref(row.ProjectSlug) != proj.Slug || row.RepositoryID != wrapperRepoID {
+	} else if deref(row.Description) != desc || deref(row.Surface) != surface || deref(row.ProjectSlug) != proj.Slug || !row.Repository().Is(wrapper) {
 		if _, err := s.q.UpdateStandingAgentMeta(ctx, store.UpdateStandingAgentMetaParams{
-			ID:           row.ID,
-			ProjectSlug:  ptr(proj.Slug),
-			Surface:      ptr(surface),
-			Description:  ptr(desc),
-			RepositoryID: wrapperRepoID,
+			ID:                row.ID,
+			ProjectSlug:       ptr(proj.Slug),
+			Surface:           ptr(surface),
+			Description:       ptr(desc),
+			RepositoryID:      wrapper.RepositoryID,
+			RepositoryProject: repoProject,
+			RepositoryName:    repoName,
 		}); err != nil {
 			return false, err
 		}
 		row.ProjectSlug = ptr(proj.Slug)
 		row.Surface = ptr(surface)
 		row.Description = ptr(desc)
-		row.RepositoryID = wrapperRepoID
+		row.RepositoryID, row.RepositoryProject, row.RepositoryName = trimmed(&wrapper.RepositoryID), repoProject, repoName
 		changed = true
 	}
 
@@ -397,7 +403,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 	// openOn are the open claims on the item: the queries' rule, as a claim's qualified id may be none.
 	openOn := func(item workids.Ref) (on []store.StandingAgentClaim) {
 		for _, c := range existingOpen {
-			if workids.RefOf(c.EntityID, c.QualifiedID).Is(item) {
+			if workids.RefOf(deref(c.EntityID), c.QualifiedID).Is(item) {
 				on = append(on, c)
 			}
 		}
@@ -441,7 +447,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			_, err := s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 				ID:          uuid.Must(uuid.NewV7()),
 				AgentID:     agent.ID,
-				EntityID:    item.ID,
+				EntityID:    &item.ID,
 				QualifiedID: qid,
 				Archetype:   arch,
 				Title:       item.Title,
@@ -485,7 +491,11 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 	if gitRefs == nil {
 		gitRefs = []string{}
 	}
-	tok, err := s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), deref(a.ProjectID), deref(a.AgentName), gitRefs)
+	var tok lifecycle.Token
+	project, err := s.projectUUID(ctx, a)
+	if err == nil {
+		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), project, deref(a.AgentName), gitRefs)
+	}
 	if err != nil {
 		s.log().Warn("could not mint standing agent token; will retry", "agent", id, "project", deref(a.ProjectSlug), "name", deref(a.AgentName), "error", err)
 		return false
@@ -609,13 +619,13 @@ func (s *Service) releaseRetired(ctx context.Context, a store.AgentWorktree) {
 // returning nil if it needs a new one created.
 func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
 	if a.StartedWorkspaceID != nil {
-		if w, err := s.activeWorkspace(ctx, *a.StartedWorkspaceID); err == nil && w != nil && w.Standing && w.RepositoryID == a.RepositoryID {
+		if w, err := s.activeWorkspace(ctx, *a.StartedWorkspaceID); err == nil && w != nil && w.Standing && w.Repository().Is(a.Repository()) {
 			if s.standingSlotAvailable(ctx, w.ID, a.ID) {
 				return &w.ID
 			}
 		}
 	}
-	all, err := s.q.ListActiveWorkspacesByRepository(ctx, a.RepositoryID)
+	all, err := s.q.ListActiveWorkspacesByRepository(ctx, store.ListActiveWorkspacesByRepositoryParams(a.Repository()))
 	if err != nil {
 		return nil
 	}

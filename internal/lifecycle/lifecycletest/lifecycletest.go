@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -350,13 +351,21 @@ type Repos struct {
 	Down bool
 }
 
-func (f *Repos) Find(_ context.Context, id string) (lifecycle.Repository, bool, error) {
+func (f *Repos) Find(_ context.Context, key string) (lifecycle.Repository, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Down {
 		return lifecycle.Repository{}, false, errors.New("qits-projects could not be asked: connection refused")
 	}
-	r, ok := f.Byid[id]
+	if project, name, named := strings.Cut(key, "/"); named {
+		for _, r := range f.Byid {
+			if r.Name == name && r.ProjectSlug == project {
+				return r, true, nil
+			}
+		}
+		return lifecycle.Repository{}, false, nil
+	}
+	r, ok := f.Byid[key]
 	return r, ok, nil
 }
 
@@ -583,7 +592,7 @@ func (e *Env) Row(t testing.TB, w store.Workspace) {
 
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 	return store.UpdateAgentParams{
-		ID: a.ID, WorkspaceID: a.WorkspaceID, RepositoryID: a.RepositoryID, WorkID: a.WorkID,
+		ID: a.ID, WorkspaceID: a.WorkspaceID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch,
 		Harness: a.Harness, State: a.State, RunState: a.RunState, SessionID: a.SessionID,
 		CommandID: a.CommandID, EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus,

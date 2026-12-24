@@ -71,7 +71,14 @@ func (a API) listWorkspaceHistory(ctx context.Context, call apigen.ListWorkspace
 		return none, calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	}
 	if repoID != "" && len(repoID) <= maxRef {
-		rows, err := a.Reads.q().ListWorkspacesByRepository(ctx, repoID)
+		repo := store.Repository{RepositoryID: repoID}
+		if a.Reads.Repositories != nil {
+			// Rows without a UUID are found by the name (qits-4935); the history does not fail over it.
+			if r, found, err := a.Reads.Repositories.Find(ctx, repoID); err == nil && found {
+				repo.RepositoryProject, repo.RepositoryName = r.Ref().RepositoryProject, r.Ref().RepositoryName
+			}
+		}
+		rows, err := a.Reads.q().ListWorkspacesByRepository(ctx, store.ListWorkspacesByRepositoryParams(repo))
 		if err != nil {
 			return none, err
 		}
@@ -140,7 +147,7 @@ func (a API) row(ctx context.Context, id int64, err error) (store.Workspace, err
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, calls.Refuse(http.StatusNotFound, "Workspace not found: "+calls.PathText(ctx, "id"))
 	}
-	if err == nil && !desk.MayUse(ctx, a.Reads.Repositories, row.RepositoryID) {
+	if err == nil && !desk.MayUse(ctx, a.Reads.Repositories, row.Repository().Key()) {
 		err = calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	}
 	return row, err
@@ -202,10 +209,10 @@ func (s *Reads) deskAgents(ctx context.Context, agents []store.AgentWorktree) []
 	allowed := map[string]bool{}
 	kept := []store.AgentWorktree{}
 	for _, a := range agents {
-		ok, seen := allowed[a.RepositoryID]
+		ok, seen := allowed[a.Repository().Key()]
 		if !seen {
-			ok = desk.MayUse(ctx, s.Repositories, a.RepositoryID)
-			allowed[a.RepositoryID] = ok
+			ok = desk.MayUse(ctx, s.Repositories, a.Repository().Key())
+			allowed[a.Repository().Key()] = ok
 		}
 		if ok {
 			kept = append(kept, a)
@@ -235,14 +242,14 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 	}
 	names := map[string]string{}
 	for _, a := range agents {
-		if _, asked := names[a.RepositoryID]; asked || s.Repositories == nil {
+		if _, asked := names[a.Repository().Key()]; asked || s.Repositories == nil {
 			continue
 		}
-		repo, _, err := s.Repositories.Find(ctx, a.RepositoryID)
+		repo, _, err := s.Repositories.Find(ctx, a.Repository().Key())
 		if err != nil {
 			break // the names are left out; the next ones would fail too
 		}
-		names[a.RepositoryID] = repo.Name
+		names[a.Repository().Key()] = repo.Name
 	}
 	out := []WorkItemWorkspace{}
 	for _, a := range agents {
@@ -272,7 +279,7 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 		}
 		runtime := row.RuntimeStatus
 		out = append(out, WorkItemWorkspace{ID: row.ID, WorkID: a.WorkID, QualifiedID: a.EntityID,
-			RepositoryName: names[a.RepositoryID], WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
+			RepositoryName: names[a.Repository().Key()], WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
 			RuntimeStatus: &runtime, CreatedAt: a.CreatedAt.UTC(), ResolvedAt: utc(resolved)})
 	}
 	return out, nil

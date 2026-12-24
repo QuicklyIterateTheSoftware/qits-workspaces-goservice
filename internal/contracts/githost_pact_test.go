@@ -25,7 +25,7 @@ const (
 // any 404 as found = false.
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	githost := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
-	repository := []string{"repository.id", "repository.name", "repository.projectId", "repository.mainBranch"}
+	repository := []string{"repository.id", "repository.name", "repository.projectId", "repository.projectSlug", "repository.mainBranch"}
 	find := func(trigger contracts.Trigger) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: trigger, State: "a project with repository rows", OperationID: "getRepositoryRecord",
 			Client: repositoryFind, Consumes: repository,
@@ -34,7 +34,22 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				switch {
 				case err != nil:
 					return err
-				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID == "" || r.MainBranch == "":
+				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID == "" || r.ProjectSlug == "" || r.MainBranch == "":
+					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
+				}
+				return nil
+			}}
+	}
+	// The same by <project>/<name>, which a request may name a repository by (qits-4935).
+	findByName := func(trigger contracts.Trigger) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: "a project with repository rows", OperationID: "resolveRepositoryRecordName",
+			Client: repositoryFind, Consumes: repository,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r, ok, err := (&lifecycle.RepositoryClient{URL: base}).Find(ctx, op.Params["projectSlug"]+"/"+op.Params["repoName"])
+				switch {
+				case err != nil:
+					return err
+				case !ok || r.ID == "" || r.Name != op.Params["repoName"] || r.ProjectID == "" || r.ProjectSlug == "" || r.MainBranch == "":
 					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
 				}
 				return nil
@@ -44,6 +59,11 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		// The lifecycle's repository lookup.
 		find(contracts.OnOperation("createAgent")),
 		find(contracts.OnOperation("dispatchAgent")),
+		findByName(contracts.OnOperation("createAgent")),
+		findByName(contracts.OnOperation("dispatchAgent")),
+		findByName(contracts.OnOperation("putProjectAgents")),
+		find(contracts.OnOperation("sweepBranches")),
+		findByName(contracts.OnOperation("sweepBranches")),
 		find(contracts.OnOperation("captureWork")),
 		find(contracts.OnEvent("workspace-daemon:agent-branch-pushed")),
 		// A project's repositories, the wrapper among them (agents.ProjectsClient.Repositories).

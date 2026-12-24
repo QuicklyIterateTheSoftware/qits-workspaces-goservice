@@ -44,7 +44,7 @@ func (e *env) wantedUp(list ...agents.ProjectAgent) (map[string]agents.ProjectAg
 	e.t.Helper()
 	e.want(list...)
 	e.pass()
-	slot, err := e.q.FindProjectSlot(context.Background(), repoID)
+	slot, err := e.q.FindProjectSlot(context.Background(), store.FindProjectSlotParams{RepositoryID: repoID})
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -57,19 +57,20 @@ func (s *Service) announce(ctx context.Context, name string, payload any) {
 
 func (s *Service) announceStarted(ctx context.Context, row store.Workspace) {
 	s.announce(ctx, "WorkspaceStarted", startedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
-		RepositoryID: row.RepositoryID, RepoName: s.repoName(ctx, row.RepositoryID)})
+		RepositoryID: deref(row.RepositoryID), RepoName: s.repoName(ctx, row.Repository().Key())})
 }
 
 func (s *Service) announceFailed(ctx context.Context, row store.Workspace) {
 	s.announce(ctx, "WorkspaceFailed", failedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
-		RepositoryID: row.RepositoryID, RuntimeError: deref(row.RuntimeError), RepoName: s.repoName(ctx, row.RepositoryID)})
+		RepositoryID: deref(row.RepositoryID), RuntimeError: deref(row.RuntimeError), RepoName: s.repoName(ctx, row.Repository().Key())})
 }
 
 // AnnounceRemoved publishes WorkspaceRemoved: the agent machinery
-// (qits-3344) calls it once it removed an empty slot.
+// (qits-3344) calls it once it removed an empty slot. repositoryID is the repository's
+// store.Repository.Key.
 func (s *Service) AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string) {
 	s.announce(ctx, "WorkspaceRemoved", removedPayload{WorkspaceID: strconv.FormatInt(rowID, 10),
-		RepositoryID: repositoryID, Reason: why, RepoName: s.repoName(ctx, repositoryID)})
+		RepositoryID: store.RepositoryID(repositoryID), Reason: why, RepoName: s.repoName(ctx, repositoryID)})
 }
 
 // heldName is a repository name looked up for an event, kept nameTTL.

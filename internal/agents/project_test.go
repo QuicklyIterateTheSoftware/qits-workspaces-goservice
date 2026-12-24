@@ -81,7 +81,7 @@ func TestAFailedProjectWorkspaceIsStartedAgainNotReplaced(t *testing.T) {
 			t.Fatalf("after %d failures the desk reads %s %s", i+1, a.State, a.RunState)
 		}
 	}
-	now, err := e.q.FindProjectSlot(context.Background(), repoID)
+	now, err := e.q.FindProjectSlot(context.Background(), store.FindProjectSlotParams{RepositoryID: repoID})
 	if err != nil || now.ID != slot {
 		t.Fatalf("the project's workspace is %d (%v), want %d kept", now.ID, err, slot)
 	}

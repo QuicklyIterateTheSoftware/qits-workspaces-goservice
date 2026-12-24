@@ -1,6 +1,7 @@
 package branches
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,14 +94,14 @@ func (a API) deskRows(ctx context.Context, rows []SweepRepository) ([]SweepRepos
 	refused := calls.Refuse(http.StatusForbidden, desk.OwnProject)
 	out := make([]SweepRepository, 0, len(rows))
 	for _, row := range rows {
-		if !ValidRepositoryID(row.ID) {
+		if row.ID != "" && !ValidRepositoryID(row.ID) || sweepKey(row) == "" {
 			return nil, refused
 		}
-		repo, found, err := a.Service.Repositories.Find(ctx, row.ID)
+		repo, found, err := a.Service.Repositories.Find(ctx, sweepKey(row))
 		if err != nil || !found || !desk.InProject(ctx, repo.ProjectID) {
 			return nil, refused
 		}
-		out = append(out, SweepRepository{ID: row.ID, Name: repo.Name, MainBranch: repo.MainBranch})
+		out = append(out, SweepRepository{ID: cmp.Or(row.ID, repo.ID), Name: repo.Name, MainBranch: repo.MainBranch})
 	}
 	return out, nil
 }
@@ -128,7 +129,7 @@ func (a API) sweepBranches(ctx context.Context, call apigen.SweepBranchesCall) (
 		return none, refuse("Too many repositories or kept prefixes in one sweep.")
 	}
 	for _, repo := range b.Repositories {
-		if repo.ID != "" && !ValidRepositoryID(repo.ID) || len(repo.Name) > MaxName || len(repo.MainBranch) > MaxName {
+		if repo.ID != "" && !ValidRepositoryID(repo.ID) || len(repo.Name) > MaxName || len(repo.ProjectSlug) > MaxName || len(repo.MainBranch) > MaxName {
 			return none, refuse("A repository of the sweep is not valid: " + echo(repo.ID))
 		}
 	}

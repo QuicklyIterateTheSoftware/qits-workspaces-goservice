@@ -16,30 +16,35 @@ const insertAdhocAgent = `-- name: InsertAdhocAgent :one
 
 insert into agent_worktree (
   id, workspace_id, repository_id, kind, project_id, project_slug, agent_name, entity_id, ticket_id, epic_id,
-  wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id, admin_agent
+  wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id, admin_agent,
+  repository_project, repository_name, repository_named_at
 ) values (
-  $1, $2, $3, 'ADHOC', $4, $5, $6, $7, $8, $9,
-  $10, $11, 'ACTIVE', 'RUNNING', $12, $13, $14, $15
+  $1, $2, nullif($3::text, ''), 'ADHOC', $4, $5, $6, $7, $8, $9,
+  $10, $11, 'ACTIVE', 'RUNNING', $12, $13, $14, $15,
+  $16::text, $17::text,
+  case when $17::text is not null then now() end
 )
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at
 `
 
 type InsertAdhocAgentParams struct {
-	ID            uuid.UUID
-	WorkspaceID   *int64
-	RepositoryID  string
-	ProjectID     *string
-	ProjectSlug   *string
-	AgentName     *string
-	EntityID      *string
-	TicketID      *string
-	EpicID        *string
-	WrapperBranch *string
-	Harness       string
-	CreatedAt     time.Time
-	PlacedAt      *time.Time
-	CausationID   *uuid.UUID
-	AdminAgent    bool
+	ID                uuid.UUID
+	WorkspaceID       *int64
+	RepositoryID      string
+	ProjectID         *string
+	ProjectSlug       *string
+	AgentName         *string
+	EntityID          *string
+	TicketID          *string
+	EpicID            *string
+	WrapperBranch     *string
+	Harness           string
+	CreatedAt         time.Time
+	PlacedAt          *time.Time
+	CausationID       *uuid.UUID
+	AdminAgent        bool
+	RepositoryProject *string
+	RepositoryName    *string
 }
 
 // Ad-hoc agents: led by a person in a workspace on that person's machine (qits-4755).
@@ -61,6 +66,8 @@ func (q *Queries) InsertAdhocAgent(ctx context.Context, arg InsertAdhocAgentPara
 		arg.PlacedAt,
 		arg.CausationID,
 		arg.AdminAgent,
+		arg.RepositoryProject,
+		arg.RepositoryName,
 	)
 	var i AgentWorktree
 	err := row.Scan(
@@ -134,6 +141,9 @@ func (q *Queries) InsertAdhocAgent(ctx context.Context, arg InsertAdhocAgentPara
 		&i.WorkQualifiedID,
 		&i.TokenEntityQualifiedID,
 		&i.ReadableIDUnknownAt,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
 	)
 	return i, err
 }
@@ -175,7 +185,7 @@ func (q *Queries) ListActiveAdhocAgentIDsByClaimedEntity(ctx context.Context, ar
 }
 
 const listActiveAdhocAgents = `-- name: ListActiveAdhocAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at
 `
 
 func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, error) {
@@ -258,6 +268,9 @@ func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, e
 			&i.WorkQualifiedID,
 			&i.TokenEntityQualifiedID,
 			&i.ReadableIDUnknownAt,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -270,7 +283,7 @@ func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, e
 }
 
 const listLiveAdhocAgentsByLeader = `-- name: ListLiveAdhocAgentsByLeader :many
-select a.id, a.workspace_id, a.repository_id, a.work_id, a.entity_id, a.ticket_id, a.epic_id, a.wrapper_branch, a.harness, a.state, a.run_state, a.session_id, a.command_id, a.entity_title, a.entity_status, a.entity_blocked, a.block_source, a.block_author, a.pending_text, a.pending_compact, a.commissioned_token_id, a.commissioned_token_subject, a.commissioned_token, a.git_refs, a.waiting_since, a.last_activity_at, a.cleanup_prompted_at, a.obsolete_at, a.branch_consumed_at, a.consumed_version, a.consumed_commit, a.start_refusal, a.start_refused_at, a.started_workspace_id, a.nudged_at, a.nudge_count, a.blocked_at, a.desk_asked_at, a.attention_code, a.attention_reason, a.attention_since, a.attention_wait_id, a.placed_at, a.started_at, a.queued_at, a.provision_failures, a.provision_failure_cause, a.provision_failure_slots, a.created_at, a.removed_at, a.causation_id, a.kind, a.project_id, a.project_slug, a.agent_name, a.surface, a.description, a.said_id, a.said_text, a.said_at, a.said_first_at, a.said_tries, a.token_kind, a.token_context, a.token_entity, a.session_name, a.admin_agent, a.work_qualified_id, a.token_entity_qualified_id, a.readable_id_unknown_at from agent_worktree a
+select a.id, a.workspace_id, a.repository_id, a.work_id, a.entity_id, a.ticket_id, a.epic_id, a.wrapper_branch, a.harness, a.state, a.run_state, a.session_id, a.command_id, a.entity_title, a.entity_status, a.entity_blocked, a.block_source, a.block_author, a.pending_text, a.pending_compact, a.commissioned_token_id, a.commissioned_token_subject, a.commissioned_token, a.git_refs, a.waiting_since, a.last_activity_at, a.cleanup_prompted_at, a.obsolete_at, a.branch_consumed_at, a.consumed_version, a.consumed_commit, a.start_refusal, a.start_refused_at, a.started_workspace_id, a.nudged_at, a.nudge_count, a.blocked_at, a.desk_asked_at, a.attention_code, a.attention_reason, a.attention_since, a.attention_wait_id, a.placed_at, a.started_at, a.queued_at, a.provision_failures, a.provision_failure_cause, a.provision_failure_slots, a.created_at, a.removed_at, a.causation_id, a.kind, a.project_id, a.project_slug, a.agent_name, a.surface, a.description, a.said_id, a.said_text, a.said_at, a.said_first_at, a.said_tries, a.token_kind, a.token_context, a.token_entity, a.session_name, a.admin_agent, a.work_qualified_id, a.token_entity_qualified_id, a.readable_id_unknown_at, a.repository_project, a.repository_name, a.repository_named_at from agent_worktree a
 join workspace w on w.id = a.workspace_id
 where a.kind = 'ADHOC' and a.state <> 'REMOVED' and w.leader = $1::text
 order by a.created_at desc
@@ -357,6 +370,9 @@ func (q *Queries) ListLiveAdhocAgentsByLeader(ctx context.Context, leader string
 			&i.WorkQualifiedID,
 			&i.TokenEntityQualifiedID,
 			&i.ReadableIDUnknownAt,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
 		); err != nil {
 			return nil, err
 		}

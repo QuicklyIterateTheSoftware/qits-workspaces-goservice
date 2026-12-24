@@ -129,7 +129,7 @@ func (s *Service) hint(a store.AgentWorktree, withRow bool, topic string) {
 	if withRow {
 		row = a.WorkspaceID
 	}
-	s.Hint(a.RepositoryID, row, topic)
+	s.Hint(a.Repository().Key(), row, topic)
 }
 
 func (s *Service) now() time.Time {

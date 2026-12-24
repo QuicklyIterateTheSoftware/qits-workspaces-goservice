@@ -345,8 +345,8 @@ func (s *Service) requireDeskAgent(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	project := ""
-	if s.Repositories != nil && strings.TrimSpace(a.RepositoryID) != "" {
-		if repo, found, err := s.Repositories.Find(ctx, a.RepositoryID); err == nil && found {
+	if s.Repositories != nil && strings.TrimSpace(a.Repository().Key()) != "" {
+		if repo, found, err := s.Repositories.Find(ctx, a.Repository().Key()); err == nil && found {
 			project = repo.ProjectID
 		}
 	}

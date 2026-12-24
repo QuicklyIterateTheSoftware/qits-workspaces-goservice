@@ -48,7 +48,8 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 				return err
 			}
 			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch)})
+				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
+				repository: a.Repository().Key(), item: a.Item()})
 		}
 		return nil
 	})
@@ -57,8 +58,8 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 		return
 	}
 	for _, e := range out {
-		s.log().Info("a work item is dropped: its agent is obsolete", "work", e.WorkID, "agent", e.AgentID)
-		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+		s.log().Info("a work item is dropped: its agent is obsolete", "work", e.item, "agent", e.AgentID)
+		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
 }
 
@@ -147,7 +148,8 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 				return err
 			}
 			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch), Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit})
+				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch), Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit,
+				repository: a.Repository().Key(), item: a.Item()})
 		}
 		return nil
 	})
@@ -157,8 +159,8 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 	}
 	for _, e := range out {
 		s.log().Info("a work item is closed and a release consumed its branch: its agent is obsolete",
-			"work", e.WorkID, "version", deref(e.Version), "branch", e.Branch, "agent", e.AgentID)
-		s.announce(ctx, EventObsolete, now, e.RepositoryID, e.WorkID, e)
+			"work", e.item, "version", deref(e.Version), "branch", e.Branch, "agent", e.AgentID)
+		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
 	s.obsoleteMergedClosed(ctx)
 }
@@ -199,11 +201,11 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		}
 		s.closedBranchCheckedAt[c.ID] = now
 		s.mu.Unlock()
-		repo, found, err := s.Repositories.Find(ctx, c.RepositoryID)
+		repo, found, err := s.Repositories.Find(ctx, c.Repository().Key())
 		if err != nil || !found {
 			continue
 		}
-		nothing, known := s.Branches.HoldsNothingBeyond(ctx, c.RepositoryID, deref(c.WrapperBranch), defaultBranchOf(repo))
+		nothing, known := s.Branches.HoldsNothingBeyond(ctx, c.Repository().Key(), deref(c.WrapperBranch), defaultBranchOf(repo))
 		if !known || !nothing {
 			continue
 		}
@@ -216,7 +218,8 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 			}
 			a.State, a.ObsoleteAt = store.AgentObsolete, ptr(s.now())
 			event = &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Branch: deref(a.WrapperBranch)}
+				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
+				repository: a.Repository().Key(), item: a.Item()}
 			return update(ctx, q, a)
 		})
 		if err != nil || event == nil {
@@ -227,8 +230,8 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		delete(s.closedBranchCheckedAt, c.ID)
 		s.mu.Unlock()
 		s.log().Info("a work item is closed and its wrapper branch holds nothing main lacks: its agent is obsolete",
-			"work", event.WorkID, "branch", event.Branch, "agent", event.AgentID)
-		s.announce(ctx, EventObsolete, s.now(), event.RepositoryID, event.WorkID, event)
+			"work", event.item, "branch", event.Branch, "agent", event.AgentID)
+		s.announce(ctx, EventObsolete, s.now(), event.repository, event.item, event)
 	}
 }
 
@@ -459,8 +462,8 @@ func (s *Service) skip(ctx context.Context, a store.AgentWorktree, reason, detai
 	} else {
 		s.log().Info("cleanup leaves an agent for now: "+detail, "agent", a.ID)
 	}
-	s.announce(ctx, EventCleanupDeferred, s.now(), a.RepositoryID, deref(a.WorkID), &CleanupDeferred{AgentID: a.ID.String(),
-		WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: reason, Detail: detail})
+	s.announce(ctx, EventCleanupDeferred, s.now(), a.Repository().Key(), a.Item(), &CleanupDeferred{AgentID: a.ID.String(),
+		WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), Reason: reason, Detail: detail})
 }
 
 // cleanUpOnFailedSlot: the agent started on a slot that is FAILED with no
@@ -496,7 +499,7 @@ func nullText(s *string) string {
 }
 
 func whereItsWorkIs(a store.AgentWorktree, slot int64) string {
-	item := deref(a.WorkID)
+	item := a.Item()
 	if a.EntityID != nil && strings.TrimSpace(*a.EntityID) != "" {
 		item = *a.EntityID
 	}
@@ -653,6 +656,6 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		delete(s.lastSlotRemovalFailure, w.ID)
 		s.mu.Unlock()
 		s.log().Info("a workspace was removed: no agent left in it", "workspace", w.ID)
-		s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.RepositoryID, lifecycle.RemovedNoAgentLeft)
+		s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)
 	}
 }

@@ -7,10 +7,14 @@ Migrations `migrations` · package `qits.wohlben.eu/qits-workspaces-goservice/in
 erDiagram
   %% agent_branch: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentBranch (service)
   agent_branch {
-    uuid agent_id PK, FK "not null"
-    varchar repository_id PK "not null, length 255"
-    text branch PK "not null"
+    uuid id PK "not null"
+    uuid agent_id FK "not null"
+    text branch "not null"
     timestamptz pushed_at "not null"
+    varchar repository_id "length 255"
+    text repository_name
+    timestamptz repository_named_at
+    text repository_project
     varchar sha "length 64"
   }
   %% agent_prompt_attachment: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment (service)
@@ -119,7 +123,10 @@ erDiagram
     timestamptz queued_at
     timestamptz readable_id_unknown_at
     timestamptz removed_at
-    varchar repository_id "not null, length 255"
+    varchar repository_id "length 255"
+    text repository_name
+    timestamptz repository_named_at
+    text repository_project
     varchar run_state "not null, length 16"
     timestamptz said_at
     timestamptz said_first_at
@@ -159,7 +166,7 @@ erDiagram
     text archetype "not null"
     timestamptz claimed_at "not null"
     text claimed_by
-    text entity_id "not null"
+    text entity_id
     text qualified_id "not null"
     timestamptz released_at
     text released_by
@@ -219,7 +226,10 @@ erDiagram
     text preamble
     boolean project_agents "not null"
     timestamptz queued_at
-    varchar repository_id "not null, length 255"
+    varchar repository_id "length 255"
+    text repository_name
+    timestamptz repository_named_at
+    text repository_project
     timestamptz resolved_at
     text result
     varchar runtime_error "length 2000"

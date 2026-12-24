@@ -58,12 +58,15 @@ func (s *Service) requireAdhoc(ctx context.Context, id int64) (store.Workspace, 
 // asks for its lease.
 func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
 	var row store.Workspace
-	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
+	repo, err := s.requireRepository(ctx, repositoryID)
+	if err != nil {
 		return row, err
 	}
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		row, err = q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin, CausationID: causation(ctx)})
+		r := refOf(repo, repositoryID)
+		project, name := r.Names()
+		row, err = q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, Leader: leader, AdminAgents: admin, CausationID: causation(ctx)})
 		if err != nil {
 			return err
 		}

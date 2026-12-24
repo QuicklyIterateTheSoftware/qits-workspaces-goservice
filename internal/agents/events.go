@@ -97,6 +97,8 @@ type AttentionChanged struct {
 	WaitID          *string `json:"waitId,omitempty"`
 	RepoName        string  `json:"repoName,omitempty"`
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
+	// The row's store.Repository.Key and Item, for the twins.
+	repository, item string
 }
 
 // CleanupDeferred is AgentCleanupDeferred.
@@ -137,6 +139,8 @@ type Nudged struct {
 	Reason          string  `json:"reason"`
 	RepoName        string  `json:"repoName,omitempty"`
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
+	// The row's store.Repository.Key and Item, for the twins.
+	repository, item string
 }
 
 // Obsolete is AgentObsolete.
@@ -150,6 +154,8 @@ type Obsolete struct {
 	CommitSha       *string `json:"commitSha,omitempty"`
 	RepoName        string  `json:"repoName,omitempty"`
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
+	// The row's store.Repository.Key and Item, for the twins.
+	repository, item string
 }
 
 // Placed is AgentPlaced.

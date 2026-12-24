@@ -534,7 +534,7 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 	_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 		ID:          uuid.Must(uuid.NewV7()),
 		AgentID:     agent.ID,
-		EntityID:    entityID,
+		EntityID:    &entityID,
 		QualifiedID: qid,
 		Archetype:   arch,
 		Title:       e.Title,

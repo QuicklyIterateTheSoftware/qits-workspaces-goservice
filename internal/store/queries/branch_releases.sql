@@ -16,5 +16,8 @@ update agent_worktree set
   obsolete_at = case when upper(coalesce(entity_status, '')) = 'DROPPED'
                        or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any(@still_working::uuid[]))
                      then @at else obsolete_at end
-where repository_id = @repository_id and wrapper_branch = @branch and state = 'ACTIVE'
+where (repository_id = nullif(@repository_id::text, '')
+       or (repository_project = @repository_project::text and repository_name = @repository_name::text
+           and (@repository_id::text = '' or repository_id is null)))
+  and wrapper_branch = @branch::text and state = 'ACTIVE'
 returning *;

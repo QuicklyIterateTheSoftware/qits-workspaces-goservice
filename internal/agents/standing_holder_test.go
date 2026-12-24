@@ -50,7 +50,7 @@ func (e *env) held(agent uuid.UUID) []string {
 	}
 	out := []string{}
 	for _, c := range claims {
-		out = append(out, c.EntityID)
+		out = append(out, *c.EntityID)
 	}
 	slices.Sort(out)
 	return out

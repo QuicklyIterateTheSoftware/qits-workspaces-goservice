@@ -113,8 +113,8 @@ func (s *Service) requeueGone(ctx context.Context, a store.AgentWorktree) {
 	s.mu.Lock()
 	delete(s.started, a.ID)
 	s.mu.Unlock()
-	s.announce(ctx, EventRequeued, s.now(), a.RepositoryID, deref(a.WorkID), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: a.RepositoryID, Reason: RequeuedWorkspaceGone,
+	s.announce(ctx, EventRequeued, s.now(), a.Repository().Key(), a.Item(), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), Reason: RequeuedWorkspaceGone,
 		Detail: "Workspace " + itoa(*a.WorkspaceID) + " is gone; the agent is queued for another workspace."})
 }
 
@@ -164,7 +164,7 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 		return
 	}
 	now := s.now()
-	s.noteProvisionFailure(a.RepositoryID, cause, now)
+	s.noteProvisionFailure(a.Repository().Key(), cause, now)
 	if !alwaysPlaced(a) && limit > 0 && times >= limit {
 		s.stopForProvisionFailures(ctx, a, w, why, times, slots, now)
 		return
@@ -186,8 +186,8 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 		detail += ", not before " + instant(next.notBefore) + " (failure " + itoa(int64(next.times)) + " in a row)"
 	}
 	detail += "."
-	s.announce(ctx, EventRequeued, now, a.RepositoryID, deref(a.WorkID), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: a.RepositoryID, Reason: RequeuedWorkspaceFailed, Detail: detail})
+	s.announce(ctx, EventRequeued, now, a.Repository().Key(), a.Item(), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
+		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(a.RepositoryID), Reason: RequeuedWorkspaceFailed, Detail: detail})
 	s.recordRefusal(ctx, w.ID, a, detail)
 }
 
@@ -199,18 +199,18 @@ func (s *Service) stopForProvisionFailures(ctx context.Context, a store.AgentWor
 	reason := "Its workspace did not come up " + itoa(int64(times)) + " times in a row with the same cause (" + why +
 		"); slots tried: " + describeSlots(slots) + ". The agent is stopped rather than queued for another workspace: " +
 		"fix the cause, then restart the agent or dispatch the item again."
-	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", deref(a.WorkID), "failures", times, "reason", reason)
+	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
 	s.audit(a, "stopped", provisionFailedBy, a.RunState, store.RunStopped)
-	s.announce(ctx, EventStopped, now, a.RepositoryID, deref(a.WorkID), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: a.RepositoryID, By: provisionFailedBy, Previous: a.RunState})
+	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
+		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	s.recordRefusal(ctx, w.ID, a, reason)
-	if s.Projects != nil && deref(a.WorkID) != "" {
-		outcome, err := s.Projects.Block(ctx, deref(a.WorkID), reason)
+	if s.Projects != nil && a.Item() != "" {
+		outcome, err := s.Projects.Block(ctx, a.Item(), reason)
 		if err != nil {
 			s.log().Warn("an agent is STOPPED after provision failures, but its work item could not be blocked",
-				"agent", a.ID, "work", deref(a.WorkID), "error", err)
+				"agent", a.ID, "work", a.Item(), "error", err)
 		} else {
-			s.log().Info("a stopped agent's work item", "work", deref(a.WorkID), "agent", a.ID, "outcome", outcome)
+			s.log().Info("a stopped agent's work item", "work", a.Item(), "agent", a.ID, "outcome", outcome)
 		}
 	}
 	if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
@@ -284,7 +284,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = ptr(s.standingInitialPrompt(ctx, surface))
 		}
 	}
-	workID, entityID := deref(fresh.WorkID), fresh.EntityID
+	workID, entityID := fresh.Item(), fresh.EntityID
 	if isAdhoc(fresh) {
 		var qualified string
 		surface = ""
@@ -411,10 +411,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if commandID == nil {
 		commandID = fresh.CommandID
 	}
-	s.announce(ctx, EventStarted, s.now(), fresh.RepositoryID, deref(fresh.WorkID), &Started{AgentID: fresh.ID.String(),
-		WorkID: deref(fresh.WorkID), WorkspaceID: ptr(itoa(w.ID)), RepositoryID: fresh.RepositoryID, CommandID: commandID,
+	s.announce(ctx, EventStarted, s.now(), fresh.Repository().Key(), fresh.Item(), &Started{AgentID: fresh.ID.String(),
+		WorkID: deref(fresh.WorkID), WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(fresh.RepositoryID), CommandID: commandID,
 		Launched: answer.launched, Resumed: answer.resumed})
-	s.changed(a.RepositoryID, &w.ID, TopicAgents)
+	s.changed(a.Repository().Key(), &w.ID, TopicAgents)
 }
 
 // startUnread: the daemon took the agent's start and its answer could not be
@@ -477,9 +477,9 @@ func (s *Service) recordRefusal(ctx context.Context, rowID int64, a store.AgentW
 		row.StartRefusal, row.StartRefusedAt = &said, ptr(s.now())
 		return update(ctx, q, row)
 	}))
-	s.announce(ctx, EventStartRefused, s.now(), a.RepositoryID, deref(a.WorkID), &StartRefused{AgentID: a.ID.String(),
-		WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID, Detail: said})
-	s.changed(a.RepositoryID, &rowID, TopicAgents)
+	s.announce(ctx, EventStartRefused, s.now(), a.Repository().Key(), a.Item(), &StartRefused{AgentID: a.ID.String(),
+		WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), Detail: said})
+	s.changed(a.Repository().Key(), &rowID, TopicAgents)
 }
 
 // bringUp: a dispatch or a delivery wants the agent's slot up; a stopped or

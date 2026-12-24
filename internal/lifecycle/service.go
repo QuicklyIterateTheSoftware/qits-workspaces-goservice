@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -199,7 +200,7 @@ func (s *Service) List(ctx context.Context, repositoryID string) ([]Workspace, e
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListActiveWorkspacesByRepository(ctx, repositoryID)
+	rows, err := s.q.ListActiveWorkspacesByRepository(ctx, store.ListActiveWorkspacesByRepositoryParams(refOf(repo, repositoryID)))
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +221,7 @@ func (s *Service) Get(ctx context.Context, id int64) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, err
 	}
-	list, err := s.List(ctx, row.RepositoryID)
+	list, err := s.List(ctx, row.Repository().Key())
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -331,7 +332,7 @@ func (s *Service) ProjectOf(ctx context.Context, rowID int64) (string, bool, err
 	if err != nil {
 		return "", false, err
 	}
-	repo, found, err := s.Repositories.Find(ctx, row.RepositoryID)
+	repo, found, err := s.Repositories.Find(ctx, row.Repository().Key())
 	if err != nil || !found {
 		return "", true, nil
 	}
@@ -348,19 +349,28 @@ func reason(verb, by string) string {
 	return leases.CutReason(verb + " by " + by)
 }
 
+// refOf is how a row names repo, which was found by key.
+func refOf(repo Repository, key string) store.Repository {
+	r := repo.Ref()
+	r.RepositoryID = cmp.Or(r.RepositoryID, store.RepositoryID(key))
+	return r
+}
+
 // CreateSlot opens a new slot for a repository and starts it, unnarrated
 // (Java WorkspaceService.createSlot): the agent scheduler's call (qits-3344).
 func (s *Service) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
-	return s.createSlot(ctx, repositoryID, "work", func(q *store.Queries) (store.Workspace, error) {
-		return q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	return s.createSlot(ctx, repositoryID, "work", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
+		project, name := r.Names()
+		return q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, CausationID: causation(ctx)})
 	})
 }
 
 // CreateStandingSlot opens a new dedicated slot for a standing project agent
 // and starts it, unnarrated (qits-4213).
 func (s *Service) CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
-	return s.createSlot(ctx, repositoryID, "standing", func(q *store.Queries) (store.Workspace, error) {
-		return q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	return s.createSlot(ctx, repositoryID, "standing", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
+		project, name := r.Names()
+		return q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, CausationID: causation(ctx)})
 	})
 }
 
@@ -368,19 +378,21 @@ func (s *Service) CreateStandingSlot(ctx context.Context, repositoryID string) (
 // it, unnarrated (qits-4851). A repository has one: a second is refused by
 // the database.
 func (s *Service) CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
-	return s.createSlot(ctx, repositoryID, "project", func(q *store.Queries) (store.Workspace, error) {
-		return q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID, CausationID: causation(ctx)})
+	return s.createSlot(ctx, repositoryID, "project", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
+		project, name := r.Names()
+		return q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, CausationID: causation(ctx)})
 	})
 }
 
-func (s *Service) createSlot(ctx context.Context, repositoryID, kind string, insert func(*store.Queries) (store.Workspace, error)) (store.Workspace, error) {
-	if _, err := s.requireRepository(ctx, repositoryID); err != nil {
+func (s *Service) createSlot(ctx context.Context, repositoryID, kind string, insert func(*store.Queries, store.Repository) (store.Workspace, error)) (store.Workspace, error) {
+	repo, err := s.requireRepository(ctx, repositoryID)
+	if err != nil {
 		return store.Workspace{}, err
 	}
 	var row store.Workspace
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		var err error
-		if row, err = insert(q); err != nil {
+		if row, err = insert(q, refOf(repo, repositoryID)); err != nil {
 			return err
 		}
 		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
@@ -440,7 +452,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if err != nil {
 		return "", err
 	}
-	repo, err := s.requireRepository(ctx, current.RepositoryID)
+	repo, err := s.requireRepository(ctx, current.Repository().Key())
 	if err != nil {
 		s.decommission(ctx, row.ID)
 		return s.failUnplaceable(ctx, row, "the lease spec could not be composed: "+err.Error(), s.narration(row, narrate))
@@ -449,7 +461,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
 		s.decommission(ctx, row.ID)
 		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project for the repository "+
-			current.RepositoryID+", and a workspace needs one for its session files", s.narration(row, narrate))
+			current.Repository().Key()+", and a workspace needs one for its session files", s.narration(row, narrate))
 	}
 	var agentConfigJSON string
 	if s.AgentConfigurations != nil {
@@ -461,7 +473,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		}
 	}
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
-		RepositoryID: current.RepositoryID, Token: deref(current.CommissionedToken),
+		RepositoryID: cmp.Or(deref(current.RepositoryID), repo.ID), Token: deref(current.CommissionedToken),
 		TokenSubject: deref(current.CommissionedTokenSubject), ProjectAgents: current.ProjectAgents}, repo, s.trustAnchors(), agentConfigJSON)
 	slotType := leases.SlotWorkspace
 	if row.Adhoc {
@@ -534,7 +546,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		process.AppendLine(segQueued, "Waiting: "+l.Detail)
 	}
 	s.log().Info("a workspace asked for a lease", "workspace", row.ID, "lease", l.ID, "state", l.State)
-	s.changedHint(row.RepositoryID, row.ID)
+	s.changedHint(row.Repository().Key(), row.ID)
 	s.observe(ctx, l, true)
 	if again, found, err := s.Leases.GetLease(ctx, l.ID); err == nil && found {
 		s.observe(ctx, again, true)
@@ -576,7 +588,7 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why 
 	if err != nil {
 		return "", err
 	}
-	s.changedHint(row.RepositoryID, row.ID)
+	s.changedHint(row.Repository().Key(), row.ID)
 	if failed {
 		s.announceFailed(ctx, row)
 	}
@@ -594,7 +606,7 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why 
 // row holds it, else the runtime error saying why not.
 func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) string {
 	s.decommission(ctx, row.ID)
-	repo, err := s.requireRepository(ctx, row.RepositoryID)
+	repo, err := s.requireRepository(ctx, row.Repository().Key())
 	if err != nil {
 		return codeTokenUnavailable + ": " + err.Error()
 	}
@@ -773,9 +785,9 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 		s.decommission(ctx, row.ID)
 	}
 	s.abandonStart(row.ID, "Stopped.", true)
-	s.changedHint(row.RepositoryID, row.ID)
+	s.changedHint(row.Repository().Key(), row.ID)
 	if was != "" && was != store.RuntimeStopped {
-		s.containerStopped(ctx, row.ID, row.RepositoryID, by, why)
+		s.containerStopped(ctx, row.ID, row.Repository().Key(), by, why)
 	}
 	return nil
 }
@@ -822,7 +834,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 	}
 	s.abandonStart(row.ID, "The container was deleted.", true)
 	s.decommission(ctx, row.ID)
-	s.changedHint(row.RepositoryID, row.ID)
+	s.changedHint(row.Repository().Key(), row.ID)
 	return nil
 }
 
@@ -859,7 +871,7 @@ func (s *Service) Discard(ctx context.Context, id int64, result string) error {
 }
 
 func (s *Service) discard(ctx context.Context, row store.Workspace, result string) error {
-	if _, err := s.requireRepository(ctx, row.RepositoryID); err != nil {
+	if _, err := s.requireRepository(ctx, row.Repository().Key()); err != nil {
 		return err
 	}
 	var token string
@@ -894,7 +906,7 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 	if s.OnResolved != nil {
 		s.OnResolved(ctx, row.ID)
 	}
-	s.changedHint(row.RepositoryID, row.ID)
+	s.changedHint(row.Repository().Key(), row.ID)
 	return nil
 }
 
@@ -963,6 +975,7 @@ func (s *Service) abandonStart(rowID int64, message string, forgetProvision bool
 
 // containerStopped is Java's WorkspaceContainerStopped: the agents stay
 // RUNNING until a turn restarts the slot, and WorkspaceStopped names every live agent the slot hosted.
+// repositoryID is the repository's store.Repository.Key.
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, why string) {
 	s.Agents.ContainerStopped(ctx, rowID, repositoryID, by, why)
 	agents, err := s.LiveAgentIDs(ctx, rowID)
@@ -970,7 +983,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
 	}
 	s.announce(ctx, "WorkspaceStopped", stoppedPayload{
-		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: repositoryID, StoppedBy: by,
+		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: store.RepositoryID(repositoryID), StoppedBy: by,
 		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
 }
 
@@ -1096,7 +1109,7 @@ func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
 func agentName(a store.AgentWorktree) string {
 	item := deref(a.EntityID)
 	if strings.TrimSpace(item) == "" {
-		item = deref(a.WorkID)
+		item = a.Item()
 	}
 	if item == "" && a.AgentName != nil {
 		return "standing agent " + *a.AgentName

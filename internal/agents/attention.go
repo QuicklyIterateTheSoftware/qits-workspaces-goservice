@@ -458,7 +458,8 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 		}
 		if announced && a.State == store.AgentActive {
 			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: a.RepositoryID, Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince)}
+				RepositoryID: deref(a.RepositoryID), Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince),
+				repository: a.Repository().Key(), item: a.Item()}
 			if waitID != nil {
 				event.WaitID = ptr(waitID.String())
 			}
@@ -475,7 +476,7 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 		if p := s.projectOf(ctx, event.RepositoryID); p != "" {
 			event.ProjectID = &p
 		}
-		s.announce(ctx, EventAttentionChanged, now, event.RepositoryID, event.WorkID, event)
+		s.announce(ctx, EventAttentionChanged, now, event.repository, event.item, event)
 	}
 	return written
 }

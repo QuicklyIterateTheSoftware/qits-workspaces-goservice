@@ -237,7 +237,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		return nil, err
 	}
 	for _, b := range branches {
-		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: b.RepositoryID, RepositoryName: enum.Or(repoName(b.RepositoryID)), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
+		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: deref(b.RepositoryID), RepositoryName: enum.Or(repoName(b.Repository().Key())), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
 	}
 	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
 	if err != nil {
@@ -280,7 +280,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		}
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: enum.Or(repoName(a.RepositoryID)), WorkID: deref(a.WorkID),
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: deref(a.RepositoryID), RepositoryName: enum.Or(repoName(a.Repository().Key())), WorkID: deref(a.WorkID),
 			EntityID: a.EntityID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
@@ -383,10 +383,10 @@ func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, 
 		in := map[string]bool{}
 		kept := rows[:0]
 		for _, a := range rows {
-			ok, seen := in[a.RepositoryID]
+			ok, seen := in[a.Repository().Key()]
 			if !seen {
-				ok = s.projectOf(ctx, a.RepositoryID) == wanted
-				in[a.RepositoryID] = ok
+				ok = s.projectOf(ctx, a.Repository().Key()) == wanted
+				in[a.Repository().Key()] = ok
 			}
 			if ok {
 				kept = append(kept, a)
@@ -470,11 +470,11 @@ func (s *Service) ProjectsOfWork(ctx context.Context, workID string) ([]string, 
 	seen := map[string]bool{}
 	var out []string
 	for _, a := range rows {
-		if seen[a.RepositoryID] {
+		if seen[a.Repository().Key()] {
 			continue
 		}
-		seen[a.RepositoryID] = true
-		out = append(out, s.projectOf(ctx, a.RepositoryID))
+		seen[a.Repository().Key()] = true
+		out = append(out, s.projectOf(ctx, a.Repository().Key()))
 	}
 	return out, nil
 }
@@ -496,7 +496,7 @@ func (s *Service) ProjectOfAgent(ctx context.Context, id uuid.UUID) (string, boo
 	if err != nil || !found {
 		return "", found, err
 	}
-	return s.projectOf(ctx, a.RepositoryID), true, nil
+	return s.projectOf(ctx, a.Repository().Key()), true, nil
 }
 
 // ProjectOfRepository is a repository's project: found = false for an

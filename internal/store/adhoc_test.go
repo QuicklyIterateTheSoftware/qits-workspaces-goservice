@@ -173,12 +173,12 @@ func TestAgentSessionNameQueries(t *testing.T) {
 	}
 
 	for _, a := range []uuid.UUID{fox.ID, owl.ID} {
-		c, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: "e1",
+		c, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: ptr("e1"),
 			QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(3)})
 		must(t, "claim", err)
 		must(t, "release", errOf(q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{ID: c.ID, ReleasedAt: ptr(at(4))})))
 		if a == fox.ID { // held twice, listed once
-			must(t, "claim again", errOf(q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: "e1",
+			must(t, "claim again", errOf(q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a, EntityID: ptr("e1"),
 				QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(5)})))
 		}
 	}

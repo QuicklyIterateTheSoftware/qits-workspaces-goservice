@@ -99,7 +99,7 @@ func (s *Service) activityFlipped(rowID int64) {
 	}
 	repo := ""
 	if w, err := s.workspace(s.background(), rowID); err == nil && w != nil {
-		repo = w.RepositoryID
+		repo = w.Repository().Key()
 	}
 	s.OnChange(repo, rowID, TopicAgentActivity)
 	s.OnChange(repo, 0, TopicAgentActivity)
@@ -155,7 +155,7 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 		if killed {
 			s.log().Warn("an agent was killed", "workspace", rowID, "error", deref(written.RuntimeError))
 		}
-		s.changed(written.RepositoryID, &written.ID, TopicRuntime)
+		s.changed(written.Repository().Key(), &written.ID, TopicRuntime)
 	}
 }
 
@@ -225,14 +225,14 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 func (s *Service) waitingMoved(ctx context.Context, a store.AgentWorktree, waiting bool, cause string, sessionID *string, when time.Time) {
 	s.relayActivity(ctx, a, waiting, cause, sessionID, when)
 	e := &ActivityChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-		RepositoryID: a.RepositoryID, Activity: s.activityWord(a, waiting), At: instant(when)}
-	if p := s.projectOf(ctx, a.RepositoryID); p != "" {
+		RepositoryID: deref(a.RepositoryID), Activity: s.activityWord(a, waiting), At: instant(when)}
+	if p := s.projectOf(ctx, a.Repository().Key()); p != "" {
 		e.ProjectID = &p
 	}
 	if waiting {
 		e.WaitingSince = ptr(instant(when))
 	}
-	s.announce(ctx, EventActivityChanged, when, a.RepositoryID, deref(a.WorkID), e)
+	s.announce(ctx, EventActivityChanged, when, a.Repository().Key(), a.Item(), e)
 	s.reevaluate(ctx, a.ID)
 }
 
@@ -276,8 +276,8 @@ func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonprot
 		at = *m.At
 	}
 	stoppedBy := nonBlank(m.StoppedBy)
-	s.announce(ctx, EventHarnessExited, at, a.RepositoryID, deref(a.WorkID), &HarnessExited{
-		AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: a.RepositoryID,
+	s.announce(ctx, EventHarnessExited, at, a.Repository().Key(), a.Item(), &HarnessExited{
+		AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID),
 		CommandID: nonBlank(m.CommandID), Status: nonBlank(m.Status), ExitCode: m.ExitCode, StoppedBy: stoppedBy,
 		RemoteSession: nonBlank(m.RemoteSession), RemoteArchive: nonBlank(m.RemoteArchive)})
 	if isAdhoc(a) {
@@ -341,11 +341,11 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	if wasWaiting {
 		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
-			RepositoryID: row.RepositoryID, Activity: s.activityWord(*row, false), At: instant(now)}
-		if p := s.projectOf(ctx, row.RepositoryID); p != "" {
+			RepositoryID: deref(row.RepositoryID), Activity: s.activityWord(*row, false), At: instant(now)}
+		if p := s.projectOf(ctx, row.Repository().Key()); p != "" {
 			e.ProjectID = &p
 		}
-		s.announce(ctx, EventActivityChanged, now, row.RepositoryID, deref(row.WorkID), e)
+		s.announce(ctx, EventActivityChanged, now, row.Repository().Key(), row.Item(), e)
 	}
 	s.settled(ctx, *row)
 	s.Kick()
@@ -380,21 +380,22 @@ func (s *Service) recordPush(ctx context.Context, p pendingPush) bool {
 		s.notItsAgent(p.rowID, a, "a push")
 		return true
 	}
-	repositoryID, err := s.repositoryIDOf(ctx, a.RepositoryID, p.repositoryName)
+	repository, err := s.pushedRepository(ctx, a.Repository().Key(), p.repositoryName)
 	if err != nil {
 		s.log().Info("could not map a pushed repository yet; trying again", "agent", p.agentID, "repository", p.repositoryName, "error", err)
 		return false
 	}
-	if repositoryID == "" {
+	if repository.Key() == "" {
 		s.log().Warn("an agent pushed a branch of a repository its project does not list; not recorded",
 			"agent", p.agentID, "repository", p.repositoryName, "branch", p.branch)
 		return true
 	}
-	if err := s.q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{AgentID: p.agentID, RepositoryID: repositoryID,
+	if err := s.q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{AgentID: p.agentID, RepositoryID: repository.RepositoryID,
+		RepositoryProject: repository.RepositoryProject, RepositoryName: repository.RepositoryName,
 		Branch: p.branch, Sha: p.sha, PushedAt: p.pushedAt}); err != nil {
 		return false
 	}
-	s.changed(a.RepositoryID, a.WorkspaceID, TopicAgents)
+	s.changed(a.Repository().Key(), a.WorkspaceID, TopicAgents)
 	return true
 }
 
@@ -421,32 +422,32 @@ func (s *Service) retryPushes(ctx context.Context) {
 	s.mu.Unlock()
 }
 
-// repositoryIDOf maps a pushed repository's name: the agent's own
-// repository, else one of its project's.
-func (s *Service) repositoryIDOf(ctx context.Context, wrapperID, name string) (string, error) {
+// pushedRepository maps a pushed repository's name: the agent's own
+// repository, whose Key is wrapper, else one of its project's.
+func (s *Service) pushedRepository(ctx context.Context, wrapper, name string) (none store.Repository, _ error) {
 	if s.Repositories == nil {
-		return "", nil
+		return none, nil
 	}
-	w, found, err := s.Repositories.Find(ctx, wrapperID)
+	w, found, err := s.Repositories.Find(ctx, wrapper)
 	if err != nil || !found {
-		return "", err
+		return none, err
 	}
 	if name == w.Name {
-		return w.ID, nil
+		return w.Ref(), nil
 	}
 	if w.ProjectID == "" || s.Projects == nil {
-		return "", nil
+		return none, nil
 	}
 	all, err := s.Projects.Repositories(ctx, w.ProjectID)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	for _, r := range all {
 		if r.Name == name {
-			return r.ID, nil
+			return r.Ref(), nil
 		}
 	}
-	return "", nil
+	return none, nil
 }
 
 // onDaemonConnection: a row's daemon connected or went; what was started on
@@ -479,7 +480,7 @@ func (s *Service) relayActivity(ctx context.Context, a store.AgentWorktree, wait
 	if waiting && on != nil {
 		cause = causeWait
 	}
-	s.relay(ctx, deref(a.WorkID), waiting, cause, on, sessionID, at)
+	s.relay(ctx, a.Item(), waiting, cause, on, sessionID, at)
 }
 
 // relayEnded is Java AgentWaits.relayEnded.

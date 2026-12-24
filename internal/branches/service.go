@@ -11,6 +11,7 @@
 package branches
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -211,14 +212,21 @@ func (s *Service) requireRepository(ctx context.Context, id string) (lifecycle.R
 	return repo, nil
 }
 
+// refOf is how the rows of repo, which was found by repoID, are found (store.Repository).
+func refOf(repo lifecycle.Repository, repoID string) store.Repository {
+	ref := repo.Ref()
+	ref.RepositoryID = repoID
+	return ref
+}
+
 // --- the judgement ---
 
 // hasActiveAgent tells whether an ACTIVE agent's wrapper branch is branch
 // (qits-1232): pushed at main's head, it reads as merged before the agent
 // did anything.
-func (s *Service) hasActiveAgent(ctx context.Context, repoID, branch string) (bool, error) {
+func (s *Service) hasActiveAgent(ctx context.Context, repo store.Repository, branch string) (bool, error) {
 	agents, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
-		RepositoryID: repoID, WrapperBranch: &branch})
+		RepositoryID: repo.RepositoryID, RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch})
 	return len(agents) > 0, err
 }
 
@@ -236,11 +244,12 @@ var ownedElsewhere = []string{"rel/"}
 // count unknown, and unknown refuses. The answer is the commit that was
 // judged, the only one the branch may be deleted at (qits-4381), or "" when
 // the branch stays.
-func (s *Service) CanCleanup(ctx context.Context, repoID, branch, mainBranch string) (string, error) {
+func (s *Service) CanCleanup(ctx context.Context, repo store.Repository, branch, mainBranch string) (string, error) {
+	repoID := repo.RepositoryID
 	if !validBranch(branch) || hasPrefix(branch, ownedElsewhere) {
 		return "", nil
 	}
-	active, err := s.hasActiveAgent(ctx, repoID, branch)
+	active, err := s.hasActiveAgent(ctx, repo, branch)
 	if err != nil || active {
 		return "", err
 	}
@@ -305,7 +314,7 @@ func (s *Service) Merge(ctx context.Context, repoID, source, target, result stri
 		return MergeResult{}, err
 	}
 	if !merged.HasConflicts {
-		commit, err := s.CanCleanup(ctx, repoID, source, repo.MainBranch)
+		commit, err := s.CanCleanup(ctx, refOf(repo, repoID), source, repo.MainBranch)
 		if err != nil {
 			return MergeResult{}, err
 		}
@@ -369,7 +378,7 @@ func (s *Service) Cleanup(ctx context.Context, repoID, branch string) error {
 	if err != nil {
 		return err
 	}
-	commit, err := s.CanCleanup(ctx, repoID, branch, repo.MainBranch)
+	commit, err := s.CanCleanup(ctx, refOf(repo, repoID), branch, repo.MainBranch)
 	if err != nil {
 		return err
 	}
@@ -431,12 +440,27 @@ type SweepReport = apigen.BranchSweepReport
 func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, keep []string, dryRun bool) SweepReport {
 	report := SweepReport{DryRun: dryRun, Removed: []SweptBranch{}, Errors: []SweepError{}, RepositoriesExamined: 0, BranchesExamined: 0}
 	for _, repo := range repositories {
-		if strings.TrimSpace(repo.ID) == "" {
+		id := strings.TrimSpace(repo.ID)
+		key := sweepKey(repo)
+		if key == "" {
 			continue
 		}
 		if ctx.Err() != nil {
 			break
 		}
+		// Its name finds an agent whose row has no UUID (qits-4935). Without it a branch in use could go.
+		row, found, err := s.Repositories.Find(ctx, key)
+		if err == nil && !found && id == "" {
+			err = errors.New("repository not found: " + key)
+		}
+		if err != nil {
+			report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Error: err.Error(), Branch: nil})
+			continue
+		}
+		if id == "" {
+			repo.ID, repo.MainBranch = row.ID, cmp.Or(repo.MainBranch, defaultMain(row))
+		}
+		ref := refOf(row, repo.ID)
 		var branches []string
 		mirror, err := s.Mirrors.Of(repo.ID)
 		if err == nil {
@@ -453,7 +477,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 				hasPrefix(branch, ownedElsewhere) {
 				continue
 			}
-			active, err := s.hasActiveAgent(ctx, repo.ID, branch)
+			active, err := s.hasActiveAgent(ctx, ref, branch)
 			if err != nil {
 				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Branch: &branch, Error: err.Error()})
 				continue
@@ -461,7 +485,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 			if active {
 				continue
 			}
-			commit, err := s.CanCleanup(ctx, repo.ID, branch, repo.MainBranch)
+			commit, err := s.CanCleanup(ctx, ref, branch, repo.MainBranch)
 			if err == nil && commit != "" && !dryRun {
 				err = s.Cleanup(ctx, repo.ID, branch)
 			}
@@ -475,6 +499,15 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 		}
 	}
 	return report
+}
+
+// sweepKey is what the row's repository is looked up by: its id, else its project and name. "" for a row
+// that names none, which the sweep passes over.
+func sweepKey(repo SweepRepository) string {
+	if strings.TrimSpace(repo.ID) != "" {
+		return repo.ID
+	}
+	return store.Repository{RepositoryProject: strings.ToLower(strings.TrimSpace(repo.ProjectSlug)), RepositoryName: strings.TrimSpace(repo.Name)}.Key()
 }
 
 func hasPrefix(branch string, prefixes []string) bool {
@@ -540,10 +573,16 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	if strings.TrimSpace(branch) == "" {
 		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
 	}
+	repo := store.Repository{RepositoryID: repoID}
+	if row, found, err := s.Repositories.Find(ctx, repoID); err != nil {
+		s.log().Warn("a repository's name could not be read; its agents are looked for by its id alone", "repository", repoID, "error", err)
+	} else if found {
+		repo = refOf(row, repoID)
+	}
 	working := []uuid.UUID{}
 	if s.StillWorks != nil {
 		on, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
-			RepositoryID: repoID, WrapperBranch: &branch})
+			RepositoryID: repo.RepositoryID, RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch})
 		if err != nil {
 			return Resolution{}, err
 		}
@@ -555,7 +594,8 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	}
 	at := s.now().UTC()
 	rows, err := s.q().ConsumeWrapperBranch(ctx, store.ConsumeWrapperBranchParams{
-		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repoID, Branch: &branch, StillWorking: working})
+		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repo.RepositoryID,
+		RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch, StillWorking: working})
 	if err != nil {
 		return Resolution{}, err
 	}
@@ -595,14 +635,14 @@ func (s *Service) announceObsolete(ctx context.Context, agents []store.AgentWork
 	}
 	names := map[string]string{}
 	for _, a := range agents {
-		name, ok := names[a.RepositoryID]
+		name, ok := names[a.Repository().Key()]
 		if !ok {
-			if repo, found, err := s.Repositories.Find(ctx, a.RepositoryID); err == nil && found {
+			if repo, found, err := s.Repositories.Find(ctx, a.Repository().Key()); err == nil && found {
 				name = repo.Name
 			}
-			names[a.RepositoryID] = name
+			names[a.Repository().Key()] = name
 		}
-		p := obsoletePayload{AgentID: a.ID.String(), WorkID: deref(a.WorkID), RepositoryID: a.RepositoryID, Branch: branch,
+		p := obsoletePayload{AgentID: a.ID.String(), WorkID: deref(a.WorkID), RepositoryID: deref(a.RepositoryID), Branch: branch,
 			Version: deref(a.ConsumedVersion), CommitSha: deref(a.ConsumedCommit), RepoName: name,
 			WorkQualifiedID: deref(a.EntityID)}
 		if a.WorkspaceID != nil {
