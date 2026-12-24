@@ -378,8 +378,8 @@ func TestAStartWaitsForTheProjectAndNothingElseDoes(t *testing.T) {
 	if list, err := e.Service.List(ctx, lt.RepoID); err != nil || len(list) != 1 {
 		t.Errorf("the list: %+v %v", list, err)
 	}
-	if project, found, err := e.Service.ProjectOf(ctx, w.ID); project != "" || !found || err != nil {
-		t.Errorf("a desk is not told the project: %q %v %v", project, found, err)
+	if project, found, err := e.Service.ProjectOf(ctx, w.ID); project != "billing" || !found || err != nil {
+		t.Errorf("a desk is told the project %q %v %v", project, found, err)
 	}
 	other, err := e.Service.CreateSlot(ctx, lt.RepoID)
 	if err != nil {

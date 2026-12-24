@@ -16,35 +16,22 @@ import (
 // (workids has the rules). Agents, claims and waits are found by the readable ids (workids.Ref, projectRef).
 
 // complete gives an item of qits-projects the ids this service works with. An answer without the
-// item's UUID is an error: nothing here may take it for "no such item". The project's UUID, when
-// the answer names the project by its slug alone, is read from the project list.
-func (c *ProjectsClient) complete(ctx context.Context, ref string, w *WorkItem) error {
+// item's UUID is an error: nothing here may take it for "no such item".
+func complete(ref string, w *WorkItem) error {
 	if trimSpace(w.ID) == "" || w.ID == w.QualifiedID {
 		return fmt.Errorf("qits-projects answered the work item %s without its technical id", cut(ref, 100))
 	}
-	if uuidShaped.MatchString(w.ProjectID) {
-		return nil
-	}
-	slug := trimSpace(w.ProjectSlug)
-	if slug == "" {
-		slug = trimSpace(w.ProjectID)
-	}
-	if slug == "" {
+	p := projectRefOf(w.ProjectID, w.ProjectSlug)
+	if p.isZero() {
 		return fmt.Errorf("qits-projects answered the work item %s without its project", cut(ref, 100))
 	}
-	id, found, err := c.ProjectID(ctx, slug)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
-	}
-	w.ProjectID = id
+	w.ProjectID, w.ProjectSlug = p.id, p.slug
 	return nil
 }
 
-// ProjectID is the UUID of the project with this slug; found = false when
-// qits-projects lists none.
+// ProjectID reads the project list. It is the one place that reads a project's
+// id: qits-idp's claims and qits-system's leases name a project by it, and of a
+// new project nobody else tells it (qits-4964).
 func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string, found bool, err error) {
 	c.slugsMu.Lock()
 	id, found = c.bySlug[slug]
@@ -52,12 +39,15 @@ func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string,
 	if found {
 		return id, true, nil
 	}
-	all, err := c.projects(ctx)
+	all, err := listProjects[struct{ ID, Slug string }](ctx, c)
 	if err != nil {
 		return "", false, fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
 	}
 	read := make(map[string]string, len(all))
 	for _, p := range all {
+		if trimSpace(p.ID) == "" || trimSpace(p.Slug) == "" {
+			return "", false, errors.New("qits-projects listed a project without its id or its slug")
+		}
 		read[p.Slug] = p.ID
 	}
 	c.slugsMu.Lock()
@@ -177,16 +167,26 @@ func (s *Service) projectID(ctx context.Context, slug string) (string, error) {
 	if s.Projects == nil {
 		return "", errors.New("qits-projects is not configured; the project " + cut(slug, 100) + " cannot be read")
 	}
-	all, err := s.Projects.ProjectSlugs(ctx)
-	if err != nil {
-		return "", fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
+	id, _, err := s.Projects.ProjectID(ctx, slug)
+	return id, err
+}
+
+// projectSlug is the slug of the project with this UUID, "" when qits-projects has none.
+func (s *Service) projectSlug(ctx context.Context, id string) (string, error) {
+	if s.Projects == nil {
+		return "", errors.New("qits-projects is not configured; the project " + cut(id, 100) + " cannot be read")
 	}
-	for id, of := range all {
-		if of == slug {
-			return id, nil
-		}
+	return s.Projects.ProjectSlug(ctx, id)
+}
+
+// projectNamed is project, with the slug asked of qits-projects when this service holds none.
+func (s *Service) projectNamed(ctx context.Context, id, slug string) (projectRef, error) {
+	p, err := s.project(ctx, id, slug)
+	if err == nil && p.slug == "" && p.id != "" && s.Projects != nil {
+		slug, err = s.Projects.ProjectSlug(ctx, p.id)
+		p.slug = workids.Slug(slug)
 	}
-	return "", nil
+	return p, err
 }
 
 // namedAgents are the ACTIVE agents of the project that a work item's assignee may name.

@@ -333,7 +333,7 @@ func TestAStandingPassSettlesTheClaimsByID(t *testing.T) {
 			}
 			client, _ := workServer(t, before, &items)
 			svc := e.process(&assignedByClient{&standingProjects{fakeProjects: e.projects, repos: qitsRepos(),
-				projects: []agents.ProjectDecl{{ID: projectID, Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}}}, client})
+				projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}}}, client})
 			pass := func(what string, want ...string) {
 				t.Helper()
 				svc.ReconcileStandingAgents(context.Background())
@@ -365,5 +365,5 @@ func (p *assignedByClient) ListAssignedWork(ctx context.Context, project string,
 }
 
 func qitsRepos() map[string][]lifecycle.Repository {
-	return map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
+	return map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
 }

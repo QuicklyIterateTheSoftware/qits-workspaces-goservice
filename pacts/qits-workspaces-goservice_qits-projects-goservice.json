@@ -663,7 +663,7 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
-            "operationId": "listProjects"
+            "operationId": "getProject"
           },
           "qits-trigger": {
             "app": "qits-workspaces-goservice",
@@ -672,38 +672,42 @@
           }
         }
       },
-      "description": "EventTwins.fill (the slug a lifecycle event names its project by): listProjects (agents)",
+      "description": "EventTwins.fill (the slug a lifecycle event names its project by): getProject",
       "pending": false,
       "providerStates": [
         {
-          "name": "two projects exist",
+          "name": "a project exists",
           "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001",
-            "secondProjectId": "00000000-0000-4000-8000-000000000002"
+            "projectId": "00000000-0000-4000-8000-000000000001"
           }
         }
       ],
       "request": {
+        "generators": {
+          "path": {
+            "expression": "/projects/api/projects/${projectId}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
         "method": "GET",
-        "path": "/projects/api/projects"
+        "path": "/projects/api/projects/00000000-0000-4000-8000-000000000001"
       },
       "response": {
         "body": {
           "content": {
-            "entries": [
-              {
-                "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
-                  "slug": "qits-00000001"
-                }
-              },
-              {
-                "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
-                  "slug": "qits-00000001"
-                }
-              }
-            ]
+            "project": {
+              "slug": "contract-00000001"
+            }
           },
           "contentType": "application/json",
           "encoded": false
@@ -715,34 +719,9 @@
         },
         "matchingRules": {
           "body": {
-            "$.entries": {
+            "$.project.slug": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type",
-                  "min": 2
-                }
-              ]
-            },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
-            "$.entries[*].project.slug": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
@@ -771,7 +750,7 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
-            "operationId": "listProjects"
+            "operationId": "getProject"
           },
           "qits-trigger": {
             "app": "qits-workspaces-goservice",
@@ -780,7 +759,93 @@
           }
         }
       },
-      "description": "EventTwins.fill (the slug a lifecycle event names its project by): listProjects (waits)",
+      "description": "EventTwins.fill (the slug a lifecycle event names its project by): getProject",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no project with the given id",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/projects/api/projects/${projectId}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/projects/api/projects/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "message": "Project not found: 00000000-0000-4000-8000-000000000001"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
+            "operationId": "listProjects"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "StandingAgents.reconcile"
+          }
+        }
+      },
+      "description": "StandingAgents.reconcile: listProjects (the declared agents)",
       "pending": false,
       "providerStates": [
         {
@@ -801,14 +866,16 @@
             "entries": [
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
-                  "slug": "qits-00000001"
+                  "name": "qits",
+                  "slug": "qits-00000001",
+                  "standingAgents": []
                 }
               },
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
-                  "slug": "qits-00000001"
+                  "name": "qits",
+                  "slug": "qits-00000001",
+                  "standingAgents": []
                 }
               }
             ]
@@ -832,16 +899,14 @@
                 }
               ]
             },
-            "$.entries[*].project.id": {
+            "$.entries[*].project.name": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 },
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             },
@@ -2058,6 +2123,114 @@
               "matchers": [
                 {
                   "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
+            "operationId": "listProjects"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
+      "description": "ensureWorkspaceContainer: listProjects (the UUID for a token and a lease)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "two projects exist",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "secondProjectId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/projects/api/projects"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "entries": [
+              {
+                "project": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "slug": "qits-00000001"
+                }
+              },
+              {
+                "project": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "slug": "qits-00000001"
+                }
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.entries": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 2
+                }
+              ]
+            },
+            "$.entries[*].project.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.entries[*].project.slug": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             }

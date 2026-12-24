@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -224,26 +225,23 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 	if err != nil {
 		return false, nil, fmt.Errorf("could not list projects: %w", err)
 	}
-	// Declared under the project's slug and under its UUID: an agent is retired only when neither is.
 	type agentKey struct{ project, name string }
 	declared := map[agentKey]bool{}
 	declare := func(proj ProjectDecl, name string) {
-		for _, project := range []string{proj.Slug, strings.ToLower(proj.ID)} {
-			declared[agentKey{project, strings.ToLower(name)}] = true
-		}
+		declared[agentKey{proj.Slug, strings.ToLower(name)}] = true
 	}
 
 	for _, proj := range projects {
-		if proj.Slug = strings.ToLower(strings.TrimSpace(proj.Slug)); strings.TrimSpace(proj.ID) == "" || proj.Slug == "" {
+		if proj.Slug = strings.ToLower(strings.TrimSpace(proj.Slug)); proj.Slug == "" {
 			continue
 		}
 		if len(proj.StandingAgents) == 0 {
 			continue
 		}
-		wrapper, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+		wrapper, err := s.resolveWrapperRepo(ctx, proj.Slug)
 		if err != nil || wrapper.Key() == "" {
 			s.log().Warn("standing agent reconcile: could not resolve wrapper repository",
-				"project", proj.Slug, "projectId", proj.ID, "error", err)
+				"project", proj.Slug, "error", err)
 			// Keep existing agents in this project alive rather than falsely retiring them.
 			for _, decl := range proj.StandingAgents {
 				declare(proj, strings.TrimSpace(decl.Name))
@@ -270,8 +268,19 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 	// Retire the ACTIVE standing agents no project declares any more.
 	for _, a := range existing {
 		name := strings.ToLower(deref(a.AgentName))
-		if declared[agentKey{strings.ToLower(deref(a.ProjectSlug)), name}] || declared[agentKey{strings.ToLower(deref(a.ProjectID)), name}] {
+		if declared[agentKey{strings.ToLower(deref(a.ProjectSlug)), name}] {
 			continue
+		}
+		// Its row may lack the slug, so its project is looked up by the UUID before it is retired.
+		if a.ProjectID != nil {
+			slug, err := s.Projects.ProjectSlug(ctx, *a.ProjectID)
+			if err != nil {
+				s.log().Warn("an undeclared standing agent is kept: its project could not be looked up", "agent", a.ID, "project", *a.ProjectID, "error", err)
+				continue
+			}
+			if declared[agentKey{strings.ToLower(slug), name}] {
+				continue
+			}
 		}
 		was, ok, err := s.markRetired(ctx, locked, a)
 		if err != nil {
@@ -284,8 +293,8 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 	return anyChanged, retired, nil
 }
 
-func (s *Service) resolveWrapperRepo(ctx context.Context, projectID, slug string) (store.Repository, error) {
-	repos, err := s.Projects.Repositories(ctx, projectID)
+func (s *Service) resolveWrapperRepo(ctx context.Context, slug string) (store.Repository, error) {
+	repos, err := s.Projects.Repositories(ctx, slug)
 	if err != nil {
 		return store.Repository{}, err
 	}
@@ -311,9 +320,23 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 
 	row, err := s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
 		ProjectSlug: proj.Slug,
-		ProjectID:   proj.ID,
 		AgentName:   name,
 	})
+	projectID := ""
+	if isNoRows(err) {
+		// The row of an agent without the slug is found by the project's UUID, which a new row holds too.
+		if projectID, err = s.projectID(ctx, proj.Slug); err != nil {
+			return false, err
+		}
+		if projectID == "" {
+			return false, errors.New("qits-projects lists no project " + proj.Slug + " any more")
+		}
+		row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
+			ProjectSlug: proj.Slug,
+			ProjectID:   projectID,
+			AgentName:   name,
+		})
+	}
 	if isNoRows(err) {
 		id := uuid.Must(uuid.NewV7())
 		now := s.now()
@@ -322,7 +345,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			RepositoryID:      wrapper.RepositoryID,
 			RepositoryProject: repoProject,
 			RepositoryName:    repoName,
-			ProjectID:         ptr(proj.ID),
+			ProjectID:         ptr(projectID),
 			ProjectSlug:       ptr(proj.Slug),
 			AgentName:         ptr(name),
 			Surface:           ptr(surface),
@@ -335,7 +358,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			if uniqueViolation(err) {
 				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
 					ProjectSlug: proj.Slug,
-					ProjectID:   proj.ID,
+					ProjectID:   projectID,
 					AgentName:   name,
 				})
 			}
@@ -368,7 +391,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 	}
 
 	// Settle open claims against qits-projects before commissioning / syncing git-refs.
-	claimsChanged, err := s.settleStandingClaims(ctx, row, proj.ID, name)
+	claimsChanged, err := s.settleStandingClaims(ctx, row, proj.Slug, name)
 	if err != nil {
 		s.log().Warn("standing agent claim settle failed", "agent", row.ID, "project", proj.Slug, "name", name, "error", err)
 	}
@@ -407,8 +430,8 @@ func sameGitRefsJSON(stored *string, refs []string) bool {
 	return true
 }
 
-func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, projectID, agentName string) (bool, error) {
-	items, err := s.Projects.ListAssignedWork(ctx, projectID, agent.ID, agentName)
+func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, project, agentName string) (bool, error) {
+	items, err := s.Projects.ListAssignedWork(ctx, project, agent.ID, agentName)
 	if err != nil {
 		return false, err
 	}

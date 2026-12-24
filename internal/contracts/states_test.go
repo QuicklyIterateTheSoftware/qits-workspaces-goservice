@@ -804,7 +804,7 @@ func requestIn(t testing.TB, b *backend, state string) {
 }
 
 func (b *backend) adhocWrapper() {
-	b.life.Repos.Byid[adhocRepo] = lifecycle.RepositoryWithProject{ID: adhocRepo, Name: "contract-qits-contract-qits", ProjectID: projectID, MainBranch: "main"}
+	b.life.Repos.Byid[adhocRepo] = lifecycle.RepositoryWithProject{ID: adhocRepo, Name: "contract-qits-contract-qits", ProjectID: projectID, ProjectSlug: "contract-qits", MainBranch: "main"}
 }
 
 // adhocAgent is contractPerson's ad-hoc agent fox in a workspace with a lease in state, or with none.

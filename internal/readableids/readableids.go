@@ -52,7 +52,7 @@ const (
 // Projects is what the pass asks qits-projects. *agents.ProjectsClient is one.
 type Projects interface {
 	WorkItem(ctx context.Context, ref string) (agents.WorkItem, bool, error)
-	ListProjects(ctx context.Context) ([]agents.ProjectDecl, error)
+	ProjectSlug(ctx context.Context, id string) (string, error)
 }
 
 // DB is what the pass needs of the database. *db.Pool is one.
@@ -146,34 +146,34 @@ func (f *Filler) Pass(ctx context.Context) (more bool, _ error) {
 	return waits || items || repositories, err
 }
 
-// waits fills the slugs of the projects that hold waits. One question answers for all of them.
+// waits fills the slugs of the projects that hold waits.
 func (f *Filler) waits(ctx context.Context, q *store.Queries) (more bool, _ error) {
 	ids, err := q.ListWaitProjectsWithoutSlug(ctx)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return false, err
 	}
-	asked, cancel := context.WithTimeout(ctx, lookupLimit)
-	defer cancel()
-	listed, err := f.Projects.ListProjects(asked)
-	if err != nil {
-		f.failed["the project list"] = err
-		return false, nil
-	}
-	f.answers++
-	slugs := make(map[string]string, len(listed))
-	for _, p := range listed {
-		slugs[strings.ToLower(p.ID)] = strings.TrimSpace(p.Slug)
-	}
+	failures := 0
 	for _, id := range ids {
-		slug, found := slugs[id.String()]
+		slug, err := f.slug(ctx, id.String())
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		if err != nil {
+			f.failed["the project "+id.String()] = err
+			if failures++; failures == maxFailures {
+				break
+			}
+			continue
+		}
+		f.answers++
 		var n int64
 		switch {
-		case !found:
+		case slug == "":
 			n, err = q.MarkWaitProjectUnknown(ctx, store.MarkWaitProjectUnknownParams{ProjectID: id, At: f.now(), MaxRows: maxWaits})
 			if n > 0 {
-				f.Log.Info("qits-projects lists no such project; its waits get no slug", "project", id.String(), "waits", n)
+				f.Log.Info("qits-projects knows no such project; its waits get no slug", "project", id.String(), "waits", n)
 			}
-		case slug != "":
+		default:
 			n, err = q.FillWaitProjectSlug(ctx, store.FillWaitProjectSlugParams{ProjectID: id, Slug: slug, MaxRows: maxWaits})
 		}
 		if err != nil {
@@ -182,6 +182,12 @@ func (f *Filler) waits(ctx context.Context, q *store.Queries) (more bool, _ erro
 		more = more || n == maxWaits
 	}
 	return more, nil
+}
+
+func (f *Filler) slug(ctx context.Context, project string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupLimit)
+	defer cancel()
+	return f.Projects.ProjectSlug(ctx, project)
 }
 
 // skipped are the ids that failed a moment ago.

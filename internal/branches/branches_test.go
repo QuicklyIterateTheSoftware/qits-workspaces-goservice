@@ -802,17 +802,13 @@ func TestTheDeskSweepsOnlyItsOwnProjectsRepositories(t *testing.T) {
 		body["removed"].([]any)[0].(map[string]any)["repositoryName"] != "invoices" {
 		t.Fatalf("%d %v", code, body)
 	}
-	// Without the project's UUID no desk is let in, and everyone else's sweep works (qits-4950).
+	// Without the project's UUID every sweep works (qits-4950, qits-4964).
 	f.repos.ProjectsDown = true
-	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusForbidden {
-		t.Fatalf("a project that cannot be told: %d", code)
+	if code, _ := f.sweep(t, desk, true, nil); code != 200 {
+		t.Fatalf("a desk without the project's UUID: %d", code)
 	}
 	if code, body := f.sweep(t, f.admin, true, nil); code != 200 || !slices.Contains(removed(body), "merged-work") {
 		t.Fatalf("an admin without the project's UUID: %d %v", code, body)
-	}
-	f.repos.ProjectsDown = false
-	if code, _ := f.sweep(t, desk, true, nil); code != 200 {
-		t.Fatalf("the project is known again: %d", code)
 	}
 	f.repos.Down = true
 	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusForbidden {

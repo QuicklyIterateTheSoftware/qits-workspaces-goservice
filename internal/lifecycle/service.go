@@ -334,7 +334,7 @@ func (s *Service) LiveAgentIDs(ctx context.Context, rowID int64) ([]string, erro
 	return ids, nil
 }
 
-// ProjectOf is the project of a workspace row of any status, for the desk
+// ProjectOf is the slug of the project of a workspace row of any status, for the desk
 // binding: found = false when no such row exists, "" when the project
 // cannot be resolved.
 func (s *Service) ProjectOf(ctx context.Context, rowID int64) (string, bool, error) {
@@ -345,11 +345,11 @@ func (s *Service) ProjectOf(ctx context.Context, rowID int64) (string, bool, err
 	if err != nil {
 		return "", false, err
 	}
-	repo, found, err := s.Repositories.FindWithProject(ctx, row.Repository().Key())
+	repo, found, err := s.Repositories.Find(ctx, row.Repository().Key())
 	if err != nil || !found {
 		return "", true, nil
 	}
-	return repo.ProjectID, true, nil
+	return repo.ProjectSlug, true, nil
 }
 
 // --- the verbs ------------------------------------------------------------------------------

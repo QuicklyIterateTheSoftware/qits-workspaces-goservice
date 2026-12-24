@@ -132,7 +132,7 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 			return itemAway(ref, err)
 		case !found:
 			return badRequest("The agent " + a.Name + " names a work item that is not there: " + cut(ref, 100))
-		case !strings.EqualFold(item.ProjectID, project.id):
+		case !(projectRef{slug: workids.Slug(want.repository.RepositoryProject), id: project.id}).has(item.ProjectID, workids.Slug(item.ProjectSlug)):
 			return badRequest("The agent " + a.Name + " names a work item of another project: " + cut(ref, 100))
 		}
 		a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
@@ -171,11 +171,17 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if err := want.check(); err != nil {
 		return nil, err
 	}
-	repo, found, err := s.Repositories.FindWithProject(ctx, want.RepositoryID)
+	repo, found, err := s.Repositories.Find(ctx, want.RepositoryID)
 	if err != nil {
 		return nil, err
 	}
-	if !found || !strings.EqualFold(repo.ProjectID, projectID) {
+	of := ""
+	if found {
+		if of, err = s.projectSlug(ctx, projectID); err != nil {
+			return nil, err
+		}
+	}
+	if of == "" || repo.ProjectSlug != of {
 		return nil, badRequest("The repository " + want.RepositoryID + " is not one of the project's")
 	}
 	want.repository = repo.Ref()

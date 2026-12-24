@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 )
 
 // The HTTP clients against httptest peers: Java HttpAgentWaitingReporterTest,
-// HttpWaitSubjectResolverTest and ProjectSlugsTest, plus the events log's
+// HttpWaitSubjectResolverTest, plus the events log's
 // paging and the work item lookup.
 
 type call struct{ method, path, query, bearer, body string }
@@ -376,8 +377,6 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 			return 200, `{"id":"u-5","qualifiedId":"qits-5","archetype":"TICKET"}`
 		case "/projects/api/work/renamed":
 			return 200, `{"id":"qits-6","qualifiedId":"qits-6","archetype":"TICKET","projectSlug":"qits"}`
-		case "/projects/api/projects":
-			return 200, `{"entries":[{"project":{"id":"` + slugQits + `","slug":"qits"}},{"project":{"id":"` + slugOther + `","slug":"other"}}]}`
 		case "/projects/api/work/no-id":
 			return 200, `{"qualifiedId":"x"}`
 		case "/projects/api/work/broken":
@@ -391,7 +390,10 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 		}
 		return 404, ""
 	})
-	c := &ProjectsClient{URL: p.URL + "/"}
+	c := &ProjectsClient{URL: p.URL + "/", ProjectID: func(_ context.Context, slug string) (string, bool, error) {
+		id, ok := map[string]string{"qits": slugQits, "other": slugOther}[slug]
+		return id, ok, nil
+	}}
 	item, ok, err := c.FindWorkItem(t.Context(), "qits-1")
 	if err != nil || !ok {
 		t.Fatal(err)
@@ -431,7 +433,7 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 	}
 }
 
-// --- ProjectSlugsTest ---
+// --- the project of an event ---
 
 const (
 	slugQits  = "8273c743-e0bb-4d93-90d4-391aa10d9151"
@@ -440,82 +442,10 @@ const (
 
 var slugT0 = time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 
-type slugPeer struct {
-	*peer
-	mu      sync.Mutex
-	listed  map[string]string
-	failing bool
-}
-
-func newSlugs(t *testing.T) (*ProjectsClient, *slugPeer, *time.Time) {
-	s := &slugPeer{listed: map[string]string{slugQits: "qits"}}
-	s.peer = servePeer(t, func(*http.Request) (int, string) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.failing {
-			return 503, ""
-		}
-		var entries []string
-		for id, slug := range s.listed {
-			entries = append(entries, fmt.Sprintf(`{"project":{"id":%q,"slug":%q}}`, id, slug))
-		}
-		return 200, `{"entries":[null,{"project":null},{"project":{"id":"x","slug":" "}},` + strings.Join(entries, ",") + `]}`
-	})
-	now := slugT0
-	return &ProjectsClient{URL: s.URL, Now: func() time.Time { return now }}, s, &now
-}
-
-func (s *slugPeer) set(id, slug string) { s.mu.Lock(); s.listed[id] = slug; s.mu.Unlock() }
-func (s *slugPeer) fail(f bool)         { s.mu.Lock(); s.failing = f; s.mu.Unlock() }
-
-func TestAProjectIDIsNamedByItsSlugAndTheListIsKept(t *testing.T) {
-	c, s, _ := newSlugs(t)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
-	pEq(t, c.ProjectSlug(t.Context(), strings.ToUpper(slugQits)), "qits")
-	pEq(t, len(s.all()), 1)
-	pEq(t, s.all()[0].path, "/projects/api/projects")
-}
-
-func TestAValueThatIsNotAUUIDGoesOutUnchangedAndUnasked(t *testing.T) {
-	c, s, _ := newSlugs(t)
-	pEq(t, c.ProjectSlug(t.Context(), "qits"), "qits")
-	pEq(t, c.ProjectSlug(t.Context(), ""), "")
-	pEq(t, len(s.all()), 0)
-}
-
-func TestAnUnknownIDIsAskedAgainAtMostOnceAMinute(t *testing.T) {
-	c, s, now := newSlugs(t)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
-	s.set(slugOther, "telemetry")
-	pEq(t, c.ProjectSlug(t.Context(), slugOther), slugOther)
-	pEq(t, len(s.all()), 1)
-	*now = slugT0.Add(time.Minute + time.Second)
-	pEq(t, c.ProjectSlug(t.Context(), slugOther), "telemetry")
-	pEq(t, len(s.all()), 2)
-}
-
-func TestARenamedSlugShowsOnceTheListIsOld(t *testing.T) {
-	c, s, now := newSlugs(t)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
-	s.set(slugQits, "qits-renamed")
-	*now = slugT0.Add(15*time.Minute - time.Second)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
-	*now = slugT0.Add(15*time.Minute + time.Second)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits-renamed")
-}
-
-func TestAnOutageKeepsTheIDAndTheLastListWhileItLasts(t *testing.T) {
-	c, s, now := newSlugs(t)
-	s.fail(true)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), slugQits)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), slugQits)
-	pEq(t, len(s.all()), 1)
-	s.fail(false)
-	*now = slugT0.Add(time.Minute + time.Second)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
-	s.fail(true)
-	*now = slugT0.Add(16*time.Minute + 2*time.Second)
-	pEq(t, c.ProjectSlug(t.Context(), slugQits), "qits")
+func TestAProjectIsNamedByItsSlugOrStaysAsItIs(t *testing.T) {
+	pEq(t, (&ProjectsClient{}).ProjectSlug(t.Context(), "p-1"), "p-1")
+	c := &ProjectsClient{Slug: func(_ context.Context, id string) string { return "slug of " + id }}
+	pEq(t, c.ProjectSlug(t.Context(), "p-1"), "slug of p-1")
 }
 
 // --- the events log (Java HttpRecentEvents) ---

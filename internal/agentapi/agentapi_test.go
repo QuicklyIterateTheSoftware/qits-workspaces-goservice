@@ -391,8 +391,11 @@ func (f *fakeProjects) Block(context.Context, string, string) (string, error) {
 func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
 	return f.repos, nil
 }
-func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
-	return map[string]string{projectID: "contract-qits"}, nil
+func (f *fakeProjects) ProjectSlug(_ context.Context, id string) (string, error) {
+	return map[string]string{projectID: "qits"}[id], nil
+}
+func (f *fakeProjects) ProjectID(_ context.Context, slug string) (string, bool, error) {
+	return projectID, slug == "qits", nil
 }
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	return f.decls, nil

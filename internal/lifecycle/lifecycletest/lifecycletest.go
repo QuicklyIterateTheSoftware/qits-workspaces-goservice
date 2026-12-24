@@ -4,6 +4,7 @@
 package lifecycletest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -352,10 +353,15 @@ type Repos struct {
 	Down bool
 	// ProjectsDown: qits-projects alone does not answer, and nothing it said is held.
 	ProjectsDown bool
+	// Slug is the project's slug that Find says of a repository without one; "" says SlugOf's.
+	Slug string
 }
 
 func (f *Repos) Find(ctx context.Context, key string) (lifecycle.Repository, bool, error) {
 	r, found, err := f.find(key)
+	if r.ProjectSlug == "" {
+		r.ProjectSlug = cmp.Or(f.Slug, SlugOf(r.ProjectID))
+	}
 	return r.Repository, found, err
 }
 
@@ -385,6 +391,18 @@ func (f *Repos) find(key string) (none lifecycle.RepositoryWithProject, _ bool, 
 	}
 	r, ok := f.Byid[key]
 	return r, ok, nil
+}
+
+// SlugOf is the slug of the project with this UUID, for a repository that Find reads without one, and
+// for a caller's token (apitest.Gate).
+func SlugOf(projectID string) string {
+	switch projectID {
+	case "":
+		return ""
+	case ProjectID:
+		return "billing"
+	}
+	return "p-" + projectID[max(0, len(projectID)-12):]
 }
 
 // Daemons is a fake daemon registry and agent daemon.

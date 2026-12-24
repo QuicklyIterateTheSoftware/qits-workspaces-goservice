@@ -86,7 +86,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 		projects: newProjects(),
 		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"},
-			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
+			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", ProjectSlug: "ledger", MainBranch: "main"},
 		}}}
 	e.life = &fakeLife{q: e.q}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -633,7 +633,7 @@ func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, project string,
 	return lifecycle.Token{ID: "tok-" + agentID + n, Value: "secret-" + agentID + n, Subject: "agent-" + agentID}, nil
 }
 
-func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name string, gitRefs []string) (lifecycle.Token, error) {
+func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, project, name string, gitRefs []string) (lifecycle.Token, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
@@ -644,6 +644,7 @@ func (f *fakeTokens) CommissionStandingAgent(_ context.Context, slug, _, name st
 	}
 	key := slug + "-" + name
 	f.minted[key] = append([]string(nil), gitRefs...)
+	f.projects = append(f.projects, project)
 	return lifecycle.Token{ID: "tok-sa-" + key, Value: "secret-sa-" + key + f.nth(key), Subject: "tok-project-agent-" + key}, nil
 }
 
@@ -712,6 +713,10 @@ type fakeProjects struct {
 	repos    []lifecycle.Repository
 	assigned map[string][]agents.WorkItem
 	workErr  error // what ListAssignedWork fails with
+	// slugs are the projects' slugs by their UUIDs; slugsDown: they cannot be told, either way.
+	slugs      map[string]string
+	slugsDown  bool
+	slugsAsked int
 }
 
 type waitingReport struct {
@@ -719,7 +724,10 @@ type waitingReport struct {
 	agents.Waiting
 }
 
-func newProjects() *fakeProjects { return &fakeProjects{items: map[string]agents.WorkItem{}} }
+func newProjects() *fakeProjects {
+	return &fakeProjects{items: map[string]agents.WorkItem{},
+		slugs: map[string]string{projectID: "qits", "00000000-0000-4000-8000-0000000000ff": "ledger"}}
+}
 
 func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
 	f.mu.Lock()
@@ -757,8 +765,28 @@ func (f *fakeProjects) Repositories(_ context.Context, project string) ([]lifecy
 	return slices.Clone(f.repos), nil
 }
 
-func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
-	return map[string]string{projectID: "qits"}, nil
+func (f *fakeProjects) ProjectSlug(_ context.Context, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slugsAsked++
+	if f.slugsDown {
+		return "", errors.New("qits-projects did not answer")
+	}
+	return f.slugs[strings.ToLower(id)], nil
+}
+
+func (f *fakeProjects) ProjectID(_ context.Context, slug string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.slugsDown {
+		return "", false, errors.New("qits-projects did not answer")
+	}
+	for id, s := range f.slugs {
+		if s == slug {
+			return id, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
