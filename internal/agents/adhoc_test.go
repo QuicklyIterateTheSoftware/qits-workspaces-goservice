@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +192,60 @@ func TestAnAdhocNameIsUniqueInItsProject(t *testing.T) {
 	}
 	if err := create("fox"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// answeringProjects is qits-projects with the real client for its work items.
+type answeringProjects struct {
+	*fakeProjects
+	client *agents.ProjectsClient
+}
+
+func (p answeringProjects) WorkItem(ctx context.Context, ref string) (agents.WorkItem, bool, error) {
+	return p.client.WorkItem(ctx, ref)
+}
+
+// An ad-hoc agent may have an item of its own project only: whichever id the project and the item are
+// named by, and whichever id of the project qits-projects answers (qits-4935).
+func TestAnAdhocAgentsItemIsOfItsProjectByEitherID(t *testing.T) {
+	const elsewhere = "00000000-0000-4000-8000-0000000000ef"
+	for name, project := range map[string]func(id, slug string) string{
+		"both":           func(id, slug string) string { return `"projectId":"` + id + `","projectSlug":"` + slug + `"` },
+		"the slug alone": func(_, slug string) string { return `"projectSlug":"` + slug + `"` },
+	} {
+		t.Run("qits-projects answers "+name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/projects/api/projects":
+					_, _ = w.Write([]byte(`{"entries":[{"project":{"id":"` + projectID + `","slug":"qits"}},{"project":{"id":"` + elsewhere + `","slug":"other"}}]}`))
+				case "/projects/api/work/qits-101", "/projects/api/work/" + adhocItem.ID:
+					_, _ = w.Write([]byte(`{"id":"` + adhocItem.ID + `","qualifiedId":"qits-101","archetype":"TICKET","status":"READY",` + project(projectID, "qits") + `}`))
+				case "/projects/api/work/other-101", "/projects/api/work/" + elsewhere:
+					_, _ = w.Write([]byte(`{"id":"` + elsewhere + `","qualifiedId":"other-101","archetype":"TICKET","status":"READY",` + project(elsewhere, "other") + `}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			e := newEnvWith(t, func(s *agents.Service) {
+				adhocProject(s)
+				s.Projects = answeringProjects{s.Projects.(*fakeProjects), &agents.ProjectsClient{URL: srv.URL}}
+			})
+			n := 0
+			for _, of := range []string{"qits", projectID} {
+				for _, item := range []string{"qits-101", adhocItem.ID} {
+					n++
+					a := e.adhoc(fmt.Sprintf("fox%d", n), func(r *agents.AdhocRequest) { r.ProjectID, r.WorkID = of, item })
+					if row := e.row(a.AgentID); deref(row.TicketID) != adhocItem.ID || deref(row.EntityID) != "qits-101" || deref(row.ProjectID) != projectID {
+						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), deref(row.ProjectID))
+					}
+				}
+				for _, item := range []string{"other-101", elsewhere} {
+					_, err := e.svc.CreateAdhoc(t.Context(), agents.AdhocRequest{Leader: alice, By: "alice", ProjectID: of, Name: "owl", WorkID: item})
+					refusal(t, err, 400)
+				}
+			}
+		})
 	}
 }
 

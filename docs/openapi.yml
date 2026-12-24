@@ -50,8 +50,12 @@ components:
           description: The repository's name. Left out while it cannot be looked up.
         workId:
           type: string
+          description: The work item's technical id; entityId is its readable one.
         entityId:
           type: [string, "null"]
+          description: >-
+            The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null when
+            it could not be told then: such an agent is known by workId alone.
         epicId:
           type: [string, "null"]
         wrapperBranch:

@@ -71,14 +71,17 @@ type AgentDto struct {
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
-	RepositoryName string        `json:"repositoryName,omitempty"`
-	WorkID         string        `json:"workId"`
-	EntityID       *string       `json:"entityId"`
-	EpicID         *string       `json:"epicId"`
-	WrapperBranch  string        `json:"wrapperBranch"`
-	Branches       []Branch      `json:"branches"`
-	State          AgentState    `json:"state"`
-	RunState       AgentRunState `json:"runState"`
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The work item's technical id; entityId is its readable one.
+	WorkID string `json:"workId"`
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
+	// when it could not be told then: such an agent is known by workId alone.
+	EntityID      *string       `json:"entityId"`
+	EpicID        *string       `json:"epicId"`
+	WrapperBranch string        `json:"wrapperBranch"`
+	Branches      []Branch      `json:"branches"`
+	State         AgentState    `json:"state"`
+	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
 	Admin          bool                `json:"admin"`
@@ -128,14 +131,17 @@ type AdhocAgentDto struct {
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
-	RepositoryName string        `json:"repositoryName,omitempty"`
-	WorkID         string        `json:"workId"`
-	EntityID       *string       `json:"entityId"`
-	EpicID         *string       `json:"epicId"`
-	WrapperBranch  string        `json:"wrapperBranch"`
-	Branches       []Branch      `json:"branches"`
-	State          AgentState    `json:"state"`
-	RunState       AgentRunState `json:"runState"`
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The work item's technical id; entityId is its readable one.
+	WorkID string `json:"workId"`
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
+	// when it could not be told then: such an agent is known by workId alone.
+	EntityID      *string       `json:"entityId"`
+	EpicID        *string       `json:"epicId"`
+	WrapperBranch string        `json:"wrapperBranch"`
+	Branches      []Branch      `json:"branches"`
+	State         AgentState    `json:"state"`
+	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
 	Admin          bool                `json:"admin"`
@@ -1407,14 +1413,17 @@ type RenewedToken struct {
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
-	RepositoryName string        `json:"repositoryName,omitempty"`
-	WorkID         string        `json:"workId"`
-	EntityID       *string       `json:"entityId"`
-	EpicID         *string       `json:"epicId"`
-	WrapperBranch  string        `json:"wrapperBranch"`
-	Branches       []Branch      `json:"branches"`
-	State          AgentState    `json:"state"`
-	RunState       AgentRunState `json:"runState"`
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The work item's technical id; entityId is its readable one.
+	WorkID string `json:"workId"`
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
+	// when it could not be told then: such an agent is known by workId alone.
+	EntityID      *string       `json:"entityId"`
+	EpicID        *string       `json:"epicId"`
+	WrapperBranch string        `json:"wrapperBranch"`
+	Branches      []Branch      `json:"branches"`
+	State         AgentState    `json:"state"`
+	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
 	Admin          bool                `json:"admin"`
