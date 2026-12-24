@@ -88,7 +88,7 @@ func (e *env) moves() func(from, to who) {
 		e.t.Helper()
 		n++
 		at = at.Add(time.Second)
-		body := map[string]any{"entityId": "ent-1", "projectId": projectID, "number": 100, "qualifiedId": "qits-100",
+		body := map[string]any{"entityId": "01a250f3-0000-7000-8000-0000000e0001", "projectId": projectID, "number": 100, "qualifiedId": "qits-100",
 			"archetype": "TICKET", "title": "Do thing", "changedBy": "alice", "changedByName": "Alice", "assignedAt": at}
 		for k, v := range from.fields("previousAssignee", "previousAssigneeType", "previousAssigneeId") {
 			body[k] = v
@@ -187,12 +187,12 @@ func TestCommentsAndBlocksFollowTheHolderByID(t *testing.T) {
 			t.Fatal(err)
 		}
 		n++
-		if err := e.svc.OnStandingEntityCommented(ctx, fmt.Sprintf("ev-c-%d", n), agents.EntityCommentedEvent{EntityID: "ent-1",
+		if err := e.svc.OnStandingEntityCommented(ctx, fmt.Sprintf("ev-c-%d", n), agents.EntityCommentedEvent{EntityID: "01a250f3-0000-7000-8000-0000000e0001",
 			ProjectID: projectID, QualifiedID: "qits-100", Author: "bob", ChangedBy: ptr("bob")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.svc.OnStandingEntityBlockChanged(ctx, fmt.Sprintf("ev-b-%d", n), agents.EntityBlockChangedEvent{EntityID: "dep-1",
-			ProjectID: projectID, QualifiedID: "qits-50", Blocked: true, ChangedBy: ptr("bob"), NeededBy: []string{"ent-1"}}); err != nil {
+		if err := e.svc.OnStandingEntityBlockChanged(ctx, fmt.Sprintf("ev-b-%d", n), agents.EntityBlockChangedEvent{EntityID: "01a250f3-0000-7000-8000-0000000d0001",
+			ProjectID: projectID, QualifiedID: "qits-50", Blocked: true, ChangedBy: ptr("bob"), NeededBy: []string{"01a250f3-0000-7000-8000-0000000e0001"}}); err != nil {
 			t.Fatal(err)
 		}
 		a, err := e.q.GetAgent(ctx, dev.ID)

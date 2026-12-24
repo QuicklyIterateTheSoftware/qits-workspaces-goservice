@@ -118,7 +118,7 @@ func TestTheTurnSaysWhoTookTheItem(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, id, dev := holding(t)
-			e.movedItem("ev-1", "ent-1", dev, c.to, c.extra)
+			e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, c.to, c.extra)
 			e.wantPending(id, c.want)
 		})
 	}
@@ -127,11 +127,11 @@ func TestTheTurnSaysWhoTookTheItem(t *testing.T) {
 // The claim goes as before, and the turn does not depend on it.
 func TestTheClaimIsReleasedWithTheTurn(t *testing.T) {
 	e, id, dev := holding(t)
-	e.movedItem("ev-1", "ent-1", nobody, dev, nil)
+	e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", nobody, dev, nil)
 	if len(e.held(uuid.MustParse(id))) != 1 {
 		t.Fatal("no claim")
 	}
-	e.movedItem("ev-2", "ent-1", dev, toBob, nil)
+	e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 	if got := e.held(uuid.MustParse(id)); len(got) != 0 {
 		t.Fatalf("the agent still holds %v", got)
 	}
@@ -149,24 +149,24 @@ func TestNoTurnForAnItemThatMovedAway(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, id, dev := holding(t)
-			e.movedItem("ev-1", "ent-1", dev, toBob, extra)
+			e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, extra)
 			e.wantPending(id, "")
 		})
 	}
 	t.Run("removed", func(t *testing.T) {
 		e, id, dev := holding(t)
 		e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentRemoved })
-		e.movedItem("ev-1", "ent-1", dev, toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 		e.wantPending(id, "")
 	})
 	t.Run("another holder's", func(t *testing.T) {
 		e, id, _ := holding(t)
-		e.movedItem("ev-1", "ent-1", agentWho("developer", uuid.NewString()), toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", agentWho("developer", uuid.NewString()), toBob, nil)
 		e.wantPending(id, "")
 	})
 	t.Run("the same holder by another name", func(t *testing.T) {
 		e, id, dev := holding(t)
-		e.movedItem("ev-1", "ent-1", dev, agentWho("dev", id), nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, agentWho("dev", id), nil)
 		if got := deref(e.row(id).PendingText); strings.Contains(got, "stop working") {
 			t.Fatalf("told %q", got)
 		}
@@ -185,8 +185,8 @@ func TestALateMoveIsJudgedByTheItemAsItIsNow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, id, dev := holding(t)
-			e.itemNow("ent-1", c.status, c.holder(dev))
-			e.movedItem("ev-1", "ent-1", dev, toBob, nil)
+			e.itemNow("01a250f3-0000-7000-8000-0000000e0001", c.status, c.holder(dev))
+			e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 			e.wantPending(id, c.want)
 		})
 	}
@@ -195,7 +195,7 @@ func TestALateMoveIsJudgedByTheItemAsItIsNow(t *testing.T) {
 		e.projects.mu.Lock()
 		e.projects.down = true
 		e.projects.mu.Unlock()
-		e.movedItem("ev-1", "ent-1", dev, toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 		e.wantPending(id, aliceTo)
 	})
 }
@@ -203,11 +203,11 @@ func TestALateMoveIsJudgedByTheItemAsItIsNow(t *testing.T) {
 func TestAMoveDeliveredTwiceGivesOneTurn(t *testing.T) {
 	e, id, dev := holding(t)
 	for range 2 {
-		e.movedItem("ev-1", "ent-1", dev, toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 	}
 	e.wantPending(id, aliceTo)
 	// A second move is another turn.
-	e.movedItem("ev-2", "ent-1", dev, toBob, nil)
+	e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 	e.wantPending(id, aliceTo+"\n\n"+aliceTo)
 }
 
@@ -215,7 +215,7 @@ func TestAMoveDeliveredTwiceGivesOneTurn(t *testing.T) {
 // the turn, once.
 func TestATurnThatFailedIsGivenAtTheNextDelivery(t *testing.T) {
 	e, id, dev := holding(t)
-	e.movedItem("ev-1", "ent-1", nobody, dev, nil)
+	e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", nobody, dev, nil)
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
 	exec := func(q string) {
 		t.Helper()
@@ -232,7 +232,7 @@ func TestATurnThatFailedIsGivenAtTheNextDelivery(t *testing.T) {
 		t.Fatal("the holder's token has no refs")
 	}
 	exec("alter table standing_agent_notice rename to standing_agent_notice_away")
-	if err := e.tryMove("ev-2", "ent-1", dev, toBob, nil); err == nil {
+	if err := e.tryMove("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil); err == nil {
 		t.Fatal("a turn that failed is no error")
 	}
 	if len(e.held(uuid.MustParse(id))) != 0 {
@@ -243,7 +243,7 @@ func TestATurnThatFailedIsGivenAtTheNextDelivery(t *testing.T) {
 	}
 	exec("alter table standing_agent_notice_away rename to standing_agent_notice")
 	for range 2 {
-		e.movedItem("ev-2", "ent-1", dev, toBob, nil)
+		e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 	}
 	e.wantPending(id, aliceTo)
 }
@@ -252,7 +252,7 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 	e := newAdhocEnv(t)
 	a := e.runningAdhoc("fox")
 	fox := agentWho("fox", a.AgentID)
-	e.movedItem("ev-1", "ent-1", fox, toBob, nil)
+	e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", fox, toBob, nil)
 	e.pass()
 	if said := strings.Join(e.daemon.turns(), "\n"); strings.Count(said, aliceTo) != 1 {
 		t.Fatalf("turns %q", said)
@@ -265,7 +265,7 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 	e.setAgent(a.AgentID, func(a *store.AgentWorktree) {
 		a.PendingText, a.SaidID, a.SaidText, a.SaidAt, a.SaidFirstAt = nil, nil, nil, nil, nil
 	})
-	e.movedItem("ev-2", "ent-2", fox, nobody, nil)
+	e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0002", fox, nobody, nil)
 	e.pass()
 	e.wantPending(a.AgentID, "(Alice has unassigned qits-100 from you"+stopWorking)
 	if got := e.row(a.AgentID); got.RunState != store.RunStopped {
@@ -277,11 +277,11 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 
 func TestADispatchedAgentIsToldOnceThatItsItemWasTaken(t *testing.T) {
 	e := newEnv(t)
-	id, slot := e.placed("w-1", "go")
+	id, slot := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
 	e.frame(slot, id, agents.ActivityIdle, "Stop", nil)
-	was := agentWho("w-1", id)
+	was := agentWho("01a250f3-0000-7000-8000-0000000a0001", id)
 	for range 2 {
-		e.movedItem("ev-1", "w-1", was, toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", was, toBob, nil)
 		e.pass()
 	}
 	if said := strings.Join(e.daemon.turns(), "\n"); strings.Count(said, aliceTo) != 1 {
@@ -294,39 +294,39 @@ func TestADispatchedAgentIsToldOnceThatItsItemWasTaken(t *testing.T) {
 
 func TestADispatchedAgentIsTheHolderByItsID(t *testing.T) {
 	e := newEnv(t)
-	id, subject := e.stoppedAgent("w-1")
-	other, _ := e.stoppedAgent("w-2")
+	id, subject := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0001")
+	other, _ := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0002")
 	for i, c := range []struct {
 		from, to who
 		told     bool
 	}{
-		{agentWho("w-1", id), toBob, true},
+		{agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, true},
 		{who{name: subject}, toBob, true},
 		{who{name: "bob"}, nobody, false},
 		{nobody, toBob, false},
-		{who{"w-1", "USER", id}, toBob, false},
-		{who{"w-1", "AGENT", "no id"}, toBob, false},
-		{agentWho("w-1", uuid.NewString()), toBob, false},
-		{agentWho("w-1", id), agentWho("w-1", strings.ToUpper(id)), false},
+		{who{"01a250f3-0000-7000-8000-0000000a0001", "USER", id}, toBob, false},
+		{who{"01a250f3-0000-7000-8000-0000000a0001", "AGENT", "no id"}, toBob, false},
+		{agentWho("01a250f3-0000-7000-8000-0000000a0001", uuid.NewString()), toBob, false},
+		{agentWho("01a250f3-0000-7000-8000-0000000a0001", id), agentWho("01a250f3-0000-7000-8000-0000000a0001", strings.ToUpper(id)), false},
 	} {
 		e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
-		e.movedItem(uuid.NewString(), "w-1", c.from, c.to, nil)
+		e.movedItem(uuid.NewString(), "01a250f3-0000-7000-8000-0000000a0001", c.from, c.to, nil)
 		if got := deref(e.row(id).PendingText); (got != "") != c.told {
 			t.Errorf("%d: told %q, want told %v", i, got, c.told)
 		}
 	}
 	e.wantPending(other, "")
 	// Its own change, and an item at an end.
-	e.movedItem("ev-own", "w-1", agentWho("w-1", id), nobody, map[string]any{"changedBy": subject})
-	e.movedItem("ev-end", "w-1", agentWho("w-1", id), nobody, map[string]any{"status": "VERIFIED"})
+	e.movedItem("ev-own", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), nobody, map[string]any{"changedBy": subject})
+	e.movedItem("ev-end", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), nobody, map[string]any{"status": "VERIFIED"})
 	e.wantPending(id, "")
 }
 
 func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 	t.Run("stopped", func(t *testing.T) {
 		e := newEnv(t)
-		id, _ := e.stoppedAgent("w-1")
-		e.movedItem("ev-1", "w-1", agentWho("w-1", id), toBob, nil)
+		id, _ := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0001")
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 		e.pass()
 		e.wantPending(id, aliceTo) // for its next start
 		if a := e.row(id); a.RunState != store.RunStopped || a.State != store.AgentActive {
@@ -336,14 +336,14 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 	for _, runtime := range []string{store.RuntimeStopped, store.RuntimeFailed} {
 		t.Run("its workspace "+runtime, func(t *testing.T) {
 			e := newEnv(t)
-			id, slot := e.placed("w-1", "go")
+			id, slot := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
 			e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
 			e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = runtime, nil })
 			e.daemon.setLive(slot, false)
 			e.svc.Listener().DaemonDisconnected(slot)
 			e.idle()
 			before := e.starts(slot)
-			e.movedItem("ev-1", "w-1", agentWho("w-1", id), toBob, nil)
+			e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 			e.pass()
 			if n := e.starts(slot); n != before {
 				t.Fatalf("the workspace was started %d time(s)", n-before)
@@ -356,18 +356,18 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 	t.Run("queued", func(t *testing.T) {
 		e := newEnv(t)
 		e.leaseWaits()
-		id := e.dispatch("w-1", "go").Agent.AgentID
+		id := e.dispatch("01a250f3-0000-7000-8000-0000000a0001", "go").Agent.AgentID
 		if a := e.row(id); a.RunState != store.RunQueued {
 			t.Fatalf("the agent is %s", a.RunState)
 		}
-		e.movedItem("ev-1", "w-1", agentWho("w-1", id), toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 		e.wantPending(id, "go\n\n"+aliceTo) // part of its first turn
 	})
 	t.Run("obsolete", func(t *testing.T) {
 		e := newEnv(t)
-		id, _ := e.stoppedAgent("w-1")
+		id, _ := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0001")
 		e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
-		e.movedItem("ev-1", "w-1", agentWho("w-1", id), toBob, nil)
+		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 		e.wantPending(id, "")
 	})
 }
@@ -375,14 +375,14 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 // The waits an agent declared stay open when its item is taken.
 func TestATakenItemLeavesItsWaitsOpen(t *testing.T) {
 	e := newEnv(t)
-	id, _ := e.stoppedAgent("w-1")
+	id, _ := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0001")
 	agent := uuid.MustParse(id)
 	expires := time.Now().Add(time.Hour)
 	if _, err := e.q.InsertWait(context.Background(), store.InsertWaitParams{ID: uuid.New(), AgentID: &agent, Label: "the build",
 		EventName: ptr("EntityTransitioned"), CreatedAt: time.Now(), ExpiresAt: &expires, WaiterSubject: ptr("tok")}); err != nil {
 		t.Fatal(err)
 	}
-	e.movedItem("ev-1", "w-1", agentWho("w-1", id), toBob, nil)
+	e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 	e.pass()
 	if n, err := e.q.CountOpenWaitsOfAgent(context.Background(), agent); err != nil || n != 1 {
 		t.Fatalf("%d open waits, %v", n, err)
@@ -397,8 +397,8 @@ func TestAnAgentIsNotNudgedToCarryOnWithATakenItem(t *testing.T) {
 		nudged bool
 	}{
 		"a user's":                    {func(string) who { return toBob }, false, false},
-		"another agent's":             {func(string) who { return agentWho("w-1", uuid.NewString()) }, false, false},
-		"its own":                     {func(id string) who { return agentWho("w-1", strings.ToUpper(id)) }, false, true},
+		"another agent's":             {func(string) who { return agentWho("01a250f3-0000-7000-8000-0000000a0001", uuid.NewString()) }, false, false},
+		"its own":                     {func(id string) who { return agentWho("01a250f3-0000-7000-8000-0000000a0001", strings.ToUpper(id)) }, false, true},
 		"nobody's":                    {func(string) who { return nobody }, false, true},
 		"an old name's":               {func(string) who { return who{name: "claude-workstation"} }, false, true},
 		"a type's without an id":      {func(string) who { return who{"bob", "USER", ""} }, false, true},
@@ -406,15 +406,15 @@ func TestAnAgentIsNotNudgedToCarryOnWithATakenItem(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			id, _ := e.placed("w-1", "go")
-			e.itemNow("w-1", "IMPLEMENTING", c.holder(id))
+			id, _ := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
+			e.itemNow("01a250f3-0000-7000-8000-0000000a0001", "IMPLEMENTING", c.holder(id))
 			e.projects.mu.Lock()
 			e.projects.down = c.away
 			e.projects.mu.Unlock()
 			e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
 			e.quiet(id, time.Hour)
 			e.pass()
-			if got := slices.Contains(e.daemon.turns(), agents.NudgeText("w-1")); got != c.nudged || (e.row(id).NudgeCount == 1) != c.nudged {
+			if got := slices.Contains(e.daemon.turns(), agents.NudgeText("01a250f3-0000-7000-8000-0000000a0001")); got != c.nudged || (e.row(id).NudgeCount == 1) != c.nudged {
 				t.Fatalf("nudged %v, count %d, want %v", got, e.row(id).NudgeCount, c.nudged)
 			}
 		})
@@ -422,15 +422,15 @@ func TestAnAgentIsNotNudgedToCarryOnWithATakenItem(t *testing.T) {
 	// The nudge about its own block says nothing of carrying on.
 	t.Run("a user's, blocked by the agent", func(t *testing.T) {
 		e := newEnv(t)
-		id, _ := e.placed("w-1", "go")
-		e.itemNow("w-1", "IMPLEMENTING", toBob)
+		id, _ := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
+		e.itemNow("01a250f3-0000-7000-8000-0000000a0001", "IMPLEMENTING", toBob)
 		e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
-		if _, err := e.svc.MarkBlocked(context.Background(), "w-1", true, ptr("EXPLICIT"), e.row(id).CommissionedTokenSubject); err != nil {
+		if _, err := e.svc.MarkBlocked(context.Background(), "01a250f3-0000-7000-8000-0000000a0001", true, ptr("EXPLICIT"), e.row(id).CommissionedTokenSubject); err != nil {
 			t.Fatal(err)
 		}
 		e.quiet(id, time.Hour)
 		e.pass()
-		if !slices.Contains(e.daemon.turns(), agents.SelfBlockedNudgeText("w-1")) {
+		if !slices.Contains(e.daemon.turns(), agents.SelfBlockedNudgeText("01a250f3-0000-7000-8000-0000000a0001")) {
 			t.Fatalf("turns %v", e.daemon.turns())
 		}
 	})
@@ -449,12 +449,12 @@ func TestTheRefsFollowTheItemAlthoughTheNewHoldersTurnFailed(t *testing.T) {
 	e.setAgent(row.ID.String(), func(a *store.AgentWorktree) {
 		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken = ptr("tok-arch"), ptr("arch"), ptr("secret")
 	})
-	e.movedItem("ev-1", "ent-1", nobody, dev, nil)
+	e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", nobody, dev, nil)
 	if _, err := e.db.Exec(ctx, "alter table standing_agent_notice rename to standing_agent_notice_away"); err != nil {
 		t.Fatal(err)
 	}
 	// The architect is first in the roster, so its failure comes before the developer's claim is released.
-	if err := e.tryMove("ev-2", "ent-1", dev, agentWho("architect", row.ID.String()), nil); err == nil {
+	if err := e.tryMove("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, agentWho("architect", row.ID.String()), nil); err == nil {
 		t.Fatal("a turn that failed is no error")
 	}
 	e.tokens.mu.Lock()

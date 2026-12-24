@@ -470,7 +470,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 	// 1. EntityAssigned opens claim, syncs git-refs, queues ASSIGNED turn.
 	assignAt := now.Add(time.Second)
 	if err := e.svc.OnStandingEntityAssigned(ctx, "ev-assign-1", agents.EntityAssignedEvent{
-		EntityID: "ent-1", ProjectID: projectID, Number: 100, QualifiedID: "qits-100",
+		EntityID: "01a250f3-0000-7000-8000-0000000e0001", ProjectID: projectID, Number: 100, QualifiedID: "qits-100",
 		Archetype: "TICKET", Title: "Do thing", Assignee: ptr("developer"),
 		ChangedBy: ptr("alice"), ChangedByName: ptr("Alice"), AssignedAt: &assignAt,
 	}, assignAt); err != nil {
@@ -495,14 +495,14 @@ func TestStandingOperationalEvents(t *testing.T) {
 	assigned := func(id, assignee string) {
 		t.Helper()
 		if err := standing.Handle(ctx, nil, eventstream.Frame{ID: id, Name: agents.NameEntityAssigned, OccurredAt: assignAt.Add(time.Millisecond),
-			Payload: `{"entityId":"ent-1","projectId":"` + projectID + `","number":100,"qualifiedId":"qits-100","changedBy":"tok-project-agent-qits-developer","previousAssignee":"developer"` +
+			Payload: `{"entityId":"01a250f3-0000-7000-8000-0000000e0001","projectId":"` + projectID + `","number":100,"qualifiedId":"qits-100","changedBy":"tok-project-agent-qits-developer","previousAssignee":"developer"` +
 				assignee + `}`}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	open := func() int {
 		t.Helper()
-		claims, err := e.q.ListOpenStandingClaimsByEntity(ctx, "ent-1")
+		claims, err := e.q.ListOpenStandingClaimsByEntity(ctx, "01a250f3-0000-7000-8000-0000000e0001")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +537,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 
 	// Self-assignment opens claim silently.
 	if err := e.svc.OnStandingEntityAssigned(ctx, "ev-assign-self", agents.EntityAssignedEvent{
-		EntityID: "ent-2", ProjectID: projectID, Number: 101, QualifiedID: "qits-101",
+		EntityID: "01a250f3-0000-7000-8000-0000000e0002", ProjectID: projectID, Number: 101, QualifiedID: "qits-101",
 		Archetype: "EPIC", Title: "Self epic", Assignee: ptr("developer"),
 		ChangedBy: sa.CommissionedTokenSubject, AssignedAt: ptr(assignAt.Add(time.Second)),
 	}, assignAt.Add(time.Second)); err != nil {
@@ -550,7 +550,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 
 	// 2. EntityCommented appends (never overwrites) and deduplicates redelivery.
 	evComment := agents.EntityCommentedEvent{
-		EntityID: "ent-1", ProjectID: projectID, Number: 100, QualifiedID: "qits-100",
+		EntityID: "01a250f3-0000-7000-8000-0000000e0001", ProjectID: projectID, Number: 100, QualifiedID: "qits-100",
 		Author: "bob", AuthorName: ptr("Bob"), ChangedBy: ptr("bob"),
 	}
 	if err := e.svc.OnStandingEntityCommented(ctx, "ev-comment-1", evComment); err != nil {
@@ -569,9 +569,9 @@ func TestStandingOperationalEvents(t *testing.T) {
 
 	// 3. EntityBlockChanged delivers BLOCK turn to neededBy holder.
 	if err := e.svc.OnStandingEntityBlockChanged(ctx, "ev-block-1", agents.EntityBlockChangedEvent{
-		EntityID: "dep-1", ProjectID: projectID, Number: 50, QualifiedID: "qits-50",
+		EntityID: "01a250f3-0000-7000-8000-0000000d0001", ProjectID: projectID, Number: 50, QualifiedID: "qits-50",
 		Blocked: true, Reason: ptr("waiting on API"), ChangedBy: ptr("carol"), ChangedByName: ptr("Carol"),
-		NeededBy: []string{"ent-1"},
+		NeededBy: []string{"01a250f3-0000-7000-8000-0000000e0001"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -584,9 +584,9 @@ func TestStandingOperationalEvents(t *testing.T) {
 	if err := e.svc.OnStandingEntityTransitioned(ctx, "ev-trans-1", agents.EntityTransitionedEvent{
 		TransitionedAt: ptr(assignAt.Add(10 * time.Second)),
 		Entities: []agents.EntityTransitionedEntity{
-			{EntityID: "dep-1", Number: 50, QualifiedID: "qits-50", Status: "DONE", StatusBefore: ptr("IMPLEMENTING"),
-				ChangedBy: ptr("dave"), ChangedByName: ptr("Dave"), NeededBy: []string{"ent-1"}},
-			{EntityID: "ent-1", Number: 100, QualifiedID: "qits-100", Status: "DONE", StatusBefore: ptr("IMPLEMENTING"),
+			{EntityID: "01a250f3-0000-7000-8000-0000000d0001", Number: 50, QualifiedID: "qits-50", Status: "DONE", StatusBefore: ptr("IMPLEMENTING"),
+				ChangedBy: ptr("dave"), ChangedByName: ptr("Dave"), NeededBy: []string{"01a250f3-0000-7000-8000-0000000e0001"}},
+			{EntityID: "01a250f3-0000-7000-8000-0000000e0001", Number: 100, QualifiedID: "qits-100", Status: "DONE", StatusBefore: ptr("IMPLEMENTING"),
 				ChangedBy: ptr("dave"), ChangedByName: ptr("Dave")},
 		},
 	}, assignAt.Add(10*time.Second)); err != nil {

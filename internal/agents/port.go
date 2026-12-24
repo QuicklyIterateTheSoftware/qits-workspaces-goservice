@@ -58,8 +58,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 		ConsumerID: DeskMentionsID,
 		Names:      []string{NameEntityCommented},
 		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-			s.onEntityCommented(ctx, f)
-			return nil
+			return s.onEntityCommented(ctx, f)
 		},
 	}, s.threadListener(), s.deliveryListener(), s.standingListener()}
 }
@@ -67,16 +66,17 @@ func (s *Service) Listeners() []eventstream.Listener {
 // maxMentions bounds the mentions read of one comment.
 const maxMentions = 100
 
-func (s *Service) onEntityCommented(ctx context.Context, f eventstream.Frame) {
+func (s *Service) onEntityCommented(ctx context.Context, f eventstream.Frame) error {
 	var e struct {
 		EntityID    string     `json:"entityId"`
+		QualifiedID string     `json:"qualifiedId"`
 		Mentions    []string   `json:"mentions"`
 		CommentedAt *time.Time `json:"commentedAt"`
 	}
 	if err := f.Decode(&e); err != nil {
 		// A payload that does not bind is settled, not retried.
 		s.log().Debug("an EntityCommented did not bind; ignored", "event", f.ID, "error", err)
-		return
+		return nil
 	}
 	desk := false
 	for i, m := range e.Mentions {
@@ -87,12 +87,17 @@ func (s *Service) onEntityCommented(ctx context.Context, f eventstream.Frame) {
 			desk = true
 		}
 	}
-	if !desk || strings.TrimSpace(e.EntityID) == "" {
-		return
+	if !desk {
+		return nil
+	}
+	entityID, err := s.eventWork(ctx, f.ID, e.EntityID, e.QualifiedID)
+	if err != nil || entityID == "" {
+		return err
 	}
 	at := f.OccurredAt
 	if e.CommentedAt != nil {
 		at = *e.CommentedAt
 	}
-	s.OnDeskMention(ctx, cut(strings.TrimSpace(e.EntityID), 200), at)
+	s.OnDeskMention(ctx, entityID, at)
+	return nil
 }

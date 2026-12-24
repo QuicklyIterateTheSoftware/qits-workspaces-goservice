@@ -1,0 +1,209 @@
+package agents_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+)
+
+const (
+	eventItem = "01a250f3-0000-7000-8000-0000000f0001" // qits-100
+	eventNeed = "01a250f3-0000-7000-8000-0000000f0002" // qits-50, which qits-100 needs
+)
+
+// itemForms are the ways an event names qits-100, its project and what needs it: the ids beside the
+// readable ones, the readable ones in the ids' fields, and the readable ones alone (qits-4935).
+var itemForms = map[string]func(item, qualified string, neededBy bool) map[string]any{
+	"by its id": func(item, qualified string, needed bool) map[string]any {
+		return with(needed, map[string]any{"entityId": item, "projectId": projectID, "qualifiedId": qualified}, "neededBy", eventItem)
+	},
+	"by its qualified id as the id": func(_, qualified string, needed bool) map[string]any {
+		return with(needed, map[string]any{"entityId": qualified, "projectId": "qits", "qualifiedId": qualified}, "neededBy", "qits-100")
+	},
+	"by its qualified id alone": func(_, qualified string, needed bool) map[string]any {
+		return with(needed, map[string]any{"projectSlug": "qits", "qualifiedId": qualified}, "neededByQualifiedIds", "qits-100")
+	},
+}
+
+func with(needed bool, m map[string]any, field, root string) map[string]any {
+	if needed {
+		m[field] = []string{root}
+	}
+	return m
+}
+
+func (e *env) hear(consumer, name, event string, bodies ...map[string]any) error {
+	e.t.Helper()
+	body := map[string]any{}
+	for _, b := range bodies {
+		for k, v := range b {
+			body[k] = v
+		}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, l := range e.svc.Listeners() {
+		if l.ConsumerID == consumer {
+			defer e.idle()
+			return l.Handle(context.Background(), nil, eventstream.Frame{ID: event, Name: name, OccurredAt: time.Now(), Payload: string(raw)})
+		}
+	}
+	e.t.Fatal("no listener")
+	return nil
+}
+
+func (e *env) knowsEventItems() {
+	e.projects.mu.Lock()
+	defer e.projects.mu.Unlock()
+	e.projects.items["qits-100"] = agents.WorkItem{ID: eventItem, QualifiedID: "qits-100", ProjectID: projectID, Status: "IMPLEMENTING"}
+	e.projects.items["qits-50"] = agents.WorkItem{ID: eventNeed, QualifiedID: "qits-50", ProjectID: projectID, Status: "IMPLEMENTING"}
+	e.projects.items["other-100"] = agents.WorkItem{ID: uuid.NewString(), QualifiedID: "other-100", ProjectID: "another", Status: "IMPLEMENTING"}
+}
+
+// Every event of an item reaches the agent that holds it, whichever id the event names it by, and
+// whichever its claim was made by.
+func TestTheEventsOfAnItemAreHeardByEitherID(t *testing.T) {
+	for claimed, claim := range itemForms {
+		for told, say := range itemForms {
+			t.Run("claimed "+claimed+", told "+told, func(t *testing.T) {
+				e, id, dev := holding(t)
+				e.knowsEventItems()
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				heard := func(want string) {
+					t.Helper()
+					if got := deref(e.row(id).PendingText); !strings.Contains(got, want) {
+						t.Errorf("the agent was told %q, want %q", got, want)
+					}
+				}
+				claims := func(want int) {
+					t.Helper()
+					got, err := e.q.ListOpenStandingClaimsByEntity(t.Context(), eventItem)
+					if err != nil || len(got) != want || want == 1 && got[0].QualifiedID != "qits-100" {
+						t.Fatalf("the claims are %+v, %v", got, err)
+					}
+				}
+				standing := func(name, event string, bodies ...map[string]any) {
+					t.Helper()
+					must(e.hear(agents.StandingAgentsID, name, event, append([]map[string]any{byAlice}, bodies...)...))
+				}
+				standing(agents.NameEntityAssigned, "ev-1", claim(eventItem, "qits-100", false), map[string]any{"archetype": "TICKET", "title": "x"},
+					nobody.fields("previousAssignee", "previousAssigneeType", "previousAssigneeId"), dev.fields("assignee", "assigneeType", "assigneeId"))
+				claims(1)
+				heard("has assigned qits-100 to you")
+				standing(agents.NameEntityCommented, "ev-2", say(eventItem, "qits-100", false), map[string]any{"author": "alice"})
+				heard("just commented on qits-100")
+				standing(agents.NameEntityCommented, "ev-3", say(eventNeed, "qits-50", true), map[string]any{"author": "alice"})
+				heard("just commented on qits-50, which qits-100 needs")
+				standing(agents.NameEntityBlockChanged, "ev-4", say(eventNeed, "qits-50", true), map[string]any{"blocked": true})
+				heard("(qits-50, which qits-100 needs, was blocked")
+				moved := func(status, before string, of map[string]any) map[string]any {
+					of["status"], of["statusBefore"] = status, before
+					return map[string]any{"entities": []any{of}}
+				}
+				standing(agents.NameEntityTransitioned, "ev-5", moved("VERIFIED", "IMPLEMENTED", say(eventNeed, "qits-50", true)))
+				heard("(qits-50, which qits-100 needs, moved to VERIFIED")
+				// Another project's item with the same number is another item.
+				standing(agents.NameEntityTransitioned, "ev-6", moved("DONE", "VERIFIED", say(uuid.NewString(), "other-100", false)))
+				claims(1)
+				standing(agents.NameEntityTransitioned, "ev-7", moved("DONE", "VERIFIED", say(eventItem, "qits-100", false)))
+				claims(0)
+				standing(agents.NameEntityTransitioned, "ev-8", moved("VERIFIED", "DONE", say(eventItem, "qits-100", false)))
+				claims(1)
+				standing(agents.NameEntityAssigned, "ev-9", say(eventItem, "qits-100", false), map[string]any{"status": "IMPLEMENTING"},
+					dev.fields("previousAssignee", "previousAssigneeType", "previousAssigneeId"), toBob.fields("assignee", "assigneeType", "assigneeId"))
+				claims(0)
+				heard(aliceTo)
+			})
+		}
+	}
+}
+
+// An event whose item cannot be looked up is owed, and does nothing until it can be; one of an item
+// that is not there is settled.
+func TestAnEventOfAnItemThatCannotBeToldIsOwed(t *testing.T) {
+	e, id, dev := holding(t)
+	e.knowsEventItems()
+	assigned := func(event, item string) error {
+		return e.hear(agents.StandingAgentsID, agents.NameEntityAssigned, event, map[string]any{"entityId": item, "qualifiedId": item, "projectId": "qits"},
+			dev.fields("assignee", "assigneeType", "assigneeId"))
+	}
+	e.projects.down = true
+	if err := assigned("ev-1", "qits-100"); err == nil {
+		t.Error("the event is settled, although its item is not known")
+	}
+	if err := e.hear(agents.DeskMentionsID, agents.NameEntityCommented, "ev-2", map[string]any{"qualifiedId": "qits-100", "mentions": []string{"desk"}}); err == nil {
+		t.Error("the comment is settled, although its item is not known")
+	}
+	e.wantPending(id, "")
+	e.projects.down = false
+	if err := assigned("ev-3", "qits-99"); err != nil {
+		t.Error(err)
+	}
+	e.wantPending(id, "")
+	if err := assigned("ev-1", "qits-100"); err != nil {
+		t.Error(err)
+	}
+	if got := deref(e.row(id).PendingText); !strings.Contains(got, "assigned qits-100 to you") {
+		t.Errorf("told %q", got)
+	}
+}
+
+func TestADeskMentionIsStampedByEitherID(t *testing.T) {
+	for name, say := range itemForms {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.knowsEventItems()
+			id, _ := e.stoppedAgent(eventItem)
+			mention := func(event, item, qualified string) {
+				if err := e.hear(agents.DeskMentionsID, agents.NameEntityCommented, event, say(item, qualified, false), map[string]any{"mentions": []string{"desk"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mention("ev-1", uuid.NewString(), "other-100")
+			if e.row(id).DeskAskedAt != nil {
+				t.Fatal("another item's comment stamped the agent")
+			}
+			mention("ev-2", eventItem, "qits-100")
+			if e.row(id).DeskAskedAt == nil {
+				t.Fatal("the agent is not stamped")
+			}
+		})
+	}
+}
+
+// A branch's step is told within the event's project, by either of the project's ids.
+func TestABranchsStepIsToldByEitherIDOfItsProject(t *testing.T) {
+	for name, c := range map[string]struct {
+		project map[string]any
+		told    int
+	}{
+		"both ids":              {map[string]any{"projectSlug": "qits"}, 1},
+		"the slug as the id":    {map[string]any{"projectId": "qits"}, 1},
+		"the slug alone":        {map[string]any{"projectId": "", "projectSlug": "qits"}, 1},
+		"another project's id":  {map[string]any{"projectId": uuid.NewString()}, 0},
+		"a project of nobody's": {map[string]any{"projectId": "nowhere"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id, _ := e.stoppedAgent("w-own")
+			c.project["branch"], c.project["step"], c.project["failure"], c.project["foldSha"] = "ticket/w-own", "FAILED", "CI", "f1"
+			e.delivered(c.project)
+			if got := e.heard(id, "fyi: your ticket/w-own failed its build in invoices-service-rr-7"); got != c.told {
+				t.Fatalf("told %d times, want %d", got, c.told)
+			}
+		})
+	}
+}

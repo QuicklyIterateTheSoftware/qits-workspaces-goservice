@@ -180,6 +180,7 @@ type Service struct {
 	daemons                map[int64]daemonSeen    // the connected daemons
 	told                   map[uuid.UUID]string    // what a daemon answered last of an agent's message
 	nameDue                map[uuid.UUID]bool      // the ad-hoc agents whose session name is to be worked out
+	workIDs                WorkIDs                 // what the qualified ids of the events stand for
 	nameTold               map[uuid.UUID]toldName  // the session name a daemon was told last
 	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
@@ -251,6 +252,7 @@ func New(s *Service) *Service {
 	s.startQ = make(chan int64, 256)
 	s.activity = newActivity(s.Settings.ActivityEndedTTL)
 	s.sink = newSink()
+	s.workIDs.Items = itemsOf{s}
 	s.twins = &twins{s: s, held: map[string]heldTwin{}}
 	s.started = map[uuid.UUID]int64{}
 	s.pendingSince = map[uuid.UUID]time.Time{}

@@ -593,7 +593,7 @@ func TestAFinishedAgentWithATurnToHearKeepsItsSlot(t *testing.T) {
 func TestDeskMentionsStampTheItemsAgents(t *testing.T) {
 	e := newEnv(t)
 	e.leaseWaits()
-	d := e.dispatch("w-desk", "go")
+	d := e.dispatch("01a250f3-0000-7000-8000-0000000a0001", "go")
 	listener := e.svc.Listeners()[0]
 	if listener.ConsumerID != agents.DeskMentionsID || !slices.Equal(listener.Names, []string{agents.NameEntityCommented}) {
 		t.Fatalf("listener %+v", listener)
@@ -607,17 +607,17 @@ func TestDeskMentionsStampTheItemsAgents(t *testing.T) {
 		}
 		e.idle()
 	}
-	send(`{"entityId":"w-desk","mentions":["alice"]}`)
+	send(`{"entityId":"01a250f3-0000-7000-8000-0000000a0001","mentions":["alice"]}`)
 	if e.row(d.Agent.AgentID).DeskAskedAt != nil {
 		t.Fatal("a comment naming no desk stamps nothing")
 	}
-	send(`{"entityId":"w-desk","mentions":[" Desk "],"commentedAt":"2026-12-01T10:00:00Z"}`)
+	send(`{"entityId":"01a250f3-0000-7000-8000-0000000a0001","mentions":[" Desk "],"commentedAt":"2026-12-01T10:00:00Z"}`)
 	r := e.row(d.Agent.AgentID)
 	if r.DeskAskedAt == nil || !r.DeskAskedAt.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("deskAskedAt %v", r.DeskAskedAt)
 	}
 	send(`not json`)
-	send(`{"entityId":"w-unknown","mentions":["desk"]}`)
+	send(`{"entityId":"01a250f3-0000-7000-8000-0000000a0002","mentions":["desk"]}`)
 }
 
 func TestTheLifecyclePortKicksAndReevaluates(t *testing.T) {

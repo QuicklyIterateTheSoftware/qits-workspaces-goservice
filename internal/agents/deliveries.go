@@ -66,6 +66,7 @@ const (
 // BranchDeliveryChanged the notices read.
 type BranchDeliveryChanged struct {
 	ProjectID           string  `json:"projectId"`
+	ProjectSlug         string  `json:"projectSlug"`
 	RepoID              string  `json:"repoId"`
 	Repository          string  `json:"repository"`
 	Branch              string  `json:"branch"`
@@ -180,7 +181,17 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 	if !occurredAt.IsZero() && s.now().Sub(occurredAt) > deliveryNoticeFresh {
 		return nil
 	}
-	owner, found, err := s.branchOwner(ctx, trimSpace(e.Branch), trimSpace(e.ProjectID))
+	// The repositories and items are compared by the project's UUID.
+	projectID, known, err := s.eventProject(ctx, e.ProjectID, e.ProjectSlug)
+	if err != nil {
+		return err
+	}
+	if !known {
+		s.log().Warn("qits-projects lists no such project; nobody was told of the branch's step", "project", cut(e.ProjectID+e.ProjectSlug, 100),
+			"branch", e.Branch, "step", e.Step)
+		return nil
+	}
+	owner, found, err := s.branchOwner(ctx, trimSpace(e.Branch), projectID)
 	if err != nil || !found {
 		if err == nil {
 			s.log().Debug("no ACTIVE agent owns the branch; nobody was told of its step", "branch", e.Branch,

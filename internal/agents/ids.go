@@ -115,3 +115,80 @@ func (c *ProjectsClient) projectID(ctx context.Context, slug string) (string, er
 	}
 	return "", fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
 }
+
+// itemsOf reads the work items through the service's qits-projects.
+type itemsOf struct{ s *Service }
+
+func (i itemsOf) WorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
+	if i.s.Projects == nil {
+		return WorkItem{}, false, errors.New("qits-projects is not configured")
+	}
+	return i.s.Projects.WorkItem(ctx, ref)
+}
+
+// eventWork is the UUID of the item an event names by id, by its qualified id in the place of id, or
+// by its qualified id alone. It is "" for an event that names none, and for an item qits-projects does
+// not know: the event says nothing to an agent, and the reconcile settles what is left. An item that
+// cannot be looked up is an error, for which the event is delivered again.
+func (s *Service) eventWork(ctx context.Context, eventID, id, qualifiedID string) (string, error) {
+	ref := trimSpace(id)
+	if ref == "" {
+		ref = trimSpace(qualifiedID)
+	}
+	if ref == "" {
+		return "", nil
+	}
+	found, ok, err := s.workIDs.Find(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		s.log().Warn("an event names a work item qits-projects does not know; ignored for it", "event", eventID, "item", cut(ref, 100))
+		return "", nil
+	}
+	return found, nil
+}
+
+// eventWorks are the UUIDs of the items a list of an event names by ids, or else by qualified ids.
+func (s *Service) eventWorks(ctx context.Context, eventID string, ids, qualifiedIDs []string) ([]string, error) {
+	if len(ids) == 0 {
+		ids = qualifiedIDs
+	}
+	out := make([]string, 0, len(ids))
+	for _, ref := range ids {
+		id, err := s.eventWork(ctx, eventID, ref, "")
+		if err != nil {
+			return nil, err
+		}
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// eventProject is the UUID of the project an event names by id, by its slug in the place of id, or by
+// its slug alone; "" when the event names none. known is false for a project qits-projects does not
+// list, which has no agent here.
+func (s *Service) eventProject(ctx context.Context, id, slug string) (_ string, known bool, _ error) {
+	ref := trimSpace(id)
+	if ref == "" {
+		ref = trimSpace(slug)
+	}
+	if ref == "" || uuidShaped.MatchString(ref) {
+		return ref, true, nil
+	}
+	if s.Projects == nil {
+		return "", false, errors.New("qits-projects is not configured; the project " + cut(ref, 100) + " cannot be read")
+	}
+	all, err := s.Projects.ProjectSlugs(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("the project %s could not be looked up: %w", cut(ref, 100), err)
+	}
+	for id, slug := range all {
+		if slug == ref {
+			return id, true, nil
+		}
+	}
+	return "", false, nil
+}

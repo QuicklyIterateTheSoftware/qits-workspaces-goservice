@@ -48,6 +48,8 @@ type EntityAssignedEvent struct {
 	ChangedByName        *string    `json:"changedByName"`
 	AssignedAt           *time.Time `json:"assignedAt"`
 	NeededBy             []string   `json:"neededBy"`
+	NeededByQualifiedIDs []string   `json:"neededByQualifiedIds"`
+	ProjectSlug          string     `json:"projectSlug"`
 }
 
 // EntityTransitionedEvent is the subset of qits-projects' EntityTransitioned read for standing agents.
@@ -66,6 +68,8 @@ type EntityTransitionedEntity struct {
 	ChangedBy     *string  `json:"changedBy"`
 	ChangedByName *string  `json:"changedByName"`
 	NeededBy      []string `json:"neededBy"`
+
+	NeededByQualifiedIDs []string `json:"neededByQualifiedIds"`
 }
 
 // EntityCommentedEvent is the subset of qits-projects' EntityCommented read for standing agents.
@@ -81,6 +85,10 @@ type EntityCommentedEvent struct {
 	ChangedBy     *string  `json:"changedBy"`
 	Mentions      []string `json:"mentions"`
 	NeededBy      []string `json:"neededBy"`
+
+	NeededByQualifiedIDs []string `json:"neededByQualifiedIds"`
+	RootQualifiedID      string   `json:"rootQualifiedId"`
+	ProjectSlug          string   `json:"projectSlug"`
 }
 
 // EntityBlockChangedEvent is the subset of qits-projects' EntityBlockChanged read for standing agents.
@@ -95,6 +103,58 @@ type EntityBlockChangedEvent struct {
 	ChangedBy     *string  `json:"changedBy"`
 	ChangedByName *string  `json:"changedByName"`
 	NeededBy      []string `json:"neededBy"`
+
+	NeededByQualifiedIDs []string `json:"neededByQualifiedIds"`
+	ProjectSlug          string   `json:"projectSlug"`
+}
+
+// The events name their items and project by the UUIDs, by the readable ids beside them, or by the
+// readable ids alone (qits-4935). The claims are kept by the UUIDs, so each technical method puts them
+// into its event; the readable ids stay for the texts. A project is looked for by either id already.
+
+func (e *EntityAssignedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
+	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
+	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
+		return err
+	}
+	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
+	return err
+}
+
+func (e *EntityTransitionedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
+	for i := range e.Entities {
+		n := &e.Entities[i]
+		if n.EntityID, err = s.eventWork(ctx, event, n.EntityID, n.QualifiedID); err != nil {
+			return err
+		}
+		if n.NeededBy, err = s.eventWorks(ctx, event, n.NeededBy, n.NeededByQualifiedIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *EntityCommentedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
+	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
+	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
+		return err
+	}
+	root, err := s.eventWork(ctx, event, deref(e.RootEntityID), e.RootQualifiedID)
+	if err != nil {
+		return err
+	}
+	e.RootEntityID = trimmed(&root)
+	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
+	return err
+}
+
+func (e *EntityBlockChangedEvent) technical(ctx context.Context, s *Service, event string) (err error) {
+	e.ProjectID = cmp.Or(strings.TrimSpace(e.ProjectID), e.ProjectSlug)
+	if e.EntityID, err = s.eventWork(ctx, event, e.EntityID, e.QualifiedID); err != nil {
+		return err
+	}
+	e.NeededBy, err = s.eventWorks(ctx, event, e.NeededBy, e.NeededByQualifiedIDs)
+	return err
 }
 
 func (s *Service) standingListener() eventstream.Listener {
@@ -120,12 +180,18 @@ func (s *Service) standingListener() eventstream.Listener {
 					s.log().Warn("an EntityAssigned names no assignee; ignored, the reconcile settles the claims", "event", f.ID, "entity", e.EntityID)
 					return nil
 				}
+				if err := e.technical(ctx, s, f.ID); err != nil {
+					return err
+				}
 				return s.OnStandingEntityAssigned(ctx, f.ID, e, f.OccurredAt)
 			case NameEntityTransitioned:
 				var e EntityTransitionedEvent
 				if err := f.Decode(&e); err != nil {
 					s.log().Debug("EntityTransitioned did not bind; ignored", "event", f.ID, "error", err)
 					return nil
+				}
+				if err := e.technical(ctx, s, f.ID); err != nil {
+					return err
 				}
 				return s.OnStandingEntityTransitioned(ctx, f.ID, e, f.OccurredAt)
 			case NameEntityCommented:
@@ -134,12 +200,18 @@ func (s *Service) standingListener() eventstream.Listener {
 					s.log().Debug("EntityCommented did not bind; ignored", "event", f.ID, "error", err)
 					return nil
 				}
+				if err := e.technical(ctx, s, f.ID); err != nil {
+					return err
+				}
 				return s.OnStandingEntityCommented(ctx, f.ID, e)
 			case NameEntityBlockChanged:
 				var e EntityBlockChangedEvent
 				if err := f.Decode(&e); err != nil {
 					s.log().Debug("EntityBlockChanged did not bind; ignored", "event", f.ID, "error", err)
 					return nil
+				}
+				if err := e.technical(ctx, s, f.ID); err != nil {
+					return err
 				}
 				return s.OnStandingEntityBlockChanged(ctx, f.ID, e)
 			}
