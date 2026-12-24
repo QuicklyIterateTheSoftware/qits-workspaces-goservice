@@ -13,10 +13,12 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/golang-jwt/jwt/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The desk roles, and the roles that are never bound.
@@ -30,21 +32,42 @@ var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
 // PlatformProject is the slug of the platform's own project.
 const PlatformProject = "qits"
 
-type platformKey struct{}
+type slugsKey struct{}
 
-// WithPlatform is ctx with the id of the platform's own project; the caller
-// leaves it out when it cannot be read.
-func WithPlatform(ctx context.Context, projectID string) context.Context {
-	return context.WithValue(ctx, platformKey{}, projectID)
+// WithSlugs is ctx in which a project is known by its slug: slugOf is that of
+// the project with a UUID, by which the caller's token names its project, or ""
+// when it cannot be told. It is asked at most once per id, when it matters.
+func WithSlugs(ctx context.Context, slugOf func(ctx context.Context, id string) string) context.Context {
+	return context.WithValue(ctx, slugsKey{}, sync.OnceValue(func() []string {
+		var slugs []string
+		c := auth.ClaimsFrom(ctx)
+		if c == nil {
+			return nil
+		}
+		for _, id := range claimValues(c.Raw, "project") {
+			// Only an id as qits-projects writes it: a claim that is a slug or a name names no project.
+			if !workids.IsUUID(id) || id != strings.ToLower(id) {
+				continue
+			}
+			if slug := slugOf(ctx, id); slug != "" {
+				slugs = append(slugs, slug)
+			}
+		}
+		return slugs
+	}))
+}
+
+// ofSlug tells whether the caller's token names the project with this slug.
+func ofSlug(ctx context.Context, slug string) bool {
+	slugs, ok := ctx.Value(slugsKey{}).(func() []string)
+	return ok && slices.Contains(slugs(), slug)
 }
 
 // IsPlatform tells the platform's delivery desk: qits:desk (qits:desk-admin
 // alone is none), bound (Bound), and a token that names the platform's own
-// project. While that project is unknown no desk is the platform's.
+// project. While its project is unknown no desk is the platform's.
 func IsPlatform(ctx context.Context) bool {
-	id, _ := ctx.Value(platformKey{}).(string)
-	c := auth.ClaimsFrom(ctx)
-	return id != "" && c != nil && c.HasRole(RoleDesk) && Bound(ctx) && claimMatches(c.Raw, "project", id)
+	return HasAnyRole(ctx, RoleDesk) && Bound(ctx) && ofSlug(ctx, PlatformProject)
 }
 
 // OwnProject is the refusal of a desk acting outside its project.
@@ -64,35 +87,40 @@ func Bound(ctx context.Context) bool {
 // for: a role nobody thought of is then bound too.
 func Unbound(ctx context.Context) bool { return HasAnyRole(ctx, unbound...) }
 
-// InProject tells whether the caller's token names project in its project
-// claim, or is the platform's desk's. An empty project matches nothing: the
-// binding fails closed.
+// InProject tells whether the caller's token names project, a slug or a UUID,
+// in its project claim, or is the platform's desk's. An empty project matches
+// nothing: the binding fails closed.
 func InProject(ctx context.Context, project string) bool {
 	c := auth.ClaimsFrom(ctx)
 	if c == nil || strings.TrimSpace(project) == "" {
 		return false
 	}
-	return claimMatches(c.Raw, "project", project) || IsPlatform(ctx)
+	if workids.IsUUID(project) {
+		return slices.Contains(claimValues(c.Raw, "project"), project) || IsPlatform(ctx)
+	}
+	return ofSlug(ctx, project) || IsPlatform(ctx)
 }
 
-// claimMatches tells whether the validated token's claim name is value, or
-// holds it.
-func claimMatches(raw, name, value string) bool {
+// claimValues are the texts of the validated token's claim name: one, or those
+// of a list.
+func claimValues(raw, name string) []string {
 	claims := jwt.MapClaims{}
 	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
-		return false
+		return nil
 	}
 	switch v := claims[name].(type) {
 	case string:
-		return v == value
+		return []string{v}
 	case []any:
+		var out []string
 		for _, e := range v {
-			if s, ok := e.(string); ok && s == value {
-				return true
+			if s, ok := e.(string); ok {
+				out = append(out, s)
 			}
 		}
+		return out
 	}
-	return false
+	return nil
 }
 
 // HasAnyRole tells whether the caller holds one of roles.
@@ -101,10 +129,9 @@ func HasAnyRole(ctx context.Context, roles ...string) bool {
 	return c != nil && slices.ContainsFunc(roles, c.HasRole)
 }
 
-// Finder looks a repository up with its project's UUID, which a token's claim
-// names. lifecycle.Repositories is one.
+// Finder looks a repository up. lifecycle.Repositories is one.
 type Finder interface {
-	FindWithProject(ctx context.Context, id string) (lifecycle.RepositoryWithProject, bool, error)
+	Find(ctx context.Context, id string) (lifecycle.Repository, bool, error)
 }
 
 // MayUse tells whether the caller may read or change something of the
@@ -120,6 +147,6 @@ func MayUse(ctx context.Context, repos Finder, repoID string) bool {
 	if strings.TrimSpace(repoID) == "" || repos == nil {
 		return false
 	}
-	repo, found, err := repos.FindWithProject(ctx, repoID)
-	return err == nil && found && InProject(ctx, repo.ProjectID)
+	repo, found, err := repos.Find(ctx, repoID)
+	return err == nil && found && InProject(ctx, repo.ProjectSlug)
 }

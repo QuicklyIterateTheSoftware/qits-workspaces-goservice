@@ -115,7 +115,7 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 	project := lifecycletest.ProjectID
 	now := time.Now()
 	row, err := s.q.InsertStandingAgent(t.Context(), store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: lifecycletest.RepoID,
-		ProjectID: ptr(project), ProjectSlug: ptr("qits"), AgentName: ptr("developer"), Surface: ptr("project.agent"),
+		ProjectID: ptr(project), ProjectSlug: ptr("billing"), AgentName: ptr("developer"), Surface: ptr("project.agent"),
 		Description: ptr("dev"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now})
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestAnAgentsWaitIsHeldForTheItemItIsOn(t *testing.T) {
 	agent := uuid.New()
 	s.agent(t, agent, lifecycletest.RepoID, "tok-mine")
 	me := s.bearer(t, "tok-mine", map[string]any{"agent": agent.String()}, "qits:agent")
-	mine := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "qits-7", Archetype: "TICKET", ProjectID: lifecycletest.ProjectID, ProjectSlug: "qits"}
+	mine := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "qits-7", Archetype: "TICKET", ProjectID: lifecycletest.ProjectID, ProjectSlug: "billing"}
 	s.items.add(mine)
 	s.items.add(waits.WorkItem{ID: uuid.NewString(), QualifiedID: "other-7", Archetype: "TICKET", ProjectID: uuid.NewString(), ProjectSlug: "other"})
 	named := item(s, lifecycletest.ProjectID, "TASK")

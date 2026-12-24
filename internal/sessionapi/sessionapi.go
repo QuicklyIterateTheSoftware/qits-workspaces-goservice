@@ -446,23 +446,24 @@ func (a API) boundAgent(ctx context.Context, raw string) (uuid.UUID, error) {
 	return id, err
 }
 
-// projectOfRepository is the project the registry puts the repository in, "" when it cannot say.
+// projectOfRepository is the slug of the project the registry puts the repository in, "" when it cannot say.
 func (a API) projectOfRepository(ctx context.Context, id string) string {
 	if id == "" || a.Repositories == nil {
 		return ""
 	}
-	repo, found, err := a.Repositories.FindWithProject(ctx, id)
+	repo, found, err := a.Repositories.Find(ctx, id)
 	if err != nil || !found {
 		return ""
 	}
-	return repo.ProjectID
+	return repo.ProjectSlug
 }
 
 // --- whose sessions a caller reads (qits-4739) ---------------------------------------------
 
 var errOtherSessions = calls.Refuse(http.StatusForbidden, "Agent sessions may be read only within the caller's own project.")
 
-// projectOf is the project an agent belongs to: the one its row names, else its repository's.
+// projectOf is the project an agent belongs to, as desk.InProject takes it: the one its row names, else
+// its repository's.
 func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
 	if a.ProjectID != nil {
 		return *a.ProjectID

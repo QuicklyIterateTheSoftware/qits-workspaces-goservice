@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,8 +52,8 @@ type owners struct {
 	mu        sync.Mutex // the items of a list are looked up side by side
 	down      bool
 	lists     int
-	lookups   int // of work items
-	extra     []agents.ProjectDecl
+	lookups   int                           // of work items
+	extra     map[string]agents.ProjectDecl // by their UUIDs
 	reposDown bool
 }
 
@@ -79,17 +81,47 @@ func (o *owners) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	if o.down {
 		return nil, errDown
 	}
-	return append([]agents.ProjectDecl{{ID: lt.ProjectID, Slug: "billing", Name: "Billing"},
-		{ID: otherProject, Slug: "ledger", Name: "Twice"}, {ID: uuid.NewString(), Slug: "third", Name: "Twice"}}, o.extra...), nil
+	return slices.AppendSeq([]agents.ProjectDecl{{Slug: "billing", Name: "Billing"},
+		{Slug: "ledger", Name: "Twice"}, {Slug: "third", Name: "Twice"}}, maps.Values(o.extra)), nil
+}
+
+func (o *owners) ProjectSlug(ctx context.Context, id string) (string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.down {
+		return "", errDown
+	}
+	return o.slugs()[id], nil
+}
+
+func (o *owners) ProjectID(_ context.Context, slug string) (string, bool, error) {
+	if o.down {
+		return "", false, errDown
+	}
+	for id, s := range o.slugs() {
+		if s == slug {
+			return id, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// slugs are the projects' slugs by their UUIDs.
+func (o *owners) slugs() map[string]string {
+	all := map[string]string{lt.ProjectID: "billing", otherProject: "ledger"}
+	for id, p := range o.extra {
+		all[id] = p.Slug
+	}
+	return all
 }
 
 func (o *owners) Repositories(_ context.Context, project string) ([]lifecycle.Repository, error) {
 	switch {
 	case o.reposDown:
 		return nil, errDown
-	case project == lt.ProjectID:
+	case project == "billing" || project == lt.ProjectID:
 		return []lifecycle.Repository{{ID: lt.RepoID, Name: "invoices"}, {ID: uuid.NewString(), Name: "shared"}}, nil
-	case project == otherProject:
+	case project == "ledger" || project == otherProject:
 		return []lifecycle.Repository{{ID: otherRepo, Name: "ledger"}, {ID: twinRepo, Name: "shared"}}, nil
 	}
 	return nil, nil
@@ -112,7 +144,7 @@ func startIDs(t *testing.T) *idsFixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pool := env.Service.DB.(*db.Pool)
 	f.q = store.New(pool)
-	env.Repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "ledger", ProjectID: otherProject}
+	env.Repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "ledger", ProjectID: otherProject, ProjectSlug: "ledger"}
 	st, err := transcripthost.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -399,7 +431,7 @@ func TestFiltersTakeReadableIDs(t *testing.T) {
 	if f.owners.lists != before {
 		t.Error("the project list was read again")
 	}
-	f.owners.extra = []agents.ProjectDecl{{ID: uuid.NewString(), Slug: "new", Name: "New"}}
+	f.owners.extra = map[string]agents.ProjectDecl{uuid.NewString(): {Slug: "new", Name: "New"}}
 	count("/agents?projectId=new", 0)
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents?projectId=newer", "", 503, "qits-projects could not be asked for project newer")
@@ -510,10 +542,15 @@ func TestAProjectsAgentsAreFoundByItsSlug(t *testing.T) {
 func TestASlugIsNotAnotherProjectsName(t *testing.T) {
 	f := startIDs(t)
 	service := f.idp.Mint(t, api.Admin)
-	named := agents.ProjectDecl{ID: lt.ProjectID, Slug: "x", Name: "New"}
-	f.owners.extra = []agents.ProjectDecl{named}
+	named := agents.ProjectDecl{Slug: "x", Name: "New"}
+	f.owners.extra = map[string]agents.ProjectDecl{lt.ProjectID: named}
+	for id, slug := range map[string]string{lt.RepoID: "x", otherRepo: "new"} {
+		repo := f.life.Repos.Byid[id]
+		repo.ProjectSlug = slug
+		f.life.Repos.Byid[id] = repo
+	}
 	f.want(service, "GET", ws+"/agents?projectId=new", "", 200, f.mine.ID.String()) // the list is kept from here
-	f.owners.extra = []agents.ProjectDecl{named, {ID: otherProject, Slug: "new", Name: "Newer"}}
+	f.owners.extra = map[string]agents.ProjectDecl{lt.ProjectID: named, otherProject: {Slug: "new", Name: "Newer"}}
 	f.want(service, "GET", ws+"/agents?projectId=new", "", 200, f.theirs.ID.String())
 }
 

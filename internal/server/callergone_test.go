@@ -96,6 +96,9 @@ type projectsBeneath struct {
 func (p projectsBeneath) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
 	return nil, p.beneath()
 }
+func (p projectsBeneath) ProjectSlug(context.Context, string) (string, error) {
+	return "", p.beneath()
+}
 func (p projectsBeneath) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
 	return nil, p.beneath()
 }

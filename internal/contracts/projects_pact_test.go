@@ -38,8 +38,7 @@ const blockReason = "Its workspace did not come up 3 times in a row with the sam
 // qits-release (releasePact).
 func projectsPact(t *testing.T) contracts.ConsumerPact {
 	projects := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
-	// projectId is not read when it is not there: the project is known by its slug (qits-4935), whose
-	// UUID the list of projects gives (its own rows below).
+	// projectId is not read when it is not there: the project is known by its slug (qits-4935).
 	work := []string{"id", "qualifiedId", "status", "archetype", "projectSlug"}
 	reported := func(trigger contracts.Trigger, client string, w waitingBody, call func(ctx context.Context, base, workID string) error) contracts.GoldenRow {
 		body, err := json.Marshal(w)
@@ -57,6 +56,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			}}
 	}
 	reconcile := contracts.OnSchedule("AgentService.reconcile")
+	// known is the project's UUID by its slug, which has its own row below.
+	known := func(context.Context, string) (string, bool, error) { return projectID, true, nil }
 	waitCreated := contracts.OnOperation("createAgentWait")
 	// missing is a read of a work item that is not there, known by its code (qits-4385).
 	missing := func(trigger contracts.Trigger, variant, client string, read func(ctx context.Context, base, id string) error) contracts.GoldenRow {
@@ -70,8 +71,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		return contracts.GoldenRow{Trigger: trigger, State: "a bug ticket in detail", OperationID: "getWork",
 			Variant: "(its holder)", Client: agentsProjects, Consumes: append([]string{"assignee", "assigneeType", "assigneeId"}, work...),
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				w, ok, err := (&agents.ProjectsClient{URL: withProjects(t, base)}).WorkItem(ctx, op.Params["qualifiedId"])
-				if err == nil && (!ok || w.Status == "" || w.Assignee == nil || w.AssigneeType == nil || w.AssigneeID == nil || w.ProjectID != projectID) {
+				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (!ok || w.Status == "" || w.Assignee == nil || w.AssigneeType == nil || w.AssigneeID == nil || w.ProjectSlug == "") {
 					err = fmt.Errorf("the work item reads %+v", w)
 				}
 				return err
@@ -82,8 +83,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: contracts.OnOperation("dispatchAgent"), State: "a bug ticket in detail", OperationID: "getWork",
 			Client: agentsProjects, Consumes: work,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				w, ok, err := (&agents.ProjectsClient{URL: withProjects(t, base)}).WorkItem(ctx, op.Params["qualifiedId"])
-				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ID == "" || w.ProjectID != projectID) {
+				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ID == "" || w.ProjectSlug == "") {
 					err = fmt.Errorf("the work item reads %+v", w)
 				}
 				return err
@@ -103,7 +104,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: reconcile, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(a refinement session's name)",
 			Client: agentsProjects, Consumes: append([]string{"title", "blocked", "blockSource"}, work...),
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				w, ok, err := (&agents.ProjectsClient{URL: withProjects(t, base)}).WorkItem(ctx, op.Params["qualifiedId"])
+				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
 				if err == nil && (!ok || w.Title == "" || w.Blocked == nil || w.BlockSource == nil) {
 					err = fmt.Errorf("the work item reads %+v", w)
 				}
@@ -146,13 +147,44 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		// A project by its UUID: the slug for an event, for a caller's token and for a row without one.
 		contracts.GoldenRow{Trigger: contracts.OnSchedule("EventTwins.fill (the slug a lifecycle event names its project by)"),
-			State: "two projects exist", OperationID: "listProjects", Variant: "(agents)", Client: agentsProjects,
+			State: "a project exists", OperationID: "getProject", Client: agentsProjects, Consumes: []string{"project.slug"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				slug, err := (&agents.ProjectsClient{URL: base}).ProjectSlug(ctx, op.Params["projectId"])
+				if err == nil && slug == "" {
+					err = errors.New("no slug read for the project")
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("EventTwins.fill (the slug a lifecycle event names its project by)"),
+			State: "no project with the given id", OperationID: "getProject", Client: agentsProjects,
+			Consumes: []string{"message"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				slug, err := (&agents.ProjectsClient{URL: base}).ProjectSlug(ctx, op.Params["projectId"])
+				if err == nil && slug != "" {
+					err = fmt.Errorf("the missing project reads %s", slug)
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("StandingAgents.reconcile"), State: "two projects exist", OperationID: "listProjects",
+			Variant: "(the declared agents)", Client: agentsProjects,
+			Consumes: []string{"entries[].project.slug", "entries[].project.name", "entries[].project.standingAgents"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				all, err := (&agents.ProjectsClient{URL: base}).ListProjects(ctx)
+				if err == nil && (len(all) != 2 || all[0].Slug == "" || all[0].Name == "") {
+					err = fmt.Errorf("the projects read %+v", all)
+				}
+				return err
+			}},
+		// The one read of a project's id: the token's claim and the lease name a project by it (qits-4964).
+		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "two projects exist", OperationID: "listProjects",
+			Variant: "(the UUID for a token and a lease)", Client: agentsProjects,
 			Consumes: []string{"entries[].project.id", "entries[].project.slug"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				slugs, err := (&agents.ProjectsClient{URL: base}).ProjectSlugs(ctx)
-				if err == nil && slugs[op.Params["projectId"]] == "" {
-					err = fmt.Errorf("the slugs read %v", slugs)
+				id, found, err := (&agents.ProjectsClient{URL: base}).ProjectID(ctx, "qits-00000001")
+				if err == nil && (!found || id != op.Params["projectId"]) {
+					err = fmt.Errorf("the project's id reads %q (found %v)", id, found)
 				}
 				return err
 			}},
@@ -175,8 +207,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: waitCreated, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(waits)",
 			Client: waitsProjects, Consumes: append([]string{"updatedAt"}, work...),
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				w, ok, err := (&waits.ProjectsClient{URL: withProjects(t, base)}).FindWorkItem(ctx, op.Params["qualifiedId"])
-				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ProjectID != projectID) {
+				w, ok, err := (&waits.ProjectsClient{URL: base, ProjectID: known}).FindWorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ProjectSlug == "") {
 					err = fmt.Errorf("the work item reads %+v", w)
 				}
 				return err
@@ -216,15 +248,6 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return (&waits.ProjectsClient{URL: base}).ReportWaiting(ctx, workID, waits.Waiting{Waiting: true, Cause: "Wait",
 					SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("ci-run 7")})
 			}),
-		contracts.GoldenRow{Trigger: contracts.OnSchedule("EventTwins.fill (the slug a lifecycle event names its project by)"),
-			State: "two projects exist", OperationID: "listProjects", Variant: "(waits)", Client: waitsProjects,
-			Consumes: []string{"entries[].project.id", "entries[].project.slug"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				if slug := (&waits.ProjectsClient{URL: base}).ProjectSlug(ctx, op.Params["projectId"]); slug == op.Params["projectId"] {
-					return errors.New("no slug read for the project")
-				}
-				return nil
-			}},
 	)
 }
 
@@ -244,25 +267,6 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
-}
-
-// withProjects is a front that answers the list of projects itself, which has its own pact rows, and
-// hands everything else to base.
-func withProjects(t *testing.T, base string) string {
-	target, err := url.Parse(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/projects/api/projects" {
-			_, _ = fmt.Fprintf(w, `{"entries":[{"project":{"id":%q,"slug":"contract-00000001"}}]}`, projectID)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
 }
 
 // refuseBlock is a front of the mock qits-projects at base that refuses a block (409), as

@@ -119,7 +119,7 @@ func TestAStandingPassActsOnWholeListsOnly(t *testing.T) {
 		"an empty body":              ``,
 		"no entries":                 `{}`,
 		"null entries":               `{"entries":null}`,
-		"a project without its id":   `{"entries":[{"project":{"slug":"qits","standingAgents":[]}}]}`,
+		"no project":                 `{"entries":[{}]}`,
 		"a project without agents":   `{"entries":[{"project":{"id":"` + projectID + `","slug":"qits"}}]}`,
 		"an agent without its name":  `{"entries":[{"project":{"id":"` + projectID + `","slug":"qits","standingAgents":[{}]}}]}`,
 		"a project without its slug": `{"entries":[{"project":{"id":"` + projectID + `","standingAgents":[{"name":"developer"}]}}]}`,
@@ -146,4 +146,95 @@ func TestAStandingPassActsOnWholeListsOnly(t *testing.T) {
 	if !slices.Contains(e.tokens.deletedIDs(), token) {
 		t.Fatal("no projects left the agent's token")
 	}
+}
+
+// qits-4964: a standing agent is found and kept by its project's slug. Whether its row has the slug or only
+// the UUID, it is neither retired nor made anew, and its token stays, while qits-projects cannot tell the
+// one from the other; and a new agent waits for the UUID that its token names.
+func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
+	declared := []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}}
+	undeclared := []agents.ProjectDecl{{Slug: "qits"}}
+	start := func(t *testing.T) (*env, *standingProjects, *agents.Service) {
+		e := newEnvWith(t, func(s *agents.Service) { s.Projects = nil }) // the test runs the passes
+		sp := &standingProjects{fakeProjects: e.projects, projects: declared,
+			repos: map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}}}
+		return e, sp, e.process(sp)
+	}
+	set := func(sp *standingProjects, projects []agents.ProjectDecl, down bool, slugs map[string]string) {
+		sp.mu.Lock()
+		sp.projects = projects
+		sp.mu.Unlock()
+		sp.fakeProjects.mu.Lock()
+		sp.slugsDown, sp.slugs = down, slugs
+		sp.fakeProjects.mu.Unlock()
+	}
+	known := map[string]string{projectID: "qits"}
+	for name, c := range map[string]struct {
+		slug     any
+		projects []agents.ProjectDecl
+		down     bool
+		slugs    map[string]string
+	}{
+		"away":                                 {"qits", declared, true, known},
+		"away, the row without a slug":         {nil, declared, true, known},
+		"unknown to qits-projects by its UUID": {"qits", declared, false, nil},
+		"there, the row without a slug":        {nil, declared, false, known},
+		"not declared, but away":               {"qits", undeclared, true, known},
+		"not declared, away, without a slug":   {nil, undeclared, true, known},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, sp, svc := start(t)
+			svc.ReconcileStandingAgents(t.Context())
+			dev := e.onlyStanding()
+			if deref(dev.ProjectID) != projectID || deref(dev.ProjectSlug) != "qits" || dev.CommissionedTokenID == nil {
+				t.Fatalf("the agent: %+v", dev)
+			}
+			e.exec(`update agent_worktree set project_slug = $2 where id = $1`, dev.ID, c.slug)
+			set(sp, c.projects, c.down, c.slugs)
+			svc.ReconcileStandingAgents(t.Context())
+			after := e.onlyStanding() // no token deleted, no slot stopped
+			if after.ID != dev.ID || deref(after.CommissionedTokenID) != *dev.CommissionedTokenID || after.RunState != dev.RunState {
+				t.Errorf("the agent was %+v\nis %+v", dev, after)
+			}
+		})
+	}
+	t.Run("the git host does not list the wrapper, the row without a slug", func(t *testing.T) {
+		e, sp, svc := start(t)
+		svc.ReconcileStandingAgents(t.Context())
+		dev := e.onlyStanding()
+		e.exec(`update agent_worktree set project_slug = null where id = $1`, dev.ID)
+		sp.mu.Lock()
+		sp.repos = nil
+		sp.mu.Unlock()
+		set(sp, declared, false, known)
+		svc.ReconcileStandingAgents(t.Context())
+		if after := e.onlyStanding(); after.ID != dev.ID || deref(after.CommissionedTokenID) != deref(dev.CommissionedTokenID) {
+			t.Errorf("the agent was %+v\nis %+v", dev, after)
+		}
+	})
+	t.Run("a new agent", func(t *testing.T) {
+		e, sp, svc := start(t)
+		for _, down := range []bool{true, false} {
+			set(sp, declared, down, nil)
+			svc.ReconcileStandingAgents(t.Context())
+			if active, err := e.q.ListActiveStandingAgents(t.Context()); err != nil || len(active) != 0 || len(e.tokens.projects) != 0 {
+				t.Fatalf("made without its project's UUID: %+v %v, tokens %q", active, err, e.tokens.projects)
+			}
+		}
+		set(sp, declared, false, known)
+		svc.ReconcileStandingAgents(t.Context())
+		if dev := e.onlyStanding(); deref(dev.ProjectID) != projectID || !slices.Equal(e.tokens.projects, []string{projectID}) {
+			t.Errorf("the agent %+v, tokens for %q", dev, e.tokens.projects)
+		}
+	})
+	t.Run("declared no more", func(t *testing.T) {
+		e, sp, svc := start(t)
+		svc.ReconcileStandingAgents(t.Context())
+		dev := e.onlyStanding()
+		set(sp, undeclared, false, known)
+		svc.ReconcileStandingAgents(t.Context())
+		if got := e.row(dev.ID.String()).State; got != apigen.AgentStateRemoved.String() {
+			t.Errorf("the agent is %s", got)
+		}
+	})
 }

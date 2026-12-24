@@ -291,8 +291,8 @@ func TestCaptureBindsTheDesk(t *testing.T) {
 		t.Fatalf("its own desk: %d", res.StatusCode)
 	}
 	s.repos.ProjectsDown = true
-	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusForbidden {
-		t.Fatalf("a project that cannot be told, for a desk: %d", res.StatusCode)
+	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("a project whose UUID cannot be told, for a desk: %d", res.StatusCode)
 	}
 	if res := s.post(t, s.admin, payload(lt.RepoID), nil); res.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("a project that cannot be told, for a person: %d", res.StatusCode)

@@ -213,6 +213,18 @@ func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
 		agents.ProjectAgents{ProjectSlug: "x", RepositoryID: repoID}); err == nil {
 		t.Error("another project took this project's repository")
 	}
+	if _, err := e.svc.WantProjectAgents(context.Background(), "00000000-0000-4000-8000-0000000000ff",
+		agents.ProjectAgents{ProjectSlug: "ledger", RepositoryID: repoID}); !refusedWith(err, http.StatusBadRequest) {
+		t.Errorf("a known project took another's repository: %v", err)
+	}
+	// Whose the repository is cannot be told while qits-projects is away.
+	e.projects.mu.Lock()
+	e.projects.slugsDown = true
+	e.projects.mu.Unlock()
+	if _, err := e.svc.WantProjectAgents(context.Background(), projectID,
+		agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID}); err == nil {
+		t.Error("taken while qits-projects is away")
+	}
 	left, err := e.svc.ProjectAgentsOf(context.Background(), projectID)
 	if err != nil || len(left) != 1 {
 		t.Fatalf("left are %+v (%v)", left, err)

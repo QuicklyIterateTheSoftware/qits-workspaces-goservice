@@ -789,9 +789,7 @@ func TestSessionsOfAProjectThatCannotBeLookedUpAreRefused(t *testing.T) {
 	}
 	s.env.Repos.Down = true
 	refused("the registry is down")
-	s.env.Repos.Down, s.env.Repos.ProjectsDown = false, true
-	refused("the project cannot be told")
-	s.env.Repos.ProjectsDown = false
+	s.env.Repos.Down = false
 	repo := s.env.Repos.Byid[lt.RepoID]
 	repo.ProjectID = ""
 	s.env.Repos.Byid[lt.RepoID] = repo

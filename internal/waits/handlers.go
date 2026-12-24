@@ -346,11 +346,11 @@ func (s *Service) requireDeskAgent(ctx context.Context, id uuid.UUID) error {
 	}
 	project := ""
 	if s.Repositories != nil && strings.TrimSpace(a.Repository().Key()) != "" {
-		if repo, found, err := s.Repositories.FindWithProject(ctx, a.Repository().Key()); err == nil && found {
-			project = repo.ProjectID
+		if repo, found, err := s.Repositories.Find(ctx, a.Repository().Key()); err == nil && found {
+			project = repo.ProjectSlug
 		}
 	}
-	if strings.TrimSpace(project) == "" || !claimMatches(ctx, "project", project) && !desk.IsPlatform(ctx) {
+	if strings.TrimSpace(project) == "" || claim(ctx, "project") != "*" && !desk.InProject(ctx, project) {
 		return forbidden(desk.OwnProject)
 	}
 	return nil

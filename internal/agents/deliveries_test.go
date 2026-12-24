@@ -280,11 +280,11 @@ func TestAPersonsBranchForAnItemIsToldToTheItemsAgent(t *testing.T) {
 	item := uuid.NewString()
 	id, _ := e.stoppedAgent(item)
 	e.projects.mu.Lock()
-	e.projects.items["inv-41"] = agents.WorkItem{ID: item, QualifiedID: "inv-41", ProjectID: projectID, Archetype: "TICKET"}
+	e.projects.items["qits-41"] = agents.WorkItem{ID: item, QualifiedID: "qits-41", ProjectID: projectID, Archetype: "TICKET"}
 	e.projects.items["oth-42"] = agents.WorkItem{ID: item, QualifiedID: "oth-42", ProjectID: "another", Archetype: "TICKET"}
 	e.projects.mu.Unlock()
-	e.delivered(map[string]any{"branch": "external/inv-41-fix", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
-	if got := e.heard(id, "fyi: your external/inv-41-fix failed its build in invoices-service-rr-7"); got != 1 {
+	e.delivered(map[string]any{"branch": "external/qits-41-fix", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
+	if got := e.heard(id, "fyi: your external/qits-41-fix failed its build in invoices-service-rr-7"); got != 1 {
 		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
 	}
 	// An item of another project is not the event's.

@@ -80,14 +80,16 @@ func (j *javaTime) UnmarshalJSON(b []byte) error {
 type ProjectsClient struct {
 	URL  string
 	HTTP *http.Client
-	// Now is the clock of the caches; nil is time.Now.
+	// Slug is a project's slug in place of its UUID, the id itself when it cannot
+	// be had (agents.Service.ProjectSlugOrID), and ProjectID the UUID of the
+	// project with a slug (agents.ProjectsClient).
+	Slug      func(ctx context.Context, id string) string
+	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
+	// Now is the clock of the cache; nil is time.Now.
 	Now func() time.Time
 
-	mu         sync.Mutex
-	qualified  map[string]heldName
-	slugs      map[string]string
-	slugsAt    time.Time
-	slugsTried time.Time
+	mu        sync.Mutex
+	qualified map[string]heldName
 }
 
 func (c *ProjectsClient) now() time.Time {
@@ -182,7 +184,7 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 }
 
 // projectID is a project's UUID: id when it is one, else the project's with
-// the slug, or with id as its slug, from the project list.
+// the slug, or with id as its slug.
 func (c *ProjectsClient) projectID(ctx context.Context, id, slug string) (string, error) {
 	if uuidShaped.MatchString(id) {
 		return id, nil
@@ -193,30 +195,14 @@ func (c *ProjectsClient) projectID(ctx context.Context, id, slug string) (string
 	if slug = javaTrim(slug); slug == "" {
 		return "", errors.New("qits-projects named none")
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if id, ok := idOfSlug(c.slugs, slug); ok {
-		return id, nil // a slug never changes
+	if c.ProjectID == nil {
+		return "", errors.New("no lookup of the project " + bounded(slug, maxEcho) + " is configured")
 	}
-	read, err := c.readSlugs(ctx)
-	if err != nil {
-		return "", err
+	id, found, err := c.ProjectID(ctx, slug)
+	if err == nil && !found {
+		err = errors.New("qits-projects lists no project " + bounded(slug, maxEcho))
 	}
-	c.slugs, c.slugsAt = read, c.now()
-	if id, ok := idOfSlug(read, slug); ok {
-		return id, nil
-	}
-	return "", errors.New("qits-projects lists no project " + bounded(slug, maxEcho))
-}
-
-// idOfSlug is the id whose slug it is, in the slugs by their ids.
-func idOfSlug(slugs map[string]string, slug string) (string, bool) {
-	for id, s := range slugs {
-		if s == slug {
-			return id, true
-		}
-	}
-	return "", false
+	return id, err
 }
 
 // Lifecycles reads qits-projects' registry of archetypes.
@@ -289,58 +275,12 @@ func (c *ProjectsClient) WorkQualifiedID(ctx context.Context, workID string) str
 
 var uuidShaped = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// ProjectSlug is Java ProjectSlugs.logicalId: the project's slug from the
-// project list (read again after 15 minutes, at most once a minute); the id
-// itself when it is not a uuid or no slug is known.
+// ProjectSlug is Slug, for an event.
 func (c *ProjectsClient) ProjectSlug(ctx context.Context, projectID string) string {
-	if !uuidShaped.MatchString(projectID) {
+	if c.Slug == nil {
 		return projectID
 	}
-	key := strings.ToLower(projectID)
-	now := c.now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if slug, ok := c.slugs[key]; ok && !now.After(c.slugsAt.Add(15*time.Minute)) {
-		return slug
-	}
-	if c.slugsTried.IsZero() || !now.Before(c.slugsTried.Add(time.Minute)) {
-		c.slugsTried = now
-		if read, err := c.readSlugs(ctx); err == nil {
-			c.slugs, c.slugsAt = read, now
-		}
-	}
-	if slug, ok := c.slugs[key]; ok {
-		return slug
-	}
-	return projectID
-}
-
-func (c *ProjectsClient) readSlugs(ctx context.Context) (map[string]string, error) {
-	status, raw, err := doJSON(ctx, c.HTTP, http.MethodGet, c.base()+"/projects/api/projects", nil)
-	if err != nil {
-		return nil, err
-	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("qits-projects answered %d", status)
-	}
-	var answer struct {
-		Entries []*struct {
-			Project *struct {
-				ID   string `json:"id"`
-				Slug string `json:"slug"`
-			} `json:"project"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, err
-	}
-	read := map[string]string{}
-	for _, e := range answer.Entries {
-		if e != nil && e.Project != nil && e.Project.ID != "" && strings.TrimSpace(e.Project.Slug) != "" {
-			read[strings.ToLower(e.Project.ID)] = e.Project.Slug
-		}
-	}
-	return read, nil
+	return c.Slug(ctx, projectID)
 }
 
 // HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects;

@@ -255,7 +255,8 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 	b.q = store.New(b.pool)
 	log := quiet()
 	repos := b.life.Repos
-	// Only the three that a call names by project and name have a slug: several here share one name, and a
+	repos.Slug = "contract-qits"
+	// Only those that a call names by project and name have a slug of their own: several here share one name, and a
 	// lookup by it would take any of them.
 	for id, r := range map[string]lifecycle.Repository{
 		dispatchRepo:  {Name: "contract-qits", MainBranch: "main", ProjectSlug: "contract-qits"},
@@ -265,7 +266,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		startupRepo:   {Name: "contract-qits", MainBranch: "main"},
 		sweptRepo:     {Name: "contract-service", MainBranch: "master", ProjectSlug: "contract-qits"},
 		historyRepo:   {Name: "history", MainBranch: "main"},
-		otherRepo:     {Name: "ledger", MainBranch: "main"},
+		otherRepo:     {Name: "ledger", MainBranch: "main", ProjectSlug: "ledger"},
 	} {
 		r.ID = id
 		project := projectID
@@ -410,17 +411,20 @@ func (f *fakeProjects) Block(context.Context, string, string) (string, error) {
 func (f *fakeProjects) Repositories(_ context.Context, project string) ([]lifecycle.Repository, error) {
 	var out []lifecycle.Repository
 	for _, r := range f.repos {
-		if r.ProjectID == project {
+		if r.ProjectID == project || r.ProjectSlug == project {
 			out = append(out, r.Repository)
 		}
 	}
 	return out, nil
 }
-func (f *fakeProjects) ProjectSlugs(context.Context) (map[string]string, error) {
-	return map[string]string{projectID: "contract-qits"}, nil
+func (f *fakeProjects) ProjectSlug(_ context.Context, id string) (string, error) {
+	return map[string]string{projectID: "contract-qits"}[id], nil
+}
+func (f *fakeProjects) ProjectID(_ context.Context, slug string) (string, bool, error) {
+	return projectID, slug == "contract-qits", nil
 }
 func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
-	return []agents.ProjectDecl{{ID: projectID, Slug: "contract-qits", Name: "Contract"}}, nil
+	return []agents.ProjectDecl{{Slug: "contract-qits", Name: "Contract"}}, nil
 }
 func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil

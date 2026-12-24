@@ -113,9 +113,9 @@ func (c *failingConfigs) Fetch(ctx context.Context) (lifecycle.AgentConfiguratio
 func TestAStandingAgentStartsOnceItsConfigurationIsFetched(t *testing.T) {
 	for configured, want := range map[string]string{"configured first prompt": "configured first prompt", "": agents.DefaultStandingInitialPrompt} {
 		sp := &standingProjects{fakeProjects: newProjects(),
-			projects: []agents.ProjectDecl{{ID: projectID, Slug: "qits", Name: "Qits", StandingAgents: []agents.StandingAgentDecl{
+			projects: []agents.ProjectDecl{{Slug: "qits", Name: "Qits", StandingAgents: []agents.StandingAgentDecl{
 				{Name: "developer", Description: "dev"}, {Name: "reviewer", Description: "rev"}}}},
-			repos: map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}}
+			repos: map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}}
 		configs := &failingConfigs{}
 		e := newEnvWith(t, func(s *agents.Service) { s.Projects, s.AgentConfigs = sp, configs })
 		ctx := context.Background()
@@ -180,7 +180,6 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	sp := &standingProjects{
 		fakeProjects: newProjects(),
 		projects: []agents.ProjectDecl{{
-			ID:   projectID,
 			Slug: "qits",
 			Name: "Qits",
 			StandingAgents: []agents.StandingAgentDecl{{
@@ -190,10 +189,10 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 			}},
 		}},
 		repos: map[string][]lifecycle.Repository{
-			projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
+			"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
 		},
 		assigned: map[string][]agents.WorkItem{
-			projectID + ":developer": {
+			"qits:developer": {
 				{ID: "item-open", QualifiedID: "qits-10", Archetype: "TICKET", Status: "IMPLEMENTING", Title: "Open item"},
 				{ID: "item-verified", QualifiedID: "qits-11", Archetype: "TICKET", Status: "VERIFIED", Title: "Verified item"},
 				{ID: "item-done", QualifiedID: "qits-12", Archetype: "TICKET", Status: "DONE", Title: "Done item"},
@@ -324,7 +323,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	// Update metadata and close an item -> git-refs sync.
 	sp.mu.Lock()
 	sp.projects[0].StandingAgents[0].Description = "Updated dev"
-	sp.assigned[projectID+":developer"][0].Status = "DONE"
+	sp.assigned["qits:developer"][0].Status = "DONE"
 	sp.mu.Unlock()
 	e.svc.ReconcileStandingAgents(ctx)
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
@@ -385,8 +384,8 @@ func newStalePass(t *testing.T, before func(e *env)) *stalePass {
 	if before != nil {
 		before(e)
 	}
-	repos := map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
-	project := agents.ProjectDecl{ID: projectID, Slug: "qits", Name: "Qits"}
+	repos := map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}}}
+	project := agents.ProjectDecl{Slug: "qits", Name: "Qits"}
 	old := &standingProjects{fakeProjects: e.projects, repos: repos, projects: []agents.ProjectDecl{project}}
 	project.StandingAgents = []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}
 	p := &stalePass{e: e, done: make(chan struct{}),

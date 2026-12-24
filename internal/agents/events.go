@@ -327,9 +327,9 @@ type twins struct {
 	mu   sync.Mutex
 	held map[string]heldTwin
 	// slugs are the projects' slugs by id, read at slugsAt.
-	slugs   map[string]string
-	slugsAt time.Time
-	triedAt time.Time
+	slugs map[string]string
+	// slugsFailedAt is when a project's slug could last not be read.
+	slugsFailedAt time.Time
 	// reposFailedAt is when a repository's name for an answer could last not be read.
 	reposFailedAt time.Time
 }
@@ -384,11 +384,8 @@ func (t *twins) repository(ctx context.Context, id string) string {
 
 var uuidShaped = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// The project list is read at most every slugsFloor, and kept slugsMaxAge.
-const (
-	slugsFloor  = time.Minute
-	slugsMaxAge = 10 * time.Minute
-)
+// slugsFloor is how long a service that failed is not asked again for a name.
+const slugsFloor = time.Minute
 
 // slug is Java ProjectSlugs.logicalId: a project's slug in place of its
 // UUID, the id itself when the slug cannot be had.
@@ -399,31 +396,35 @@ func (t *twins) slug(ctx context.Context, id string) string {
 	key := strings.ToLower(id)
 	now := t.s.now()
 	t.mu.Lock()
-	known, fresh := t.slugs[key], now.Before(t.slugsAt.Add(slugsMaxAge))
-	tried := now.Before(t.triedAt.Add(slugsFloor))
+	known, wait := t.slugs[key], now.Before(t.slugsFailedAt.Add(slugsFloor))
 	t.mu.Unlock()
-	if known != "" && fresh {
+	if known != "" {
 		return known
 	}
-	if !tried {
-		t.mu.Lock()
-		t.triedAt = now
-		t.mu.Unlock()
-		read, err := t.s.Projects.ProjectSlugs(ctx)
-		if err != nil {
-			t.s.log().Warn("qits-projects' project list could not be read; events keep naming unknown projects by id", "error", err)
-		} else {
-			t.mu.Lock()
-			t.slugs, t.slugsAt = read, now
-			t.mu.Unlock()
-		}
+	if wait {
+		return id
 	}
+	slug, err := t.s.Projects.ProjectSlug(ctx, key)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if v := t.slugs[key]; v != "" {
-		return v
+	if err != nil {
+		if ctx.Err() == nil {
+			t.slugsFailedAt = now
+			t.s.log().Warn("a project's slug could not be read; events keep naming unknown projects by id", "project", key, "error", err)
+		}
+		return id
 	}
-	return id
+	if slug == "" {
+		return id
+	}
+	t.slugs[key] = slug
+	return slug
+}
+
+// ProjectSlugOrID is a project's slug in place of its UUID, for an event; the
+// id itself when the slug cannot be had.
+func (s *Service) ProjectSlugOrID(ctx context.Context, id string) string {
+	return s.twins.slug(ctx, id)
 }
 
 // instant is Java's Instant.toString: UTC, the fraction in groups of three

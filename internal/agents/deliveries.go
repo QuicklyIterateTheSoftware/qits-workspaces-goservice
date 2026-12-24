@@ -221,7 +221,7 @@ func (s *Service) branchOwner(ctx context.Context, branch string, project projec
 		return uuid.Nil, false, err
 	}
 	if len(candidates) > 0 {
-		if project, err = s.project(ctx, project.id, project.slug); err != nil {
+		if project, err = s.projectNamed(ctx, project.id, project.slug); err != nil {
 			return uuid.Nil, false, err
 		}
 	}
@@ -285,24 +285,13 @@ func (s *Service) itemOwner(ctx context.Context, branch string, project projectR
 }
 
 // isOfProject tells whether the item, which has a qualified id, is one of the project; every item is of
-// none. The slug is the first part of the qualified id. Only when this service does not know the
-// project's is qits-projects asked, for the item's project.
+// none. The slug is the first part of the qualified id.
 func (s *Service) isOfProject(ctx context.Context, item workids.Ref, project projectRef) (bool, error) {
 	if project.isZero() {
 		return true, nil
 	}
-	p, err := s.project(ctx, project.id, project.slug)
-	if err != nil {
-		return false, err
-	}
-	if p.slug != "" {
-		return item.QualifiedID[:strings.LastIndexByte(item.QualifiedID, '-')] == p.slug, nil
-	}
-	if s.Projects == nil {
-		return false, nil
-	}
-	w, found, err := s.Projects.WorkItem(ctx, item.QualifiedID)
-	return found && strings.EqualFold(w.ProjectID, p.id), err
+	p, err := s.projectNamed(ctx, project.id, project.slug)
+	return err == nil && item.QualifiedID[:strings.LastIndexByte(item.QualifiedID, '-')] == p.slug, err
 }
 
 // deliverBranchNotice appends the turn to the pending_text of an agent that

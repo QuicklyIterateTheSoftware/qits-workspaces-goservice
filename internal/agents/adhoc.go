@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Ad-hoc agents (qits-4755): a person leads them from a terminal, in a
@@ -192,8 +193,8 @@ func adhocClash(name, other string) string {
 }
 
 // adhocName checks the name asked for, or makes one up that is free.
-func (s *Service) adhocName(ctx context.Context, proj ProjectDecl, asked string) (string, error) {
-	named, err := s.namedAgents(ctx, projectRefOf(proj.ID, proj.Slug))
+func (s *Service) adhocName(ctx context.Context, proj projectRef, declared []StandingAgentDecl, asked string) (string, error) {
+	named, err := s.namedAgents(ctx, proj)
 	if err != nil {
 		return "", err
 	}
@@ -201,7 +202,7 @@ func (s *Service) adhocName(ctx context.Context, proj ProjectDecl, asked string)
 		if name == "desk" {
 			return "The name desk is the project's delivery desk."
 		}
-		for _, d := range proj.StandingAgents {
+		for _, d := range declared {
 			if strings.EqualFold(trimSpace(d.Name), name) {
 				return "The project declares a standing agent named " + name + "."
 			}
@@ -240,7 +241,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if r.Harness == "" {
 		r.Harness = apigen.AgentHarnessClaude.String()
 	}
-	proj, err := s.adhocProject(ctx, r.ProjectID)
+	proj, declared, err := s.adhocProject(ctx, r.ProjectID)
 	if err != nil {
 		return AdhocAgent{}, err
 	}
@@ -253,21 +254,21 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		if !found {
 			return AdhocAgent{}, notFound("Work item not found: " + cut(ref, 64))
 		}
-		if !strings.EqualFold(item.ProjectID, proj.ID) {
-			return AdhocAgent{}, badRequest("Work item " + item.QualifiedID + " is not of the project " + proj.Slug + ".")
+		if !proj.has(item.ProjectID, workids.Slug(item.ProjectSlug)) {
+			return AdhocAgent{}, badRequest("Work item " + item.QualifiedID + " is not of the project " + proj.slug + ".")
 		}
 	}
-	repository, err := s.resolveWrapperRepo(ctx, proj.ID, proj.Slug)
+	repository, err := s.resolveWrapperRepo(ctx, proj.slug)
 	if err != nil {
 		return AdhocAgent{}, projectsAway(err)
 	}
 	if repository.RepositoryID == "" {
-		return AdhocAgent{}, notFound("The project " + proj.Slug + " has no wrapper repository " + proj.Slug + "-" + proj.Slug + ".")
+		return AdhocAgent{}, notFound("The project " + proj.slug + " has no wrapper repository " + proj.slug + "-" + proj.slug + ".")
 	}
 
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
-	name, err := s.adhocName(ctx, proj, r.Name)
+	name, err := s.adhocName(ctx, proj, declared, r.Name)
 	if err != nil {
 		return AdhocAgent{}, err
 	}
@@ -287,7 +288,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		}
 	}
 	if !w.Repository().Is(repository) {
-		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.Slug+".")
+		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.slug+".")
 	}
 	// They share a container, so one could read the other's token.
 	if w.AdminAgents != r.Admin {
@@ -305,7 +306,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	repoProject, repoName := repository.Names()
 	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repository.RepositoryID,
 		RepositoryProject: repoProject, RepositoryName: repoName,
-		ProjectID: &proj.ID, ProjectSlug: &proj.Slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
+		ProjectID: &proj.id, ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
 		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
 	if item.ID != "" {
 		in.EntityID = &item.QualifiedID
@@ -330,7 +331,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	}
 	s.audit(a, verb, r.By, "", a.RunState)
 	// Items may be assigned to the name already. What fails here, the standing reconcile does.
-	if _, err := s.settleStandingClaims(ctx, a, proj.ID, name); err != nil {
+	if _, err := s.settleStandingClaims(ctx, a, proj.slug, name); err != nil {
 		s.log().Warn("could not read the work assigned to a new ad-hoc agent; the reconcile will", "agent", a.ID, "error", err)
 	}
 	s.mintToken(ctx, a.ID)
@@ -343,25 +344,33 @@ func projectsAway(err error) error {
 	return &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "The project could not be looked up; try again shortly: " + cut(err.Error(), 300)}
 }
 
-// adhocProject is the project named by its id, slug or name.
-func (s *Service) adhocProject(ctx context.Context, ref string) (ProjectDecl, error) {
+// adhocProject is the project named by its id or its slug, and the standing agents it declares.
+func (s *Service) adhocProject(ctx context.Context, ref string) (none projectRef, _ []StandingAgentDecl, _ error) {
 	ref = trimSpace(ref)
 	if ref == "" {
-		return ProjectDecl{}, badRequest("projectId must not be blank")
+		return none, nil, badRequest("projectId must not be blank")
 	}
 	if s.Projects == nil {
-		return ProjectDecl{}, projectsAway(errors.New("qits-projects is not configured"))
+		return none, nil, projectsAway(errors.New("qits-projects is not configured"))
 	}
 	all, err := s.Projects.ListProjects(ctx)
 	if err != nil {
-		return ProjectDecl{}, projectsAway(err)
+		return none, nil, projectsAway(err)
 	}
-	for _, p := range all {
-		if strings.EqualFold(p.ID, ref) || strings.EqualFold(p.Slug, ref) {
-			return p, nil
-		}
+	p := projectRefOf(ref, "")
+	if p.id != "" {
+		p.slug, err = s.projectSlug(ctx, p.id)
+	} else {
+		p.id, err = s.projectID(ctx, p.slug)
 	}
-	return ProjectDecl{}, notFound("Project not found: " + cut(ref, 100))
+	if err != nil {
+		return none, nil, projectsAway(err)
+	}
+	i := slices.IndexFunc(all, func(d ProjectDecl) bool { return d.Slug == p.slug })
+	if p.id == "" || i < 0 {
+		return none, nil, notFound("Project not found: " + cut(ref, 100))
+	}
+	return p, all[i].StandingAgents, nil
 }
 
 // adhocWorkspace is the leader's own ad-hoc workspace, by its id or its label.

@@ -243,6 +243,30 @@ func TestARenamedTargetAndASuggestedConnectionAreAdmitted(t *testing.T) {
 	has(t, cRefused(t, "NodeDirectConnectionSuggested", cHas("caller")), "carries no field")
 }
 
+func TestAChangeOfTheNodesIsAdmitted(t *testing.T) {
+	cAdmitted(t, "NodesChanged")
+	cAdmitted(t, "NodesChanged", pEx("nodes[].changes[]", "joined"), pEx("nodes[].nodeId", "n"))
+	has(t, cRefused(t, "NodesChanged", pEx("nodes[].changes", "joined")), "write 'nodes[].changes[]'")
+	has(t, cRefused(t, "NodesChanged", pEx("nodes[].name", "laptop")), "carries no field 'nodes[].name'")
+
+	// Both conditions have to hold for the same node.
+	joined := one1(t, "NodesChanged", pEx("nodes[].nodeId", "n"), pEx("nodes[].changes[]", "joined"))
+	for payload, want := range map[string]bool{
+		`{"nodes":[{"changes":["report"],"nodeId":"m"},{"changes":["invitation","joined"],"nodeId":"n"}]}`: true,
+		`{"nodes":[{"changes":["joined"],"nodeId":"m"},{"changes":["report"],"nodeId":"n"}]}`:              false,
+	} {
+		if got := selection.MatchesPayload(joined, selection.ParsePayload(payload)); got != want {
+			t.Errorf("%s: %v", payload, got)
+		}
+	}
+}
+
+func TestANeedOutsideTheWorkItemsIsAdmitted(t *testing.T) {
+	cAdmitted(t, "WorkNeedMet", pEx("kind", "RELEASE_REQUEST"), pEx("releaseRequest", "qprgs-rr-199"))
+	cAdmitted(t, "WorkNeedMet", pEx("kind", "BRANCH"), pEx("neededProject", "qits"), pEx("repository", "r"), pEx("branch", "ticket/x"))
+	cAdmitted(t, "WorkNeedMet", pEx("kind", "DATE"), cHas("at"))
+}
+
 func TestABrokenCatalogIsRefused(t *testing.T) {
 	for _, raw := range []string{`not json`, `{"E":"x"}`, `{"E":{"a":3}}`, `{"E":{"a":[]}}`} {
 		if _, err := ParseCatalog([]byte(raw)); err == nil {

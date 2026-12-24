@@ -38,7 +38,7 @@ func newAdhocEnv(t *testing.T, change ...func(*config.Agents)) *env {
 // adhocProject gives the service's projects the project qits with its wrapper repository.
 func adhocProject(s *agents.Service) {
 	p := s.Projects.(*fakeProjects)
-	p.decls = []agents.ProjectDecl{{ID: projectID, Slug: "qits"}}
+	p.decls = []agents.ProjectDecl{{Slug: "qits"}}
 	p.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits"}}
 	p.items[adhocItem.ID], p.items[adhocItem.QualifiedID] = adhocItem, adhocItem
 	p.assigned = map[string][]agents.WorkItem{}
@@ -411,7 +411,7 @@ func TestTwoAgentsOfOneNameInTwoProjects(t *testing.T) {
 	e := newAdhocEnv(t)
 	a := e.adhoc("fox")
 	e.projects.mu.Lock()
-	e.projects.decls = append(e.projects.decls, agents.ProjectDecl{ID: "00000000-0000-4000-8000-0000000000ff", Slug: "ledger"})
+	e.projects.decls = append(e.projects.decls, agents.ProjectDecl{Slug: "ledger"})
 	e.projects.repos = []lifecycle.Repository{{ID: "other", Name: "ledger-ledger"}}
 	e.projects.mu.Unlock()
 	b := e.adhoc("fox", func(r *agents.AdhocRequest) { r.ProjectID = "ledger" })
@@ -922,5 +922,28 @@ func TestAdminAgentsShareNoWorkspaceWithOthers(t *testing.T) {
 	}
 	if a := e.adhoc("hen", inWorkspace(others.WorkspaceID)); a.Admin || a.Workspace.ID != others.ID {
 		t.Errorf("a second agent: %+v", a)
+	}
+}
+
+// A project is named by its UUID or its slug, and the agent's row holds both (qits-4964).
+func TestAnAdhocAgentsProjectByEitherID(t *testing.T) {
+	e := newAdhocEnv(t)
+	for name, ref := range map[string]string{"fox": "QITS", "owl": strings.ToUpper(projectID)} {
+		a := e.adhoc(name, func(r *agents.AdhocRequest) { r.ProjectID = ref })
+		if row := e.row(a.AgentID); deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" {
+			t.Errorf("by %s: %q %q", ref, deref(row.ProjectID), deref(row.ProjectSlug))
+		}
+	}
+	create := func(ref string) error {
+		return errOf(e.svc.CreateAdhoc(t.Context(), agents.AdhocRequest{Leader: alice, ProjectID: ref, Name: "elk"}))
+	}
+	for _, ref := range []string{"nowhere", uuid.NewString(), "ledger"} { // no project declares ledger here
+		refusal(t, create(ref), 404)
+	}
+	e.projects.mu.Lock()
+	e.projects.slugsDown = true
+	e.projects.mu.Unlock()
+	for _, ref := range []string{"qits", projectID} {
+		refusal(t, create(ref), 503)
 	}
 }
