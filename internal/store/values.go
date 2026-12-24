@@ -41,6 +41,7 @@ const Placement = "TARGET"
 const (
 	HarnessClaude = "CLAUDE"
 	HarnessKimi   = "KIMI"
+	HarnessAgy    = "AGY"
 )
 
 // Agent kind (agent_worktree.kind).

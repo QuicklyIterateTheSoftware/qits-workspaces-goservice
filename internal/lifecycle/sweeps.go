@@ -93,8 +93,8 @@ func (s *Service) onLoginChanged(f eventstream.Frame) {
 		checked = t
 	}
 	if s.logins.observe(login{TargetID: parseUUID(e.TargetID).String(), TargetName: e.TargetName,
-		Claude: e.Claude, Kimi: e.Kimi, CheckedAt: checked}, s.now()) {
-		s.log().Info("a target's sign-in changed; agents are evaluated again", "target", e.TargetID, "claude", e.Claude, "kimi", e.Kimi)
+		Claude: e.Claude, Kimi: e.Kimi, Agy: e.Agy, CheckedAt: checked}, s.now()) {
+		s.log().Info("a target's sign-in changed; agents are evaluated again", "target", e.TargetID, "claude", e.Claude, "kimi", e.Kimi, "agy", e.Agy)
 		s.Agents.LoginsChanged()
 	}
 }
@@ -110,14 +110,14 @@ type Logins struct {
 }
 
 type login struct {
-	TargetID, TargetName, Claude, Kimi string
-	CheckedAt                          time.Time
+	TargetID, TargetName, Claude, Kimi, Agy string
+	CheckedAt                               time.Time
 }
 
 type heldLogin struct {
-	name                     string
-	checkedAt                time.Time
-	claudeAbsent, kimiAbsent time.Time
+	name                                string
+	checkedAt                           time.Time
+	claudeAbsent, kimiAbsent, agyAbsent time.Time
 }
 
 // Absence is a harness sign-in a target lacks.
@@ -161,7 +161,7 @@ func (l *Logins) reconcile(listed []login, now time.Time) bool {
 	return moved
 }
 
-// Absent is the sign-in a target lacks for harness (CLAUDE or KIMI).
+// Absent is the sign-in a target lacks for harness (CLAUDE, KIMI or AGY).
 func (l *Logins) Absent(targetID, harness string) (Absence, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -170,8 +170,11 @@ func (l *Logins) Absent(targetID, harness string) (Absence, bool) {
 		return Absence{}, false
 	}
 	which, since := "claude", h.claudeAbsent
-	if strings.EqualFold(harness, store.HarnessKimi) {
+	switch {
+	case strings.EqualFold(harness, store.HarnessKimi):
 		which, since = "kimi", h.kimiAbsent
+	case strings.EqualFold(harness, store.HarnessAgy):
+		which, since = "agy", h.agyAbsent
 	}
 	if since.IsZero() {
 		return Absence{}, false
@@ -208,6 +211,8 @@ func nextLogin(before heldLogin, had bool, in login, now time.Time) heldLogin {
 	}
 	next.claudeAbsent = absentSince(in.Claude, before.claudeAbsent, at)
 	next.kimiAbsent = absentSince(in.Kimi, before.kimiAbsent, at)
+	// A qits-system that predates agy sends no agy field: "" is UNKNOWN, never ABSENT.
+	next.agyAbsent = absentSince(in.Agy, before.agyAbsent, at)
 	return next
 }
 
@@ -222,12 +227,12 @@ func absentSince(value string, held, at time.Time) time.Time {
 }
 
 func differs(before heldLogin, had bool, after heldLogin, have bool) bool {
-	cb, kb := had && !before.claudeAbsent.IsZero(), had && !before.kimiAbsent.IsZero()
-	ca, ka := have && !after.claudeAbsent.IsZero(), have && !after.kimiAbsent.IsZero()
-	if cb != ca || kb != ka {
+	cb, kb, ab := had && !before.claudeAbsent.IsZero(), had && !before.kimiAbsent.IsZero(), had && !before.agyAbsent.IsZero()
+	ca, ka, aa := have && !after.claudeAbsent.IsZero(), have && !after.kimiAbsent.IsZero(), have && !after.agyAbsent.IsZero()
+	if cb != ca || kb != ka || ab != aa {
 		return true
 	}
-	return (ca || ka) && before.name != after.name
+	return (ca || ka || aa) && before.name != after.name
 }
 
 // --- the sweeps -----------------------------------------------------------------------------
@@ -306,7 +311,7 @@ func (s *Service) ReconcileLogins(ctx context.Context) {
 			in.TargetID = id.String()
 		}
 		if t.Login != nil {
-			in.Claude, in.Kimi = t.Login.Claude, t.Login.Kimi
+			in.Claude, in.Kimi, in.Agy = t.Login.Claude, t.Login.Kimi, t.Login.Agy
 			if t.Login.CheckedAt != nil {
 				in.CheckedAt = *t.Login.CheckedAt
 			}

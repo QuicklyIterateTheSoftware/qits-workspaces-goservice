@@ -268,6 +268,7 @@ type AvailableHarnessesAgentsItem struct{ isAvailableHarnessesAgentsItem string 
 var (
 	AvailableHarnessesAgentsItemClaude = AvailableHarnessesAgentsItem{"CLAUDE"}
 	AvailableHarnessesAgentsItemKimi   = AvailableHarnessesAgentsItem{"KIMI"}
+	AvailableHarnessesAgentsItemAgy    = AvailableHarnessesAgentsItem{"AGY"}
 )
 
 // ParseAvailableHarnessesAgentsItem is the AvailableHarnessesAgentsItem that s names, or an *apicall.EnumError.
@@ -277,6 +278,8 @@ func ParseAvailableHarnessesAgentsItem(s string) (AvailableHarnessesAgentsItem, 
 		return AvailableHarnessesAgentsItemClaude, nil
 	case "KIMI":
 		return AvailableHarnessesAgentsItemKimi, nil
+	case "AGY":
+		return AvailableHarnessesAgentsItemAgy, nil
 	}
 	return AvailableHarnessesAgentsItem{}, &apicall.EnumError{Enum: "AvailableHarnessesAgentsItem", Value: s}
 }
@@ -308,6 +311,7 @@ type AvailableHarnessesDefaultAgent struct{ isAvailableHarnessesDefaultAgent str
 var (
 	AvailableHarnessesDefaultAgentClaude = AvailableHarnessesDefaultAgent{"CLAUDE"}
 	AvailableHarnessesDefaultAgentKimi   = AvailableHarnessesDefaultAgent{"KIMI"}
+	AvailableHarnessesDefaultAgentAgy    = AvailableHarnessesDefaultAgent{"AGY"}
 )
 
 // ParseAvailableHarnessesDefaultAgent is the AvailableHarnessesDefaultAgent that s names, or an *apicall.EnumError.
@@ -317,6 +321,8 @@ func ParseAvailableHarnessesDefaultAgent(s string) (AvailableHarnessesDefaultAge
 		return AvailableHarnessesDefaultAgentClaude, nil
 	case "KIMI":
 		return AvailableHarnessesDefaultAgentKimi, nil
+	case "AGY":
+		return AvailableHarnessesDefaultAgentAgy, nil
 	}
 	return AvailableHarnessesDefaultAgent{}, &apicall.EnumError{Enum: "AvailableHarnessesDefaultAgent", Value: s}
 }
@@ -440,6 +446,7 @@ type HarnessCapabilitiesHarness struct{ isHarnessCapabilitiesHarness string }
 var (
 	HarnessCapabilitiesHarnessClaude = HarnessCapabilitiesHarness{"CLAUDE"}
 	HarnessCapabilitiesHarnessKimi   = HarnessCapabilitiesHarness{"KIMI"}
+	HarnessCapabilitiesHarnessAgy    = HarnessCapabilitiesHarness{"AGY"}
 )
 
 // ParseHarnessCapabilitiesHarness is the HarnessCapabilitiesHarness that s names, or an *apicall.EnumError.
@@ -449,6 +456,8 @@ func ParseHarnessCapabilitiesHarness(s string) (HarnessCapabilitiesHarness, erro
 		return HarnessCapabilitiesHarnessClaude, nil
 	case "KIMI":
 		return HarnessCapabilitiesHarnessKimi, nil
+	case "AGY":
+		return HarnessCapabilitiesHarnessAgy, nil
 	}
 	return HarnessCapabilitiesHarness{}, &apicall.EnumError{Enum: "HarnessCapabilitiesHarness", Value: s}
 }
@@ -574,6 +583,7 @@ type AgentHarness struct{ isAgentHarness string }
 var (
 	AgentHarnessClaude = AgentHarness{"CLAUDE"}
 	AgentHarnessKimi   = AgentHarness{"KIMI"}
+	AgentHarnessAgy    = AgentHarness{"AGY"}
 )
 
 // ParseAgentHarness is the AgentHarness that s names, or an *apicall.EnumError.
@@ -583,6 +593,8 @@ func ParseAgentHarness(s string) (AgentHarness, error) {
 		return AgentHarnessClaude, nil
 	case "KIMI":
 		return AgentHarnessKimi, nil
+	case "AGY":
+		return AgentHarnessAgy, nil
 	}
 	return AgentHarness{}, &apicall.EnumError{Enum: "AgentHarness", Value: s}
 }

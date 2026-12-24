@@ -42,7 +42,7 @@ func (f Facts) normalized() Facts {
 type Request struct {
 	RepositoryID, WrapperBranch, WorkID string
 	EntityID, TicketID, EpicID          *string
-	// Harness is CLAUDE or KIMI; CLAUDE when empty.
+	// Harness is CLAUDE, KIMI or AGY; CLAUDE when empty.
 	Harness     string
 	Instruction *string
 	Facts       *Facts
@@ -74,7 +74,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if !branchPattern.MatchString(branch) {
 		return Dispatch{}, badRequest("Invalid wrapper branch: " + cut(r.WrapperBranch, 200))
 	}
-	if r.Harness != "" && r.Harness != store.HarnessClaude && r.Harness != store.HarnessKimi {
+	if r.Harness != "" && r.Harness != store.HarnessClaude && r.Harness != store.HarnessKimi && r.Harness != store.HarnessAgy {
 		return Dispatch{}, badRequest("Unknown harness: " + cut(r.Harness, 40))
 	}
 	repo, err := s.requireRepository(ctx, r.RepositoryID)

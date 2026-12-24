@@ -519,6 +519,7 @@
       "targetName": "scalar"
     },
     "TargetLoginChanged": {
+      "agy": "scalar",
       "checkedAt": "scalar",
       "claude": "scalar",
       "kimi": "scalar",

@@ -275,10 +275,10 @@ components:
           type: array
           items:
             type: string
-            enum: [CLAUDE, KIMI]
+            enum: [CLAUDE, KIMI, AGY]
         defaultAgent:
           type: string
-          enum: [CLAUDE, KIMI]
+          enum: [CLAUDE, KIMI, AGY]
         imageVersion:
           type: string
         reportedBy:
@@ -392,7 +392,7 @@ components:
       properties:
         harness:
           type: string
-          enum: [CLAUDE, KIMI]
+          enum: [CLAUDE, KIMI, AGY]
         harnessVersion:
           type: string
         models:
@@ -566,6 +566,7 @@ components:
       enum:
       - CLAUDE
       - KIMI
+      - AGY
     AgentImage:
       type: object
       required: [path]

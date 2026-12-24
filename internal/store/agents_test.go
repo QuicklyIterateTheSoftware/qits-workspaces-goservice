@@ -225,6 +225,9 @@ func TestAgentChecks(t *testing.T) {
 		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: store.HarnessKimi, CreatedAt: at(2)})
 	refused(t, "a second ACTIVE agent of a work item", err, uniqueViolation, "uq_agent_worktree_active_work")
 	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
+		WorkID: ptr("w-agy"), WrapperBranch: ptr("b-agy"), Harness: store.HarnessAgy, CreatedAt: at(2)})
+	must(t, "an AGY agent", err)
+	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
 		WorkID: ptr("w9"), WrapperBranch: ptr("b"), Harness: "CODEX", CreatedAt: at(2)})
 	refused(t, "an unknown harness", err, checkViolation, "ck_agent_worktree_harness")
 

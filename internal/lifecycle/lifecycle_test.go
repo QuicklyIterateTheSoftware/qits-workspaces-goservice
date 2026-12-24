@@ -903,13 +903,37 @@ func TestLogins(t *testing.T) {
 	if _, ok := e.Service.Logins().Absent(target, store.HarnessKimi); ok {
 		t.Fatal("kimi absent")
 	}
-	e.System.Snapshot(func(s *lt.System) { s.Targets = nil })
+	if _, ok := e.Service.Logins().Absent(target, store.HarnessAgy); ok {
+		t.Fatal("agy absent: a report without the agy field is UNKNOWN, not ABSENT")
+	}
+	// An explicit agy=ABSENT on TargetLoginChanged is recorded under "agy".
+	rawAgy, _ := json.Marshal(map[string]any{"targetId": target, "targetName": "node-1", "claude": "ABSENT", "kimi": "PRESENT", "agy": "ABSENT", "checkedAt": "2026-01-01T00:00:20Z"})
+	if err := login.Handle(ctx, nil, eventstream.Frame{ID: uuid.NewString(), Name: "TargetLoginChanged", Payload: string(rawAgy), OccurredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	a, ok = e.Service.Logins().Absent(target, store.HarnessAgy)
+	if !ok || a.TargetName != "node-1" || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
+		t.Fatalf("agy absence: %+v %v", a, ok)
+	}
+	// ReconcileLogins reads Login.Agy from qits-system's target list too.
+	checkedAt := time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
+	e.System.Snapshot(func(s *lt.System) {
+		s.Targets = []leases.Target{{ID: target, Name: "node-1", Login: &leases.Login{Claude: "PRESENT", Kimi: "PRESENT", Agy: "ABSENT", CheckedAt: &checkedAt}}}
+	})
 	e.Service.ReconcileLogins(ctx)
 	if _, ok := e.Service.Logins().Absent(target, store.HarnessClaude); ok {
+		t.Fatal("claude still absent after reconcile PRESENT")
+	}
+	if a, ok := e.Service.Logins().Absent(target, store.HarnessAgy); !ok || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
+		t.Fatalf("agy absence after reconcile: %+v %v", a, ok)
+	}
+	e.System.Snapshot(func(s *lt.System) { s.Targets = nil })
+	e.Service.ReconcileLogins(ctx)
+	if _, ok := e.Service.Logins().Absent(target, store.HarnessAgy); ok {
 		t.Fatal("a target gone from the list still counts")
 	}
 	e.Agents.Read(func(a *lt.Agents) {
-		if a.Logins != 2 {
+		if a.Logins != 4 {
 			t.Fatalf("logins changed %d times", a.Logins)
 		}
 	})

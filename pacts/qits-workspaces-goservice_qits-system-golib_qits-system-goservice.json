@@ -1166,6 +1166,7 @@
               "hostname": "lab-host",
               "id": "00000000-0000-4000-8000-000000000001",
               "login": {
+                "agy": "UNKNOWN",
                 "checkedAt": "2026-01-01T00:00:00Z",
                 "claude": "PRESENT",
                 "kimi": "ABSENT"
@@ -1215,6 +1216,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].login.agy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
