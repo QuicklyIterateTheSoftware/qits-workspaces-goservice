@@ -238,7 +238,8 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, row.RuntimeStatus), RuntimeError: row.RuntimeError,
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
 		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID), TargetID: idText(row.TargetID),
-		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
+		TargetName: s.logins.targetName(row.TargetID),
+		OomKills:   row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
 		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
 		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}

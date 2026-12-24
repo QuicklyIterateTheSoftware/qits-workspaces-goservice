@@ -443,7 +443,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 			branches, err = mirror.RemoteBranches(ctx)
 		}
 		if err != nil {
-			report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Error: err.Error(), Branch: nil})
+			report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Error: err.Error(), Branch: nil})
 			continue
 		}
 		report.RepositoriesExamined++
@@ -455,7 +455,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 			}
 			active, err := s.hasActiveAgent(ctx, repo.ID, branch)
 			if err != nil {
-				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Branch: &branch, Error: err.Error()})
+				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Branch: &branch, Error: err.Error()})
 				continue
 			}
 			if active {
@@ -466,7 +466,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 				err = s.Cleanup(ctx, repo.ID, branch)
 			}
 			if err != nil {
-				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, Branch: &branch, Error: err.Error()})
+				report.Errors = append(report.Errors, SweepError{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Branch: &branch, Error: err.Error()})
 				continue
 			}
 			if commit != "" {

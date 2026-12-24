@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
@@ -180,6 +181,17 @@ func (l *Logins) Absent(targetID, harness string) (Absence, bool) {
 		name = targetID[:8]
 	}
 	return Absence{TargetID: targetID, TargetName: name, Harness: which, Since: since}, true
+}
+
+// targetName is the name qits-system last gave the target, "" when it gave none yet. It is held in
+// memory alone: a target may be renamed, and a deleted one's name used again.
+func (l *Logins) targetName(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.TrimSpace(l.byTarget[id.String()].name)
 }
 
 func nextLogin(before heldLogin, had bool, in login, now time.Time) heldLogin {

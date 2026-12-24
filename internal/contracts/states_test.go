@@ -271,6 +271,11 @@ var stateSetups = map[string]stateSetup{
 			OwnerRef: fmt.Sprint(slot), State: leases.StateRunning, TargetID: targetID, RequestedAt: time.Now()})
 		b.system.Ending = -1
 	}),
+	"a-workspace-slot-on-a-target-qits-system-has-named": seed(func(t testing.TB, b *backend) {
+		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+		b.system.Snapshot(func(s *lt.System) { s.Targets = []leases.Target{{ID: targetID, Name: "contract-node"}} })
+		b.life.Service.ReconcileLogins(context.Background())
+	}),
 	"a-project-with-agents-needing-attention":              seed(agentsNeedingAttention),
 	"a-project-with-an-agent-overdue-on-a-release-request": seed(agentOverdueOnARequest),
 	"a-project-with-agents-starting-up":                    seed(agentsStartingUp),

@@ -1603,9 +1603,11 @@ type SweepBranchesRequest struct {
 
 // SweepError is the document's schema.
 type SweepError struct {
-	RepositoryID string  `json:"repositoryId"`
-	Branch       *string `json:"branch"`
-	Error        string  `json:"error"`
+	RepositoryID string `json:"repositoryId"`
+	// The repository's name as the request gave it; null when it gave none.
+	RepositoryName *string `json:"repositoryName"`
+	Branch         *string `json:"branch"`
+	Error          string  `json:"error"`
 }
 
 // SweepRepository is the document's schema.
@@ -1883,14 +1885,17 @@ type WorkspaceDto struct {
 	DaemonBuildTime      *time.Time             `json:"daemonBuildTime"`
 	DaemonOutdated       *bool                  `json:"daemonOutdated"`
 	// True for an ad-hoc workspace made for admin agents; no other agent joins it.
-	Admin            bool               `json:"admin"`
-	Placement        WorkspacePlacement `json:"placement"`
-	LeaseID          *UUID              `json:"leaseId"`
-	TargetID         *UUID              `json:"targetId"`
-	OomKills         *int64             `json:"oomKills"`
-	OomScope         *string            `json:"oomScope"`
-	QueuedAt         *time.Time         `json:"queuedAt"`
-	AffectedAgentIds []string           `json:"affectedAgentIds"`
+	Admin     bool               `json:"admin"`
+	Placement WorkspacePlacement `json:"placement"`
+	LeaseID   *UUID              `json:"leaseId"`
+	TargetID  *UUID              `json:"targetId"`
+	// The name of targetId's target. Left out without a target, and until qits-system has told
+	// it.
+	TargetName       string     `json:"targetName,omitempty"`
+	OomKills         *int64     `json:"oomKills"`
+	OomScope         *string    `json:"oomScope"`
+	QueuedAt         *time.Time `json:"queuedAt"`
+	AffectedAgentIds []string   `json:"affectedAgentIds"`
 	// True for a workspace on a person's own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc workspaces only.

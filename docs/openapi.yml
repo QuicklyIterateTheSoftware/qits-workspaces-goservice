@@ -1492,10 +1492,13 @@ components:
       - repositories
     SweepError:
       type: object
-      required: [repositoryId, branch, error]
+      required: [repositoryId, repositoryName, branch, error]
       properties:
         repositoryId:
           type: string
+        repositoryName:
+          type: [string, "null"]
+          description: "The repository's name as the request gave it; null when it gave none."
         branch:
           type: [string, "null"]
         error:
@@ -1940,6 +1943,9 @@ components:
           oneOf:
           - $ref: "#/components/schemas/UUID"
           - type: "null"
+        targetName:
+          type: string
+          description: "The name of targetId's target. Left out without a target, and until qits-system has told it."
         oomKills:
           type: [integer, "null"]
           format: int64

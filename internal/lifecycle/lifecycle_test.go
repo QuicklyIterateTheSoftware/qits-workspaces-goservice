@@ -882,6 +882,25 @@ func TestLogins(t *testing.T) {
 	})
 }
 
+// A workspace says the name of its target once qits-system has told it, and the new one after a rename.
+func TestAWorkspaceNamesItsTarget(t *testing.T) {
+	e := lt.New(t, "")
+	w, l := started(t, e)
+	named := func(want string) {
+		t.Helper()
+		got, err := e.Service.Get(ctx, w.ID)
+		if err != nil || got.TargetID == nil || got.TargetName != want {
+			t.Fatalf("target %v %q (%v), want the name %q", got.TargetID, got.TargetName, err, want)
+		}
+	}
+	named("")
+	for _, name := range []string{"node-1", "node-one"} {
+		e.System.Snapshot(func(s *lt.System) { s.Targets = []leases.Target{{ID: strings.ToUpper(l.TargetID), Name: name}} })
+		e.Service.ReconcileLogins(ctx)
+		named(name)
+	}
+}
+
 // A RUNNING lease with stale resolvers on an idle slot is refreshed once per
 // generation; a busy slot is left for the next pass.
 func TestStaleResolversAreRefreshed(t *testing.T) {

@@ -582,7 +582,7 @@ func TestAnUnknownRepositoryIsAnErrorEntryAndTheSweepGoesOn(t *testing.T) {
 		map[string]any{"id": repoID, "name": "test-repo", "mainBranch": "master"})
 	errs := body["errors"].([]any)
 	if len(errs) != 1 || errs[0].(map[string]any)["repositoryId"] != "00000000-0000-4000-8000-000000000000" ||
-		!slices.Contains(removed(body), "merged-work") {
+		errs[0].(map[string]any)["repositoryName"] != "gone" || !slices.Contains(removed(body), "merged-work") {
 		t.Fatalf("%v", body)
 	}
 }
