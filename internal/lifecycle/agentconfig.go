@@ -133,8 +133,14 @@ func (c *AgentConfigurationClient) Fetch(ctx context.Context) (AgentConfiguratio
 	deadline := time.Now().Add(patience)
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	var before error
 	for {
 		res, retry, err := c.fetchOnce(ctx, attempt)
+		if err != nil && before != nil && ctx.Err() != nil {
+			// The patience cut this attempt: what the one before met says more.
+			return AgentConfigurationResult{}, before
+		}
+		before = err
 		if err == nil || !retry || time.Now().Add(pause).After(deadline) {
 			return res, err
 		}

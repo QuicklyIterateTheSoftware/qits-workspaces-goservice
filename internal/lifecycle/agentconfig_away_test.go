@@ -78,6 +78,21 @@ func TestAFetchEndsWithinItsPatience(t *testing.T) {
 	}
 }
 
+// The last attempt, cut by the patience, does not hide what qits-projects answered before.
+func TestACutFetchSaysWhatTheOneBeforeMet(t *testing.T) {
+	c, asked := fetching(t, func(n int32, w http.ResponseWriter, r *http.Request) {
+		if n > 1 {
+			<-r.Context().Done()
+			return
+		}
+		http.Error(w, "away", http.StatusInternalServerError)
+	})
+	c.Patience = 500 * time.Millisecond
+	if _, err := c.Fetch(ctx); err == nil || err.Error() != "qits-projects agent configuration answered 500: away" || asked.Load() != 2 {
+		t.Fatalf("%v after %d attempts", err, asked.Load())
+	}
+}
+
 func TestAFetchThatCannotHelpIsNotTriedAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		status int
