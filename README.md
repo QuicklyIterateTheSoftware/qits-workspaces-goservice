@@ -386,9 +386,12 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
 
 - `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
   (`qits:admin`), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
-  open waits per agent; only an ACTIVE agent waits.
+  open waits per agent; only an ACTIVE agent waits. A wait may name an item of the agent's project,
+  of any archetype (`work`, qits-5106): answers, lists (`?work=`) and turns show it. It has no default,
+  and it changes nothing about the item: qits-projects does not show the item as waiting, and a
+  dropped item ends no such wait.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
-  `project` claim), a person or the platform. At most 8 open waits per desk.
+  `project` claim), a person or the platform. At most 8 open waits per desk. `work` is refused (400).
 - `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
   `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
   ticket of that project); at most 8 open waits per agent and item. Cancel answers 204.
@@ -400,6 +403,11 @@ agent. The rules of the holder's own API then decide (`internal/waits/holder.go`
 differ: `POST` also takes `workItem` with `statuses`, its answer has a `note` that says what to do
 now, and a wait that is BROKEN at once is HTTP 409 `WAIT_BROKEN` (the row stays). Cancel answers the
 wait for every holder.
+
+The token of a long-running agent names its project and no agent. In its container the CLI names the
+agent, so those waits are the agent's; over the MCP server they are the project agent's. Both wake it.
+So without `agent` its list has both kinds and it may cancel both; a new wait is still the project
+agent's. The agent is found by the credential's subject.
 
 **Presets (qits-3651).** Instead of a `selection`, the create body may name what to wait on and
 let the service compose the selection, so the CLI, the MCP server and the platform's own membership
