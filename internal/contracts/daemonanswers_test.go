@@ -1,6 +1,7 @@
 package contracts_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ import (
 
 // The daemon states whose recordings connectDaemon's daemon answers with.
 var proxiedStates = []string{signedIn, "a workspace daemon with plugins installed",
-	"a workspace daemon with an agent whose worktree holds files"}
+	"a workspace daemon with an agent whose worktree holds files", agentRunning}
 
 // connectDaemon connects a workspace daemon to the slot, for the operations of docs/openapi.yml that
 // the container proxy only passes on. The daemon answers with its own golden masters, so an answer
@@ -54,7 +55,10 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 	if err := json.Unmarshal(raw, &index); err != nil {
 		t.Fatal(err)
 	}
-	type recording struct{ body, answer []byte }
+	type recording struct {
+		status       int
+		body, answer []byte
+	}
 	recorded := map[string]recording{}
 	for _, name := range proxiedStates {
 		found := false
@@ -64,7 +68,7 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 			}
 			found = true
 			for _, op := range state.Operations {
-				if op.Status != http.StatusOK || op.File == nil {
+				if op.Status != http.StatusOK && op.Status != http.StatusCreated || op.File == nil {
 					continue
 				}
 				answer, err := daemongoldenmasters.FS.ReadFile(dir + *op.File)
@@ -79,23 +83,18 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 				if len(q) > 0 {
 					path += "?" + q.Encode()
 				}
-				recorded[op.Method+" "+path] = recording{op.Body, answer}
+				body := []byte(op.Body)
+				if op.BodyBase64 != nil {
+					body = op.BodyBase64
+				}
+				recorded[op.Method+" "+path] = recording{op.Status, body, answer}
 			}
 		}
 		if !found {
 			t.Fatalf("the daemon's golden masters have no state %q", name)
 		}
 	}
-	// The daemon's golden masters in go.mod are from before its images route (qits-5041). Once they
-	// record uploadAgentImage, its answer is read from them like the others.
-	images := fmt.Sprintf("POST /workspaces/container/%d/agent-worktrees/%s/images", row, agentActive)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method+" "+r.URL.RequestURI() == images {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusCreated)
-			_, _ = fmt.Fprintf(w, `{"path":"/var/tmp/qits-agent-images/%s/00000000-0000-4000-8000-000000000101.png"}`, agentActive)
-			return
-		}
 		rec, ok := recorded[r.Method+" "+r.URL.RequestURI()]
 		body, _ := io.ReadAll(r.Body)
 		if !ok || !sameJSON(rec.body, body) {
@@ -103,14 +102,15 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rec.status)
 		_, _ = w.Write(rec.answer)
 	})
 }
 
-// sameJSON tells whether two bodies hold the same JSON, or both nothing.
+// sameJSON tells whether two bodies are the same, or hold the same JSON.
 func sameJSON(a, b []byte) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return len(a) == len(b)
+	if len(a) == 0 || len(b) == 0 || bytes.Equal(a, b) {
+		return bytes.Equal(a, b)
 	}
 	var x, y any
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
