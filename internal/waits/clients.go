@@ -177,7 +177,7 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 	if err != nil {
 		return WorkItem{}, false, fmt.Errorf("the project of the work item %s is not known: %w", ref, err)
 	}
-	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: project}, true, nil
+	return WorkItem{ID: w.ID, QualifiedID: w.QualifiedID, Archetype: w.Archetype, ProjectID: project, ProjectSlug: javaTrim(w.ProjectSlug)}, true, nil
 }
 
 // projectID is a project's UUID: id when it is one, else the project's with

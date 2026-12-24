@@ -188,6 +188,16 @@ func Database(t testing.TB) *db.Pool {
 // ShippedDatabase is Database with the schema exactly as the migrations leave it.
 func ShippedDatabase(t testing.TB) *db.Pool {
 	t.Helper()
+	pool := EmptyDatabase(t)
+	if _, err := db.Migrate(context.Background(), pool, migrations.FS, db.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+// EmptyDatabase is a fresh schema no migration ran on.
+func EmptyDatabase(t testing.TB) *db.Pool {
+	t.Helper()
 	url := pgtest.DSN(t)
 	ctx := context.Background()
 	b := make([]byte, 6)
@@ -214,9 +224,6 @@ func ShippedDatabase(t testing.TB) *db.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
-		t.Fatal(err)
-	}
 	return pool
 }
 

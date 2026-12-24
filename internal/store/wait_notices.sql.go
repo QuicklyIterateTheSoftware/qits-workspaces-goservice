@@ -45,7 +45,7 @@ func (q *Queries) ClaimWaitNotice(ctx context.Context, arg ClaimWaitNoticeParams
 }
 
 const listOpenPresetWaits = `-- name: ListOpenPresetWaits :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where state = 'OPEN' and preset is not null
 order by created_at
 `
@@ -94,6 +94,8 @@ func (q *Queries) ListOpenPresetWaits(ctx context.Context) ([]AgentWait, error) 
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}

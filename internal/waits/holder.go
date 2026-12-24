@@ -167,7 +167,7 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 		if err != nil {
 			return store.AgentWait{}, err
 		}
-		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, d)
+		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, work.ProjectSlug, d)
 	case h.desk != uuid.Nil:
 		return s.CreateForDesk(ctx, h.desk, d, waiter)
 	}

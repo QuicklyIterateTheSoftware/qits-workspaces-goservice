@@ -7,11 +7,11 @@
 insert into agent_worktree (
   id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness,
   pending_text, git_refs, entity_title, entity_status, entity_blocked, block_source, block_author,
-  blocked_at, created_at, queued_at, causation_id
+  blocked_at, created_at, queued_at, causation_id, work_qualified_id
 ) values (
   @id, @repository_id, @work_id, @entity_id, @ticket_id, @epic_id, @wrapper_branch, @harness,
   @pending_text, @git_refs, @entity_title, @entity_status, @entity_blocked, @block_source,
-  @block_author, @blocked_at, @created_at, @queued_at, @causation_id
+  @block_author, @blocked_at, @created_at, @queued_at, @causation_id, @work_qualified_id
 )
 returning *;
 
@@ -24,7 +24,7 @@ select * from agent_worktree where id = $1 for update;
 
 -- name: UpdateAgent :execrows
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
--- does. Read the row with LockAgent first.
+-- does. Read the row with LockAgent first. The readable ids of V0016 are left alone too.
 update agent_worktree set
   workspace_id = @workspace_id,
   repository_id = @repository_id,

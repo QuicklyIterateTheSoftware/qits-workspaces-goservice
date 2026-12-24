@@ -54,6 +54,8 @@ erDiagram
     varchar preset "length 32"
     uuid project_agent_project_id
     varchar project_agent_subject "length 128"
+    text project_slug
+    timestamptz project_unknown_at
     text selection
     varchar state "not null, length 16"
     text subject_error
@@ -115,6 +117,7 @@ erDiagram
     text provision_failure_slots
     integer provision_failures "not null"
     timestamptz queued_at
+    timestamptz readable_id_unknown_at
     timestamptz removed_at
     varchar repository_id "not null, length 255"
     varchar run_state "not null, length 16"
@@ -134,9 +137,11 @@ erDiagram
     text ticket_id
     text token_context
     text token_entity
+    text token_entity_qualified_id
     text token_kind
     timestamptz waiting_since
     text work_id
+    text work_qualified_id
     bigint workspace_id FK
     text wrapper_branch
   }

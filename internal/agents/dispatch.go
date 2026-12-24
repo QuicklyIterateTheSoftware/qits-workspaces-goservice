@@ -111,7 +111,8 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		EntityID: entityID, TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
 		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
-		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx)})
+		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx),
+		WorkQualifiedID: entityID}) // qits-projects' answer, or nil for the background pass (qits-4935)
 	if err != nil {
 		found, ok, again := s.activeOrRevived(ctx, workID, branch, repo.ID)
 		if _, refused := lifecycle.AsRefusal(again); refused {

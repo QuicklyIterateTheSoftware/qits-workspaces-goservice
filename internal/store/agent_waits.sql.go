@@ -53,7 +53,7 @@ func (q *Queries) CountOpenWaitsOfProjectAgent(ctx context.Context, arg CountOpe
 }
 
 const getWait = `-- name: GetWait :one
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait where id = $1
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait where id = $1
 `
 
 func (q *Queries) GetWait(ctx context.Context, id uuid.UUID) (AgentWait, error) {
@@ -93,6 +93,8 @@ func (q *Queries) GetWait(ctx context.Context, id uuid.UUID) (AgentWait, error) 
 		&i.SubjectError,
 		&i.CausationID,
 		&i.Preset,
+		&i.ProjectSlug,
+		&i.ProjectUnknownAt,
 	)
 	return i, err
 }
@@ -103,15 +105,16 @@ insert into agent_wait (
   id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id,
   work_qualified_id, label, selection, event_name, state, created_at, expires_at,
   expiry_is_ceiling, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id,
-  target_states, subject_state, subject_state_at, subject_expected_by, causation_id, preset
+  target_states, subject_state, subject_state_at, subject_expected_by, causation_id, preset,
+  project_slug
 ) values (
   $1, $2, $3, $4, $5, $6,
   $7, $8, $9, $10, 'OPEN', $11, $12,
   $13, $14, $15, $16, $17,
   $18, $19, $20, $21, $22,
-  $23, $24
+  $23, $24, $25
 )
-returning id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset
+returning id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at
 `
 
 type InsertWaitParams struct {
@@ -139,6 +142,7 @@ type InsertWaitParams struct {
 	SubjectExpectedBy     *time.Time
 	CausationID           *uuid.UUID
 	Preset                *string
+	ProjectSlug           *string
 }
 
 // The declared waits of an agent, the desk of a project or a project agent: AgentWaitRepository of the
@@ -169,6 +173,7 @@ func (q *Queries) InsertWait(ctx context.Context, arg InsertWaitParams) (AgentWa
 		arg.SubjectExpectedBy,
 		arg.CausationID,
 		arg.Preset,
+		arg.ProjectSlug,
 	)
 	var i AgentWait
 	err := row.Scan(
@@ -205,6 +210,8 @@ func (q *Queries) InsertWait(ctx context.Context, arg InsertWaitParams) (AgentWa
 		&i.SubjectError,
 		&i.CausationID,
 		&i.Preset,
+		&i.ProjectSlug,
+		&i.ProjectUnknownAt,
 	)
 	return i, err
 }
@@ -224,7 +231,7 @@ func (q *Queries) IsWaitOwed(ctx context.Context, id uuid.UUID) (bool, error) {
 }
 
 const listOpenDueWaits = `-- name: ListOpenDueWaits :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where state = 'OPEN' and subject_kind is not null and subject_kind not in ('OTHER', 'TIMER')
   and (subject_resolved_at is null or subject_resolved_at < $1::timestamptz)
 order by coalesce(subject_resolved_at, created_at), created_at
@@ -281,6 +288,8 @@ func (q *Queries) ListOpenDueWaits(ctx context.Context, arg ListOpenDueWaitsPara
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -293,7 +302,7 @@ func (q *Queries) ListOpenDueWaits(ctx context.Context, arg ListOpenDueWaitsPara
 }
 
 const listOpenProjectAgentWaitsOnItem = `-- name: ListOpenProjectAgentWaitsOnItem :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where project_agent_subject is not null and work_id = $1::uuid and state = 'OPEN'
 order by created_at
 `
@@ -342,6 +351,8 @@ func (q *Queries) ListOpenProjectAgentWaitsOnItem(ctx context.Context, workID uu
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -354,7 +365,7 @@ func (q *Queries) ListOpenProjectAgentWaitsOnItem(ctx context.Context, workID uu
 }
 
 const listOpenWaitsOfAgents = `-- name: ListOpenWaitsOfAgents :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where agent_id = any($1::uuid[]) and state = 'OPEN'
 order by created_at
 `
@@ -403,6 +414,8 @@ func (q *Queries) ListOpenWaitsOfAgents(ctx context.Context, agentIds []uuid.UUI
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -415,7 +428,7 @@ func (q *Queries) ListOpenWaitsOfAgents(ctx context.Context, agentIds []uuid.UUI
 }
 
 const listUnannouncedWaits = `-- name: ListUnannouncedWaits :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where closed_event_id is not null and announced_at is null
 order by closed_at
 `
@@ -465,6 +478,8 @@ func (q *Queries) ListUnannouncedWaits(ctx context.Context) ([]AgentWait, error)
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -477,7 +492,7 @@ func (q *Queries) ListUnannouncedWaits(ctx context.Context) ([]AgentWait, error)
 }
 
 const listWaitsOfAgent = `-- name: ListWaitsOfAgent :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where agent_id = $1::uuid and ($2::text is null or state = $2::text)
 order by created_at desc
 `
@@ -531,6 +546,8 @@ func (q *Queries) ListWaitsOfAgent(ctx context.Context, arg ListWaitsOfAgentPara
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -543,7 +560,7 @@ func (q *Queries) ListWaitsOfAgent(ctx context.Context, arg ListWaitsOfAgentPara
 }
 
 const listWaitsOfDesk = `-- name: ListWaitsOfDesk :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where desk_project_id = $1::uuid
   and ($2::text is null or state = $2::text)
 order by created_at desc
@@ -598,6 +615,8 @@ func (q *Queries) ListWaitsOfDesk(ctx context.Context, arg ListWaitsOfDeskParams
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -610,7 +629,7 @@ func (q *Queries) ListWaitsOfDesk(ctx context.Context, arg ListWaitsOfDeskParams
 }
 
 const listWaitsOfProjectAgent = `-- name: ListWaitsOfProjectAgent :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where project_agent_subject = $1::text and project_agent_project_id = $2::uuid
   and ($3::uuid is null or work_id = $3::uuid)
   and ($4::text is null or state = $4::text)
@@ -674,6 +693,8 @@ func (q *Queries) ListWaitsOfProjectAgent(ctx context.Context, arg ListWaitsOfPr
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -697,7 +718,7 @@ func (q *Queries) LockDesk(ctx context.Context, projectID uuid.UUID) error {
 }
 
 const lockExpiredWaits = `-- name: LockExpiredWaits :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where state = 'OPEN' and expires_at is not null and expires_at <= $1::timestamptz
 order by expires_at
 for update
@@ -747,6 +768,8 @@ func (q *Queries) LockExpiredWaits(ctx context.Context, now time.Time) ([]AgentW
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -759,7 +782,7 @@ func (q *Queries) LockExpiredWaits(ctx context.Context, now time.Time) ([]AgentW
 }
 
 const lockOpenWaitsByEvent = `-- name: LockOpenWaitsByEvent :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where event_name = $1::text and state = 'OPEN'
 order by created_at
 for update
@@ -809,6 +832,8 @@ func (q *Queries) LockOpenWaitsByEvent(ctx context.Context, eventName string) ([
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -821,7 +846,7 @@ func (q *Queries) LockOpenWaitsByEvent(ctx context.Context, eventName string) ([
 }
 
 const lockOpenWaitsOfInactiveAgents = `-- name: LockOpenWaitsOfInactiveAgents :many
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait
 where state = 'OPEN' and agent_id is not null
   and agent_id in (select a.id from agent_worktree a where a.state <> 'ACTIVE')
 order by created_at
@@ -872,6 +897,8 @@ func (q *Queries) LockOpenWaitsOfInactiveAgents(ctx context.Context) ([]AgentWai
 			&i.SubjectError,
 			&i.CausationID,
 			&i.Preset,
+			&i.ProjectSlug,
+			&i.ProjectUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -901,7 +928,7 @@ func (q *Queries) LockProjectAgent(ctx context.Context, arg LockProjectAgentPara
 }
 
 const lockWait = `-- name: LockWait :one
-select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset from agent_wait where id = $1 for update
+select id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, selection, event_name, state, created_at, expires_at, expiry_is_ceiling, matched_event_id, closed_at, broken_reason, closed_event_id, closed_turn, announced_at, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id, target_states, subject_state, subject_state_at, subject_expected_by, subject_resolved_at, subject_error, causation_id, preset, project_slug, project_unknown_at from agent_wait where id = $1 for update
 `
 
 // GetWait, locked for the rest of the transaction.
@@ -942,6 +969,8 @@ func (q *Queries) LockWait(ctx context.Context, id uuid.UUID) (AgentWait, error)
 		&i.SubjectError,
 		&i.CausationID,
 		&i.Preset,
+		&i.ProjectSlug,
+		&i.ProjectUnknownAt,
 	)
 	return i, err
 }

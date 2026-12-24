@@ -43,12 +43,14 @@ type Reporter interface {
 	ReportWaiting(ctx context.Context, workID string, w Waiting) error
 }
 
-// WorkItem is the four fields a project agent's wait reads of its item.
+// WorkItem is what a project agent's wait reads of its item.
 type WorkItem struct {
 	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	Archetype   string `json:"archetype"`
 	ProjectID   string `json:"projectId"`
+	// ProjectSlug is "" when the answer names the project by its UUID alone.
+	ProjectSlug string `json:"projectSlug"`
 }
 
 // WorkItems finds a work item by its uuid or qualified id (Java

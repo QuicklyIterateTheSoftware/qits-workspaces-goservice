@@ -33,7 +33,7 @@ func memberEnv(t *testing.T) (*env, uuid.UUID, item) {
 	e := newEnv(t)
 	project, it := uuid.New(), newItem("2573")
 	e.s.WorkItems = &memberItems{items: map[string]WorkItem{it.qid: {ID: it.id.String(), QualifiedID: it.qid,
-		Archetype: "TICKET", ProjectID: project.String()}}}
+		Archetype: "TICKET", ProjectID: project.String(), ProjectSlug: "qits"}}}
 	return e, project, it
 }
 
@@ -69,6 +69,7 @@ func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	eq(t, deref(w.SubjectKind), KindBranch)
 	eq(t, deref(w.SubjectRef), "ticket/qits-2573")
 	eq(t, deref(w.WorkQualifiedID), it.qid)
+	eq(t, deref(w.ProjectSlug), "qits")
 	eq(t, w.ExpiresAt.Sub(w.CreatedAt), MaxTimeout)
 	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", memberRepoID))(t)
 	eq(t, *w.Selection, d.Selection.JSON())

@@ -73,6 +73,8 @@ type AgentWait struct {
 	SubjectError          *string
 	CausationID           *uuid.UUID
 	Preset                *string
+	ProjectSlug           *string
+	ProjectUnknownAt      *time.Time
 }
 
 type AgentWorktree struct {
@@ -143,6 +145,9 @@ type AgentWorktree struct {
 	TokenEntity              *string
 	SessionName              *string
 	AdminAgent               bool
+	WorkQualifiedID          *string
+	TokenEntityQualifiedID   *string
+	ReadableIDUnknownAt      *time.Time
 }
 
 type BranchDeliveryNotice struct {

@@ -594,9 +594,9 @@ func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UU
 }
 
 // CreateForProjectAgent declares a wait for a project's long-running agent,
-// held for one work item.
+// held for one work item. projectSlug may be "": the background pass finds it.
 func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID, workID uuid.UUID,
-	workQualifiedID string, d Declaration) (store.AgentWait, error) {
+	workQualifiedID, projectSlug string, d Declaration) (store.AgentWait, error) {
 	declaredAt := micros(s.now())
 	label, err := validated(d, declaredAt)
 	if err != nil {
@@ -618,7 +618,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		}
 		p := insertParams(id, label, d, parsed, declaredAt)
 		p.ProjectAgentSubject, p.ProjectAgentProjectID = &subject, &projectID
-		p.WorkID, p.WorkQualifiedID = &workID, &workQualifiedID
+		p.WorkID, p.WorkQualifiedID, p.ProjectSlug = &workID, &workQualifiedID, optional(projectSlug)
 		p.WaiterSubject = &subject
 		if _, err = q.InsertWait(ctx, p); err != nil {
 			return err

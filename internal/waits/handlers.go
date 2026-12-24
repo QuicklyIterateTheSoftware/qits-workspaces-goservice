@@ -531,7 +531,7 @@ func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProje
 	if err != nil {
 		return none, err
 	}
-	created, err := a.Service.CreateForProjectAgent(ctx, subject, project, workID, item.QualifiedID, d)
+	created, err := a.Service.CreateForProjectAgent(ctx, subject, project, workID, item.QualifiedID, item.ProjectSlug, d)
 	return apigen.CreateProjectAgentWait201(projectAgentViewOf(created)), err
 }
 

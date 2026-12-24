@@ -119,8 +119,11 @@ func TestAProjectAgentIsTheSameByEitherIDOfItsProjectAndItem(t *testing.T) {
 		return []agents.ProjectAgent{desk, room}
 	}
 	byID := func() []agents.ProjectAgent { return []agents.ProjectAgent{wantDesk(), wantRoom()} }
-	for name, c := range map[string]struct{ first, then func() []agents.ProjectAgent }{
-		"by the ids, then by name": {byID, byName}, "by name, then by the ids": {byName, byID},
+	for name, c := range map[string]struct {
+		first, then func() []agents.ProjectAgent
+		qualified   string // stored when the statement says it; the background pass has the other case
+	}{
+		"by the ids, then by name": {byID, byName, ""}, "by name, then by the ids": {byName, byID, "qits-9"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -138,6 +141,9 @@ func TestAProjectAgentIsTheSameByEitherIDOfItsProjectAndItem(t *testing.T) {
 			desk, room := e.row(up["desk"].AgentID), e.row(up["refinement-qits-9"].AgentID)
 			if deref(desk.TokenContext) != projectID || deref(room.TokenEntity) != roomItem || deref(room.TokenContext) != "7" {
 				t.Errorf("kept are %q, %q and %q", deref(desk.TokenContext), deref(room.TokenEntity), deref(room.TokenContext))
+			}
+			if got := deref(room.TokenEntityQualifiedID); got != c.qualified {
+				t.Errorf("the room's item is kept as %q, want %q", got, c.qualified)
 			}
 			if len(e.tokens.deletedIDs()) != 0 {
 				t.Errorf("tokens deleted: %v", e.tokens.deletedIDs())

@@ -241,10 +241,26 @@ func TestADispatchKeepsTheQualifiedIDOfItsItem(t *testing.T) {
 		503, "qits-projects could not be asked for work item "+workIdle)
 	f.owners.down = false
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`"}`, 200, `"entityId":"qits-3"`)
+	kept := func(work string) string {
+		a, err := f.q.FindActiveAgentByWork(t.Context(), &work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.WorkQualifiedID == nil {
+			return ""
+		}
+		return *a.WorkQualifiedID
+	}
+	if got := kept(workIdle); got != "qits-3" {
+		t.Errorf("the item is kept as %q", got)
+	}
 	unknown := uuid.NewString()
 	if code, body := f.do(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/y","workId":"`+unknown+
 		`","entityId":"ledger-2"}`); code != 200 || strings.Contains(body, "ledger-2") {
 		t.Errorf("an unknown item: %d %s", code, body)
+	}
+	if got := kept(unknown); got != "" {
+		t.Errorf("an unknown item is kept as %q", got)
 	}
 }
 

@@ -135,7 +135,7 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 	if coversThread(open, threadID) {
 		return nil
 	}
-	_, err = s.CreateForProjectAgent(ctx, starter, projectID, workID, item.QualifiedID, d)
+	_, err = s.CreateForProjectAgent(ctx, starter, projectID, workID, item.QualifiedID, item.ProjectSlug, d)
 	return s.threadDeclared(err, starter, threadID, request)
 }
 

@@ -215,7 +215,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID
 	if done, err := s.answerForJoin(ctx, covering(open, branch, repository), join); err != nil || done {
 		return err
 	}
-	_, err = s.CreateForProjectAgent(ctx, addedBy, projectID, workID, item.QualifiedID, d)
+	_, err = s.CreateForProjectAgent(ctx, addedBy, projectID, workID, item.QualifiedID, item.ProjectSlug, d)
 	return s.declared(err, addedBy, branch, repository)
 }
 

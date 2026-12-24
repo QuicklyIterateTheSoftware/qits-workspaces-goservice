@@ -55,6 +55,8 @@ type ProjectAgentToken struct {
 	Kind    string
 	Context string
 	Entity  string
+	// entityQualifiedID is Entity's qualified id when the statement named the item by it.
+	entityQualifiedID string
 }
 
 // kindRefinement is the token kind of a refinement session.
@@ -125,7 +127,7 @@ func (s *Service) technicalTokens(ctx context.Context, projectID string, want *P
 		case !strings.EqualFold(item.ProjectID, projectID):
 			return badRequest("The agent " + a.Name + " names a work item of another project: " + cut(ref, 100))
 		}
-		a.Token.Entity = strings.ToLower(item.ID)
+		a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
 	}
 	return nil
 }
@@ -209,7 +211,8 @@ func (s *Service) insertProjectAgent(ctx context.Context, projectID string, want
 	a, err := s.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.RepositoryID,
 		ProjectID: &projectID, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
-		Description: trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: store.HarnessClaude,
+		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
+		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: store.HarnessClaude,
 		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now})
 	if uniqueViolation(err) {
 		return conflict(CodeNameTaken, "Another agent of the project is named "+w.Name)
@@ -235,7 +238,8 @@ func (s *Service) updateProjectAgent(ctx context.Context, a store.AgentWorktree,
 		deref(a.Description) != strings.TrimSpace(w.Description) {
 		if _, err := s.q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{ID: a.ID, RepositoryID: want.RepositoryID,
 			ProjectSlug: &want.ProjectSlug, Surface: &w.Surface, Description: trimmed(&w.Description), TokenKind: &w.Token.Kind,
-			TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity), DropToken: newToken}); err != nil {
+			TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
+			TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID), DropToken: newToken}); err != nil {
 			return err
 		}
 	}

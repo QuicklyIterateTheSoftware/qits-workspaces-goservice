@@ -21,7 +21,7 @@ type item struct {
 func newItem(n string) item { return item{uuid.New(), "qits-" + n} }
 
 func (e *env) paCreate(project uuid.UUID, it item, d Declaration) (store.AgentWait, error) {
-	return e.s.CreateForProjectAgent(e.ctx(), paSubject, project, it.id, it.qid, d)
+	return e.s.CreateForProjectAgent(e.ctx(), paSubject, project, it.id, it.qid, "qits", d)
 }
 
 func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
@@ -32,6 +32,7 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	eq(t, *w.ProjectAgentProjectID, project)
 	eq(t, *w.WorkID, it.id)
 	eq(t, deref(w.WorkQualifiedID), it.qid)
+	eq(t, deref(w.ProjectSlug), "qits")
 	eq(t, deref(w.WaiterSubject), paSubject)
 	if w.AgentID != nil || w.DeskProjectID != nil {
 		t.Fatal("one holder only")

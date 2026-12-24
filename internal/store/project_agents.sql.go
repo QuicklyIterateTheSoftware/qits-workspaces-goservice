@@ -13,7 +13,7 @@ import (
 )
 
 const findActiveProjectAgent = `-- name: FindActiveProjectAgent :one
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower($1::text) and agent_name = $2::text
 `
 
@@ -93,6 +93,9 @@ func (q *Queries) FindActiveProjectAgent(ctx context.Context, arg FindActiveProj
 		&i.TokenEntity,
 		&i.SessionName,
 		&i.AdminAgent,
+		&i.WorkQualifiedID,
+		&i.TokenEntityQualifiedID,
+		&i.ReadableIDUnknownAt,
 	)
 	return i, err
 }
@@ -101,32 +104,33 @@ const insertProjectAgent = `-- name: InsertProjectAgent :one
 
 insert into agent_worktree (
   id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
-  description,
+  token_entity_qualified_id, description,
   session_id, harness, state, run_state, created_at, queued_at
 ) values (
   $1, $2, 'PROJECT', $3, $4, $5, $6, $7, $8, $9,
-  $10,
-  $11, $12, 'ACTIVE', $13, $14, $15
+  $10, $11,
+  $12, $13, 'ACTIVE', $14, $15, $16
 )
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at
 `
 
 type InsertProjectAgentParams struct {
-	ID           uuid.UUID
-	RepositoryID string
-	ProjectID    *string
-	ProjectSlug  *string
-	AgentName    *string
-	Surface      *string
-	TokenKind    *string
-	TokenContext *string
-	TokenEntity  *string
-	Description  *string
-	SessionID    *string
-	Harness      string
-	RunState     string
-	CreatedAt    time.Time
-	QueuedAt     *time.Time
+	ID                     uuid.UUID
+	RepositoryID           string
+	ProjectID              *string
+	ProjectSlug            *string
+	AgentName              *string
+	Surface                *string
+	TokenKind              *string
+	TokenContext           *string
+	TokenEntity            *string
+	TokenEntityQualifiedID *string
+	Description            *string
+	SessionID              *string
+	Harness                string
+	RunState               string
+	CreatedAt              time.Time
+	QueuedAt               *time.Time
 }
 
 // Project agents (qits-4851): a project's desk, its named agents and its refinement sessions.
@@ -141,6 +145,7 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 		arg.TokenKind,
 		arg.TokenContext,
 		arg.TokenEntity,
+		arg.TokenEntityQualifiedID,
 		arg.Description,
 		arg.SessionID,
 		arg.Harness,
@@ -217,12 +222,15 @@ func (q *Queries) InsertProjectAgent(ctx context.Context, arg InsertProjectAgent
 		&i.TokenEntity,
 		&i.SessionName,
 		&i.AdminAgent,
+		&i.WorkQualifiedID,
+		&i.TokenEntityQualifiedID,
+		&i.ReadableIDUnknownAt,
 	)
 	return i, err
 }
 
 const listActiveProjectAgents = `-- name: ListActiveProjectAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and lower(project_id) = lower($1::text)
 order by created_at, agent_name
 `
@@ -304,6 +312,9 @@ func (q *Queries) ListActiveProjectAgents(ctx context.Context, projectID string)
 			&i.TokenEntity,
 			&i.SessionName,
 			&i.AdminAgent,
+			&i.WorkQualifiedID,
+			&i.TokenEntityQualifiedID,
+			&i.ReadableIDUnknownAt,
 		); err != nil {
 			return nil, err
 		}
@@ -319,26 +330,31 @@ const updateProjectAgent = `-- name: UpdateProjectAgent :execrows
 update agent_worktree set
   repository_id = $1, project_slug = $2, surface = $3, description = $4,
   token_kind = $5, token_context = $6, token_entity = $7,
-  commissioned_token_id = case when $8::boolean then null else commissioned_token_id end,
-  commissioned_token_subject = case when $8::boolean then null else commissioned_token_subject end,
-  commissioned_token = case when $8::boolean then null else commissioned_token end
-where id = $9 and kind = 'PROJECT' and state = 'ACTIVE'
+  token_entity_qualified_id = case when token_entity is distinct from $7 then $8::text
+    else coalesce(token_entity_qualified_id, $8::text) end,
+  readable_id_unknown_at = case when token_entity is distinct from $7 then null else readable_id_unknown_at end,
+  commissioned_token_id = case when $9::boolean then null else commissioned_token_id end,
+  commissioned_token_subject = case when $9::boolean then null else commissioned_token_subject end,
+  commissioned_token = case when $9::boolean then null else commissioned_token end
+where id = $10 and kind = 'PROJECT' and state = 'ACTIVE'
 `
 
 type UpdateProjectAgentParams struct {
-	RepositoryID string
-	ProjectSlug  *string
-	Surface      *string
-	Description  *string
-	TokenKind    *string
-	TokenContext *string
-	TokenEntity  *string
-	DropToken    bool
-	ID           uuid.UUID
+	RepositoryID           string
+	ProjectSlug            *string
+	Surface                *string
+	Description            *string
+	TokenKind              *string
+	TokenContext           *string
+	TokenEntity            *string
+	TokenEntityQualifiedID *string
+	DropToken              bool
+	ID                     uuid.UUID
 }
 
 // What its project says of it. A token of another kind, context or work item is a new one: with
-// drop_token the held one is let go, and the next start mints it.
+// drop_token the held one is let go, and the next start mints it. Another work item takes the readable
+// id of the one before with it.
 func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateProjectAgent,
 		arg.RepositoryID,
@@ -348,6 +364,7 @@ func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgent
 		arg.TokenKind,
 		arg.TokenContext,
 		arg.TokenEntity,
+		arg.TokenEntityQualifiedID,
 		arg.DropToken,
 		arg.ID,
 	)
