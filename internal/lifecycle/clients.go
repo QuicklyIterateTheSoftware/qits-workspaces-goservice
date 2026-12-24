@@ -42,12 +42,16 @@ type commissionBody struct {
 }
 
 // Commission mints the token of row rowID's container: kind workspace, the
-// row id as its context, the project as its claim, and no Git refs (every
-// push is an agent's, on the agent's token).
-func (c *TokenClient) Commission(ctx context.Context, rowID int64, projectID string) (Token, error) {
-	body := commissionBody{ContextKind: "workspace", ContextID: strconv.FormatInt(rowID, 10), GitRefs: []string{}}
+// row id as its context, the project and the workspace's name (workspaceClaim)
+// as its claims, and no Git refs (every push is an agent's, on the agent's
+// token).
+func (c *TokenClient) Commission(ctx context.Context, rowID int64, projectID, workspace string) (Token, error) {
+	body := commissionBody{ContextKind: "workspace", ContextID: strconv.FormatInt(rowID, 10), Claims: map[string]string{}, GitRefs: []string{}}
 	if projectID != "" {
-		body.Claims = map[string]string{"project": projectID}
+		body.Claims["project"] = projectID
+	}
+	if workspace != "" {
+		body.Claims["workspace"] = workspace
 	}
 	raw, _ := json.Marshal(body)
 	patience, pause := c.Patience, c.Pause

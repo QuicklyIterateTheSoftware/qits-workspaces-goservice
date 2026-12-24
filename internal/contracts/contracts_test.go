@@ -288,10 +288,27 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				if err != nil {
 					return err
 				}
-				tok, err := c.Commission(ctx, row, op.Params["projectId"])
+				tok, err := c.Commission(ctx, row, op.Params["projectId"], "")
 				if err == nil && (tok.ID == "" || tok.Value == "") {
 					err = errors.New("the commissioned token names no id or value")
 				}
+				return err
+			},
+		},
+		// The recording states no workspace claim (qits-5124), so the row says its own body.
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a workspace's token being commissioned to push nothing",
+			OperationID: "commissionToken", Variant: "(its workspace named)", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
+			Body: mustJSON(t, map[string]any{"contextKind": "workspace", "contextId": "7",
+				"claims": map[string]any{"project": projectID, "workspace": "qits/qits-qits/ws-7"}, "gitRefs": []string{}}), BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				_, err = c.Commission(ctx, 7, projectID, "qits/qits-qits/ws-7")
 				return err
 			},
 		},

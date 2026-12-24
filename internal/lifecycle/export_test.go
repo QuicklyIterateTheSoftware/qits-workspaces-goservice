@@ -11,6 +11,9 @@ func SetPause(s *Service, d time.Duration) { s.pause = d }
 // ComposeSpec is composeSpec, for the spec test.
 var ComposeSpec = composeSpec
 
+// WorkspaceClaim is workspaceClaim.
+var WorkspaceClaim = workspaceClaim
+
 // NewPlane is newPlane.
 func NewPlane(domain string) error { _, err := newPlane(domain); return err }
 

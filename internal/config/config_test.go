@@ -27,6 +27,7 @@ func set(t *testing.T) {
 var lifecycleSettings = []string{
 	"QITS_SYSTEM_URL", "QITS_PROJECTS_URL", "QITS_WORKSPACES_RELEASE_URL", "QITS_WORKSPACES_DAEMON_HOST", "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE",
 	"QITS_WORKSPACES_TIMEZONE", "QITS_WORKSPACE_DAEMON_API_TOKEN", "QITS_WORKSPACES_AUTO_PUSH_ENABLED",
+	"QITS_WORKSPACES_TELEMETRY_ENABLED",
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
 	"QITS_WORKSPACES_PIDS_LIMIT", "QITS_WORKSPACES_OOM_SCORE_ADJ", "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL",
 	"QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT",
@@ -123,7 +124,7 @@ func TestLifecycleDefaults(t *testing.T) {
 	l := c.Lifecycle
 	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
 		l.ReleaseURL != "https://release.qits.example.test" || l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
-		!l.AutoPush || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
+		!l.AutoPush || l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute {
 		t.Fatalf("defaults: %+v", l)
@@ -131,10 +132,11 @@ func TestLifecycleDefaults(t *testing.T) {
 	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")
 	t.Setenv("QITS_WORKSPACES_PIDS_LIMIT", "4096")
 	t.Setenv("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "FALSE")
+	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "true")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush {
+	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || !c.Lifecycle.Telemetry {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 }
@@ -144,6 +146,7 @@ func TestLifecycleRefusesBadSettings(t *testing.T) {
 	for name, value := range map[string]string{
 		"QITS_WORKSPACES_DAEMON_HOST":              "a.b",
 		"QITS_WORKSPACES_AUTO_PUSH_ENABLED":        "maybe",
+		"QITS_WORKSPACES_TELEMETRY_ENABLED":        "maybe",
 		"QITS_WORKSPACES_PIDS_LIMIT":               "-1",
 		"QITS_WORKSPACES_OOM_SCORE_ADJ":            "5000",
 		"QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL": "soon",

@@ -58,6 +58,9 @@ type Lifecycle struct {
 	// AutoPush is QITS_WORKSPACE_DAEMON_AUTO_PUSH_ENABLED in the container
 	// (QITS_WORKSPACES_AUTO_PUSH_ENABLED, default true).
 	AutoPush bool
+	// Telemetry is QITS_WORKSPACE_DAEMON_TELEMETRY in the container, never on
+	// a person's own machine (QITS_WORKSPACES_TELEMETRY_ENABLED, default false).
+	Telemetry bool
 	// The container's limits (QITS_WORKSPACES_MEMORY_LIMIT 6g,
 	// _MEMORY_SWAP_LIMIT 8g, _PIDS_LIMIT and _CPUS unset, _OOM_SCORE_ADJ 600).
 	MemoryLimit, MemorySwapLimit, CPUs string
@@ -116,11 +119,11 @@ func loadLifecycle() (Lifecycle, error) {
 	if !hostLabel(l.DaemonHost) {
 		return l, fmt.Errorf("QITS_WORKSPACES_DAEMON_HOST: %q is not a host name label", l.DaemonHost)
 	}
-	switch v := strings.ToLower(get("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "true")); v {
-	case "true", "false":
-		l.AutoPush = v == "true"
-	default:
-		return l, fmt.Errorf("QITS_WORKSPACES_AUTO_PUSH_ENABLED: %q is neither true nor false", v)
+	if l.AutoPush, err = onOff("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "true"); err != nil {
+		return l, err
+	}
+	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "false"); err != nil {
+		return l, err
 	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
@@ -154,6 +157,15 @@ func loadLifecycle() (Lifecycle, error) {
 		}
 	}
 	return l, nil
+}
+
+// onOff reads a setting that is true or false.
+func onOff(name, def string) (bool, error) {
+	v := strings.ToLower(get(name, def))
+	if v != "true" && v != "false" {
+		return false, fmt.Errorf("%s: %q is neither true nor false", name, v)
+	}
+	return v == "true", nil
 }
 
 // imageVersion is the pinned workspace image version, or the emergency

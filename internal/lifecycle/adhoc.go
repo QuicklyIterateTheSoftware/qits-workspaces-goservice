@@ -152,10 +152,12 @@ func (s *Service) newDaemonAPIToken(ctx context.Context, rowID int64) (string, e
 // forPerson turns a workspace's spec into one for a person's machine: the
 // daemon gets the workspace's own secret, its API listens on every address of
 // the container so the CLI can publish it, and the agent configuration
-// carries no credential. It names no project: the machine has no session files
+// carries no credential. The daemon sends no telemetry from there (qits-5124).
+// It names no project: the machine has no session files
 // of other projects, and qits-system refuses the key there (qits-4739).
 func forPerson(spec leases.LeaseSpec, daemonAPIToken string) leases.LeaseSpec {
 	spec.Project = ""
+	delete(spec.Env, envDaemonTelemetry)
 	spec.Env["QITS_WORKSPACE_DAEMON_API_TOKEN"] = daemonAPIToken
 	spec.Env["QITS_WORKSPACE_DAEMON_API_BIND_ADDRESS"] = "0.0.0.0"
 	const doc = "QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION"

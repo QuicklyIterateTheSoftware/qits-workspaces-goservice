@@ -99,7 +99,7 @@ func TestCommissionAgentsKind(t *testing.T) {
 	}
 	// The container's own token has no admin role, whoever is in it.
 	asked = nil
-	if _, err := tc.Commission(t.Context(), 7, "p1"); err != nil || asked[0]["contextKind"] != "workspace" {
+	if _, err := tc.Commission(t.Context(), 7, "p1", ""); err != nil || asked[0]["contextKind"] != "workspace" {
 		t.Errorf("the container's: %v %v", asked, err)
 	}
 }

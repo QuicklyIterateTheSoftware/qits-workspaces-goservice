@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -27,6 +28,29 @@ func (p plane) host(app string) string { return app + ".qits." + p.domain }
 
 // workKey is the work volume a row's leases share: ws-<rowId>.
 func workKey(rowID int64) string { return "ws-" + strconv.FormatInt(rowID, 10) }
+
+// claimName is a project's slug or a repository's name as qits-observability
+// reads it in a workspace claim.
+var claimName = regexp.MustCompile(`^[A-Za-z0-9._:@+-]{1,128}$`)
+
+// maxClaim is the longest claim qits-idp takes.
+const maxClaim = 256
+
+// workspaceClaim is the workspace claim of a row's token (qits-5124):
+// <project slug>/<repository name>/ws-<rowId>, by which qits-observability
+// keeps the workspace's telemetry. It is "" when a name is unknown or not one
+// a claim may hold: qits-idp would refuse the token, and the workspace would
+// not start.
+func workspaceClaim(repo Repository, rowID int64) string {
+	claim := repo.ProjectSlug + "/" + repo.Name + "/" + workKey(rowID)
+	if !claimName.MatchString(repo.ProjectSlug) || !claimName.MatchString(repo.Name) || len(claim) > maxClaim {
+		return ""
+	}
+	return claim
+}
+
+// envDaemonTelemetry turns the daemon's own telemetry on (qits-5124).
+const envDaemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 
 // composeSpec is the Java RunnerWorkspaceSpecs.compose over
 // WorkspaceContainerFactory: the image, the env a workspace-daemon dials home
@@ -70,6 +94,9 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository,
 	// platform's workspaces keep the environment they have.
 	if s.GoModulePrefix != "" && s.GoModulePrefix != "qits."+p.domain {
 		env["QITS_GO_MODULE_PREFIX"] = s.GoModulePrefix
+	}
+	if s.Telemetry {
+		env[envDaemonTelemetry] = "true"
 	}
 	if row.Token != "" {
 		env["QITS_TOKEN"] = row.Token

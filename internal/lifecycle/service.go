@@ -614,7 +614,7 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) strin
 	if p := parseUUID(repo.ProjectID); p != nil {
 		project = p.String()
 	}
-	tok, err := s.Tokens.Commission(ctx, row.ID, project)
+	tok, err := s.Tokens.Commission(ctx, row.ID, project, workspaceClaim(repo, row.ID))
 	if err != nil {
 		return codeTokenUnavailable + ": " + err.Error()
 	}

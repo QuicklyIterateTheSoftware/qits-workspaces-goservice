@@ -72,8 +72,8 @@ type TokenView struct {
 // Tokens mints and deletes workspace tokens at qits-idp. *TokenClient is one.
 type Tokens interface {
 	// Commission mints the token of row rowID's next container, claiming
-	// projectID when it is not empty.
-	Commission(ctx context.Context, rowID int64, projectID string) (Token, error)
+	// projectID and workspace where they are not empty.
+	Commission(ctx context.Context, rowID int64, projectID, workspace string) (Token, error)
 	// Delete deletes a token. An unknown token is no failure; any other
 	// failure is logged, and the commission reconcile deletes it later.
 	Delete(ctx context.Context, tokenID string)

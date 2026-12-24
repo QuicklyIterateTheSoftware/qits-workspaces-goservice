@@ -103,6 +103,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_SYSTEM_URL`, `QITS_PROJECTS_URL` | qits-system's and qits-projects' origins. Default `https://system.qits.<domain>`, `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces`. |
 | `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the `WORKSPACE_IMAGE` pin in `docker/Dockerfile`, bumped by qits-maintenance; the override is for emergencies only and is logged), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
+| `QITS_WORKSPACES_TELEMETRY_ENABLED` | `true` gives a new container `QITS_WORKSPACE_DAEMON_TELEMETRY=true`: its daemon sends its own logs and spans to qits-observability. Default `false`. A workspace on a person's own machine never gets it. See "Workspace lifecycle". |
 | `QITS_GO_MODULE_PREFIX` | What the platform's own Go modules start with, as the sources' `go.mod` files carry it. Set it (the same in qits-artifacts-goservice and qits-release-service) on a platform whose domain is not the sources': a new workspace is told it by the same name, and its `GONOSUMDB` names it. Default: not set, and nothing is told, as with `qits.<QITS_DOMAIN>`. It must be `qits.` and a domain name; any other value, a blank one too, stops the start. |
 | `QITS_WORKSPACES_MEMORY_LIMIT`, `_MEMORY_SWAP_LIMIT`, `_CPUS`, `_PIDS_LIMIT`, `_OOM_SCORE_ADJ` | The container's limits. Default `6g`, `8g`, unset, unset, `600`. |
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
@@ -230,6 +231,13 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   work. **Discard** abandons the row and lets the lease go.
 - **Sweeps**: the lease reconcile with the lease-less stop (30s), the sign-ins of the targets (5m),
   the stale-resolver refresh (5m), the token reconcile (1h and at start).
+- **Telemetry of a workspace** (qits-5124): the token of the container (its `QITS_TOKEN`, not an
+  agent's) has the claim `workspace` = `<project slug>/<repository name>/ws-<id>`, by which
+  qits-observability knows who sends. It is minted at every start; nothing renews it in between. The
+  claim is left out when a name is unknown or does not match `[A-Za-z0-9._:@+-]{1,128}`, or the whole
+  is longer than 256: qits-idp would refuse the token. `QITS_WORKSPACES_TELEMETRY_ENABLED` turns the
+  daemon's sending on. A release or the switch restarts nothing: a running workspace gets both at its
+  next start.
 - **Events**: `WorkspaceStarted`, `WorkspaceStopped`, `WorkspaceFailed` (and
   `WorkspaceRemoved` for qits-3344), with the Java payloads.
 - **Owner**: the leases are `qits-workspaces-goservice`'s. qits-system admits the owner only once its
