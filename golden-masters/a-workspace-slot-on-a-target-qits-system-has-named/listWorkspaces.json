@@ -30,6 +30,7 @@
         "oomKills": null,
         "oomScope": null,
         "queuedAt": null,
+        "recreateRequestedAt": null,
         "affectedAgentIds": null
       }
     }

@@ -269,7 +269,7 @@ func TestTheVerbsKeepToTheirWorkspaces(t *testing.T) {
 	e := lt.New(t, "")
 	w := adhocSlot(t, e)
 	start := func(id int64) error { _, err := e.Service.Start(ctx, id); return err }
-	recreate := func(id int64) error { _, err := e.Service.Recreate(ctx, id, "x"); return err }
+	recreate := func(id int64) error { _, err := e.Service.Recreate(ctx, id, "", "x"); return err }
 	for name, err := range map[string]error{"start": start(w.ID), "recreate": recreate(w.ID),
 		"stop": e.Service.Stop(ctx, w.ID, "x"), "delete": e.Service.Delete(ctx, w.ID, "x"),
 		"discard": e.Service.Discard(ctx, w.ID, "x")} {

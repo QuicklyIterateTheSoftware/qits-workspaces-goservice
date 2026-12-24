@@ -480,6 +480,7 @@ type Agents struct {
 	Delivered map[string][]string
 	Logins    int
 	Unqueues  []string
+	Works     map[uuid.UUID]lifecycle.Work // what Working answers, by agent
 }
 
 func (a *Agents) Kick() { a.mu.Lock(); a.Kicks++; a.mu.Unlock() }
@@ -501,6 +502,12 @@ func (a *Agents) Unqueued(rowID int64, message string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Unqueues = append(a.Unqueues, strconv.FormatInt(rowID, 10)+": "+message)
+}
+
+func (a *Agents) Working(agent store.AgentWorktree) lifecycle.Work {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.Works[agent.ID]
 }
 
 // Read reads fields under the lock.
@@ -613,6 +620,26 @@ func (e *Env) Agent(t testing.TB, id uuid.UUID, rowID int64, entity string, with
 	return a.ID
 }
 
+// ProjectAgent puts a live, RUNNING agent of the project on row rowID, which it may hold worktrees
+// in, and answers it with its token's subject.
+func (e *Env) ProjectAgent(t testing.TB, rowID int64, name string) (uuid.UUID, string) {
+	t.Helper()
+	q := store.New(e.Service.DB)
+	project, slug, surface, kind := ProjectID, "billing", "project."+name, "named-agent"
+	a, err := q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: RepoID,
+		ProjectID: &project, ProjectSlug: &slug, AgentName: &name, Surface: &surface, TokenKind: &kind, TokenContext: &project,
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject, cmd := "tok-"+a.ID.String(), "cmd-"+name
+	if _, err := e.Service.DB.Exec(context.Background(), "update agent_worktree set run_state = 'RUNNING', workspace_id = $1, "+
+		"command_id = $2, commissioned_token_subject = $3 where id = $4", rowID, cmd, subject, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	return a.ID, subject
+}
+
 // Row sets the slot's columns as a fixture needs them: its workspace id and
 // every column UpdateWorkspace writes.
 func (e *Env) Row(t testing.TB, w store.Workspace) {
@@ -625,7 +652,8 @@ func (e *Env) Row(t testing.TB, w store.Workspace) {
 		RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result,
 		ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
-		OomScope: w.OomScope, QueuedAt: w.QueuedAt}); err != nil {
+		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy}); err != nil {
 		t.Fatal(err)
 	}
 }

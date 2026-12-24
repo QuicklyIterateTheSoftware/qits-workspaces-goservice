@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -229,6 +230,23 @@ func (a *activity) reportedOf(agent store.AgentWorktree) (string, bool) {
 		return apigen.AgentActivityStateBusy.String(), true
 	}
 	return e.state, true
+}
+
+// workOf is what the agent last said keeps it busy: a turn, or the background
+// work it left behind.
+func (a *activity) workOf(agent store.AgentWorktree) lifecycle.Work {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[keyOf(agent)]
+	switch {
+	case !ok || e.state == apigen.AgentActivityStateEnded.String():
+		return lifecycle.WorkUnknown
+	case e.state == apigen.AgentActivityStateBusy.String():
+		return lifecycle.WorkTurn
+	case e.backgroundWork:
+		return lifecycle.WorkBackground
+	}
+	return lifecycle.WorkUnknown
 }
 
 // expire drops the expired ENDED entries and answers the rows whose rollup

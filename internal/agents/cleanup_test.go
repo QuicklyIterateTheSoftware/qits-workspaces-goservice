@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -349,8 +350,28 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 	}
 	e.cleanupAnswers(`{"clean":true,"busy":true}`)
 	_, err = e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
-	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy {
-		t.Fatalf("code %s", r.Code)
+	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy ||
+		r.Message != "The agent is busy (a turn or background work); discard with force to stop it anyway." {
+		t.Fatalf("%+v", r)
+	}
+	for _, c := range []struct {
+		state, says string
+		background  *bool
+	}{
+		{apigen.AgentActivityStateBusy.String(), "is in a turn", nil},
+		{apigen.AgentActivityStateIdle.String(), "has background work running (a subagent, a monitor or a background shell)", ptr(true)},
+		{apigen.AgentActivityStateIdle.String(), "is busy (a turn or background work)", nil},
+	} {
+		e.sent(slot, daemonproto.AgentActivity{AgentID: &id, CommandID: e.row(id).CommandID, State: &c.state,
+			BackgroundWork: c.background, At: time.Now().UnixMilli()})
+		_, err = e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+		if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy || r.Message != "The agent "+c.says+"; discard with force to stop it anyway." {
+			t.Fatalf("%s: %+v", c.says, r)
+		}
+		// The lifecycle's refusal of a recreate asks the same.
+		if got := e.svc.Port().Working(e.row(id)).String(); got != c.says {
+			t.Fatalf("the port says %q, want %q", got, c.says)
+		}
 	}
 	e.daemon.setLive(slot, false)
 	_, err = e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")

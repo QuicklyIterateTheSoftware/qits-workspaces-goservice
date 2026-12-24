@@ -243,7 +243,13 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   first turn is not said without it: the agent starts on a later pass.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
-  work. **Discard** abandons the row and lets the lease go.
+  work, and while an agent is in a turn or has background work running (`AGENT_BUSY`; the message says
+  which). An agent of a project's workspace that asks for its own (qits-5215) is always in a turn, so
+  being busy does not refuse it: the request is recorded on the row (`recreate_requested_at`, `_by`; the
+  answer's `recreateRequestedAt`), and the scheduler carries it out once no agent there is busy
+  (`renewProjects`): it ends the lease, keeps the work volume, and the agents go on with their sessions
+  in the new container, also on the same image. Whatever ends the container clears the request. Every
+  other caller is served or refused at once. **Discard** abandons the row and lets the lease go.
 - **Sweeps**: the lease reconcile with the lease-less stop (30s), the sign-ins of the targets (5m),
   the stale-resolver refresh (5m), the token reconcile (1h and at start).
 - **Telemetry of a workspace** (qits-5124): the token of the container (its `QITS_TOKEN`, not an

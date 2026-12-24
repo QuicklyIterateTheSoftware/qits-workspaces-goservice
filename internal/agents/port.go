@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // Port is the lifecycle's Agents port over the machinery.
@@ -41,6 +42,8 @@ func (p port) LoginsChanged() {
 }
 
 func (p port) Unqueued(int64, string) { p.s.Kick() }
+
+func (p port) Working(a store.AgentWorktree) lifecycle.Work { return p.s.activity.workOf(a) }
 
 // DeskMentionsID is the desk-mention listener's consumer id.
 const DeskMentionsID = "qits-workspaces-goservice.DeskMentions"

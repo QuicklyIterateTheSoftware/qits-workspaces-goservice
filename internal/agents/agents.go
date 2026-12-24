@@ -200,12 +200,13 @@ type Service struct {
 	provisionAlarmedAt     map[string]time.Time
 	// adhocExits is the last command of an ad-hoc agent that ended before its row named it.
 	adhocExits map[uuid.UUID]string
-	// replacing: when the replace of an ad-hoc workspace's container ended its
-	// lease, and the version of the daemon it replaced, until the new
+	// replacing: the replaces of a container that are under way, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
 	// renewed is the image a project workspace's container was replaced for last.
 	renewed map[int64]string
+	// recreateWaits is why a requested recreate waits, as it was logged last.
+	recreateWaits map[int64]string
 }
 
 type backoff struct {
@@ -280,6 +281,7 @@ func New(s *Service) *Service {
 	s.adhocExits = map[uuid.UUID]string{}
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
+	s.recreateWaits = map[int64]string{}
 	return s
 }
 

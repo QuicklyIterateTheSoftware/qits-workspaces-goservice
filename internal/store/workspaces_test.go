@@ -21,6 +21,7 @@ func fullUpdate(w store.Workspace) store.UpdateWorkspaceParams {
 		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID,
 		OomKills: w.OomKills, OomScope: w.OomScope, QueuedAt: w.QueuedAt,
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
 	}
 }
 
@@ -119,6 +120,7 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	}
 	w.CommissionedTokenID, w.CommissionedTokenSubject, w.CommissionedToken = ptr("tok-1"), ptr("tok-workspace-1"), ptr("secret")
 	w.OomKills, w.OomScope = ptr(int64(3)), ptr("NODE")
+	w.RecreateRequestedAt, w.RecreateRequestedBy = ptr(at(1)), ptr("desk")
 	if _, err := q.UpdateWorkspace(ctx, fullUpdate(w)); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +136,8 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	got, err := q.FindWorkspaceByLease(ctx, lease)
 	must(t, "by lease", err)
 	if got.ID != w.ID || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || *got.RuntimeError != "waiting" ||
-		*got.TargetID != target || !got.QueuedAt.Equal(at(1)) || got.OomKills != nil || got.OomScope != nil {
+		*got.TargetID != target || !got.QueuedAt.Equal(at(1)) || got.OomKills != nil || got.OomScope != nil ||
+		got.RecreateRequestedAt != nil || got.RecreateRequestedBy != nil {
 		t.Fatalf("after the lease: %+v", got)
 	}
 	if n, err := q.CountWaitingForTarget(ctx); err != nil || n != 1 {
@@ -162,8 +165,13 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 
 	// The lease ends while the row reads RUNNING: a leaseless live row, which StopLeaseless stops.
 	got.LeaseID, got.RuntimeStatus = nil, apigen.WorkspaceRuntimeStatusRunning.String()
+	got.RecreateRequestedAt, got.RecreateRequestedBy = ptr(at(2)), ptr("desk")
 	if _, err := q.UpdateWorkspace(ctx, fullUpdate(got)); err != nil {
 		t.Fatal(err)
+	}
+	if asked, err := q.GetWorkspace(ctx, w.ID); err != nil || asked.RecreateRequestedAt == nil ||
+		!asked.RecreateRequestedAt.Equal(at(2)) || asked.RecreateRequestedBy == nil || *asked.RecreateRequestedBy != "desk" {
+		t.Fatalf("the request to recreate: %+v %v", asked, err)
 	}
 	tokens, err = q.LiveWorkspaceTokenIDs(ctx)
 	if err != nil || len(tokens) != 1 {
@@ -179,7 +187,8 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 		t.Fatalf("a second stop: %d %v", n, err)
 	}
 	got, _ = q.GetWorkspace(ctx, w.ID)
-	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || *got.RuntimeError != "gone" || got.QueuedAt != nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || *got.RuntimeError != "gone" || got.QueuedAt != nil ||
+		got.RecreateRequestedAt != nil || got.RecreateRequestedBy != nil {
 		t.Fatalf("after the stop: %+v", got)
 	}
 	if tokens, err := q.LiveWorkspaceTokenIDs(ctx); err != nil || len(tokens) != 0 {
