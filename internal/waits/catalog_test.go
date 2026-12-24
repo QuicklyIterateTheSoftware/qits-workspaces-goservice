@@ -230,6 +230,11 @@ func TestTheEventsQits3226FoundUncataloguedAreAdmitted(t *testing.T) {
 	has(t, cRefused(t, "TargetDeleted", cHas("occurredAt")), "rides the envelope")
 }
 
+func TestDeploymentSkippedIsAdmitted(t *testing.T) {
+	cAdmitted(t, "DeploymentSkipped", pEx("applicationName", "qits-ci"), pEx("version", "1.1.0"))
+	cAdmitted(t, "DeploymentSkipped", pEx("projectId", "qits"), cHas("detail"))
+}
+
 func TestABrokenCatalogIsRefused(t *testing.T) {
 	for _, raw := range []string{`not json`, `{"E":"x"}`, `{"E":{"a":3}}`, `{"E":{"a":[]}}`} {
 		if _, err := ParseCatalog([]byte(raw)); err == nil {
