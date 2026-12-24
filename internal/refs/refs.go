@@ -21,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -31,7 +30,9 @@ import (
 type Projects interface {
 	WorkItem(ctx context.Context, ref string) (agents.WorkItem, bool, error)
 	ListProjects(ctx context.Context) ([]agents.ProjectDecl, error)
-	Repositories(ctx context.Context, projectID string) ([]lifecycle.Repository, error)
+	ProjectSlug(ctx context.Context, id string) (string, error)
+	ProjectID(ctx context.Context, slug string) (id string, found bool, err error)
+	Repositories(ctx context.Context, project string) ([]lifecycle.Repository, error)
 }
 
 // Resolver resolves ids.
@@ -162,11 +163,28 @@ func (r *Resolver) asked(ctx context.Context, ref string) (agents.WorkItem, erro
 	return item, nil
 }
 
-// Project is the id of a project, by its slug, else its name, in any case.
+// Project is the id of a project, by its slug, else its name, in any case: the handlers compare it with
+// the project a token names and with stored rows, which hold the UUID.
 func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 	if isUUID(ref) || r.Projects == nil {
 		return ref, nil
 	}
+	slug, err := r.slug(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	id, found, err := r.Projects.ProjectID(ctx, slug)
+	if err != nil {
+		return "", r.unreachable("qits-projects", "project", ref, err)
+	}
+	if !found {
+		return "", refuse(http.StatusNotFound, "Project not found: %s", short(ref))
+	}
+	return id, nil
+}
+
+// slug is the slug of the project ref names by its slug, else its name, in any case.
+func (r *Resolver) slug(ctx context.Context, ref string) (string, error) {
 	matching := func(all []agents.ProjectDecl, name func(agents.ProjectDecl) string) []agents.ProjectDecl {
 		return slices.DeleteFunc(slices.Clone(all), func(p agents.ProjectDecl) bool { return !strings.EqualFold(name(p), ref) })
 	}
@@ -182,7 +200,7 @@ func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 			found = matching(all, func(p agents.ProjectDecl) string { return p.Name })
 		}
 		if len(found) == 1 {
-			return found[0].ID, nil
+			return found[0].Slug, nil
 		}
 		if len(found) > 1 {
 			var slugs []string
@@ -196,23 +214,17 @@ func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 	return "", refuse(http.StatusNotFound, "Project not found: %s", short(ref))
 }
 
-// PlatformProject is the id of the project with the slug desk.PlatformProject,
-// exactly; "" when there is none or the list cannot be read.
-func (r *Resolver) PlatformProject(ctx context.Context) string {
+// ProjectSlug is the slug of the project with the id that a token names, "" when there is none or it
+// cannot be read: the caller then reaches nothing by its project.
+func (r *Resolver) ProjectSlug(ctx context.Context, id string) string {
 	if r.Projects == nil {
 		return ""
 	}
-	all, err := r.list(ctx, false)
-	if err != nil {
-		r.Log.Warn("the platform's project could not be read; its desk is held to its own project", "error", err)
-		return ""
+	slug, err := r.Projects.ProjectSlug(ctx, id)
+	if err != nil && ctx.Err() == nil {
+		r.Log.Warn("the project of a caller's token could not be read; the caller counts as of none", "project", id, "error", err)
 	}
-	for _, p := range all {
-		if p.Slug == desk.PlatformProject {
-			return p.ID
-		}
-	}
-	return ""
+	return slug
 }
 
 // list is the project list, at most projectsKept old, or read now.
@@ -241,11 +253,13 @@ func (r *Resolver) Repository(ctx context.Context, project, ref string) (string,
 	}
 	var in []agents.ProjectDecl
 	if strings.TrimSpace(project) != "" {
-		id, err := r.Project(ctx, project)
-		if err != nil {
-			return "", err
+		if !isUUID(project) {
+			var err error
+			if project, err = r.slug(ctx, project); err != nil {
+				return "", err
+			}
 		}
-		in = []agents.ProjectDecl{{ID: id, Slug: project}}
+		in = []agents.ProjectDecl{{Slug: project}} // the git host takes the UUID too
 	} else {
 		var err error
 		if in, err = r.list(ctx, false); err != nil {
@@ -254,7 +268,7 @@ func (r *Resolver) Repository(ctx context.Context, project, ref string) (string,
 	}
 	var ids, names []string
 	for _, p := range in {
-		list, err := r.Projects.Repositories(ctx, p.ID)
+		list, err := r.Projects.Repositories(ctx, p.Slug)
 		if err != nil {
 			return "", r.unreachable("qits-githost", "repository", ref, err)
 		}

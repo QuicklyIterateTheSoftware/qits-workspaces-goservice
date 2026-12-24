@@ -91,31 +91,27 @@ func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
 	defer srv.Close()
 	c := &agents.ProjectsClient{URL: srv.URL}
 	ctx := context.Background()
-	const whole = `{"project":{"id":"p-1","slug":"qits","standingAgents":[]}}`
+	const whole = `{"project":{"slug":"qits","standingAgents":[]}}`
 	for _, body = range []string{"", "  ", "null", `{}`, `{"entries":null}`, `{"entries":[` + whole + `,null]}`,
 		`{"entries":[` + whole + `,{}]}`, `{"entries":[` + whole + `,{"project":null}]}`,
-		`{"entries":[` + whole + `,{"project":{"slug":"other","standingAgents":[]}}]}`} {
+		`{"entries":[` + whole + `,{"project":{"id":"p-2","standingAgents":[]}}]}`} {
 		if got, err := c.ListProjects(ctx); err == nil {
 			t.Errorf("projects %q: %v", body, got)
 		}
-		if got, err := c.ProjectSlugs(ctx); err == nil {
-			t.Errorf("slugs %q: %v", body, got)
+		if id, _, err := c.ProjectID(ctx, "qits"); err == nil {
+			t.Errorf("the id of qits %q: %v", body, id)
 		}
 	}
-	// Only the reconcile reads the declarations; the slugs are read without them.
+	// Only the reconcile reads the declarations; a project's id is read without them.
 	for _, body = range []string{`{"entries":[{"project":{"id":"p-1","slug":"qits"}}]}`,
 		`{"entries":[{"project":{"id":"p-1","slug":"qits","standingAgents":null}}]}`,
 		`{"entries":[{"project":{"id":"p-1","slug":"qits","standingAgents":[{"surface":"project.agent"}]}}]}`} {
 		if got, err := c.ListProjects(ctx); err == nil {
 			t.Errorf("projects %q: %v", body, got)
 		}
-		if got, err := c.ProjectSlugs(ctx); err != nil || got["p-1"] != "qits" {
-			t.Errorf("slugs %q: %v %v", body, got, err)
+		if id, found, err := (&agents.ProjectsClient{URL: srv.URL}).ProjectID(ctx, "qits"); err != nil || !found || id != "p-1" {
+			t.Errorf("the id of qits %q: %v %v %v", body, id, found, err)
 		}
-	}
-	body = `{"entries":[{"project":{"id":"p-1","standingAgents":[{"name":"developer"}]}}]}`
-	if got, err := c.ListProjects(ctx); err == nil {
-		t.Errorf("projects %q: %v", body, got)
 	}
 	for _, body = range []string{"", "null", `{}`, `{"entities":null}`, `{"entities":[{"id":"w-1"},null]}`,
 		`{"entities":[{"id":"w-1"},{"qualifiedId":"qits-2"}]}`} {

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -29,14 +30,14 @@ func TestThePlatformsDeskServesEveryProject(t *testing.T) {
 	}
 
 	// A project of that name is not the platform's: the slug says it.
-	f.owners.extra = []agents.ProjectDecl{{ID: platform, Slug: "impostor", Name: "qits"}}
+	f.owners.extra = map[string]agents.ProjectDecl{platform: {Slug: "impostor", Name: "qits"}}
 	refused(desk)
 
 	f = startIDs(t)
 	token = func(project, kind string, roles ...string) string {
 		return f.idp.MintWith(t, map[string]any{"sub": "tok-desk", "project": project, "context_kind": kind}, roles...)
 	}
-	f.owners.extra = []agents.ProjectDecl{{ID: platform, Slug: "qits", Name: "Qits"}}
+	f.owners.extra = map[string]agents.ProjectDecl{platform: {Slug: "qits", Name: "Qits"}}
 	refused(token(lt.ProjectID, "desk-delivery", deskRoles...))
 	refused(token("", "desk-delivery", deskRoles...))
 	refused(token("qits", "desk-delivery", deskRoles...))
@@ -60,14 +61,26 @@ func TestThePlatformsDeskServesEveryProject(t *testing.T) {
 	f.want(desk, "GET", ws+"/desks/"+platform+"/waits", "", 200, `"waits":[]`)
 }
 
-func TestAnUnreadProjectListHoldsTheDeskToItsOwn(t *testing.T) {
+// A caller whose project cannot be looked up reaches nothing that is compared by the slug; its own desk,
+// named by the UUID as in its token, stays open to it (qits-4964).
+func TestADeskWhoseProjectCannotBeLookedUpIsRefused(t *testing.T) {
 	f := startIDs(t)
-	f.owners.down = true
 	platform := uuid.NewString()
-	f.owners.extra = []agents.ProjectDecl{{ID: platform, Slug: "qits", Name: "Qits"}}
-	desk := func(project string) string {
-		return f.idp.MintWith(t, map[string]any{"sub": "tok-desk", "project": project, "context_kind": "desk-delivery"}, api.Agent, api.Desk)
+	f.owners.extra = map[string]agents.ProjectDecl{platform: {Slug: "qits", Name: "Qits"}}
+	desk := func(project string, roles ...string) string {
+		return f.idp.MintWith(t, map[string]any{"sub": "tok-desk", "project": project, "context_kind": "desk-delivery"}, append(roles, api.Agent, api.Desk)...)
 	}
-	f.want(desk(platform), "POST", ws+"/agents/"+f.theirs.ID.String()+"/stop", "", 403, "only within its own project")
-	f.want(desk(otherProject), "POST", ws+"/agents/"+f.theirs.ID.String()+"/stop", "", 200, `"runState":"STOPPED"`)
+	stop := ws + "/agents/" + f.theirs.ID.String() + "/stop"
+	const only = "only within its own project"
+	f.owners.down = true
+	for _, project := range []string{platform, otherProject, lt.ProjectID} {
+		f.want(desk(project), "POST", stop, "", 403, only)
+	}
+	f.want(desk(otherProject, api.DeskAdmin), "GET", ws+"/desks/"+otherProject+"/waits", "", 200, `"waits":[]`)
+	f.owners.down = false
+	// Only the UUID as qits-projects writes it names a project in a token.
+	for _, project := range []string{lt.ProjectID, uuid.NewString(), "ledger", "Twice", strings.ToUpper(otherProject), "*", " "} {
+		f.want(desk(project), "POST", stop, "", 403, only)
+	}
+	f.want(desk(otherProject), "POST", stop, "", 200, `"runState":"STOPPED"`)
 }

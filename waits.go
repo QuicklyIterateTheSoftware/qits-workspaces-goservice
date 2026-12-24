@@ -20,7 +20,8 @@ import (
 func waitsService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, hub *events.Hub,
 	life *lifecycle.Service, scheduler *agents.Service, log *slog.Logger) *waits.Service {
 	client := httpx.NewClient(tokens)
-	projects := &waits.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: client}
+	projects := &waits.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: client,
+		Slug: scheduler.ProjectSlugOrID, ProjectID: scheduler.Projects.ProjectID}
 	s := cfg.Waits
 	w := waits.New(&waits.Service{
 		DB:           pool,

@@ -156,6 +156,10 @@ the service reaches the daemon's API through a reverse tunnel.
   ways (`waits/itemids.go`), and its UUID is looked up if it lacks it. `workQualifiedId` stands beside
   `workId` in the events, `entityId` in the answers, and `projectSlug` beside `projectId`, which holds
   the slug in the events too. Tokens hold the UUIDs.
+- **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
+  the claim `project` of a token, a lease and a new row name a project by it, and of a new project
+  nobody else tells it. Everything else goes by the slug; `ProjectsClient.ProjectSlug` reads the slug of
+  a UUID that a token, a request or a row names, and keeps it for good.
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
   `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
@@ -370,8 +374,8 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   sweep takes a desk's repository names and main branches from the registry, and allows it a dry
   run only. **The platform's delivery desk** (`desk.IsPlatform`, qits-5058), a token with `qits:desk`
   that names the project with the slug `qits`, is bound to no project, here and in every desk binding
-  below: it serves every project. The slug's project is read from qits-projects' list (kept one
-  minute); while it cannot be read that desk is held to its own project too. Its own waits
+  below: it serves every project. A binding compares slugs: the one of the token's project is read
+  from qits-projects and kept, and while it cannot be read the caller is refused. Its own waits
   (`/desks/{projectId}/waits`) stay its project's. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts

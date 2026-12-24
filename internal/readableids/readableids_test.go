@@ -33,7 +33,7 @@ type projects struct {
 	fails map[string]bool
 	down  bool
 	asked []string
-	lists int
+	slugs []string // the projects asked for
 	// answering, when set, runs before each answer.
 	answering func()
 }
@@ -55,14 +55,17 @@ func (p *projects) WorkItem(_ context.Context, ref string) (agents.WorkItem, boo
 	return agents.WorkItem{ID: ref, QualifiedID: q, ProjectID: project}, true, nil
 }
 
-func (p *projects) ListProjects(context.Context) ([]agents.ProjectDecl, error) {
+func (p *projects) ProjectSlug(_ context.Context, id string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lists++
-	if p.down {
-		return nil, errors.New("qits-projects did not answer")
+	p.slugs = append(p.slugs, id)
+	if p.down || p.fails[id] {
+		return "", errors.New("qits-projects did not answer")
 	}
-	return []agents.ProjectDecl{{ID: project, Slug: "qits"}}, nil
+	if id == project {
+		return "qits", nil
+	}
+	return "", nil
 }
 
 type env struct {
@@ -201,8 +204,8 @@ func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 
 	e.pass(f)
 	e.pass(e.filler())
-	if len(e.p.asked) != 3 || e.p.lists != 1 {
-		t.Errorf("asked for %v and %d project lists; want three items and one list", e.p.asked, e.p.lists)
+	if len(e.p.asked) != 3 || len(e.p.slugs) != 2 {
+		t.Errorf("asked for %v and the projects %v; want three items and two projects", e.p.asked, e.p.slugs)
 	}
 	if n := strings.Count(e.log.String(), "does not know"); n != 1 {
 		t.Errorf("the unknown item was logged %d times:\n%s", n, &e.log)
@@ -256,7 +259,8 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 	if got := e.count(f); got["agent_item"] != [2]int64{10, 0} || got["wait_project"] != [2]int64{1, 0} {
 		t.Errorf("away: %v", got)
 	}
-	e.p.down, e.p.fails[item(0)] = false, true
+	other := e.wait(gone, "", "OPEN")
+	e.p.down, e.p.fails[item(0)], e.p.fails[gone] = false, true, true
 	for range 7 {
 		e.clock = e.clock.Add(time.Minute)
 		e.pass(f)
@@ -266,6 +270,7 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 	}
 	e.want("agent_worktree", "work_qualified_id", rows[0], "")
 	e.want("agent_wait", "project_slug", desk, "qits")
+	e.want("agent_wait", "project_unknown_at is not null", other, "false") // not told is not unknown
 	if n := strings.Count(e.log.String(), "level=WARN"); n > 1 || !strings.Contains(e.log.String(), "again") {
 		t.Errorf("logged:\n%s", &e.log)
 	}

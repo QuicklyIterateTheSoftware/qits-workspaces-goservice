@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -24,7 +26,7 @@ type WorkItem struct {
 	QualifiedID string `json:"qualifiedId"`
 	Status      string `json:"status"`
 	Archetype   string `json:"archetype"`
-	// ProjectID is the project's UUID, also when qits-projects names it by ProjectSlug alone.
+	// The project's slug, and its UUID, which may be missing.
 	ProjectID   string `json:"projectId"`
 	ProjectSlug string `json:"projectSlug,omitempty"`
 	Title       string `json:"title,omitempty"`
@@ -49,7 +51,6 @@ type StandingAgentDecl struct {
 
 // ProjectDecl is a project with its declared standing agents.
 type ProjectDecl struct {
-	ID             string              `json:"id"`
 	Slug           string              `json:"slug"`
 	Name           string              `json:"name"`
 	StandingAgents []StandingAgentDecl `json:"standingAgents"`
@@ -74,7 +75,7 @@ const (
 // Projects is what the agents ask qits-projects. *ProjectsClient is one.
 type Projects interface {
 	// WorkItem reads a work item by its id or qualified id; found = false
-	// for an unknown one. An answer without the UUIDs of the item and of its
+	// for an unknown one. An answer without the item's UUID or without its
 	// project is an error.
 	WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
 	// ReportWaiting says whether the item's agent waits for input. An item
@@ -86,8 +87,13 @@ type Projects interface {
 	// Repositories lists the repositories of a project, named by its slug or
 	// its UUID.
 	Repositories(ctx context.Context, project string) ([]lifecycle.Repository, error)
-	// ProjectSlugs are every project's slug by its id, in lower case.
-	ProjectSlugs(ctx context.Context) (map[string]string, error)
+	// ProjectSlug is the slug of the project with this UUID, "" when
+	// qits-projects has none.
+	ProjectSlug(ctx context.Context, id string) (string, error)
+	// ProjectID is the UUID of the project with this slug; found = false when
+	// qits-projects lists none. It is only for what has to name a project by its
+	// UUID: a token's claim, a lease, a stored row.
+	ProjectID(ctx context.Context, slug string) (id string, found bool, err error)
 	// ListProjects lists every project with its declared standing agents. A
 	// list that is not whole is an error: what it leaves out is retired.
 	ListProjects(ctx context.Context) ([]ProjectDecl, error)
@@ -99,8 +105,7 @@ type Projects interface {
 }
 
 // ProjectsClient calls qits-projects, as the Java HttpWorkItemLookup,
-// HttpAgentWaitingReporter, HttpWorkItemBlocker, HttpRepositoryLookup and
-// ProjectSlugs do.
+// HttpAgentWaitingReporter, HttpWorkItemBlocker and HttpRepositoryLookup do.
 type ProjectsClient struct {
 	// URL is qits-projects' origin.
 	URL string
@@ -112,9 +117,14 @@ type ProjectsClient struct {
 
 	absenceLogged atomic.Bool
 
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+
 	slugsMu sync.Mutex
-	// bySlug holds the projects' UUIDs as last read. A slug never changes.
-	bySlug map[string]string
+	// bySlug holds the projects' UUIDs as last read, and byID their slugs. A slug never changes.
+	bySlug, byID map[string]string
+	// unknown are the UUIDs without a project, by when that was said.
+	unknown map[string]time.Time
 }
 
 // maxAnswer bounds what a client reads of an answer.
@@ -223,7 +233,7 @@ func (c *ProjectsClient) WorkItem(ctx context.Context, ref string) (WorkItem, bo
 	if err != nil {
 		return WorkItem{}, false, err
 	}
-	if err := c.complete(ctx, ref, &w); err != nil {
+	if err := complete(ref, &w); err != nil {
 		return WorkItem{}, false, err
 	}
 	return w, true, nil
@@ -276,18 +286,55 @@ func (c *ProjectsClient) Repositories(ctx context.Context, project string) ([]li
 	return (&lifecycle.RepositoryClient{URL: c.GithostURL, HTTP: c.HTTP}).List(ctx, project)
 }
 
-func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, error) {
-	projects, err := c.projects(ctx)
-	if err != nil {
-		return nil, err
+// unknownProjectFor is how long a UUID without a project is not asked for again.
+const unknownProjectFor = time.Minute
+
+// ProjectSlug reads GET /projects/api/projects/{id}. Only a 404 that names the
+// project as missing says that there is none; any other is an error.
+func (c *ProjectsClient) ProjectSlug(ctx context.Context, id string) (string, error) {
+	if !uuidShaped.MatchString(id) {
+		return "", nil // qits-projects would find a project of that name
 	}
-	out := map[string]string{}
-	for _, p := range projects {
-		if strings.TrimSpace(p.Slug) != "" {
-			out[strings.ToLower(p.ID)] = p.Slug
+	id = strings.ToLower(id)
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	c.slugsMu.Lock()
+	slug, at := c.byID[id], c.unknown[id]
+	c.slugsMu.Unlock()
+	if slug != "" || now().Before(at.Add(unknownProjectFor)) {
+		return slug, nil
+	}
+	var answer struct {
+		Project struct {
+			Slug string `json:"slug"`
+		} `json:"project"`
+	}
+	err := c.do(ctx, http.MethodGet, "/projects/api/projects/"+id, nil, &answer)
+	var refused *statusError
+	missing := errors.As(err, &refused) && refused.status == http.StatusNotFound && refused.message == "Project not found: "+id
+	if err != nil && !missing {
+		return "", err
+	}
+	if slug = strings.TrimSpace(answer.Project.Slug); slug == "" && !missing {
+		return "", fmt.Errorf("qits-projects answered the project %s without its slug", id)
+	}
+	c.slugsMu.Lock()
+	defer c.slugsMu.Unlock()
+	if missing {
+		if c.unknown == nil {
+			c.unknown = map[string]time.Time{}
 		}
+		maps.DeleteFunc(c.unknown, func(_ string, at time.Time) bool { return !now().Before(at.Add(unknownProjectFor)) })
+		c.unknown[id] = now()
+		return "", nil
 	}
-	return out, nil
+	if c.byID == nil {
+		c.byID = map[string]string{}
+	}
+	c.byID[id] = slug
+	return slug, nil
 }
 
 // ListProjects lists every project and its declared standing agents (GET
@@ -295,33 +342,33 @@ func (c *ProjectsClient) ProjectSlugs(ctx context.Context) (map[string]string, e
 // retires an agent this list does not declare, so a project without its
 // standingAgents, or with one it cannot name, is an error (qits-4380).
 func (c *ProjectsClient) ListProjects(ctx context.Context) ([]ProjectDecl, error) {
-	projects, err := c.projects(ctx)
+	projects, err := listProjects[ProjectDecl](ctx, c)
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range projects {
-		if p.StandingAgents == nil {
-			return nil, fmt.Errorf("qits-projects listed project %s without its standingAgents", p.ID)
+		if strings.TrimSpace(p.Slug) == "" {
+			return nil, errors.New("qits-projects listed a project without its slug")
 		}
-		if len(p.StandingAgents) > 0 && strings.TrimSpace(p.Slug) == "" {
-			return nil, fmt.Errorf("qits-projects listed project %s with standing agents and without its slug", p.ID)
+		if p.StandingAgents == nil {
+			return nil, fmt.Errorf("qits-projects listed project %s without its standingAgents", p.Slug)
 		}
 		for _, a := range p.StandingAgents {
 			if strings.TrimSpace(a.Name) == "" {
-				return nil, fmt.Errorf("qits-projects listed a standing agent of project %s without its name", p.ID)
+				return nil, fmt.Errorf("qits-projects listed a standing agent of project %s without its name", p.Slug)
 			}
 		}
 	}
 	return projects, nil
 }
 
-// projects reads the project list. An answer without its entries (an empty
-// body too), or an entry without its project's id, is an error and not a
-// shorter list.
-func (c *ProjectsClient) projects(ctx context.Context) ([]ProjectDecl, error) {
+// listProjects reads the project list, of each project what P holds. An answer
+// without its entries (an empty body too), or an entry without its project, is
+// an error and not a shorter list.
+func listProjects[P any](ctx context.Context, c *ProjectsClient) ([]P, error) {
 	var answer struct {
 		Entries []struct {
-			Project ProjectDecl `json:"project"`
+			Project *P `json:"project"`
 		} `json:"entries"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/projects/api/projects", nil, &answer); err != nil {
@@ -330,12 +377,12 @@ func (c *ProjectsClient) projects(ctx context.Context) ([]ProjectDecl, error) {
 	if answer.Entries == nil {
 		return nil, errors.New("qits-projects answered the project list without its entries")
 	}
-	out := make([]ProjectDecl, 0, len(answer.Entries))
+	out := make([]P, 0, len(answer.Entries))
 	for _, e := range answer.Entries {
-		if strings.TrimSpace(e.Project.ID) == "" {
-			return nil, errors.New("qits-projects listed a project without its id")
+		if e.Project == nil {
+			return nil, errors.New("qits-projects listed an entry without its project")
 		}
-		out = append(out, e.Project)
+		out = append(out, *e.Project)
 	}
 	return out, nil
 }

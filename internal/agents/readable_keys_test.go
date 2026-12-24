@@ -131,9 +131,9 @@ func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
 	for name, slug := range map[string]any{"with its slug": "qits", "without a slug": nil, "with a blank one": ""} {
 		t.Run(name, func(t *testing.T) {
 			sp := &standingProjects{fakeProjects: newProjects(),
-				projects: []agents.ProjectDecl{{ID: projectID, Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
-				repos:    map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits"}}},
-				assigned: map[string][]agents.WorkItem{projectID + ":developer": {
+				projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
+				repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}},
+				assigned: map[string][]agents.WorkItem{"qits:developer": {
 					{ID: eventItem, QualifiedID: "qits-100", Status: "IMPLEMENTING", Archetype: "TICKET"},
 					{ID: eventNeed, QualifiedID: "qits-50", Status: "IMPLEMENTING", Archetype: "TICKET"}}}}
 			e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
@@ -168,7 +168,7 @@ func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
 			}
 			// Closed at qits-projects, both are released; the other is not touched when only one is.
 			sp.mu.Lock()
-			sp.assigned[projectID+":developer"][1].Status = "DONE"
+			sp.assigned["qits:developer"][1].Status = "DONE"
 			sp.mu.Unlock()
 			e.svc.ReconcileStandingAgents(t.Context())
 			if got := e.held(dev.ID); !slices.Equal(got, []string{eventItem}) {

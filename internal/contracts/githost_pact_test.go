@@ -26,7 +26,7 @@ const (
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	githost := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	repository := []string{"repository.id", "repository.name", "repository.projectSlug", "repository.mainBranch"}
-	// The project's UUID is qits-projects', by the slug (projectsPact, listProjects): FindWithProject
+	// The project's UUID is qits-projects', by the slug (projectsPact, "the UUID for a token and a lease"): FindWithProject
 	// asks the git host the same.
 	client := func(base string) *lifecycle.RepositoryClient { return &lifecycle.RepositoryClient{URL: base} }
 	find := func(trigger contracts.Trigger) contracts.GoldenRow {

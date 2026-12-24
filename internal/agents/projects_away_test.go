@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -37,10 +39,10 @@ func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 			t.Errorf("the agents of %s: %+v %v", project, list, err)
 		}
 	}
-	if project, found, err := e.svc.ProjectOfAgent(ctx, uuid.MustParse(id)); project != "" || !found || err != nil {
+	if project, found, err := e.svc.ProjectOfAgent(ctx, uuid.MustParse(id)); project != "qits" || !found || err != nil {
 		t.Errorf("a desk is told the project %q %v %v", project, found, err)
 	}
-	if projects, err := e.svc.ProjectsOfWork(ctx, "w-first"); err != nil || !slices.Equal(projects, []string{""}) {
+	if projects, err := e.svc.ProjectsOfWork(ctx, "w-first"); err != nil || !slices.Equal(projects, []string{"qits"}) {
 		t.Errorf("a desk is told the projects %q %v", projects, err)
 	}
 	e.frame(slot, id, "WORKING", "UserPromptSubmit", ptr(false))
@@ -66,4 +68,37 @@ func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 	if slices.Contains(e.tokens.projects, "") {
 		t.Errorf("tokens minted for the projects %q", e.tokens.projects)
 	}
+}
+
+// An event names a project by its slug, kept for good. A lookup that failed leaves the UUID, and is not
+// repeated for a minute; one that its caller gave up is.
+func TestAnEventsProjectIsItsSlug(t *testing.T) {
+	now := time.Now()
+	e := newEnv(t)
+	e.svc.SetClock(func() time.Time { return now })
+	const other = "00000000-0000-4000-8000-0000000000ff"
+	want := func(ctx context.Context, id, slug string, down bool, asks int) {
+		t.Helper()
+		e.projects.mu.Lock()
+		e.projects.slugsDown, e.projects.slugsAsked = down, 0
+		e.projects.mu.Unlock()
+		got := e.svc.ProjectSlugOrID(ctx, id)
+		e.projects.mu.Lock()
+		defer e.projects.mu.Unlock()
+		if got != slug || e.projects.slugsAsked != asks {
+			t.Errorf("%s is %q after %d questions; want %q after %d", id, got, e.projects.slugsAsked, slug, asks)
+		}
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	want(t.Context(), "qits", "qits", false, 0)
+	want(t.Context(), strings.ToUpper(projectID), "qits", false, 1)
+	want(gone, other, other, true, 1)
+	want(t.Context(), other, other, true, 1)
+	want(t.Context(), other, other, false, 0)
+	want(t.Context(), projectID, "qits", true, 0)
+	now = now.Add(time.Minute)
+	want(t.Context(), other, "ledger", false, 1)
+	unknown := uuid.NewString()
+	want(t.Context(), unknown, unknown, false, 1)
 }

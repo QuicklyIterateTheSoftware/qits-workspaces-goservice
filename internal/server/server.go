@@ -80,7 +80,7 @@ func registerDaemons(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
 	proxies := daemonproxy.New(d.Daemons, d.DB, d.Log)
 	behind := func(pattern string, next http.Handler) http.Handler {
-		return platformDesk(ids, ids.Wrap(pattern, refusal.Admitted(next)))
+		return tokenProject(ids, ids.Wrap(pattern, refusal.Admitted(next)))
 	}
 	watched.Handle(daemonhost.ControlSocketPath, d.Auth.Middleware(api.System, api.Agent)(behind(daemonhost.ControlSocketPath, d.Daemons.ControlSocket())))
 	validate := func(next http.Handler) http.Handler { return d.Auth.Middleware()(refusal.Admitted(next)) }
@@ -104,7 +104,7 @@ type (
 // each service d has. main sets every one; a test may leave some out.
 func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 	gate := api.Gate(d.Auth, func(op apicall.Operation, next http.Handler) http.Handler {
-		return platformDesk(ids, ids.Wrap(op.Pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return tokenProject(ids, ids.Wrap(op.Pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, calls.WithRequest(r))
 		})))
 	})
@@ -174,14 +174,11 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 	}
 }
 
-// platformDesk tells the handler, for a desk's request, which project is the
-// platform's own, so that its delivery desk is known (qits-5058).
-func platformDesk(ids *refs.Resolver, next http.Handler) http.Handler {
+// tokenProject lets the handler compare the project of the caller's token by its
+// slug, by which the platform's delivery desk is known too (qits-5058).
+func tokenProject(ids *refs.Resolver, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if desk.Bound(r.Context()) && desk.HasAnyRole(r.Context(), desk.RoleDesk) {
-			r = r.WithContext(desk.WithPlatform(r.Context(), ids.PlatformProject(r.Context())))
-		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(desk.WithSlugs(r.Context(), ids.ProjectSlug)))
 	})
 }
 

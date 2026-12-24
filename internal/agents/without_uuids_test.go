@@ -180,9 +180,9 @@ func TestTheReconcileKeepsAStandingAgentInEveryForm(t *testing.T) {
 	for form, sql := range forms {
 		t.Run(form, func(t *testing.T) {
 			sp := &standingProjects{fakeProjects: newProjects(),
-				projects: []agents.ProjectDecl{{ID: projectID, Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
-				repos:    map[string][]lifecycle.Repository{projectID: {{ID: repoID, Name: "qits-qits"}}},
-				assigned: map[string][]agents.WorkItem{projectID + ":developer": {
+				projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
+				repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}},
+				assigned: map[string][]agents.WorkItem{"qits:developer": {
 					{ID: eventItem, QualifiedID: "qits-100", Status: "IMPLEMENTING", Archetype: "TICKET"}}}}
 			e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
 			e.svc.ReconcileStandingAgents(t.Context())
