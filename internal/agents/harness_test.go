@@ -746,7 +746,10 @@ func (f *fakeProjects) Block(_ context.Context, workID, reason string) (string, 
 	return agents.Blocked, nil
 }
 
-func (f *fakeProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
+func (f *fakeProjects) Repositories(_ context.Context, project string) ([]lifecycle.Repository, error) {
+	if project == "" {
+		return nil, nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.repos), nil

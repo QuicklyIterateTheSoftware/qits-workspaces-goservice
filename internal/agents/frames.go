@@ -437,10 +437,10 @@ func (s *Service) pushedRepository(ctx context.Context, wrapper, name string) (n
 	if name == w.Name {
 		return w.Ref(), nil
 	}
-	if w.ProjectID == "" || s.Projects == nil {
+	if w.ProjectSlug == "" || s.Projects == nil {
 		return none, nil
 	}
-	all, err := s.Projects.Repositories(ctx, w.ProjectID)
+	all, err := s.Projects.Repositories(ctx, w.ProjectSlug)
 	if err != nil {
 		return none, err
 	}

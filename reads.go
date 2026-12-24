@@ -42,7 +42,7 @@ func useReads(d *app.Deps, cfg config.Config, pool *db.Pool, tokens *auth.Client
 				if err == nil && !found {
 					err = errors.New("qits-projects knows no such repository")
 				}
-				return repo.ProjectID, repo.Name, err
+				return repo.ProjectSlug, repo.Name, err
 			}},
 		NetworkTimeout: cfg.Git.NetworkTimeout,
 		Freshness:      cfg.Git.Freshness,

@@ -460,7 +460,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	// Without its project the container would see every project's session files (qits-4739).
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
 		s.decommission(ctx, row.ID)
-		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project for the repository "+
+		return s.failUnplaceable(ctx, row, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
 			current.Repository().Key()+", and a workspace needs one for its session files", s.narration(row, narrate))
 	}
 	var agentConfigJSON string

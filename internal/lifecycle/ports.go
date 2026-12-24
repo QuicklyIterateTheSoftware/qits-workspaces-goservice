@@ -32,8 +32,10 @@ type Leases interface {
 
 // Repository is a repository row as the githost answers it.
 type Repository struct {
-	ID        string
-	Name      string
+	ID   string
+	Name string
+	// ProjectID is the project's UUID, which qits-projects gives for the slug;
+	// "" when the project is not known, and in a list (RepositoryClient.List).
 	ProjectID string
 	// ProjectSlug is "" when the githost does not know it.
 	ProjectSlug string

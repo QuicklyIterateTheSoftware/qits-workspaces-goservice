@@ -9,6 +9,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
@@ -21,16 +22,17 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 	if err != nil {
 		return nil, err
 	}
+	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)}
 	return lifecycle.New(&lifecycle.Service{
 		Settings: cfg.Lifecycle,
 		DB:       pool,
 		Leases:   l,
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
-		Repositories:        &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens)},
+		Repositories:        &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), ProjectID: projects.ProjectID},
 		AgentConfigurations: &lifecycle.AgentConfigurationClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)},
 		TrustAnchors:        anchors,
-		Log:          log,
+		Log:                 log,
 	}), nil
 }
 

@@ -32,25 +32,29 @@ func (c *ProjectsClient) complete(ctx context.Context, ref string, w *WorkItem) 
 	if slug == "" {
 		return fmt.Errorf("qits-projects answered the work item %s without its project", cut(ref, 100))
 	}
-	id, err := c.projectID(ctx, slug)
+	id, found, err := c.ProjectID(ctx, slug)
 	if err != nil {
 		return err
+	}
+	if !found {
+		return fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
 	}
 	w.ProjectID = id
 	return nil
 }
 
-// projectID is the UUID of the project with this slug.
-func (c *ProjectsClient) projectID(ctx context.Context, slug string) (string, error) {
+// ProjectID is the UUID of the project with this slug; found = false when
+// qits-projects lists none.
+func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string, found bool, err error) {
 	c.slugsMu.Lock()
-	id, ok := c.bySlug[slug]
+	id, found = c.bySlug[slug]
 	c.slugsMu.Unlock()
-	if ok {
-		return id, nil
+	if found {
+		return id, true, nil
 	}
 	all, err := c.projects(ctx)
 	if err != nil {
-		return "", fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
+		return "", false, fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
 	}
 	read := make(map[string]string, len(all))
 	for _, p := range all {
@@ -59,10 +63,8 @@ func (c *ProjectsClient) projectID(ctx context.Context, slug string) (string, er
 	c.slugsMu.Lock()
 	c.bySlug = read
 	c.slugsMu.Unlock()
-	if id, ok := read[slug]; ok {
-		return id, nil
-	}
-	return "", fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
+	id, found = read[slug]
+	return id, found, nil
 }
 
 func (s *Service) lookUpWork(ctx context.Context, ref string) (string, bool, error) {

@@ -195,19 +195,22 @@ type RepositoryClient struct {
 	URL string
 	// HTTP sends the requests with the service's bearer (httpx.NewClient).
 	HTTP *http.Client
+	// ProjectID is the UUID of the project with this slug; found = false when
+	// there is none.
+	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
 }
 
-// repositoryRow is a repository row as the githost answers it.
+// repositoryRow is a repository row as the githost answers it. Its project is
+// read by the slug alone (qits-4950).
 type repositoryRow struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
-	ProjectID   string `json:"projectId"`
 	ProjectSlug string `json:"projectSlug"`
 	MainBranch  string `json:"mainBranch"`
 }
 
 func (r *repositoryRow) repository() Repository {
-	return Repository{ID: r.ID, Name: r.Name, ProjectID: r.ProjectID, ProjectSlug: r.ProjectSlug, MainBranch: r.MainBranch}
+	return Repository{ID: r.ID, Name: r.Name, ProjectSlug: r.ProjectSlug, MainBranch: r.MainBranch}
 }
 
 func (c *RepositoryClient) client() *http.Client {
@@ -220,6 +223,10 @@ func (c *RepositoryClient) client() *http.Client {
 // Find reads one repository row by its UUID, or by <project>/<name>, whatever
 // its archetype: the project's wrapper (PROJECT) is a row like any other. 404 is
 // found = false.
+//
+// The tokens, leases and workspaces name a project by its UUID, which is read
+// by the row's slug. It is "" when the githost holds no slug for the project,
+// or qits-projects lists no such project; an error when that cannot be told.
 func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bool, error) {
 	if strings.TrimSpace(key) == "" {
 		return Repository{}, false, nil
@@ -255,7 +262,22 @@ func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bo
 	if err := json.Unmarshal(raw, &out); err != nil || out.Repository == nil || out.Repository.ID == "" {
 		return Repository{}, false, errors.New("qits-githost's answer names no repository")
 	}
-	return out.Repository.repository(), true, nil
+	repo := out.Repository.repository()
+	if repo.ProjectID, err = c.projectID(ctx, repo.ProjectSlug); err != nil {
+		return Repository{}, false, fmt.Errorf("the project of the repository %s is not known: %w", repo.Name, err)
+	}
+	return repo, true, nil
+}
+
+func (c *RepositoryClient) projectID(ctx context.Context, slug string) (string, error) {
+	if strings.TrimSpace(slug) == "" {
+		return "", nil
+	}
+	if c.ProjectID == nil {
+		return "", errors.New("qits-projects is not configured")
+	}
+	id, _, err := c.ProjectID(ctx, slug)
+	return id, err
 }
 
 // segment tells whether name is one path segment that stays where it is put.
@@ -263,12 +285,13 @@ func segment(name string) bool {
 	return strings.TrimSpace(name) != "" && name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
-// List reads a project's repository rows, the wrapper among them.
-func (c *RepositoryClient) List(ctx context.Context, projectID string) ([]Repository, error) {
-	if strings.TrimSpace(projectID) == "" {
+// List reads the repository rows of a project, named by its slug or its UUID,
+// the wrapper among them. They have no ProjectID.
+func (c *RepositoryClient) List(ctx context.Context, project string) ([]Repository, error) {
+	if strings.TrimSpace(project) == "" {
 		return nil, nil
 	}
-	u := strings.TrimRight(c.URL, "/") + "/githost/api/projects/" + url.PathEscape(projectID) + "/repositories"
+	u := strings.TrimRight(c.URL, "/") + "/githost/api/projects/" + url.PathEscape(project) + "/repositories"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err

@@ -25,16 +25,22 @@ const (
 // any 404 as found = false.
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	githost := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
-	repository := []string{"repository.id", "repository.name", "repository.projectId", "repository.projectSlug", "repository.mainBranch"}
+	repository := []string{"repository.id", "repository.name", "repository.projectSlug", "repository.mainBranch"}
+	// The project's UUID is qits-projects', by the slug (projectsPact, listProjects).
+	client := func(base string) *lifecycle.RepositoryClient {
+		return &lifecycle.RepositoryClient{URL: base, ProjectID: func(_ context.Context, slug string) (string, bool, error) {
+			return "id of " + slug, true, nil
+		}}
+	}
 	find := func(trigger contracts.Trigger) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: trigger, State: "a project with repository rows", OperationID: "getRepositoryRecord",
 			Client: repositoryFind, Consumes: repository,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, ok, err := (&lifecycle.RepositoryClient{URL: base}).Find(ctx, op.Params["repositoryId"])
+				r, ok, err := client(base).Find(ctx, op.Params["repositoryId"])
 				switch {
 				case err != nil:
 					return err
-				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID == "" || r.ProjectSlug == "" || r.MainBranch == "":
+				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID != "id of "+r.ProjectSlug || r.ProjectSlug == "" || r.MainBranch == "":
 					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
 				}
 				return nil
@@ -45,11 +51,11 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		return contracts.GoldenRow{Trigger: trigger, State: "a project with repository rows", OperationID: "resolveRepositoryRecordName",
 			Client: repositoryFind, Consumes: repository,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, ok, err := (&lifecycle.RepositoryClient{URL: base}).Find(ctx, op.Params["projectSlug"]+"/"+op.Params["repoName"])
+				r, ok, err := client(base).Find(ctx, op.Params["projectSlug"]+"/"+op.Params["repoName"])
 				switch {
 				case err != nil:
 					return err
-				case !ok || r.ID == "" || r.Name != op.Params["repoName"] || r.ProjectID == "" || r.ProjectSlug == "" || r.MainBranch == "":
+				case !ok || r.ID == "" || r.Name != op.Params["repoName"] || r.ProjectID != "id of "+r.ProjectSlug || r.ProjectSlug == "" || r.MainBranch == "":
 					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
 				}
 				return nil
@@ -67,13 +73,13 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		find(contracts.OnOperation("captureWork")),
 		find(contracts.OnEvent("workspace-daemon:agent-branch-pushed")),
 		// A project's repositories, the wrapper among them (agents.ProjectsClient.Repositories).
-		contracts.GoldenRow{Trigger: contracts.OnEvent("workspace-daemon:agent-branch-pushed"), State: "a project with a wrapper repository",
+		contracts.GoldenRow{Trigger: contracts.OnEvent("workspace-daemon:agent-branch-pushed"), State: "a project with a wrapper repository, asked for by its slug",
 			OperationID: "listProjectRepositoryRecords", Client: repositoryList,
 			Consumes: []string{"entries[].repository.id", "entries[].repository.name",
-				"entries[].repository.projectId", "entries[].repository.mainBranch"},
+				"entries[].repository.projectSlug", "entries[].repository.mainBranch"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				list, err := (&agents.ProjectsClient{GithostURL: base}).Repositories(ctx, op.Params["projectId"])
-				if err == nil && (len(list) == 0 || list[0].ID == "" || list[0].Name == "" || list[0].ProjectID == "") {
+				list, err := (&agents.ProjectsClient{GithostURL: base}).Repositories(ctx, op.Params["projectSlug"])
+				if err == nil && (len(list) == 0 || list[0].ID == "" || list[0].Name == "" || list[0].ProjectSlug == "") {
 					err = fmt.Errorf("the repositories read %+v", list)
 				}
 				return err

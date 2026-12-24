@@ -428,7 +428,8 @@ func TestADispatchResolvesTheWrapperRepositoryAtTheGithost(t *testing.T) {
 			`"names":["qits-qits"],"namesRevision":0}}`)
 	}))
 	t.Cleanup(githost.Close)
-	e := newEnvReading(t, &lifecycle.RepositoryClient{URL: githost.URL, HTTP: githost.Client()})
+	e := newEnvReading(t, &lifecycle.RepositoryClient{URL: githost.URL, HTTP: githost.Client(),
+		ProjectID: func(_ context.Context, slug string) (string, bool, error) { return projectID, slug == "qits", nil }})
 	d, err := e.dispatchErr("w-wrapper", "go")
 	if err != nil {
 		t.Fatalf("the dispatch onto the wrapper: %v (asked %v)", err, paths())
