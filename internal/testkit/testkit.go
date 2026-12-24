@@ -120,7 +120,7 @@ func NewIdp(t testing.TB) *Idp {
 		var in struct{ Token string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		if in.Token != LiveToken {
-			http.Error(w, "unknown token", http.StatusNotFound)
+			http.Error(w, `{"error":"not_found"}`, http.StatusNotFound)
 			return
 		}
 		tok, _ := idp.sign(map[string]any{"sub": LiveTokenSubject}, auth.RoleAgent)
