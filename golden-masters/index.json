@@ -4042,6 +4042,120 @@
           }
         }
       ]
+    },
+    {
+      "name": "an agent whose repository belongs to another project",
+      "slug": "an-agent-whose-repository-belongs-to-another-project",
+      "params": {
+        "ticketQualifiedId": "contract-00000001-9"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "query": {
+            "workId": "{ticketQualifiedId}"
+          },
+          "status": 200,
+          "file": "an-agent-whose-repository-belongs-to-another-project/listAgentDispatchReferences.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].agent.agentId",
+              "$.entries[*].agent.repositoryId",
+              "$.entries[*].agent.workId",
+              "$.entries[*].agent.branches[*].repositoryId"
+            ],
+            "instants": [
+              "$.entries[*].agent.branches[*].pushedAt",
+              "$.entries[*].agent.lastActivityAt",
+              "$.entries[*].agent.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent whose repository is gone",
+      "slug": "an-agent-whose-repository-is-gone",
+      "params": {
+        "ticketQualifiedId": "contract-00000001-9"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "query": {
+            "workId": "{ticketQualifiedId}"
+          },
+          "status": 200,
+          "file": "an-agent-whose-repository-is-gone/listAgentDispatchReferences.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].agent.agentId",
+              "$.entries[*].agent.repositoryId",
+              "$.entries[*].agent.workId",
+              "$.entries[*].agent.branches[*].repositoryId"
+            ],
+            "instants": [
+              "$.entries[*].agent.branches[*].pushedAt",
+              "$.entries[*].agent.lastActivityAt",
+              "$.entries[*].agent.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent whose repository cannot be looked up",
+      "slug": "an-agent-whose-repository-cannot-be-looked-up",
+      "params": {
+        "ticketQualifiedId": "contract-00000001-9"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "query": {
+            "workId": "{ticketQualifiedId}"
+          },
+          "status": 200,
+          "file": "an-agent-whose-repository-cannot-be-looked-up/listAgentDispatchReferences.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].agent.agentId",
+              "$.entries[*].agent.repositoryId",
+              "$.entries[*].agent.workId",
+              "$.entries[*].agent.branches[*].repositoryId"
+            ],
+            "instants": [
+              "$.entries[*].agent.branches[*].pushedAt",
+              "$.entries[*].agent.lastActivityAt",
+              "$.entries[*].agent.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].agent.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

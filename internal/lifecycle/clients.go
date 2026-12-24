@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // maxAnswer bounds what a client reads of an answer.
@@ -222,7 +224,7 @@ func (c *RepositoryClient) client() *http.Client {
 
 // Find reads one repository row by its UUID, or by <project>/<name>, whatever
 // its archetype: the project's wrapper (PROJECT) is a row like any other. 404 is
-// found = false. It asks the githost alone.
+// found = false, and Repository.Gone tells whether that proves it gone. It asks the githost alone.
 func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bool, error) {
 	if strings.TrimSpace(key) == "" {
 		return Repository{}, false, nil
@@ -248,7 +250,7 @@ func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bo
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	switch {
 	case res.StatusCode == http.StatusNotFound:
-		return Repository{}, false, nil
+		return Repository{Gone: uuid.Validate(key) == nil && noSuchRepository(raw)}, false, nil
 	case res.StatusCode != http.StatusOK:
 		return Repository{}, false, fmt.Errorf("qits-githost answered %d: %s", res.StatusCode, firstLine(raw))
 	}
@@ -259,6 +261,15 @@ func (c *RepositoryClient) Find(ctx context.Context, key string) (Repository, bo
 		return Repository{}, false, errors.New("qits-githost's answer names no repository")
 	}
 	return out.Repository.repository(), true, nil
+}
+
+// noSuchRepository tells whether a 404 is the githost's own word that it has no such repository, and not
+// that of a gateway or of a service that is starting.
+func noSuchRepository(raw []byte) bool {
+	var answer struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(raw, &answer) == nil && answer.Error == "no-such-repository"
 }
 
 // FindWithProject is Find with the project's UUID, read by the row's slug.

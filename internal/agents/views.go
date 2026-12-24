@@ -211,16 +211,14 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			slotIDs = append(slotIDs, *a.WorkspaceID)
 		}
 	}
-	names := map[string]*string{}
-	repoName := func(id string) *string {
-		name, known := names[id]
+	repositories := map[string]twin{}
+	repository := func(r store.Repository) twin {
+		v, known := repositories[r.Key()]
 		if !known {
-			if v := s.twins.repository(ctx, id); v != "" {
-				name = &v
-			}
-			names[id] = name
+			v = s.twins.repository(ctx, r.Key())
+			repositories[r.Key()] = v
 		}
-		return name
+		return v
 	}
 	pushed := map[uuid.UUID][]Branch{}
 	branches, err := s.q.ListAgentBranchesOfAgents(ctx, ids)
@@ -228,7 +226,9 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		return nil, err
 	}
 	for _, b := range branches {
-		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: deref(b.RepositoryID), RepositoryName: enum.Or(repoName(b.Repository().Key())), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
+		repo := repository(b.Repository())
+		pushed[b.AgentID] = append(pushed[b.AgentID], Branch{RepositoryID: deref(b.RepositoryID), RepositoryName: repo.value,
+			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone), Branch: b.Branch, Sha: b.Sha, PushedAt: ptr(b.PushedAt)})
 	}
 	open, err := s.q.ListOpenWaitsOfAgents(ctx, ids)
 	if err != nil {
@@ -270,9 +270,11 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			live = connected[*a.WorkspaceID]
 		}
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
+		repo := repository(a.Repository())
 		v := Agent{
-			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: deref(a.RepositoryID), RepositoryName: enum.Or(repoName(a.Repository().Key())), WorkID: deref(a.WorkID),
-			EntityID: a.EntityID, WrapperBranch: deref(a.WrapperBranch),
+			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: deref(a.RepositoryID), RepositoryName: repo.value,
+			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone), WorkID: deref(a.WorkID),
+			EntityID: a.ItemQualifiedID(), WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: enum.Ptr(apigen.ParseAgentActivityState, reported), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
@@ -376,6 +378,7 @@ func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, 
 	if err != nil {
 		return nil, err
 	}
+	nameItems(rows, workids.Ref{QualifiedID: in.QualifiedID, WorkID: in.WorkID})
 	if wanted := strings.TrimSpace(projectID); wanted != "" {
 		project, err := s.project(ctx, wanted, "")
 		if err != nil {
@@ -437,7 +440,25 @@ func (s *Service) agentsOfWorks(ctx context.Context, works []string) ([]store.Ag
 			}
 		}
 	}
-	return s.q.ListAgentsByWorks(ctx, in)
+	rows, err := s.q.ListAgentsByWorks(ctx, in)
+	nameItems(rows, refs...)
+	return rows, err
+}
+
+// nameItems gives the rows that lack their item's qualified id the one of refs, by which they were asked
+// for: an agent dispatched while qits-projects was away has none until the background pass fills it.
+func nameItems(rows []store.AgentWorktree, refs ...workids.Ref) {
+	for i := range rows {
+		a := &rows[i]
+		if a.ItemQualifiedID() != nil || deref(a.WorkID) == "" {
+			continue
+		}
+		for _, r := range refs {
+			if r.QualifiedID != "" && strings.EqualFold(r.WorkID, *a.WorkID) {
+				a.WorkQualifiedID = &r.QualifiedID
+			}
+		}
+	}
 }
 
 // Referencing are every agent of these work items, newest first.

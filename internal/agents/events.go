@@ -286,8 +286,8 @@ func (e *Stopped) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoNam
 // twin, never the event; a failed publish is logged.
 func (s *Service) announce(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) {
 	payload.twin(twinValues{
-		repoName:        s.twins.lookup(ctx, "repo:"+repositoryID, repositoryID, s.repoName),
-		workQualifiedID: s.twins.lookup(ctx, "work:"+workID, workID, s.workQualifiedID),
+		repoName:        s.twins.lookup(ctx, "repo:"+repositoryID, repositoryID, s.repositoryTwin).value,
+		workQualifiedID: s.twins.lookup(ctx, "work:"+workID, workID, s.workQualifiedID).value,
 		slug:            func(id string) string { return s.twins.slug(ctx, id) },
 	})
 	if s.Bus == nil {
@@ -298,27 +298,35 @@ func (s *Service) announce(ctx context.Context, name string, at time.Time, repos
 	}
 }
 
-func (s *Service) repoName(ctx context.Context, id string) (string, bool, error) {
+func (s *Service) repositoryTwin(ctx context.Context, id string) (twin, bool, error) {
 	if s.Repositories == nil {
-		return "", false, nil
+		return twin{}, false, nil
 	}
 	r, found, err := s.Repositories.Find(ctx, id)
-	return r.Name, found && r.Name != "", err
+	return twin{value: r.Name, project: r.ProjectSlug, gone: r.Gone}, found && r.Name != "", err
 }
 
-func (s *Service) workQualifiedID(ctx context.Context, id string) (string, bool, error) {
+func (s *Service) workQualifiedID(ctx context.Context, id string) (twin, bool, error) {
 	if s.Projects == nil {
-		return "", false, nil
+		return twin{}, false, nil
 	}
 	w, found, err := s.Projects.WorkItem(ctx, id)
-	return w.QualifiedID, found && w.QualifiedID != "", err
+	return twin{value: w.QualifiedID}, found && w.QualifiedID != "", err
 }
 
 // twinTTL is how long a twin lookup is kept.
 const twinTTL = 10 * time.Minute
 
+// twin is what stands beside an id: a repository's name or an item's qualified id, "" when it is not
+// known. project and gone are of a repository only: its project's slug, and that the githost has none
+// with the id (lifecycle.Repository.Gone).
+type twin struct {
+	value, project string
+	gone           bool
+}
+
 type heldTwin struct {
-	value string
+	twin
 	until time.Time
 }
 
@@ -335,50 +343,52 @@ type twins struct {
 }
 
 // lookup is Java EventTwins.held: the cached value, else a fresh one; a
-// lookup that fails keeps what was held.
-func (t *twins) lookup(ctx context.Context, key, id string, find func(context.Context, string) (string, bool, error)) string {
+// lookup that fails keeps what was held. What find does not find is not
+// held, so a repository that is gone is asked for each time: it can be
+// restored.
+func (t *twins) lookup(ctx context.Context, key, id string, find func(context.Context, string) (twin, bool, error)) twin {
 	if id == "" {
-		return ""
+		return twin{}
 	}
 	now := t.s.now()
 	t.mu.Lock()
 	h, ok := t.held[key]
 	t.mu.Unlock()
 	if ok && now.Before(h.until) {
-		return h.value
+		return h.twin
 	}
 	v, found, err := find(ctx, id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err != nil {
-		return h.value
+		return h.twin
 	}
 	if !found {
 		delete(t.held, key)
-		return ""
+		return v
 	}
-	t.held[key] = heldTwin{value: v, until: now.Add(twinTTL)}
+	t.held[key] = heldTwin{twin: v, until: now.Add(twinTTL)}
 	return v
 }
 
-// repository is a repository's name for an answer, "" when it cannot be had. A githost that fails
+// repository is what an answer says of a repository, nothing when it cannot be had. A githost that fails
 // is not asked again for slugsFloor, so that it does not slow every read down.
-func (t *twins) repository(ctx context.Context, id string) string {
-	return t.lookup(ctx, "repo:"+id, id, func(ctx context.Context, id string) (string, bool, error) {
+func (t *twins) repository(ctx context.Context, id string) twin {
+	return t.lookup(ctx, "repo:"+id, id, func(ctx context.Context, id string) (twin, bool, error) {
 		now := t.s.now()
 		t.mu.Lock()
 		wait := now.Before(t.reposFailedAt.Add(slugsFloor))
 		t.mu.Unlock()
 		if wait {
-			return "", false, errors.New("qits-githost failed a moment ago")
+			return twin{}, false, errors.New("qits-githost failed a moment ago")
 		}
-		name, found, err := t.s.repoName(ctx, id)
+		v, found, err := t.s.repositoryTwin(ctx, id)
 		if err != nil && ctx.Err() == nil {
 			t.mu.Lock()
 			t.reposFailedAt = now
 			t.mu.Unlock()
 		}
-		return name, found, err
+		return v, found, err
 	})
 }
 

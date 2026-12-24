@@ -360,6 +360,9 @@ type Repos struct {
 
 func (f *Repos) Find(ctx context.Context, key string) (lifecycle.Repository, bool, error) {
 	r, found, err := f.find(key)
+	if err == nil && !found {
+		return lifecycle.Repository{Gone: !strings.Contains(key, "/")}, false, nil
+	}
 	if r.ProjectSlug == "" {
 		r.ProjectSlug = cmp.Or(f.Slug, SlugOf(r.ProjectID))
 	}

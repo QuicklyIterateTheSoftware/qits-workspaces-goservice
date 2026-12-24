@@ -38,7 +38,8 @@ const (
 	attentionRepo    = "00000000-0000-4000-8000-000000000018"
 	historyRepo      = "00000000-0000-4000-8000-000000000019"
 	startupRepo      = "00000000-0000-4000-8000-00000000001a"
-	otherRepo        = "00000000-0000-4000-8000-0000000000e1"
+	otherRepo        = "00000000-0000-4000-8000-0000000000e1" // of another project
+	goneRepo         = "00000000-0000-4000-8000-0000000000e2" // the git host has none with this id
 	targetID         = "00000000-0000-4000-8000-000000000020"
 	leaseID          = "00000000-0000-4000-8000-000000000023"
 	agentActive      = "00000000-0000-4000-8000-0000000000a1"
@@ -190,6 +191,13 @@ var stateSetups = map[string]stateSetup{
 			RepositoryID: releasedRepo, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
+	}),
+	// Whose an agent's repository is, or that it is gone, or that it is not known (qits-4915).
+	"an-agent-whose-repository-belongs-to-another-project": seed(func(t testing.TB, b *backend) { b.agentIn(t, otherRepo) }),
+	"an-agent-whose-repository-is-gone":                    seed(func(t testing.TB, b *backend) { b.agentIn(t, goneRepo) }),
+	"an-agent-whose-repository-cannot-be-looked-up": seed(func(t testing.TB, b *backend) {
+		b.agentIn(t, otherRepo)
+		b.life.Repos.Down = true
 	}),
 	"an-agent-working-on-a-ticket": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
@@ -462,6 +470,19 @@ func (b *backend) agent(t testing.TB, id string, slot *int64, state, run string,
 		a.QueuedAt = &created
 	}
 	b.update(t, a)
+}
+
+// agentIn is the bug ticket's agent, which stands in the repository and pushed a branch to it.
+func (b *backend) agentIn(t testing.TB, repository string) {
+	t.Helper()
+	b.knowsTheTicket()
+	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+	b.agent(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), bugTicket, repository, time.Now())
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	if err := b.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentActive),
+		RepositoryID: repository, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (b *backend) update(t testing.TB, a store.AgentWorktree) {

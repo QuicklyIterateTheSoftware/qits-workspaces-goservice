@@ -20,9 +20,6 @@ const (
 // githostPact is this service's reads of the repository rows at the githost (qits-3839), built
 // from its golden masters (qits.<domain>/qits-githost-golden-masters). qits-projects served them
 // until its Go service left them to the githost (epic qits-3368).
-//
-// Not pacted: an unknown repository's 404, which the githost has not recorded; the client reads
-// any 404 as found = false.
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	githost := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	repository := []string{"repository.id", "repository.name", "repository.projectSlug", "repository.mainBranch"}
@@ -59,6 +56,17 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			}}
 	}
 	return githost.Pact(t, "qits-workspaces-goservice", nil,
+		// A repository that is gone: only this code says it (qits-4915).
+		contracts.GoldenRow{Trigger: contracts.OnOperation("listAgentDispatchReferences"), State: "no repository with the given id",
+			OperationID: "getRepositoryRecord", Variant: "gone", Client: repositoryFind,
+			Consumes: []string{"error"}, Exact: []string{"error"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r, found, err := client(base).Find(ctx, op.Params["repositoryId"])
+				if err == nil && (found || !r.Gone) {
+					err = fmt.Errorf("the repository does not read as gone: %+v (found %v)", r, found)
+				}
+				return err
+			}},
 		// The lifecycle's repository lookup.
 		find(contracts.OnOperation("createAgent")),
 		find(contracts.OnOperation("dispatchAgent")),

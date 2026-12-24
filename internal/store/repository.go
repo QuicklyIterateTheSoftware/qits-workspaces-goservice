@@ -82,6 +82,15 @@ func (a AgentWorktree) Item() string {
 	return text(a.WorkQualifiedID)
 }
 
+// ItemQualifiedID is the qualified id of the agent's work item for an answer: as its dispatch stored it, else
+// as the background pass filled it later; nil without either.
+func (a AgentWorktree) ItemQualifiedID() *string {
+	if strings.TrimSpace(text(a.EntityID)) != "" || a.WorkQualifiedID == nil {
+		return a.EntityID
+	}
+	return a.WorkQualifiedID
+}
+
 // Project names the project of a named or a project agent to a service that takes either id.
 func (a AgentWorktree) Project() string {
 	if id := text(a.ProjectID); id != "" {

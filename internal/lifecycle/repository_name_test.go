@@ -82,3 +82,42 @@ func TestARepositorysProjectIsReadByItsSlug(t *testing.T) {
 		t.Errorf("without the project's UUID: %+v %v %v", r, found, err)
 	}
 }
+
+// Only the githost's own code for a UUID proves that a repository is gone (qits-4915): qits-projects closes
+// work items by it.
+func TestOnlyTheGitHostsWordMakesARepositoryGone(t *testing.T) {
+	const id = "00000000-0000-4000-8000-0000000000e2"
+	status, body := 0, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := &lifecycle.RepositoryClient{URL: srv.URL}
+	const gone = `{"error":"no-such-repository"}`
+	for _, f := range []struct {
+		name, key    string
+		status       int
+		body         string
+		gone, failed bool
+	}{
+		{"its code", id, 404, gone, true, false},
+		{"its code with a message", id, 404, `{"error":"no-such-repository","message":"No repository has the name or id"}`, true, false},
+		{"a gateway's 404", id, 404, "404 page not found\n", false, false},
+		{"a 404 of nothing", id, 404, "", false, false},
+		{"another code", id, 404, `{"error":"no-such-project"}`, false, false},
+		{"a name, which may only have changed", "qits/a", 404, gone, false, false},
+		{"its code beside a 500", id, 500, gone, false, true},
+		{"a refusal", id, 403, gone, false, true},
+		{"an answer without a repository", id, 200, `{}`, false, true},
+	} {
+		status, body = f.status, f.body
+		if r, found, err := c.Find(t.Context(), f.key); found || r != (lifecycle.Repository{Gone: f.gone}) || (err != nil) != f.failed {
+			t.Errorf("%s: %+v, %v, %v", f.name, r, found, err)
+		}
+	}
+	srv.Close()
+	if r, found, err := c.Find(t.Context(), id); found || r.Gone || err == nil {
+		t.Errorf("away: %+v, %v, %v", r, found, err)
+	}
+}

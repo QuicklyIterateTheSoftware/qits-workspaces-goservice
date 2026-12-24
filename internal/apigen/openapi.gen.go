@@ -72,10 +72,25 @@ type AgentDto struct {
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
+	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
+	// so that both are at most ten minutes old while the git host answers. Left out with it, and
+	// when the git host names no project. For an agent of a project, projectSlug is that project
+	// instead.
+	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
+	// True when the git host just answered, with its own code no-such-repository, that it has no
+	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
+	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
+	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
+	// away.
+	RepositoryGone *bool `json:"repositoryGone,omitempty"`
 	// The work item's technical id; entityId is its readable one.
 	WorkID string `json:"workId"`
-	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
-	// when it could not be told then: such an agent is known by workId alone.
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
+	// it could not be told then, a minute or so later. An answer to a question for the agents of
+	// an item by its qualified id always has it. Null in others until it could be told, for good
+	// when qits-projects knows no such item, and for an agent that works on no one item: null
+	// does not prove that there is no item.
 	EntityID      *string       `json:"entityId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
@@ -139,10 +154,25 @@ type AdhocAgentDto struct {
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
+	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
+	// so that both are at most ten minutes old while the git host answers. Left out with it, and
+	// when the git host names no project. For an agent of a project, projectSlug is that project
+	// instead.
+	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
+	// True when the git host just answered, with its own code no-such-repository, that it has no
+	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
+	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
+	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
+	// away.
+	RepositoryGone *bool `json:"repositoryGone,omitempty"`
 	// The work item's technical id; entityId is its readable one.
 	WorkID string `json:"workId"`
-	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
-	// when it could not be told then: such an agent is known by workId alone.
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
+	// it could not be told then, a minute or so later. An answer to a question for the agents of
+	// an item by its qualified id always has it. Null in others until it could be told, for good
+	// when qits-projects knows no such item, and for an agent that works on no one item: null
+	// does not prove that there is no item.
 	EntityID      *string       `json:"entityId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
@@ -1039,7 +1069,18 @@ type Attention struct {
 type Branch struct {
 	RepositoryID string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
-	RepositoryName string     `json:"repositoryName,omitempty"`
+	RepositoryName string `json:"repositoryName,omitempty"`
+	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
+	// so that both are at most ten minutes old while the git host answers. Left out with it, and
+	// when the git host names no project.
+	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
+	// True when the git host just answered, with its own code no-such-repository, that it has no
+	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
+	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
+	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
+	// away.
+	RepositoryGone *bool      `json:"repositoryGone,omitempty"`
 	Branch         string     `json:"branch"`
 	Sha            *string    `json:"sha"`
 	PushedAt       *time.Time `json:"pushedAt"`
@@ -1464,10 +1505,25 @@ type RenewedToken struct {
 	RepositoryID   string `json:"repositoryId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string `json:"repositoryName,omitempty"`
+	// The slug of the project the repository belongs to, from the same lookup as repositoryName,
+	// so that both are at most ten minutes old while the git host answers. Left out with it, and
+	// when the git host names no project. For an agent of a project, projectSlug is that project
+	// instead.
+	RepositoryProjectSlug string `json:"repositoryProjectSlug,omitempty"`
+	// True when the git host just answered, with its own code no-such-repository, that it has no
+	// repository with this id: it was deleted. repositoryName and repositoryProjectSlug are left
+	// out then. Left out otherwise, also when the git host could not be asked, failed or answered
+	// any other 404: with neither repositoryName nor repositoryGone it is not known whether the
+	// repository exists. A deletion shows up to ten minutes late, and later when the git host is
+	// away.
+	RepositoryGone *bool `json:"repositoryGone,omitempty"`
 	// The work item's technical id; entityId is its readable one.
 	WorkID string `json:"workId"`
-	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
-	// when it could not be told then: such an agent is known by workId alone.
+	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch or, when
+	// it could not be told then, a minute or so later. An answer to a question for the agents of
+	// an item by its qualified id always has it. Null in others until it could be told, for good
+	// when qits-projects knows no such item, and for an agent that works on no one item: null
+	// does not prove that there is no item.
 	EntityID      *string       `json:"entityId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
@@ -1919,8 +1975,7 @@ type WaitView struct {
 type WorkItemWorkspaceDto struct {
 	ID int64 `json:"id"`
 	// The qualified id of the agent's work item (qits-123). Null for an agent that works on no
-	// one item, and when the id could not be told at the dispatch: null does not prove that there
-	// is no item.
+	// one item, and until the id could be told: null does not prove that there is no item.
 	QualifiedID *string `json:"qualifiedId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string     `json:"repositoryName,omitempty"`

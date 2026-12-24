@@ -184,6 +184,11 @@ the service reaches the daemon's API through a reverse tunnel.
   stays without a name; its rows keep apart by the UUID. `RepositoryRenamed` (listener
   `qits-workspaces-repository-names`) moves the names: a row with a UUID gets the name the git host says
   now, one without follows from the old name. A project's slug and an item's qualified id never change.
+- **What an answer says of a repository** (`AgentDto`, `Branch`, qits-4915): `repositoryName` and
+  `repositoryProjectSlug` from one lookup at the git host, kept ten minutes; or `repositoryGone`, only
+  when the git host answers 404 with its code `no-such-repository` for the UUID; or none of them, and
+  then nothing is known. Never take the last for a deletion: qits-projects closes work items by it. What
+  is gone is not kept, so it costs one call an answer.
 - **A row without UUIDs** (V0021 to V0025, qits-4935) is allowed and read by every part of the service,
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with

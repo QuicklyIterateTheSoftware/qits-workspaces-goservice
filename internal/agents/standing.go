@@ -718,6 +718,6 @@ func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
 		Kind:     enum.Of(apigen.ParseAgentKind, kind),
 		Project:  enum.Or(a.ProjectSlug),
 		Name:     enum.Or(a.AgentName),
-		EntityID: enum.Or(a.EntityID),
+		EntityID: enum.Or(a.ItemQualifiedID()),
 	}, nil
 }

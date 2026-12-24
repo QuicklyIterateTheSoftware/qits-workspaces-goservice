@@ -603,6 +603,83 @@
         "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
+            "operationId": "getRepositoryRecord"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "listAgentDispatchReferences"
+          }
+        }
+      },
+      "description": "listAgentDispatchReferences: getRepositoryRecord gone",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no repository with the given id",
+          "params": {
+            "path": ".config/qits/release.yml",
+            "repositoryId": "00000000-0000-4000-8000-000000000001",
+            "rev": "main"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/githost/api/repository-records/${repositoryId}",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/githost/api/repository-records/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "error": "no-such-repository"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-githost-goservice",
             "operationId": "resolveRepositoryRecordName"
           },
           "qits-trigger": {

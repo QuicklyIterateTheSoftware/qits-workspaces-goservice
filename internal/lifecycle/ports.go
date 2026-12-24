@@ -37,6 +37,10 @@ type Repository struct {
 	// ProjectSlug is "" when the githost does not know it.
 	ProjectSlug string
 	MainBranch  string
+	// Gone: the githost said, by its code, that it has no repository with this UUID. Only Find says it,
+	// beside found = false. Without it a repository that was not found may still be there: another 404,
+	// or a name, which may only have changed.
+	Gone bool
 }
 
 // RepositoryWithProject is a repository with the UUID of its project, by which
