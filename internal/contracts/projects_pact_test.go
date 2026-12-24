@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
@@ -215,7 +216,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: waitCreated, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(a wait's subject)",
 			Client: waitsProjects, Consumes: []string{"id", "qualifiedId", "status", "updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindWorkItem, op.Params["qualifiedId"])
+				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, apigen.WaitSubjectKindWorkItem.String(), op.Params["qualifiedId"])
 				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["qualifiedId"] || r.State == "" || r.StateAt == nil) {
 					err = fmt.Errorf("the subject resolves to %+v", r)
 				}
@@ -229,7 +230,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			return err
 		}),
 		missing(waitCreated, "(a wait's subject)", waitsProjects, func(ctx context.Context, base, id string) error {
-			return noSubject((&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, waits.KindWorkItem, id))
+			return noSubject((&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, apigen.WaitSubjectKindWorkItem.String(), id))
 		}),
 		contracts.GoldenRow{Trigger: contracts.OnOperation("createWait"), State: "the archetype registry", OperationID: "listWorkArchetypes",
 			Variant: "(a wait on a work item)", Client: waitsProjects, Consumes: []string{"archetypes[].archetype", "archetypes[].lifecycle"},

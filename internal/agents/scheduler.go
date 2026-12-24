@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -185,7 +186,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 			}
 		} else {
 			if own := s.ownFailedSlot(ctx, agent); own != nil {
-				if own.RuntimeStatus == store.RuntimeFailed {
+				if own.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 					s.restartInPlace(agent, *own)
 					continue
 				}
@@ -231,7 +232,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 		placed := false
 		err := s.tx(ctx, func(q *store.Queries) error {
 			row, found, err := lockAgent(ctx, q, agent.ID)
-			if err != nil || !found || row.State != store.AgentActive || row.RunState != store.RunQueued {
+			if err != nil || !found || row.State != apigen.AgentStateActive.String() || row.RunState != apigen.AgentRunStateQueued.String() {
 				return err
 			}
 			live, err := q.ListLiveAgentsByWorkspace(ctx, chosen)
@@ -252,7 +253,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 				return nil
 			}
 			row.WorkspaceID = &chosen
-			row.RunState = store.RunRunning
+			row.RunState = apigen.AgentRunStateRunning.String()
 			row.PlacedAt = ptr(s.now())
 			row.StartedAt = nil
 			placed = true
@@ -275,7 +276,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 // ownFailedSlot is the slot a QUEUED agent starts over again in place
 // (qits-3002), nil when none is kept for it.
 func (s *Service) ownFailedSlot(ctx context.Context, a store.AgentWorktree) *store.Workspace {
-	if a.ProvisionFailures <= 0 || a.State != store.AgentActive || a.RunState != store.RunQueued {
+	if a.ProvisionFailures <= 0 || a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateQueued.String() {
 		return nil
 	}
 	id, ok := lastSlot(a.ProvisionFailureSlots)
@@ -292,7 +293,7 @@ func (s *Service) ownFailedSlot(ctx context.Context, a store.AgentWorktree) *sto
 // keptFor: whether the slot where the agent's last provision failure was
 // counted is kept for it to start over again in place.
 func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
-	if slot.Adhoc || slot.Status != store.WorkspaceActive || slot.RepositoryID != a.RepositoryID {
+	if slot.Adhoc || slot.Status != apigen.WorkspaceStatusActive.String() || slot.RepositoryID != a.RepositoryID {
 		return false
 	}
 	bound := int32(s.Settings.ProvisionFailureLimit)
@@ -302,7 +303,7 @@ func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
 	if a.ProvisionFailures >= bound {
 		return false
 	}
-	if slot.RuntimeStatus != store.RuntimeFailed {
+	if slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
 		return true
 	}
 	if discardsVolume(slot.RuntimeError) {
@@ -343,7 +344,7 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	}
 	var out []store.Workspace
 	for _, w := range all {
-		if w.RuntimeStatus != store.RuntimeFailed && !w.Standing && !w.Adhoc && !w.ProjectAgents {
+		if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() && !w.Standing && !w.Adhoc && !w.ProjectAgents {
 			out = append(out, w)
 		}
 	}
@@ -381,7 +382,7 @@ func (s *Service) free(ctx context.Context, rowID int64, a store.AgentWorktree) 
 // so a queued agent never shares a busy agent's workspace (qits-4237).
 func allStopped(live []store.AgentWorktree) bool {
 	for _, a := range live {
-		if a.RunState != store.RunStopped {
+		if a.RunState != apigen.AgentRunStateStopped.String() {
 			return false
 		}
 	}
@@ -395,7 +396,7 @@ func holdsBranchOf(live []store.AgentWorktree, a store.AgentWorktree) bool {
 		return false
 	}
 	for _, o := range live {
-		if o.ID != a.ID && o.State != store.AgentRemoved && o.RepositoryID == a.RepositoryID && deref(o.WrapperBranch) == deref(a.WrapperBranch) {
+		if o.ID != a.ID && o.State != apigen.AgentStateRemoved.String() && o.RepositoryID == a.RepositoryID && deref(o.WrapperBranch) == deref(a.WrapperBranch) {
 			return true
 		}
 	}
@@ -463,14 +464,14 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 }
 
 func staleIdle(a store.AgentWorktree, now time.Time, after time.Duration) bool {
-	return a.State == store.AgentActive && a.RunState == store.RunRunning &&
+	return a.State == apigen.AgentStateActive.String() && a.RunState == apigen.AgentRunStateRunning.String() &&
 		a.WorkspaceID != nil && a.StartRefusal == nil && a.WaitingSince == nil && a.PendingText == nil &&
 		a.LastActivityAt != nil && !a.LastActivityAt.Add(after).After(now)
 }
 
 func (s *Service) readsIdle(a store.AgentWorktree) bool {
 	st, ok := s.activity.stateOf(a)
-	return ok && (st == ActivityIdle || st == ActivityWaiting)
+	return ok && (st == apigen.AgentActivityStateIdle.String() || st == apigen.AgentActivityStateWaiting.String())
 }
 
 // NudgeText is the nudge (qits-1460).
@@ -554,7 +555,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 }
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
-	if holdsNoItem(a) || a.State != store.AgentActive || a.RunState != store.RunRunning ||
+	if holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateRunning.String() ||
 		a.StartRefusal != nil || a.Item() == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false

@@ -134,7 +134,7 @@ func (s *server) row(t *testing.T, r row) int64 {
 		resolved = &now
 	}
 	if r.runtime == "" {
-		r.runtime = store.RuntimeStopped
+		r.runtime = apigen.WorkspaceRuntimeStatusStopped.String()
 	}
 	if _, err := s.pool.Exec(ctx, `update workspace set workspace_id = $1, status = $2, runtime_status = $3,
 		preamble = $4, result = $5, resolved_at = $6 where id = $7`,
@@ -168,7 +168,7 @@ func (s *server) agent(t *testing.T, a agent) {
 		status = &a.entityStatus
 	}
 	if _, err := store.New(s.pool).InsertAgent(ctx, store.InsertAgentParams{ID: uuid.MustParse(a.id), RepositoryID: wrapperRepo,
-		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: store.HarnessClaude, EntityStatus: status,
+		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: apigen.AgentHarnessClaude.String(), EntityStatus: status,
 		CreatedAt: a.created}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,20 +202,20 @@ func boundToWorkItems(t *testing.T, s *server) {
 	for i, w := range []struct {
 		workID, entity, branch, state, runtime string
 	}{
-		{bugID, "contract-00000001-9", bugBranch, store.AgentRemoved, store.RuntimeStopped},
-		{bugID, "contract-00000001-9", bugBranch, store.AgentObsolete, store.RuntimeStopped},
-		{epicID, "contract-00000001-1", "epic/export-invoices-for-the-accountants", store.AgentActive, store.RuntimeRunning},
-		{featureID, "contract-00000001-5", "feature/pdf-export", store.AgentActive, store.RuntimeStopped},
-		{taskID, "contract-00000001-4", "task/download-button-on-the-invoice-list", store.AgentActive, store.RuntimeRunning},
-		{bugID, "contract-00000001-9", bugBranch, store.AgentActive, store.RuntimeRunning},
+		{bugID, "contract-00000001-9", bugBranch, apigen.AgentStateRemoved.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{bugID, "contract-00000001-9", bugBranch, apigen.AgentStateObsolete.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{epicID, "contract-00000001-1", "epic/export-invoices-for-the-accountants", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
+		{featureID, "contract-00000001-5", "feature/pdf-export", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{taskID, "contract-00000001-4", "task/download-button-on-the-invoice-list", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
+		{bugID, "contract-00000001-9", bugBranch, apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
 	} {
 		label := regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(w.branch, "-")
-		id := s.row(t, row{repo: wrapperRepo, label: label, status: store.WorkspaceActive, runtime: w.runtime})
+		id := s.row(t, row{repo: wrapperRepo, label: label, status: apigen.WorkspaceStatusActive.String(), runtime: w.runtime})
 		s.agent(t, agent{workID: w.workID, entity: w.entity, branch: w.branch, state: w.state, workspace: id,
 			created: base.Add(time.Duration(i) * time.Minute)})
 	}
 	// A hand-made workspace bound to nothing: in no list.
-	s.row(t, row{repo: wrapperRepo, label: "hand-made", status: store.WorkspaceActive})
+	s.row(t, row{repo: wrapperRepo, label: "hand-made", status: apigen.WorkspaceStatusActive.String()})
 }
 
 // --- the history (Java WorkspaceHistoryController) ---
@@ -231,9 +231,9 @@ func decode(t *testing.T, raw []byte) map[string]any {
 
 func TestTheHistoryListsARepositorysRowsNewestFirst(t *testing.T) {
 	s := start(t)
-	first := s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceIntegrated, resolved: true})
-	second := s.row(t, row{repo: historyRepo, label: "two", status: store.WorkspaceActive})
-	s.row(t, row{repo: wrapperRepo, label: "elsewhere", status: store.WorkspaceActive})
+	first := s.row(t, row{repo: historyRepo, label: "one", status: apigen.WorkspaceStatusIntegrated.String(), resolved: true})
+	second := s.row(t, row{repo: historyRepo, label: "two", status: apigen.WorkspaceStatusActive.String()})
+	s.row(t, row{repo: wrapperRepo, label: "elsewhere", status: apigen.WorkspaceStatusActive.String()})
 	code, raw := s.do(t, "GET", "/workspaces/api/history?repositoryId="+historyRepo, s.admin, nil)
 	entries := decode(t, raw)["entries"].([]any)
 	if code != 200 || len(entries) != 2 {
@@ -255,7 +255,7 @@ func TestTheHistoryListsARepositorysRowsNewestFirst(t *testing.T) {
 
 func TestTheHistoryDetailCarriesTheEvents(t *testing.T) {
 	s := start(t)
-	id := s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceActive})
+	id := s.row(t, row{repo: historyRepo, label: "one", status: apigen.WorkspaceStatusActive.String()})
 	if _, err := s.pool.Exec(context.Background(), `insert into workspace_event (workspace_id_fk, type, branch, note, at)
 		values ($1, 'CREATED', 'ticket/x', 'made', now())`, id); err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func TestAnUnknownOrMalformedHistoryRowIsNotFound(t *testing.T) {
 
 func TestPatchingTheHistoryLeavesAnAbsentFieldAlone(t *testing.T) {
 	s := start(t)
-	s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceIntegrated, preamble: ptr("before"),
+	s.row(t, row{repo: historyRepo, label: "one", status: apigen.WorkspaceStatusIntegrated.String(), preamble: ptr("before"),
 		result: ptr("kept"), resolved: true})
 	code, raw := s.do(t, "PATCH", "/workspaces/api/history/1", s.admin, []byte(`{"preamble":"after","result":null}`))
 	w := decode(t, raw)["workspace"].(map[string]any)
@@ -314,8 +314,8 @@ func TestPatchingTheHistoryLeavesAnAbsentFieldAlone(t *testing.T) {
 // A desk edits only rows of its own project's repositories (DeskBinding).
 func TestPatchingTheHistoryBindsTheDesk(t *testing.T) {
 	s := start(t)
-	s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceActive})
-	s.row(t, row{repo: "00000000-0000-4000-8000-0000000000ee", label: "unknown-repo", status: store.WorkspaceActive})
+	s.row(t, row{repo: historyRepo, label: "one", status: apigen.WorkspaceStatusActive.String()})
+	s.row(t, row{repo: "00000000-0000-4000-8000-0000000000ee", label: "unknown-repo", status: apigen.WorkspaceStatusActive.String()})
 	own := s.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Desk)
 	other := s.idp.MintWith(t, map[string]any{"project": otherProj}, api.Desk)
 	body := []byte(`{"result":"done"}`)
@@ -355,10 +355,10 @@ func views(t *testing.T, raw []byte) []map[string]any {
 func TestAWorkItemsWorkspacesComeFromItsAgents(t *testing.T) {
 	s := start(t)
 	// REMOVED after OBSOLETE reads INTEGRATED; an agent never placed is left out.
-	id := s.row(t, row{repo: wrapperRepo, label: "late", status: store.WorkspaceActive})
-	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: store.AgentRemoved,
+	id := s.row(t, row{repo: wrapperRepo, label: "late", status: apigen.WorkspaceStatusActive.String()})
+	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: apigen.AgentStateRemoved.String(),
 		workspace: id, obsoleteFirst: true, created: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)})
-	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: store.AgentRemoved})
+	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: apigen.AgentStateRemoved.String()})
 	// Written before the fixture's ACTIVE agent: one work item has one ACTIVE agent.
 	boundToWorkItems(t, s)
 	for _, ref := range []string{bugID, "contract-00000001-9"} {
@@ -444,7 +444,7 @@ func TestOnlyALeadingHostSegmentIsStripped(t *testing.T) {
 // route does not name 403, and an admitted role reaches the handler.
 func TestTheReadRoutesCheckTheirRoles(t *testing.T) {
 	s := start(t)
-	s.row(t, row{repo: historyRepo, label: "one", status: store.WorkspaceActive})
+	s.row(t, row{repo: historyRepo, label: "one", status: apigen.WorkspaceStatusActive.String()})
 	stranger := s.idp.Mint(t, "qits:ci-run")
 	built := apitest.Served(readapi.API{})
 	n := 0
@@ -476,9 +476,9 @@ func TestTheReadsBindTheDesk(t *testing.T) {
 	s := start(t)
 	other := "00000000-0000-4000-8000-0000000000ee"
 	s.repos.Byid[other] = lifecycle.RepositoryWithProject{ID: other, Name: "elsewhere", ProjectID: otherProj, MainBranch: "main"}
-	s.row(t, row{repo: historyRepo, label: "mine", status: store.WorkspaceActive})
-	theirs := s.row(t, row{repo: other, label: "theirs", status: store.WorkspaceActive})
-	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: store.AgentActive, workspace: theirs})
+	s.row(t, row{repo: historyRepo, label: "mine", status: apigen.WorkspaceStatusActive.String()})
+	theirs := s.row(t, row{repo: other, label: "theirs", status: apigen.WorkspaceStatusActive.String()})
+	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: apigen.AgentStateActive.String(), workspace: theirs})
 	if _, err := s.pool.Exec(context.Background(), "update agent_worktree set repository_id = $1", other); err != nil {
 		t.Fatal(err)
 	}

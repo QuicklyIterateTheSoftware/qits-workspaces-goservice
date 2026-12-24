@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -64,7 +65,7 @@ func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error
 		return false, err
 	}
 	for _, a := range live {
-		if a.RunState == store.RunStopped {
+		if a.RunState == apigen.AgentRunStateStopped.String() {
 			continue
 		}
 		// One that was only resumed and has had no turn since rests without a row that says since when.
@@ -72,7 +73,7 @@ func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error
 		if since == nil {
 			since = a.LastActivityAt
 		}
-		if a.RunState != store.RunRunning || a.StartedAt == nil || a.PendingText != nil || since == nil ||
+		if a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || a.PendingText != nil || since == nil ||
 			s.now().Sub(*since) < renewQuiet || !s.rests(a) {
 			return false, nil
 		}
@@ -85,7 +86,7 @@ func (s *Service) quietForRenewal(ctx context.Context, rowID int64) (bool, error
 // of a dialog, and an agent that asks a person something does not rest.
 func (s *Service) rests(a store.AgentWorktree) bool {
 	state, ok := s.activity.reportedOf(a)
-	return ok && (state == ActivityIdle || state == ActivityWaiting) && !s.activity.dialog(a)
+	return ok && (state == apigen.AgentActivityStateIdle.String() || state == apigen.AgentActivityStateWaiting.String()) && !s.activity.dialog(a)
 }
 
 func (s *Service) renewedOnto(rowID int64) string {

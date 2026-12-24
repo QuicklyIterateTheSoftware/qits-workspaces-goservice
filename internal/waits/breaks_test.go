@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -28,15 +29,15 @@ func TestAFinalStateThatIsNoTargetBreaksTheWait(t *testing.T) {
 		kind, state, target string
 		broken              bool
 	}{
-		{KindReleaseRequest, "FINALIZED", "RELEASED", true}, {KindReleaseRequest, "WITHDRAWN", "FINALIZED", true},
-		{KindReleaseRequest, "OBSOLETE", "FINALIZED", true}, {KindReleaseRequest, "FINALIZED", "FINALIZED", false},
-		{KindReleaseRequest, "PENDING", "FINALIZED", false}, {KindReleaseRequest, "RELEASED", "FINALIZED", false},
-		{KindCIRun, "SUCCEEDED", "FAILED", true}, {KindCIRun, "SUPERSEDED", "SUCCEEDED", true},
-		{KindCIRun, "RUNNING", "SUCCEEDED", false}, {KindCIRun, "LEASED", "SUCCEEDED", false},
-		{KindWorkItem, "DONE", "VERIFIED", true}, {KindWorkItem, "DROPPED", "VERIFIED", true},
-		{KindWorkItem, "VERIFYING", "VERIFIED", false}, {KindBranch, "LIVE", "FAILED", true},
-		{KindBranch, "WITHDRAWN", "LIVE", true}, {KindBranch, "RELEASED", "LIVE", false},
-		{KindComments, "DONE", "x", false}, {KindOther, "DONE", "x", false},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "FINALIZED", "RELEASED", true}, {apigen.WaitSubjectKindReleaseRequest.String(), "WITHDRAWN", "FINALIZED", true},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "OBSOLETE", "FINALIZED", true}, {apigen.WaitSubjectKindReleaseRequest.String(), "FINALIZED", "FINALIZED", false},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "PENDING", "FINALIZED", false}, {apigen.WaitSubjectKindReleaseRequest.String(), "RELEASED", "FINALIZED", false},
+		{apigen.WaitSubjectKindCiRun.String(), "SUCCEEDED", "FAILED", true}, {apigen.WaitSubjectKindCiRun.String(), "SUPERSEDED", "SUCCEEDED", true},
+		{apigen.WaitSubjectKindCiRun.String(), "RUNNING", "SUCCEEDED", false}, {apigen.WaitSubjectKindCiRun.String(), "LEASED", "SUCCEEDED", false},
+		{apigen.WaitSubjectKindWorkItem.String(), "DONE", "VERIFIED", true}, {apigen.WaitSubjectKindWorkItem.String(), "DROPPED", "VERIFIED", true},
+		{apigen.WaitSubjectKindWorkItem.String(), "VERIFYING", "VERIFIED", false}, {apigen.WaitSubjectKindBranch.String(), "LIVE", "FAILED", true},
+		{apigen.WaitSubjectKindBranch.String(), "WITHDRAWN", "LIVE", true}, {apigen.WaitSubjectKindBranch.String(), "RELEASED", "LIVE", false},
+		{apigen.WaitSubjectKindComments.String(), "DONE", "x", false}, {apigen.WaitSubjectKindOther.String(), "DONE", "x", false},
 	} {
 		b := bSeen(c.kind, c.state, bAgo(time.Minute), c.target)
 		if (b != nil) != c.broken || (b != nil && b.Why != WhyFinal) {
@@ -46,16 +47,16 @@ func TestAFinalStateThatIsNoTargetBreaksTheWait(t *testing.T) {
 }
 
 func TestAWaitWithNoTargetBreaksOnAnyFinalState(t *testing.T) {
-	if b := bSeen(KindCIRun, "SUCCEEDED", &bNow); b == nil || b.Why != WhyFinal {
+	if b := bSeen(apigen.WaitSubjectKindCiRun.String(), "SUCCEEDED", &bNow); b == nil || b.Why != WhyFinal {
 		t.Fatal(b)
 	}
-	if b := bSeen(KindCIRun, "RUNNING", &bNow); b != nil {
+	if b := bSeen(apigen.WaitSubjectKindCiRun.String(), "RUNNING", &bNow); b != nil {
 		t.Fatal(b)
 	}
 }
 
 func TestAStuckStateBreaksTheWaitOnlyAfterThirtyMinutes(t *testing.T) {
-	for _, c := range [][2]string{{KindReleaseRequest, "REJECTED"}, {KindReleaseRequest, "CONFLICTED"}, {KindBranch, "FAILED"}, {KindBranch, "CONFLICTED"}} {
+	for _, c := range [][2]string{{apigen.WaitSubjectKindReleaseRequest.String(), "REJECTED"}, {apigen.WaitSubjectKindReleaseRequest.String(), "CONFLICTED"}, {apigen.WaitSubjectKindBranch.String(), "FAILED"}, {apigen.WaitSubjectKindBranch.String(), "CONFLICTED"}} {
 		k, s := c[0], c[1]
 		if bSeen(k, s, bAgo(29*time.Minute), "LIVE") != nil {
 			t.Errorf("%v within the grace", c)
@@ -76,14 +77,14 @@ func TestAStuckStateBreaksTheWaitOnlyAfterThirtyMinutes(t *testing.T) {
 }
 
 func TestOnlyRequestsAndBranchesGetStuck(t *testing.T) {
-	if IsStuck(KindCIRun, "FAILED") || IsStuck(KindWorkItem, "REJECTED") || IsStuck(KindBranch, "REJECTED") || !IsStuck(KindReleaseRequest, "REJECTED") {
+	if IsStuck(apigen.WaitSubjectKindCiRun.String(), "FAILED") || IsStuck(apigen.WaitSubjectKindWorkItem.String(), "REJECTED") || IsStuck(apigen.WaitSubjectKindBranch.String(), "REJECTED") || !IsStuck(apigen.WaitSubjectKindReleaseRequest.String(), "REJECTED") {
 		t.Fatal()
 	}
 }
 
 func TestTheReasonNamesTheStateSinceWhenTheRequestAndTheDetail(t *testing.T) {
 	since := time.Date(2026, 11, 8, 10, 42, 31, 0, time.UTC)
-	b := BreaksOnSeen(KindReleaseRequest, []string{"FINALIZED"}, &Seen{Name: "qits-x-rr-3", State: "REJECTED", Since: &since,
+	b := BreaksOnSeen(apigen.WaitSubjectKindReleaseRequest.String(), []string{"FINALIZED"}, &Seen{Name: "qits-x-rr-3", State: "REJECTED", Since: &since,
 		Detail: quotedDetail("Automation \"golden\" failed\nsee run")}, bNow)
 	if b == nil || b.Reason != `qits-x-rr-3 is REJECTED since 10:42 UTC: "Automation \"golden\" failed\nsee run"` {
 		t.Fatalf("%+v", b)
@@ -101,16 +102,16 @@ func TestADetailIsCutShortAndABlankOneIsNone(t *testing.T) {
 }
 
 func TestA404BreaksEveryKindThatIsLookedUp(t *testing.T) {
-	for _, k := range []string{KindReleaseRequest, KindCIRun, KindWorkItem, KindComments, KindBranch} {
+	for _, k := range []string{apigen.WaitSubjectKindReleaseRequest.String(), apigen.WaitSubjectKindCiRun.String(), apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String(), apigen.WaitSubjectKindBranch.String()} {
 		b := BreaksOnNotFound(k, "step run 108974123", "qits-release knows no step run 108974123.")
 		if b == nil || b.Why != WhyNotFound || b.Reason != "step run 108974123 does not exist: qits-release knows no step run 108974123" {
 			t.Fatalf("%s: %+v", k, b)
 		}
 	}
-	if BreaksOnNotFound(KindOther, "x", "no") != nil || BreaksOnNotFound(KindTimer, "x", "no") != nil {
+	if BreaksOnNotFound(apigen.WaitSubjectKindOther.String(), "x", "no") != nil || BreaksOnNotFound(apigen.WaitSubjectKindTimer.String(), "x", "no") != nil {
 		t.Fatal()
 	}
-	if b := BreaksOnNotFound(KindCIRun, "run x", ""); b == nil || b.Reason != "run x does not exist" {
+	if b := BreaksOnNotFound(apigen.WaitSubjectKindCiRun.String(), "run x", ""); b == nil || b.Reason != "run x does not exist" {
 		t.Fatal(b)
 	}
 }

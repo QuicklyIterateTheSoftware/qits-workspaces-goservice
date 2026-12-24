@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -78,7 +79,7 @@ func TestSlots(t *testing.T) {
 		return w
 	}
 	agent := func(run string, placed bool) store.AgentWorktree {
-		a := store.AgentWorktree{State: store.AgentActive, RunState: run}
+		a := store.AgentWorktree{State: apigen.AgentStateActive.String(), RunState: run}
 		if placed {
 			a.WorkspaceID = ptr(int64(1))
 		}
@@ -90,22 +91,22 @@ func TestSlots(t *testing.T) {
 		w    *store.Workspace
 		want string
 	}{
-		{"no workspace yet, queued", agent(store.RunQueued, false), nil, SlotQueued},
-		{"no workspace, not queued", agent(store.RunStopped, false), nil, SlotNone},
-		{"placed in a queued workspace", agent(store.RunRunning, true), ws(store.RuntimeQueued, true), SlotQueued},
-		{"a target workspace holding its lease", agent(store.RunRunning, true), ws(store.RuntimeRunning, true), SlotHeld},
-		{"a failed workspace", agent(store.RunRunning, true), ws(store.RuntimeFailed, true), SlotNone},
-		{"stopped with no lease", agent(store.RunRunning, true), ws(store.RuntimeStopped, false), SlotNone},
-		{"gone", agent(store.RunRunning, true), nil, SlotNone},
+		{"no workspace yet, queued", agent(apigen.AgentRunStateQueued.String(), false), nil, apigen.AgentSlotQueued.String()},
+		{"no workspace, not queued", agent(apigen.AgentRunStateStopped.String(), false), nil, apigen.AgentSlotNone.String()},
+		{"placed in a queued workspace", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusQueued.String(), true), apigen.AgentSlotQueued.String()},
+		{"a target workspace holding its lease", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusRunning.String(), true), apigen.AgentSlotHeld.String()},
+		{"a failed workspace", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusFailed.String(), true), apigen.AgentSlotNone.String()},
+		{"stopped with no lease", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusStopped.String(), false), apigen.AgentSlotNone.String()},
+		{"gone", agent(apigen.AgentRunStateRunning.String(), true), nil, apigen.AgentSlotNone.String()},
 	}
 	for _, c := range cases {
 		if got := slotOf(c.a, c.w); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
-	removed := agent(store.RunRunning, true)
-	removed.State = store.AgentRemoved
-	if slotOf(removed, ws(store.RuntimeRunning, true)) != SlotNone {
+	removed := agent(apigen.AgentRunStateRunning.String(), true)
+	removed.State = apigen.AgentStateRemoved.String()
+	if slotOf(removed, ws(apigen.WorkspaceRuntimeStatusRunning.String(), true)) != apigen.AgentSlotNone.String() {
 		t.Error("a removed agent holds none")
 	}
 }
@@ -114,7 +115,7 @@ func TestPhases(t *testing.T) {
 	created := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
 	placed, queued, started := created.Add(time.Minute), created.Add(2*time.Minute), created.Add(3*time.Minute)
 	running := func() store.AgentWorktree {
-		return store.AgentWorktree{State: store.AgentActive, RunState: store.RunRunning, CreatedAt: created,
+		return store.AgentWorktree{State: apigen.AgentStateActive.String(), RunState: apigen.AgentRunStateRunning.String(), CreatedAt: created,
 			WorkspaceID: ptr(int64(1)), PlacedAt: &placed}
 	}
 	slot := func(runtime string, err *string) *store.Workspace {
@@ -126,52 +127,52 @@ func TestPhases(t *testing.T) {
 			t.Errorf("%s: %v %v %v", name, deref(r.phase), r.since, deref(r.detail))
 		}
 	}
-	for _, run := range []string{store.RunRunning, store.RunQueued, store.RunStopped} {
+	for _, run := range []string{apigen.AgentRunStateRunning.String(), apigen.AgentRunStateQueued.String(), apigen.AgentRunStateStopped.String()} {
 		a := running()
-		a.State, a.RunState = store.AgentRemoved, run
+		a.State, a.RunState = apigen.AgentStateRemoved.String(), run
 		if phaseOf(a, nil, true, true, nil).phase != nil {
 			t.Errorf("a removed %s agent has a phase", run)
 		}
 	}
 	obsolete := running()
-	obsolete.State, obsolete.StartedAt = store.AgentObsolete, &started
-	is("obsolete still has its phase", phaseOf(obsolete, slot(store.RuntimeRunning, nil), true, false, nil), PhaseReady, &started, nil)
+	obsolete.State, obsolete.StartedAt = apigen.AgentStateObsolete.String(), &started
+	is("obsolete still has its phase", phaseOf(obsolete, slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), true, false, nil), apigen.AgentPhaseReady.String(), &started, nil)
 
 	q := running()
-	q.RunState, q.WorkspaceID, q.QueuedAt = store.RunQueued, nil, &queued
-	is("queued since it was queued", phaseOf(q, nil, false, false, nil), PhaseQueued, &queued, nil)
+	q.RunState, q.WorkspaceID, q.QueuedAt = apigen.AgentRunStateQueued.String(), nil, &queued
+	is("queued since it was queued", phaseOf(q, nil, false, false, nil), apigen.AgentPhaseQueued.String(), &queued, nil)
 	q.QueuedAt = nil
-	is("a queued agent with no slot carries no detail", phaseOf(q, nil, false, false, nil), PhaseQueued, &created, nil)
+	is("a queued agent with no slot carries no detail", phaseOf(q, nil, false, false, nil), apigen.AgentPhaseQueued.String(), &created, nil)
 
-	is("on a queued slot since the slot was", phaseOf(running(), slot(store.RuntimeQueued, nil), false, false, nil), PhaseQueued, &queued, nil)
-	noQueued := slot(store.RuntimeQueued, ptr("waiting for a target"))
+	is("on a queued slot since the slot was", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusQueued.String(), nil), false, false, nil), apigen.AgentPhaseQueued.String(), &queued, nil)
+	noQueued := slot(apigen.WorkspaceRuntimeStatusQueued.String(), ptr("waiting for a target"))
 	noQueued.QueuedAt = nil
-	is("on a queued slot with no queued time", phaseOf(running(), noQueued, false, false, nil), PhaseQueued, &placed, ptr("waiting for a target"))
-	is("a blank slot error is no detail", phaseOf(running(), slot(store.RuntimeQueued, ptr("  ")), false, false, nil), PhaseQueued, &queued, nil)
+	is("on a queued slot with no queued time", phaseOf(running(), noQueued, false, false, nil), apigen.AgentPhaseQueued.String(), &placed, ptr("waiting for a target"))
+	is("a blank slot error is no detail", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusQueued.String(), ptr("  ")), false, false, nil), apigen.AgentPhaseQueued.String(), &queued, nil)
 
-	is("slot gone", phaseOf(running(), nil, false, false, nil), PhaseProvisioning, &placed, nil)
-	is("daemon not connected", phaseOf(running(), slot(store.RuntimeRunning, nil), false, false, nil), PhaseProvisioning, &placed, nil)
-	if r := phaseOf(running(), slot(store.RuntimeStopped, nil), false, false, nil); r.phase != nil {
+	is("slot gone", phaseOf(running(), nil, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, nil)
+	is("daemon not connected", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, nil)
+	if r := phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusStopped.String(), nil), false, false, nil); r.phase != nil {
 		t.Errorf("an agent whose workspace stopped under it has a phase: %v", deref(r.phase))
 	}
 	turn := running()
 	turn.PendingText = ptr("your answer")
-	is("a turn starts the stopped workspace", phaseOf(turn, slot(store.RuntimeStopped, nil), false, false, nil), PhaseProvisioning, &placed, nil)
-	is("provisioning carries the error", phaseOf(running(), slot(store.RuntimeProvisioning, ptr("pulling")), false, false, nil),
-		PhaseProvisioning, &placed, ptr("pulling"))
+	is("a turn starts the stopped workspace", phaseOf(turn, slot(apigen.WorkspaceRuntimeStatusStopped.String(), nil), false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, nil)
+	is("provisioning carries the error", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusProvisioning.String(), ptr("pulling")), false, false, nil),
+		apigen.AgentPhaseProvisioning.String(), &placed, ptr("pulling"))
 
-	is("placed, not started", phaseOf(running(), slot(store.RuntimeRunning, ptr("x")), true, false, nil), PhaseStarting, &placed, nil)
+	is("placed, not started", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusRunning.String(), ptr("x")), true, false, nil), apigen.AgentPhaseStarting.String(), &placed, nil)
 	s := running()
 	s.StartedAt = &started
-	is("started", phaseOf(s, slot(store.RuntimeRunning, ptr("x")), true, false, nil), PhaseReady, &started, nil)
+	is("started", phaseOf(s, slot(apigen.WorkspaceRuntimeStatusRunning.String(), ptr("x")), true, false, nil), apigen.AgentPhaseReady.String(), &started, nil)
 
 	legacy := running()
 	legacy.PlacedAt = nil
-	is("legacy, started here", phaseOf(legacy, slot(store.RuntimeRunning, nil), true, true, nil), PhaseReady, nil, nil)
-	is("legacy, with activity", phaseOf(legacy, slot(store.RuntimeRunning, nil), true, false, ptr("BUSY")), PhaseReady, nil, nil)
-	is("legacy, silent", phaseOf(legacy, slot(store.RuntimeRunning, nil), true, false, nil), PhaseStarting, nil, nil)
+	is("legacy, started here", phaseOf(legacy, slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), true, true, nil), apigen.AgentPhaseReady.String(), nil, nil)
+	is("legacy, with activity", phaseOf(legacy, slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), true, false, ptr("BUSY")), apigen.AgentPhaseReady.String(), nil, nil)
+	is("legacy, silent", phaseOf(legacy, slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), true, false, nil), apigen.AgentPhaseStarting.String(), nil, nil)
 	legacy.StartedAt = &started
-	is("legacy, with a start time", phaseOf(legacy, slot(store.RuntimeRunning, nil), true, false, nil), PhaseReady, &started, nil)
+	is("legacy, with a start time", phaseOf(legacy, slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), true, false, nil), apigen.AgentPhaseReady.String(), &started, nil)
 }
 
 var (
@@ -182,7 +183,7 @@ var (
 const ends = `["FINALIZED","REJECTED","FAILED","WITHDRAWN","OBSOLETE"]`
 
 func attAgent() store.AgentWorktree {
-	return store.AgentWorktree{ID: uuid.New(), State: store.AgentActive, RunState: store.RunRunning,
+	return store.AgentWorktree{ID: uuid.New(), State: apigen.AgentStateActive.String(), RunState: apigen.AgentRunStateRunning.String(),
 		EntityStatus: ptr("IMPLEMENTING"), EntityBlocked: ptr(false)}
 }
 
@@ -245,7 +246,7 @@ func TestAttentionWaitSubjectPassed(t *testing.T) {
 			}
 			continue
 		}
-		if code(got) != AttentionWaitSubjectPassed || *got.waitID != w.ID || !got.since.Equal(*at) {
+		if code(got) != apigen.AttentionCodeWaitSubjectPassed.String() || *got.waitID != w.ID || !got.since.Equal(*at) {
 			t.Errorf("%s %s in %s: %+v", c.kind, c.state, c.targets, got)
 		}
 	}
@@ -278,7 +279,7 @@ func TestAttentionBlockedNoDesk(t *testing.T) {
 			}
 			continue
 		}
-		if code(got) != AttentionBlockedNoDesk || !got.since.Equal(attNow.Add(-time.Duration(c.minutes)*time.Minute)) || got.waitID != nil {
+		if code(got) != apigen.AttentionCodeBlockedNoDesk.String() || !got.since.Equal(attNow.Add(-time.Duration(c.minutes)*time.Minute)) || got.waitID != nil {
 			t.Errorf("%s %d: %+v", c.source, c.minutes, got)
 		}
 	}
@@ -288,7 +289,7 @@ func TestAttentionBlockedNoDesk(t *testing.T) {
 	after.DeskAskedAt = ptr(after.BlockedAt.Add(time.Minute))
 	atOnce := attBlocked("EXPLICIT", 50)
 	atOnce.DeskAskedAt = atOnce.BlockedAt
-	if code(judge(before)) != AttentionBlockedNoDesk || judge(after) != nil || judge(atOnce) != nil {
+	if code(judge(before)) != apigen.AttentionCodeBlockedNoDesk.String() || judge(after) != nil || judge(atOnce) != nil {
 		t.Error("a desk comment after the block began ends it, one before does not")
 	}
 	if r := judge(attBlocked("EXPLICIT", 50)).reason; r != "Blocked 50 min by anna, no @desk comment since" {
@@ -308,11 +309,11 @@ func TestAttentionBlockedNoDesk(t *testing.T) {
 
 func TestAttentionIdleNoWait(t *testing.T) {
 	got := judge(attIdle(42))
-	if code(got) != AttentionIdleNoWait || got.reason != "Idle 42 min with no wait and no block" ||
+	if code(got) != apigen.AttentionCodeIdleNoWait.String() || got.reason != "Idle 42 min with no wait and no block" ||
 		!got.since.Equal(attNow.Add(-42*time.Minute)) || got.waitID != nil {
 		t.Fatalf("%+v", got)
 	}
-	if code(judge(attIdle(30))) != AttentionIdleNoWait || judge(attIdle(29)) != nil {
+	if code(judge(attIdle(30))) != apigen.AttentionCodeIdleNoWait.String() || judge(attIdle(29)) != nil {
 		t.Error("the threshold")
 	}
 	for _, s := range []string{"REFINED", "READY_FOR_DEV", "IMPLEMENTED", "implemented", "VERIFIED", "DONE", "DROPPED", "verified"} {
@@ -327,13 +328,13 @@ func TestAttentionIdleNoWait(t *testing.T) {
 	closed := attAgent()
 	closed.EntityStatus = ptr("VERIFIED")
 	passed := attWait("WORK_ITEM", ptr("item-uuid"), `["VERIFIED"]`, ptr("VERIFIED"), ptr(attNow.Add(-time.Minute)))
-	if code(judge(closedBlocked)) != AttentionBlockedNoDesk || code(judge(closed, passed)) != AttentionWaitSubjectPassed {
+	if code(judge(closedBlocked)) != apigen.AttentionCodeBlockedNoDesk.String() || code(judge(closed, passed)) != apigen.AttentionCodeWaitSubjectPassed.String() {
 		t.Error("a closed item still gets the other rules")
 	}
 	pending := attIdle(90)
 	pending.PendingText = ptr("You ended your turn with no open wait")
 	stopped := attIdle(90)
-	stopped.RunState = store.RunStopped
+	stopped.RunState = apigen.AgentRunStateStopped.String()
 	noSource := attIdle(90)
 	noSource.EntityBlocked = ptr(true)
 	for name, a := range map[string]store.AgentWorktree{"pending": pending, "stopped": stopped,
@@ -347,10 +348,10 @@ func TestAttentionIdleNoWait(t *testing.T) {
 	}
 	derived := attIdle(90)
 	derived.EntityBlocked, derived.BlockSource = ptr(true), ptr("AGENT_WAITING")
-	if code(judge(derived)) != AttentionIdleNoWait {
+	if code(judge(derived)) != apigen.AttentionCodeIdleNoWait.String() {
 		t.Error("the derived block alone is the stall itself")
 	}
-	for _, s := range []string{store.AgentObsolete, store.AgentRemoved} {
+	for _, s := range []string{apigen.AgentStateObsolete.String(), apigen.AgentStateRemoved.String()} {
 		a := attIdle(90)
 		a.State = s
 		if judge(a) != nil {
@@ -363,7 +364,7 @@ func TestAttentionWaitOverdue(t *testing.T) {
 	run := attWait("CI_RUN", ptr("108974123"), `["SUCCESS"]`, ptr("RUNNING"), ptr(attNow.Add(-100*time.Minute)))
 	run.SubjectExpectedBy = ptr(attNow.Add(-65 * time.Minute))
 	got := judge(attAgent(), run)
-	if code(got) != AttentionWaitOverdue || *got.waitID != run.ID || !got.since.Equal(*run.SubjectExpectedBy) ||
+	if code(got) != apigen.AttentionCodeWaitOverdue.String() || *got.waitID != run.ID || !got.since.Equal(*run.SubjectExpectedBy) ||
 		got.reason != "Step run 108974123 RUNNING for 1 h 40 min, expected about 35 min" {
 		t.Errorf("%+v", got)
 	}
@@ -381,7 +382,7 @@ func TestAttentionWaitOverdue(t *testing.T) {
 	rr := attWait("RELEASE_REQUEST", ptr("rr-uuid"), ends, ptr("PENDING"), ptr(attNow.Add(-190*time.Minute)))
 	rr.SubjectQualifiedID = ptr("qits-qits-rr-12")
 	got = judge(attAgent(), rr)
-	if code(got) != AttentionWaitOverdue || got.reason != "qits-qits-rr-12 PENDING, unchanged for 3 h 10 min" ||
+	if code(got) != apigen.AttentionCodeWaitOverdue.String() || got.reason != "qits-qits-rr-12 PENDING, unchanged for 3 h 10 min" ||
 		!got.since.Equal(rr.SubjectStateAt.Add(3*time.Hour)) || *got.waitID != rr.ID {
 		t.Errorf("%+v", got)
 	}
@@ -395,12 +396,12 @@ func TestAttentionPriority(t *testing.T) {
 	passed := attWait("RELEASE_REQUEST", ptr("rr-1"), ends, ptr("FINALIZED"), ptr(attNow.Add(-20*time.Minute)))
 	over := attWait("RELEASE_REQUEST", ptr("rr-2"), ends, ptr("PENDING"), ptr(attNow.Add(-4*time.Hour)))
 	blocked := attBlocked("EXPLICIT", 50)
-	if code(judge(blocked, over, passed)) != AttentionWaitSubjectPassed || code(judge(blocked, over)) != AttentionBlockedNoDesk {
+	if code(judge(blocked, over, passed)) != apigen.AttentionCodeWaitSubjectPassed.String() || code(judge(blocked, over)) != apigen.AttentionCodeBlockedNoDesk.String() {
 		t.Error("a passed subject beats a block, a block beats an overdue wait")
 	}
 	idleBlocked := attBlocked("EXPLICIT", 50)
 	idleBlocked.WaitingSince = ptr(attNow.Add(-2 * time.Hour))
-	if code(judge(idleBlocked)) != AttentionBlockedNoDesk {
+	if code(judge(idleBlocked)) != apigen.AttentionCodeBlockedNoDesk.String() {
 		t.Error("a block beats idleness")
 	}
 	idleBlocked.DeskAskedAt = &attNow
@@ -423,11 +424,11 @@ func TestAttentionTargetLoginAbsent(t *testing.T) {
 	out := &lifecycle.Absence{TargetID: uuid.NewString(), TargetName: "lab", Harness: "claude",
 		Since: time.Date(2026, 10, 28, 10, 42, 0, 0, time.UTC)}
 	got := evaluateAttention(attAgent(), nil, out, attNow, attConfig)
-	if code(got) != AttentionTargetLoginAbsent || got.reason != "Target lab lost its claude sign-in at 10:42" ||
+	if code(got) != apigen.AttentionCodeTargetLoginAbsent.String() || got.reason != "Target lab lost its claude sign-in at 10:42" ||
 		!got.since.Equal(out.Since) || got.waitID != nil {
 		t.Fatalf("%+v", got)
 	}
-	for _, run := range []string{store.RunQueued, store.RunStopped} {
+	for _, run := range []string{apigen.AgentRunStateQueued.String(), apigen.AgentRunStateStopped.String()} {
 		a := attAgent()
 		a.RunState = run
 		if evaluateAttention(a, nil, out, attNow, attConfig) != nil {
@@ -441,15 +442,15 @@ func TestAttentionTargetLoginAbsent(t *testing.T) {
 		a     store.AgentWorktree
 		waits []store.AgentWait
 	}{{attIdle(42), nil}, {attAgent(), []store.AgentWait{passed}}, {idleBlocked, nil}} {
-		if code(evaluateAttention(c.a, c.waits, out, attNow, attConfig)) != AttentionTargetLoginAbsent {
+		if code(evaluateAttention(c.a, c.waits, out, attNow, attConfig)) != apigen.AttentionCodeTargetLoginAbsent.String() {
 			t.Error("a signed-out target outranks every other rule")
 		}
 	}
-	if code(evaluateAttention(attAgent(), []store.AgentWait{passed}, nil, attNow, attConfig)) != AttentionWaitSubjectPassed {
+	if code(evaluateAttention(attAgent(), []store.AgentWait{passed}, nil, attNow, attConfig)) != apigen.AttentionCodeWaitSubjectPassed.String() {
 		t.Error("signed in again, the hidden rule holds")
 	}
 	removed := attAgent()
-	removed.State = store.AgentRemoved
+	removed.State = apigen.AgentStateRemoved.String()
 	if evaluateAttention(removed, nil, out, attNow, attConfig) != nil {
 		t.Error("an inactive agent is reported")
 	}

@@ -11,6 +11,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
@@ -38,7 +39,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			// The qualified id is enough: no project in the query.
 			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.qualifiedId", "request.state", "request.updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindReleaseRequest, op.Params["requestId"])
+				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, apigen.WaitSubjectKindReleaseRequest.String(), op.Params["requestId"])
 				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
 					err = fmt.Errorf("the release request resolves to %+v", r)
 				}
@@ -49,7 +50,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			Client:   waitsProjects,
 			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].projectSlug", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"])
+				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, apigen.WaitSubjectKindBranch.String(), op.Params["branch"])
 				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0 || r.Branch.Deliveries[0].ProjectSlug == "") {
 					err = fmt.Errorf("the branch resolves to %+v", r)
 				}
@@ -61,7 +62,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "getProjectReleaseStep", Client: waitsProjects,
 			Consumes: []string{"step.id", "step.state", "step.queuedAt", "step.expectedSeconds"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, waits.KindCIRun, op.Params["stepRunId"])
+				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, apigen.WaitSubjectKindCiRun.String(), op.Params["stepRunId"])
 				if err == nil && (r == nil || r.SubjectID != op.Params["stepRunId"] || r.State == "" || r.StateAt == nil ||
 					r.ExpectedBy == nil) {
 					err = fmt.Errorf("the step run resolves to %+v", r)
@@ -69,8 +70,8 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		// A subject that is not there, known by its code (qits-4385).
-		missing("getReleaseRequest", waits.KindReleaseRequest, func(op contracts.Operation) string { return op.Params["requestId"] }),
-		missing("getProjectReleaseStep", waits.KindCIRun, func(op contracts.Operation) string { return path.Base(op.Path) }),
+		missing("getReleaseRequest", apigen.WaitSubjectKindReleaseRequest.String(), func(op contracts.Operation) string { return op.Params["requestId"] }),
+		missing("getProjectReleaseStep", apigen.WaitSubjectKindCiRun.String(), func(op contracts.Operation) string { return path.Base(op.Path) }),
 	)
 }
 

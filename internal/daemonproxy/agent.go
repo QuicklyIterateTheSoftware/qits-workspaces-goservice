@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
@@ -119,7 +120,7 @@ func (p *Proxies) Agent() http.Handler {
 		}
 		agent, err := p.queries.GetAgent(r.Context(), agentID)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.State == store.AgentRemoved):
+		case errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.State == apigen.AgentStateRemoved.String()):
 			respond(w, http.StatusNotFound, msgNoAgent)
 			return
 		case err != nil:
@@ -127,7 +128,7 @@ func (p *Proxies) Agent() http.Handler {
 			respond(w, http.StatusBadGateway, msgAgentLookup)
 			return
 		}
-		if agent.Kind == store.KindAdhoc {
+		if agent.Kind == apigen.AgentKindAdhoc.String() {
 			// Its machine is a person's: that person, the platform and the agent itself only.
 			anyAgent, deskMayRead = leader.Platform(claims), false
 			if agent.WorkspaceID != nil {
@@ -145,7 +146,7 @@ func (p *Proxies) Agent() http.Handler {
 				subject == *agent.CommissionedTokenSubject
 			if !own && !deskMayRead {
 				msg := msgAgentNotYours
-				if agent.Kind == store.KindAdhoc {
+				if agent.Kind == apigen.AgentKindAdhoc.String() {
 					msg = msgLeaderOnly
 				}
 				p.refuse(w, r, http.StatusForbidden, msg, claims, "agent", agentID)
@@ -159,8 +160,8 @@ func (p *Proxies) Agent() http.Handler {
 // place answers 409 for an agent that is not placed or not running as the route needs, else
 // forwards to the daemon path the route maps to.
 func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.AgentWorktree, k kind, sub string) {
-	running := agent.RunState == store.RunRunning
-	if k.needsRunning() && !running && agent.RunState != store.RunQueued {
+	running := agent.RunState == apigen.AgentRunStateRunning.String()
+	if k.needsRunning() && !running && agent.RunState != apigen.AgentRunStateQueued.String() {
 		notRunning(w, agent)
 		return
 	}
@@ -196,7 +197,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		respond(w, http.StatusNotFound, msgNoRoute)
 		return
 	}
-	p.forwardMapped(w, r, *agent.WorkspaceID, agent.Kind == store.KindAdhoc, unescaped, path)
+	p.forwardMapped(w, r, *agent.WorkspaceID, agent.Kind == apigen.AgentKindAdhoc.String(), unescaped, path)
 }
 
 func notRunning(w http.ResponseWriter, agent store.AgentWorktree) {

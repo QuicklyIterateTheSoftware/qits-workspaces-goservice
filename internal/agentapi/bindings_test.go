@@ -11,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -83,8 +84,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 // A delivery desk acts on an agent only within its own project.
 func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 	s := start(t)
-	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
-	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	slot := s.slot(wrapperRepo, "ws-contract", apigen.WorkspaceRuntimeStatusQueued.String(), false)
+	s.byState(agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	other := s.desk(otherProjectID)
 	for _, verb := range []string{"stop", "restart", "interrupt", "prompt", "discard", "renew-token"} {
 		code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/"+verb, other, []byte(`{"text":"hi"}`))
@@ -105,8 +106,8 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 // own project's agents' tokens.
 func TestOnlyAPersonRenewsAToken(t *testing.T) {
 	s := start(t)
-	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
-	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	slot := s.slot(wrapperRepo, "ws-contract", apigen.WorkspaceRuntimeStatusQueued.String(), false)
+	s.byState(agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	path := "/workspaces/api/agents/" + agentActive + "/renew-token"
 	for _, role := range []string{api.Agent, api.System} {
 		code, body := s.do(http.MethodPost, path, s.idp.Mint(t, role), nil)
@@ -129,7 +130,7 @@ func TestOnlyAPersonRenewsAToken(t *testing.T) {
 func TestADispatchIsCheckedAgainstTheAgentItReaches(t *testing.T) {
 	s := start(t)
 	foreign := item{"00000000-0000-4000-8000-0000000000d7", "ledger-7", false, "Ledger"}
-	s.agent(agentQueued, nil, store.AgentActive, store.RunQueued, foreign, otherRepo, time.Now())
+	s.agent(agentQueued, nil, apigen.AgentStateActive.String(), apigen.AgentRunStateQueued.String(), foreign, otherRepo, time.Now())
 	own := s.desk(projectID)
 	dispatch := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/ledger-7","workId":"` + foreign.id + `","instruction":"go"}`)
 	create := []byte(`{"repositoryId":"` + wrapperRepo + `","workId":"` + foreign.id + `","entityId":"ledger-7","kind":"TICKET"}`)
@@ -153,7 +154,7 @@ func TestADispatchIsCheckedAgainstTheAgentItReaches(t *testing.T) {
 	expect(t, "an item qits-projects cannot be asked about", code, out, http.StatusForbidden, ownProjectRefusal)
 	s.items.down = false
 	s.items.byID[fresh] = agents.WorkItem{ID: fresh, ProjectID: projectID}
-	s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
+	s.slot(waitingRepo, "contract-waiting", apigen.WorkspaceRuntimeStatusQueued.String(), false)
 	code, out = s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own, body)
 	expect(t, "its own project's item", code, out, http.StatusOK, `"fresh":true`)
 	unknown := []byte(`{"repositoryId":"` + wrapperRepo + `","wrapperBranch":"ticket/x-9","workId":"00000000-0000-4000-8000-0000000000d9"}`)
@@ -172,7 +173,7 @@ func TestADeskPassesNoCheckWithAnotherFormOfAnID(t *testing.T) {
 	const foreign, mine = "00000000-0000-4000-8000-0000000000da", "00000000-0000-4000-8000-0000000000db"
 	s.items.byID[foreign] = agents.WorkItem{ID: foreign, QualifiedID: "ledger-7", ProjectID: otherProjectID}
 	s.items.byID[mine] = agents.WorkItem{ID: mine, QualifiedID: "qits-7", ProjectID: projectID}
-	s.slot(waitingRepo, "contract-waiting", store.RuntimeQueued, false)
+	s.slot(waitingRepo, "contract-waiting", apigen.WorkspaceRuntimeStatusQueued.String(), false)
 	own := s.desk(projectID)
 	post := func(work, more string) (int, []byte) {
 		return s.do(http.MethodPost, "/workspaces/api/agent-dispatches", own,
@@ -218,12 +219,12 @@ func TestAWorkItemRouteIsCheckedAgainstEveryAgentItTouches(t *testing.T) {
 			t.Fatalf("an item with no agent touches nothing: %s %d %s", path, code, out)
 		}
 	}
-	s.agent(agentObsolete, nil, store.AgentObsolete, store.RunStopped, foreign, otherRepo, time.Now())
+	s.agent(agentObsolete, nil, apigen.AgentStateObsolete.String(), apigen.AgentRunStateStopped.String(), foreign, otherRepo, time.Now())
 	for path, body := range routes {
 		code, out := s.do(http.MethodPost, path, own, []byte(body))
 		expect(t, "another project's OBSOLETE agent: "+path, code, out, http.StatusForbidden, deskPromptsRefusal)
 	}
-	s.change(agentObsolete, func(a *store.AgentWorktree) { a.State = store.AgentRemoved })
+	s.change(agentObsolete, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
 	for path, body := range routes {
 		code, out := s.do(http.MethodPost, path, own, []byte(body))
 		expect(t, "another project's REMOVED agent: "+path, code, out, http.StatusForbidden, deskPromptsRefusal)
@@ -239,8 +240,8 @@ func TestAWorkItemRouteIsCheckedAgainstEveryAgentItTouches(t *testing.T) {
 // (qits-4237) and the person's controls are refused it.
 func TestAnAgentHasNoControlOfItself(t *testing.T) {
 	s := start(t)
-	slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
-	s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+	slot := s.slot(wrapperRepo, "ws-contract", apigen.WorkspaceRuntimeStatusQueued.String(), false)
+	s.byState(agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	self := s.idp.MintWith(t, map[string]any{"sub": contractCaller}, api.Agent)
 	if code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/yield", self, nil); code != http.StatusNotFound {
 		t.Fatalf("the yield answers: %d %s", code, body)

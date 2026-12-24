@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -83,7 +84,7 @@ func TestAnAgentThatStillWorksIsObsoleteOnlyOnceItIsDone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			k := newTalk(t, false)
 			verified(k)
-			k.wantState(store.AgentActive, "in the turn that set VERIFIED")
+			k.wantState(apigen.AgentStateActive.String(), "in the turn that set VERIFIED")
 			if enum.Or(k.view().MessageUnheard) {
 				t.Fatal("no message waits")
 			}
@@ -94,25 +95,25 @@ func TestAnAgentThatStillWorksIsObsoleteOnlyOnceItIsDone(t *testing.T) {
 				t.Fatalf("a message waits while it works: unheard %v, waiting on %v", v.MessageUnheard, v.WaitingOn)
 			}
 			k.on("Stop")
-			k.wantState(store.AgentActive, "idle with a message to hear")
+			k.wantState(apigen.AgentStateActive.String(), "idle with a message to hear")
 			if v := k.view(); !enum.Or(v.MessageUnheard) || !strings.HasPrefix(deref(v.WaitingOn), "the platform's message") {
 				t.Fatalf("unheard %v, waiting on %v", v.MessageUnheard, v.WaitingOn)
 			}
 
 			k.h.set(func(h *harness) { h.state = "" })
-			k.wantState(store.AgentActive, "the message is heard and its prompt's frame still to come")
+			k.wantState(apigen.AgentStateActive.String(), "the message is heard and its prompt's frame still to come")
 			k.wantPending("")
 			if enum.Or(k.view().MessageUnheard) {
 				t.Fatal("the message is heard")
 			}
 			k.on("UserPromptSubmit")
-			k.wantState(store.AgentActive, "in the message's turn")
+			k.wantState(apigen.AgentStateActive.String(), "in the message's turn")
 			if n := len(k.payloads(agents.EventObsolete)); n != 0 {
 				t.Fatalf("%d AgentObsolete too early", n)
 			}
 
 			k.on("Stop") // its frame kicks the pass that marks it
-			if k.row(k.id).State != store.AgentObsolete {
+			if k.row(k.id).State != apigen.AgentStateObsolete.String() {
 				t.Fatal("done, and not obsolete")
 			}
 			k.pass()
@@ -137,7 +138,7 @@ func TestADroppedItemsAgentIsObsoleteWhileItWorks(t *testing.T) {
 			k := newTalk(t, false)
 			k.deliver("more")
 			drop(k)
-			k.wantState(store.AgentObsolete, "dropped in its turn, with a message to hear")
+			k.wantState(apigen.AgentStateObsolete.String(), "dropped in its turn, with a message to hear")
 		})
 	}
 }
@@ -148,15 +149,15 @@ func TestAnAgentThatOnlySeemsToWorkIsObsolete(t *testing.T) {
 		k := newTalk(t, false)
 		k.released()
 		k.status("VERIFIED")
-		k.wantState(store.AgentActive, "in its turn")
+		k.wantState(apigen.AgentStateActive.String(), "in its turn")
 		return k
 	}
 	t.Run("a harness that hangs as BUSY", func(t *testing.T) {
 		k := verified(t)
 		k.later(23 * time.Hour)
-		k.wantState(store.AgentActive, "a long turn")
+		k.wantState(apigen.AgentStateActive.String(), "a long turn")
 		k.later(2 * time.Hour)
-		k.wantState(store.AgentObsolete, "a day without a sign")
+		k.wantState(apigen.AgentStateObsolete.String(), "a day without a sign")
 	})
 	t.Run("a message its session never takes", func(t *testing.T) {
 		k := verified(t)
@@ -164,9 +165,9 @@ func TestAnAgentThatOnlySeemsToWorkIsObsolete(t *testing.T) {
 		k.deliver("more")
 		k.on("Stop")
 		k.later(23 * time.Hour)
-		k.wantState(store.AgentActive, "not heard yet")
+		k.wantState(apigen.AgentStateActive.String(), "not heard yet")
 		k.later(2 * time.Hour)
-		k.wantState(store.AgentObsolete, "never heard")
+		k.wantState(apigen.AgentStateObsolete.String(), "never heard")
 		k.wantPending("more")
 	})
 	t.Run("a message heard with no turn", func(t *testing.T) {
@@ -176,23 +177,25 @@ func TestAnAgentThatOnlySeemsToWorkIsObsolete(t *testing.T) {
 		k.deliver("more")
 		k.on("Stop")
 		k.h.set(func(h *harness) { h.state = "" })
-		k.wantState(store.AgentActive, "heard, and no frame yet")
+		k.wantState(apigen.AgentStateActive.String(), "heard, and no frame yet")
 		k.later(66 * time.Minute)
 		k.pass()
 		k.wantDone()
 	})
 	t.Run("stopped with a message", func(t *testing.T) {
 		k := verified(t)
-		k.setAgent(k.id, func(a *store.AgentWorktree) { a.RunState, a.PendingText = store.RunStopped, ptr("more") })
-		k.wantState(store.AgentObsolete, "it hears nothing until somebody starts it")
+		k.setAgent(k.id, func(a *store.AgentWorktree) {
+			a.RunState, a.PendingText = apigen.AgentRunStateStopped.String(), ptr("more")
+		})
+		k.wantState(apigen.AgentStateObsolete.String(), "it hears nothing until somebody starts it")
 	})
-	for name, runtime := range map[string]string{"a stopped workspace": store.RuntimeStopped, "a failed workspace": store.RuntimeFailed} {
+	for name, runtime := range map[string]string{"a stopped workspace": apigen.WorkspaceRuntimeStatusStopped.String(), "a failed workspace": apigen.WorkspaceRuntimeStatusFailed.String()} {
 		t.Run(name, func(t *testing.T) {
 			k := verified(t)
 			k.setWorkspace(k.slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = runtime, nil })
 			k.daemon.setLive(k.slot, false)
 			k.svc.Listener().DaemonDisconnected(k.slot)
-			k.wantState(store.AgentObsolete, "its turn ended with its container")
+			k.wantState(apigen.AgentStateObsolete.String(), "its turn ended with its container")
 		})
 	}
 }
@@ -205,18 +208,18 @@ func TestAReplacedServiceDoesNotTakeAWorkingAgentForDone(t *testing.T) {
 		k.status("VERIFIED")
 		k.daemon.setLive(k.slot, false)
 		k.replaced("2026.1222.221838", "", time.Time{})
-		k.wantState(store.AgentActive, "its daemon is not back yet")
+		k.wantState(apigen.AgentStateActive.String(), "its daemon is not back yet")
 		k.daemon.setLive(k.slot, true)
-		k.wantState(store.AgentActive, "its daemon is back and has said nothing yet")
+		k.wantState(apigen.AgentStateActive.String(), "its daemon is back and has said nothing yet")
 		return k
 	}
 	t.Run("it works", func(t *testing.T) {
 		k := replaced(t)
 		k.on("UserPromptSubmit")
 		k.later(2 * time.Minute)
-		k.wantState(store.AgentActive, "the replayed frame says it works")
+		k.wantState(apigen.AgentStateActive.String(), "the replayed frame says it works")
 		k.on("Stop")
-		k.wantState(store.AgentObsolete, "done")
+		k.wantState(apigen.AgentStateObsolete.String(), "done")
 	})
 	t.Run("its daemon knows of no turn", func(t *testing.T) {
 		k := replaced(t)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -88,7 +89,7 @@ func (e *env) names(table string) string {
 func TestRepositoryNamesAreFilled(t *testing.T) {
 	e := newEnv(t)
 	g := &githost{names: map[string]string{wrapper: "qits-qits", library: "qits-lib"}}
-	a, removed := e.inRepository(wrapper, store.AgentActive), e.inRepository(deleted, store.AgentRemoved)
+	a, removed := e.inRepository(wrapper, apigen.AgentStateActive.String()), e.inRepository(deleted, apigen.AgentStateRemoved.String())
 	e.pushed(a, library, "x")
 	e.pushed(removed, deleted, "x")
 	e.pushed(removed, deleted, "y")
@@ -130,7 +131,7 @@ func TestRepositoryNamesAreFilled(t *testing.T) {
 func TestTheGitHostIsAway(t *testing.T) {
 	e := newEnv(t)
 	g := &githost{down: true, names: map[string]string{wrapper: "qits-qits"}}
-	e.inRepository(wrapper, store.AgentActive)
+	e.inRepository(wrapper, apigen.AgentStateActive.String())
 	f := e.named(g)
 	e.pass(f)
 	e.clock = e.clock.Add(6 * time.Minute)
@@ -149,7 +150,7 @@ func TestTheGitHostIsAway(t *testing.T) {
 func TestARenameIsFollowed(t *testing.T) {
 	e := newEnv(t)
 	g := &githost{names: map[string]string{library: "one"}}
-	a := e.inRepository(wrapper, store.AgentActive)
+	a := e.inRepository(wrapper, apigen.AgentStateActive.String())
 	e.pushed(a, library, "x")
 	e.pass(e.named(g))
 	e.clock = e.clock.Add(time.Minute)
@@ -174,7 +175,7 @@ func TestARenameIsFollowed(t *testing.T) {
 func TestARenameIsFollowedWithoutUUIDs(t *testing.T) {
 	e := newEnv(t)
 	g := &githost{names: map[string]string{library: "new"}}
-	a := e.inRepository(wrapper, store.AgentActive)
+	a := e.inRepository(wrapper, apigen.AgentStateActive.String())
 	at := time.Now()
 	row := func(name, branch string, named time.Time) {
 		e.exec(`insert into agent_branch (agent_id, repository_project, repository_name, repository_named_at, branch, pushed_at) values ($1, 'qits', $2, $3, $4, now())`, a, name, named, branch)
@@ -200,7 +201,7 @@ func TestARenameIsFollowedWithoutUUIDs(t *testing.T) {
 func TestARenameOfABusyRowComesAgain(t *testing.T) {
 	e := newEnv(t)
 	g := &githost{names: map[string]string{wrapper: "qits-qits"}}
-	id := e.inRepository(wrapper, store.AgentActive)
+	id := e.inRepository(wrapper, apigen.AgentStateActive.String())
 	tx, err := e.db.Begin(e.Context())
 	if err != nil {
 		t.Fatal(err)

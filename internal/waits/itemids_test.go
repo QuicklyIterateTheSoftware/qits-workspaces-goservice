@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -61,7 +62,7 @@ func TestAWaitIsClosedByAnEventThatNamesItsItemByTheOtherID(t *testing.T) {
 				on("ev-4", EntityTransitioned, moves(it, "VERIFIED"), 2)
 				on("ev-5", EntityCommented, event(it, ""), 1)
 				for _, w := range []store.AgentWait{moved, said, desk} {
-					eq(t, e.wait(w.ID).State, store.WaitMatched, w.Label)
+					eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String(), w.Label)
 				}
 				eq(t, deref(e.wait(moved.ID).SubjectRef), declared, "what is stored stays as it was declared")
 			})
@@ -82,10 +83,10 @@ func TestTheLookBackReadsAnEventByEitherIDOfItsItem(t *testing.T) {
 			}
 			id := e.agent("w-ids")
 			w := must(e.s.Create(e.ctx(), id, decl("", entityVerified(t, it.id.String()), nil)))(t)
-			eq(t, w.State, store.WaitOpen, "it moved on from VERIFIED")
+			eq(t, w.State, apigen.AgentWaitStateOpen.String(), "it moved on from VERIFIED")
 			e.recent.add("ev-again", EntityTransitioned, now.Add(-time.Second), `{"entities":[`+event(it, `,"status":"VERIFIED"`)+`]}`)
 			w = must(e.s.Create(e.ctx(), id, decl("", entityVerified(t, it.id.String()), nil)))(t)
-			eq(t, w.State, store.WaitMatched)
+			eq(t, w.State, apigen.AgentWaitStateMatched.String())
 			eq(t, deref(w.MatchedEventID), "ev-again")
 		})
 	}
@@ -108,14 +109,14 @@ func TestAnEventOfAnItemThatCannotBeLookedUpIsOwed(t *testing.T) {
 	if _, err := e.s.OnEvent(e.ctx(), "ev", EntityTransitioned, nil, payload); err == nil {
 		t.Fatal("the event is settled, and its wait is open")
 	}
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	// An event with the UUID needs nobody.
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev-other", EntityTransitioned, nil, transitioned(uuid.NewString(), "VERIFIED")))(t), 0)
 	e.s.WorkItems = knows()
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev", EntityTransitioned, nil, payload))(t), 0)
 	e.s.WorkItems = knows(it)
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev", EntityTransitioned, nil, payload))(t), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 // A dropped item ends its project agents' branch waits, by either id.
@@ -124,9 +125,9 @@ func TestADroppedItemEndsItsMembershipWaitByEitherID(t *testing.T) {
 		t.Run(named, func(t *testing.T) {
 			e, project, it := memberEnv(t)
 			e.step(t, "ticket/"+it.qid, "JOINED", paSubject)
-			eq(t, len(e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))), 1)
+			eq(t, len(e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))), 1)
 			must(e.s.OnEvent(e.ctx(), "ev", EntityTransitioned, nil, `{"entities":[`+event(it, `,"status":"DROPPED"`)+`]}`))(t)
-			eq(t, len(e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))), 0)
+			eq(t, len(e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))), 0)
 		})
 	}
 }

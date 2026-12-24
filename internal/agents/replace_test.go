@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
@@ -52,7 +53,7 @@ func (e *env) gone(row int64) {
 func (e *env) runningOn(version, name string, change ...func(*agents.AdhocRequest)) agents.AdhocAgent {
 	e.t.Helper()
 	a := e.adhoc(name, change...)
-	e.setWorkspace(a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(a.Workspace.ID, version)
 	e.pass()
 	if !e.svc.IsStarted(uuid.MustParse(a.AgentID)) {
@@ -74,7 +75,7 @@ func TestAnAdhocWorkspaceSaysWhetherItsDaemonIsOutdated(t *testing.T) {
 	if w := a.Workspace; w.DaemonVersion != nil || w.ImageVersion != currentImage || w.DaemonOutdated {
 		t.Fatalf("no daemon: %+v", w)
 	}
-	e.setWorkspace(a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	for _, c := range []struct {
 		version  string
 		outdated bool
@@ -105,7 +106,7 @@ func TestAReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	a := e.runningOn(currentImage, "fox")
-	e.says(a, agents.ActivityIdle)
+	e.says(a, apigen.AgentActivityStateIdle.String())
 	_, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocDaemonCurrent {
 		t.Fatalf("%+v", r)
@@ -128,8 +129,8 @@ func TestAReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 func TestAnAgentThatRestsForLongerIsReplaced(t *testing.T) {
 	e := newReplaceEnv(t)
 	a := e.runningOn(olderDaemon, "fox")
-	e.says(a, agents.ActivityIdle)
-	e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), agents.ActivityWaiting, ptr("Notification"), nil)
+	e.says(a, apigen.AgentActivityStateIdle.String())
+	e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), nil)
 	if _, err := e.svc.ReplaceAdhoc(context.Background(), alice, "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -140,13 +141,13 @@ func TestAnAgentThatRestsForLongerIsReplaced(t *testing.T) {
 
 func TestNoContainerIsReplacedInTheMiddleOfATurn(t *testing.T) {
 	for name, c := range map[string]func(e *env, busy agents.AdhocAgent){
-		"busy": func(e *env, a agents.AdhocAgent) { e.says(a, agents.ActivityBusy) },
+		"busy": func(e *env, a agents.AdhocAgent) { e.says(a, apigen.AgentActivityStateBusy.String()) },
 		"asking": func(e *env, a agents.AdhocAgent) {
-			e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), agents.ActivityWaiting, ptr("Notification"), ptr(true))
+			e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), ptr(true))
 		},
 		"unknown": func(*env, agents.AdhocAgent) {},
 		"a message on its way": func(e *env, a agents.AdhocAgent) {
-			e.says(a, agents.ActivityIdle)
+			e.says(a, apigen.AgentActivityStateIdle.String())
 			now := time.Now()
 			e.setAgent(a.AgentID, func(r *store.AgentWorktree) {
 				r.PendingText, r.SaidText, r.SaidID, r.SaidAt, r.SaidTries = ptr("hello"), ptr("hello"), ptr(uuid.New()), &now, 1
@@ -156,7 +157,7 @@ func TestNoContainerIsReplacedInTheMiddleOfATurn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newReplaceEnv(t)
 			idle := e.runningOn(olderDaemon, "fox")
-			e.says(idle, agents.ActivityIdle)
+			e.says(idle, apigen.AgentActivityStateIdle.String())
 			other := e.adhoc("owl", inWorkspace(idle.Workspace.WorkspaceID))
 			e.pass()
 			other = e.adhocOf(other.AgentID)
@@ -168,7 +169,7 @@ func TestNoContainerIsReplacedInTheMiddleOfATurn(t *testing.T) {
 			if len(e.life.adhocStops) != 0 || len(e.life.adhocStarts) != 2 {
 				t.Fatalf("lifecycle %+v", e.life)
 			}
-			if row := e.row(other.AgentID); row.StartedAt == nil || row.RunState != store.RunRunning {
+			if row := e.row(other.AgentID); row.StartedAt == nil || row.RunState != apigen.AgentRunStateRunning.String() {
 				t.Fatalf("row %+v", row)
 			}
 		})
@@ -183,7 +184,7 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	crane := e.adhoc("crane", inWorkspace(fox.Workspace.WorkspaceID))
 	e.pass()
 	for _, a := range []agents.AdhocAgent{fox, owl, crane} {
-		e.says(e.adhocOf(a.AgentID), agents.ActivityIdle)
+		e.says(e.adhocOf(a.AgentID), apigen.AgentActivityStateIdle.String())
 	}
 	if _, err := e.svc.StopAdhoc(ctx, alice, "crane", "alice"); err != nil {
 		t.Fatal(err)
@@ -196,8 +197,8 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Workspace.LeaseID == nil || *got.Workspace.LeaseID == oldLease || got.Workspace.RuntimeStatus.String() != store.RuntimeQueued ||
-		got.RunState.String() != store.RunRunning {
+	if got.Workspace.LeaseID == nil || *got.Workspace.LeaseID == oldLease || got.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() ||
+		got.RunState.String() != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("answer %+v", got)
 	}
 	if !slices.Equal(e.life.adhocStops, []int64{row}) {
@@ -212,12 +213,12 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 		t.Fatalf("%d starts before the new daemon", n-starts)
 	}
 	for _, a := range []agents.AdhocAgent{fox, owl} {
-		if r := e.row(a.AgentID); r.RunState != store.RunRunning || r.State != store.AgentActive || r.SessionID == nil {
+		if r := e.row(a.AgentID); r.RunState != apigen.AgentRunStateRunning.String() || r.State != apigen.AgentStateActive.String() || r.SessionID == nil {
 			t.Fatalf("%s while replaced: %+v", a.Name, r)
 		}
 	}
 	// The new container claims its lease, its daemon connects and starts each on its session.
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, currentImage)
 	e.pass()
 	again := e.daemon.starts()[starts:]
@@ -231,14 +232,14 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	}
 	for _, a := range []agents.AdhocAgent{fox, owl} {
 		v := e.adhocOf(a.AgentID)
-		if v.RunState.String() != store.RunRunning || !e.svc.IsStarted(uuid.MustParse(a.AgentID)) || v.CommandID == nil {
+		if v.RunState.String() != apigen.AgentRunStateRunning.String() || !e.svc.IsStarted(uuid.MustParse(a.AgentID)) || v.CommandID == nil {
 			t.Fatalf("%s after: %+v", a.Name, v)
 		}
 		if v.Workspace.DaemonOutdated || v.Workspace.DaemonVersion == nil || *v.Workspace.DaemonVersion != currentImage {
 			t.Fatalf("workspace %+v", v.Workspace)
 		}
 	}
-	if r := e.row(crane.AgentID); r.RunState != store.RunStopped {
+	if r := e.row(crane.AgentID); r.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("crane %+v", r)
 	}
 }
@@ -247,7 +248,7 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(fox, agents.ActivityIdle)
+	e.says(fox, apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	stopping := &lifecycle.Refusal{Status: http.StatusConflict, Code: lifecycle.CodeStillStopping, Message: "still stopping"}
 	e.life.mu.Lock()
@@ -259,7 +260,7 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	}
 	e.gone(row)
 	e.pass()
-	if r := e.row(fox.AgentID); r.RunState != store.RunRunning {
+	if r := e.row(fox.AgentID); r.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("stopped while its container is replaced: %+v", r)
 	}
 	e.life.mu.Lock()
@@ -267,13 +268,13 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	e.life.mu.Unlock()
 	// No daemon is connected now, and the replace goes on all the same.
 	got, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
-	if err != nil || got.Workspace.LeaseID == nil || got.Workspace.RuntimeStatus.String() != store.RuntimeQueued {
+	if err != nil || got.Workspace.LeaseID == nil || got.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if len(e.life.adhocStops) != 1 {
 		t.Fatalf("stops %v", e.life.adhocStops)
 	}
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, currentImage)
 	e.pass()
 	if n := len(e.daemon.starts()); n != 2 || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
@@ -287,7 +288,7 @@ func TestAHeldNoticeReachesTheNewDaemon(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(fox, agents.ActivityIdle)
+	e.says(fox, apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	e.setAgent(fox.AgentID, func(r *store.AgentWorktree) { r.PendingText = ptr("the build is green") })
 	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
@@ -304,7 +305,7 @@ func TestAHeldNoticeReachesTheNewDaemon(t *testing.T) {
 	if v := e.adhocOf("fox"); !enum.Or(v.MessageUnheard) {
 		t.Fatalf("not held: %+v", v)
 	}
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, currentImage)
 	e.pass()
 	e.pass()
@@ -329,7 +330,7 @@ func TestTheOldDaemonBackForAMomentStartsNothingAfterAReplace(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(e.adhocOf(fox.AgentID), agents.ActivityIdle)
+	e.says(e.adhocOf(fox.AgentID), apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	starts := len(e.daemon.starts())
 	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
@@ -337,13 +338,13 @@ func TestTheOldDaemonBackForAMomentStartsNothingAfterAReplace(t *testing.T) {
 	}
 	e.gone(row)
 	// The old container's daemon reconnects before its lease ended: it is not the new one.
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, olderDaemon)
 	e.pass()
 	if n := len(e.daemon.starts()); n != starts {
 		t.Fatalf("the old daemon was given %d starts", n-starts)
 	}
-	if r := e.row(fox.AgentID); r.RunState != store.RunRunning {
+	if r := e.row(fox.AgentID); r.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("fox %+v", r)
 	}
 	e.gone(row)
@@ -360,7 +361,7 @@ func TestTheNewDaemonStartsThemThoughTheImageMovedOnMeanwhile(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(fox, agents.ActivityIdle)
+	e.says(fox, apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	starts := len(e.daemon.starts())
 	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
@@ -368,14 +369,14 @@ func TestTheNewDaemonStartsThemThoughTheImageMovedOnMeanwhile(t *testing.T) {
 	}
 	e.gone(row)
 	e.svc.ImageVersion = "2026.1224.80000"
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, currentImage)
 	e.pass()
 	again := e.daemon.starts()[starts:]
 	if len(again) != 1 || again[0].body["sessionId"] != "session-1" || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
 		t.Fatalf("starts %+v", again)
 	}
-	if r := e.row(fox.AgentID); r.RunState != store.RunRunning {
+	if r := e.row(fox.AgentID); r.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("fox %+v", r)
 	}
 }
@@ -385,7 +386,7 @@ func TestAReplaceWhoseStopFailsLeavesTheAgentsRunning(t *testing.T) {
 	e := newReplaceEnv(t)
 	ctx := context.Background()
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(fox, agents.ActivityIdle)
+	e.says(fox, apigen.AgentActivityStateIdle.String())
 	starts := len(e.daemon.starts())
 	before := e.row(fox.AgentID).StartedAt
 	e.life.mu.Lock()
@@ -397,7 +398,7 @@ func TestAReplaceWhoseStopFailsLeavesTheAgentsRunning(t *testing.T) {
 	e.pass()
 	e.pass()
 	r := e.row(fox.AgentID)
-	if r.RunState != store.RunRunning || r.StartedAt == nil || !r.StartedAt.Equal(*before) || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
+	if r.RunState != apigen.AgentRunStateRunning.String() || r.StartedAt == nil || !r.StartedAt.Equal(*before) || !e.svc.IsStarted(uuid.MustParse(fox.AgentID)) {
 		t.Fatalf("fox %+v", r)
 	}
 	if n := len(e.daemon.starts()); n != starts {
@@ -432,7 +433,7 @@ func (e *env) heardSince(a agents.AdhocAgent, starts, turns int) string {
 // newContainer is the next container of row, with a daemon of the current image.
 func (e *env) newContainer(row int64) {
 	e.t.Helper()
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(row, currentImage)
 	e.pass()
 	e.pass()
@@ -453,15 +454,15 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 	for name := range named {
 		named[name] = e.adhocOf(named[name].AgentID)
 	}
-	e.says(named["fox"], agents.ActivityIdle)
-	e.says(named["owl"], agents.ActivityBusy)
-	e.notice(row, uuid.MustParse(named["crane"].AgentID), agents.ActivityWaiting, ptr("Notification"), ptr(true))
-	e.says(named["heron"], agents.ActivityBusy)
+	e.says(named["fox"], apigen.AgentActivityStateIdle.String())
+	e.says(named["owl"], apigen.AgentActivityStateBusy.String())
+	e.notice(row, uuid.MustParse(named["crane"].AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), ptr(true))
+	e.says(named["heron"], apigen.AgentActivityStateBusy.String())
 	if _, err := e.svc.StopAdhoc(ctx, alice, "heron", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	// The mole rests, but its own background work runs.
-	state, mole := agents.ActivityIdle, named["mole"]
+	state, mole := apigen.AgentActivityStateIdle.String(), named["mole"]
 	e.sent(row, daemonproto.AgentActivity{AgentID: &mole.AgentID, CommandID: e.row(mole.AgentID).CommandID, State: &state,
 		At: time.Now().UnixMilli(), BackgroundWork: ptr(true)})
 
@@ -489,9 +490,9 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 		if got := e.heardSince(named[name], starts, turns); got != want {
 			t.Errorf("%s heard %q", name, got)
 		}
-		run := store.RunRunning
+		run := apigen.AgentRunStateRunning.String()
 		if name == "heron" {
-			run = store.RunStopped
+			run = apigen.AgentRunStateStopped.String()
 		}
 		if r := e.row(named[name].AgentID); r.RunState != run || r.PendingText != nil {
 			t.Errorf("%s: %s, pending %v", name, r.RunState, r.PendingText)
@@ -502,7 +503,7 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 func TestAForcedReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 	e := newReplaceEnv(t)
 	a := e.runningOn(currentImage, "fox")
-	e.says(a, agents.ActivityBusy)
+	e.says(a, apigen.AgentActivityStateBusy.String())
 	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(context.Background(), alice, "fox", true, "alice")), 409); r.Code != agents.CodeAdhocDaemonCurrent {
 		t.Fatalf("%+v", r)
 	}
@@ -520,7 +521,7 @@ func TestAForcedReplaceLosesNoMessageAndSaysItsOwnOnce(t *testing.T) {
 			ctx := context.Background()
 			fox := e.runningOn(olderDaemon, "fox")
 			row := fox.Workspace.ID
-			e.says(fox, agents.ActivityBusy)
+			e.says(fox, apigen.AgentActivityStateBusy.String())
 			now := time.Now()
 			e.setAgent(fox.AgentID, func(r *store.AgentWorktree) {
 				r.PendingText = ptr("the build is green")
@@ -563,7 +564,7 @@ func TestAForcedReplaceLosesNoMessageAndSaysItsOwnOnce(t *testing.T) {
 func TestAForcedReplaceWhoseStopFailsTellsNobody(t *testing.T) {
 	e := newReplaceEnv(t)
 	fox := e.runningOn(olderDaemon, "fox")
-	e.says(fox, agents.ActivityBusy)
+	e.says(fox, apigen.AgentActivityStateBusy.String())
 	e.life.mu.Lock()
 	e.life.stopErr = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "qits-system did not answer"}
 	e.life.mu.Unlock()

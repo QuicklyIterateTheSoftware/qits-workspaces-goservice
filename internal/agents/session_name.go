@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -123,7 +124,7 @@ func (s *Service) nameSessions(ctx context.Context) {
 		if due {
 			name = s.workOutSessionName(ctx, a)
 		}
-		if name != nil && a.RunState == store.RunRunning && a.WorkspaceID != nil && s.isStarted(a.ID) && s.daemonLive(*a.WorkspaceID) {
+		if name != nil && a.RunState == apigen.AgentRunStateRunning.String() && a.WorkspaceID != nil && s.isStarted(a.ID) && s.daemonLive(*a.WorkspaceID) {
 			s.tellSessionName(ctx, *a.WorkspaceID, a.ID, *name)
 		}
 	}

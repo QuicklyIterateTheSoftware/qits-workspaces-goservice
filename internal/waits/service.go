@@ -386,7 +386,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 		if err != nil {
 			return err
 		}
-		if row.State != store.AgentActive {
+		if row.State != apigen.AgentStateActive.String() {
 			return conflict("AGENT_NOT_ACTIVE", "Agent "+agentID.String()+" is "+row.State+"; only an ACTIVE agent waits.")
 		}
 		n, err := q.CountOpenWaitsOfAgent(ctx, agentID)
@@ -481,9 +481,9 @@ func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work strin
 func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject Subject) *HeldFor {
 	var ref string
 	switch subject.Kind {
-	case KindWorkItem:
+	case apigen.WaitSubjectKindWorkItem.String():
 		ref = subject.Ref
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		ref = itemNamedBy(subject.Ref)
 	}
 	if javaBlank(ref) {
@@ -557,10 +557,10 @@ func (s *Service) Cancel(ctx context.Context, agentID, waitID uuid.UUID) (store.
 		if isNoRows(err) || (err == nil && (w.AgentID == nil || *w.AgentID != agentID)) {
 			return waitNotFound(waitID)
 		}
-		if err != nil || w.State != store.WaitOpen {
+		if err != nil || w.State != apigen.AgentWaitStateOpen.String() {
 			return err
 		}
-		s.close(&w, store.WaitCancelled, nil)
+		s.close(&w, apigen.AgentWaitStateCancelled.String(), nil)
 		closed = true
 		return writeWait(ctx, q, w)
 	})
@@ -570,7 +570,7 @@ func (s *Service) Cancel(ctx context.Context, agentID, waitID uuid.UUID) (store.
 	if closed {
 		s.refreshNames(ctx)
 		s.log().Info("an agent cancelled its wait", "agent", agentID, "wait", waitID)
-		s.announceAll(ctx, []pending{s.closedEvent(agentID, waitID, store.WaitCancelled, nil, nil, nil)})
+		s.announceAll(ctx, []pending{s.closedEvent(agentID, waitID, apigen.AgentWaitStateCancelled.String(), nil, nil, nil)})
 		a, err := s.q.GetAgent(ctx, agentID)
 		if err == nil {
 			s.hint([]placed{placedOfRow(a)})
@@ -696,10 +696,10 @@ func (s *Service) CancelForDesk(ctx context.Context, projectID, waitID uuid.UUID
 		if isNoRows(err) || (err == nil && !project.hasDesk(w)) {
 			return waitNotFound(waitID)
 		}
-		if err != nil || w.State != store.WaitOpen {
+		if err != nil || w.State != apigen.AgentWaitStateOpen.String() {
 			return err
 		}
-		s.close(&w, store.WaitCancelled, nil)
+		s.close(&w, apigen.AgentWaitStateCancelled.String(), nil)
 		closed = true
 		return writeWait(ctx, q, w)
 	})
@@ -859,10 +859,10 @@ func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, pro
 		if isNoRows(err) || (err == nil && !heldBy(w, subject, project)) {
 			return waitNotFound(waitID)
 		}
-		if err != nil || w.State != store.WaitOpen {
+		if err != nil || w.State != apigen.AgentWaitStateOpen.String() {
 			return err
 		}
-		s.closeRecorded(&w, store.WaitCancelled, nil, nil)
+		s.closeRecorded(&w, apigen.AgentWaitStateCancelled.String(), nil, nil)
 		closed = &w
 		return writeWait(ctx, q, w)
 	})
@@ -951,7 +951,7 @@ func placedOfRow(a store.AgentWorktree) placed { return placed{a.Repository().Ke
 // closeMatched closes the OPEN, locked wait MATCHED with turn as its wake.
 // eventID is nil for a lookup.
 func (s *Service) closeMatched(ctx context.Context, q *store.Queries, w *store.AgentWait, eventID *string, turn string, c *closing) error {
-	return s.closeWith(ctx, q, w, store.WaitMatched, eventID, turn, CauseMatched, c, nil)
+	return s.closeWith(ctx, q, w, apigen.AgentWaitStateMatched.String(), eventID, turn, CauseMatched, c, nil)
 }
 
 // closeBroken closes the OPEN, locked wait BROKEN.
@@ -959,7 +959,7 @@ func (s *Service) closeBroken(ctx context.Context, q *store.Queries, w *store.Ag
 	reason := bounded(b.Reason, maxBrokenReason)
 	turn := brokenTurn(*w, b.Why, reason)
 	w.BrokenReason = &reason
-	err := s.closeWith(ctx, q, w, store.WaitBroken, nil, turn, CauseBroken, c, &reason)
+	err := s.closeWith(ctx, q, w, apigen.AgentWaitStateBroken.String(), nil, turn, CauseBroken, c, &reason)
 	s.log().Info("a wait is broken", "holder", holderOf(*w), "label", w.Label, "reason", reason)
 	return err
 }
@@ -989,7 +989,7 @@ func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.Agen
 		return err
 	}
 	var label *string
-	if state == store.WaitBroken {
+	if state == apigen.AgentWaitStateBroken.String() {
 		label = &w.Label
 	}
 	c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, state, eventID, label, reason))
@@ -1018,7 +1018,7 @@ func (s *Service) wake(ctx context.Context, q *store.Queries, agentID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
-	if a.State != store.AgentActive {
+	if a.State != apigen.AgentStateActive.String() {
 		return nil, nil
 	}
 	if a.PendingText == nil {
@@ -1086,11 +1086,11 @@ func (s *Service) relayItems(ctx context.Context, closed []store.AgentWait) {
 
 func causeOf(state string) string {
 	switch state {
-	case store.WaitMatched:
+	case apigen.AgentWaitStateMatched.String():
 		return CauseMatched
-	case store.WaitTimedOut:
+	case apigen.AgentWaitStateTimedOut.String():
 		return CauseTimedOut
-	case store.WaitBroken:
+	case apigen.AgentWaitStateBroken.String():
 		return CauseBroken
 	}
 	return CauseCancelled
@@ -1110,11 +1110,11 @@ func (s *Service) Sweep(ctx context.Context) {
 			return err
 		}
 		for _, w := range inactive {
-			s.close(&w, store.WaitCancelled, nil)
+			s.close(&w, apigen.AgentWaitStateCancelled.String(), nil)
 			if err := writeWait(ctx, q, w); err != nil {
 				return err
 			}
-			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, store.WaitCancelled, nil, nil, nil))
+			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, apigen.AgentWaitStateCancelled.String(), nil, nil, nil))
 			if p, ok, err := placedOf(ctx, q, *w.AgentID); err != nil {
 				return err
 			} else if ok {
@@ -1129,7 +1129,7 @@ func (s *Service) Sweep(ctx context.Context) {
 		for _, w := range expired {
 			turn := timedOutTurn(w)
 			if w.IsDesk() || w.ProjectAgentSubject != nil {
-				s.closeRecorded(&w, store.WaitTimedOut, nil, &turn)
+				s.closeRecorded(&w, apigen.AgentWaitStateTimedOut.String(), nil, &turn)
 				if err := writeWait(ctx, q, w); err != nil {
 					return err
 				}
@@ -1146,11 +1146,11 @@ func (s *Service) Sweep(ctx context.Context) {
 				s.log().Info("a wait timed out", "holder", holderOf(w), "label", w.Label)
 				continue
 			}
-			s.close(&w, store.WaitTimedOut, nil)
+			s.close(&w, apigen.AgentWaitStateTimedOut.String(), nil)
 			if err := writeWait(ctx, q, w); err != nil {
 				return err
 			}
-			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, store.WaitTimedOut, nil, nil, nil))
+			c.announced = append(c.announced, s.closedEvent(*w.AgentID, w.ID, apigen.AgentWaitStateTimedOut.String(), nil, nil, nil))
 			a, err := s.wake(ctx, q, *w.AgentID, turn)
 			if err != nil {
 				return err
@@ -1567,7 +1567,7 @@ func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selectio
 	if !ok || (w.SubjectState != nil && state == *w.SubjectState) {
 		return nil
 	}
-	if kind == KindBranch && subject != nil && subject.StatePath == pathStep {
+	if kind == apigen.WaitSubjectKindBranch.String() && subject != nil && subject.StatePath == pathStep {
 		obj, _ := tree.(map[string]any)
 		if repository, _ := text(obj, pathRepo); !showsStep(BranchScopes(sel), repository, state) {
 			return nil
@@ -1629,7 +1629,7 @@ func (s *Service) replayed(ctx context.Context, waitID uuid.UUID, sel selection.
 	}
 	subject := ParseSubject(&sel)
 	switch subject.Kind {
-	case KindOther, KindComments:
+	case apigen.WaitSubjectKindOther.String(), apigen.WaitSubjectKindComments.String():
 		var out []Frame
 		for _, f := range named {
 			if !occurredBefore(f.OccurredAt, declaredAt) {
@@ -1637,7 +1637,7 @@ func (s *Service) replayed(ctx context.Context, waitID uuid.UUID, sel selection.
 			}
 		}
 		return out
-	case KindTimer:
+	case apigen.WaitSubjectKindTimer.String():
 		return nil
 	}
 	refs := []string{subject.Ref}
@@ -1662,7 +1662,7 @@ func (s *Service) replayed(ctx context.Context, waitID uuid.UUID, sel selection.
 
 func (s *Service) isOpen(ctx context.Context, id uuid.UUID) bool {
 	w, err := s.q.GetWait(ctx, id)
-	return err == nil && w.State == store.WaitOpen
+	return err == nil && w.State == apigen.AgentWaitStateOpen.String()
 }
 
 // --- the subject's lookup (epic qits-1681) ------------------------------------------------
@@ -1685,7 +1685,7 @@ func (s *Service) resolveSubject(ctx context.Context, waitID uuid.UUID, asked ti
 
 func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked time.Time) bool {
 	w, err := s.q.GetWait(ctx, waitID)
-	if err != nil || w.State != store.WaitOpen {
+	if err != nil || w.State != apigen.AgentWaitStateOpen.String() {
 		return false
 	}
 	if w.SubjectResolvedAt != nil && !w.SubjectResolvedAt.Before(asked) {
@@ -1700,7 +1700,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	if found == nil && rerr == nil {
 		return false
 	}
-	if kind == KindBranch && rerr == nil {
+	if kind == apigen.WaitSubjectKindBranch.String() && rerr == nil {
 		sel, _ := storedSelection(w.Selection)
 		found, rerr = s.knowRepositories(ctx, sel, found)
 	}
@@ -1716,7 +1716,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		c := &closing{}
 		err := s.tx(ctx, func(q *store.Queries) error {
 			w, err := q.LockWait(ctx, waitID)
-			if isNoRows(err) || (err == nil && w.State != store.WaitOpen) {
+			if isNoRows(err) || (err == nil && w.State != apigen.AgentWaitStateOpen.String()) {
 				return nil
 			}
 			if err != nil {
@@ -1744,7 +1744,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	c := &closing{}
 	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWait(ctx, waitID)
-		if isNoRows(err) || (err == nil && w.State != store.WaitOpen) {
+		if isNoRows(err) || (err == nil && w.State != apigen.AgentWaitStateOpen.String()) {
 			return nil
 		}
 		if err != nil {
@@ -1753,7 +1753,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		sel, _ := storedSelection(w.Selection)
 		read, meets := *found, stateMeets(sel, found.State)
 		var met []Delivery
-		if kind == KindBranch && found.Branch != nil {
+		if kind == apigen.WaitSubjectKindBranch.String() && found.Branch != nil {
 			read, met = BranchReading(sel, found.Branch)
 			meets = len(met) > 0
 		}
@@ -1773,7 +1773,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		} else {
 			broke = nil
 			reached = reached && !staleLookup(w, kind, before)
-			if reached && kind == KindBranch {
+			if reached && kind == apigen.WaitSubjectKindBranch.String() {
 				// The same state may be recorded from another repository, by a version before qits-5122.
 				w.SubjectStateAt = microsPtr(read.StateAt)
 			}
@@ -1817,7 +1817,7 @@ func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, n
 	w.SubjectExpectedBy = microsPtr(r.ExpectedBy)
 	w.SubjectResolvedAt = ptr(micros(now))
 	w.SubjectError = nil
-	if kind == KindComments || r.State == "" {
+	if kind == apigen.WaitSubjectKindComments.String() || r.State == "" {
 		return nil
 	}
 	at := microsPtr(r.StateAt)
@@ -1842,7 +1842,7 @@ func microsPtr(t *time.Time) *time.Time {
 // reachedTarget tells whether a lookup put the subject in one of its target
 // states.
 func reachedTarget(w store.AgentWait, kind string, r Resolved) bool {
-	if kind == KindComments || r.State == "" || w.SubjectState == nil || r.State != *w.SubjectState {
+	if kind == apigen.WaitSubjectKindComments.String() || r.State == "" || w.SubjectState == nil || r.State != *w.SubjectState {
 		return false
 	}
 	targets := targetStatesOf(w.TargetStates)
@@ -1856,7 +1856,7 @@ func breaks(w store.AgentWait, kind string, r Resolved, now time.Time) *Broken {
 		targets = []string{}
 	}
 	name := subjectName(w, kind)
-	if kind == KindBranch && r.Branch != nil {
+	if kind == apigen.WaitSubjectKindBranch.String() && r.Branch != nil {
 		if r.State != "" && r.State != deref(w.SubjectState) {
 			return nil
 		}
@@ -2070,7 +2070,7 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 	if err != nil {
 		return nil, err
 	}
-	if found.Kind != store.KindStanding && found.Kind != store.KindAdhoc {
+	if found.Kind != apigen.AgentKindStanding.String() && found.Kind != apigen.AgentKindAdhoc.String() {
 		return nil, nil
 	}
 	a, err := q.LockAgent(ctx, found.ID)
@@ -2080,7 +2080,7 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 	if err != nil {
 		return nil, err
 	}
-	if a.State != store.AgentActive {
+	if a.State != apigen.AgentStateActive.String() {
 		return nil, nil
 	}
 	if sourceEventID != nil && *sourceEventID != uuid.Nil {
@@ -2105,7 +2105,7 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 
 func projectAgentClosedTurn(w store.AgentWait) string {
 	item := deref(w.WorkQualifiedID)
-	if w.State == store.WaitMatched {
+	if w.State == apigen.AgentWaitStateMatched.String() {
 		what := " matched on lookup"
 		if w.MatchedEventID != nil {
 			what = " matched " + deref(w.EventName) + " " + *w.MatchedEventID
@@ -2121,13 +2121,13 @@ func projectAgentClosedTurn(w store.AgentWait) string {
 		}
 		return `(wait "` + w.Label + `" for ` + item + what + tail
 	}
-	if w.State == store.WaitTimedOut {
+	if w.State == apigen.AgentWaitStateTimedOut.String() {
 		if w.EventName == nil {
 			return `(timer "` + w.Label + `" for ` + item + ` is up)`
 		}
 		return `(wait "` + w.Label + `" for ` + item + ` timed out)`
 	}
-	if w.State == store.WaitBroken {
+	if w.State == apigen.AgentWaitStateBroken.String() {
 		return `(wait "` + w.Label + `" for ` + item + ` broke: ` + deref(w.BrokenReason) + `)`
 	}
 	return ""

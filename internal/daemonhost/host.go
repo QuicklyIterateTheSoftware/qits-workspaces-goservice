@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -105,7 +106,7 @@ func (h *Host) dialBack(ctx context.Context, workspaceID int64) (DialBack, error
 		return DialBack{}, err
 	}
 	subject := ""
-	if w.Status == store.WorkspaceActive {
+	if w.Status == apigen.WorkspaceStatusActive.String() {
 		subject = BoundSubjectOf(w)
 	}
 	if w.Adhoc {
@@ -115,7 +116,7 @@ func (h *Host) dialBack(ctx context.Context, workspaceID int64) (DialBack, error
 		}
 		return DialBack{TokenBound: true, BoundSubject: subject, Bearer: own}, nil
 	}
-	if w.Status != store.WorkspaceActive || strings.TrimSpace(daemonproto.V(w.CommissionedTokenID)) == "" {
+	if w.Status != apigen.WorkspaceStatusActive.String() || strings.TrimSpace(daemonproto.V(w.CommissionedTokenID)) == "" {
 		return DialBack{Bearer: h.token}, nil
 	}
 	return DialBack{TokenBound: true, BoundSubject: subject, Bearer: h.token}, nil

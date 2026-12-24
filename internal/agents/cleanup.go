@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -43,7 +44,7 @@ func (s *Service) obsoleteDropped(ctx context.Context) {
 			if holdsNoItem(a) {
 				continue
 			}
-			a.State, a.ObsoleteAt = store.AgentObsolete, &now
+			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
 			if err := update(ctx, q, a); err != nil {
 				return err
 			}
@@ -96,13 +97,13 @@ func (s *Service) stillWorks(ctx context.Context, q *store.Queries, a store.Agen
 	if a.PendingText != nil {
 		return true
 	}
-	if a.RunState != store.RunRunning || a.WorkspaceID == nil {
+	if a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil {
 		return false
 	}
 	if st, known := s.activity.reportedOf(a); known {
 		// Not waiting on its row: it took a message and its prompt's frame is
 		// still to come. repairStaleIdle ends that when none comes.
-		return st == ActivityBusy || (st != ActivityEnded && a.WaitingSince == nil)
+		return st == apigen.AgentActivityStateBusy.String() || (st != apigen.AgentActivityStateEnded.String() && a.WaitingSince == nil)
 	}
 	// Its daemon has not said what it does, as after a restart of this
 	// service. The row knows whether its turn ended.
@@ -116,7 +117,7 @@ func (s *Service) stillWorks(ctx context.Context, q *store.Queries, a store.Agen
 	if err != nil {
 		return !isNoRows(err)
 	}
-	return w.Status == store.WorkspaceActive && w.RuntimeStatus == store.RuntimeRunning
+	return w.Status == apigen.WorkspaceStatusActive.String() && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()
 }
 
 // obsoleteReleasedClosed: an ACTIVE agent whose item is VERIFIED or DONE is
@@ -139,11 +140,11 @@ func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
 			if err != nil {
 				return err
 			}
-			if !found || a.State != store.AgentActive || a.BranchConsumedAt == nil || !isReleasedClosing(a.EntityStatus) ||
+			if !found || a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt == nil || !isReleasedClosing(a.EntityStatus) ||
 				s.stillWorks(ctx, q, a) {
 				continue
 			}
-			a.State, a.ObsoleteAt = store.AgentObsolete, &now
+			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
 			if err := update(ctx, q, a); err != nil {
 				return err
 			}
@@ -212,11 +213,11 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		var event *Obsolete
 		err = s.tx(ctx, func(q *store.Queries) error {
 			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || holdsNoItem(a) || a.State != store.AgentActive || a.BranchConsumedAt != nil ||
+			if err != nil || !found || holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt != nil ||
 				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) || s.stillWorks(ctx, q, a) {
 				return err
 			}
-			a.State, a.ObsoleteAt = store.AgentObsolete, ptr(s.now())
+			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), ptr(s.now())
 			event = &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
 				repository: a.Repository().Key(), item: a.Item()}
@@ -304,7 +305,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		s.warn("cleanup", err)
 		return
 	}
-	if w == nil || w.Status != store.WorkspaceActive {
+	if w == nil || w.Status != apigen.WorkspaceStatusActive.String() {
 		s.markRemoved(ctx, a.ID, RemovedObsoleteWorkspaceGone, false, "obsolete, and its workspace is gone", "")
 		return
 	}
@@ -321,16 +322,16 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		s.skip(ctx, a, DeferredRecentlyActive, "it was active within "+javaDuration(s.Settings.CleanupIdle), false)
 		return
 	}
-	if a.PendingText != nil && a.RunState != store.RunStopped {
+	if a.PendingText != nil && a.RunState != apigen.AgentRunStateStopped.String() {
 		s.skip(ctx, a, DeferredTurnPending, "a turn is still to be said to it", false)
 		return
 	}
-	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy {
+	if st, ok := s.activity.stateOf(a); ok && st == apigen.AgentActivityStateBusy.String() {
 		s.skip(ctx, a, DeferredHarnessBusy, "its harness is busy with a turn", false)
 		return
 	}
 	if !s.daemonLive(w.ID) {
-		if w.RuntimeStatus == store.RuntimeFailed {
+		if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 			s.cleanUpOnFailedSlot(ctx, a, *w)
 			return
 		}
@@ -378,7 +379,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 			return
 		}
 	}
-	if a.RunState == store.RunStopped {
+	if a.RunState == apigen.AgentRunStateStopped.String() {
 		s.skip(ctx, a, DeferredLeftoverWorkStopped, "it holds leftover work and is stopped, so it cannot be prompted: "+
 			describe(check)+" ("+whereItsWorkIs(a, w.ID)+")", false)
 		return
@@ -419,7 +420,7 @@ const cleanupStoppedBy = "the cleanup sweep"
 // keeps running.
 func (s *Service) deferIdle(ctx context.Context, a store.AgentWorktree, idleBefore time.Time, reason, detail string, warn bool) {
 	s.skip(ctx, a, reason, detail, warn)
-	if a.RunState != store.RunRunning {
+	if a.RunState != apigen.AgentRunStateRunning.String() {
 		return
 	}
 	stopped, err := s.stopWhen(ctx, a.ID, cleanupStoppedBy, func(row store.AgentWorktree) bool {
@@ -437,14 +438,14 @@ func (s *Service) deferIdle(ctx context.Context, a store.AgentWorktree, idleBefo
 // idleObsolete: an OBSOLETE, RUNNING agent with no turn to hear, no busy
 // harness (background work counts as busy) and no activity since idleBefore.
 func (s *Service) idleObsolete(a store.AgentWorktree, idleBefore time.Time) bool {
-	if a.State != store.AgentObsolete || holdsNoItem(a) || a.RunState != store.RunRunning || a.PendingText != nil {
+	if a.State != apigen.AgentStateObsolete.String() || holdsNoItem(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.PendingText != nil {
 		return false
 	}
 	if a.LastActivityAt != nil && a.LastActivityAt.After(idleBefore) {
 		return false
 	}
 	st, ok := s.activity.reportedOf(a)
-	return !ok || st != ActivityBusy
+	return !ok || st != apigen.AgentActivityStateBusy.String()
 }
 
 // skip says why the sweep left an OBSOLETE agent alone, once per agent and
@@ -576,7 +577,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 }
 
 func (s *Service) onlyStoppedOrFinishedAgents(ctx context.Context, w store.Workspace) bool {
-	if w.RuntimeStatus != store.RuntimeQueued && w.RuntimeStatus != store.RuntimeProvisioning && w.RuntimeStatus != store.RuntimeRunning {
+	if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		return false
 	}
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
@@ -584,7 +585,7 @@ func (s *Service) onlyStoppedOrFinishedAgents(ctx context.Context, w store.Works
 		return false
 	}
 	for _, a := range live {
-		if !(a.State == store.AgentActive && a.RunState == store.RunStopped) && !s.finishedAndIdle(a) {
+		if !(a.State == apigen.AgentStateActive.String() && a.RunState == apigen.AgentRunStateStopped.String()) && !s.finishedAndIdle(a) {
 			return false
 		}
 	}
@@ -594,14 +595,14 @@ func (s *Service) onlyStoppedOrFinishedAgents(ctx context.Context, w store.Works
 // finishedAndIdle: an OBSOLETE agent, or one whose item is closed, with no
 // turn to hear and nothing running, needs no container (qits-3965).
 func (s *Service) finishedAndIdle(a store.AgentWorktree) bool {
-	if a.State != store.AgentObsolete && !(a.State == store.AgentActive && isClosed(a.EntityStatus)) {
+	if a.State != apigen.AgentStateObsolete.String() && !(a.State == apigen.AgentStateActive.String() && isClosed(a.EntityStatus)) {
 		return false
 	}
-	if a.RunState != store.RunStopped {
+	if a.RunState != apigen.AgentRunStateStopped.String() {
 		return false
 	}
 	st, ok := s.activity.stateOf(a)
-	return !ok || st != ActivityBusy
+	return !ok || st != apigen.AgentActivityStateBusy.String()
 }
 
 // removeEmptyWorkspaces: a slot with no live agent goes (D2), unless a queued
@@ -634,7 +635,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		}
 		live := false
 		for _, a := range all {
-			if a.State != store.AgentRemoved {
+			if a.State != apigen.AgentStateRemoved.String() {
 				live = true
 			}
 		}

@@ -160,7 +160,7 @@ func (s *server) slot(t *testing.T) store.Workspace {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.WorkspaceID, w.RuntimeStatus = fmt.Sprintf("ws-%d", w.ID), store.RuntimeRunning
+	w.WorkspaceID, w.RuntimeStatus = fmt.Sprintf("ws-%d", w.ID), apigen.WorkspaceRuntimeStatusRunning.String()
 	s.env.Row(t, w)
 	return w
 }
@@ -202,7 +202,7 @@ var states = map[string]func(t *testing.T, s *server){
 		s.agent(t, agentID)
 		b, _ := base64.StdEncoding.DecodeString(onePixelPNG)
 		if _, err := store.New(s.env.Service.DB).InsertPromptAttachment(t.Context(), store.InsertPromptAttachmentParams{ID: attachmentID,
-			AgentID: agentID, MimeType: "image/png", Label: "Pasted image 1", Source: store.AttachmentPaste, Bytes: b, CreatedAt: time.Now()}); err != nil {
+			AgentID: agentID, MimeType: "image/png", Label: "Pasted image 1", Source: apigen.PromptAttachmentSourcePaste.String(), Bytes: b, CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	},
@@ -210,9 +210,9 @@ var states = map[string]func(t *testing.T, s *server){
 		w := s.slot(t)
 		s.env.Agent(t, agentID, w.ID, entity, false)
 		s.exec(t, `update workspace set status = $2, resolved_at = now(), runtime_status = $3 where id = $1`,
-			w.ID, store.WorkspaceAbandoned, store.RuntimeStopped)
+			w.ID, apigen.WorkspaceStatusAbandoned.String(), apigen.WorkspaceRuntimeStatusStopped.String())
 		s.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
-			agentID, store.AgentRemoved, store.RunStopped)
+			agentID, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String())
 		branch := "ticket/" + entity
 		turn := func(typ, text, at string) string {
 			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`
@@ -403,7 +403,7 @@ func TestDeleteIsIdempotentAndTakesTheAttachmentsWithIt(t *testing.T) {
 func TestAnUnknownOrRemovedAgentIs404OnEveryVerb(t *testing.T) {
 	s := start(t)
 	removed := s.agent(t, uuid.New())
-	s.exec(t, `update agent_worktree set state = $2 where id = $1`, removed, store.AgentRemoved)
+	s.exec(t, `update agent_worktree set state = $2 where id = $1`, removed, apigen.AgentStateRemoved.String())
 	for _, id := range []string{"00000000-0000-4000-8000-00000000dead", removed.String()} {
 		for _, r := range []struct {
 			method, path string
@@ -758,9 +758,9 @@ func TestSessionsAreReadOnlyWithinTheCallersProject(t *testing.T) {
 
 	// Removed and resolved: the same answers.
 	s.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
-		agentID, store.AgentRemoved, store.RunStopped)
+		agentID, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String())
 	s.exec(t, `update workspace set status = $2, resolved_at = now(), runtime_status = $3 where id = $1`,
-		w.ID, store.WorkspaceAbandoned, store.RuntimeStopped)
+		w.ID, apigen.WorkspaceStatusAbandoned.String(), apigen.WorkspaceRuntimeStatusStopped.String())
 	check(t)
 
 	// An unknown id is 404 whoever asks, and so is a session nobody holds.
@@ -813,7 +813,7 @@ func TestAProjectAgentsOwnProjectDecides(t *testing.T) {
 		t.Helper()
 		if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: id, RepositoryID: otherRepo,
 			ProjectID: &project, ProjectSlug: text("p"), AgentName: &name, Surface: text("project.agent"), TokenKind: text("named-agent"),
-			TokenContext: &name, Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: time.Now()}); err != nil {
+			TokenContext: &name, Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		s.exec(t, `update agent_worktree set workspace_id = $2 where id = $1`, id, w.ID)

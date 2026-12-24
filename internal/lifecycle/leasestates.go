@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -85,7 +86,7 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 		if err != nil {
 			return err
 		}
-		if row.Status == store.WorkspaceActive {
+		if row.Status == apigen.WorkspaceStatusActive.String() {
 			a = s.applyToActive(row, l)
 		} else {
 			a = applyToResolved(row, l)
@@ -120,7 +121,7 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 }
 
 func live(status string) bool {
-	return status == store.RuntimeQueued || status == store.RuntimeProvisioning || status == store.RuntimeRunning
+	return status == apigen.WorkspaceRuntimeStatusQueued.String() || status == apigen.WorkspaceRuntimeStatusProvisioning.String() || status == apigen.WorkspaceRuntimeStatusRunning.String()
 }
 
 func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
@@ -145,26 +146,26 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 	s.mu.Unlock()
 	switch l.State {
 	case leases.StateQueued:
-		if was == store.RuntimeQueued {
+		if was == apigen.WorkspaceRuntimeStatusQueued.String() {
 			row.RuntimeError = truncated(l.Detail)
 		}
 	case leases.StateGranted:
 		if target != nil {
 			row.TargetID = target
 		}
-		if was == store.RuntimeQueued {
-			row.RuntimeStatus = store.RuntimeProvisioning
+		if was == apigen.WorkspaceRuntimeStatusQueued.String() {
+			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
 			row.QueuedAt = nil
 			a.follow = followGranted
-		} else if was == store.RuntimeProvisioning && !awaiting {
+		} else if was == apigen.WorkspaceRuntimeStatusProvisioning.String() && !awaiting {
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
 		}
 	case leases.StateRunning:
 		if target != nil {
 			row.TargetID = target
 		}
-		if (was == store.RuntimeQueued || was == store.RuntimeProvisioning) && !awaiting {
+		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
 			row.QueuedAt = nil
 			s.mu.Lock()
 			wasExpected := s.expected[l.ID]
@@ -174,11 +175,11 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			}
 			s.mu.Unlock()
 			if wasExpected {
-				row.RuntimeStatus = store.RuntimeProvisioning
+				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
 				row.RuntimeError = nil
 				a.follow = followAwaitDaemon
 			} else {
-				row.RuntimeStatus = store.RuntimeRunning
+				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
 				row.RuntimeError = nil
 				a.follow = followStarted
 			}
@@ -187,7 +188,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		a.token = clearToken(&row)
 		a.endLease = true
 		if isLive {
-			row.RuntimeStatus = store.RuntimeStopped
+			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 			row.QueuedAt = nil
 			a.follow = followStopped
 		}
@@ -199,7 +200,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			if detail == "" {
 				detail = "the target could not start the workspace"
 			}
-			row.RuntimeStatus = store.RuntimeFailed
+			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusFailed.String()
 			row.RuntimeError = truncated(detail)
 			row.QueuedAt = nil
 			a.follow = followFailed
@@ -209,7 +210,7 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		row.LeaseID = nil
 		row.TargetID = nil
 		if isLive {
-			row.RuntimeStatus = store.RuntimeStopped
+			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 			row.QueuedAt = nil
 			a.follow = followStopped
 		}
@@ -352,9 +353,9 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 	if ctx.Err() != nil {
 		return
 	}
-	to := store.RuntimeRunning
+	to := apigen.WorkspaceRuntimeStatusRunning.String()
 	if errText != "" {
-		to = store.RuntimeFailed
+		to = apigen.WorkspaceRuntimeStatusFailed.String()
 		s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	}
 	id, err := uuid.Parse(leaseID)
@@ -370,7 +371,7 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 		if err != nil {
 			return err
 		}
-		if row.ID != rowID || row.Status != store.WorkspaceActive || row.RuntimeStatus != store.RuntimeProvisioning {
+		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			return nil
 		}
 		row.RuntimeStatus = to
@@ -550,7 +551,7 @@ func (s *Service) purgeQuietly(ctx context.Context, rowID int64) {
 }
 
 func endReason(row store.Workspace, l leases.Lease) string {
-	if row.Status != store.WorkspaceActive {
+	if row.Status != apigen.WorkspaceStatusActive.String() {
 		return releasedReason
 	}
 	if l.State == leases.StateExited {

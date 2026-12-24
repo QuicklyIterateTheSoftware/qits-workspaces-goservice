@@ -92,10 +92,6 @@ func (s *Service) q() *store.Queries { return store.New(s.DB) }
 
 // --- refusals ---
 
-// Reason is the reason of an integrate refusal (Java
-// IntegrateConflictException.Reason).
-const ReasonReleaseRequired = "RELEASE_REQUIRED"
-
 // Refusal is an answer other than 200: its status and the body
 // {message, code, reason}.
 type Refusal struct {
@@ -304,7 +300,7 @@ func (s *Service) Merge(ctx context.Context, repoID, source, target, result stri
 		return MergeResult{}, badRequest("Cannot integrate '%s' into itself", source)
 	}
 	if defaultMain(repo) == resolved {
-		return MergeResult{}, &Refusal{Status: http.StatusConflict, Reason: ReasonReleaseRequired,
+		return MergeResult{}, &Refusal{Status: http.StatusConflict, Reason: apigen.ReasonReleaseRequired.String(),
 			Message: "'" + resolved + "' is the repository's default branch and is written by the release flow alone. Ask" +
 				" qits-projects for a release request naming this branch; it lands the release as a tag and merges the" +
 				" default branch once the deployment is live."}
@@ -603,7 +599,7 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	marked, open := []string{}, []string{}
 	var obsolete []store.AgentWorktree
 	for _, a := range rows {
-		if a.State == store.AgentObsolete && isClosed(a.EntityStatus) {
+		if a.State == apigen.AgentStateObsolete.String() && isClosed(a.EntityStatus) {
 			marked = append(marked, a.ID.String())
 			obsolete = append(obsolete, a)
 		} else {

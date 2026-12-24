@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -109,7 +110,7 @@ func TestAStatementWithAnotherProjectsSlugIsRefused(t *testing.T) {
 	e.want(wantDesk())
 	theirs, err := e.q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "other", ProjectID: ptr(uuid.NewString()),
 		ProjectSlug: ptr("ledger"), AgentName: ptr("desk"), Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr("x"),
-		Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: time.Now()})
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestAStatementWithAnotherProjectsSlugIsRefused(t *testing.T) {
 		}
 	}
 	mine, err := e.svc.ProjectAgentsOf(t.Context(), projectID)
-	if err != nil || len(mine) != 1 || e.row(theirs.ID.String()).State != store.AgentActive {
+	if err != nil || len(mine) != 1 || e.row(theirs.ID.String()).State != apigen.AgentStateActive.String() {
 		t.Errorf("left are %+v %v, and theirs is %s", mine, err, e.row(theirs.ID.String()).State)
 	}
 }

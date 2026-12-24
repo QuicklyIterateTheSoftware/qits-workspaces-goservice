@@ -30,6 +30,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -406,7 +407,7 @@ func holdsToken(a store.AgentWorktree) bool {
 }
 
 func halted(a store.AgentWorktree) bool {
-	return a.RunState == store.RunStopped || a.State == store.AgentRemoved
+	return a.RunState == apigen.AgentRunStateStopped.String() || a.State == apigen.AgentStateRemoved.String()
 }
 
 // mayHoldWorktree is Java AgentWorktreeGuard.mayHoldWorktree: whether the
@@ -427,9 +428,9 @@ func unplaced(a *store.AgentWorktree) {
 // (resumeState): queued now, or placed now in its slot.
 func (s *Service) resumedAt(a *store.AgentWorktree) {
 	switch a.RunState {
-	case store.RunQueued:
+	case apigen.AgentRunStateQueued.String():
 		a.QueuedAt = ptr(s.now())
-	case store.RunRunning:
+	case apigen.AgentRunStateRunning.String():
 		placedIfNot(a, s.now())
 	}
 }

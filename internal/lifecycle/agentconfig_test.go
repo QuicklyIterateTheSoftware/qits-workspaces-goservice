@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -210,7 +211,7 @@ func TestReapTokensReapsOrphanProjectAgentTokensOnly(t *testing.T) {
 	now := time.Now().Truncate(time.Microsecond)
 	held, err := q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: lt.RepoID, ProjectID: ptrTo(lt.ProjectID), ProjectSlug: ptrTo("qits"),
-		AgentName: ptrTo("developer"), Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		AgentName: ptrTo("developer"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
 		t.Fatal(err)

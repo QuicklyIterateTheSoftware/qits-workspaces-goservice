@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -278,7 +279,7 @@ func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEven
 	queued := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, agentID)
-		if err != nil || !found || a.State != store.AgentActive || !may(a) {
+		if err != nil || !found || a.State != apigen.AgentStateActive.String() || !may(a) {
 			return err
 		}
 		if sourceEventID != "" {
@@ -299,7 +300,7 @@ func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEven
 	if err != nil || !queued {
 		return false, err
 	}
-	if row.RunState != store.RunStopped {
+	if row.RunState != apigen.AgentRunStateStopped.String() {
 		s.bringUp(ctx, row)
 		s.Kick()
 	}
@@ -445,7 +446,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	who := standingActor(e.ChangedByName, e.ChangedBy)
 	for _, agentID := range order {
 		agent, found, err := s.getAgent(ctx, agentID)
-		if err != nil || !found || agent.State != store.AgentActive || !isNamed(agent) {
+		if err != nil || !found || agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
 			continue
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -622,7 +623,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 					store.FindLatestStandingClaimByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 				if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
 					agent, found, err := s.getAgent(ctx, last.AgentID)
-					if err == nil && found && agent.State == store.AgentActive && isNamed(agent) {
+					if err == nil && found && agent.State == apigen.AgentStateActive.String() && isNamed(agent) {
 						_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 							ID:          uuid.Must(uuid.NewV7()),
 							AgentID:     last.AgentID,
@@ -649,7 +650,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 		who := standingActor(ent.ChangedByName, ent.ChangedBy)
 		for _, agentID := range order {
 			agent, found, err := s.getAgent(ctx, agentID)
-			if err != nil || !found || agent.State != store.AgentActive || !isNamed(agent) {
+			if err != nil || !found || agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
 				continue
 			}
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
@@ -700,7 +701,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 	who := commentWho(e)
 	told := map[uuid.UUID]bool{}
 	tell := func(agent store.AgentWorktree, qid string) error {
-		if agent.State != store.AgentActive || !isNamed(agent) || told[agent.ID] {
+		if agent.State != apigen.AgentStateActive.String() || !isNamed(agent) || told[agent.ID] {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -795,7 +796,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		return err
 	}
 	tell := func(agent store.AgentWorktree, why string) error {
-		if agent.State != store.AgentActive || !isNamed(agent) {
+		if agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {

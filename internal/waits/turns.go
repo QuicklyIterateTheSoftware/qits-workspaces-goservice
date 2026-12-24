@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -30,7 +31,7 @@ func javaNullable(s *string) string {
 }
 
 func isTimer(w store.AgentWait) bool {
-	return w.EventName == nil || deref(w.SubjectKind) == KindTimer
+	return w.EventName == nil || deref(w.SubjectKind) == apigen.WaitSubjectKindTimer.String()
 }
 
 // calledBy is how a turn names a wait: its label and, for an agent's, the item

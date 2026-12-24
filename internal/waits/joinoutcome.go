@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -44,7 +45,7 @@ func account(ctx context.Context, q *store.Queries, waitID uuid.UUID, join *bran
 // answersForJoins tells whether a wait may answer for a join: a desk adds no
 // branch.
 func answersForJoins(w store.AgentWait) bool {
-	return KindOf(w.SubjectKind) == KindBranch && !w.IsDesk()
+	return KindOf(w.SubjectKind) == apigen.WaitSubjectKindBranch.String() && !w.IsDesk()
 }
 
 // joinsOf are the times the wait accounts for its branch's delivery from, per
@@ -100,7 +101,7 @@ func deliveryOfJoin(ctx context.Context, q *store.Queries, w store.AgentWait, se
 	for _, d := range BranchRows(subjectOfWait(w), b) {
 		switch {
 		case !after(joins, d.Repository, d.ChangedAt) || !mayBeOf(sel, d):
-		case IsStaleOutcome(KindBranch, d.Step) && slices.Contains(targets, d.Step):
+		case IsStaleOutcome(apigen.WaitSubjectKindBranch.String(), d.Step) && slices.Contains(targets, d.Step):
 			broke = &d // the newest: the rows are oldest first
 		case d.Step == stepJoined || d.Step == stepMoved:
 			if err := account(ctx, q, w.ID, &branchJoin{d.Repository, *d.ChangedAt}); err != nil {
@@ -162,7 +163,7 @@ func (s *Service) answerForJoin(ctx context.Context, w *store.AgentWait, join br
 	open := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := q.LockWait(ctx, w.ID)
-		if isNoRows(err) || (err == nil && row.State != store.WaitOpen) {
+		if isNoRows(err) || (err == nil && row.State != apigen.AgentWaitStateOpen.String()) {
 			return nil
 		}
 		if err != nil {

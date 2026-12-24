@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -56,7 +57,7 @@ func (e *env) wantedUp(list ...agents.ProjectAgent) (map[string]agents.ProjectAg
 func TestAProjectStatesItsAgentsAndTheyKeepTheirSession(t *testing.T) {
 	e := newEnv(t)
 	first := e.want(wantDesk())["desk"]
-	if first.RunState.String() != store.RunQueued || deref(first.SessionID) != "session-of-the-desk" {
+	if first.RunState.String() != apigen.AgentRunStateQueued.String() || deref(first.SessionID) != "session-of-the-desk" {
 		t.Fatalf("a new desk reads %+v", first)
 	}
 	// Said again, it is the same agent, and its session is not reset by what the project says.
@@ -74,10 +75,10 @@ func TestRemovingOneProjectAgentLeavesTheOthersRunning(t *testing.T) {
 	token := *e.row(room.AgentID).CommissionedTokenID
 
 	left := e.want(wantDesk())
-	if len(left) != 1 || left["desk"].AgentID != up["desk"].AgentID || left["desk"].RunState.String() != store.RunRunning {
+	if len(left) != 1 || left["desk"].AgentID != up["desk"].AgentID || left["desk"].RunState.String() != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("left are %+v", left)
 	}
-	if gone := e.row(room.AgentID); gone.State != store.AgentRemoved || gone.CommissionedToken != nil {
+	if gone := e.row(room.AgentID); gone.State != apigen.AgentStateRemoved.String() || gone.CommissionedToken != nil {
 		t.Fatalf("the refinement session reads %s, token kept %v", gone.State, gone.CommissionedToken != nil)
 	}
 	if !slices.Contains(e.tokens.deletedIDs(), token) {
@@ -99,7 +100,7 @@ func TestAProjectAgentWhoseTokenKindChangesLosesTheOldToken(t *testing.T) {
 	e.want(delivering)
 	e.pass()
 	now := e.row(id)
-	if deref(now.CommissionedTokenSubject) != "tok-desk-delivery-"+projectID || now.State != store.AgentActive {
+	if deref(now.CommissionedTokenSubject) != "tok-desk-delivery-"+projectID || now.State != apigen.AgentStateActive.String() {
 		t.Fatalf("the desk runs as %q", deref(now.CommissionedTokenSubject))
 	}
 	if !slices.Contains(e.tokens.deletedIDs(), *old.CommissionedTokenID) {
@@ -132,8 +133,8 @@ func TestAProjectAgentIsTheSameByEitherIDOfItsProjectAndItem(t *testing.T) {
 			e.pass()
 			for agent, was := range up {
 				before, now := was, e.row(was.AgentID)
-				if now.CommissionedTokenID == nil || slices.Contains(e.tokens.deletedIDs(), *now.CommissionedTokenID) || now.RunState != store.RunRunning ||
-					before.RunState.String() != store.RunRunning {
+				if now.CommissionedTokenID == nil || slices.Contains(e.tokens.deletedIDs(), *now.CommissionedTokenID) || now.RunState != apigen.AgentRunStateRunning.String() ||
+					before.RunState.String() != apigen.AgentRunStateRunning.String() {
 					t.Errorf("%s: %s with token %v", agent, now.RunState, deref(now.CommissionedTokenID))
 				}
 			}
@@ -181,10 +182,10 @@ func TestAProjectAgentIsStoppedAndStartedAsItsProjectSays(t *testing.T) {
 	up, _ := e.wantedUp(wantDesk(), wantRoom())
 	parked := wantRoom()
 	parked.State = "STOPPED"
-	if got := e.want(wantDesk(), parked); got["refinement-qits-9"].RunState.String() != store.RunStopped || got["desk"].RunState.String() != store.RunRunning {
+	if got := e.want(wantDesk(), parked); got["refinement-qits-9"].RunState.String() != apigen.AgentRunStateStopped.String() || got["desk"].RunState.String() != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("read %+v", got)
 	}
-	if got := e.want(wantDesk(), wantRoom())["refinement-qits-9"]; got.RunState.String() != store.RunRunning || got.AgentID != up["refinement-qits-9"].AgentID {
+	if got := e.want(wantDesk(), wantRoom())["refinement-qits-9"]; got.RunState.String() != apigen.AgentRunStateRunning.String() || got.AgentID != up["refinement-qits-9"].AgentID {
 		t.Fatalf("started again it reads %+v", got)
 	}
 }
@@ -237,7 +238,7 @@ func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 	e := newEnv(t)
 	up, slot := e.wantedUp(wantDesk())
 	id := up["desk"].AgentID
-	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+	e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
 	for _, said := range []string{"first", "second", "third"} {
 		d, err := e.svc.Deliver(context.Background(), uuid.MustParse(id), said, false, "")
 		if err != nil || d.AgentID == nil {
@@ -255,7 +256,7 @@ func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 		t.Fatalf("its project reads %+v", v)
 	}
 
-	e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
 	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"first\n\nsecond\n\nthird"}) {
 		t.Fatalf("the idle desk was told %q", turns)
 	}

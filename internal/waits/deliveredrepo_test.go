@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -35,15 +36,15 @@ func TestALookupMatchesAWaitOnlyByItsOwnRepositorysRow(t *testing.T) {
 		rows   []Delivery
 		state  string
 	}{
-		"its row":                              {joinRepo, []Delivery{delivered("qits", joinRepo, live)}, store.WaitMatched},
-		"beside another project's":             {joinRepo, []Delivery{delivered("other", joinRepo, "JOINED"), delivered("qits", joinRepo, live)}, store.WaitMatched},
-		"another project's":                    {joinRepo, []Delivery{delivered("qits", joinRepo, "JOINED"), delivered("other", joinRepo, live)}, store.WaitOpen},
-		"another project's failure":            {joinRepo, []Delivery{delivered("qits", joinRepo, "JOINED"), delivered("other", joinRepo, "FAILED")}, store.WaitOpen},
-		"a row of no known project":            {joinRepo, []Delivery{delivered("", joinRepo, live)}, store.WaitOpen},
-		"renamed, the name taken by another's": {"renamed", []Delivery{delivered("qits", "renamed", "JOINED"), delivered("qits", joinRepo, live)}, store.WaitOpen},
-		"renamed, only the other's row":        {"renamed", []Delivery{delivered("qits", joinRepo, live)}, store.WaitOpen},
-		"two rows of its name":                 {joinRepo, []Delivery{delivered("qits", joinRepo, live), delivered("qits", joinRepo, "JOINED")}, store.WaitOpen},
-		"a repository that is gone":            {"", []Delivery{delivered("qits", joinRepo, live)}, store.WaitOpen},
+		"its row":                              {joinRepo, []Delivery{delivered("qits", joinRepo, live)}, apigen.AgentWaitStateMatched.String()},
+		"beside another project's":             {joinRepo, []Delivery{delivered("other", joinRepo, "JOINED"), delivered("qits", joinRepo, live)}, apigen.AgentWaitStateMatched.String()},
+		"another project's":                    {joinRepo, []Delivery{delivered("qits", joinRepo, "JOINED"), delivered("other", joinRepo, live)}, apigen.AgentWaitStateOpen.String()},
+		"another project's failure":            {joinRepo, []Delivery{delivered("qits", joinRepo, "JOINED"), delivered("other", joinRepo, "FAILED")}, apigen.AgentWaitStateOpen.String()},
+		"a row of no known project":            {joinRepo, []Delivery{delivered("", joinRepo, live)}, apigen.AgentWaitStateOpen.String()},
+		"renamed, the name taken by another's": {"renamed", []Delivery{delivered("qits", "renamed", "JOINED"), delivered("qits", joinRepo, live)}, apigen.AgentWaitStateOpen.String()},
+		"renamed, only the other's row":        {"renamed", []Delivery{delivered("qits", joinRepo, live)}, apigen.AgentWaitStateOpen.String()},
+		"two rows of its name":                 {joinRepo, []Delivery{delivered("qits", joinRepo, live), delivered("qits", joinRepo, "JOINED")}, apigen.AgentWaitStateOpen.String()},
+		"a repository that is gone":            {"", []Delivery{delivered("qits", joinRepo, live)}, apigen.AgentWaitStateOpen.String()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -54,7 +55,7 @@ func TestALookupMatchesAWaitOnlyByItsOwnRepositorysRow(t *testing.T) {
 			e.ledger("JOINED", c.rows...)
 			row := e.lookAgain(w)
 			eq(t, row.State, c.state)
-			if c.state != store.WaitOpen {
+			if c.state != apigen.AgentWaitStateOpen.String() {
 				return
 			}
 			// Its own event reaches it all the same, and nobody else's does.
@@ -64,9 +65,9 @@ func TestALookupMatchesAWaitOnlyByItsOwnRepositorysRow(t *testing.T) {
 					`","repository":"`+joinRepo+`","branch":"`+gBranch+`","step":"LIVE"}`))(t)
 			}
 			event("theirs", "another")
-			eq(t, e.wait(w.ID).State, store.WaitOpen)
+			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 			event("its", memberRepoID)
-			eq(t, e.wait(w.ID).State, store.WaitMatched)
+			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 		})
 	}
 }
@@ -78,7 +79,7 @@ func TestALookupKnowsARepositoryNamedByItsID(t *testing.T) {
 	sel := pSel(t, BranchDeliveryChanged, on("step=LIVE", "repoId="+memberRepoID))
 	w := must(e.s.Create(e.ctx(), e.agent("w-id"), decl("x", sel, nil)))(t)
 	e.ledger("LIVE", delivered("", memberRepoID, "LIVE"))
-	eq(t, e.lookAgain(w).State, store.WaitMatched)
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateMatched.String())
 }
 
 // While the git host cannot say what the repository is called, the lookup counts as failed and is made
@@ -89,12 +90,12 @@ func TestALookupWaitsForTheGitHost(t *testing.T) {
 	e.ledger("LIVE", delivered("qits", joinRepo, "LIVE"))
 	e.repos.down = true
 	row := e.lookAgain(w)
-	eq(t, row.State, store.WaitOpen)
+	eq(t, row.State, apigen.AgentWaitStateOpen.String())
 	eq(t, deref(row.SubjectError), "The repository "+memberRepoID+" could not be read from qits-githost.")
 	e.repos.down = false
 	eq(t, e.s.resolveSubject(e.ctx(), w.ID, time.Now()), true)
 	row = e.wait(w.ID)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	eq(t, row.SubjectError == nil, true)
 }
 

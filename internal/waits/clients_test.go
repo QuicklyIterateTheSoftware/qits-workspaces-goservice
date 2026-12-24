@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 // The HTTP clients against httptest peers: Java HttpAgentWaitingReporterTest,
@@ -153,7 +155,7 @@ func TestAReleaseRequestIsReadInAnyRepository(t *testing.T) {
 		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"qualifiedId":"qits-x-rr-3",`+
 			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
 	})
-	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3")
+	got, err := r.Resolve(t.Context(), apigen.WaitSubjectKindReleaseRequest.String(), "qits-x-rr-3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,12 +174,12 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 		"/release/api/branch-deliveries":                       answer(200, `null`),
 	})
 	for _, c := range []struct{ kind, ref, want string }{
-		{KindReleaseRequest, "qa-rr-1", "qits-release answered no release request for qa-rr-1."},
-		{KindReleaseRequest, "qb-rr-1", "qits-release answered no release request for qb-rr-1."},
-		{KindReleaseRequest, "qc-rr-1", "qits-release answered no release request for qc-rr-1."},
-		{KindWorkItem, "c", "qits-projects answered no work item for c."},
-		{KindCIRun, "4", "qits-release answered no step run for 4."},
-		{KindBranch, "e", "qits-release answered no deliveries for branch e."},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "qa-rr-1", "qits-release answered no release request for qa-rr-1."},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "qb-rr-1", "qits-release answered no release request for qb-rr-1."},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "qc-rr-1", "qits-release answered no release request for qc-rr-1."},
+		{apigen.WaitSubjectKindWorkItem.String(), "c", "qits-projects answered no work item for c."},
+		{apigen.WaitSubjectKindCiRun.String(), "4", "qits-release answered no step run for 4."},
+		{apigen.WaitSubjectKindBranch.String(), "e", "qits-release answered no deliveries for branch e."},
 	} {
 		_, err := r.Resolve(t.Context(), c.kind, c.ref)
 		if err == nil || err.Error() != c.want || errors.Is(err, ErrNotFound) {
@@ -191,7 +193,7 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 func TestABranchAnswerWithoutItsDeliveriesIsNoAnswer(t *testing.T) {
 	for _, body := range []string{``, `{}`, `{"everywhere":"JOINED","deliveries":null}`} {
 		r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){"/release/api/branch-deliveries": answer(200, body)})
-		_, err := r.Resolve(t.Context(), KindBranch, "e")
+		_, err := r.Resolve(t.Context(), apigen.WaitSubjectKindBranch.String(), "e")
 		if err == nil || err.Error() != "qits-release answered no deliveries for branch e." || errors.Is(err, ErrNotFound) {
 			t.Errorf("%q: %v", body, err)
 		}
@@ -203,9 +205,9 @@ func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
 		"/projects/api/work/qits-1702": answer(200, `{"id":"u-7","qualifiedId":"qits-1702","status":"IMPLEMENTING",`+
 			`"updatedAt":"2026-10-28T09:00:00Z","archetype":"TICKET","projectId":null}`),
 	})
-	got, _ := r.Resolve(t.Context(), KindWorkItem, "qits-1702")
+	got, _ := r.Resolve(t.Context(), apigen.WaitSubjectKindWorkItem.String(), "qits-1702")
 	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", State: "IMPLEMENTING", StateAt: &rT0})
-	got, _ = r.Resolve(t.Context(), KindComments, "qits-1702")
+	got, _ = r.Resolve(t.Context(), apigen.WaitSubjectKindComments.String(), "qits-1702")
 	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702"})
 }
 
@@ -217,16 +219,16 @@ func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.
 			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z","expectedSeconds":null}}`),
 		"/release/api/projects/-/steps/13": answer(200, `{"step":{"id":13,"state":"QUEUED","queuedAt":1793178000}}`),
 	})
-	r1, err := r.Resolve(t.Context(), KindCIRun, "11")
+	r1, err := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "11")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.State, *r1.StateAt, *r1.ExpectedBy},
 		[]any{"11", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
 	pEq(t, p.all()[0].bearer, "Bearer machine")
-	r2, _ := r.Resolve(t.Context(), KindCIRun, "12")
+	r2, _ := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "12")
 	pEq(t, []time.Time{*r2.StateAt, *r2.ExpectedBy}, []time.Time{*rAt(10 * time.Minute), *rAt(2 * time.Hour)})
-	r3, _ := r.Resolve(t.Context(), KindCIRun, "13")
+	r3, _ := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "13")
 	// Jackson reads a number as epoch seconds.
 	pEq(t, []time.Time{r3.StateAt.UTC(), r3.ExpectedBy.UTC()}, []time.Time{rT0, *rAt(2 * time.Hour)})
 }
@@ -236,12 +238,12 @@ func TestAStepRunIsReadOnlyByItsNumber(t *testing.T) {
 		"/release/api/projects/-/steps/5": answer(404, `{"message":"No step run 5 here."}`),
 	})
 	for _, ref := range []string{"r-1", "00000000-0000-4000-8000-0000000000c2", "-1", "1.5"} {
-		if _, err := r.Resolve(t.Context(), KindCIRun, ref); !errors.Is(err, ErrNotFound) {
+		if _, err := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), ref); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v, want not found", ref, err)
 		}
 	}
 	pEq(t, len(p.all()), 0)
-	_, err := r.Resolve(t.Context(), KindCIRun, "5")
+	_, err := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "5")
 	if !errors.Is(err, ErrNotFound) || err.Error() != "qits-release knows no step run 5." {
 		t.Fatal(err)
 	}
@@ -273,7 +275,7 @@ func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 				`{"projectSlug":null,"repository":"qits-ci-frontend","step":"JOINED","qualifiedId":"qits-ci-frontend-rr-2","runId":null,"changedAt":"2026-10-28T09:00:05Z"}]}`
 		},
 	})
-	got, err := r.Resolve(t.Context(), KindBranch, "ticket/qits-1961")
+	got, err := r.Resolve(t.Context(), apigen.WaitSubjectKindBranch.String(), "ticket/qits-1961")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +283,7 @@ func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 	pEq(t, *got.Branch, Branch{Everywhere: "JOINED", Deliveries: []Delivery{
 		{Repository: "qits-ci-service", ProjectSlug: "qits", Step: "FAILED", QualifiedID: "qits-ci-service-rr-4", RunID: "run-9", ChangedAt: &rT0},
 		{Repository: "qits-ci-frontend", Step: "JOINED", QualifiedID: "qits-ci-frontend-rr-2", ChangedAt: rAt(5 * time.Second)}}})
-	unfollowed, err := r.Resolve(t.Context(), KindBranch, "maintenance/x")
+	unfollowed, err := r.Resolve(t.Context(), apigen.WaitSubjectKindBranch.String(), "maintenance/x")
 	if err != nil || unfollowed.Branch.Everywhere != "" || len(unfollowed.Branch.Deliveries) != 0 {
 		t.Fatal(unfollowed, err)
 	}
@@ -295,21 +297,21 @@ func TestA404ThatNamesTheSubjectIsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.
 		"/release/api/projects/-/steps/9":                          answer(404, `{"message":"No step run 9 here."}`),
 		"/projects/api/work/garbled":                               answer(200, `{"id":`),
 	})
-	_, missing := r.Resolve(t.Context(), KindCIRun, "9")
+	_, missing := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "9")
 	if missing == nil || missing.Error() != "qits-release knows no step run 9." || !errors.Is(missing, ErrNotFound) {
 		t.Fatal(missing)
 	}
-	_, refused := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3")
+	_, refused := r.Resolve(t.Context(), apigen.WaitSubjectKindReleaseRequest.String(), "qits-x-rr-3")
 	if refused == nil || refused.Error() != "qits-release answered 503 for the release request qits-x-rr-3." || errors.Is(refused, ErrNotFound) {
 		t.Fatal(refused)
 	}
-	_, garbled := r.Resolve(t.Context(), KindWorkItem, "garbled")
+	_, garbled := r.Resolve(t.Context(), apigen.WaitSubjectKindWorkItem.String(), "garbled")
 	if garbled == nil || !strings.HasPrefix(garbled.Error(), "qits-projects did not answer for the work item garbled: ") || errors.Is(garbled, ErrNotFound) {
 		t.Fatal(garbled)
 	}
 	slow := servePeer(t, func(q *http.Request) (int, string) { <-q.Context().Done(); return 200, "" })
 	timed := &HTTPResolver{ProjectsURL: slow.URL, HTTP: &http.Client{Timeout: 50 * time.Millisecond}}
-	_, timeout := timed.Resolve(t.Context(), KindWorkItem, "qits-1702")
+	_, timeout := timed.Resolve(t.Context(), apigen.WaitSubjectKindWorkItem.String(), "qits-1702")
 	if timeout == nil || !strings.HasPrefix(timeout.Error(), "qits-projects did not answer for the work item qits-1702: ") || errors.Is(timeout, ErrNotFound) {
 		t.Fatal(timeout)
 	}
@@ -319,12 +321,12 @@ func TestA404ThatNamesTheSubjectIsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.
 // and qits-release answer with; any other 404 is a failure, asked again (qits-4382).
 func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 	for _, c := range []struct{ kind, ref, path, gone, code string }{
-		{KindWorkItem, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
-		{KindComments, "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
-		{KindReleaseRequest, "qx-rr-3", "/release/api/repositories/-/release-requests/qx-rr-3", "No release request qx-rr-3.", "NO_SUCH_RELEASE_REQUEST"},
-		{KindCIRun, "9", "/release/api/projects/-/steps/9", "No step run 9 here.", "NO_SUCH_STEP_RUN"},
+		{apigen.WaitSubjectKindWorkItem.String(), "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
+		{apigen.WaitSubjectKindComments.String(), "qits-7", "/projects/api/work/qits-7", "Entity not found: qits-7", "NO_SUCH_ENTITY"},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "qx-rr-3", "/release/api/repositories/-/release-requests/qx-rr-3", "No release request qx-rr-3.", "NO_SUCH_RELEASE_REQUEST"},
+		{apigen.WaitSubjectKindCiRun.String(), "9", "/release/api/projects/-/steps/9", "No step run 9 here.", "NO_SUCH_STEP_RUN"},
 		// qits-release answers a branch it does not follow with no deliveries, never with a 404.
-		{KindBranch, "ticket/qits-7", "/release/api/branch-deliveries", "", ""},
+		{apigen.WaitSubjectKindBranch.String(), "ticket/qits-7", "/release/api/branch-deliveries", "", ""},
 	} {
 		body := ""
 		r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
@@ -352,7 +354,7 @@ func TestOnlyA404ThatNamesTheSubjectIsNotFound(t *testing.T) {
 
 func TestAnOtherWaitResolvesNothing(t *testing.T) {
 	r, p := resolverOn(t, nil)
-	for _, k := range []string{KindOther, KindTimer, ""} {
+	for _, k := range []string{apigen.WaitSubjectKindOther.String(), apigen.WaitSubjectKindTimer.String(), ""} {
 		if got, err := r.Resolve(t.Context(), k, ""); got != nil || err != nil {
 			t.Fatal(got, err)
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -55,7 +56,7 @@ func asEachJoiner(t *testing.T, run func(t *testing.T, j *joiner)) {
 			heard: func() []string {
 				var out []string
 				for _, ev := range e.bus.all() {
-					if p, ok := ev.Payload.(projectAgentWaitClosed); ok && p.State == store.WaitMatched {
+					if p, ok := ev.Payload.(projectAgentWaitClosed); ok && p.State == apigen.AgentWaitStateMatched.String() {
 						out = append(out, deref(p.Outcome))
 					}
 				}
@@ -122,7 +123,7 @@ func (j *joiner) heardOnce(outcome string, what ...any) {
 func (j *joiner) open() int {
 	n := 0
 	for _, w := range j.waits() {
-		if w.State == store.WaitOpen {
+		if w.State == apigen.AgentWaitStateOpen.String() {
 			n++
 		}
 	}
@@ -202,11 +203,11 @@ func TestAWaitDeclaredByHandRightAfterTheJoinHearsOfTheConflict(t *testing.T) {
 					join, conflict := j.joinAndConflict()
 					knows(j, join, conflict)
 					w := j.declare(handWait(t, repository, UntilLive))
-					eq(t, w.State, store.WaitOpen, "nothing says yet that the conflict is of this agent's join")
+					eq(t, w.State, apigen.AgentWaitStateOpen.String(), "nothing says yet that the conflict is of this agent's join")
 					j.deliver(join, conflict, join, conflict)
 					j.heardOnce("CONFLICTED")
 					eq(t, len(j.waits()), 1, "its own wait covers the join")
-					eq(t, j.wait(w.ID).State, store.WaitMatched)
+					eq(t, j.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 				})
 			})
 		}
@@ -222,7 +223,7 @@ func TestAWaitDeclaredByHandAfterTheConflictWasToldWaitsForTheNextOutcome(t *tes
 		w := j.declare(handWait(t, joinRepo, UntilLive))
 		j.deliver(join, conflict, join)
 		j.heardOnce("CONFLICTED", "told already")
-		eq(t, j.wait(w.ID).State, store.WaitOpen)
+		eq(t, j.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	})
 }
 
@@ -238,7 +239,7 @@ func TestAConflictToldBeforeTheJoinArrivesIsNotToldAgain(t *testing.T) {
 		j.deliver(join)
 		j.heardOnce("CONFLICTED")
 		eq(t, j.open(), 1)
-		eq(t, j.wait(w.ID).State, store.WaitOpen, "it waits for the outcome after the one its holder knows")
+		eq(t, j.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), "it waits for the outcome after the one its holder knows")
 	})
 }
 
@@ -252,8 +253,8 @@ func TestOfTwoWaitsOnTheBranchOneHearsOfTheJoinsConflict(t *testing.T) {
 		second := j.declare(handWait(t, "", UntilLive))
 		j.deliver(join, conflict, join)
 		j.heardOnce("CONFLICTED")
-		eq(t, j.wait(first.ID).State, store.WaitMatched)
-		eq(t, j.wait(second.ID).State, store.WaitOpen)
+		eq(t, j.wait(first.ID).State, apigen.AgentWaitStateMatched.String())
+		eq(t, j.wait(second.ID).State, apigen.AgentWaitStateOpen.String())
 	})
 }
 
@@ -286,7 +287,7 @@ func TestAHandDeclaredWaitOnABranchThatConflictedEarlierWaitsForItsNextOutcome(t
 		w := j.declare(handWait(t, joinRepo, UntilLive))
 		j.deliver(conflict) // late
 		eq(t, j.s.resolveSubject(j.ctx(), w.ID, time.Now()), true)
-		eq(t, j.wait(w.ID).State, store.WaitOpen)
+		eq(t, j.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 		j.deliver(j.moved(joinRepo, "FAILED", time.Now()))
 		j.heardOnce("FAILED")
 	})
@@ -346,7 +347,7 @@ func TestAWaitEverywhereAnswersEachRepositorysJoin(t *testing.T) {
 		j.ledger(old, other)
 		w := j.declare(handWait(t, "", UntilLive))
 		j.deliver(other)
-		eq(t, j.wait(w.ID).State, store.WaitOpen)
+		eq(t, j.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 		j.ledger(conflict, old, other)
 		j.deliver(join, conflict)
 		j.heardOnce("CONFLICTED")
@@ -377,7 +378,7 @@ func TestTwoOpenWaitsThatCloseOnOneConflictAreOneWake(t *testing.T) {
 	before := e.agents.kicked()
 	conflict := j.moved(joinRepo, "CONFLICTED", time.Now())
 	j.deliver(conflict, conflict, join)
-	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)), 0)
+	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 0)
 	eq(t, e.agents.kicked()-before, 1)
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
@@ -115,7 +116,7 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 	now := time.Now()
 	row, err := s.q.InsertStandingAgent(t.Context(), store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: lifecycletest.RepoID,
 		ProjectID: ptr(project), ProjectSlug: ptr("billing"), AgentName: ptr("developer"), Surface: ptr("project.agent"),
-		Description: ptr("dev"), Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now})
+		Description: ptr("dev"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 		want(t, s.do(t, http.MethodDelete, path, other, nil), 404)
 		r := s.do(t, http.MethodDelete, path, me, nil)
 		want(t, r, 200)
-		if r.json(t)["state"] != store.WaitCancelled {
+		if r.json(t)["state"] != apigen.AgentWaitStateCancelled.String() {
 			t.Errorf("%s", r.body)
 		}
 	}

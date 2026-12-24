@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 // A ref that is not an id never reaches a peer: "." and ".." are not escaped
@@ -33,7 +35,7 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 		if err := projects.ReportWaiting(t.Context(), bad, Waiting{}); err == nil {
 			t.Errorf("ReportWaiting(%q) reported", bad)
 		}
-		for _, kind := range []string{KindReleaseRequest, KindWorkItem, KindComments, KindCIRun} {
+		for _, kind := range []string{apigen.WaitSubjectKindReleaseRequest.String(), apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String(), apigen.WaitSubjectKindCiRun.String()} {
 			if _, err := resolver.Resolve(t.Context(), kind, bad); !errors.Is(err, ErrNotFound) {
 				t.Errorf("Resolve(%s, %q): %v, want not found", kind, bad, err)
 			}
@@ -41,7 +43,7 @@ func TestARefThatIsNotAnIdNeverReachesAPeer(t *testing.T) {
 	}
 	// What qits-release would take for a request, and no event names one by (qits-5074).
 	for _, part := range []string{"open", "01a2a4f3", "ci-rr", "rr-7"} {
-		if _, err := resolver.Resolve(t.Context(), KindReleaseRequest, part); !errors.Is(err, ErrNotFound) {
+		if _, err := resolver.Resolve(t.Context(), apigen.WaitSubjectKindReleaseRequest.String(), part); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Resolve(%q): %v, want not found", part, err)
 		}
 	}

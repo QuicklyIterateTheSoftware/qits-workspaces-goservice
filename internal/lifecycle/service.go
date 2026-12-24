@@ -257,7 +257,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
 		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}
-	if row.RuntimeStatus == store.RuntimeRunning {
+	if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() {
 		if info, ok := s.Registry.Info(row.ID); ok {
 			at := info.ConnectedAt
 			w.DaemonConnectedAt = &at
@@ -408,7 +408,7 @@ func (s *Service) createSlot(ctx context.Context, repositoryID, kind string, ins
 		if row, err = insert(q, refOf(repo, repositoryID)); err != nil {
 			return err
 		}
-		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
+		return s.recordEvent(ctx, q, row.ID, apigen.WorkspaceEventTypeCreated.String())
 	})
 	if err != nil {
 		return row, err
@@ -445,7 +445,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		}
 		p := s.Processes.Begin(row.ID)
 		note := "Already " + strings.ToLower(row.RuntimeStatus) + " — nothing to do."
-		if row.RuntimeStatus == store.RuntimeQueued && strings.TrimSpace(deref(row.RuntimeError)) != "" {
+		if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String() && strings.TrimSpace(deref(row.RuntimeError)) != "" {
 			note = "Waiting for a workspace slot: " + *row.RuntimeError
 		}
 		p.CompleteNoOp(segQueued, note)
@@ -626,8 +626,8 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, why 
 		if err != nil {
 			return err
 		}
-		failed = w.RuntimeStatus != store.RuntimeFailed
-		w.RuntimeStatus = store.RuntimeFailed
+		failed = w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()
+		w.RuntimeStatus = apigen.WorkspaceRuntimeStatusFailed.String()
 		w.RuntimeError = truncated(why)
 		w.QueuedAt = nil
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
@@ -676,7 +676,7 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) strin
 		if err != nil {
 			return err
 		}
-		if w.Status != store.WorkspaceActive || w.CommissionedTokenID != nil {
+		if w.Status != apigen.WorkspaceStatusActive.String() || w.CommissionedTokenID != nil {
 			return nil
 		}
 		w.CommissionedTokenID, w.CommissionedTokenSubject, w.CommissionedToken = &tok.ID, nullable(tok.Subject), &tok.Value
@@ -807,11 +807,11 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 			if err != nil {
 				return err
 			}
-			if w.Status != store.WorkspaceActive || w.LeaseID == nil || *w.LeaseID != leaseID {
+			if w.Status != apigen.WorkspaceStatusActive.String() || w.LeaseID == nil || *w.LeaseID != leaseID {
 				return nil
 			}
 			was = w.RuntimeStatus
-			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = store.RuntimeStopped, nil, nil
+			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
 			return err
 		})
@@ -830,11 +830,11 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 			if err != nil {
 				return err
 			}
-			if w.Status != store.WorkspaceActive || w.LeaseID != nil {
+			if w.Status != apigen.WorkspaceStatusActive.String() || w.LeaseID != nil {
 				return nil
 			}
 			was = w.RuntimeStatus
-			w.RuntimeStatus, w.QueuedAt = store.RuntimeStopped, nil
+			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
 			return err
 		})
@@ -845,7 +845,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 	}
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
-	if was != "" && was != store.RuntimeStopped {
+	if was != "" && was != apigen.WorkspaceRuntimeStatusStopped.String() {
 		s.containerStopped(ctx, row.ID, row.Repository().Key(), by, why)
 	}
 	return nil
@@ -881,10 +881,10 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		if err != nil {
 			return err
 		}
-		if w.Status != store.WorkspaceActive {
+		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = store.RuntimeStopped, nil, nil, nil, nil
+		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil, nil
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})
@@ -939,12 +939,12 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 		if err != nil {
 			return err
 		}
-		if w.Status != store.WorkspaceActive {
+		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return notFound("Workspace not found: %d", row.ID)
 		}
 		token = clearToken(&w)
 		now := s.now().UTC()
-		w.Status, w.ResolvedAt, w.RuntimeStatus, w.QueuedAt = store.WorkspaceAbandoned, &now, store.RuntimeStopped, nil
+		w.Status, w.ResolvedAt, w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceStatusAbandoned.String(), &now, apigen.WorkspaceRuntimeStatusStopped.String(), nil
 		if strings.TrimSpace(result) != "" {
 			w.Result = &result
 		}
@@ -952,7 +952,7 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 			return err
 		}
 		row = w
-		return s.recordEvent(ctx, q, w.ID, store.EventAbandoned)
+		return s.recordEvent(ctx, q, w.ID, apigen.WorkspaceEventTypeAbandoned.String())
 	})
 	if err != nil {
 		return err

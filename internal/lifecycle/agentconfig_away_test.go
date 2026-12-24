@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -154,7 +155,7 @@ func run(t *testing.T, e *lt.Env, id int64) {
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(id)
 	e.Service.Provisioned(id, true, "")
-	eventually(t, "RUNNING", func() bool { return row(t, e, id).RuntimeStatus == store.RuntimeRunning })
+	eventually(t, "RUNNING", func() bool { return row(t, e, id).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 }
 
 func created(e *lt.Env) (out []leases.CreateLease) {
@@ -183,7 +184,7 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := row(t, e, w.ID); str(got.AgentConfigurationError) != away || got.RuntimeStatus != store.RuntimeQueued || got.LeaseID == nil {
+			if got := row(t, e, w.ID); str(got.AgentConfigurationError) != away || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil {
 				t.Fatalf("started: %+v", got)
 			}
 			if _, ok := created(e)[0].Spec.Env[agentConfigEnv]; ok || hints.Load() == 0 {
@@ -287,7 +288,7 @@ func TestAProjectWorkspaceDoesNotStartWithoutItsConfiguration(t *testing.T) {
 	refused := func(when string, mints int) {
 		t.Helper()
 		got := row(t, e, w.ID)
-		if got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "AGENT_CONFIGURATION_UNAVAILABLE: "+away ||
+		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "AGENT_CONFIGURATION_UNAVAILABLE: "+away ||
 			got.LeaseID != nil || got.CommissionedTokenID != nil || got.CommissionedToken != nil || got.AgentConfigurationError != nil {
 			t.Fatalf("%s: %+v", when, got)
 		}
@@ -313,7 +314,7 @@ func TestAProjectWorkspaceDoesNotStartWithoutItsConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeQueued || got.LeaseID == nil || got.CommissionedToken == nil || got.AgentConfigurationError != nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil || got.CommissionedToken == nil || got.AgentConfigurationError != nil {
 		t.Fatalf("with the configuration: %+v", got)
 	}
 	if created(e)[0].Spec.Env[agentConfigEnv] != agentConfig {
@@ -335,7 +336,7 @@ func TestAnOvertakenProjectStartFailsNothing(t *testing.T) {
 	if err != nil || id == "" {
 		t.Fatalf("%q %v", id, err)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped || got.RuntimeError != nil || str(got.CommissionedTokenID) != "theirs" {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.RuntimeError != nil || str(got.CommissionedTokenID) != "theirs" {
 		t.Fatalf("row: %+v", got)
 	}
 	if d := e.Tokens.DeletedIDs(); len(d) != 0 {

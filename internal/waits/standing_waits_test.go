@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -23,13 +24,13 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: testRepo,
 		ProjectID: ptr(projID.String()), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr("project.agent"), Description: ptr("dev"),
-		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sa.WorkspaceID = &slot.ID
-	sa.RunState = store.RunRunning
+	sa.RunState = apigen.AgentRunStateRunning.String()
 	sa.CommissionedTokenSubject = ptr("tok-project-agent-qits-developer")
 	if _, err := e.q.UpdateAgent(ctx, agentUpdate(sa)); err != nil {
 		t.Fatal(err)

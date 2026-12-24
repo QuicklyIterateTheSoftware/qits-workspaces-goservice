@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -101,7 +102,7 @@ func TestAWorkspaceStartsWithoutTheClaim(t *testing.T) {
 		if _, err := e.Service.Start(ctx, w.ID); err != nil {
 			t.Fatal(err)
 		}
-		if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeQueued || !slices.Equal(e.Tokens.Workspaces, []string{""}) {
+		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || !slices.Equal(e.Tokens.Workspaces, []string{""}) {
 			t.Errorf("%q %q: %s, claims %q", c.slug, c.name, got.RuntimeStatus, e.Tokens.Workspaces)
 		}
 	}
@@ -192,7 +193,7 @@ func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
 			t.Errorf("created %d, ended %v, refreshed %v", len(s.Created), s.Ends, s.Refresh)
 		}
 	})
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeRunning || got.LeaseID.String() != l.ID ||
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.LeaseID.String() != l.ID ||
 		str(got.CommissionedTokenID) != str(w.CommissionedTokenID) || len(e.Tokens.Minted) != 1 || len(e.Tokens.DeletedIDs()) != 0 {
 		t.Fatalf("row %+v, minted %d, deleted %v", got, len(e.Tokens.Minted), e.Tokens.DeletedIDs())
 	}

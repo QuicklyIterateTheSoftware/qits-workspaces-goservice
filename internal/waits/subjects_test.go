@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 )
 
@@ -52,60 +53,60 @@ func pEq(t *testing.T, got, want any) {
 func TestTheReleaseRequestPresetNamesTheRequestAndItsEndStates(t *testing.T) {
 	s := ParseSubject(pPerState(t, ReleaseRequestStateChanged, "releaseRequestQualifiedId", "qits-qits-rr-12", "state",
 		"FINALIZED", "REJECTED", "FAILED", "WITHDRAWN", "OBSOLETE"))
-	pEq(t, s, Subject{Kind: KindReleaseRequest, Ref: "qits-qits-rr-12",
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindReleaseRequest.String(), Ref: "qits-qits-rr-12",
 		TargetStates: []string{"FINALIZED", "REJECTED", "FAILED", "WITHDRAWN", "OBSOLETE"}})
 }
 
 func TestARequestNamedByItsUUIDIsARequestToo(t *testing.T) {
 	s := ParseSubject(pPerState(t, ReleaseRequestStateChanged, "releaseRequestId", "u-1", "state", "FINALIZED"))
-	pEq(t, []string{s.Kind, s.Ref}, []string{KindReleaseRequest, "u-1"})
+	pEq(t, []string{s.Kind, s.Ref}, []string{apigen.WaitSubjectKindReleaseRequest.String(), "u-1"})
 }
 
 func TestAStepWaitNamesTheStepRunAndItsStates(t *testing.T) {
 	pEq(t, ParseSubject(pPerState(t, ReleaseRequestStepChanged, "stepRunId", "11", "state", "SUCCEEDED", "FAILED")),
-		Subject{Kind: KindCIRun, Ref: "11", TargetStates: []string{"SUCCEEDED", "FAILED"}})
+		Subject{Kind: apigen.WaitSubjectKindCiRun.String(), Ref: "11", TargetStates: []string{"SUCCEEDED", "FAILED"}})
 	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "11")})),
-		Subject{Kind: KindCIRun, Ref: "11", TargetStates: []string{}})
+		Subject{Kind: apigen.WaitSubjectKindCiRun.String(), Ref: "11", TargetStates: []string{}})
 }
 
 func TestTheRetiredQitsCIEventsNameNoSubject(t *testing.T) {
 	for _, e := range []string{"BuildStatusChanged", "BuildSuccessful", "BuildFailed"} {
-		pEq(t, ParseSubject(pSel(t, e, []selection.Condition{pEx("runId", "r-1")})).Kind, KindOther)
+		pEq(t, ParseSubject(pSel(t, e, []selection.Condition{pEx("runId", "r-1")})).Kind, apigen.WaitSubjectKindOther.String())
 	}
 }
 
 func TestTheWorkPresetNamesTheItemAndItsStatus(t *testing.T) {
 	pEq(t, ParseSubject(pSel(t, EntityTransitioned, []selection.Condition{pEx("entities[].entityId", "e-1"), pEx("entities[].status", "VERIFIED")})),
-		Subject{Kind: KindWorkItem, Ref: "e-1", TargetStates: []string{"VERIFIED"}})
+		Subject{Kind: apigen.WaitSubjectKindWorkItem.String(), Ref: "e-1", TargetStates: []string{"VERIFIED"}})
 }
 
 func TestACommentWaitNamesItsItemsThread(t *testing.T) {
 	pEq(t, ParseSubject(pSel(t, EntityCommented, []selection.Condition{pEx("entityId", "e-1")})),
-		Subject{Kind: KindComments, Ref: "e-1", TargetStates: []string{}})
+		Subject{Kind: apigen.WaitSubjectKindComments.String(), Ref: "e-1", TargetStates: []string{}})
 }
 
 func TestGroupsNamingDifferentSubjectsAreOther(t *testing.T) {
 	s := ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "1"), pEx("state", "SUCCEEDED")},
 		[]selection.Condition{pEx("stepRunId", "2"), pEx("state", "SUCCEEDED")}))
-	pEq(t, []string{s.Kind, s.Ref}, []string{KindOther, ""})
+	pEq(t, []string{s.Kind, s.Ref}, []string{apigen.WaitSubjectKindOther.String(), ""})
 }
 
 func TestAGroupWithoutTheRefIsOther(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "1")}, []selection.Condition{pEx("state", "SUCCEEDED")})).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "1")}, []selection.Condition{pEx("state", "SUCCEEDED")})).Kind, apigen.WaitSubjectKindOther.String())
 }
 
 func TestAPrefixOnTheRefIsOther(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{{Path: "stepRunId", Op: selection.Prefix, Value: "1"}})).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{{Path: "stepRunId", Op: selection.Prefix, Value: "1"}})).Kind, apigen.WaitSubjectKindOther.String())
 }
 
 func TestAnUnknownEventIsOther(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, "SCMRelease", []selection.Condition{pEx("repositoryName", "x")})).Kind, KindOther)
-	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged)).Kind, KindOther)
-	pEq(t, ParseSubject(nil).Kind, KindOther)
+	pEq(t, ParseSubject(pSel(t, "SCMRelease", []selection.Condition{pEx("repositoryName", "x")})).Kind, apigen.WaitSubjectKindOther.String())
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged)).Kind, apigen.WaitSubjectKindOther.String())
+	pEq(t, ParseSubject(nil).Kind, apigen.WaitSubjectKindOther.String())
 }
 
 func TestAnEmptyRefIsStillTheRef(t *testing.T) {
-	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "")})).Kind, KindCIRun)
+	pEq(t, ParseSubject(pSel(t, ReleaseRequestStepChanged, []selection.Condition{pEx("stepRunId", "")})).Kind, apigen.WaitSubjectKindCiRun.String())
 }
 
 func TestARequestEventSaysItsStateWhenItNamesTheSubjectByEitherID(t *testing.T) {
@@ -144,16 +145,16 @@ func TestFinalStatesPerKind(t *testing.T) {
 		kind, state string
 		final       bool
 	}{
-		{KindReleaseRequest, "FINALIZED", true}, {KindReleaseRequest, "OBSOLETE", true},
-		{KindReleaseRequest, "REJECTED", false}, {KindReleaseRequest, "RELEASED", false},
-		{KindCIRun, "SUCCEEDED", true}, {KindCIRun, "FAILED", true}, {KindCIRun, "SKIPPED", true},
-		{KindCIRun, "SUPERSEDED", true}, {KindCIRun, "OWED", true},
-		{KindCIRun, "QUEUED", false}, {KindCIRun, "STARTING", false}, {KindCIRun, "LEASED", false},
-		{KindCIRun, "RUNNING", false}, {KindCIRun, "ENDING", false},
-		{KindWorkItem, "DROPPED", true}, {KindWorkItem, "VERIFIED", false},
-		{KindComments, "DONE", false}, {KindOther, "DONE", false}, {KindReleaseRequest, "", false},
-		{KindBranch, "LIVE", true}, {KindBranch, "WITHDRAWN", true}, {KindBranch, "JOINED", false},
-		{KindBranch, "RELEASED", false},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "FINALIZED", true}, {apigen.WaitSubjectKindReleaseRequest.String(), "OBSOLETE", true},
+		{apigen.WaitSubjectKindReleaseRequest.String(), "REJECTED", false}, {apigen.WaitSubjectKindReleaseRequest.String(), "RELEASED", false},
+		{apigen.WaitSubjectKindCiRun.String(), "SUCCEEDED", true}, {apigen.WaitSubjectKindCiRun.String(), "FAILED", true}, {apigen.WaitSubjectKindCiRun.String(), "SKIPPED", true},
+		{apigen.WaitSubjectKindCiRun.String(), "SUPERSEDED", true}, {apigen.WaitSubjectKindCiRun.String(), "OWED", true},
+		{apigen.WaitSubjectKindCiRun.String(), "QUEUED", false}, {apigen.WaitSubjectKindCiRun.String(), "STARTING", false}, {apigen.WaitSubjectKindCiRun.String(), "LEASED", false},
+		{apigen.WaitSubjectKindCiRun.String(), "RUNNING", false}, {apigen.WaitSubjectKindCiRun.String(), "ENDING", false},
+		{apigen.WaitSubjectKindWorkItem.String(), "DROPPED", true}, {apigen.WaitSubjectKindWorkItem.String(), "VERIFIED", false},
+		{apigen.WaitSubjectKindComments.String(), "DONE", false}, {apigen.WaitSubjectKindOther.String(), "DONE", false}, {apigen.WaitSubjectKindReleaseRequest.String(), "", false},
+		{apigen.WaitSubjectKindBranch.String(), "LIVE", true}, {apigen.WaitSubjectKindBranch.String(), "WITHDRAWN", true}, {apigen.WaitSubjectKindBranch.String(), "JOINED", false},
+		{apigen.WaitSubjectKindBranch.String(), "RELEASED", false},
 	} {
 		if IsFinal(c.kind, c.state) != c.final {
 			t.Errorf("%s %s", c.kind, c.state)
@@ -163,37 +164,37 @@ func TestFinalStatesPerKind(t *testing.T) {
 
 func TestTheBranchPresetNamesTheBranchAndItsSteps(t *testing.T) {
 	s := ParseSubject(pPerState(t, BranchDeliveryChanged, "branch", "ticket/qits-1615", "step", "LIVE", "WITHDRAWN"))
-	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE", "WITHDRAWN"}, StatePath: "step"})
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindBranch.String(), Ref: "ticket/qits-1615", TargetStates: []string{"LIVE", "WITHDRAWN"}, StatePath: "step"})
 }
 
 func TestABranchWaitMayAlsoNameTheRepository(t *testing.T) {
 	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"),
 		pEx("repository", "qits-workspaces-service"), pEx("step", "LIVE")}))
-	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "step",
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindBranch.String(), Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "step",
 		Repository: "qits-workspaces-service"})
 }
 
 func TestABranchWaitMayNameEverywhereInsteadOfStep(t *testing.T) {
 	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("everywhere", "LIVE")}))
-	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "everywhere"})
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindBranch.String(), Ref: "ticket/qits-1615", TargetStates: []string{"LIVE"}, StatePath: "everywhere"})
 }
 
 func TestAnEarlyFireBranchWaitUsesStepInEveryGroup(t *testing.T) {
 	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "JOINED")},
 		[]selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "CONFLICTED")}))
-	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "CONFLICTED"}, StatePath: "step"})
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindBranch.String(), Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "CONFLICTED"}, StatePath: "step"})
 }
 
 func TestABranchWaitMixingStepAndEverywhereIsStillBranch(t *testing.T) {
 	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "JOINED")},
 		[]selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("everywhere", "LIVE")}))
-	pEq(t, s, Subject{Kind: KindBranch, Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "LIVE"}, StatePath: "everywhere"})
+	pEq(t, s, Subject{Kind: apigen.WaitSubjectKindBranch.String(), Ref: "ticket/qits-1615", TargetStates: []string{"JOINED", "LIVE"}, StatePath: "everywhere"})
 }
 
 func TestAGroupNamingAnotherBranchIsOther(t *testing.T) {
 	s := ParseSubject(pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-1615"), pEx("step", "LIVE")},
 		[]selection.Condition{pEx("branch", "ticket/qits-1616"), pEx("step", "LIVE")}))
-	pEq(t, []string{s.Kind, s.Ref}, []string{KindOther, ""})
+	pEq(t, []string{s.Kind, s.Ref}, []string{apigen.WaitSubjectKindOther.String(), ""})
 }
 
 func TestABranchEventSaysItsStepWhenItNamesTheBranch(t *testing.T) {
@@ -254,6 +255,6 @@ func TestOtherKindsCarryNoBranchReading(t *testing.T) {
 
 func TestAStoredKindReadsBack(t *testing.T) {
 	pEq(t, KindOf(nil), "")
-	pEq(t, KindOf(ptr("CI_RUN")), KindCIRun)
-	pEq(t, KindOf(ptr("SOMETHING_NEW")), KindOther)
+	pEq(t, KindOf(ptr("CI_RUN")), apigen.WaitSubjectKindCiRun.String())
+	pEq(t, KindOf(ptr("SOMETHING_NEW")), apigen.WaitSubjectKindOther.String())
 }

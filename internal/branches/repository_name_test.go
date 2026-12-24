@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // named makes the githost answer with slugs.
@@ -26,7 +26,7 @@ func TestTheSweepTakesARepositoryByName(t *testing.T) {
 		t.Run(row, func(t *testing.T) {
 			f := sweepOrigin(t)
 			f.named()
-			f.agent(t, "merged-work", store.AgentActive, "IN_PROGRESS")
+			f.agent(t, "merged-work", apigen.AgentStateActive.String(), "IN_PROGRESS")
 			if _, err := f.pool.Exec(t.Context(), sql); err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +69,7 @@ func TestAReleaseFindsTheAgentInEveryForm(t *testing.T) {
 		t.Run(row, func(t *testing.T) {
 			f := start(t)
 			f.named()
-			id := f.agent(t, "ticket/contract-00000001-9", store.AgentActive, "VERIFIED")
+			id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), "VERIFIED")
 			if _, err := f.pool.Exec(t.Context(), sql); err != nil {
 				t.Fatal(err)
 			}

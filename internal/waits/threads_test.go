@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -43,7 +44,7 @@ func TestAThreadsFirstCommentDeclaresItsStartersLifetimeWait(t *testing.T) {
 	thread := uuid.NewString()
 	e.threadComment(t, thread, subject, true, "")
 
-	open := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)
 	eq(t, len(open), 1)
 	w := open[0]
 	eq(t, w.Label, "review thread "+thread+" on "+threadRR)
@@ -59,7 +60,7 @@ func TestAThreadsFirstCommentDeclaresItsStartersLifetimeWait(t *testing.T) {
 	// Never timed out: a sweep far past any ceiling leaves it OPEN.
 	e.exec("update agent_wait set created_at = $2 where id = $1", w.ID, time.Now().Add(-30*24*time.Hour))
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(w.ID).State, store.WaitOpen, "a lifetime wait never times out")
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), "a lifetime wait never times out")
 
 	// A reply and a second first comment declare nothing more.
 	e.threadComment(t, thread, subject, false, "")
@@ -69,11 +70,11 @@ func TestAThreadsFirstCommentDeclaresItsStartersLifetimeWait(t *testing.T) {
 	// Another thread's end, and an unresolve, leave it open.
 	e.threadResolved(t, uuid.NewString(), true, false)
 	e.threadResolved(t, thread, false, false)
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 
 	// The starter resolving it itself still closes it: no own-comment filter.
 	eq(t, e.threadResolved(t, thread, true, false), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 	contains(t, e.pending(agent), "review thread "+thread)
 }
 
@@ -84,7 +85,7 @@ func TestAThreadWaitClosesWhenItsRequestEnds(t *testing.T) {
 	e.threadComment(t, thread, deref(e.row(agent).CommissionedTokenSubject), true, "")
 	w := must(e.s.List(e.ctx(), agent, nil, nil))(t)[0]
 	eq(t, e.threadResolved(t, thread, false, true), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestAThreadWaitEndsWithItsAgent(t *testing.T) {
@@ -93,9 +94,9 @@ func TestAThreadWaitEndsWithItsAgent(t *testing.T) {
 	thread := uuid.NewString()
 	e.threadComment(t, thread, deref(e.row(agent).CommissionedTokenSubject), true, "")
 	w := must(e.s.List(e.ctx(), agent, nil, nil))(t)[0]
-	e.setAgent(agent, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
+	e.setAgent(agent, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(w.ID).State, store.WaitCancelled)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateCancelled.String())
 }
 
 func TestAThreadWaitIsSkippedAtTheCap(t *testing.T) {
@@ -118,13 +119,13 @@ func TestAProjectAgentsThreadWaitIsHeldForTheItemOfItsAnchorBranch(t *testing.T)
 
 	e.threadComment(t, thread, paSubject, true, fmt.Sprintf(
 		`,"anchorBranches":[{"branch":"ticket/qits-2573","addedBy":%q,"workQualifiedId":%q}]`, paSubject, it.qid))
-	open := e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))
+	open := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))
 	eq(t, len(open), 1)
 	if open[0].ExpiresAt != nil {
 		t.Fatal("a lifetime wait has no expiry")
 	}
 	e.threadResolved(t, thread, true, false)
-	eq(t, e.wait(open[0].ID).State, store.WaitMatched)
+	eq(t, e.wait(open[0].ID).State, apigen.AgentWaitStateMatched.String())
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, open[0].ID)), 1)
 }
 
@@ -135,7 +136,7 @@ func TestADroppedItemCancelsItsProjectAgentsThreadWait(t *testing.T) {
 	w := e.projectAgentWaits(t, project, it, nil)[0]
 	payload := fmt.Sprintf(`{"entities":[{"entityId":%q,"status":"DROPPED"}]}`, it.id)
 	must(e.s.OnEvent(e.ctx(), "t-1", EntityTransitioned, nil, payload))(t)
-	eq(t, e.wait(w.ID).State, store.WaitCancelled)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateCancelled.String())
 }
 
 func TestNobodyElseHoldsAThreadWait(t *testing.T) {

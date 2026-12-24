@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -27,7 +28,7 @@ func TestWaitNoticeQueries(t *testing.T) {
 	p = agentWait(a.ID, "BranchDeliveryChanged", 4)
 	p.Preset = ptr("BRANCH")
 	closed := insertWait(t, q, p)
-	closed.State, closed.ClosedAt = store.WaitMatched, ptr(at(5))
+	closed.State, closed.ClosedAt = apigen.AgentWaitStateMatched.String(), ptr(at(5))
 	_, err := q.UpdateWait(ctx, waitUpdate(closed))
 	must(t, "close", err)
 	open, err := q.ListOpenPresetWaits(ctx)

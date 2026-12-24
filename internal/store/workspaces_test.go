@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -45,8 +46,8 @@ func TestWorkspaceQueriesReadWhatTheyWrite(t *testing.T) {
 	cause := uuid.New()
 	a, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1", CausationID: &cause})
 	must(t, "insert a", err)
-	if a.WorkspaceID != fmt.Sprintf("ws-%d", a.ID) || a.Status != store.WorkspaceActive ||
-		a.RuntimeStatus != store.RuntimeStopped || a.CausationID == nil || *a.CausationID != cause ||
+	if a.WorkspaceID != fmt.Sprintf("ws-%d", a.ID) || a.Status != apigen.WorkspaceStatusActive.String() ||
+		a.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || a.CausationID == nil || *a.CausationID != cause ||
 		a.CreatedAt.IsZero() || a.ResolvedAt != nil {
 		t.Fatalf("a new slot: %+v", a)
 	}
@@ -59,7 +60,7 @@ func TestWorkspaceQueriesReadWhatTheyWrite(t *testing.T) {
 	}
 
 	// b resolves; a and c stay ACTIVE.
-	b.Status = store.WorkspaceAbandoned
+	b.Status = apigen.WorkspaceStatusAbandoned.String()
 	b.ResolvedAt = ptr(at(5))
 	b.Result = ptr("gone")
 	b.Preamble = ptr("why")
@@ -68,7 +69,7 @@ func TestWorkspaceQueriesReadWhatTheyWrite(t *testing.T) {
 	}
 	got, err := q.GetWorkspace(ctx, b.ID)
 	must(t, "get", err)
-	if got.Status != store.WorkspaceAbandoned || *got.Result != "gone" || *got.Preamble != "why" ||
+	if got.Status != apigen.WorkspaceStatusAbandoned.String() || *got.Result != "gone" || *got.Preamble != "why" ||
 		!got.ResolvedAt.Equal(at(5)) {
 		t.Fatalf("after the update: %+v", got)
 	}
@@ -132,7 +133,7 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	}
 	got, err := q.FindWorkspaceByLease(ctx, lease)
 	must(t, "by lease", err)
-	if got.ID != w.ID || got.RuntimeStatus != store.RuntimeQueued || *got.RuntimeError != "waiting" ||
+	if got.ID != w.ID || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || *got.RuntimeError != "waiting" ||
 		*got.TargetID != target || !got.QueuedAt.Equal(at(1)) || got.OomKills != nil || got.OomScope != nil {
 		t.Fatalf("after the lease: %+v", got)
 	}
@@ -160,7 +161,7 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	}
 
 	// The lease ends while the row reads RUNNING: a leaseless live row, which StopLeaseless stops.
-	got.LeaseID, got.RuntimeStatus = nil, store.RuntimeRunning
+	got.LeaseID, got.RuntimeStatus = nil, apigen.WorkspaceRuntimeStatusRunning.String()
 	if _, err := q.UpdateWorkspace(ctx, fullUpdate(got)); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 		t.Fatalf("a second stop: %d %v", n, err)
 	}
 	got, _ = q.GetWorkspace(ctx, w.ID)
-	if got.RuntimeStatus != store.RuntimeStopped || *got.RuntimeError != "gone" || got.QueuedAt != nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || *got.RuntimeError != "gone" || got.QueuedAt != nil {
 		t.Fatalf("after the stop: %+v", got)
 	}
 	if tokens, err := q.LiveWorkspaceTokenIDs(ctx); err != nil || len(tokens) != 0 {
@@ -194,10 +195,10 @@ func TestWorkspaceEvents(t *testing.T) {
 	w, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
 	must(t, "insert", err)
 	second, err := q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{
-		WorkspaceID: w.ID, Type: store.EventAbandoned, Note: ptr("bye"), At: at(2)})
+		WorkspaceID: w.ID, Type: apigen.WorkspaceEventTypeAbandoned.String(), Note: ptr("bye"), At: at(2)})
 	must(t, "second", err)
 	first, err := q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{
-		WorkspaceID: w.ID, Type: store.EventCreated, At: at(1)})
+		WorkspaceID: w.ID, Type: apigen.WorkspaceEventTypeCreated.String(), At: at(1)})
 	must(t, "first", err)
 	events, err := q.ListWorkspaceEvents(ctx, w.ID)
 	if err != nil || len(events) != 2 || events[0].ID != first.ID || events[1].ID != second.ID ||
@@ -206,7 +207,7 @@ func TestWorkspaceEvents(t *testing.T) {
 	}
 	_, err = q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{WorkspaceID: w.ID, Type: "MOVED", At: at(3)})
 	refused(t, "an unknown type", err, checkViolation, "ck_workspace_event_type")
-	_, err = q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{WorkspaceID: w.ID + 1000, Type: store.EventCreated, At: at(3)})
+	_, err = q.InsertWorkspaceEvent(ctx, store.InsertWorkspaceEventParams{WorkspaceID: w.ID + 1000, Type: apigen.WorkspaceEventTypeCreated.String(), At: at(3)})
 	refused(t, "a missing workspace", err, fkViolation, "fk_workspace_event_workspace")
 	if _, err := pool.Exec(ctx, "delete from workspace where id = $1", w.ID); err != nil {
 		t.Fatal(err)
@@ -227,7 +228,7 @@ func TestWorkspaceChecks(t *testing.T) {
 	_, err = q.UpdateWorkspace(ctx, fullUpdate(bad))
 	refused(t, "an unknown status", err, checkViolation, "ck_workspace_status")
 	bad = w
-	bad.RuntimeStatus = store.RuntimeUnavailable
+	bad.RuntimeStatus = apigen.WorkspaceRuntimeStatusUnavailable.String()
 	_, err = q.UpdateWorkspace(ctx, fullUpdate(bad))
 	refused(t, "UNAVAILABLE is never stored", err, checkViolation, "ck_workspace_runtime_status")
 }

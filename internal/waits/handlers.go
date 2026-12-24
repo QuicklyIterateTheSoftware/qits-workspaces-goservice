@@ -313,7 +313,7 @@ func (s *Service) requireLeader(ctx context.Context, id uuid.UUID) error {
 		return nil
 	}
 	a, err := s.q.GetAgent(ctx, id)
-	if isNoRows(err) || (err == nil && a.Kind != store.KindAdhoc) {
+	if isNoRows(err) || (err == nil && a.Kind != apigen.AgentKindAdhoc.String()) {
 		return nil
 	}
 	if err != nil {
@@ -384,7 +384,7 @@ func stateOf(raw string) (*string, error) {
 	}
 	v := strings.ToUpper(javaTrim(raw))
 	switch v {
-	case store.WaitOpen, store.WaitMatched, store.WaitBroken, store.WaitTimedOut, store.WaitCancelled:
+	case apigen.AgentWaitStateOpen.String(), apigen.AgentWaitStateMatched.String(), apigen.AgentWaitStateBroken.String(), apigen.AgentWaitStateTimedOut.String(), apigen.AgentWaitStateCancelled.String():
 		return &v, nil
 	}
 	return nil, badRequest("Unknown wait state '" + bounded(raw, maxEcho) +
@@ -542,11 +542,11 @@ func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProje
 // projectAgentState is a ?state of open (the default) or all.
 func projectAgentState(raw string) (*string, error) {
 	if javaBlank(raw) {
-		return ptr(store.WaitOpen), nil
+		return ptr(apigen.AgentWaitStateOpen.String()), nil
 	}
 	switch strings.ToLower(javaTrim(raw)) {
 	case "open":
-		return ptr(store.WaitOpen), nil
+		return ptr(apigen.AgentWaitStateOpen.String()), nil
 	case "all":
 		return nil, nil
 	}

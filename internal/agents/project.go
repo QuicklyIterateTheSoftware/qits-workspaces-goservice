@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -16,7 +17,7 @@ import (
 // are agents that hold no work item and no branch, and all of a project's
 // share one workspace, which hosts nobody else.
 
-func isProject(a store.AgentWorktree) bool { return a.Kind == store.KindProject }
+func isProject(a store.AgentWorktree) bool { return a.Kind == apigen.AgentKindProject.String() }
 
 // holdsNoItem: an agent whose row names no work item of its own, so nothing
 // that follows an item's status, branch or release applies to it.
@@ -39,7 +40,7 @@ func (s *Service) projectSlotFor(ctx context.Context, a store.AgentWorktree) *in
 		s.log().Warn("no project workspace for an agent; it stays queued", "agent", a.ID, "error", err)
 		return nil
 	}
-	if w.RuntimeStatus == store.RuntimeFailed {
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 		s.restartInPlace(a, w)
 		return nil
 	}
@@ -95,7 +96,7 @@ func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) {
 		return
 	}
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved || !isProject(a) {
+	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() || !isProject(a) {
 		return
 	}
 	tok, err := s.commissionProject(ctx, a)
@@ -107,7 +108,7 @@ func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) {
 	stored := false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+		if err != nil || !found || holdsToken(row) || row.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
 		row.CommissionedTokenID, row.CommissionedTokenSubject, row.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value

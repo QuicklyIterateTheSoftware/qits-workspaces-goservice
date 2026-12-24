@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 func fixtures(t *testing.T, dir, ext string) map[string][]byte {
@@ -114,7 +116,7 @@ func TestBuiltFramesMatchJava(t *testing.T) {
 			StoppedBy: S(StoppedBySelf), At: &at, RemoteSession: S("session_01abc"),
 			RemoteArchive: S("ARCHIVED")},
 		"agentActivity-full": AgentActivity{CommandID: S("cmd-1"), SessionID: S("sess-1"),
-			State: S(StateEnded), HookEvent: S(EventOomKilled), Source: S("daemon"),
+			State: S(apigen.AgentActivityStateEnded.String()), HookEvent: S(EventOomKilled), Source: S("daemon"),
 			TranscriptPath: S("/claude-home/projects/x/sess-1.jsonl"), At: 1765100000123,
 			ExitCode: &code, Message: S("killed by the OOM killer"), AwaitingInput: &awaiting,
 			AgentID: S("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"), BackgroundWork: &background},

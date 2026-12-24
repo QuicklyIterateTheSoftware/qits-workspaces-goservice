@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -53,9 +54,9 @@ var branchEarly = []string{"FAILED", "CONFLICTED", "WITHDRAWN"}
 // preset wait does not take as its answer when it held before the wait.
 func IsStaleOutcome(kind, state string) bool {
 	switch kind {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return state == "REJECTED" || state == "CONFLICTED" || state == "FAILED"
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		return state == "FAILED" || state == "CONFLICTED"
 	}
 	return false
@@ -200,7 +201,7 @@ func (s *Service) readableRequest(ctx context.Context, ref string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultWorkBudget)
 	defer cancel()
-	found, err := s.Resolver.Resolve(ctx, KindReleaseRequest, id)
+	found, err := s.Resolver.Resolve(ctx, apigen.WaitSubjectKindReleaseRequest.String(), id)
 	if err != nil || found == nil || !qualifiedRequest.MatchString(found.SubjectQualifiedID) {
 		return ref
 	}
@@ -256,7 +257,7 @@ func staleLookup(w store.AgentWait, kind string, before *string) bool {
 // clause; "" for a state with nothing to add.
 func outcomeMeaning(kind, state string) string {
 	switch kind {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		switch state {
 		case "FINALIZED":
 			return "success: released, and deployed where it deploys"
@@ -267,7 +268,7 @@ func outcomeMeaning(kind, state string) string {
 		case "FAILED":
 			return "its release (tag, publish or deployment) failed; `qits release-request rerun` or a new fold re-arms it"
 		}
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		switch state {
 		case "LIVE":
 			return "success: deployed where it deploys, released otherwise"
@@ -309,7 +310,7 @@ func withOutcome(turn, line string) string {
 
 // outcomeName is how an outcome line names the subject.
 func outcomeName(w store.AgentWait, kind string, payload any) string {
-	if kind == KindReleaseRequest {
+	if kind == apigen.WaitSubjectKindReleaseRequest.String() {
 		if obj, ok := payload.(map[string]any); ok {
 			if q, ok := text(obj, "releaseRequestQualifiedId"); ok && q != "" {
 				return "release request " + bounded(q, maxValueShown)
@@ -331,7 +332,7 @@ func (s *Service) namedOutcome(w *store.AgentWait, sel selection.Selection, payl
 	}
 	w.SubjectState = &state
 	in := ""
-	if obj, ok := payload.(map[string]any); ok && kind == KindBranch {
+	if obj, ok := payload.(map[string]any); ok && kind == apigen.WaitSubjectKindBranch.String() {
 		repo, _ := text(obj, pathRepo)
 		qid, _ := text(obj, "qualifiedId")
 		in = deliveryPlace(repo, qid)
@@ -342,7 +343,7 @@ func (s *Service) namedOutcome(w *store.AgentWait, sel selection.Selection, payl
 // lookedUpIn is where a looked-up branch's outcome holds: the newest delivery
 // in that step, as "<repository> (<request>)"; "" for any other kind.
 func lookedUpIn(w store.AgentWait, r Resolved) string {
-	if KindOf(w.SubjectKind) != KindBranch || r.Branch == nil || w.SubjectState == nil {
+	if KindOf(w.SubjectKind) != apigen.WaitSubjectKindBranch.String() || r.Branch == nil || w.SubjectState == nil {
 		return ""
 	}
 	in := ""

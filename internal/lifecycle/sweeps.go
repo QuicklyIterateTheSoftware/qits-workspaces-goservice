@@ -11,7 +11,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 // The durable listeners' consumer ids: storage, never renamed.
@@ -171,9 +171,9 @@ func (l *Logins) Absent(targetID, harness string) (Absence, bool) {
 	}
 	which, since := "claude", h.claudeAbsent
 	switch {
-	case strings.EqualFold(harness, store.HarnessKimi):
+	case strings.EqualFold(harness, apigen.AgentHarnessKimi.String()):
 		which, since = "kimi", h.kimiAbsent
-	case strings.EqualFold(harness, store.HarnessAgy):
+	case strings.EqualFold(harness, apigen.AgentHarnessAgy.String()):
 		which, since = "agy", h.agyAbsent
 	}
 	if since.IsZero() {
@@ -371,7 +371,7 @@ func (s *Service) RefreshStale(ctx context.Context) Pass {
 			continue
 		}
 		row, err := s.q.FindWorkspaceByLease(ctx, *leaseID)
-		if err != nil || row.Status != store.WorkspaceActive || row.RuntimeStatus != store.RuntimeRunning {
+		if err != nil || row.Status != apigen.WorkspaceStatusActive.String() || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 			continue
 		}
 		if why := s.notIdle(ctx, row.ID); why != "" {

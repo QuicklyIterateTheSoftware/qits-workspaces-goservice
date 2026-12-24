@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -238,12 +239,12 @@ func TestNoActiveOwnerIsNoNotice(t *testing.T) {
 		t.Fatalf("told %q", p)
 	}
 	// An agent that left ACTIVE hears nothing either, and nothing is claimed for it.
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
 	f := e.delivered(map[string]any{"branch": "ticket/w-gone", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
 	if p := deref(e.row(id).PendingText); p != "" {
 		t.Fatalf("an OBSOLETE agent was told %q", p)
 	}
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentActive })
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateActive.String() })
 	e.redeliver(f)
 	if got := e.heard(id, "fyi: your ticket/w-gone failed its build in invoices-service-rr-7"); got != 1 {
 		t.Fatalf("the active owner was told %d times", got)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -44,7 +45,7 @@ func joinedWait(t *testing.T) (*env, uuid.UUID, item, store.AgentWait) {
 	e, project, it := memberEnv(t)
 	e.inRequest("ticket/qits-2573", joinRequest)
 	e.step(t, "ticket/qits-2573", "JOINED", paSubject)
-	open := e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))
+	open := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))
 	eq(t, len(open), 1)
 	return e, project, it, open[0]
 }
@@ -67,7 +68,7 @@ func TestAnotherBranchJoiningTellsTheProjectAgentOnceAndTheWaitStaysOpen(t *test
 	eq(t, p.ReleaseRequestQualifiedID, joinRequest)
 	eq(t, p.ReleaseRequestID, joinRequestID)
 	eq(t, p.MatchedEventID, "j-1")
-	eq(t, e.wait(w.ID).State, store.WaitOpen, "a notice is no close")
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), "a notice is no close")
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
 
 	// The same sources again: a redelivery, the add asked again, a refold.
@@ -79,11 +80,11 @@ func TestAnotherBranchJoiningTellsTheProjectAgentOnceAndTheWaitStaysOpen(t *test
 	// A second branch is news of its own.
 	e.add(t, "j-4", "ticket/qits-100", joinRequest, otherAdder)
 	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 2)
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 
 	// The outcome still closes it.
 	e.step(t, "ticket/qits-2573", "LIVE", "")
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestTheWaitsOwnBranchIsNeverAnnounced(t *testing.T) {
@@ -125,7 +126,7 @@ func TestAReleaseRequestWaitHearsOfAJoin(t *testing.T) {
 	e.add(t, "q-1", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "q-2", "ticket/qits-99", joinRequest, otherAdder)
 	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 1)
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 }
 
 func TestAWorkspaceAgentHearsOfAJoinAsATurn(t *testing.T) {
@@ -133,14 +134,14 @@ func TestAWorkspaceAgentHearsOfAJoinAsATurn(t *testing.T) {
 	agent := e.agent("qits-9")
 	e.inRequest("ticket/qits-9", joinRequest)
 	e.step(t, "ticket/qits-9", "JOINED", deref(e.row(agent).CommissionedTokenSubject))
-	w := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)[0]
+	w := must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)[0]
 	before := e.pending(agent)
 
 	e.add(t, "w-1", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "w-1", "ticket/qits-99", joinRequest, otherAdder)
 	eq(t, e.pending(agent), joinWith(before, `Your wait "branch ticket/qits-9 live in qits-ci-service" is still open:`+
 		` ticket/qits-99 joined `+joinRequest+`.`))
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 }
 
 func joinWith(before, turn string) string {

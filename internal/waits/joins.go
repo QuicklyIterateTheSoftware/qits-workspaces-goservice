@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -134,10 +135,10 @@ func (s *Service) announceJoin(ctx context.Context, j joined, occurredAt *time.T
 // a branch other than the joined one that is in it.
 func (s *Service) inRequest(ctx context.Context, w store.AgentWait, j joined, lookups map[string]*Resolved) (bool, error) {
 	switch KindOf(w.SubjectKind) {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return j.sameRequest(deref(w.SubjectRef)) || j.sameRequest(deref(w.SubjectID)) ||
 			j.sameRequest(deref(w.SubjectQualifiedID)), nil
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 	default:
 		return false, nil
 	}
@@ -149,7 +150,7 @@ func (s *Service) inRequest(ctx context.Context, w store.AgentWait, j joined, lo
 	}
 	found, looked := lookups[branch]
 	if !looked {
-		r, err := s.Resolver.Resolve(ctx, KindBranch, branch)
+		r, err := s.Resolver.Resolve(ctx, apigen.WaitSubjectKindBranch.String(), branch)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return false, err
 		}
@@ -175,7 +176,7 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 	kick := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWait(ctx, waitID)
-		if isNoRows(err) || (err == nil && w.State != store.WaitOpen) {
+		if isNoRows(err) || (err == nil && w.State != apigen.AgentWaitStateOpen.String()) {
 			return nil
 		}
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -193,10 +194,10 @@ func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
 		closedAt = *w.ClosedAt
 	}
 	var reason, outcome *string
-	if w.State == store.WaitBroken {
+	if w.State == apigen.AgentWaitStateBroken.String() {
 		reason = w.BrokenReason
 	}
-	if w.State == store.WaitMatched && isPreset(w) {
+	if w.State == apigen.AgentWaitStateMatched.String() && isPreset(w) {
 		outcome = w.SubjectState
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameProjectAgentWaitClosed, OccurredAt: closedAt,

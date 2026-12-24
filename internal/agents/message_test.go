@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
@@ -157,16 +158,16 @@ func (k *talk) on(hook string) { k.t.Helper(); k.hookAt(hook, k.now()) }
 
 func (k *talk) hookAt(hook string, at time.Time) {
 	k.t.Helper()
-	state, awaiting := agents.ActivityBusy, ptr(false)
+	state, awaiting := apigen.AgentActivityStateBusy.String(), ptr(false)
 	switch hook {
 	case "Stop":
-		state, awaiting = agents.ActivityIdle, ptr(true)
+		state, awaiting = apigen.AgentActivityStateIdle.String(), ptr(true)
 	case "dialog":
-		hook, state, awaiting = "Notification", agents.ActivityWaiting, ptr(true)
+		hook, state, awaiting = "Notification", apigen.AgentActivityStateWaiting.String(), ptr(true)
 	case "grace over": // the background work of an idle agent took too long
-		hook, state, awaiting = "Stop", agents.ActivityWaiting, ptr(true)
+		hook, state, awaiting = "Stop", apigen.AgentActivityStateWaiting.String(), ptr(true)
 	case "idle_prompt":
-		hook, state, awaiting = "Notification", agents.ActivityWaiting, nil
+		hook, state, awaiting = "Notification", apigen.AgentActivityStateWaiting.String(), nil
 	}
 	k.svc.Listener().DaemonFrame(k.slot, daemonproto.AgentActivity{CommandID: deref2(k.row(k.id).CommandID), SessionID: ptr("session-1"),
 		State: ptr(state), HookEvent: ptr(hook), At: at.UnixMilli(), AgentID: ptr(k.id), AwaitingInput: awaiting})
@@ -596,7 +597,7 @@ func TestAnUnheardMessageIsReportedOnce(t *testing.T) {
 			k.later(70 * time.Second)
 			k.pass()
 			k.pass()
-			if attention() != agents.AttentionMessageUnheard || k.errors.count() != 1 {
+			if attention() != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
 				t.Fatalf("attention %q, %d errors", attention(), k.errors.count())
 			}
 			reason := deref(k.row(k.id).AttentionReason)
@@ -610,7 +611,7 @@ func TestAnUnheardMessageIsReportedOnce(t *testing.T) {
 			// The next service finds it reported.
 			k.replaced(map[bool]string{false: "2026.1223.1", true: ""}[old], "idle_prompt", k.now())
 			k.pass()
-			if attention() != agents.AttentionMessageUnheard || k.errors.count() != 1 {
+			if attention() != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
 				t.Fatalf("after a replacement: attention %q, %d errors", attention(), k.errors.count())
 			}
 			k.h.set(func(h *harness) { h.state = "" })
@@ -635,7 +636,7 @@ func TestTheEndOfALongTurnIsNoAlarm(t *testing.T) {
 	// The row as a pass reads it a moment before the sink wrote the Stop.
 	k.setAgent(k.id, func(a *store.AgentWorktree) { a.WaitingSince = nil })
 	k.pass()
-	if c := deref(k.row(k.id).AttentionCode); c == agents.AttentionMessageUnheard || k.errors.count() != 0 {
+	if c := deref(k.row(k.id).AttentionCode); c == apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 0 {
 		t.Fatalf("attention %q, %d errors", c, k.errors.count())
 	}
 }
@@ -654,7 +655,7 @@ func TestAMessageUnheardAfterTheTurnStillAlarms(t *testing.T) {
 		k.on("idle_prompt")
 		k.pass()
 	}
-	if c := deref(k.row(k.id).AttentionCode); c != agents.AttentionMessageUnheard || k.errors.count() != 1 {
+	if c := deref(k.row(k.id).AttentionCode); c != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
 		t.Fatalf("attention %q, %d errors", c, k.errors.count())
 	}
 }
@@ -679,7 +680,7 @@ func TestAMessageBehindADialogOrAWorkingAgentIsNoAlarm(t *testing.T) {
 				k.later(10 * time.Minute)
 				k.pass()
 			}
-			if r := k.row(k.id); r.AttentionCode != nil && *r.AttentionCode == agents.AttentionMessageUnheard || k.errors.count() != 0 {
+			if r := k.row(k.id); r.AttentionCode != nil && *r.AttentionCode == apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 0 {
 				t.Fatalf("attention %v, %d errors", deref(r.AttentionCode), k.errors.count())
 			}
 			k.wantTicket(hook == "dialog", "")
@@ -755,7 +756,9 @@ func TestAnAttachedHarnessHasHeardNothing(t *testing.T) {
 // The cleanup's prompt never takes the place of a message that came during its check.
 func TestTheCleanupPromptLeavesAMessageAlone(t *testing.T) {
 	k := newTalk(t, false)
-	k.setAgent(k.id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	k.setAgent(k.id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+	})
 	k.on("Stop")
 	k.idleLongAgo(k.id)
 	came := false

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -86,8 +87,8 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 	}
 	hook := daemonproto.V(m.HookEvent)
 	oom := hook == daemonproto.EventOomKilled
-	killed := state == ActivityEnded && (oom || hook == daemonproto.EventKilled)
-	if killed || state == ActivityBusy {
+	killed := state == apigen.AgentActivityStateEnded.String() && (oom || hook == daemonproto.EventKilled)
+	if killed || state == apigen.AgentActivityStateBusy.String() {
 		s.sink.submit(func(ctx context.Context) { s.recordKill(ctx, rowID, killed, oom, cut(command, 200)) })
 	}
 	if flipped {
@@ -131,7 +132,7 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 		if isNoRows(err) {
 			return nil
 		}
-		if err != nil || w.Status != store.WorkspaceActive {
+		if err != nil || w.Status != apigen.WorkspaceStatusActive.String() {
 			return err
 		}
 		if killed {
@@ -177,7 +178,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	moved, anew := false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || a.State == store.AgentRemoved || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
+		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
 			return err
 		}
 		label := s.UnheardLabel(a)
@@ -242,7 +243,7 @@ func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
 	if hookEvent == "" || !strings.Contains(" "+harnessEndCauses+" ", " "+hookEvent+" ") {
 		return false
 	}
-	return a.RunState == store.RunStopped
+	return a.RunState == apigen.AgentRunStateStopped.String()
 }
 
 // activityWord is what AgentActivityChanged says the agent does.
@@ -251,9 +252,9 @@ func (s *Service) activityWord(a store.AgentWorktree, awaitingInput bool) string
 		return st
 	}
 	if awaitingInput {
-		return ActivityIdle
+		return apigen.AgentActivityStateIdle.String()
 	}
-	return ActivityBusy
+	return apigen.AgentActivityStateBusy.String()
 }
 
 // onHarnessExited is Java onHarnessExited: the exit is announced, and a
@@ -286,7 +287,7 @@ func (s *Service) onHarnessExited(ctx context.Context, rowID int64, m daemonprot
 		}
 		return
 	}
-	if a.RunState == store.RunRunning && a.State != store.AgentRemoved && a.WorkspaceID != nil &&
+	if a.RunState == apigen.AgentRunStateRunning.String() && a.State != apigen.AgentStateRemoved.String() && a.WorkspaceID != nil &&
 		*a.WorkspaceID == rowID && unasked(deref(stoppedBy), m.ExitCode) {
 		s.diedUnasked(ctx, id, rowID, deref(stoppedBy), m.ExitCode)
 	}
@@ -312,7 +313,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	wasWaiting := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || a.State == store.AgentRemoved || a.RunState != store.RunRunning ||
+		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.RunState != apigen.AgentRunStateRunning.String() ||
 			a.WorkspaceID == nil || *a.WorkspaceID != rowID {
 			return err
 		}
@@ -337,7 +338,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		return
 	}
 	s.forget(id)
-	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", store.RunRunning, row.RunState)
+	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", apigen.AgentRunStateRunning.String(), row.RunState)
 	if wasWaiting {
 		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),

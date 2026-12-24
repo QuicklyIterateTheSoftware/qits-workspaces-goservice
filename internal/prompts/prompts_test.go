@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -22,7 +23,7 @@ func service(t *testing.T) (*prompts.Service, uuid.UUID) {
 	id := uuid.New()
 	w, b := "w", "ticket/w"
 	if _, err := store.New(db).InsertAgent(t.Context(), store.InsertAgentParams{ID: id, RepositoryID: "repo-1", WorkID: &w,
-		WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+		WrapperBranch: &b, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	return &prompts.Service{DB: db, DraftMaxBytes: 64, AttachmentMaxBytes: 1 << 10}, id

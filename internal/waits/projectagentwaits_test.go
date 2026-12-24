@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -52,7 +53,7 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	must(e.paCreate(project, other, decl("x", runEnds(t, "8"), nil)))(t)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, nil))(t)), 3)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{WorkID: it.id.String()}, nil))(t)), 2)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, ptr(store.WaitMatched)))(t)), 0)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, ptr(apigen.AgentWaitStateMatched.String())))(t)), 0)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), "tok-project-agent-other", project, nil, nil))(t)), 0)
 	_, err := e.s.GetForProjectAgent(e.ctx(), "tok-project-agent-other", project, w.ID)
 	eq(t, status(err), 404)
@@ -75,7 +76,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 	eq(t, p.WorkID, it.id.String())
 	eq(t, deref(p.WorkQualifiedID), it.qid)
 	eq(t, p.Label, "run 7")
-	eq(t, p.State, store.WaitMatched)
+	eq(t, p.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(p.EventName), "ReleaseRequestStepChanged")
 	eq(t, deref(p.MatchedEventID), "r-1")
 	if p.Reason != nil || row.ClosedTurn != nil {
@@ -111,7 +112,7 @@ func TestAProjectAgentsTimerTimesOut(t *testing.T) {
 	e.expire(w.ID, 30*time.Minute)
 	e.s.Sweep(e.ctx())
 	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
-	eq(t, p.State, store.WaitTimedOut)
+	eq(t, p.State, apigen.AgentWaitStateTimedOut.String())
 	if p.EventName != nil {
 		t.Fatal("a timer names no event")
 	}
@@ -127,12 +128,12 @@ func TestAProjectAgentsWaitOnAWithdrawnRequestBreaks(t *testing.T) {
 		StateAt: &withdrawn})
 	w := must(e.paCreate(project, it, decl("rr final", requestEnds(t, request), nil)))(t)
 	reason := request + " is WITHDRAWN since 07:05 UTC"
-	eq(t, w.State, store.WaitBroken)
+	eq(t, w.State, apigen.AgentWaitStateBroken.String())
 	eq(t, deref(w.BrokenReason), reason)
 	eq(t, len(e.resolver.lookupsOf(request)), 1)
-	eq(t, e.resolver.lookupsOf(request)[0], KindReleaseRequest+" "+request)
+	eq(t, e.resolver.lookupsOf(request)[0], apigen.WaitSubjectKindReleaseRequest.String()+" "+request)
 	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
-	eq(t, p.State, store.WaitBroken)
+	eq(t, p.State, apigen.AgentWaitStateBroken.String())
 	eq(t, deref(p.Reason), reason)
 	eq(t, e.reporter.last(t, it.id.String()).Cause, CauseBroken)
 }
@@ -147,7 +148,7 @@ func TestAProjectAgentCancelsOnlyItsOwnWaitAndOnce(t *testing.T) {
 	eq(t, status(err), 404)
 	must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, w.ID))(t)
 	c := must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, w.ID))(t)
-	eq(t, c.State, store.WaitCancelled)
+	eq(t, c.State, apigen.AgentWaitStateCancelled.String())
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
 	if e.wait(w.ID).AnnouncedAt == nil {
 		t.Fatal("not marked")

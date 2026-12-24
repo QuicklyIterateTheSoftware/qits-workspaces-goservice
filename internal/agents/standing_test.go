@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -136,7 +137,7 @@ func TestAStandingAgentStartsOnceItsConfigurationIsFetched(t *testing.T) {
 		}
 		for _, a := range rows {
 			got := e.agentRow(a.ID)
-			if got.RunState != store.RunRunning || got.StartedAt != nil || got.SaidID != nil || got.PendingText != nil || got.StartRefusal != nil {
+			if got.RunState != apigen.AgentRunStateRunning.String() || got.StartedAt != nil || got.SaidID != nil || got.PendingText != nil || got.StartRefusal != nil {
 				t.Fatalf("not started: %+v", got)
 			}
 		}
@@ -235,7 +236,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 
 	// Me lookup works.
 	me, err := e.svc.Me(ctx, *sa.CommissionedTokenSubject)
-	if err != nil || me.ID != sa.ID.String() || me.Kind.String() != store.KindStanding || me.Name != "developer" {
+	if err != nil || me.ID != sa.ID.String() || me.Kind.String() != apigen.AgentKindStanding.String() || me.Name != "developer" {
 		t.Fatalf("Me = %+v, err=%v", me, err)
 	}
 	if _, err := e.svc.Me(ctx, "nobody"); err == nil {
@@ -293,7 +294,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	// Auto-resume: containerStopped keeps standing agent RUNNING.
 	e.svc.Port().ContainerStopped(ctx, slot.ID, repoID, "system", "container crashed")
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
-	if sa.RunState != store.RunRunning {
+	if sa.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("containerStopped changed standing agent runState to %s, want RUNNING", sa.RunState)
 	}
 
@@ -306,7 +307,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	})
 	e.idle()
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
-	if sa.RunState != store.RunRunning {
+	if sa.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("diedUnasked changed standing agent runState to %s, want RUNNING", sa.RunState)
 	}
 
@@ -315,7 +316,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	e.svc.SetClock(func() time.Time { return future })
 	e.pass()
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
-	if sa.State != store.AgentActive || sa.RunState != store.RunRunning {
+	if sa.State != apigen.AgentStateActive.String() || sa.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("sweeps disturbed standing agent: state=%s runState=%s", sa.State, sa.RunState)
 	}
 
@@ -341,7 +342,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	sp.mu.Unlock()
 	e.svc.ReconcileStandingAgents(ctx)
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
-	if sa.State != store.AgentRemoved {
+	if sa.State != apigen.AgentStateRemoved.String() {
 		t.Fatalf("expected REMOVED after retirement, got %s", sa.State)
 	}
 	if !slices.Contains(e.life.stops, slot.ID) {
@@ -442,7 +443,7 @@ func (e *env) insertStanding() store.AgentWorktree {
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
 		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
-		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
 		e.t.Fatal(err)
@@ -523,13 +524,13 @@ func TestStandingOperationalEvents(t *testing.T) {
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
 		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
-		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sa.WorkspaceID = &slot.ID
-	sa.RunState = store.RunRunning
+	sa.RunState = apigen.AgentRunStateRunning.String()
 	sa.CommissionedTokenID = ptr("tok-dev")
 	sa.CommissionedTokenSubject = ptr("tok-project-agent-qits-developer")
 	sa.CommissionedToken = ptr("secret")

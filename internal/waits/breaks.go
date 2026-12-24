@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -49,9 +50,9 @@ type Seen struct {
 // IsStuck tells whether state may move again, but not by itself soon.
 func IsStuck(kind, state string) bool {
 	switch kind {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return state == "REJECTED" || state == "CONFLICTED"
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		return state == "FAILED" || state == "CONFLICTED"
 	}
 	return false
@@ -74,7 +75,7 @@ func BreaksOnSeen(kind string, targets []string, seen *Seen, now time.Time) *Bro
 // BreaksOnNotFound: the provider knows no such subject (a 404). Every kind
 // with a lookup breaks; OTHER and a timer never do.
 func BreaksOnNotFound(kind, name, message string) *Broken {
-	if kind == "" || kind == KindOther || kind == KindTimer {
+	if kind == "" || kind == apigen.WaitSubjectKindOther.String() || kind == apigen.WaitSubjectKindTimer.String() {
 		return nil
 	}
 	said := strings.TrimFunc(message, javaStripSpace)
@@ -115,12 +116,12 @@ func BreaksOnBranch(subject *Subject, name string, targets []string, b *Branch, 
 				since = r.ChangedAt
 			}
 		}
-		if ended := BreaksOnSeen(KindBranch, targets, &Seen{Name: name, State: at, Since: since}, now); ended != nil && ended.Why == WhyFinal {
+		if ended := BreaksOnSeen(apigen.WaitSubjectKindBranch.String(), targets, &Seen{Name: name, State: at, Since: since}, now); ended != nil && ended.Why == WhyFinal {
 			return ended
 		}
 		for _, r := range rows {
 			seen := seenOf(name, r)
-			if !slices.Contains(targets, r.Step) && stuckLongEnough(KindBranch, seen, now) {
+			if !slices.Contains(targets, r.Step) && stuckLongEnough(apigen.WaitSubjectKindBranch.String(), seen, now) {
 				return &Broken{WhyStuck, breakReason(seen)}
 			}
 		}
@@ -128,12 +129,12 @@ func BreaksOnBranch(subject *Subject, name string, targets []string, b *Branch, 
 	}
 	if !everywhere && (repo != "" || len(rows) == 1) {
 		seen := seenOf(name, rows[len(rows)-1])
-		return BreaksOnSeen(KindBranch, targets, &seen, now)
+		return BreaksOnSeen(apigen.WaitSubjectKindBranch.String(), targets, &seen, now)
 	}
 	var newest *Broken
 	for _, r := range rows {
 		seen := seenOf(name, r)
-		one := BreaksOnSeen(KindBranch, targets, &seen, now)
+		one := BreaksOnSeen(apigen.WaitSubjectKindBranch.String(), targets, &seen, now)
 		if one == nil {
 			return nil
 		}
@@ -202,7 +203,7 @@ func attentionDuration(d time.Duration) string {
 // since a qits-release step run id is a number and its start names another
 // run (qits-4063); else the qualified id, else the ref, else the label.
 func nameOf(w store.AgentWait, kind string) string {
-	if kind == KindCIRun {
+	if kind == apigen.WaitSubjectKindCiRun.String() {
 		id := w.SubjectID
 		if id == nil {
 			id = w.SubjectRef
@@ -222,7 +223,7 @@ func nameOf(w store.AgentWait, kind string) string {
 // one.
 func subjectName(w store.AgentWait, kind string) string {
 	n := nameOf(w, kind)
-	if kind == KindBranch && w.SubjectRef != nil {
+	if kind == apigen.WaitSubjectKindBranch.String() && w.SubjectRef != nil {
 		return "branch " + n
 	}
 	return n

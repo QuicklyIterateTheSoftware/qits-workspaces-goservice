@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -40,10 +41,12 @@ func TestStoppingTheContainerLeavesItsAgentRunningAndATurnStartsTheSlotAgain(t *
 	var before int
 	e.life.read(func(f *fakeLife) { before = len(f.starts) })
 	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "alice", "stop-container by alice")
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	})
 	e.daemon.setLive(slot, false)
 	e.idle()
-	if r := e.row(id); r.RunState != store.RunRunning || e.svc.IsStarted(uuid.MustParse(id)) {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || e.svc.IsStarted(uuid.MustParse(id)) {
 		t.Fatalf("not left RUNNING and forgotten as started: %+v", r)
 	}
 	e.pass()
@@ -56,7 +59,7 @@ func TestStoppingTheContainerLeavesItsAgentRunningAndATurnStartsTheSlotAgain(t *
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = ptr(`Your wait "ci" timed out.`) })
 	e.pass()
 	e.life.read(func(f *fakeLife) { starts = len(f.starts) })
-	if r := e.row(id); r.RunState != store.RunRunning || starts == before {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || starts == before {
 		t.Fatalf("not started for the turn: %+v, %d starts", r, starts)
 	}
 }
@@ -66,16 +69,16 @@ func TestAWaitingAgentKeepsItsSlotToItselfAndAQueuedAgentGetsItsOwn(t *testing.T
 	id, slot := e.placed("w-first", "go")
 	e.leaseWaits()
 	queued := e.dispatch("w-second", "go")
-	if queued.Agent.RunState.String() != store.RunQueued {
+	if queued.Agent.RunState.String() != apigen.AgentRunStateQueued.String() {
 		t.Fatalf("the second agent was placed: %+v", queued.Agent)
 	}
 	e.quiet(id, time.Hour)
 	e.pass()
 	e.pass()
-	if r := e.row(id); r.RunState != store.RunRunning || *r.WorkspaceID != slot {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || *r.WorkspaceID != slot {
 		t.Fatalf("first %+v", r)
 	}
-	if r := e.row(queued.Agent.AgentID); r.RunState != store.RunQueued || r.WorkspaceID != nil {
+	if r := e.row(queued.Agent.AgentID); r.RunState != apigen.AgentRunStateQueued.String() || r.WorkspaceID != nil {
 		t.Fatalf("the queued agent was put beside a waiting one: %+v", r)
 	}
 }
@@ -98,7 +101,7 @@ func TestARunningAgentIsStartedAgainAfterAReconnectAndIsNeverStartedTwice(t *tes
 			}
 		}
 	}
-	if n != 1 || e.row(id).RunState != store.RunRunning {
+	if n != 1 || e.row(id).RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("%d starts, %+v", n, e.row(id))
 	}
 }
@@ -107,7 +110,7 @@ func TestAFrameFromAnotherWorkspacesDaemonChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-foreign-frame", "go")
 	before := e.row(id)
-	e.frame(9999, id, agents.ActivityWaiting, "Stop", ptr(true))
+	e.frame(9999, id, apigen.AgentActivityStateWaiting.String(), "Stop", ptr(true))
 	if after := e.row(id); after.WaitingSince != nil || !after.LastActivityAt.Equal(*before.LastActivityAt) {
 		t.Fatalf("a foreign frame wrote %+v", after)
 	}
@@ -138,7 +141,7 @@ func TestAnActivityFrameStoresTheSessionAndTheWaitingFlip(t *testing.T) {
 	if got := e.svc.AgentActivity(slot); got == nil || *got != "WAITING" {
 		t.Fatalf("the workspace's rollup %v", got)
 	}
-	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+	e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
 	if e.row(id).WaitingSince != nil {
 		t.Fatal("the waiting flag is not cleared")
 	}
@@ -156,13 +159,13 @@ func TestAKilledHarnessOfARunningAgentIsResumedOnItsSessionOnceWithinTheWindow(t
 		e.idle()
 	}
 	exit(agents.StoppedBySelf, 0)
-	if e.row(id).RunState != store.RunRunning {
+	if e.row(id).RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatal("a clean exit is not resumed")
 	}
 	e.daemon.forget()
 	exit(agents.StoppedByKilled, 137)
 	e.pass()
-	if r := e.row(id); r.RunState != store.RunRunning {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("a killed harness is put back: %+v", r)
 	}
 	if s := e.daemon.starts(); len(s) != 1 || s[0].body["sessionId"] != "session-1" {
@@ -171,9 +174,9 @@ func TestAKilledHarnessOfARunningAgentIsResumedOnItsSessionOnceWithinTheWindow(t
 	if len(e.payloads(agents.EventHarnessExited)) != 2 {
 		t.Fatalf("events %v", e.events())
 	}
-	e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = store.RunRunning })
+	e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = apigen.AgentRunStateRunning.String() })
 	exit(agents.StoppedBySelf, 1)
-	if e.row(id).RunState != store.RunRunning {
+	if e.row(id).RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatal("a second unasked exit of the same session within the window is not put back")
 	}
 }
@@ -184,12 +187,12 @@ func TestAStoppedAgentStaysStoppedAndADaemonFrameNeverResumesIt(t *testing.T) {
 	if _, err := e.svc.Stop(context.Background(), uuid.MustParse(id), "alice"); err != nil {
 		t.Fatal(err)
 	}
-	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+	e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
 	code := 137
 	e.svc.Listener().DaemonFrame(slot, daemonproto.AgentHarnessExit{AgentID: ptr(id), ExitCode: &code, StoppedBy: ptr(agents.StoppedByKilled)})
 	e.idle()
 	e.pass()
-	if e.row(id).RunState != store.RunStopped {
+	if e.row(id).RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatal("a frame woke a stopped agent")
 	}
 }
@@ -267,7 +270,7 @@ func TestNudgesSkipWhatIsNotIdleWork(t *testing.T) {
 		"pending text":       func(a *store.AgentWorktree) { a.PendingText = ptr("x") },
 		"a closed item":      func(a *store.AgentWorktree) { a.EntityStatus = ptr("DONE") },
 		"between phases":     func(a *store.AgentWorktree) { a.EntityStatus = ptr("REFINED") },
-		"obsolete":           func(a *store.AgentWorktree) { a.State = store.AgentObsolete },
+		"obsolete":           func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() },
 		"a person's block":   func(a *store.AgentWorktree) { a.EntityBlocked, a.BlockSource = ptr(true), ptr("EXPLICIT") },
 		"a refused start":    func(a *store.AgentWorktree) { a.StartRefusal = ptr("no") },
 		"no turn ended":      func(a *store.AgentWorktree) { a.WaitingSince = nil },
@@ -282,7 +285,7 @@ func TestNudgesSkipWhatIsNotIdleWork(t *testing.T) {
 			e.quiet(id, 2*time.Hour)
 			e.setAgent(id, func(a *store.AgentWorktree) {
 				a.State, a.EntityStatus, a.PendingText, a.EntityBlocked, a.BlockSource, a.StartRefusal, a.NudgeCount =
-					store.AgentActive, ptr("IMPLEMENTING"), nil, ptr(false), nil, nil, 0
+					apigen.AgentStateActive.String(), ptr("IMPLEMENTING"), nil, ptr(false), nil, nil, 0
 				change(a)
 			})
 			e.pass()
@@ -298,7 +301,7 @@ func TestNudgesSkipWhatIsNotIdleWork(t *testing.T) {
 	}
 	e.quiet(id, 2*time.Hour)
 	e.setAgent(id, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.PendingText, a.EntityBlocked, a.BlockSource, a.StartRefusal = store.AgentActive, ptr("IMPLEMENTING"), nil, ptr(false), nil, nil
+		a.State, a.EntityStatus, a.PendingText, a.EntityBlocked, a.BlockSource, a.StartRefusal = apigen.AgentStateActive.String(), ptr("IMPLEMENTING"), nil, ptr(false), nil, nil
 	})
 	e.pass()
 	if e.row(id).NudgeCount != 0 {
@@ -344,7 +347,7 @@ func TestAnAgentThatBlockedItsOwnItemWithNoWaitIsNudgedToDeclareOne(t *testing.T
 func TestAnIdleAgentWithNoTurnEndedReportIsRepaired(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-stale", "go")
-	e.frame(slot, id, agents.ActivityIdle, "SessionStart", nil)
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "SessionStart", nil)
 	old := time.Now().Add(-66 * time.Minute)
 	e.setAgent(id, func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = nil, &old })
 	e.pass()
@@ -367,13 +370,13 @@ func TestAStaleIdleRepairNeedsAnIdleReadingAndTheGrace(t *testing.T) {
 	if e.row(id).WaitingSince != nil {
 		t.Fatal("an agent with no reading is repaired")
 	}
-	e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", nil)
+	e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", nil)
 	e.setAgent(id, func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = nil, &old })
 	e.pass()
 	if e.row(id).WaitingSince != nil {
 		t.Fatal("a busy agent is repaired")
 	}
-	e.frame(slot, id, agents.ActivityIdle, "Stop", nil)
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", nil)
 	recent := time.Now().Add(-10 * time.Minute)
 	e.setAgent(id, func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = nil, &recent })
 	e.pass()
@@ -387,7 +390,7 @@ func TestAPlatformDeliveryNeverWakesAStoppedAgent(t *testing.T) {
 	id, _ := e.placed("w-oom", "go")
 	_, _ = e.svc.Stop(context.Background(), uuid.MustParse(id), "alice")
 	e.svc.Port().Deliver(context.Background(), id, "Your harness ran out of memory.")
-	if r := e.row(id); r.RunState != store.RunStopped || r.PendingText == nil || !strings.Contains(*r.PendingText, "memory") {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || r.PendingText == nil || !strings.Contains(*r.PendingText, "memory") {
 		t.Fatalf("row %+v", r)
 	}
 }
@@ -398,13 +401,15 @@ func TestRestartingAnAgentWhoseWorkspaceStoppedStartsTheWorkspace(t *testing.T) 
 	e := newEnv(t)
 	id, slot := e.placed("w-restart-parked", "go")
 	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "alice", "stop-container by alice")
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	})
 	e.daemon.setLive(slot, false)
 	e.idle()
 	var before int
 	e.life.read(func(f *fakeLife) { before = len(f.starts) })
 	a, err := e.svc.Restart(context.Background(), uuid.MustParse(id), "alice")
-	if err != nil || a.RunState.String() != store.RunRunning {
+	if err != nil || a.RunState.String() != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("%+v %v", a, err)
 	}
 	var starts int

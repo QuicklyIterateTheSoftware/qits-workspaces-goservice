@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // listedProjects reads the two lists of a reconcile pass with the real client, so a test answers
@@ -102,7 +102,7 @@ func TestAStandingPassActsOnWholeListsOnly(t *testing.T) {
 	agent, token := active[0].ID, *active[0].CommissionedTokenID
 	kept := func(what, logs, warning string) {
 		t.Helper()
-		if a, err := e.q.GetAgent(ctx, agent); err != nil || a.State != store.AgentActive {
+		if a, err := e.q.GetAgent(ctx, agent); err != nil || a.State != apigen.AgentStateActive.String() {
 			t.Fatalf("%s retired the agent: %s %v", what, a.State, err)
 		}
 		if claims, err := e.q.ListOpenStandingClaimsByAgent(ctx, agent); err != nil || len(claims) != 1 {
@@ -140,7 +140,7 @@ func TestAStandingPassActsOnWholeListsOnly(t *testing.T) {
 		t.Fatalf("no assigned work left the claim open: %v %v", claims, err)
 	}
 	pass(`{"entries":[]}`, assigned)
-	if a, err := e.q.GetAgent(ctx, agent); err != nil || a.State != store.AgentRemoved {
+	if a, err := e.q.GetAgent(ctx, agent); err != nil || a.State != apigen.AgentStateRemoved.String() {
 		t.Fatalf("no projects left the agent %s %v", a.State, err)
 	}
 	if !slices.Contains(e.tokens.deletedIDs(), token) {
@@ -233,7 +233,7 @@ func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
 		dev := e.onlyStanding()
 		set(sp, undeclared, false, known)
 		svc.ReconcileStandingAgents(t.Context())
-		if got := e.row(dev.ID.String()).State; got != store.AgentRemoved {
+		if got := e.row(dev.ID.String()).State; got != apigen.AgentStateRemoved.String() {
 			t.Errorf("the agent is %s", got)
 		}
 	})

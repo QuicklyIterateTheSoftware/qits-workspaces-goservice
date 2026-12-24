@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -16,38 +17,17 @@ import (
 // epic qits-1681): six rules, the first that holds is stored on the row and
 // announced when its code or wait changes.
 
-// The attention codes.
-const (
-	AttentionWaitSubjectPassed = "WAIT_SUBJECT_PASSED"
-	AttentionBlockedNoDesk     = "BLOCKED_NO_DESK"
-	AttentionIdleNoWait        = "IDLE_NO_WAIT"
-	AttentionWaitOverdue       = "WAIT_OVERDUE"
-	AttentionTargetLoginAbsent = "TARGET_LOGIN_ABSENT"
-	AttentionMessageUnheard    = "MESSAGE_UNHEARD"
-)
-
 const maxReason = 300
-
-// The wait subject kinds and their final states (Java WaitSubjects).
-const (
-	kindReleaseRequest = "RELEASE_REQUEST"
-	kindCIRun          = "CI_RUN"
-	kindWorkItem       = "WORK_ITEM"
-	kindComments       = "COMMENTS"
-	kindBranch         = "BRANCH"
-	kindOther          = "OTHER"
-	kindTimer          = "TIMER"
-)
 
 func knownKind(k *string) (string, bool) {
 	if k == nil {
 		return "", false
 	}
 	switch *k {
-	case kindReleaseRequest, kindCIRun, kindWorkItem, kindComments, kindBranch, kindOther, kindTimer:
+	case apigen.WaitSubjectKindReleaseRequest.String(), apigen.WaitSubjectKindCiRun.String(), apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String(), apigen.WaitSubjectKindBranch.String(), apigen.WaitSubjectKindOther.String(), apigen.WaitSubjectKindTimer.String():
 		return *k, true
 	}
-	return kindOther, true
+	return apigen.WaitSubjectKindOther.String(), true
 }
 
 // ciRunActive tells whether a CI step run at qits-release may still end
@@ -62,13 +42,13 @@ func ciRunActive(state string) bool {
 
 func isFinal(kind, state string) bool {
 	switch kind {
-	case kindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return state == "FINALIZED" || state == "WITHDRAWN" || state == "OBSOLETE"
-	case kindCIRun:
+	case apigen.WaitSubjectKindCiRun.String():
 		return !ciRunActive(state)
-	case kindWorkItem:
+	case apigen.WaitSubjectKindWorkItem.String():
 		return state == "DONE" || state == "DROPPED"
-	case kindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		return state == "LIVE" || state == "WITHDRAWN"
 	}
 	return false
@@ -95,7 +75,7 @@ func minutesText(d time.Duration) string {
 
 // evaluateAttention is Java AgentAttention.evaluate.
 func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *lifecycle.Absence, now time.Time, c attentionConfig) *attention {
-	if a.State != store.AgentActive {
+	if a.State != apigen.AgentStateActive.String() {
 		return nil
 	}
 	var open []store.AgentWait
@@ -105,13 +85,13 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 		}
 	}
 	sort.SliceStable(open, func(i, j int) bool { return open[i].CreatedAt.Before(open[j].CreatedAt) })
-	if absence != nil && a.RunState == store.RunRunning {
+	if absence != nil && a.RunState == apigen.AgentRunStateRunning.String() {
 		reason := "Target " + absence.TargetName + " lost its " + absence.Harness + " sign-in"
 		since := absence.Since
 		if !since.IsZero() {
 			reason += " at " + hhmm(since)
 		}
-		return &attention{code: AttentionTargetLoginAbsent, reason: reason, since: &since}
+		return &attention{code: apigen.AttentionCodeTargetLoginAbsent.String(), reason: reason, since: &since}
 	}
 	if r := subjectPassed(open); r != nil {
 		return r
@@ -129,7 +109,7 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 // take (qits-4749): nothing else about it moves until it does.
 func (s *Service) attentionOf(a store.AgentWorktree, waits []store.AgentWait, absence *lifecycle.Absence, now time.Time) *attention {
 	found := evaluateAttention(a, waits, absence, now, s.attentionConfig())
-	if a.State != store.AgentActive || (found != nil && found.code == AttentionTargetLoginAbsent) {
+	if a.State != apigen.AgentStateActive.String() || (found != nil && found.code == apigen.AttentionCodeTargetLoginAbsent.String()) {
 		return found
 	}
 	if u := s.unheard(a, now); u != nil {
@@ -163,7 +143,7 @@ func subjectPassed(open []store.AgentWait) *attention {
 		}
 		reason += "; it is " + state + " since " + hhmm(*since)
 		id := w.ID
-		return &attention{code: AttentionWaitSubjectPassed, reason: reason, since: since, waitID: &id}
+		return &attention{code: apigen.AttentionCodeWaitSubjectPassed.String(), reason: reason, since: since, waitID: &id}
 	}
 	return nil
 }
@@ -190,7 +170,7 @@ func waitsForTheEnd(kind string, targets []string) bool {
 }
 
 func nameOf(w store.AgentWait, kind string) string {
-	if kind == kindCIRun {
+	if kind == apigen.WaitSubjectKindCiRun.String() {
 		id := w.SubjectID
 		if id == nil {
 			id = w.SubjectRef
@@ -236,11 +216,11 @@ func blockedNoDesk(a store.AgentWorktree, now time.Time, c attentionConfig) *att
 	if a.BlockAuthor != nil && strings.TrimSpace(*a.BlockAuthor) != "" {
 		reason += " by " + *a.BlockAuthor
 	}
-	return &attention{code: AttentionBlockedNoDesk, reason: reason + ", no @desk comment since", since: a.BlockedAt}
+	return &attention{code: apigen.AttentionCodeBlockedNoDesk.String(), reason: reason + ", no @desk comment since", since: a.BlockedAt}
 }
 
 func idleNoWait(a store.AgentWorktree, open []store.AgentWait, now time.Time, c attentionConfig) *attention {
-	if holdsNoItem(a) || a.RunState != store.RunRunning || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
+	if holdsNoItem(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.WaitingSince == nil || len(open) > 0 || a.PendingText != nil ||
 		exemptingBlock(a) || isBetweenPhases(a.EntityStatus) || isClosed(a.EntityStatus) {
 		return nil
 	}
@@ -248,7 +228,7 @@ func idleNoWait(a store.AgentWorktree, open []store.AgentWait, now time.Time, c 
 	if idle < c.idleAfter {
 		return nil
 	}
-	return &attention{code: AttentionIdleNoWait, reason: "Idle " + minutesText(idle) + " with no wait and no block", since: a.WaitingSince}
+	return &attention{code: apigen.AttentionCodeIdleNoWait.String(), reason: "Idle " + minutesText(idle) + " with no wait and no block", since: a.WaitingSince}
 }
 
 func overdue(open []store.AgentWait, now time.Time, c attentionConfig) *attention {
@@ -259,14 +239,14 @@ func overdue(open []store.AgentWait, now time.Time, c attentionConfig) *attentio
 		}
 		state := *w.SubjectState
 		id := w.ID
-		if kind == kindCIRun && ciRunActive(state) && w.SubjectExpectedBy != nil && now.After(*w.SubjectExpectedBy) {
-			return &attention{code: AttentionWaitOverdue, reason: runOverdue(w, kind, now), since: w.SubjectExpectedBy, waitID: &id}
+		if kind == apigen.WaitSubjectKindCiRun.String() && ciRunActive(state) && w.SubjectExpectedBy != nil && now.After(*w.SubjectExpectedBy) {
+			return &attention{code: apigen.AttentionCodeWaitOverdue.String(), reason: runOverdue(w, kind, now), since: w.SubjectExpectedBy, waitID: &id}
 		}
-		if kind == kindReleaseRequest && !isFinal(kind, state) && w.SubjectStateAt != nil {
+		if kind == apigen.WaitSubjectKindReleaseRequest.String() && !isFinal(kind, state) && w.SubjectStateAt != nil {
 			unchanged := now.Sub(*w.SubjectStateAt)
 			if unchanged >= c.requestOverdueAfter {
 				since := w.SubjectStateAt.Add(c.requestOverdueAfter)
-				return &attention{code: AttentionWaitOverdue, reason: nameOf(w, kind) + " " + state + ", unchanged for " +
+				return &attention{code: apigen.AttentionCodeWaitOverdue.String(), reason: nameOf(w, kind) + " " + state + ", unchanged for " +
 					minutesText(unchanged), since: &since, waitID: &id}
 			}
 		}
@@ -424,7 +404,7 @@ func (s *Service) Reevaluate(ctx context.Context, ids []uuid.UUID) {
 func (s *Service) evaluateRow(ctx context.Context, q *store.Queries, a store.AgentWorktree, now time.Time) *attention {
 	var open []store.AgentWait
 	targets := map[int64]string{}
-	if a.State == store.AgentActive {
+	if a.State == apigen.AgentStateActive.String() {
 		open, _ = q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{a.ID})
 		targets = s.targetsOf(ctx, []store.AgentWorktree{a})
 	}
@@ -456,7 +436,7 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 		if at != nil {
 			a.AttentionReason, a.AttentionSince = ptr(bounded(at.reason, maxReason)), micros(at.since)
 		}
-		if announced && a.State == store.AgentActive {
+		if announced && a.State == apigen.AgentStateActive.String() {
 			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: deref(a.RepositoryID), Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince),
 				repository: a.Repository().Key(), item: a.Item()}

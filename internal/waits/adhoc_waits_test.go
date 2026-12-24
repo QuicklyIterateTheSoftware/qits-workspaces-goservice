@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -22,11 +23,11 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 	}
 	a, err := e.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &slot.ID, RepositoryID: testRepo,
 		ProjectID: ptr(project.String()), ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
-		Harness: store.HarnessClaude, CreatedAt: now, PlacedAt: &now})
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.RunState, a.CommissionedTokenSubject = store.RunStopped, ptr("tok-fox")
+	a.RunState, a.CommissionedTokenSubject = apigen.AgentRunStateStopped.String(), ptr("tok-fox")
 	if _, err := e.q.UpdateAgent(ctx, agentUpdate(a)); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 			t.Errorf("pending text %q lacks %q", deref(got.PendingText), want)
 		}
 	}
-	if got.RunState != store.RunStopped {
+	if got.RunState != apigen.AgentRunStateStopped.String() {
 		t.Errorf("run state %s", got.RunState)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -418,7 +419,7 @@ func (e *env) agent(work string) uuid.UUID {
 	id := uuid.New()
 	workID, branch := work+"-"+id.String()[:8], "ticket/"+work
 	a, err := e.q.InsertAgent(e.ctx(), store.InsertAgentParams{ID: id, RepositoryID: testRepo,
-		WorkID: &workID, WrapperBranch: &branch, Harness: store.HarnessClaude,
+		WorkID: &workID, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(),
 		CreatedAt: time.Now()})
 	if err != nil {
 		e.t.Fatal(err)

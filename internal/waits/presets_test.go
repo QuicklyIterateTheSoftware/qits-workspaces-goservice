@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 func groupsOf(s *selection.Selection) []string {
@@ -99,7 +99,7 @@ func TestAReleaseRequestWaitClosesOnItsOutcomes(t *testing.T) {
 	q := "releaseRequestQualifiedId=qits-ci-service-rr-12 state="
 	eqList(t, groupsOf(d.Selection), []string{q + "FINALIZED", q + "REJECTED", q + "CONFLICTED", q + "FAILED"})
 	sub := ParseSubject(d.Selection)
-	eq(t, sub.Kind, KindReleaseRequest)
+	eq(t, sub.Kind, apigen.WaitSubjectKindReleaseRequest.String())
 	eqList(t, sub.TargetStates, []string{"FINALIZED", "REJECTED", "CONFLICTED", "FAILED"})
 
 	id := uuid.NewString()
@@ -130,21 +130,21 @@ func TestARequestRejectedBeforeTheWaitIsOldNewsAndItsNextOutcomeIsTheAnswer(t *t
 	e.recent.add("ev-rejected", ReleaseRequestStateChanged, time.Now().Add(-5*time.Minute), requestPayload(presetRR, "REJECTED"))
 
 	w := must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
-	eq(t, w.State, store.WaitOpen, "neither matched by the lookup nor by the look-back, nor broken as stuck")
+	eq(t, w.State, apigen.AgentWaitStateOpen.String(), "neither matched by the lookup nor by the look-back, nor broken as stuck")
 	eq(t, deref(w.SubjectState), "REJECTED")
 	eq(t, deref(w.Preset), PresetReleaseRequest)
 	eq(t, e.s.resolveSubject(e.ctx(), w.ID, time.Now()), true)
-	eq(t, e.wait(w.ID).State, store.WaitOpen, "a second lookup of the same REJECTED is still old news")
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), "a second lookup of the same REJECTED is still old news")
 
 	// The refold: intermediate states are not outcomes.
 	for _, s := range []string{"PENDING", "FOLDED", "READY"} {
 		e.requestMoves(t, s)
-		eq(t, e.wait(w.ID).State, store.WaitOpen, s)
+		eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), s)
 	}
 	eq(t, e.pending(id), "")
 	e.requestMoves(t, "REJECTED")
 	row := e.wait(w.ID)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	turn := e.pending(id)
 	contains(t, turn, `Your wait "release request qits-ci-service-rr-12 to end" matched: ReleaseRequestStateChanged`)
 	contains(t, turn, "\nOutcome: release request qits-ci-service-rr-12 is REJECTED: its fold's build is red")
@@ -155,7 +155,7 @@ func TestALegacyRequestWaitStillFiresOnTheStateItFinds(t *testing.T) {
 	id := e.agent("w-rr")
 	e.recent.add("ev-rejected", ReleaseRequestStateChanged, time.Now().Add(-5*time.Minute), requestPayload(presetRR, "REJECTED"))
 	w := must(e.s.Create(e.ctx(), id, decl("", requestFinals(t, presetRR), nil)))(t)
-	eq(t, w.State, store.WaitMatched, "a wait declared by its selection keeps its semantics")
+	eq(t, w.State, apigen.AgentWaitStateMatched.String(), "a wait declared by its selection keeps its semantics")
 	if strings.Contains(e.pending(id), "Outcome:") {
 		t.Fatal(e.pending(id))
 	}
@@ -167,16 +167,16 @@ func TestALaterLookupThatFindsTheNextOutcomeAnswersIt(t *testing.T) {
 	rejected := time.Now().Add(-time.Hour)
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "REJECTED", StateAt: &rejected})
 	w := must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 
 	pending := time.Now().Add(-time.Minute)
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "PENDING", StateAt: &pending})
 	e.s.resolveSubject(e.ctx(), w.ID, time.Now())
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	conflicted := time.Now()
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "CONFLICTED", StateAt: &conflicted})
 	e.s.resolveSubject(e.ctx(), w.ID, time.Now())
-	eq(t, e.wait(w.ID).State, store.WaitMatched, "a move into an outcome is news, by event or by lookup")
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String(), "a move into an outcome is news, by event or by lookup")
 	contains(t, e.pending(id), "is already CONFLICTED since")
 	contains(t, e.pending(id), "Outcome: release request qits-ci-service-rr-12 is CONFLICTED: its fold conflicted")
 }
@@ -187,19 +187,19 @@ func TestAFinalizedRequestAnswersAtOnceAndAWithdrawnOneBreaks(t *testing.T) {
 	done := time.Now().Add(-time.Hour)
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "FINALIZED", StateAt: &done})
 	w := must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
-	eq(t, w.State, store.WaitMatched)
+	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	contains(t, e.pending(id), "Outcome: release request qits-ci-service-rr-12 is FINALIZED: success")
 
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "WITHDRAWN", StateAt: &done})
 	w = must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
-	eq(t, w.State, store.WaitBroken)
+	eq(t, w.State, apigen.AgentWaitStateBroken.String())
 	contains(t, deref(w.BrokenReason), "qits-ci-service-rr-12 is WITHDRAWN since")
 
 	// A FINALIZED from before the declaration answers by look-back too.
 	e.resolver.answer(presetRR, Resolved{})
 	e.recent.add("ev-final", ReleaseRequestStateChanged, time.Now().Add(-time.Minute), requestPayload(presetRR, "FINALIZED"))
 	w = must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
-	eq(t, w.State, store.WaitMatched)
+	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(w.MatchedEventID), "ev-final")
 }
 
@@ -211,7 +211,7 @@ func TestAProjectAgentsCloseCarriesTheOutcome(t *testing.T) {
 	closes := e.bus.of(NameProjectAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
 	p := payloadOf[projectAgentWaitClosed](t, closes[0].Payload)
-	eq(t, p.State, store.WaitMatched)
+	eq(t, p.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(p.Outcome), "FAILED")
 
 	legacy := must(e.paCreate(project, it, decl("", requestFinals(t, presetRR), nil)))(t)
@@ -240,13 +240,13 @@ func TestABranchWaitWithoutARepositoryIgnoresAnOldFailureElsewhere(t *testing.T)
 		{Repository: "qits-ci-service", Step: "JOINED", ChangedAt: &joined}}}})
 	d := must(BranchDeclaration(BranchPreset{Branch: "ticket/qits-1", Until: "live"}))(t)
 	w := must(e.s.Create(e.ctx(), id, d))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 
 	// A failure after it is the answer.
 	now := time.Now()
 	must(e.s.OnEvent(e.ctx(), "ev-fail", BranchDeliveryChanged, &now, branchPayload("qits-ci-service", "FAILED", "JOINED")))(t)
 	row := e.wait(w.ID)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(row.SubjectState), "FAILED", "the outcome it closed on")
 	contains(t, e.pending(id), "Outcome: branch ticket/qits-1 is FAILED in qits-ci-service (qits-ci-service-rr-3):")
 }
@@ -259,6 +259,6 @@ func TestABranchThatIsAlreadyLiveAnswersAtOnceNamingWhere(t *testing.T) {
 		{Repository: "qits-ci-service", Step: "LIVE", QualifiedID: "qits-ci-service-rr-3", ChangedAt: &live}}}})
 	d := must(BranchDeclaration(BranchPreset{Branch: "ticket/qits-1", Repository: "qits-ci-service", Until: "live"}))(t)
 	w := must(e.s.Create(e.ctx(), id, d))(t)
-	eq(t, w.State, store.WaitMatched)
+	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	contains(t, e.pending(id), "Outcome: branch ticket/qits-1 is LIVE in qits-ci-service (qits-ci-service-rr-3): success")
 }

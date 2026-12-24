@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -35,12 +36,12 @@ func TestAnItemsAgentsAreFoundByItsQualifiedID(t *testing.T) {
 			a.ID, state, qualified, slot.ID)
 		must(t, "set", err)
 	}
-	agent("one removed, filled", itemOne, "qits-1", store.AgentRemoved, 1)
-	agent("one removed", itemOne, "", store.AgentRemoved, 2)
-	agent("one", itemOne, "qits-1", store.AgentActive, 3)
-	agent("two removed", itemTwo, "", store.AgentRemoved, 4)
-	agent("two", itemTwo, "", store.AgentActive, 5)
-	agent("three", itemThree, "ledger-1", store.AgentActive, 6)
+	agent("one removed, filled", itemOne, "qits-1", apigen.AgentStateRemoved.String(), 1)
+	agent("one removed", itemOne, "", apigen.AgentStateRemoved.String(), 2)
+	agent("one", itemOne, "qits-1", apigen.AgentStateActive.String(), 3)
+	agent("two removed", itemTwo, "", apigen.AgentStateRemoved.String(), 4)
+	agent("two", itemTwo, "", apigen.AgentStateActive.String(), 5)
+	agent("three", itemThree, "ledger-1", apigen.AgentStateActive.String(), 6)
 
 	for _, c := range []struct {
 		ref           workids.Ref
@@ -107,7 +108,7 @@ func TestAnItemsAgentsAreFoundByItsQualifiedID(t *testing.T) {
 	// One ACTIVE agent per item by either id, however a second one names it.
 	insert := func(work string, qualified *string) error {
 		_, err := q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper", WorkID: &work,
-			WrapperBranch: ptr("b"), Harness: store.HarnessClaude, CreatedAt: at(9), WorkQualifiedID: qualified})
+			WrapperBranch: ptr("b"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(9), WorkQualifiedID: qualified})
 		return err
 	}
 	refused(t, "by the UUID, as the version before", insert(itemOne, nil), "23505", "uq_agent_worktree_active_work")
@@ -185,7 +186,7 @@ func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 	named := func(p uuid.UUID, slug *string, name string) store.AgentWorktree {
 		a, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr(p.String()),
 			ProjectSlug: slug, AgentName: &name, Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr(p.String()),
-			Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: at(1)})
+			Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 		must(t, name, err)
 		return a
 	}
@@ -225,7 +226,7 @@ func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 	}
 	_, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr(uuid.NewString()),
 		ProjectSlug: ptr("qits"), AgentName: ptr("Desk"), Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr("c"),
-		Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: at(1)})
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 	refused(t, "one name twice", err, "23505", "uq_agent_worktree_active_slug_name")
 }
 

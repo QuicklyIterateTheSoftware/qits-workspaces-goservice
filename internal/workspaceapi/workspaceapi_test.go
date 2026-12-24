@@ -91,7 +91,7 @@ func (s *server) slot(t *testing.T, runtime string, lease, target *uuid.UUID) st
 // route does not name 403, and an admitted role reaches the handler.
 func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	s := start(t, "")
-	s.slot(t, store.RuntimeStopped, nil, nil)
+	s.slot(t, apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil)
 	stranger := s.idp.Mint(t, "qits:ci-run")
 	agent := s.idp.Mint(t, api.Agent)
 	built := apitest.Served(workspaceapi.API{})
@@ -125,7 +125,7 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 // A delivery desk acts only within its own project.
 func TestTheDeskIsBoundToItsProject(t *testing.T) {
 	s := start(t, "")
-	s.slot(t, store.RuntimeStopped, nil, nil)
+	s.slot(t, apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil)
 	other := s.idp.MintWith(t, map[string]any{"project": uuid.NewString()}, api.Desk)
 	code, body := s.do(t, http.MethodPost, "/workspaces/api/workspaces/1/stop-container", other, nil)
 	if code != http.StatusForbidden || !strings.Contains(string(body), "The delivery desk may act only within its own project.") {
@@ -151,7 +151,7 @@ func TestTheDeskIsBoundToItsProject(t *testing.T) {
 // Bad ids and bodies are refused plainly.
 func TestBadInput(t *testing.T) {
 	s := start(t, "")
-	s.slot(t, store.RuntimeStopped, nil, nil)
+	s.slot(t, apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil)
 	if code, body := s.do(t, http.MethodGet, "/workspaces/api/workspaces/abc", s.bearer, nil); code != http.StatusNotFound ||
 		!strings.Contains(string(body), "Workspace not found: abc") {
 		t.Fatalf("a bad id: %d %s", code, body)

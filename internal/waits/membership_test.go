@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -63,11 +64,11 @@ func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	}
 	e.step(t, "ticket/qits-2573", "JOINED", paSubject)
 
-	open := e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))
+	open := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))
 	eq(t, len(open), 1)
 	w := open[0]
 	eq(t, w.Label, "branch ticket/qits-2573 live in qits-ci-service")
-	eq(t, deref(w.SubjectKind), KindBranch)
+	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindBranch.String())
 	eq(t, deref(w.SubjectRef), "ticket/qits-2573")
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, deref(w.ProjectSlug), "qits")
@@ -83,10 +84,10 @@ func TestAWorkspaceAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	agent := e.agent("qits-9")
 	e.step(t, "ticket/qits-9", "JOINED", deref(e.row(agent).CommissionedTokenSubject))
 
-	open := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)
 	eq(t, len(open), 1)
 	eq(t, open[0].Label, "branch ticket/qits-9 live in qits-ci-service")
-	eq(t, deref(open[0].SubjectKind), KindBranch)
+	eq(t, deref(open[0].SubjectKind), apigen.WaitSubjectKindBranch.String())
 }
 
 func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
@@ -99,12 +100,12 @@ func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
 
 	all := e.projectAgentWaits(t, project, it, nil)
 	eq(t, len(all), 1, "one wait, never a second")
-	eq(t, all[0].State, store.WaitOpen)
+	eq(t, all[0].State, apigen.AgentWaitStateOpen.String())
 
 	e.step(t, "ticket/qits-2573", "LIVE", "")
-	eq(t, e.wait(all[0].ID).State, store.WaitMatched)
+	eq(t, e.wait(all[0].ID).State, apigen.AgentWaitStateMatched.String())
 	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, all[0].ID)[0].Payload)
-	eq(t, p.State, store.WaitMatched)
+	eq(t, p.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(p.Outcome), "LIVE")
 }
 
@@ -129,7 +130,7 @@ func TestTheOutcomeClosesTheWait(t *testing.T) {
 			e.step(t, "ticket/qits-2573", "JOINED", paSubject)
 			w := e.projectAgentWaits(t, project, it, nil)[0]
 			e.step(t, "ticket/qits-2573", outcome, "")
-			eq(t, e.wait(w.ID).State, store.WaitMatched)
+			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 			// The close says which outcome it was (qits-3651).
 			p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
 			eq(t, deref(p.Outcome), outcome)
@@ -159,7 +160,7 @@ func TestAJoinInAnotherProjectHoldsItsWaitUntilTheOutcome(t *testing.T) {
 			other, memberRepoID, step, addedBy)))(t)
 	}
 	step("JOINED", paSubject)
-	open := e.projectAgentWaits(t, project, it, ptr(store.WaitOpen))
+	open := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))
 	eq(t, len(open), 1)
 
 	e.exec("update agent_wait set created_at = $2, subject_resolved_at = $3 where id = $1", open[0].ID,
@@ -167,10 +168,10 @@ func TestAJoinInAnotherProjectHoldsItsWaitUntilTheOutcome(t *testing.T) {
 	asked := len(p.all())
 	e.s.ResolveUnresolved(e.ctx())
 	eq(t, len(p.all()), asked+1, "looked up again")
-	eq(t, e.wait(open[0].ID).State, store.WaitOpen, "the ledger follows it")
+	eq(t, e.wait(open[0].ID).State, apigen.AgentWaitStateOpen.String(), "the ledger follows it")
 
 	step("LIVE", "")
-	eq(t, e.wait(open[0].ID).State, store.WaitMatched)
+	eq(t, e.wait(open[0].ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestADroppedItemCancelsItsBranchWaitsOnly(t *testing.T) {
@@ -182,9 +183,9 @@ func TestADroppedItemCancelsItsBranchWaitsOnly(t *testing.T) {
 	payload := fmt.Sprintf(`{"entities":[{"entityId":%q,"status":"DROPPED"}]}`, it.id)
 	must(e.s.OnEvent(e.ctx(), "t-1", EntityTransitioned, nil, payload))(t)
 
-	eq(t, e.wait(branch.ID).State, store.WaitCancelled)
+	eq(t, e.wait(branch.ID).State, apigen.AgentWaitStateCancelled.String())
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, branch.ID)), 1)
-	eq(t, e.wait(other.ID).State, store.WaitOpen)
+	eq(t, e.wait(other.ID).State, apigen.AgentWaitStateOpen.String())
 	must(e.s.OnEvent(e.ctx(), "t-1", EntityTransitioned, nil, payload))(t)
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, branch.ID)), 1, "a second delivery changes nothing")
 }

@@ -47,7 +47,7 @@ const (
 // adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
 const adhocBranchSpace = "external/"
 
-func isAdhoc(a store.AgentWorktree) bool { return a.Kind == store.KindAdhoc }
+func isAdhoc(a store.AgentWorktree) bool { return a.Kind == apigen.AgentKindAdhoc.String() }
 
 // isNamed: a standing or an ad-hoc agent, whose work is what it is assigned.
 func isNamed(a store.AgentWorktree) bool { return isStanding(a) || isAdhoc(a) }
@@ -239,7 +239,7 @@ func (s *Service) adhocName(ctx context.Context, proj projectRef, declared []Sta
 // new one, and makes sure that workspace has a lease for the leader to claim.
 func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, error) {
 	if r.Harness == "" {
-		r.Harness = store.HarnessClaude
+		r.Harness = apigen.AgentHarnessClaude.String()
 	}
 	proj, declared, err := s.adhocProject(ctx, r.ProjectID)
 	if err != nil {
@@ -444,7 +444,7 @@ func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.Agent
 	if err != nil {
 		return none(err)
 	}
-	if !found || !isAdhoc(a) || a.State == store.AgentRemoved || a.WorkspaceID == nil {
+	if !found || !isAdhoc(a) || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil {
 		return none(unknown)
 	}
 	w, err := s.workspace(ctx, *a.WorkspaceID)
@@ -463,7 +463,7 @@ func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.Agent
 // liveRuntime: the workspace has a lease that is to be claimed or runs.
 func liveRuntime(w store.Workspace) bool {
 	switch w.RuntimeStatus {
-	case store.RuntimeQueued, store.RuntimeProvisioning, store.RuntimeRunning:
+	case apigen.WorkspaceRuntimeStatusQueued.String(), apigen.WorkspaceRuntimeStatusProvisioning.String(), apigen.WorkspaceRuntimeStatusRunning.String():
 		return w.LeaseID != nil
 	}
 	return false
@@ -479,7 +479,7 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 	if err != nil {
 		return AdhocAgent{}, err
 	}
-	if a.RunState == store.RunRunning && liveRuntime(w) {
+	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
 		return s.adhocByID(ctx, a.ID)
 	}
 	if _, err := s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
@@ -492,7 +492,7 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 		if err != nil {
 			return err
 		}
-		row.RunState = store.RunRunning
+		row.RunState = apigen.AgentRunStateRunning.String()
 		row.PlacedAt, row.StartedAt = ptr(s.now()), nil
 		row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
 		a = row
@@ -609,7 +609,7 @@ func (s *Service) driveAdhoc(ctx context.Context, a store.AgentWorktree, w *stor
 	if s.heldForReplace(w) {
 		return false
 	}
-	if w == nil || w.Status != store.WorkspaceActive || !liveRuntime(*w) {
+	if w == nil || w.Status != apigen.WorkspaceStatusActive.String() || !liveRuntime(*w) {
 		s.adhocStopped(ctx, a, "its workspace is stopped")
 		return false
 	}
@@ -686,7 +686,7 @@ func (s *Service) adhocStopped(ctx context.Context, a store.AgentWorktree, why s
 				return err
 			}
 		}
-		row.RunState, row.WaitingSince = store.RunStopped, nil
+		row.RunState, row.WaitingSince = apigen.AgentRunStateStopped.String(), nil
 		unplaced(&row)
 		stopped, a = true, row
 		return update(ctx, q, row)
@@ -696,9 +696,9 @@ func (s *Service) adhocStopped(ctx context.Context, a store.AgentWorktree, why s
 		return
 	}
 	s.forget(a.ID)
-	s.audit(a, "stopped: "+why, "their machine", store.RunRunning, a.RunState)
+	s.audit(a, "stopped: "+why, "their machine", apigen.AgentRunStateRunning.String(), a.RunState)
 	s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), "", &Stopped{AgentID: a.ID.String(),
-		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: store.RunRunning})
+		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: apigen.AgentRunStateRunning.String()})
 	s.settled(ctx, a)
 	s.Kick()
 }
@@ -794,7 +794,7 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 		var v AdhocAgent
 		spread(&v, plain[i])
 		v.CommandID, v.WorkItems = a.CommandID, []AdhocWorkItem{}
-		if a.RunState != store.RunRunning || a.StartedAt == nil {
+		if a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil {
 			v.CommandID = nil // nothing runs to attach to
 		}
 		claims, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
