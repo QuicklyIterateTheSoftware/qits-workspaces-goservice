@@ -71,32 +71,42 @@ func (s *Service) Handlers() map[string]http.Handler {
 
 // View is Java WaitView.
 type View struct {
-	ID                 string          `json:"id"`
-	AgentID            *string         `json:"agentId"`
-	Label              string          `json:"label"`
-	Selection          json.RawMessage `json:"selection"`
-	State              string          `json:"state"`
-	CreatedAt          *string         `json:"createdAt"`
-	ExpiresAt          *string         `json:"expiresAt"`
-	MatchedEventID     *string         `json:"matchedEventId"`
-	ClosedAt           *string         `json:"closedAt"`
-	SubjectKind        *string         `json:"subjectKind"`
-	SubjectRef         *string         `json:"subjectRef"`
-	SubjectID          *string         `json:"subjectId"`
-	SubjectQualifiedID *string         `json:"subjectQualifiedId"`
-	TargetStates       []string        `json:"targetStates"`
-	SubjectState       *string         `json:"subjectState"`
-	SubjectStateAt     *string         `json:"subjectStateAt"`
-	SubjectExpectedBy  *string         `json:"subjectExpectedBy"`
-	SubjectError       *string         `json:"subjectError"`
-	BrokenReason       *string         `json:"brokenReason"`
+	viewStart
+	SubjectID *string `json:"subjectId"`
+	viewEnd
 }
 
-// ProjectAgentView is Java ProjectAgentWaitView: a View with its work item.
+// viewStart and viewEnd are what every wait's view has, around View's SubjectID.
+type viewStart struct {
+	ID             string          `json:"id"`
+	AgentID        *string         `json:"agentId"`
+	Label          string          `json:"label"`
+	Selection      json.RawMessage `json:"selection"`
+	State          string          `json:"state"`
+	CreatedAt      *string         `json:"createdAt"`
+	ExpiresAt      *string         `json:"expiresAt"`
+	MatchedEventID *string         `json:"matchedEventId"`
+	ClosedAt       *string         `json:"closedAt"`
+	SubjectKind    *string         `json:"subjectKind"`
+	SubjectRef     *string         `json:"subjectRef"`
+}
+
+type viewEnd struct {
+	SubjectQualifiedID *string  `json:"subjectQualifiedId"`
+	TargetStates       []string `json:"targetStates"`
+	SubjectState       *string  `json:"subjectState"`
+	SubjectStateAt     *string  `json:"subjectStateAt"`
+	SubjectExpectedBy  *string  `json:"subjectExpectedBy"`
+	SubjectError       *string  `json:"subjectError"`
+	BrokenReason       *string  `json:"brokenReason"`
+}
+
+// ProjectAgentView is Java ProjectAgentWaitView: a View with its work item, by
+// its qualified id. It names the subject by its qualified id and its ref only.
 type ProjectAgentView struct {
-	View
-	Work   *string `json:"work"`
-	WorkID *string `json:"workId"`
+	viewStart
+	viewEnd
+	Work *string `json:"work"`
 }
 
 func instantOf(t *time.Time) *string {
@@ -109,13 +119,13 @@ func instantOf(t *time.Time) *string {
 // ViewOf is a wait's view: its selection as JSON, or as text when the stored
 // one is not JSON.
 func ViewOf(w store.AgentWait) View {
-	v := View{ID: w.ID.String(), Label: w.Label, State: w.State, CreatedAt: instantOf(&w.CreatedAt),
+	v := View{viewStart: viewStart{ID: w.ID.String(), Label: w.Label, State: w.State, CreatedAt: instantOf(&w.CreatedAt),
 		ExpiresAt: instantOf(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: instantOf(w.ClosedAt),
-		SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef, SubjectID: w.SubjectID,
+		SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef,
+		Selection: json.RawMessage("null")}, SubjectID: w.SubjectID, viewEnd: viewEnd{
 		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: instantOf(w.SubjectStateAt),
-		SubjectExpectedBy: instantOf(w.SubjectExpectedBy), SubjectError: w.SubjectError, BrokenReason: w.BrokenReason,
-		Selection: json.RawMessage("null")}
+		SubjectExpectedBy: instantOf(w.SubjectExpectedBy), SubjectError: w.SubjectError, BrokenReason: w.BrokenReason}}
 	if w.AgentID != nil {
 		v.AgentID = ptr(w.AgentID.String())
 	}
@@ -133,11 +143,8 @@ func ViewOf(w store.AgentWait) View {
 }
 
 func projectAgentViewOf(w store.AgentWait) ProjectAgentView {
-	v := ProjectAgentView{View: ViewOf(w), Work: w.WorkQualifiedID}
-	if w.WorkID != nil {
-		v.WorkID = ptr(w.WorkID.String())
-	}
-	return v
+	v := ViewOf(w)
+	return ProjectAgentView{viewStart: v.viewStart, viewEnd: v.viewEnd, Work: w.WorkQualifiedID}
 }
 
 type waitList[T any] struct {

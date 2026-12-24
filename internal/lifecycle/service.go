@@ -167,7 +167,7 @@ func (s *Service) changedHint(repositoryID string, rowID int64) {
 
 // Workspace is the Java WorkspaceDto, its fields in its order. The fields of
 // columns this service does not keep answer as the store's header says:
-// parent, branch, ticketId, epicId null, admin false, placement TARGET.
+// parent, branch null, admin false, placement TARGET.
 type Workspace struct {
 	ID                   int64      `json:"id"`
 	WorkspaceID          string     `json:"workspaceId"`
@@ -183,8 +183,6 @@ type Workspace struct {
 	Clean                *bool      `json:"clean"`
 	AgentActivity        *string    `json:"agentActivity"`
 	Preamble             *string    `json:"preamble"`
-	TicketID             *string    `json:"ticketId"`
-	EpicID               *string    `json:"epicId"`
 	Result               *string    `json:"result"`
 	CreatedAt            time.Time  `json:"createdAt"`
 	ResolvedAt           *time.Time `json:"resolvedAt"`

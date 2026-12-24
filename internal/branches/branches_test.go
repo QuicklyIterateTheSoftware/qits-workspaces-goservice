@@ -497,7 +497,7 @@ func TestARealRunRemovesEveryMergedPlainBranch(t *testing.T) {
 		t.Fatalf("counts: %v", body)
 	}
 	first := body["removed"].([]any)[0].(map[string]any)
-	if first["repositoryId"] != repoID || first["repositoryName"] != "test-repo" {
+	if first["repositoryName"] != "test-repo" {
 		t.Fatalf("entry: %v", first)
 	}
 }

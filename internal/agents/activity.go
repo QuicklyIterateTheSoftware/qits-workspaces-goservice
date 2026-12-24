@@ -71,6 +71,7 @@ type agentEntry struct {
 	awaitingInput  *bool
 	dialog         bool      // its last frame is the notice of an open dialog
 	idleAt         time.Time // when its last IDLE frame came
+	freeAt         time.Time // when it last stopped working: its first frame that is not BUSY after a BUSY one, or after none
 }
 
 func newActivity(ttl time.Duration) *activity {
@@ -109,8 +110,14 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 			if state == ActivityIdle {
 				idleAt = now
 			}
+			freeAt := last.freeAt
+			if state == ActivityBusy {
+				freeAt = time.Time{}
+			} else if !ok || last.state == ActivityBusy || freeAt.IsZero() {
+				freeAt = now
+			}
 			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
-				dialog: isDialog(state, hook, awaitingInput), idleAt: idleAt}
+				dialog: isDialog(state, hook, awaitingInput), idleAt: idleAt, freeAt: freeAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
@@ -193,6 +200,13 @@ func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.byAgent[keyOf(agent)].idleAt
+}
+
+// freeAt is when the agent last stopped working, zero when it works or nothing is known.
+func (a *activity) freeAt(agent store.AgentWorktree) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.byAgent[keyOf(agent)].freeAt
 }
 
 // isDialog: the frame tells of a dialog. A daemon also reports a turn whose background work took too

@@ -62,7 +62,7 @@ func (f *WorkFiler) File(ctx context.Context, projectID, title, impetus string) 
 		return Filed{}, fmt.Errorf("qits-projects answered %d", res.StatusCode)
 	}
 	var out Filed
-	if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.ID) == "" {
+	if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.QualifiedID) == "" {
 		return Filed{}, errors.New("qits-projects filed the ticket without naming it")
 	}
 	return out, nil

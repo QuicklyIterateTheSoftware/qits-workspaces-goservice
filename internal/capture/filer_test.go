@@ -25,7 +25,7 @@ func TestTheFilerFilesAnImprovementTicket(t *testing.T) {
 	defer projects.Close()
 	f := &WorkFiler{URL: projects.URL + "/", HTTP: projects.Client()}
 	filed, err := f.File(context.Background(), "p-1", "Captured: Greeting", "# goal")
-	if err != nil || filed != (Filed{ID: "00000000-0000-4000-8000-000000000001", QualifiedID: "qits-1"}) {
+	if err != nil || filed != (Filed{QualifiedID: "qits-1"}) {
 		t.Fatalf("%+v %v", filed, err)
 	}
 	want := map[string]any{"archetype": "TICKET", "project": "p-1", "title": "Captured: Greeting", "impetus": "# goal",
@@ -48,7 +48,7 @@ func TestTheFilerFailsOnAnyOtherAnswer(t *testing.T) {
 	}{
 		"a refusal":      {http.StatusForbidden, `{"message":"no"}`, "qits-projects answered 403"},
 		"a server error": {http.StatusBadGateway, ``, "qits-projects answered 502"},
-		"no id":          {http.StatusCreated, `{"qualifiedId":"qits-1"}`, "without naming it"},
+		"no id":          {http.StatusCreated, `{"id":"00000000-0000-4000-8000-000000000001"}`, "without naming it"},
 		"not JSON":       {http.StatusCreated, `<html>`, "without naming it"},
 	} {
 		t.Run(name, func(t *testing.T) {

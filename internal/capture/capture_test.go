@@ -39,7 +39,7 @@ func (f *filer) File(_ context.Context, project, title, impetus string) (capture
 		return capture.Filed{}, f.fail
 	}
 	f.all = append(f.all, filing{project, title, impetus})
-	return capture.Filed{ID: "00000000-0000-4000-8000-000000000001", QualifiedID: "qits-1"}, nil
+	return capture.Filed{QualifiedID: "qits-1"}, nil
 }
 
 func (f *filer) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.all) }
@@ -130,7 +130,7 @@ func TestCaptureFilesATicketAndCreatesNoWorkspace(t *testing.T) {
 	res := s.post(t, s.admin, payload(lt.RepoID), map[string]string{"Origin": "http://app.example:4200"})
 	raw, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusCreated ||
-		string(bytes.TrimSpace(raw)) != `{"work":{"id":"00000000-0000-4000-8000-000000000001","qualifiedId":"qits-1"}}` {
+		string(bytes.TrimSpace(raw)) != `{"work":{"qualifiedId":"qits-1"}}` {
 		t.Fatalf("%d %s", res.StatusCode, raw)
 	}
 	f := s.filer.all[0]

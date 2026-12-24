@@ -16,8 +16,6 @@
         "clean": null,
         "agentActivity": null,
         "preamble": null,
-        "ticketId": null,
-        "epicId": null,
         "result": null,
         "createdAt": "2026-01-01T00:00:00Z",
         "resolvedAt": null,

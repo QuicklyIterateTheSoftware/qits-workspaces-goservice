@@ -757,7 +757,6 @@
       "response": {
         "body": {
           "content": {
-            "id": "00000000-0000-4000-8000-000000000002",
             "qualifiedId": "contract-00000001-1"
           },
           "contentType": "application/json",
@@ -770,15 +769,6 @@
         },
         "matchingRules": {
           "body": {
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.qualifiedId": {
               "combine": "AND",
               "matchers": [

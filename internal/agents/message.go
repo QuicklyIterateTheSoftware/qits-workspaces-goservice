@@ -593,6 +593,10 @@ func (s *Service) unheard(a store.AgentWorktree, now time.Time) *attention {
 		if a.WaitingSince != nil && a.WaitingSince.After(since) {
 			since = *a.WaitingSince
 		}
+		// The time it worked never counts, also when the row does not show the end of its turn yet (qits-5071).
+		if f := s.activity.freeAt(a); f.After(since) {
+			since = f
+		}
 		if c := s.daemonSeen(*a.WorkspaceID).connectedAt; c.After(since) {
 			since = c
 		}

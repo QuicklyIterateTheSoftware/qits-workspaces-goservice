@@ -417,7 +417,6 @@ type SweepRepository struct {
 
 // SweptBranch is a branch the sweep removed, or would remove.
 type SweptBranch struct {
-	RepositoryID   string  `json:"repositoryId"`
 	RepositoryName *string `json:"repositoryName"`
 	Branch         string  `json:"branch"`
 }
@@ -486,7 +485,7 @@ func (s *Service) Sweep(ctx context.Context, repositories []SweepRepository, kee
 				continue
 			}
 			if commit != "" {
-				report.Removed = append(report.Removed, SweptBranch{RepositoryID: repo.ID, RepositoryName: nullable(repo.Name), Branch: branch})
+				report.Removed = append(report.Removed, SweptBranch{RepositoryName: nullable(repo.Name), Branch: branch})
 			}
 		}
 	}

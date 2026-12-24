@@ -232,7 +232,6 @@ type WorkItemWorkspace struct {
 	ID             int64      `json:"id"`
 	WorkID         *string    `json:"workId"`
 	QualifiedID    *string    `json:"qualifiedId"`
-	RepositoryID   string     `json:"repositoryId"`
 	RepositoryName string     `json:"repositoryName,omitempty"`
 	WorkspaceID    string     `json:"workspaceId"`
 	Branch         *string    `json:"branch"`
@@ -373,7 +372,7 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 		}
 		runtime := row.RuntimeStatus
 		out = append(out, WorkItemWorkspace{ID: row.ID, WorkID: a.WorkID, QualifiedID: a.EntityID,
-			RepositoryID: a.RepositoryID, RepositoryName: names[a.RepositoryID], WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
+			RepositoryName: names[a.RepositoryID], WorkspaceID: row.WorkspaceID, Branch: a.WrapperBranch, Status: status,
 			RuntimeStatus: &runtime, CreatedAt: a.CreatedAt.UTC(), ResolvedAt: utc(resolved)})
 	}
 	return out, nil

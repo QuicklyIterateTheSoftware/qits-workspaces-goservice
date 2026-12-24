@@ -123,7 +123,7 @@ func TestTheHolderComesFromTheToken(t *testing.T) {
 		"a delivery desk": {s.bearer(t, "desk", map[string]any{"project": project, "context_kind": "desk-delivery"}, "qits:desk-admin"), aWait(),
 			func(w map[string]any) bool { return w["agentId"] == nil }, deskWaits(project)},
 		"a project's agent": {asProjectAgent(t, s, developer, project), paWait(ticket.QualifiedID),
-			func(w map[string]any) bool { return w["work"] == ticket.QualifiedID && w["workId"] == ticket.ID }, projectAgentWaits},
+			func(w map[string]any) bool { return w["work"] == ticket.QualifiedID }, projectAgentWaits},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := s.do(t, http.MethodPost, anyWaits, c.bearer, c.body)

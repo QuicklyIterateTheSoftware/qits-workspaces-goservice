@@ -62,7 +62,6 @@
   "closedAt": "2026-01-01T00:00:00Z",
   "subjectKind": "BRANCH",
   "subjectRef": "ticket/qits-123",
-  "subjectId": null,
   "subjectQualifiedId": null,
   "targetStates": [
     "LIVE",
@@ -75,6 +74,5 @@
   "subjectExpectedBy": null,
   "subjectError": null,
   "brokenReason": null,
-  "work": "qits-123",
-  "workId": "00000000-0000-4000-8000-0000000000d2"
+  "work": "qits-123"
 }

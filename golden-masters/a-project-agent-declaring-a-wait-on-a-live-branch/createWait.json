@@ -62,7 +62,6 @@
   "closedAt": "2026-01-01T00:00:00Z",
   "subjectKind": "BRANCH",
   "subjectRef": "ticket/qits-123",
-  "subjectId": null,
   "subjectQualifiedId": null,
   "targetStates": [
     "LIVE",
@@ -76,6 +75,5 @@
   "subjectError": null,
   "brokenReason": null,
   "work": "qits-123",
-  "workId": "00000000-0000-4000-8000-0000000000d2",
   "note": "branch ticket/qits-123 is already LIVE.\nMatched already when declared: carry on, there is nothing to wait for."
 }
