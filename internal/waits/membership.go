@@ -65,7 +65,11 @@ func derives(name string) bool {
 // derive is what an event does to membership waits. Only a failure worth
 // another delivery is returned: a lookup or a write that may work next time.
 func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *time.Time, payload string) error {
-	obj, ok := selection.ParsePayload(payload).(map[string]any)
+	event, err := s.itemEventOf(ctx, name, selection.ParsePayload(payload))
+	if err != nil {
+		return err
+	}
+	obj, ok := event.technical.(map[string]any)
 	if !ok {
 		return nil
 	}
@@ -109,7 +113,7 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 			if st, _ := text(eo, "status"); st != statDropped {
 				continue
 			}
-			id, _ := text(eo, "entityId")
+			id, _ := text(eo, pathEntityID)
 			if workID, err := uuid.Parse(id); err == nil {
 				if err := s.endMembershipOfItem(ctx, workID); err != nil {
 					return err

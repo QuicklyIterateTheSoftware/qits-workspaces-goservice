@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Projects is what the resolver asks the owning services. *agents.ProjectsClient is one.
@@ -42,14 +43,14 @@ type Resolver struct {
 	projects []agents.ProjectDecl
 	readAt   time.Time
 	// listed are the work items of the lists.
-	listed agents.WorkIDs
+	listed workids.IDs
 }
 
 // New is a Resolver that asks projects; nil resolves nothing, and every id passes as it is.
 func New(q *store.Queries, projects Projects, log *slog.Logger) *Resolver {
 	r := &Resolver{Queries: q, Projects: projects, Log: log}
 	if projects != nil {
-		r.listed.Items = projects
+		r.listed.Lookup = agents.LookupWorkID(projects)
 	}
 	return r
 }

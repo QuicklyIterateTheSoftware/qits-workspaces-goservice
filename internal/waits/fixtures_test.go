@@ -394,7 +394,7 @@ func (e *env) service() *Service {
 	}
 	log = slog.New(teeHandler{log.Handler(), e.logs})
 	return New(&Service{DB: e.db, Bus: e.bus, Hints: e.hints, Repositories: e.repos, Agents: e.agents,
-		Reporter: e.reporter, Resolver: e.resolver, Recent: e.recent, Log: log,
+		Reporter: e.reporter, WorkItems: &memberItems{}, Resolver: e.resolver, Recent: e.recent, Log: log,
 		// As the Java test profile: subject-retry-every PT0S, the look-back of 15 minutes.
 		Settings: Settings{Lookback: 15 * time.Minute, SubjectRetryEvery: 0, SweepInterval: time.Hour}})
 }

@@ -141,7 +141,7 @@ func TestTextThatIsNoIDIsNotAskedFor(t *testing.T) {
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.Method+" "+r.URL.String())
-		_, _ = w.Write([]byte(`{"id":"x"}`))
+		_, _ = w.Write([]byte(`{"id":"x","projectId":"8273c743-e0bb-4d93-90d4-391aa10d9151"}`))
 	}))
 	defer srv.Close()
 	c := &agents.ProjectsClient{URL: srv.URL}

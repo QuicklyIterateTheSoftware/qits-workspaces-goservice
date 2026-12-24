@@ -4,67 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
 )
 
-// A work item has two ids: a UUID, which this service stores and compares, and its qualified id
-// (qits-123). A project has a UUID and a slug. A partner may send either. A qualified id and a slug
-// never change and are never used again (qits-4866), so what one stands for may be kept for good.
-// Only qits-projects says it: the qualified id a row carries came with its dispatch and proves
-// nothing.
-//
-// Two ids are compared only as UUIDs. An id that cannot be resolved is an error, never "no such
-// agent": the caller would start a second agent, or drop an event that is owed.
-
-// maxWorkIDs is the most qualified ids WorkIDs keeps.
-const maxWorkIDs = 20_000
-
-// WorkIDs finds the UUIDs of work items, and keeps those of qualified ids. The zero value with
-// Items set is ready.
-type WorkIDs struct {
-	Items interface {
-		WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
-	}
-
-	mu  sync.Mutex
-	ids map[string]string
-}
-
-// Find is the UUID, in lower case, of the item ref names by either id; found is false when
-// qits-projects says there is none. A UUID costs no call and is not checked.
-func (w *WorkIDs) Find(ctx context.Context, ref string) (id string, found bool, err error) {
-	ref = trimSpace(ref)
-	if uuidShaped.MatchString(ref) {
-		return strings.ToLower(ref), true, nil
-	}
-	if ref == "" {
-		return "", false, nil
-	}
-	w.mu.Lock()
-	id, ok := w.ids[ref]
-	w.mu.Unlock()
-	if ok {
-		return id, true, nil
-	}
-	if w.Items == nil {
-		return "", false, errors.New("no work item lookup is configured; " + cut(ref, 100) + " cannot be read")
-	}
-	item, found, err := w.Items.WorkItem(ctx, ref)
-	if err != nil {
-		return "", false, fmt.Errorf("the work item %s could not be looked up: %w", cut(ref, 100), err)
-	}
-	if !found {
-		return "", false, nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.ids == nil || len(w.ids) >= maxWorkIDs {
-		w.ids = map[string]string{}
-	}
-	w.ids[ref] = strings.ToLower(item.ID)
-	return w.ids[ref], true, nil
-}
+// Partners name a work item by its UUID or its qualified id, and a project by its UUID or its slug
+// (workids has the rules). What comes from qits-projects is given its UUIDs here.
 
 // complete gives an item of qits-projects the ids this service works with. An answer without the
 // item's UUID is an error: nothing here may take it for "no such item". The project's UUID, when
@@ -116,14 +59,21 @@ func (c *ProjectsClient) projectID(ctx context.Context, slug string) (string, er
 	return "", fmt.Errorf("qits-projects lists no project %s", cut(slug, 100))
 }
 
-// itemsOf reads the work items through the service's qits-projects.
-type itemsOf struct{ s *Service }
-
-func (i itemsOf) WorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
-	if i.s.Projects == nil {
-		return WorkItem{}, false, errors.New("qits-projects is not configured")
+// LookupWorkID is how workids.IDs finds an item through projects.
+func LookupWorkID(projects interface {
+	WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
+}) func(ctx context.Context, ref string) (string, bool, error) {
+	return func(ctx context.Context, ref string) (string, bool, error) {
+		w, found, err := projects.WorkItem(ctx, ref)
+		return w.ID, found, err
 	}
-	return i.s.Projects.WorkItem(ctx, ref)
+}
+
+func (s *Service) lookUpWork(ctx context.Context, ref string) (string, bool, error) {
+	if s.Projects == nil {
+		return "", false, errors.New("qits-projects is not configured")
+	}
+	return LookupWorkID(s.Projects)(ctx, ref)
 }
 
 // eventWork is the UUID of the item an event names by id, by its qualified id in the place of id, or

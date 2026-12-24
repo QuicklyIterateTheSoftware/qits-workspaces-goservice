@@ -175,7 +175,7 @@ func StateIn(subject *Subject, name string, payload any, refs []string) (string,
 	case EntityTransitioned:
 		entities, _ := obj["entities"].([]any)
 		for _, e := range entities {
-			if eo, ok := e.(map[string]any); ok && hasKnown(eo, "entityId", known) {
+			if eo, ok := e.(map[string]any); ok && (hasKnown(eo, pathEntityID, known) || hasKnown(eo, pathQualifiedID, known)) {
 				return text(eo, "status")
 			}
 		}

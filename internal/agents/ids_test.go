@@ -1,11 +1,8 @@
 package agents_test
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -46,38 +43,5 @@ func TestAWorkItemHasItsProjectsUUIDFromEitherID(t *testing.T) {
 		if w, ok, err := c.WorkItem(t.Context(), "qits-1"); err == nil || ok {
 			t.Errorf("%s: %+v %v, no error", item, w, ok)
 		}
-	}
-}
-
-type items func(ref string) (agents.WorkItem, bool, error)
-
-func (f items) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) { return f(ref) }
-
-// A qualified id is looked up once: it never stands for another item. A failure is not kept.
-func TestWorkIDsKeepsWhatAQualifiedIDStandsFor(t *testing.T) {
-	asked, down := 0, true
-	ids := agents.WorkIDs{Items: items(func(ref string) (agents.WorkItem, bool, error) {
-		asked++
-		if down {
-			return agents.WorkItem{}, false, errors.New("connection refused")
-		}
-		return agents.WorkItem{ID: strings.ToUpper(idsItem)}, ref == "qits-1", nil
-	})}
-	find := func(ref, want string, found, fails bool, lookups int) {
-		t.Helper()
-		if id, ok, err := ids.Find(t.Context(), ref); id != want || ok != found || (err != nil) != fails || asked != lookups {
-			t.Errorf("%q: %q %v %v after %d lookups", ref, id, ok, err, asked)
-		}
-	}
-	find(strings.ToUpper(idsItem), idsItem, true, false, 0)
-	find("  ", "", false, false, 0)
-	find("qits-1", "", false, true, 1)
-	down = false
-	find(" qits-1 ", idsItem, true, false, 2)
-	find("qits-1", idsItem, true, false, 2)
-	find("qits-2", "", false, false, 3)
-	find("qits-2", "", false, false, 4)
-	if _, _, err := (&agents.WorkIDs{}).Find(t.Context(), "qits-1"); err == nil {
-		t.Error("an id nobody can look up is no error")
 	}
 }

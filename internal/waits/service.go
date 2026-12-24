@@ -41,6 +41,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The limits, as in Java.
@@ -131,6 +132,8 @@ type Service struct {
 	Now func() time.Time
 
 	q *store.Queries
+	// workIDs are what the qualified ids of the events stand for.
+	workIDs workids.IDs
 
 	namesMu     sync.Mutex
 	names       map[string]bool
@@ -153,6 +156,7 @@ type heldName struct {
 // New is a Service over its parts.
 func New(s *Service) *Service {
 	s.q = store.New(s.DB)
+	s.workIDs.Lookup = s.lookUpWork
 	s.names = map[string]bool{}
 	s.retryAfter = map[uuid.UUID]time.Time{}
 	s.announcing = map[uuid.UUID]bool{}
@@ -1236,8 +1240,13 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 		return 0, nil
 	}
 	tree := selection.ParsePayload(payload)
+	// Looked up before the transaction, which holds the waits.
+	event, err := s.itemEventOf(ctx, name, tree)
+	if err != nil {
+		return 0, err
+	}
 	c := &closing{}
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		open, err := q.LockOpenWaitsByEvent(ctx, name)
 		if err != nil {
 			return err
@@ -1249,7 +1258,7 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 			sel, why := storedSelection(w.Selection)
 			dirty := false
 			if w.DeskProjectID == nil {
-				if changed := s.recordSubjectState(&w, sel, name, occurredAt, tree); changed != nil {
+				if changed := s.recordSubjectState(&w, sel, name, occurredAt, event.technical); changed != nil {
 					dirty = true
 					if w.AgentID != nil {
 						c.announced = append(c.announced, *changed)
@@ -1268,7 +1277,8 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 				if ownComment(w, name, tree) {
 					return false, nil
 				}
-				if !selection.Matches(*sel, name, tree) {
+				tree, matches := event.matchedView(*sel, name)
+				if !matches {
 					return false, nil
 				}
 				if old && (only == nil || staleMatch(w, *sel, tree)) {
@@ -1366,7 +1376,7 @@ func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selectio
 		p := ParseSubject(sel)
 		subject = &p
 	}
-	state, ok := StateIn(subject, name, tree, []string{deref(w.SubjectRef), deref(w.SubjectID), deref(w.SubjectQualifiedID)})
+	state, ok := StateIn(subject, name, tree, subjectRefs(*w))
 	if !ok || (w.SubjectState != nil && state == *w.SubjectState) {
 		return nil
 	}
@@ -1443,7 +1453,11 @@ func (s *Service) replayed(ctx context.Context, waitID uuid.UUID, sel selection.
 	}
 	var latest *Frame
 	for i, f := range named {
-		if _, ok := StateIn(&subject, sel.Event, selection.ParsePayload(f.Payload), refs); ok {
+		event, err := s.itemEventOf(ctx, f.Name, selection.ParsePayload(f.Payload))
+		if err != nil {
+			s.log().Warn("an earlier event names a work item that could not be looked up; read as it is", "wait", waitID, "event", f.ID, "error", err)
+		}
+		if _, ok := StateIn(&subject, sel.Event, event.technical, refs); ok {
 			latest = &named[i]
 		}
 	}
