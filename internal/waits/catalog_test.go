@@ -216,6 +216,11 @@ func TestTheFieldsQits3214FoundMissingAreAdmitted(t *testing.T) {
 	cAdmitted(t, "SCMRelease", pEx("deployHold", "true"))
 }
 
+func TestDeploymentSkippedIsAdmitted(t *testing.T) {
+	cAdmitted(t, "DeploymentSkipped", pEx("applicationName", "qits-ci"), pEx("version", "1.1.0"))
+	cAdmitted(t, "DeploymentSkipped", pEx("projectId", "qits"), cHas("detail"))
+}
+
 func TestTheEventsQits3226FoundUncataloguedAreAdmitted(t *testing.T) {
 	cAdmitted(t, "EntityCreated", pEx("qualifiedId", "qits-1"), pEx("projectId", "qits"))
 	cAdmitted(t, "EntityCreated", pEx("rootEntityId", "e"), pEx("changedByName", "developer"))
@@ -228,11 +233,6 @@ func TestTheEventsQits3226FoundUncataloguedAreAdmitted(t *testing.T) {
 	cAdmitted(t, "EntityBlockChanged", pEx("blocked", "true"), pEx("neededBy[]", "x"))
 	has(t, cRefused(t, "EntityBlockChanged", pEx("neededBy", "x")), "is a list")
 	has(t, cRefused(t, "TargetDeleted", cHas("occurredAt")), "rides the envelope")
-}
-
-func TestDeploymentSkippedIsAdmitted(t *testing.T) {
-	cAdmitted(t, "DeploymentSkipped", pEx("applicationName", "qits-ci"), pEx("version", "1.1.0"))
-	cAdmitted(t, "DeploymentSkipped", pEx("projectId", "qits"), cHas("detail"))
 }
 
 func TestABrokenCatalogIsRefused(t *testing.T) {
