@@ -48,6 +48,14 @@ const projectAgentPrefix = "tok-project-agent-"
 // epic/<id>, optionally followed by -<name> (a second branch of the item).
 var itemOfBranch = regexp.MustCompile(`^(?:ticket|epic)/([A-Za-z][A-Za-z0-9-]*?-[0-9]+)(?:-.*)?$`)
 
+// itemNamedBy is that item, "" for any other branch.
+func itemNamedBy(branch string) string {
+	if m := itemOfBranch.FindStringSubmatch(javaTrim(branch)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 const (
 	stepJoined  = "JOINED"
 	stepMoved   = "MOVED"

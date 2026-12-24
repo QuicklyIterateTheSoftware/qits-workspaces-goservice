@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,13 +33,20 @@ func isTimer(w store.AgentWait) bool {
 	return w.EventName == nil || deref(w.SubjectKind) == KindTimer
 }
 
-// calledBy is how a turn names a wait: its label and, for an agent that named
-// one, the item it is held for, as a project agent's turns do (qits-5106).
+// calledBy is how a turn names a wait: its label and, for an agent's, the item
+// it is held for, as a project agent's turns do (qits-5106), unless the label
+// names it already.
 func calledBy(w store.AgentWait) string {
-	if w.AgentID != nil && w.WorkQualifiedID != nil {
+	if w.AgentID != nil && w.WorkQualifiedID != nil && !inLabel(w.Label, *w.WorkQualifiedID) {
 		return `"` + w.Label + `" for ` + *w.WorkQualifiedID
 	}
 	return `"` + w.Label + `"`
+}
+
+// inLabel tells whether label has the item's id in it as a whole: not qits-12
+// for qits-1.
+func inLabel(label, item string) bool {
+	return regexp.MustCompile(`(?i)(?:^|[^a-z0-9-])` + regexp.QuoteMeta(item) + `(?:[^a-z0-9]|$)`).MatchString(label)
 }
 
 // timedOutTurn is the wake of a wait that timed out.

@@ -180,7 +180,7 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 		return s.CreateForDesk(ctx, h.desk, d, waiter)
 	}
 	if !javaBlank(deref(named)) {
-		// Only what the caller names: an agent's wait has no default item.
+		// What the caller names must be right; Create finds the default.
 		if d.Work, err = s.workOfAgent(ctx, h.agent, *named); err != nil {
 			return store.AgentWait{}, err
 		}
@@ -197,9 +197,7 @@ func workOf(b createBody) string {
 		}
 	}
 	if branch, _ := scalar(b.Branch); branch != nil {
-		if m := itemOfBranch.FindStringSubmatch(javaTrim(*branch)); m != nil {
-			return m[1]
-		}
+		return itemNamedBy(*branch)
 	}
 	return ""
 }

@@ -376,8 +376,9 @@ type DeclareWaitRequest struct {
 	Desk json.RawMessage `json:"desk,omitempty"`
 	// The work item the wait is for (qits-123, or its id), one of the holder's project. A
 	// project's long-running agent holds every wait for one, an EPIC or a TICKET. Its default is
-	// `workItem`, or the <id> of a `branch` ticket/<id> or epic/<id>. Another agent may name one,
-	// and has no default. A desk's wait takes none.
+	// `workItem`, or the <id> of a `branch` ticket/<id> or epic/<id>. Another agent may name one;
+	// its default is the work item the wait is on, or the <id> of its branch, when that item can
+	// be read and is of the project. A desk's wait takes none.
 	Work json.RawMessage `json:"work,omitempty"`
 	// Ignored: a branch wait is not scoped by project. Narrow it with `repository`.
 	Project json.RawMessage `json:"project,omitempty"`
@@ -416,8 +417,8 @@ type DeclaredWait struct {
 	// Why the wait is BROKEN; null in every other state
 	BrokenReason *string `json:"brokenReason"`
 	// The work item the wait is held for, by its qualified id. A project's long-running agent
-	// holds each for one; another agent only when it named one, else this is absent, as it is for
-	// a desk
+	// holds each for one; another agent when it named one, or the wait is on one or on its
+	// branch. Else this is absent, as it is for a desk
 	Work json.RawMessage `json:"work,omitempty"`
 	// What the holder does now, and where the wait's subject stands
 	Note string `json:"note"`
@@ -1679,8 +1680,8 @@ type HeldWait struct {
 	// Why the wait is BROKEN; null in every other state
 	BrokenReason *string `json:"brokenReason"`
 	// The work item the wait is held for, by its qualified id. A project's long-running agent
-	// holds each for one; another agent only when it named one, else this is absent, as it is for
-	// a desk
+	// holds each for one; another agent when it named one, or the wait is on one or on its
+	// branch. Else this is absent, as it is for a desk
 	Work json.RawMessage `json:"work,omitempty"`
 }
 
@@ -1849,7 +1850,8 @@ type WaitView struct {
 	// Why the wait is BROKEN: its subject, looked up, can no longer reach what it waits for; null
 	// in every other state
 	BrokenReason *string `json:"brokenReason"`
-	// The work item an agent named with the wait, by its qualified id; absent when it named none
+	// The work item an agent's wait is held for, by its qualified id: the one it named, else the
+	// one the wait is on or its branch names; absent for none
 	Work string `json:"work,omitempty"`
 }
 

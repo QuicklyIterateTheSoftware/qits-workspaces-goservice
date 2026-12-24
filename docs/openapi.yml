@@ -362,8 +362,9 @@ components:
           type: string
           description: "The work item the wait is for (qits-123, or its id), one of the holder's project. A project's
             long-running agent holds every wait for one, an EPIC or a TICKET. Its default is `workItem`, or the <id>
-            of a `branch` ticket/<id> or epic/<id>. Another agent may name one, and has no default. A desk's wait
-            takes none."
+            of a `branch` ticket/<id> or epic/<id>. Another agent may name one; its default is the work item the
+            wait is on, or the <id> of its branch, when that item can be read and is of the project. A desk's
+            wait takes none."
         project:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
@@ -887,8 +888,9 @@ components:
         work:
           type: string
           description: "The work item the wait is for, by qualified id or uuid: one of the agent's project.
-            Lists, answers and the turn of its close name it; the item's own state does not change. A desk's
-            wait takes none: HTTP 400."
+            Lists, answers and the turn of its close name it; the item's own state does not change. Default: the
+            work item the wait is on, or the <id> of a branch ticket/<id> or epic/<id>, when that item can be read
+            and is of the project. A desk's wait takes none: HTTP 400."
           examples:
           - qits-123
     DeliverTurnRequest:
@@ -1628,7 +1630,8 @@ components:
           x-qits-raw: true
           type: [string, "null"]
           description: "The work item the wait is held for, by its qualified id. A project's long-running agent holds
-            each for one; another agent only when it named one, else this is absent, as it is for a desk"
+            each for one; another agent when it named one, or the wait is on one or on its branch. Else this is
+            absent, as it is for a desk"
           examples:
           - qits-123
     HeldWaits:
@@ -1845,7 +1848,8 @@ components:
             \ reach what it waits for; null in every other state"
         work:
           type: string
-          description: "The work item an agent named with the wait, by its qualified id; absent when it named none"
+          description: "The work item an agent's wait is held for, by its qualified id: the one it named, else the one the
+            wait is on or its branch names; absent for none"
           examples:
           - qits-123
     WorkItemWorkspaceDto:
@@ -5714,8 +5718,7 @@ paths:
           news: the wait stays open for the next outcome."
         - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
         - "Give the branch's whole name, as you pushed it: the wait matches it exactly."
-        - "For a project's long-running agent the wait is held for the item that ticket/<id> or epic/<id> names,
-          unless --work names another."
+        - "An agent's wait is held for the item that ticket/<id> or epic/<id> names, unless --work names another."
         - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
           agent, a project's desk, or a project's long-running agent. Any other caller names one."
         examples:
@@ -5771,6 +5774,7 @@ paths:
           OPEN, RESOLVED and OBSOLETE, the other archetypes REPORTED to DONE and DROPPED. A status outside it is
           refused with the legal ones. Give --status again to wait for whichever comes first."
         - "An item already at that status fires it at once: MATCHED, exit 0."
+        - "An agent's wait is held for the item it waits on, unless --work names another."
         - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
         - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
           agent, a project's desk, or a project's long-running agent. Any other caller names one."

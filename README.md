@@ -387,9 +387,12 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
 - `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
   (`qits:admin`), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
   open waits per agent; only an ACTIVE agent waits. A wait may name an item of the agent's project,
-  of any archetype (`work`, qits-5106): answers, lists (`?work=`) and turns show it. It has no default,
-  and it changes nothing about the item: qits-projects does not show the item as waiting, and a
-  dropped item ends no such wait.
+  of any archetype (`work`, qits-5106): answers, lists (`?work=`) and turns show it. Without one it is
+  the item the wait is on, or the one its branch names (ticket/<id>, epic/<id>), also for the wait
+  that a branch's join declares (qits-5109). If that item is unknown, of another project, or not
+  answered within 2 seconds, the wait has none; an item that `work` names is refused then. It
+  changes nothing about the item: qits-projects does not show the item as waiting, and a dropped
+  item ends no such wait.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
   `project` claim), a person or the platform. At most 8 open waits per desk. `work` is refused (400).
 - `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
