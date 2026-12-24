@@ -346,9 +346,13 @@ func (h *fakeHints) all() []hint { h.mu.Lock(); defer h.mu.Unlock(); return slic
 
 type fakeRepos struct {
 	byID map[string]lifecycle.RepositoryWithProject
+	down bool
 }
 
 func (f *fakeRepos) Find(_ context.Context, id string) (lifecycle.Repository, bool, error) {
+	if f.down {
+		return lifecycle.Repository{}, false, errors.New("connection refused")
+	}
 	r, ok := f.byID[id]
 	return r.Repository, ok, nil
 }
@@ -386,7 +390,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, db: pool, q: store.New(pool), bus: &recBus{}, agents: &fakeAgents{}, reporter: &fakeReporter{},
 		resolver: newResolver(), recent: &fakeRecent{}, hints: &fakeHints{}, logs: &logRecorder{},
 		repos: &fakeRepos{byID: map[string]lifecycle.RepositoryWithProject{
-			testRepo: {ID: testRepo, Name: "invoices", ProjectID: testProject, MainBranch: "main"}}}}
+			testRepo:     {ID: testRepo, Name: "invoices", ProjectID: testProject, MainBranch: "main"},
+			memberRepoID: {ID: memberRepoID, Name: joinRepo, ProjectSlug: "qits", MainBranch: "main"}}}}
 	e.s = e.service()
 	return e
 }

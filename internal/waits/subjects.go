@@ -363,13 +363,19 @@ func stateMeets(sel *selection.Selection, state string) bool {
 	return slices.ContainsFunc(sel.When, func(g []selection.Condition) bool { return groupMet(r, g, said) })
 }
 
-// saidBy is what a delivery's row says, by its event's paths.
+// saidBy is what a delivery's row says, by its event's paths. A path whose value is not known is left out:
+// no condition on it holds.
 func saidBy(d Delivery, everywhere string) map[string]any {
-	said := map[string]any{pathRepo: d.Repository, pathRepoID: d.RepoID, pathStep: d.Step,
+	said := map[string]any{pathRepo: d.Repository, pathStep: d.Step,
 		"qualifiedId": d.QualifiedID, "runId": d.RunID, pathEvery: everywhere}
 	for path, v := range said {
 		if v == "" {
 			said[path] = nil
+		}
+	}
+	for path, v := range map[string]string{pathRepoID: d.repoID, pathProjectSlug: d.ProjectSlug} {
+		if v != "" {
+			said[path] = v
 		}
 	}
 	return said

@@ -57,12 +57,13 @@ func itemNamedBy(branch string) string {
 }
 
 const (
-	stepJoined  = "JOINED"
-	stepMoved   = "MOVED"
-	pathAddedBy = "addedBy"
-	pathRepoID  = "repoId"
-	pathBranch  = "branch"
-	statDropped = "DROPPED"
+	stepJoined      = "JOINED"
+	stepMoved       = "MOVED"
+	pathAddedBy     = "addedBy"
+	pathRepoID      = "repoId"
+	pathProjectSlug = "projectSlug"
+	pathBranch      = "branch"
+	statDropped     = "DROPPED"
 )
 
 // derives tells whether the listener must take an event even when no OPEN

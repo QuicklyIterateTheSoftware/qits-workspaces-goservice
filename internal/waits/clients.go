@@ -522,7 +522,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error
 		Everywhere string `json:"everywhere"`
 		Deliveries []*struct {
 			Repository  string   `json:"repository"`
-			RepoID      string   `json:"repoId"`
+			ProjectSlug string   `json:"projectSlug"`
 			Step        string   `json:"step"`
 			QualifiedID string   `json:"qualifiedId"`
 			RunID       string   `json:"runId"`
@@ -540,7 +540,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error
 	b := &Branch{Everywhere: answer.Everywhere}
 	for _, d := range answer.Deliveries {
 		if d != nil {
-			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, RepoID: d.RepoID, Step: d.Step,
+			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, ProjectSlug: d.ProjectSlug, Step: d.Step,
 				QualifiedID: d.QualifiedID, RunID: d.RunID, ChangedAt: d.ChangedAt.t})
 		}
 	}

@@ -90,12 +90,17 @@ type Branch struct {
 
 // Delivery is one repository's last delivery step.
 type Delivery struct {
-	Repository  string
-	RepoID      string
+	// Repository is its name, or its id when it had none at the time.
+	Repository string
+	// ProjectSlug is "" when qits-release does not know it.
+	ProjectSlug string
 	Step        string
 	QualifiedID string
 	RunID       string
 	ChangedAt   *time.Time
+	// repoID is the id the wait names this repository by, "" when the row is not known to be its
+	// (knowRepositories); no answer carries it.
+	repoID string
 }
 
 // ErrNotFound marks a lookup whose provider names the subject as missing: the

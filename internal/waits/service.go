@@ -1700,6 +1700,10 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	if found == nil && rerr == nil {
 		return false
 	}
+	if kind == KindBranch && rerr == nil {
+		sel, _ := storedSelection(w.Selection)
+		found, rerr = s.knowRepositories(ctx, sel, found)
+	}
 	now := s.now()
 	if rerr != nil {
 		if s.Settings.SubjectRetryEvery > 0 {
@@ -1758,7 +1762,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 			c.announced = append(c.announced, *changed)
 		}
 		reached, in := meets && reachedTarget(w, kind, read), ""
-		broke, err := deliveryOfJoin(ctx, q, w, read.Branch)
+		broke, err := deliveryOfJoin(ctx, q, w, sel, read.Branch)
 		if err != nil {
 			return err
 		}
