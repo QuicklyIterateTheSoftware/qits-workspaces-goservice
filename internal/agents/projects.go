@@ -28,6 +28,9 @@ type WorkItem struct {
 	ProjectID   string `json:"projectId"`
 	ProjectSlug string `json:"projectSlug,omitempty"`
 	Title       string `json:"title,omitempty"`
+	// Whether it is blocked and by what; nil for an archetype that cannot be.
+	Blocked     *bool   `json:"blocked,omitempty"`
+	BlockSource *string `json:"blockSource,omitempty"`
 	// The holder; see EntityAssignedEvent.
 	Assignee     *string `json:"assignee,omitempty"`
 	AssigneeType *string `json:"assigneeType,omitempty"`

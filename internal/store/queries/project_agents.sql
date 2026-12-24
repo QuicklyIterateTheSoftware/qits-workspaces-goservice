@@ -60,3 +60,12 @@ update agent_worktree set
   commissioned_token_subject = case when @drop_token::boolean then null else commissioned_token_subject end,
   commissioned_token = case when @drop_token::boolean then null else commissioned_token end
 where id = @id and kind = 'PROJECT' and state = 'ACTIVE';
+
+-- name: ListRunningRefinementsOfItem :many
+-- The running refinement sessions about a work item, which is what their token is for and never an
+-- item they work on.
+select * from agent_worktree
+where kind = 'PROJECT' and state = 'ACTIVE' and run_state = 'RUNNING'
+  and (token_entity_qualified_id = nullif(@qualified_id::text, '')
+       or (token_entity = nullif(@item_id::text, '') and (@qualified_id::text = '' or token_entity_qualified_id is null)))
+order by created_at;

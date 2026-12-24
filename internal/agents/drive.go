@@ -295,6 +295,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = ptr(adhocFirstTurn(qualified))
 		}
 	}
+	facts, blockSource := FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), fresh.BlockSource
+	if isProject(fresh) {
+		entityID, facts, blockSource = s.roomFacts(ctx, fresh)
+	}
 	var name *string
 	connected := s.daemonSeen(w.ID).connectedAt
 	if isAdhoc(fresh) {
@@ -318,7 +322,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
-		EntityFacts: FactsOf(fresh.EntityTitle, fresh.EntityStatus, fresh.EntityBlocked), BlockSource: fresh.BlockSource}
+		EntityFacts: facts, BlockSource: blockSource}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}

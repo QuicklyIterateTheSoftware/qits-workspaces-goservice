@@ -124,7 +124,7 @@ func TestLifecycleDefaults(t *testing.T) {
 	l := c.Lifecycle
 	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
 		l.ReleaseURL != "https://release.qits.example.test" || l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
-		!l.AutoPush || l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
+		!l.AutoPush || !l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute {
 		t.Fatalf("defaults: %+v", l)
@@ -132,11 +132,11 @@ func TestLifecycleDefaults(t *testing.T) {
 	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")
 	t.Setenv("QITS_WORKSPACES_PIDS_LIMIT", "4096")
 	t.Setenv("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "FALSE")
-	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "true")
+	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "false")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || !c.Lifecycle.Telemetry {
+	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 }
