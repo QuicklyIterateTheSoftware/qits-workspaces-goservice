@@ -10,6 +10,8 @@
 // The fixtures in testdata were written by testdata/Gen.java from the released protocol jar
 // (2026.1207.54643): encode/ holds frames as Java encodes them, decode/ inputs with Java's
 // result. A Java String is a *string here, because null and "" are different frames.
+//
+// AgentPushRefused came after the Java protocol; the workspace daemon's codec has it too.
 package daemonproto
 
 import (
@@ -44,6 +46,7 @@ const (
 	TypeAgentActivity    = "agentActivity"
 	TypeWorkspaceChanged = "workspaceChanged"
 	TypeAgentBranch      = "agentBranchPushed"
+	TypeAgentPushRefused = "agentPushRefused" // not of the Java protocol (qits-5113)
 	TypeAgentHarnessExit = "agentHarnessExit"
 	TypeTranscriptChunk  = "transcriptChunk"
 	// service -> daemon
@@ -158,6 +161,18 @@ type AgentActivity struct {
 // AgentBranchPushed reports a branch the daemon pushed for an agent.
 type AgentBranchPushed struct{ AgentID, Repository, Branch, SHA *string }
 
+// The AgentPushRefused kinds.
+const (
+	// PushRefused: the git host refused the push by one of its rules.
+	PushRefused = "REFUSED"
+	// PushDiverged: the branch at the git host has commits that the agent's lacks.
+	PushDiverged = "DIVERGED"
+)
+
+// AgentPushRefused reports, once per head, a branch whose push was refused for good. Reason is what
+// the git host and git wrote.
+type AgentPushRefused struct{ AgentID, Repository, Branch, SHA, Kind, Reason *string }
+
 // AgentHarnessExit reports an agent harness command that settled.
 type AgentHarnessExit struct {
 	AgentID, CommandID, AgentType, Status *string
@@ -228,6 +243,7 @@ func (ConfigView) Type() string        { return TypeConfigView }
 func (GitStatus) Type() string         { return TypeGitStatus }
 func (AgentActivity) Type() string     { return TypeAgentActivity }
 func (AgentBranchPushed) Type() string { return TypeAgentBranch }
+func (AgentPushRefused) Type() string  { return TypeAgentPushRefused }
 func (AgentHarnessExit) Type() string  { return TypeAgentHarnessExit }
 func (TranscriptChunk) Type() string   { return TypeTranscriptChunk }
 func (WorkspaceChanged) Type() string  { return TypeWorkspaceChanged }

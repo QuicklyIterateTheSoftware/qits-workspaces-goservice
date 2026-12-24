@@ -87,8 +87,8 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref, by string) (Adh
 }
 
 // busyForReplace says which agent of the workspace may be mid-turn, "" when
-// none. One whose harness runs is idle only when its daemon said IDLE and no
-// message to it is on its way; an unknown activity is busy.
+// none. One whose harness runs must rest (IDLE, or a minute later WAITING without
+// a dialog) with no message to it on its way; an unknown activity is busy.
 func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, error) {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
@@ -106,7 +106,9 @@ func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, erro
 		switch {
 		case !ok:
 			return name + " has not said that it is idle.", nil
-		case st != ActivityIdle:
+		case st == ActivityWaiting && s.activity.dialog(a):
+			return name + " asks a person something.", nil
+		case !s.rests(a):
 			return name + " is " + st + ".", nil
 		}
 	}

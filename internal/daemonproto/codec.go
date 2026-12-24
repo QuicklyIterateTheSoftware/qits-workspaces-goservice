@@ -94,6 +94,13 @@ func Encode(m Message) ([]byte, error) {
 		w.str("repository", m.Repository)
 		w.str("branch", m.Branch)
 		w.str("sha", m.SHA)
+	case AgentPushRefused:
+		w.str("agentId", m.AgentID)
+		w.str("repository", m.Repository)
+		w.str("branch", m.Branch)
+		w.str("sha", m.SHA)
+		w.str("kind", m.Kind)
+		w.str("reason", m.Reason)
 	case AgentHarnessExit:
 		w.str("agentId", m.AgentID)
 		w.str("commandId", m.CommandID)
@@ -246,6 +253,12 @@ func Decode(data []byte) (Message, error) {
 		return AgentBranchPushed{
 			AgentID: f.str("agentId"), Repository: f.str("repository"),
 			Branch: f.str("branch"), SHA: f.str("sha"),
+		}, nil
+	case TypeAgentPushRefused:
+		return AgentPushRefused{
+			AgentID: f.str("agentId"), Repository: f.str("repository"),
+			Branch: f.str("branch"), SHA: f.str("sha"),
+			Kind: f.str("kind"), Reason: f.str("reason"),
 		}, nil
 	case TypeAgentHarnessExit:
 		m := AgentHarnessExit{

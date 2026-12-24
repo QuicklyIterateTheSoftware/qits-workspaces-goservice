@@ -51,6 +51,8 @@ func (f frames) DaemonFrame(rowID int64, m daemonproto.Message) {
 		agentID, repo, branch := daemonproto.V(m.AgentID), daemonproto.V(m.Repository), daemonproto.V(m.Branch)
 		sha := nonBlank(m.SHA)
 		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, rowID, agentID, repo, branch, sha) })
+	case daemonproto.AgentPushRefused:
+		f.s.sink.submit(func(ctx context.Context) { f.s.onPushRefused(ctx, rowID, m) })
 	case daemonproto.AgentHarnessExit:
 		if m.AgentID == nil {
 			return

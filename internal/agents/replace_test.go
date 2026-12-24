@@ -124,10 +124,26 @@ func TestAReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 	}
 }
 
+// A minute after its turn the harness says WAITING, with no dialog open (qits-5072).
+func TestAnAgentThatRestsForLongerIsReplaced(t *testing.T) {
+	e := newReplaceEnv(t)
+	a := e.runningOn(olderDaemon, "fox")
+	e.says(a, agents.ActivityIdle)
+	e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), agents.ActivityWaiting, ptr("Notification"), nil)
+	if _, err := e.svc.ReplaceAdhoc(context.Background(), alice, "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.life.adhocStops) != 1 {
+		t.Fatalf("stops %v", e.life.adhocStops)
+	}
+}
+
 func TestNoContainerIsReplacedInTheMiddleOfATurn(t *testing.T) {
 	for name, c := range map[string]func(e *env, busy agents.AdhocAgent){
-		"busy":    func(e *env, a agents.AdhocAgent) { e.says(a, agents.ActivityBusy) },
-		"waiting": func(e *env, a agents.AdhocAgent) { e.says(a, agents.ActivityWaiting) },
+		"busy": func(e *env, a agents.AdhocAgent) { e.says(a, agents.ActivityBusy) },
+		"asking": func(e *env, a agents.AdhocAgent) {
+			e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), agents.ActivityWaiting, ptr("Notification"), ptr(true))
+		},
 		"unknown": func(*env, agents.AdhocAgent) {},
 		"a message on its way": func(e *env, a agents.AdhocAgent) {
 			e.says(a, agents.ActivityIdle)
