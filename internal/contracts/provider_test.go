@@ -255,13 +255,15 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 	b.q = store.New(b.pool)
 	log := quiet()
 	repos := b.life.Repos
+	// Only the three that a call names by project and name have a slug: several here share one name, and a
+	// lookup by it would take any of them.
 	for id, r := range map[string]lifecycle.Repository{
-		dispatchRepo:  {Name: "contract-qits", MainBranch: "main"},
+		dispatchRepo:  {Name: "contract-qits", MainBranch: "main", ProjectSlug: "contract-qits"},
 		releasedRepo:  {Name: "contract-qits", MainBranch: "main"},
 		waitingRepo:   {Name: "contract-qits", MainBranch: "main"},
 		attentionRepo: {Name: "contract-qits", MainBranch: "main"},
 		startupRepo:   {Name: "contract-qits", MainBranch: "main"},
-		sweptRepo:     {Name: "contract-service", MainBranch: "master"},
+		sweptRepo:     {Name: "contract-service", MainBranch: "master", ProjectSlug: "contract-qits"},
 		historyRepo:   {Name: "history", MainBranch: "main"},
 		otherRepo:     {Name: "ledger", MainBranch: "main", ProjectID: otherProjectID},
 	} {
@@ -271,6 +273,9 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		}
 		repos.Byid[id] = r
 	}
+	invoices := repos.Byid[lt.RepoID]
+	invoices.ProjectSlug = "contract-qits"
+	repos.Byid[lt.RepoID] = invoices
 	b.items.repos = repos.Byid
 	b.hub = events.NewHub()
 	b.hub.Heartbeat = time.Hour
