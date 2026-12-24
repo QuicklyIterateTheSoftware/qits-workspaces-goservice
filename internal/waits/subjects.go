@@ -51,6 +51,8 @@ type Subject struct {
 	// Repository is BRANCH only: the repository every group names exactly; ""
 	// when they name none or disagree.
 	Repository string
+	// Project is the slug of its project, named the same way.
+	Project string
 }
 
 var (
@@ -87,13 +89,17 @@ func ParseSubject(s *selection.Selection) Subject {
 	var ref *string
 	var targets []string
 	everywhere := false
-	var repositories []*string
+	var repositories, projects []*string
 	for _, group := range s.When {
-		var groupRef, groupRepo *string
+		var groupRef, groupRepo, groupProject *string
 		for _, c := range group {
 			if c.Path == pathRepo && c.Op == selection.Exact && groupRepo == nil {
 				v := c.Value
 				groupRepo = &v
+			}
+			if c.Path == pathProjectSlug && c.Op == selection.Exact && groupProject == nil {
+				v := c.Value
+				groupProject = &v
 			}
 			if c.Path == pathEvery && slices.Contains(r.targetPaths, pathEvery) && c.Op == selection.Exact {
 				everywhere = true
@@ -118,6 +124,9 @@ func ParseSubject(s *selection.Selection) Subject {
 		if !slices.ContainsFunc(repositories, func(p *string) bool { return samePtr(p, groupRepo) }) {
 			repositories = append(repositories, groupRepo)
 		}
+		if !slices.ContainsFunc(projects, func(p *string) bool { return samePtr(p, groupProject) }) {
+			projects = append(projects, groupProject)
+		}
 	}
 	if targets == nil {
 		targets = []string{}
@@ -125,15 +134,18 @@ func ParseSubject(s *selection.Selection) Subject {
 	if r.kind != KindBranch {
 		return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets}
 	}
-	repo := ""
-	if len(repositories) == 1 && repositories[0] != nil {
-		repo = *repositories[0]
+	repo, project := "", ""
+	if len(repositories) == 1 {
+		repo = deref(repositories[0])
+	}
+	if len(projects) == 1 {
+		project = deref(projects[0])
 	}
 	path := pathStep
 	if everywhere {
 		path = pathEvery
 	}
-	return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets, StatePath: path, Repository: repo}
+	return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets, StatePath: path, Repository: repo, Project: project}
 }
 
 func samePtr(a, b *string) bool {
@@ -187,6 +199,11 @@ func StateIn(subject *Subject, name string, payload any, refs []string) (string,
 		}
 		if subject.Repository != "" {
 			if v, ok := text(obj, pathRepo); !ok || v != subject.Repository {
+				return "", false
+			}
+		}
+		if subject.Project != "" {
+			if v, ok := text(obj, pathProjectSlug); !ok || v != subject.Project {
 				return "", false
 			}
 		}
@@ -265,18 +282,19 @@ func KindOf(stored *string) string {
 func looksUp(kind string) bool { return kind != "" && kind != KindOther && kind != KindTimer }
 
 // BranchRows are the rows of a branch's lookup a BRANCH wait reads: its
-// repository's when it names one, else every row; oldest first.
+// repository's when it names one, else every row, but none that is known to
+// be of another project than the one it names; oldest first.
 func BranchRows(subject *Subject, b *Branch) []Delivery {
 	if b == nil {
 		return nil
 	}
-	repo := ""
+	repo, project := "", ""
 	if subject != nil {
-		repo = subject.Repository
+		repo, project = subject.Repository, subject.Project
 	}
 	var rows []Delivery
 	for _, d := range b.Deliveries {
-		if repo == "" || d.Repository == repo {
+		if (repo == "" || d.Repository == repo) && (project == "" || d.ProjectSlug == "" || d.ProjectSlug == project) {
 			rows = append(rows, d)
 		}
 	}

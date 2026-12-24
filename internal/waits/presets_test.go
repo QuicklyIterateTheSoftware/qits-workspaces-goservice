@@ -81,12 +81,12 @@ func TestABranchWaitIsRefusedWithTheReason(t *testing.T) {
 	contains(t, err.Error(), "the delivery ledger follows only a request's named branches")
 }
 
-func TestTheMembershipWaitIsTheBranchPresetWithTheRepositorysID(t *testing.T) {
-	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", memberRepoID))(t)
+func TestTheMembershipWaitIsTheBranchPresetInTheRepositorysProject(t *testing.T) {
+	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits", memberRepoID))(t)
 	eq(t, d.Preset, PresetBranch)
 	eq(t, *d.Label, "branch ticket/qits-2573 live in qits-ci-service")
 	eq(t, *d.Timeout, fromDuration(MaxTimeout))
-	common := "branch=ticket/qits-2573 repository=qits-ci-service repoId=" + memberRepoID
+	common := "branch=ticket/qits-2573 repository=qits-ci-service projectSlug=qits"
 	eqList(t, groupsOf(d.Selection), []string{common + " step=LIVE", common + " step=FAILED",
 		common + " step=CONFLICTED", common + " step=WITHDRAWN"})
 }

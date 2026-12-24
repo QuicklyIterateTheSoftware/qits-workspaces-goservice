@@ -33,6 +33,27 @@ func (q *Queries) AccountWaitDelivery(ctx context.Context, arg AccountWaitDelive
 	return err
 }
 
+const accountWaitDeliveryRenamed = `-- name: AccountWaitDeliveryRenamed :exec
+insert into wait_delivery (wait_id, repository, accounted_at)
+select d.wait_id, $1::text, d.accounted_at from wait_delivery d
+where d.wait_id = $2::uuid and d.repository = $3::text
+on conflict (wait_id, repository) do update
+  set accounted_at = greatest(wait_delivery.accounted_at, excluded.accounted_at)
+`
+
+type AccountWaitDeliveryRenamedParams struct {
+	NewName string
+	WaitID  uuid.UUID
+	OldName string
+}
+
+// The wait accounts for the renamed repository's delivery under its new name as under the old one,
+// whose row stays: an event from before the rename may come again.
+func (q *Queries) AccountWaitDeliveryRenamed(ctx context.Context, arg AccountWaitDeliveryRenamedParams) error {
+	_, err := q.db.Exec(ctx, accountWaitDeliveryRenamed, arg.NewName, arg.WaitID, arg.OldName)
+	return err
+}
+
 const holderAccountsForDelivery = `-- name: HolderAccountsForDelivery :one
 select exists (
   select 1 from agent_wait w join wait_delivery d on d.wait_id = w.id

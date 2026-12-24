@@ -458,8 +458,13 @@ wait declare the same thing by the same rules (`internal/waits/presets.go`):
   `qits wait branch`'s BranchDeliveryChanged groups, the target steps of `until` and FAILED,
   CONFLICTED and WITHDRAWN to close it early. A project agent's branch wait on ticket/<id> or
   epic/<id> is held for that item when the body names no `work`. A branch's membership wait (qits-3636) is
-  this preset with `until` live and a 24-hour timeout.
-- `releaseRequest` (its id or whole uuid): the request's outcome, FINALIZED, REJECTED, CONFLICTED or
+  this preset with `until` live and a 24-hour timeout, and names the repository's project
+  (`projectSlug`) beside its name (qits-4928): a name is unique only in its project. By the
+  technical `repoId` it goes only when the event has no slug; waits stored before still match by it.
+  When the repository is renamed, the wait follows (`internal/waits/renames.go`). A `repository`
+  named by hand has no project: such a wait hears of every repository of that name and follows no
+  rename; it then ends BROKEN, saying that the branch has no delivery there.
+- `releaseRequest` (its id, or its whole uuid, for which qits-release is asked its id): the request's outcome, FINALIZED, REJECTED, CONFLICTED or
   FAILED; never an intermediate state such as PENDING or FOLDED. WITHDRAWN or OBSOLETE breaks it.
 
 A preset wait (`agent_wait.preset`, V0005) never fires on an outcome that predates it: a REJECTED,
@@ -557,7 +562,8 @@ failure. No such agent is nobody told.
 - MOVED: `fyi: your <branch> moved from <previous request> to <request>`.
 
 Each notice is said once: `branch_delivery_notice` (V0007) is claimed under the notice's key (step,
-request, fold sha or attempt, repository, branch; for a move both requests) in the transaction that
+the request's qualified id, fold sha or attempt, branch; for a move both requests) and under the
+technical ids' key of the versions before qits-4928, while the event has those, in the transaction that
 appends the turn, so a redelivered event, or the same step announced again, tells nobody twice. A step
 older than a day is not said, and a STOPPED agent is not woken.
 

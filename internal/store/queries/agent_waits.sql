@@ -54,6 +54,11 @@ update agent_wait set
   subject_error = @subject_error
 where id = @id;
 
+-- name: SetWaitSelection :exec
+-- A renamed repository's new name in the wait's conditions (qits-4928). Read the row with LockWait or
+-- LockOpenWaitsByEvent first.
+update agent_wait set selection = @selection::text where id = @id;
+
 -- name: ListWaitsOfAgent :many
 -- An agent's waits, newest first; without by_work every item's and those of none, a null state every
 -- state.

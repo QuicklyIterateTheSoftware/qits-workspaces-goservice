@@ -12,10 +12,10 @@ import (
 // qits-4925: a stored wait names its repository by the id its event carried; the lookup's rows name it by
 // name and project.
 
-// memberWait is an open wait as every version stores it for a join, declared long ago.
+// memberWait is an open wait as the versions before qits-4928 store it for a join, declared long ago.
 func memberWait(t *testing.T, e *env) store.AgentWait {
 	t.Helper()
-	d := must(MembershipDeclaration(gBranch, joinRepo, memberRepoID))(t)
+	d := must(MembershipDeclaration(gBranch, joinRepo, "", memberRepoID))(t)
 	return must(e.s.Create(e.ctx(), e.agent("w-member"), d))(t)
 }
 
@@ -116,15 +116,23 @@ func TestAJoinsConflictIsNotAnotherProjectsRepositorys(t *testing.T) {
 	})
 }
 
-// What is stored for a join stays what the versions before qits-4925 store and read.
-func TestTheStoredWaitOfAJoinIsUnchanged(t *testing.T) {
+// What is stored for a join, by its paths: with the project's slug, else as the versions before store it.
+// Every value is matched exactly, which those versions read the same way.
+func TestTheStoredWaitOfAJoin(t *testing.T) {
 	e := newEnv(t)
-	sel, _ := storedSelection(memberWait(t, e).Selection)
-	for _, g := range sel.When {
-		for i, path := range []string{"branch", "repository", "repoId", "step"} {
-			eq(t, g[i].Path, path)
-			eq(t, g[i].Op, selection.Exact)
+	readable := must(MembershipDeclaration(gBranch, joinRepo, "qits", memberRepoID))(t)
+	for path, w := range map[string]store.AgentWait{
+		"repoId":      memberWait(t, e),
+		"projectSlug": must(e.s.Create(e.ctx(), e.agent("w-new"), readable))(t),
+	} {
+		sel, _ := storedSelection(w.Selection)
+		eq(t, len(sel.When), 4)
+		for _, g := range sel.When {
+			for i, path := range []string{"branch", "repository", path, "step"} {
+				eq(t, g[i].Path, path)
+				eq(t, g[i].Op, selection.Exact)
+			}
+			eq(t, len(g), 4)
 		}
-		eq(t, len(g), 4)
 	}
 }

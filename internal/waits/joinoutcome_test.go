@@ -87,7 +87,7 @@ func (m moved) payload() string {
 	if everywhere == "CONFLICTED" || everywhere == "FAILED" {
 		everywhere = "JOINED" // as qits-release ranks them
 	}
-	return fmt.Sprintf(`{"repoId":%q,"repository":%q,"branch":%q,"step":%q,"everywhere":%q,"qualifiedId":"x-rr-1"%s}`,
+	return fmt.Sprintf(`{"projectSlug":"qits","repoId":%q,"repository":%q,"branch":%q,"step":%q,"everywhere":%q,"qualifiedId":"x-rr-1"%s}`,
 		memberRepoID, m.repository, joinBranch, m.step, everywhere, added)
 }
 

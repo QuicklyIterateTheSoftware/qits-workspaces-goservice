@@ -1089,6 +1089,22 @@ func (q *Queries) OpenWaitEventNames(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const setWaitSelection = `-- name: SetWaitSelection :exec
+update agent_wait set selection = $1::text where id = $2
+`
+
+type SetWaitSelectionParams struct {
+	Selection string
+	ID        uuid.UUID
+}
+
+// A renamed repository's new name in the wait's conditions (qits-4928). Read the row with LockWait or
+// LockOpenWaitsByEvent first.
+func (q *Queries) SetWaitSelection(ctx context.Context, arg SetWaitSelectionParams) error {
+	_, err := q.db.Exec(ctx, setWaitSelection, arg.Selection, arg.ID)
+	return err
+}
+
 const updateWait = `-- name: UpdateWait :execrows
 update agent_wait set
   state = $1,

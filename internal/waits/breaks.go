@@ -100,6 +100,9 @@ func BreaksOnBranch(subject *Subject, name string, targets []string, b *Branch, 
 		if repo != "" {
 			in = " in " + repo
 		}
+		if subject != nil && subject.Project != "" {
+			in += " of project " + subject.Project
+		}
 		return &Broken{WhyUnfollowed, name + " has no delivery" + in + " " + attentionDuration(now.Sub(createdAt)) +
 			" after the wait was declared: the delivery ledger does not follow it, so no BranchDeliveryChanged is coming"}
 	}

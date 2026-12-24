@@ -7,6 +7,15 @@ values (@wait_id::uuid, @repository::text, @accounted_at::timestamptz)
 on conflict (wait_id, repository) do update
   set accounted_at = greatest(wait_delivery.accounted_at, excluded.accounted_at);
 
+-- name: AccountWaitDeliveryRenamed :exec
+-- The wait accounts for the renamed repository's delivery under its new name as under the old one,
+-- whose row stays: an event from before the rename may come again.
+insert into wait_delivery (wait_id, repository, accounted_at)
+select d.wait_id, @new_name::text, d.accounted_at from wait_delivery d
+where d.wait_id = @wait_id::uuid and d.repository = @old_name::text
+on conflict (wait_id, repository) do update
+  set accounted_at = greatest(wait_delivery.accounted_at, excluded.accounted_at);
+
 -- name: ListWaitDeliveries :many
 select * from wait_delivery where wait_id = @wait_id::uuid order by repository;
 

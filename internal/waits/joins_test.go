@@ -22,7 +22,7 @@ const (
 // add is an add's JOINED of the branch into the request, in qits-ci-service.
 func (e *env) add(t *testing.T, eventID, branch, request, addedBy string) {
 	t.Helper()
-	payload := fmt.Sprintf(`{"projectId":"qits","repoId":%q,"repository":"qits-ci-service","branch":%q,"step":"JOINED",`+
+	payload := fmt.Sprintf(`{"projectSlug":"qits","repoId":%q,"repository":"qits-ci-service","branch":%q,"step":"JOINED",`+
 		`"requestId":%q,"qualifiedId":%q`, memberRepoID, branch, joinRequestID, request)
 	if addedBy != "" {
 		payload += fmt.Sprintf(`,"addedBy":%q`, addedBy)

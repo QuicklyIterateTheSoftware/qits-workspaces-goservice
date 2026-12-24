@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -67,8 +68,10 @@ type BranchPreset struct {
 	// Repository narrows it to one repository's delivery, by name; "" is
 	// every repository that knows the branch, by their least advanced step.
 	Repository string
-	// RepoID narrows it to the repository's id too; the membership wait names
-	// it when its event does. No API sets it.
+	// ProjectSlug narrows a named repository to its project's. The membership
+	// wait names it; no API sets it.
+	ProjectSlug string
+	// RepoID narrows it to the repository's id, when ProjectSlug is "".
 	RepoID string
 	// Until is joined, released, live or failed.
 	Until string
@@ -99,7 +102,7 @@ func branchTarget(until string, oneRepository bool) (path string, steps, early [
 
 // BranchDeclaration is the wait `qits wait branch` declares: one group per
 // target step and one per early step, each naming the branch, and the
-// repository (and its id) when given. The label is the CLI's; label and
+// repository and its project when given. The label is the CLI's; label and
 // timeout are the caller's to set.
 func BranchDeclaration(p BranchPreset) (Declaration, error) {
 	branch := javaTrim(p.Branch)
@@ -121,7 +124,10 @@ func BranchDeclaration(p BranchPreset) (Declaration, error) {
 	common := []selection.Condition{{Path: pathBranch, Op: selection.Exact, Value: branch}}
 	if repository != "" {
 		common = append(common, selection.Condition{Path: pathRepo, Op: selection.Exact, Value: repository})
-		if p.RepoID != "" {
+		switch {
+		case p.ProjectSlug != "":
+			common = append(common, selection.Condition{Path: pathProjectSlug, Op: selection.Exact, Value: p.ProjectSlug})
+		case p.RepoID != "":
 			common = append(common, selection.Condition{Path: pathRepoID, Op: selection.Exact, Value: p.RepoID})
 		}
 	}
@@ -182,6 +188,23 @@ func ReleaseRequestDeclaration(ref string) (Declaration, error) {
 		return Declaration{}, badRequest("Invalid release request wait: " + err.Error())
 	}
 	return Declaration{Label: ptr("release request " + shown + " to end"), Selection: &sel, Preset: PresetReleaseRequest}, nil
+}
+
+// readableRequest is ref, or the qualified id of the release request whose
+// uuid it is (qits-4928): what the events and the lists name it by. While
+// qits-release does not say it, the wait is declared on the uuid.
+func (s *Service) readableRequest(ctx context.Context, ref string) string {
+	id := strings.ToLower(javaTrim(ref))
+	if !wholeUUID.MatchString(id) || s.Resolver == nil {
+		return ref
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaultWorkBudget)
+	defer cancel()
+	found, err := s.Resolver.Resolve(ctx, KindReleaseRequest, id)
+	if err != nil || found == nil || !qualifiedRequest.MatchString(found.SubjectQualifiedID) {
+		return ref
+	}
+	return found.SubjectQualifiedID
 }
 
 // isPreset tells whether a preset declared the wait.

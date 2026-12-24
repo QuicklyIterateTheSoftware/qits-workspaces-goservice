@@ -28,6 +28,11 @@ import (
 //     deployment for a deployable, at the release for anything else; and
 //     early on FAILED (a red build, release, publish or deployment),
 //     CONFLICTED and WITHDRAWN.
+//   - It names the repository as the JOINED does, by name and project's slug
+//     (qits-4928), and by its id only when qits-release knew no slug. A name
+//     alone may be another project's too, so with neither none is declared.
+//     The versions before stored the id always; their waits match by it. A
+//     rename is followed (renames.go).
 //   - It is declared once: not while the holder already has an OPEN BRANCH
 //     wait on the branch in that repository or in every repository, whether
 //     declared by hand or here. That wait then answers for the join.
@@ -67,9 +72,11 @@ const (
 )
 
 // derives tells whether the listener must take an event even when no OPEN
-// wait names it: an add may declare a wait, and a dropped item ends some.
+// wait names it: an add may declare a wait, a dropped item ends some, and a
+// renamed repository is renamed in some.
 func derives(name string) bool {
-	return name == BranchDeliveryChanged || name == EntityTransitioned || name == ReleaseRequestThreadCommented
+	return name == BranchDeliveryChanged || name == EntityTransitioned || name == ReleaseRequestThreadCommented ||
+		name == RepositoryRenamed
 }
 
 // derive is what an event does to membership waits. Only a failure worth
@@ -94,6 +101,7 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 		addedBy, _ := text(obj, pathAddedBy)
 		branch, _ := text(obj, pathBranch)
 		repository, _ := text(obj, pathRepo)
+		projectSlug, _ := text(obj, pathProjectSlug)
 		repoID, _ := text(obj, pathRepoID)
 		if javaBlank(addedBy) || javaBlank(branch) || javaBlank(repository) {
 			return nil
@@ -102,12 +110,15 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 		if occurredAt != nil {
 			join.at = micros(*occurredAt)
 		}
-		err := s.declareMembership(ctx, javaTrim(addedBy), branch, repoID, join)
+		of := Delivery{Repository: repository, ProjectSlug: javaTrim(projectSlug), repoID: javaTrim(repoID)}
+		err := s.declareMembership(ctx, javaTrim(addedBy), branch, of, join)
 		// The other waits on the request this add joined hear of it (qits-3651).
 		if j, ok := readJoined(eventID, obj); ok {
 			err = errors.Join(err, s.announceJoin(ctx, j, occurredAt))
 		}
 		return err
+	case RepositoryRenamed:
+		return s.followRename(ctx, obj, occurredAt)
 	case ReleaseRequestThreadCommented:
 		if occurredAt != nil && s.now().Sub(*occurredAt) > membershipFresh {
 			return nil
@@ -137,10 +148,10 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 
 // MembershipDeclaration is the wait an add declares: the create door's branch
 // preset (`qits wait branch <branch> --repository <repository> --until
-// live`), narrowed to the repository's id when the event names it, with the
-// platform's longest timeout.
-func MembershipDeclaration(branch, repository, repoID string) (Declaration, error) {
-	d, err := BranchDeclaration(BranchPreset{Branch: branch, Repository: repository, RepoID: repoID, Until: UntilLive})
+// live`), narrowed to the repository's project, or to its id when the event
+// names no project, with the platform's longest timeout.
+func MembershipDeclaration(branch, repository, projectSlug, repoID string) (Declaration, error) {
+	d, err := BranchDeclaration(BranchPreset{Branch: branch, Repository: repository, ProjectSlug: projectSlug, RepoID: repoID, Until: UntilLive})
 	if err != nil {
 		return d, err
 	}
@@ -150,16 +161,17 @@ func MembershipDeclaration(branch, repository, repoID string) (Declaration, erro
 }
 
 // covering is the one of the waits, newest first, that already waits on the
-// branch in the repository: an OPEN BRANCH wait on it there, or in every
-// repository; nil when none does. Of several it is the oldest, which hears of
+// branch in the repository of: an OPEN BRANCH wait on it there, or in every
+// repository; nil when none does. One of another project's repository of the
+// same name does not. Of several it is the oldest, which hears of
 // the join's outcome first.
-func covering(open []store.AgentWait, branch, repository string) *store.AgentWait {
+func covering(open []store.AgentWait, branch string, of Delivery) *store.AgentWait {
 	for _, w := range slices.Backward(open) {
 		if w.State != store.WaitOpen || KindOf(w.SubjectKind) != KindBranch || deref(w.SubjectRef) != branch {
 			continue
 		}
 		sel, _ := storedSelection(w.Selection)
-		if slices.ContainsFunc(BranchScopes(sel), func(s Subject) bool { return s.Repository == "" || s.Repository == repository }) {
+		if mayBeOf(sel, of) && slices.ContainsFunc(BranchScopes(sel), func(s Subject) bool { return s.Repository == "" || s.Repository == of.Repository }) {
 			return &w
 		}
 	}
@@ -171,14 +183,14 @@ func covering(open []store.AgentWait, branch, repository string) *store.AgentWai
 // the item the branch names. Anybody else (a person, a service) holds none.
 // A join a wait of theirs accounts for already, open or closed, declares
 // nothing: its JOINED came twice, or after its outcome was told.
-func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID string, join branchJoin) error {
+func (s *Service) declareMembership(ctx context.Context, addedBy, branch string, of Delivery, join branchJoin) error {
 	repository := join.repository
 	accounted, err := s.q.HolderAccountsForDelivery(ctx, store.HolderAccountsForDeliveryParams{Holder: addedBy,
 		Branch: branch, Repository: repository, At: join.at})
 	if err != nil || accounted {
 		return err
 	}
-	d, err := MembershipDeclaration(branch, repository, repoID)
+	d, err := MembershipDeclaration(branch, repository, of.ProjectSlug, of.repoID)
 	if err != nil {
 		// A name the preset refuses (too long, a branch the ledger never follows) will not change.
 		return s.declared(err, addedBy, branch, repository)
@@ -191,8 +203,11 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID
 		if err != nil {
 			return err
 		}
-		if done, err := s.answerForJoin(ctx, covering(open, branch, repository), join); err != nil || done {
+		if done, err := s.answerForJoin(ctx, covering(open, branch, of), join); err != nil || done {
 			return err
+		}
+		if s.namesNoProject(of, addedBy, branch) {
+			return nil
 		}
 		_, err = s.Create(ctx, agent.ID, d)
 		return s.declared(err, addedBy, branch, repository)
@@ -222,11 +237,26 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch, repoID
 	if err != nil {
 		return err
 	}
-	if done, err := s.answerForJoin(ctx, covering(open, branch, repository), join); err != nil || done {
+	if done, err := s.answerForJoin(ctx, covering(open, branch, of), join); err != nil || done {
 		return err
+	}
+	if s.namesNoProject(of, addedBy, branch) {
+		return nil
 	}
 	_, err = s.CreateForProjectAgent(ctx, addedBy, projectID, workID, item.QualifiedID, item.ProjectSlug, d)
 	return s.declared(err, addedBy, branch, repository)
+}
+
+// namesNoProject tells, and logs, that the add says neither the project nor
+// the id of its repository: a wait on the name alone would take another
+// project's outcome for the branch's.
+func (s *Service) namesNoProject(of Delivery, addedBy, branch string) bool {
+	if of.ProjectSlug != "" || of.repoID != "" {
+		return false
+	}
+	s.log().Warn("a branch's membership wait was not declared: its event names no project", "holder", addedBy, "branch", branch,
+		"repository", of.Repository)
+	return true
 }
 
 // declared logs a declaration a refusal stopped (a full cap, an agent that
