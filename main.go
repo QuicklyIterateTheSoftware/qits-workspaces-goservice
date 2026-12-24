@@ -28,6 +28,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
@@ -156,6 +157,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Run(sweepCtx)
+
+	// The readable ids beside the stored UUIDs (qits-4935), until the database closes.
+	fillCtx, stopFill := context.WithCancel(ctx)
+	filled := make(chan struct{})
+	filler := &readableids.Filler{DB: pool, Projects: agentsSvc.Projects, Log: logs.Logger("readableids")}
+	go func() { filler.Run(fillCtx); close(filled) }()
+	defer func() { stopFill(); <-filled }()
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)

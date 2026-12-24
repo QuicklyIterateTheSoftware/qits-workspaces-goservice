@@ -151,6 +151,15 @@ the service reaches the daemon's API through a reverse tunnel.
   agent". A wait's selection may name an item at `entityId` by either id: the event is read both
   ways (`waits/itemids.go`). `workQualifiedId` stands beside `workId` in the events, `entityId` in
   the answers, and `projectSlug` beside `projectId`, which holds the slug in the events too.
+- **The readable ids are stored too, and not read yet** (`internal/readableids`, qits-4935):
+  `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
+  is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
+  dispatch said. A row written without one gets it within about a minute: one replica at a time asks for 20
+  items a batch, living agents first. An id qits-projects does not know is marked on the row
+  (`readable_id_unknown_at`, `project_unknown_at`) and not asked for again. The gauge
+  `qits.workspaces.readable_ids.missing` counts the rows of living things that lack one, by `row` and
+  `state` (`pending`, `unknown`), and a change is one INFO line. The reads may move to the readable ids
+  once no row is `pending`.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
