@@ -157,8 +157,8 @@ func covering(open []store.AgentWait, branch, repository string) *store.AgentWai
 		if w.State != store.WaitOpen || KindOf(w.SubjectKind) != KindBranch || deref(w.SubjectRef) != branch {
 			continue
 		}
-		subject := subjectOfWait(w)
-		if subject != nil && (subject.Repository == "" || subject.Repository == repository) {
+		sel, _ := storedSelection(w.Selection)
+		if slices.ContainsFunc(BranchScopes(sel), func(s Subject) bool { return s.Repository == "" || s.Repository == repository }) {
 			return &w
 		}
 	}

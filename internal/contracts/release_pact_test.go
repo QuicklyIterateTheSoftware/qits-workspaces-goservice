@@ -47,7 +47,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getBranchDeliveries",
 			// The branch alone, in every project.
 			Client:   waitsProjects,
-			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
+			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].repoId", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, waits.KindBranch, op.Params["branch"])
 				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {

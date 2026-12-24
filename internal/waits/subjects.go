@@ -3,7 +3,6 @@ package waits
 import (
 	"slices"
 	"sort"
-	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 )
@@ -291,30 +290,143 @@ func BranchRows(subject *Subject, b *Branch) []Delivery {
 	return rows
 }
 
-// BranchReading is what a branch's lookup says a BRANCH wait's subject state
-// is, as its events would: everywhere for a wait targeting it, else its
-// repository's row, or the newest row in a target state, else the newest row.
-func BranchReading(subject *Subject, targets []string, b *Branch) Resolved {
-	rows := BranchRows(subject, b)
-	var state string
-	var at *time.Time
-	if subject != nil && subject.StatePath == pathEvery {
-		if b != nil {
-			state = b.Everywhere
-		}
-		for _, r := range rows {
-			if state != "" && r.Step == state && r.ChangedAt != nil {
-				at = r.ChangedAt
-			}
-		}
-	} else if len(rows) > 0 {
-		chosen := rows[len(rows)-1]
-		for _, r := range rows {
-			if slices.Contains(targets, r.Step) {
-				chosen = r
-			}
-		}
-		state, at = chosen.Step, chosen.ChangedAt
+// BranchScopes are a BRANCH selection's subjects per repository: the groups
+// that name the same one, or none, taken together. Most waits have one.
+func BranchScopes(sel *selection.Selection) []Subject {
+	if ParseSubject(sel).Kind != KindBranch {
+		return nil
 	}
-	return Resolved{State: state, StateAt: at, Branch: b}
+	var repositories []string
+	groups := map[string][][]selection.Condition{}
+	for _, g := range sel.When {
+		repo := ParseSubject(&selection.Selection{Event: sel.Event, When: [][]selection.Condition{g}}).Repository
+		if groups[repo] == nil {
+			repositories = append(repositories, repo)
+		}
+		groups[repo] = append(groups[repo], g)
+	}
+	scopes := make([]Subject, len(repositories))
+	for i, repo := range repositories {
+		scopes[i] = ParseSubject(&selection.Selection{Event: sel.Event, When: groups[repo]})
+	}
+	return scopes
+}
+
+// showsStep tells whether a repository's step may stand as the state of a wait
+// with these scopes. Where they disagree on the repository, that is a step
+// waited for there, or any step of a repository they name that is waited for
+// nowhere else: the state has no repository beside it, so it would read as
+// reached.
+func showsStep(scopes []Subject, repository, step string) bool {
+	if len(scopes) < 2 {
+		return true
+	}
+	named, elsewhere := false, false
+	for _, s := range scopes {
+		waited := slices.Contains(s.TargetStates, step)
+		if waited && (s.Repository == "" || s.Repository == repository) {
+			return true
+		}
+		named = named || (s.Repository != "" && s.Repository == repository)
+		elsewhere = elsewhere || waited
+	}
+	return named && !elsewhere
+}
+
+// groupMet tells whether what a lookup says, by path, meets a group as a
+// whole. A group with a condition on anything else, or that names no target
+// state, waits for its event. The ref holds: ParseSubject read it from every
+// group.
+func groupMet(r rule, group []selection.Condition, said map[string]any) bool {
+	target := false
+	for _, c := range group {
+		if slices.Contains(r.refPaths, c.Path) {
+			continue
+		}
+		v, ok := said[c.Path]
+		if !ok || !selection.GroupMatches([]selection.Condition{{Path: "said", Op: c.Op, Value: c.Value}}, map[string]any{"said": v}) {
+			return false
+		}
+		target = target || (c.Op == selection.Exact && slices.Contains(r.targetPaths, c.Path))
+	}
+	return target
+}
+
+// stateMeets tells whether a looked-up state meets one of the groups. It is
+// for every kind but BRANCH, which BranchReading reads.
+func stateMeets(sel *selection.Selection, state string) bool {
+	if sel == nil || len(rules[sel.Event].targetPaths) != 1 {
+		return false
+	}
+	r := rules[sel.Event]
+	said := map[string]any{r.targetPaths[0]: state}
+	return slices.ContainsFunc(sel.When, func(g []selection.Condition) bool { return groupMet(r, g, said) })
+}
+
+// saidBy is what a delivery's row says, by its event's paths.
+func saidBy(d Delivery, everywhere string) map[string]any {
+	said := map[string]any{pathRepo: d.Repository, pathRepoID: d.RepoID, pathStep: d.Step,
+		"qualifiedId": d.QualifiedID, "runId": d.RunID, pathEvery: everywhere}
+	for path, v := range said {
+		if v == "" {
+			said[path] = nil
+		}
+	}
+	return said
+}
+
+// BranchReading is what a branch's lookup says a BRANCH wait's subject state
+// is, and the rows that meet one of its groups; none when no group is met. The
+// state is everywhere for a wait targeting it, else the newest row that meets a
+// group, else the newest that may stand for the wait.
+//
+// A wait on everywhere is not met by a row that broke (branchEarly): that
+// may be old news of any repository.
+func BranchReading(sel *selection.Selection, b *Branch) (Resolved, []Delivery) {
+	subject := ParseSubject(sel)
+	rows := BranchRows(&subject, b)
+	everywhere := subject.StatePath == pathEvery
+	scopes := BranchScopes(sel)
+	var groups [][]selection.Condition
+	if sel != nil {
+		groups = sel.When
+	}
+	var met []Delivery
+	var chosen Delivery
+	metEverywhere := false
+	for _, d := range rows {
+		if len(met) == 0 && showsStep(scopes, d.Repository, d.Step) {
+			chosen = d
+		}
+		said, byStep := saidBy(d, b.Everywhere), false
+		for _, g := range groups {
+			if !groupMet(rules[BranchDeliveryChanged], g, said) {
+				continue
+			}
+			if slices.ContainsFunc(g, func(c selection.Condition) bool { return c.Path == pathEvery && c.Op == selection.Exact }) {
+				metEverywhere = true
+			} else if !everywhere || !slices.Contains(branchEarly, d.Step) {
+				byStep = true
+			}
+		}
+		if byStep {
+			met, chosen = append(met, d), d
+		}
+	}
+	read := Resolved{State: chosen.Step, StateAt: chosen.ChangedAt, Branch: b}
+	if metEverywhere {
+		met = rows
+	}
+	if metEverywhere || (everywhere && len(met) == 0) {
+		read.State, read.StateAt = "", nil
+		if b != nil {
+			read.State = b.Everywhere
+		}
+		for _, d := range rows {
+			if read.State != "" && d.Step == read.State && d.ChangedAt != nil {
+				read.StateAt = d.ChangedAt
+			}
+		}
+	}
+	return read, met
 }

@@ -91,6 +91,7 @@ type Branch struct {
 // Delivery is one repository's last delivery step.
 type Delivery struct {
 	Repository  string
+	RepoID      string
 	Step        string
 	QualifiedID string
 	RunID       string

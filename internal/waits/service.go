@@ -1568,6 +1568,12 @@ func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selectio
 	if !ok || (w.SubjectState != nil && state == *w.SubjectState) {
 		return nil
 	}
+	if kind == KindBranch && subject != nil && subject.StatePath == pathStep {
+		obj, _ := tree.(map[string]any)
+		if repository, _ := text(obj, pathRepo); !showsStep(BranchScopes(sel), repository, state) {
+			return nil
+		}
+	}
 	at := s.now()
 	if occurredAt != nil {
 		at = *occurredAt
@@ -1741,15 +1747,18 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if err != nil {
 			return err
 		}
-		read := *found
+		sel, _ := storedSelection(w.Selection)
+		read, meets := *found, stateMeets(sel, found.State)
+		var met []Delivery
 		if kind == KindBranch && found.Branch != nil {
-			read = BranchReading(subjectOfWait(w), targetStatesOf(w.TargetStates), found.Branch)
+			read, met = BranchReading(sel, found.Branch)
+			meets = len(met) > 0
 		}
 		before := w.SubjectState
 		if changed := s.applyResolution(&w, kind, read, now); changed != nil && w.AgentID != nil {
 			c.announced = append(c.announced, *changed)
 		}
-		reached, in := reachedTarget(w, kind, read), ""
+		reached, in := meets && reachedTarget(w, kind, read), ""
 		broke, err := deliveryOfJoin(ctx, q, w, read.Branch)
 		if err != nil {
 			return err
@@ -1761,6 +1770,10 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		} else {
 			broke = nil
 			reached = reached && !staleLookup(w, kind, before)
+			if reached && kind == KindBranch {
+				// The same state may be recorded from another repository, by a version before qits-5122.
+				w.SubjectStateAt = microsPtr(read.StateAt)
+			}
 			in = lookedUpIn(w, read)
 		}
 		if reached {
@@ -1770,7 +1783,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 			if isPreset(w) {
 				turn = withOutcome(turn, outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), in))
 			}
-			if err := accountLookup(ctx, q, w, read.Branch, broke); err != nil {
+			if err := accountLookup(ctx, q, w, met, broke); err != nil {
 				return err
 			}
 			return s.closeMatched(ctx, q, &w, nil, turn, c)
@@ -1844,7 +1857,7 @@ func breaks(w store.AgentWait, kind string, r Resolved, now time.Time) *Broken {
 		if r.State != "" && r.State != deref(w.SubjectState) {
 			return nil
 		}
-		return BreaksOnBranch(subjectOfWait(w), name, targets, r.Branch, w.CreatedAt, now)
+		return breaksInEveryScope(w, name, targets, r.Branch, now)
 	}
 	if r.State == "" || r.State != deref(w.SubjectState) {
 		return nil
@@ -1857,6 +1870,28 @@ func breaks(w store.AgentWait, kind string, r Resolved, now time.Time) *Broken {
 		since = &w.CreatedAt
 	}
 	return BreaksOnSeen(kind, targets, &Seen{Name: name, State: r.State, Since: since, Detail: quotedDetail(r.Detail)}, now)
+}
+
+// breaksInEveryScope is the rules on a branch's lookup, for each repository the
+// wait's groups name: while one may still be met, the wait is not broken. The
+// reason is the first one's.
+func breaksInEveryScope(w store.AgentWait, name string, targets []string, b *Branch, now time.Time) *Broken {
+	sel, _ := storedSelection(w.Selection)
+	scopes := BranchScopes(sel)
+	if len(scopes) < 2 {
+		return BreaksOnBranch(subjectOfWait(w), name, targets, b, w.CreatedAt, now)
+	}
+	var first *Broken
+	for _, s := range scopes {
+		one := BreaksOnBranch(&s, name, s.TargetStates, b, w.CreatedAt, now)
+		if one == nil {
+			return nil
+		}
+		if first == nil {
+			first = one
+		}
+	}
+	return first
 }
 
 // subjectOfWait is the wait's parsed subject; nil when its selection cannot

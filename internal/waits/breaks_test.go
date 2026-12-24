@@ -126,6 +126,10 @@ func bGroup(path, state, repo string) []selection.Condition {
 }
 
 func bBranchWait(t *testing.T, path string, targets, early []string, repo string) Subject {
+	return ParseSubject(bBranchSel(t, path, targets, early, repo))
+}
+
+func bBranchSel(t *testing.T, path string, targets, early []string, repo string) *selection.Selection {
 	var groups [][]selection.Condition
 	for _, s := range targets {
 		groups = append(groups, bGroup(path, s, repo))
@@ -133,7 +137,7 @@ func bBranchWait(t *testing.T, path string, targets, early []string, repo string
 	for _, s := range early {
 		groups = append(groups, bGroup("step", s, repo))
 	}
-	return ParseSubject(pSel(t, BranchDeliveryChanged, groups...))
+	return pSel(t, BranchDeliveryChanged, groups...)
 }
 
 func bRow(repo, step string, ago time.Duration) Delivery {
@@ -232,18 +236,23 @@ func TestAnUnscopedStepWaitBreaksOnlyWhenEveryRowEndedOrIsStuck(t *testing.T) {
 func TestABranchLookupIsReadAsTheWaitReadsItsEvents(t *testing.T) {
 	branch := &Branch{Everywhere: "JOINED", Deliveries: []Delivery{bRow("a", "JOINED", 30*time.Minute),
 		bRow("b", "FAILED", 20*time.Minute), bRow("c", "RELEASED", 10*time.Minute)}}
-	every := bBranchWait(t, "everywhere", []string{"LIVE"}, []string{"FAILED"}, "")
-	e := BranchReading(&every, every.TargetStates, branch)
+	every := bBranchSel(t, "everywhere", []string{"LIVE"}, []string{"FAILED"}, "")
+	e, _ := BranchReading(every, branch)
 	if e.State != "JOINED" || e.StateAt == nil || !e.StateAt.Equal(bNow.Add(-30*time.Minute)) || e.SubjectID != "" {
 		t.Fatalf("%+v", e)
 	}
-	inB := bBranchWait(t, "step", []string{"LIVE"}, nil, "b")
-	pEq(t, BranchReading(&inB, inB.TargetStates, branch).State, "FAILED")
-	unscoped := bBranchWait(t, "step", []string{"FAILED"}, nil, "")
-	pEq(t, BranchReading(&unscoped, unscoped.TargetStates, branch).State, "FAILED")
-	newest := bBranchWait(t, "step", []string{"LIVE"}, nil, "")
-	pEq(t, BranchReading(&newest, newest.TargetStates, branch).State, "RELEASED")
-	pEq(t, BranchReading(&inB, nil, &Branch{}).State, "")
+	inB := bBranchSel(t, "step", []string{"LIVE"}, nil, "b")
+	pEq(t, bState(inB, branch), "FAILED")
+	unscoped := bBranchSel(t, "step", []string{"FAILED"}, nil, "")
+	pEq(t, bState(unscoped, branch), "FAILED")
+	newest := bBranchSel(t, "step", []string{"LIVE"}, nil, "")
+	pEq(t, bState(newest, branch), "RELEASED")
+	pEq(t, bState(inB, &Branch{}), "")
+}
+
+func bState(sel *selection.Selection, b *Branch) string {
+	read, _ := BranchReading(sel, b)
+	return read.State
 }
 
 func TestRowsWithNoTimeSortFirst(t *testing.T) {

@@ -265,7 +265,7 @@ func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 				return 200, `{"branch":"` + b + `","everywhere":null,"deliveries":[]}`
 			}
 			return 200, `{"branch":"` + b + `","everywhere":"JOINED","deliveries":[` +
-				`{"repository":"qits-ci-service","step":"FAILED","qualifiedId":"qits-ci-service-rr-4","runId":"run-9","changedAt":"2026-10-28T09:00:00Z"},` +
+				`{"repoId":"r-1","repository":"qits-ci-service","step":"FAILED","qualifiedId":"qits-ci-service-rr-4","runId":"run-9","changedAt":"2026-10-28T09:00:00Z"},` +
 				`null,` +
 				`{"repository":"qits-ci-frontend","step":"JOINED","qualifiedId":"qits-ci-frontend-rr-2","runId":null,"changedAt":"2026-10-28T09:00:05Z"}]}`
 		},
@@ -276,7 +276,7 @@ func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 	}
 	pEq(t, []string{got.SubjectID, got.SubjectQualifiedID, got.State}, []string{"", "", ""})
 	pEq(t, *got.Branch, Branch{Everywhere: "JOINED", Deliveries: []Delivery{
-		{Repository: "qits-ci-service", Step: "FAILED", QualifiedID: "qits-ci-service-rr-4", RunID: "run-9", ChangedAt: &rT0},
+		{Repository: "qits-ci-service", RepoID: "r-1", Step: "FAILED", QualifiedID: "qits-ci-service-rr-4", RunID: "run-9", ChangedAt: &rT0},
 		{Repository: "qits-ci-frontend", Step: "JOINED", QualifiedID: "qits-ci-frontend-rr-2", ChangedAt: rAt(5 * time.Second)}}})
 	unfollowed, err := r.Resolve(t.Context(), KindBranch, "maintenance/x")
 	if err != nil || unfollowed.Branch.Everywhere != "" || len(unfollowed.Branch.Deliveries) != 0 {

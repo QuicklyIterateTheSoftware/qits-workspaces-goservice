@@ -125,14 +125,14 @@ func accountOutcome(ctx context.Context, q *store.Queries, w store.AgentWait, se
 }
 
 // accountLookup records the outcome a lookup closes a branch wait on: the
-// delivery told, else the newest one in that step, which its turn names; LIVE
-// is every repository's.
-func accountLookup(ctx context.Context, q *store.Queries, w store.AgentWait, b *Branch, told *Delivery) error {
-	if b == nil || !answersForJoins(w) || !endsDelivery(deref(w.SubjectState)) {
+// delivery told, else of those that met the wait the newest one in that step,
+// which its turn names; LIVE is every one's.
+func accountLookup(ctx context.Context, q *store.Queries, w store.AgentWait, met []Delivery, told *Delivery) error {
+	if !answersForJoins(w) || !endsDelivery(deref(w.SubjectState)) {
 		return nil
 	}
 	var ended []Delivery
-	for _, d := range BranchRows(subjectOfWait(w), b) {
+	for _, d := range met {
 		if d.Step == *w.SubjectState && d.ChangedAt != nil {
 			ended = append(ended, d)
 		}
