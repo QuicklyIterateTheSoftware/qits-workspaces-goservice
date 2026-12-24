@@ -523,8 +523,14 @@ func TestAProjectAgentDeclaresListsAndCancelsItsOwnWaitsForAWorkItem(t *testing.
 	b := r.json(t)
 	if b["state"] != "OPEN" || b["agentId"] != nil || b["label"] != "release-request 42" ||
 		b["selection"].(map[string]any)["event"] != "ReleaseRequestStateChanged" || b["work"] != ticket.QualifiedID ||
-		b["workId"] != ticket.ID {
+		b["subjectRef"] == nil {
 		t.Fatalf("%s", r.body)
+	}
+	// The item and the subject go by their readable ids alone (qits-4886).
+	for _, gone := range []string{"workId", "subjectId"} {
+		if _, has := b[gone]; has {
+			t.Fatalf("the answer has %s: %s", gone, r.body)
+		}
 	}
 	id := b["id"].(string)
 	// Named by its uuid too, on an epic.

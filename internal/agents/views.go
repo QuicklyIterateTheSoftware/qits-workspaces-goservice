@@ -21,7 +21,6 @@ type Agent struct {
 	RepositoryName *string    `json:"repositoryName,omitempty"`
 	WorkID         string     `json:"workId"`
 	EntityID       *string    `json:"entityId"`
-	TicketID       *string    `json:"ticketId"`
 	EpicID         *string    `json:"epicId"`
 	WrapperBranch  string     `json:"wrapperBranch"`
 	Branches       []Branch   `json:"branches"`
@@ -351,7 +350,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
 			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: a.RepositoryID, RepositoryName: repoName(a.RepositoryID), WorkID: deref(a.WorkID),
-			EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
+			EntityID: a.EntityID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: a.State, RunState: a.RunState, Admin: a.AdminAgent, Harness: a.Harness, SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: reported, WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,

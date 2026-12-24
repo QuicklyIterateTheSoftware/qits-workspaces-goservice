@@ -28,7 +28,6 @@
       "closedAt": null,
       "subjectKind": "RELEASE_REQUEST",
       "subjectRef": "00000000-0000-4000-8000-0000000000c1",
-      "subjectId": null,
       "subjectQualifiedId": null,
       "targetStates": [
         "FINALIZED"
@@ -38,8 +37,7 @@
       "subjectExpectedBy": null,
       "subjectError": null,
       "brokenReason": null,
-      "work": "qits-123",
-      "workId": "00000000-0000-4000-8000-0000000000d2"
+      "work": "qits-123"
     }
   ]
 }

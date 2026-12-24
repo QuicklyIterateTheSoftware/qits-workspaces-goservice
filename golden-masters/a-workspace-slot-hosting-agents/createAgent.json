@@ -6,7 +6,6 @@
     "repositoryName": "invoices",
     "workId": "00000000-0000-4000-8000-000000000001",
     "entityId": "contract-00000001-9",
-    "ticketId": "00000000-0000-4000-8000-000000000001",
     "epicId": null,
     "wrapperBranch": "ticket/contract-00000001-9",
     "branches": [],

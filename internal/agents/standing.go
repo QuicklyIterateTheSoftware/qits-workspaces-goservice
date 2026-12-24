@@ -633,7 +633,6 @@ type MeView struct {
 	Project   *string `json:"project,omitempty"`
 	ProjectID *string `json:"projectId,omitempty"`
 	Name      *string `json:"name,omitempty"`
-	WorkID    *string `json:"workId,omitempty"`
 	EntityID  *string `json:"entityId,omitempty"`
 }
 
@@ -660,7 +659,6 @@ func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
 		Project:   a.ProjectSlug,
 		ProjectID: a.ProjectID,
 		Name:      a.AgentName,
-		WorkID:    a.WorkID,
 		EntityID:  a.EntityID,
 	}, nil
 }

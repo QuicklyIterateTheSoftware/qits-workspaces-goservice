@@ -390,7 +390,11 @@ func TestBodiesTakeReadableIDs(t *testing.T) {
 		t.Errorf("create: %d %s", code, body)
 	}
 	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-4","workId":"qits-4","ticketId":"qits-4"}`,
-		200, `"ticketId":"`+workUnnamed+`"`)
+		200, `"workId":"`+workUnnamed+`"`)
+	unnamed := workUnnamed
+	if row, err := f.q.FindActiveAgentByWork(t.Context(), &unnamed); err != nil || row.TicketID == nil || *row.TicketID != workUnnamed {
+		t.Errorf("the ticket of the dispatch is stored as %v (%v)", row.TicketID, err)
+	}
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-1","blocked":true}`, 200, "")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-99","blocked":true}`, 404, "Work item not found: qits-99")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":`, 400, "cannot be read")

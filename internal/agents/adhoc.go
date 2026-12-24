@@ -119,7 +119,6 @@ type AdhocAgent struct {
 
 // AdhocWorkItem is an open work item assigned to the agent.
 type AdhocWorkItem struct {
-	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	Archetype   string `json:"archetype"`
 	Title       string `json:"title"`
@@ -814,7 +813,7 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 			return nil, err
 		}
 		for _, c := range claims {
-			v.WorkItems = append(v.WorkItems, AdhocWorkItem{ID: c.EntityID, QualifiedID: c.QualifiedID, Archetype: c.Archetype, Title: c.Title})
+			v.WorkItems = append(v.WorkItems, AdhocWorkItem{QualifiedID: c.QualifiedID, Archetype: c.Archetype, Title: c.Title})
 		}
 		if a.WorkspaceID != nil {
 			w, err := s.workspace(ctx, *a.WorkspaceID)

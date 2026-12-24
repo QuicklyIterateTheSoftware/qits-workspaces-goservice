@@ -46,8 +46,6 @@ components:
           type: string
         entityId:
           type: string
-        ticketId:
-          type: string
         epicId:
           type: string
         wrapperBranch:
@@ -166,10 +164,8 @@ components:
             $ref: "#/components/schemas/AdhocAgentDto"
     AdhocWorkItem:
       type: object
-      required: [id, qualifiedId, archetype, title]
+      required: [qualifiedId, archetype, title]
       properties:
-        id:
-          type: string
         qualifiedId:
           type: string
         archetype:
@@ -395,8 +391,6 @@ components:
         projectId:
           type: string
         name:
-          type: string
-        workId:
           type: string
         entityId:
           type: string
@@ -1097,9 +1091,6 @@ components:
           type: string
           description: The subject's id as the selection names it; null for OTHER
             and TIMER
-        subjectId:
-          type: string
-          description: "The subject's uuid, once resolved"
         subjectQualifiedId:
           type: string
           description: "The subject's qualified id, once resolved; null for a run"
@@ -1130,9 +1121,6 @@ components:
           description: "The work item the wait is held for, by its qualified id; only of a project's agent"
           examples:
           - qits-123
-        workId:
-          type: string
-          description: That work item's uuid
     PromptAgentRequest:
       type: object
       required:
@@ -1406,8 +1394,6 @@ components:
     SweptBranch:
       type: object
       properties:
-        repositoryId:
-          type: string
         repositoryName:
           type: string
         branch:
@@ -1618,8 +1604,6 @@ components:
           type: string
         qualifiedId:
           type: string
-        repositoryId:
-          type: string
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -1680,10 +1664,6 @@ components:
         agentActivity:
           $ref: "#/components/schemas/AgentActivityState"
         preamble:
-          type: string
-        ticketId:
-          type: string
-        epicId:
           type: string
         result:
           type: string
