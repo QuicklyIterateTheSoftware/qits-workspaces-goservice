@@ -60,7 +60,13 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.Repository().Key()), gitRefsOf(a), a.AdminAgent)
+		project, unknown := s.projectOf(ctx, a.Repository().Key())
+		if unknown != nil {
+			s.log().Warn("an agent's token was not renewed: its project could not be read; nothing changed", "agent", id, "error", unknown)
+			return RenewedToken{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
+				Message: "The agent's project could not be read; nothing changed. Try again."}
+		}
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, gitRefsOf(a), a.AdminAgent)
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)

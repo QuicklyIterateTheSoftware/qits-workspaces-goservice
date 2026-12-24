@@ -101,16 +101,17 @@ func HasAnyRole(ctx context.Context, roles ...string) bool {
 	return c != nil && slices.ContainsFunc(roles, c.HasRole)
 }
 
-// Finder looks a repository up at qits-projects. lifecycle.Repositories is
-// one.
+// Finder looks a repository up with its project's UUID, which a token's claim
+// names. lifecycle.Repositories is one.
 type Finder interface {
-	Find(ctx context.Context, id string) (lifecycle.Repository, bool, error)
+	FindWithProject(ctx context.Context, id string) (lifecycle.RepositoryWithProject, bool, error)
 }
 
 // MayUse tells whether the caller may read or change something of the
 // repository: anyone who is not a bound desk, and a bound desk only when the
 // registry answers, knows the repository, and puts it in the desk's
-// project. Every other case fails closed. Check the repository of the row
+// project. Every other case fails closed, so also while qits-projects cannot
+// tell the project. Check the repository of the row
 // actually read or changed, never one a request names beside it.
 func MayUse(ctx context.Context, repos Finder, repoID string) bool {
 	if !Bound(ctx) {
@@ -119,6 +120,6 @@ func MayUse(ctx context.Context, repos Finder, repoID string) bool {
 	if strings.TrimSpace(repoID) == "" || repos == nil {
 		return false
 	}
-	repo, found, err := repos.Find(ctx, repoID)
+	repo, found, err := repos.FindWithProject(ctx, repoID)
 	return err == nil && found && InProject(ctx, repo.ProjectID)
 }

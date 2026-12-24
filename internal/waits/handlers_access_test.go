@@ -141,8 +141,13 @@ func TestABoundDeskAdminActsOnAnAgentOfItsProject(t *testing.T) {
 	}
 	other := s.bearer(t, "desk-session-p", map[string]any{"project": uuid.NewString()}, "qits:desk-admin")
 	want(t, s.do(t, http.MethodGet, path, other, nil), 403)
-	// An unknown agent is left to the call, which answers 404.
 	desk := s.bearer(t, "desk-session-p", map[string]any{"project": lifecycletest.ProjectID}, "qits:desk-admin")
+	// Refused while the project cannot be told, and only then.
+	s.repos.ProjectsDown = true
+	want(t, s.do(t, http.MethodGet, path, desk, nil), 403)
+	s.repos.ProjectsDown = false
+	want(t, s.do(t, http.MethodGet, path, desk, nil), 200)
+	// An unknown agent is left to the call, which answers 404.
 	want(t, s.do(t, http.MethodGet, "/workspaces/api/agents/"+uuid.NewString()+"/waits", desk, nil), 404)
 }
 
@@ -498,7 +503,10 @@ const (
 )
 
 func item(s *apiServer, project, archetype string) waits.WorkItem {
-	i := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "pa-" + uuid.NewString()[:8], Archetype: archetype, ProjectID: project}
+	i := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "pa-" + uuid.NewString()[:8], Archetype: archetype, ProjectID: project, ProjectSlug: "other"}
+	if project == lifecycletest.ProjectID {
+		i.ProjectSlug = "qits"
+	}
 	s.items.add(i)
 	return i
 }

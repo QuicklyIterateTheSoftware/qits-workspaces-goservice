@@ -60,7 +60,7 @@ func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, ni
 func start(t *testing.T) *server {
 	t.Helper()
 	s := &server{pool: testkit.Database(t), idp: testkit.NewIdp(t), bares: &bt.Bares{},
-		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			wrapperRepo: {ID: wrapperRepo, Name: "invoices", ProjectID: lt.ProjectID, MainBranch: "master"},
 			sweptRepo:   {ID: sweptRepo, Name: "contract-service", ProjectID: lt.ProjectID, MainBranch: "master"},
 			historyRepo: {ID: historyRepo, Name: "history", ProjectID: lt.ProjectID, MainBranch: "main"},
@@ -475,7 +475,7 @@ func TestTheReadRoutesCheckTheirRoles(t *testing.T) {
 func TestTheReadsBindTheDesk(t *testing.T) {
 	s := start(t)
 	other := "00000000-0000-4000-8000-0000000000ee"
-	s.repos.Byid[other] = lifecycle.Repository{ID: other, Name: "elsewhere", ProjectID: otherProj, MainBranch: "main"}
+	s.repos.Byid[other] = lifecycle.RepositoryWithProject{ID: other, Name: "elsewhere", ProjectID: otherProj, MainBranch: "main"}
 	s.row(t, row{repo: historyRepo, label: "mine", status: store.WorkspaceActive})
 	theirs := s.row(t, row{repo: other, label: "theirs", status: store.WorkspaceActive})
 	s.agent(t, agent{workID: bugID, entity: "contract-00000001-9", branch: bugBranch, state: store.AgentActive, workspace: theirs})

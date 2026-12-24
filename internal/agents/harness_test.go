@@ -84,7 +84,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 	pool := testkit.Database(t)
 	e := &env{t: t, db: pool, q: store.New(pool), bus: &testkit.Bus{}, daemon: newDaemon(), tokens: &fakeTokens{},
 		projects: newProjects(),
-		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"},
 			"other": {ID: "other", Name: "ledger", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"},
 		}}}
@@ -598,6 +598,7 @@ type fakeTokens struct {
 	revoked    []string
 	fail       bool
 	revokeFail bool
+	projects   []string // of the workspace agents' commissions
 	// projectAsks are the project agents' commissions: kind, context, project, entity.
 	projectAsks [][]string
 }
@@ -614,9 +615,10 @@ func (f *fakeTokens) nth(key string) string {
 	return ""
 }
 
-func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, gitRefs []string, admin bool) (lifecycle.Token, error) {
+func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, project string, gitRefs []string, admin bool) (lifecycle.Token, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.projects = append(f.projects, project)
 	if f.fail {
 		return lifecycle.Token{}, errors.New("qits-idp answered 503")
 	}

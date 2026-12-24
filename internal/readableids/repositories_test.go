@@ -32,7 +32,7 @@ func (g *githost) Find(_ context.Context, key string) (lifecycle.Repository, boo
 		return lifecycle.Repository{}, false, errors.New("the git host did not answer")
 	}
 	name, ok := g.names[key]
-	return lifecycle.Repository{ID: key, Name: name, ProjectID: project, ProjectSlug: "qits"}, ok, nil
+	return lifecycle.Repository{ID: key, Name: name, ProjectSlug: "qits"}, ok, nil
 }
 
 func (e *env) named(g *githost) *readableids.Filler {

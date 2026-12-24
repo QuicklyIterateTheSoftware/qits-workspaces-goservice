@@ -265,13 +265,14 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		startupRepo:   {Name: "contract-qits", MainBranch: "main"},
 		sweptRepo:     {Name: "contract-service", MainBranch: "master", ProjectSlug: "contract-qits"},
 		historyRepo:   {Name: "history", MainBranch: "main"},
-		otherRepo:     {Name: "ledger", MainBranch: "main", ProjectID: otherProjectID},
+		otherRepo:     {Name: "ledger", MainBranch: "main"},
 	} {
 		r.ID = id
-		if r.ProjectID == "" {
-			r.ProjectID = projectID
+		project := projectID
+		if id == otherRepo {
+			project = otherProjectID
 		}
-		repos.Byid[id] = r
+		repos.Byid[id] = lifecycle.RepositoryWithProject{Repository: r, ProjectID: project}
 	}
 	invoices := repos.Byid[lt.RepoID]
 	invoices.ProjectSlug = "contract-qits"
@@ -386,7 +387,7 @@ type fakeProjects struct {
 	mu   sync.Mutex
 	byID map[string]agents.WorkItem
 	// repos are the githost's rows by their id.
-	repos map[string]lifecycle.Repository
+	repos map[string]lifecycle.RepositoryWithProject
 }
 
 func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool, error) {
@@ -410,7 +411,7 @@ func (f *fakeProjects) Repositories(_ context.Context, project string) ([]lifecy
 	var out []lifecycle.Repository
 	for _, r := range f.repos {
 		if r.ProjectID == project {
-			out = append(out, r)
+			out = append(out, r.Repository)
 		}
 	}
 	return out, nil

@@ -34,7 +34,7 @@ func (p *listedProjects) ListAssignedWork(ctx context.Context, project string, a
 }
 
 func (p *listedProjects) Repositories(context.Context, string) ([]lifecycle.Repository, error) {
-	return []lifecycle.Repository{{ID: repoID, Name: "qits-qits", ProjectID: projectID, MainBranch: "main"}}, nil
+	return []lifecycle.Repository{{ID: repoID, Name: "qits-qits", MainBranch: "main"}}, nil
 }
 
 type lockedLog struct {

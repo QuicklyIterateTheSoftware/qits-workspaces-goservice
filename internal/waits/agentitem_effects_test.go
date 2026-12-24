@@ -63,7 +63,7 @@ func TestTheTurnsNameTheItem(t *testing.T) {
 // The membership wait too is held for the item its branch names, and its turn says the item once (qits-5109).
 func TestAJoinedBranchsWaitIsHeldForItsItem(t *testing.T) {
 	e, project, it := memberEnv(t)
-	e.repos.byID[testRepo] = lifecycle.Repository{ID: testRepo, ProjectID: project.String()}
+	e.repos.byID[testRepo] = lifecycle.RepositoryWithProject{ID: testRepo, ProjectID: project.String(), ProjectSlug: "qits"}
 	id := e.agent("w-joined")
 	e.step(t, "ticket/"+it.qid, "JOINED", *e.row(id).CommissionedTokenSubject)
 	open := must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)

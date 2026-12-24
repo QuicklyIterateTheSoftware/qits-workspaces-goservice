@@ -41,3 +41,15 @@ func TestTheWaitEventsNameTheirProjectsSlug(t *testing.T) {
 		}
 	}
 }
+
+// The project of an agent's repository is its slug, which the git host alone tells; one that could not be
+// read is asked for again (qits-4950).
+func TestAnUnreadProjectIsNotRemembered(t *testing.T) {
+	e := newEnv(t)
+	repo := e.repos.byID[testRepo]
+	delete(e.repos.byID, testRepo)
+	eq(t, e.s.projectOf(e.ctx(), testRepo), "")
+	repo.ProjectSlug = "qits"
+	e.repos.byID[testRepo] = repo
+	eq(t, e.s.projectOf(e.ctx(), testRepo), "qits")
+}

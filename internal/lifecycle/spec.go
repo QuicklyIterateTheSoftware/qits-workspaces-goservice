@@ -67,7 +67,7 @@ const envDaemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 // store; without it the egress proxy stays off, and hosts that qits-egress
 // fronts with a platform-CA certificate fail TLS (qits-2525). It is read only
 // for a new lease, so a CA rotation never changes a held lease's spec.
-func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo Repository, anchors, agentConfigJSON string) leases.LeaseSpec {
+func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryWithProject, anchors, agentConfigJSON string) leases.LeaseSpec {
 	id := strconv.FormatInt(row.ID, 10)
 	env := map[string]string{
 		"TZ":                                      s.Timezone,

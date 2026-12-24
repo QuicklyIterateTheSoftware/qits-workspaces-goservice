@@ -57,7 +57,7 @@ func start(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{bare: bt.Origin(t, "invoices"), pool: testkit.Database(t), bus: &testkit.Bus{},
 		idp: testkit.NewIdp(t), kicks: &atomic.Int32{}, bares: &bt.Bares{},
-		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			repoID: {ID: repoID, Name: "invoices", ProjectID: projectID, MainBranch: "master"}}}}
 	f.bares.Register(repoID, f.bare)
 	f.server = &branches.Service{DB: f.pool, Mirrors: bt.Mirrors(t, f.bares), Repositories: f.repos, Bus: f.bus,
@@ -142,7 +142,7 @@ func TestMergeIntoTheDefaultBranchIsRefusedAndLeavesItAlone(t *testing.T) {
 // A repository naming no main branch defaults to master, which is refused.
 func TestMergeIntoMasterIsRefusedWhenTheRepositoryNamesNoMainBranch(t *testing.T) {
 	f := start(t)
-	f.repos.Byid[repoID] = lifecycle.Repository{ID: repoID, Name: "invoices", ProjectID: projectID}
+	f.repos.Byid[repoID] = lifecycle.RepositoryWithProject{ID: repoID, Name: "invoices", ProjectID: projectID}
 	code, body := f.post(t, "/branches/merge?repositoryId="+repoID, f.admin, map[string]any{"source": "feature", "target": "master"})
 	if code != http.StatusConflict || body["reason"] != "RELEASE_REQUIRED" {
 		t.Fatalf("%d %v", code, body)
@@ -781,7 +781,7 @@ func TestResolutionBindsTheDesk(t *testing.T) {
 func TestTheDeskSweepsOnlyItsOwnProjectsRepositories(t *testing.T) {
 	f := sweepOrigin(t)
 	other := "00000000-0000-4000-8000-0000000000ee"
-	f.repos.Byid[other] = lifecycle.Repository{ID: other, Name: "elsewhere", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"}
+	f.repos.Byid[other] = lifecycle.RepositoryWithProject{ID: other, Name: "elsewhere", ProjectID: "00000000-0000-4000-8000-0000000000ff", MainBranch: "main"}
 	f.bares.Register(other, bt.Origin(t, "elsewhere"))
 	desk := f.idp.MintWith(t, map[string]any{"project": projectID}, api.DeskAdmin)
 	for name, repos := range map[string][]map[string]any{
@@ -801,6 +801,18 @@ func TestTheDeskSweepsOnlyItsOwnProjectsRepositories(t *testing.T) {
 	if code != 200 || slices.Contains(got, "master") || !slices.Contains(got, "merged-work") ||
 		body["removed"].([]any)[0].(map[string]any)["repositoryName"] != "invoices" {
 		t.Fatalf("%d %v", code, body)
+	}
+	// Without the project's UUID no desk is let in, and everyone else's sweep works (qits-4950).
+	f.repos.ProjectsDown = true
+	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusForbidden {
+		t.Fatalf("a project that cannot be told: %d", code)
+	}
+	if code, body := f.sweep(t, f.admin, true, nil); code != 200 || !slices.Contains(removed(body), "merged-work") {
+		t.Fatalf("an admin without the project's UUID: %d %v", code, body)
+	}
+	f.repos.ProjectsDown = false
+	if code, _ := f.sweep(t, desk, true, nil); code != 200 {
+		t.Fatalf("the project is known again: %d", code)
 	}
 	f.repos.Down = true
 	if code, _ := f.sweep(t, desk, true, nil); code != http.StatusForbidden {

@@ -78,11 +78,11 @@ func start(t *testing.T) *server {
 	t.Helper()
 	pool := testkit.Database(t)
 	s := &server{t: t, db: pool, q: store.New(pool), daemon: &fakeDaemon{live: map[int64]bool{}}, items: &fakeProjects{byID: map[string]agents.WorkItem{}},
-		repos: &lt.Repos{Byid: map[string]lifecycle.Repository{}}}
+		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{}}}
 	for _, r := range []string{wrapperRepo, dispatchRepo, waitingRepo, attentionRepo, startupRepo, releasedRepo} {
-		s.repos.Byid[r] = lifecycle.Repository{ID: r, Name: "contract-qits", ProjectID: projectID, MainBranch: "main"}
+		s.repos.Byid[r] = lifecycle.RepositoryWithProject{ID: r, Name: "contract-qits", ProjectID: projectID, MainBranch: "main"}
 	}
-	s.repos.Byid[otherRepo] = lifecycle.Repository{ID: otherRepo, Name: "ledger", ProjectID: otherProjectID, MainBranch: "main"}
+	s.repos.Byid[otherRepo] = lifecycle.RepositoryWithProject{ID: otherRepo, Name: "ledger", ProjectID: otherProjectID, MainBranch: "main"}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s.svc = agents.New(&agents.Service{Settings: config.AgentDefaults(), Domain: "example.test", DB: pool, Lifecycle: &fakeLife{q: s.q},
 		Repositories: s.repos, Projects: s.items, Daemon: s.daemon, Tokens: fakeTokens{}, Bus: &testkit.Bus{}, Log: log})

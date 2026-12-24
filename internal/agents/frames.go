@@ -228,9 +228,7 @@ func (s *Service) waitingMoved(ctx context.Context, a store.AgentWorktree, waiti
 	s.relayActivity(ctx, a, waiting, cause, sessionID, when)
 	e := &ActivityChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 		RepositoryID: deref(a.RepositoryID), Activity: s.activityWord(a, waiting), At: instant(when)}
-	if p := s.projectOf(ctx, a.Repository().Key()); p != "" {
-		e.ProjectID = &p
-	}
+	e.ProjectID = s.projectSlugOf(ctx, a.Repository().Key())
 	if waiting {
 		e.WaitingSince = ptr(instant(when))
 	}
@@ -344,9 +342,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)
 		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
 			RepositoryID: deref(row.RepositoryID), Activity: s.activityWord(*row, false), At: instant(now)}
-		if p := s.projectOf(ctx, row.Repository().Key()); p != "" {
-			e.ProjectID = &p
-		}
+		e.ProjectID = s.projectSlugOf(ctx, row.Repository().Key())
 		s.announce(ctx, EventActivityChanged, now, row.Repository().Key(), row.Item(), e)
 	}
 	s.settled(ctx, *row)

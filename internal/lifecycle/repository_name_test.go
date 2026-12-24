@@ -23,7 +23,7 @@ func TestARepositoryIsFoundByItsNameToo(t *testing.T) {
 		_, _ = w.Write([]byte(`{"repository":{"id":"r1","name":"a b","projectId":"p1","projectSlug":"qits","mainBranch":"main"}}`))
 	}))
 	defer srv.Close()
-	c := &lifecycle.RepositoryClient{URL: srv.URL, ProjectID: func(context.Context, string) (string, bool, error) { return "p1", true, nil }}
+	c := &lifecycle.RepositoryClient{URL: srv.URL}
 	for key, path := range map[string]string{
 		"r1":        "/githost/api/repository-records/r1",
 		"qits/a":    "/githost/api/projects/qits/repositories/a",
@@ -69,12 +69,16 @@ func TestARepositorysProjectIsReadByItsSlug(t *testing.T) {
 	}}
 	for s, want := range map[string]string{`"qits"`: "p1", `"gone"`: "", `null`: ""} {
 		slug = s
-		if r, found, err := c.Find(t.Context(), "r1"); err != nil || !found || r.ProjectID != want {
+		if r, found, err := c.FindWithProject(t.Context(), "r1"); err != nil || !found || r.ProjectID != want {
 			t.Errorf("%s: %+v %v %v", s, r, found, err)
 		}
 	}
 	slug = `"away"`
-	if r, found, err := c.Find(t.Context(), "r1"); err == nil || found {
+	if r, found, err := c.FindWithProject(t.Context(), "r1"); err == nil || found || r != (lifecycle.RepositoryWithProject{}) {
 		t.Errorf("a project that cannot be looked up: %+v %v", r, found)
+	}
+	// The rest of the row needs no qits-projects.
+	if r, found, err := c.Find(t.Context(), "r1"); err != nil || !found || r != (lifecycle.Repository{ID: "r1", Name: "a", ProjectSlug: "away", MainBranch: "main"}) {
+		t.Errorf("without the project's UUID: %+v %v %v", r, found, err)
 	}
 }

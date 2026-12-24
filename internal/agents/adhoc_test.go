@@ -38,7 +38,7 @@ func newAdhocEnv(t *testing.T, change ...func(*config.Agents)) *env {
 func adhocProject(s *agents.Service) {
 	p := s.Projects.(*fakeProjects)
 	p.decls = []agents.ProjectDecl{{ID: projectID, Slug: "qits"}}
-	p.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits", ProjectID: projectID}}
+	p.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits"}}
 	p.items[adhocItem.ID], p.items[adhocItem.QualifiedID] = adhocItem, adhocItem
 	p.assigned = map[string][]agents.WorkItem{}
 }

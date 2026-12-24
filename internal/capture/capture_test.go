@@ -58,7 +58,7 @@ type server struct {
 
 func start(t *testing.T, maxPayload int64) *server {
 	t.Helper()
-	s := &server{idp: testkit.NewIdp(t), filer: &filer{}, repos: &lt.Repos{Byid: map[string]lifecycle.Repository{
+	s := &server{idp: testkit.NewIdp(t), filer: &filer{}, repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 		lt.RepoID:     {ID: lt.RepoID, Name: "invoices", ProjectID: lt.ProjectID, MainBranch: "master"},
 		noProjectRepo: {ID: noProjectRepo, Name: "loose"},
 	}}}
@@ -289,6 +289,13 @@ func TestCaptureBindsTheDesk(t *testing.T) {
 	}
 	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusCreated {
 		t.Fatalf("its own desk: %d", res.StatusCode)
+	}
+	s.repos.ProjectsDown = true
+	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("a project that cannot be told, for a desk: %d", res.StatusCode)
+	}
+	if res := s.post(t, s.admin, payload(lt.RepoID), nil); res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("a project that cannot be told, for a person: %d", res.StatusCode)
 	}
 	s.repos.Down = true
 	if res := s.post(t, own, payload(lt.RepoID), nil); res.StatusCode != http.StatusForbidden {

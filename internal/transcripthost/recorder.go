@@ -10,18 +10,15 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // EventUsageRecorded is the event a newly counted usage is announced as.
 const EventUsageRecorded = "AgentUsageRecorded"
 
 // Twins name an event's ids for people (Java EventTwins): the work item's qualified id beside
-// its id, and a project's slug in place of its id. "" when a name cannot be had: the event goes
-// out without it.
+// its id. "" when a name cannot be had: the event goes out without it.
 type Twins interface {
 	WorkQualifiedID(ctx context.Context, workID string) string
-	ProjectSlug(ctx context.Context, projectID string) string
 }
 
 // usageRecorded is AgentUsageRecorded's payload, the Java record's fields. A null field is left
@@ -30,7 +27,7 @@ type usageRecorded struct {
 	AgentID             string  `json:"agentId"`
 	WorkID              *string `json:"workId,omitempty"`
 	WorkspaceID         *string `json:"workspaceId,omitempty"`
-	ProjectID           *string `json:"projectId,omitempty"`
+	ProjectID           string  `json:"projectId,omitempty"` // the slug, as in projectSlug
 	ProjectSlug         string  `json:"projectSlug,omitempty"`
 	SessionID           string  `json:"sessionId"`
 	Model               *string `json:"model,omitempty"`
@@ -127,19 +124,10 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 		s := strconv.FormatInt(*workspace, 10)
 		workspaceID = &s
 	}
-	projectID := r.projectOf(ctx, agent.Repository().Key())
+	project := r.projectOf(ctx, agent.Repository().Key())
 	workID := agent.WorkID
 	var qualified *string
-	var projectSlug string // beside projectId, "" when it is not known
 	if r.Twins != nil {
-		if projectID != nil {
-			if slug := r.Twins.ProjectSlug(ctx, *projectID); slug != "" {
-				projectID = &slug
-				if !workids.IsUUID(slug) {
-					projectSlug = slug
-				}
-			}
-		}
 		if workID != nil && *workID != "" {
 			if q := r.Twins.WorkQualifiedID(ctx, *workID); q != "" {
 				qualified = &q
@@ -147,7 +135,7 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 		}
 	}
 	for _, k := range order {
-		p := usageRecorded{AgentID: agent.ID.String(), WorkID: workID, WorkspaceID: workspaceID, ProjectID: projectID, ProjectSlug: projectSlug,
+		p := usageRecorded{AgentID: agent.ID.String(), WorkID: workID, WorkspaceID: workspaceID, ProjectID: project, ProjectSlug: project,
 			SessionID: session, WorkQualifiedID: qualified}
 		if k.named {
 			m := k.model
@@ -178,29 +166,29 @@ func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, sessio
 	return len(order), nil
 }
 
-// projectOf is the repository's project, remembered once known; nil when qits-projects cannot
-// name it.
-func (r *Recorder) projectOf(ctx context.Context, repositoryID string) *string {
+// projectOf is the slug of the repository's project, remembered once known; "" when it cannot be
+// named now.
+func (r *Recorder) projectOf(ctx context.Context, repositoryID string) string {
 	if repositoryID == "" || r.Repositories == nil {
-		return nil
+		return ""
 	}
 	r.mu.Lock()
 	known, ok := r.projects[repositoryID]
 	r.mu.Unlock()
 	if ok {
-		return &known
+		return known
 	}
 	repo, found, err := r.Repositories.Find(ctx, repositoryID)
-	if err != nil || !found || repo.ProjectID == "" {
-		return nil
+	if err != nil || !found || repo.ProjectSlug == "" {
+		return ""
 	}
 	r.mu.Lock()
 	if r.projects == nil {
 		r.projects = map[string]string{}
 	}
-	r.projects[repositoryID] = repo.ProjectID
+	r.projects[repositoryID] = repo.ProjectSlug
 	r.mu.Unlock()
-	return &repo.ProjectID
+	return repo.ProjectSlug
 }
 
 func (r *Recorder) now() time.Time {

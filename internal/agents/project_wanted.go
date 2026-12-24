@@ -171,7 +171,7 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if err := want.check(); err != nil {
 		return nil, err
 	}
-	repo, found, err := s.Repositories.Find(ctx, want.RepositoryID)
+	repo, found, err := s.Repositories.FindWithProject(ctx, want.RepositoryID)
 	if err != nil {
 		return nil, err
 	}

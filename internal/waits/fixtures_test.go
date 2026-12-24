@@ -345,10 +345,15 @@ func (h *fakeHints) AgentsChanged(repo string, row int64) {
 func (h *fakeHints) all() []hint { h.mu.Lock(); defer h.mu.Unlock(); return slices.Clone(h.seen) }
 
 type fakeRepos struct {
-	byID map[string]lifecycle.Repository
+	byID map[string]lifecycle.RepositoryWithProject
 }
 
 func (f *fakeRepos) Find(_ context.Context, id string) (lifecycle.Repository, bool, error) {
+	r, ok := f.byID[id]
+	return r.Repository, ok, nil
+}
+
+func (f *fakeRepos) FindWithProject(_ context.Context, id string) (lifecycle.RepositoryWithProject, bool, error) {
 	r, ok := f.byID[id]
 	return r, ok, nil
 }
@@ -380,7 +385,7 @@ func newEnv(t *testing.T) *env {
 	pool := database(t)
 	e := &env{t: t, db: pool, q: store.New(pool), bus: &recBus{}, agents: &fakeAgents{}, reporter: &fakeReporter{},
 		resolver: newResolver(), recent: &fakeRecent{}, hints: &fakeHints{}, logs: &logRecorder{},
-		repos: &fakeRepos{byID: map[string]lifecycle.Repository{
+		repos: &fakeRepos{byID: map[string]lifecycle.RepositoryWithProject{
 			testRepo: {ID: testRepo, Name: "invoices", ProjectID: testProject, MainBranch: "main"}}}}
 	e.s = e.service()
 	return e

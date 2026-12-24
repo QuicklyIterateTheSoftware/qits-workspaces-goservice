@@ -18,7 +18,7 @@ const adhocPath = "/workspaces/api/adhoc/agents"
 func startAdhoc(t *testing.T) *server {
 	s := start(t)
 	s.items.decls = []agents.ProjectDecl{{ID: projectID, Slug: "qits", Name: "Qits"}}
-	s.items.repos = []lifecycle.Repository{{ID: wrapperRepo, Name: "qits-qits", ProjectID: projectID}}
+	s.items.repos = []lifecycle.Repository{{ID: wrapperRepo, Name: "qits-qits"}}
 	return s
 }
 

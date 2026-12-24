@@ -26,12 +26,9 @@ const (
 func githostPact(t *testing.T) contracts.ConsumerPact {
 	githost := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
 	repository := []string{"repository.id", "repository.name", "repository.projectSlug", "repository.mainBranch"}
-	// The project's UUID is qits-projects', by the slug (projectsPact, listProjects).
-	client := func(base string) *lifecycle.RepositoryClient {
-		return &lifecycle.RepositoryClient{URL: base, ProjectID: func(_ context.Context, slug string) (string, bool, error) {
-			return "id of " + slug, true, nil
-		}}
-	}
+	// The project's UUID is qits-projects', by the slug (projectsPact, listProjects): FindWithProject
+	// asks the git host the same.
+	client := func(base string) *lifecycle.RepositoryClient { return &lifecycle.RepositoryClient{URL: base} }
 	find := func(trigger contracts.Trigger) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: trigger, State: "a project with repository rows", OperationID: "getRepositoryRecord",
 			Client: repositoryFind, Consumes: repository,
@@ -40,7 +37,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				switch {
 				case err != nil:
 					return err
-				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectID != "id of "+r.ProjectSlug || r.ProjectSlug == "" || r.MainBranch == "":
+				case !ok || r.ID != op.Params["repositoryId"] || r.Name == "" || r.ProjectSlug == "" || r.MainBranch == "":
 					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
 				}
 				return nil
@@ -55,7 +52,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				switch {
 				case err != nil:
 					return err
-				case !ok || r.ID == "" || r.Name != op.Params["repoName"] || r.ProjectID != "id of "+r.ProjectSlug || r.ProjectSlug == "" || r.MainBranch == "":
+				case !ok || r.ID == "" || r.Name != op.Params["repoName"] || r.ProjectSlug == "" || r.MainBranch == "":
 					return fmt.Errorf("the repository reads %+v (found %v)", r, ok)
 				}
 				return nil

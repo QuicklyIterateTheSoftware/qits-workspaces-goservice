@@ -34,12 +34,19 @@ type Leases interface {
 type Repository struct {
 	ID   string
 	Name string
-	// ProjectID is the project's UUID, which qits-projects gives for the slug;
-	// "" when the project is not known, and in a list (RepositoryClient.List).
-	ProjectID string
 	// ProjectSlug is "" when the githost does not know it.
 	ProjectSlug string
 	MainBranch  string
+}
+
+// RepositoryWithProject is a repository with the UUID of its project, by which
+// a token's project claim, a lease and a workspace name the project. Only
+// Repositories.FindWithProject gives it.
+type RepositoryWithProject struct {
+	Repository
+	// ProjectID is "" when the githost holds no slug for the project, or
+	// qits-projects lists none with it.
+	ProjectID string
 }
 
 // Ref is how a row names the repository (qits-4935).
@@ -51,8 +58,14 @@ func (r Repository) Ref() store.Repository {
 // store.Repository's Key, the repository's UUID or <project>/<name>. It answers
 // found = false for an unknown one, and an error when the githost did not
 // answer. *RepositoryClient is one.
+//
+// FindWithProject is Find with the project's UUID, which only qits-projects
+// knows: it answers an error too when that cannot be told now. It is for the
+// caller that needs the UUID; every other uses Find, which works while
+// qits-projects is away (qits-4950).
 type Repositories interface {
 	Find(ctx context.Context, key string) (Repository, bool, error)
+	FindWithProject(ctx context.Context, key string) (RepositoryWithProject, bool, error)
 }
 
 // Token is a workspace token qits-idp minted for one lease's container.

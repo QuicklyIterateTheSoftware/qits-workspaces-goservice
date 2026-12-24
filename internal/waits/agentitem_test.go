@@ -27,6 +27,7 @@ func TestAnAgentsWaitCarriesTheItemItNames(t *testing.T) {
 	own := "/workspaces/api/agents/" + agent.String() + "/waits"
 	ticket, task := item(s, lifecycletest.ProjectID, "TICKET"), item(s, lifecycletest.ProjectID, "TASK")
 	foreign := item(s, uuid.NewString(), "TICKET")
+	s.repos.ProjectsDown = true // the slugs are enough (qits-4950)
 	for _, path := range []string{own, anyWaits} {
 		for given, named := range map[string]string{ticket.QualifiedID: ticket.QualifiedID, " " + ticket.ID + " ": ticket.QualifiedID,
 			task.QualifiedID: task.QualifiedID} {
@@ -170,9 +171,9 @@ func TestAnAgentsWaitIsHeldForTheItemItIsOn(t *testing.T) {
 	agent := uuid.New()
 	s.agent(t, agent, lifecycletest.RepoID, "tok-mine")
 	me := s.bearer(t, "tok-mine", map[string]any{"agent": agent.String()}, "qits:agent")
-	mine := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "qits-7", Archetype: "TICKET", ProjectID: lifecycletest.ProjectID}
+	mine := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "qits-7", Archetype: "TICKET", ProjectID: lifecycletest.ProjectID, ProjectSlug: "qits"}
 	s.items.add(mine)
-	s.items.add(waits.WorkItem{ID: uuid.NewString(), QualifiedID: "other-7", Archetype: "TICKET", ProjectID: uuid.NewString()})
+	s.items.add(waits.WorkItem{ID: uuid.NewString(), QualifiedID: "other-7", Archetype: "TICKET", ProjectID: uuid.NewString(), ProjectSlug: "other"})
 	named := item(s, lifecycletest.ProjectID, "TASK")
 	branch := func(name string) map[string]any { return map[string]any{"branch": name} }
 	reaches := func(id string) map[string]any {

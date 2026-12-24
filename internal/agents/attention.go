@@ -473,9 +473,7 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 		return false
 	}
 	if event != nil {
-		if p := s.projectOf(ctx, event.RepositoryID); p != "" {
-			event.ProjectID = &p
-		}
+		event.ProjectID = s.projectSlugOf(ctx, event.repository)
 		s.announce(ctx, EventAttentionChanged, now, event.repository, event.item, event)
 	}
 	return written

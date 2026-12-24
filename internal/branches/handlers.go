@@ -97,7 +97,7 @@ func (a API) deskRows(ctx context.Context, rows []SweepRepository) ([]SweepRepos
 		if row.ID != "" && !ValidRepositoryID(row.ID) || sweepKey(row) == "" {
 			return nil, refused
 		}
-		repo, found, err := a.Service.Repositories.Find(ctx, sweepKey(row))
+		repo, found, err := a.Service.Repositories.FindWithProject(ctx, sweepKey(row))
 		if err != nil || !found || !desk.InProject(ctx, repo.ProjectID) {
 			return nil, refused
 		}

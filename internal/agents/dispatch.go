@@ -1036,7 +1036,12 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 		raw, _ := json.Marshal(refs)
 		named = ptr(string(raw))
 	}
-	tok, err := s.Tokens.CommissionAgent(ctx, id.String(), s.projectOf(ctx, a.Repository().Key()), refs, a.AdminAgent)
+	// Never without the project for a failed read: the token would lack it for its whole life.
+	project, err := s.projectOf(ctx, a.Repository().Key())
+	var tok lifecycle.Token
+	if err == nil {
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
+	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
 		return

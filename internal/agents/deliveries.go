@@ -203,13 +203,18 @@ func (s *Service) branchOwner(ctx context.Context, branch string, project projec
 	if err != nil {
 		return uuid.Nil, false, err
 	}
+	if len(candidates) > 0 {
+		if project, err = s.project(ctx, project.id, project.slug); err != nil {
+			return uuid.Nil, false, err
+		}
+	}
 	for _, a := range candidates {
 		if !project.isZero() && s.Repositories != nil {
-			repo, found, err := s.Repositories.Find(ctx, a.Repository().Key())
+			of, err := s.isRepositoryOf(ctx, a.Repository().Key(), project)
 			if err != nil {
 				return uuid.Nil, false, err
 			}
-			if !found || !project.has(repo.ProjectID, workids.Slug(repo.ProjectSlug)) {
+			if !of {
 				continue
 			}
 		}
