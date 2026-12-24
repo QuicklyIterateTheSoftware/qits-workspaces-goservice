@@ -138,28 +138,32 @@ the service reaches the daemon's API through a reverse tunnel.
   before the handler, so the handler's own checks see the resolved object. An id nobody has is 404,
   an ambiguous one 409 with the choices, and 503 when the owning service cannot be asked. A new
   route that takes such an id gets a line in `routes` (`internal/refs/wrap.go`). An agent is
-  selected by its item's id only, never by the qualified id stored with it. A request may name 50
+  selected by the qualified id qits-projects answered for its item (`work_qualified_id`), never by the
+  one its dispatch gave (`entity_id`); only when none has it is qits-projects asked. A request may name 50
   things; a text that cannot be an id (`lifecycle.PathRef`) is asked of no other service.
   A body field with an id is given once and in its own case, else 400: the check and the action
   read one value. A desk bound to a project is refused an item qits-projects does not know.
-  In `references` the names are looked up side by side and kept, and an item nobody has matches no
-  agent, so the others keep their answer.
-- **Two ids of one thing** (`internal/workids`, qits-4935): the service stores and compares UUIDs. A
-  qualified id or a slug that comes in (a request, an event, a project agent's token, an answer of
-  qits-projects) is resolved at the edge; neither ever changes or is used again, so the pair is kept
-  in memory. What cannot be looked up is an error (503, or the event stays owed), never "no such
+  In `references` an item nobody has matches no agent, so the others keep their answer.
+- **Two ids of one thing** (`internal/workids`, qits-4935): the service finds its agents, claims and
+  waits by the readable ids, the item's qualified id and the project's slug, compared as qits-projects
+  writes them (lower case). The UUIDs are written too. They decide for a row without its readable id,
+  and for a caller that names a UUID alone; the queries say so themselves (`workids.Ref`). So an item
+  named by its qualified id is looked up only while such a row exists, or where its UUID has to be
+  written. What cannot be looked up then is an error (503, or the event stays owed), never "no such
   agent". A wait's selection may name an item at `entityId` by either id: the event is read both
-  ways (`waits/itemids.go`). `workQualifiedId` stands beside `workId` in the events, `entityId` in
-  the answers, and `projectSlug` beside `projectId`, which holds the slug in the events too.
-- **The readable ids are stored too, and not read yet** (`internal/readableids`, qits-4935):
+  ways (`waits/itemids.go`), and its UUID is looked up if it lacks it. `workQualifiedId` stands beside
+  `workId` in the events, `entityId` in the answers, and `projectSlug` beside `projectId`, which holds
+  the slug in the events too. Tokens hold the UUIDs.
+- **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
   `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
   dispatch said. A row written without one gets it within about a minute: one replica at a time asks for 20
   items a batch, living agents first. An id qits-projects does not know is marked on the row
   (`readable_id_unknown_at`, `project_unknown_at`) and not asked for again. The gauge
   `qits.workspaces.readable_ids.missing` counts the rows of living things that lack one, by `row` and
-  `state` (`pending`, `unknown`), and a change is one INFO line. The reads may move to the readable ids
-  once no row is `pending`.
+  `state` (`pending`, `unknown`), and a change is one INFO line. The unique indexes on the readable ids
+  (V0018, V0019) stand beside those on the UUIDs; one that existing rows violated is left out, which is
+  a WARN at the start.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
