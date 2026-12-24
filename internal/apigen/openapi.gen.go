@@ -77,7 +77,6 @@ type AgentDto struct {
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
 	// when it could not be told then: such an agent is known by workId alone.
 	EntityID      *string       `json:"entityId"`
-	EpicID        *string       `json:"epicId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
 	State         AgentState    `json:"state"`
@@ -145,7 +144,6 @@ type AdhocAgentDto struct {
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
 	// when it could not be told then: such an agent is known by workId alone.
 	EntityID      *string       `json:"entityId"`
-	EpicID        *string       `json:"epicId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
 	State         AgentState    `json:"state"`
@@ -512,11 +510,12 @@ type InstalledPlugin struct {
 
 // MeDto is the document's schema.
 type MeDto struct {
-	ID        string    `json:"id"`
-	Kind      AgentKind `json:"kind"`
-	Project   string    `json:"project,omitempty"`
-	ProjectID string    `json:"projectId,omitempty"`
-	Name      string    `json:"name,omitempty"`
+	ID   string    `json:"id"`
+	Kind AgentKind `json:"kind"`
+	// The slug of the agent's project. Left out for an agent that was dispatched onto one work
+	// item, and while the slug is not known.
+	Project string `json:"project,omitempty"`
+	Name    string `json:"name,omitempty"`
 	// The work item's qualified id (qits-123).
 	EntityID string `json:"entityId,omitempty"`
 }
@@ -1470,7 +1469,6 @@ type RenewedToken struct {
 	// The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null
 	// when it could not be told then: such an agent is known by workId alone.
 	EntityID      *string       `json:"entityId"`
-	EpicID        *string       `json:"epicId"`
 	WrapperBranch string        `json:"wrapperBranch"`
 	Branches      []Branch      `json:"branches"`
 	State         AgentState    `json:"state"`
@@ -1672,7 +1670,6 @@ type SweepBranchesRequest struct {
 
 // SweepError is the document's schema.
 type SweepError struct {
-	RepositoryID string `json:"repositoryId"`
 	// The repository's name as the request gave it; null when it gave none.
 	RepositoryName *string `json:"repositoryName"`
 	Branch         *string `json:"branch"`
@@ -1894,12 +1891,11 @@ type WaitView struct {
 	ClosedAt       json.RawMessage `json:"closedAt"`
 	// What the selection waits on; TIMER for a timer (qits-2309), whose selection is null
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
-	// The subject's id as the selection names it; null for OTHER and TIMER
+	// The subject's id as the selection names it, a step run's number for a run; null for OTHER
+	// and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
-	// null for a release request, which subjectQualifiedId names
-	SubjectID *string `json:"subjectId"`
-	// The subject's qualified id, once resolved; null for a run
+	// The subject's qualified id, once resolved; until then, and for a run or a branch, null:
+	// subjectRef names it
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
@@ -1921,8 +1917,10 @@ type WaitView struct {
 
 // WorkItemWorkspaceDto is the document's schema.
 type WorkItemWorkspaceDto struct {
-	ID          int64   `json:"id"`
-	WorkID      *string `json:"workId"`
+	ID int64 `json:"id"`
+	// The qualified id of the agent's work item (qits-123). Null for an agent that works on no
+	// one item, and when the id could not be told at the dispatch: null does not prove that there
+	// is no item.
 	QualifiedID *string `json:"qualifiedId"`
 	// The repository's name. Left out while it cannot be looked up.
 	RepositoryName string     `json:"repositoryName,omitempty"`
@@ -1974,9 +1972,9 @@ type WorkspaceDto struct {
 	Admin     bool               `json:"admin"`
 	Placement WorkspacePlacement `json:"placement"`
 	LeaseID   *UUID              `json:"leaseId"`
-	TargetID  *UUID              `json:"targetId"`
-	// The name of targetId's target. Left out without a target, and until qits-system has told
-	// it.
+	// The name of the target the workspace is placed on, as qits-system last told it. Left out
+	// without a target, and while the name is not known: a missing name never proves that there
+	// is no target.
 	TargetName       string     `json:"targetName,omitempty"`
 	OomKills         *int64     `json:"oomKills"`
 	OomScope         *string    `json:"oomScope"`

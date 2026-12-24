@@ -236,7 +236,8 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 
 	// Me lookup works.
 	me, err := e.svc.Me(ctx, *sa.CommissionedTokenSubject)
-	if err != nil || me.ID != sa.ID.String() || me.Kind.String() != apigen.AgentKindStanding.String() || me.Name != "developer" {
+	if err != nil || me.ID != sa.ID.String() || me.Kind.String() != apigen.AgentKindStanding.String() || me.Name != "developer" ||
+		me.Project != "qits" {
 		t.Fatalf("Me = %+v, err=%v", me, err)
 	}
 	if _, err := e.svc.Me(ctx, "nobody"); err == nil {

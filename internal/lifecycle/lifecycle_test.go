@@ -947,8 +947,8 @@ func TestAWorkspaceNamesItsTarget(t *testing.T) {
 	named := func(want string) {
 		t.Helper()
 		got, err := e.Service.Get(ctx, w.ID)
-		if err != nil || got.TargetID == nil || got.TargetName != want {
-			t.Fatalf("target %v %q (%v), want the name %q", got.TargetID, got.TargetName, err, want)
+		if target := row(t, e, w.ID).TargetID; err != nil || target == nil || got.TargetName != want {
+			t.Fatalf("target %v %q (%v), want the name %q", target, got.TargetName, err, want)
 		}
 	}
 	named("")

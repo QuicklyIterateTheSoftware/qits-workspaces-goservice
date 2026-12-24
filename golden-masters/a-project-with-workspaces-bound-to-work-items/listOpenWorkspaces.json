@@ -3,7 +3,6 @@
     {
       "workspace": {
         "id": 3,
-        "workId": "00000000-0000-4000-8000-000000000005",
         "qualifiedId": "contract-00000001-1",
         "repositoryName": "invoices",
         "workspaceId": "epic-export-invoices-for-the-accountants",
@@ -17,7 +16,6 @@
     {
       "workspace": {
         "id": 4,
-        "workId": "00000000-0000-4000-8000-000000000006",
         "qualifiedId": "contract-00000001-5",
         "repositoryName": "invoices",
         "workspaceId": "feature-pdf-export",
@@ -31,7 +29,6 @@
     {
       "workspace": {
         "id": 5,
-        "workId": "00000000-0000-4000-8000-000000000010",
         "qualifiedId": "contract-00000001-4",
         "repositoryName": "invoices",
         "workspaceId": "task-download-button-on-the-invoice-list",
@@ -45,7 +42,6 @@
     {
       "workspace": {
         "id": 6,
-        "workId": "00000000-0000-4000-8000-000000000001",
         "qualifiedId": "contract-00000001-9",
         "repositoryName": "invoices",
         "workspaceId": "ticket-invoice-totals-are-off-by-one-cent",

@@ -251,7 +251,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RepositoryMainBranch: nullable(repo.MainBranch),
 		Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, row.RuntimeStatus), RuntimeError: row.RuntimeError,
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
-		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID), TargetID: idText(row.TargetID),
+		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID),
 		TargetName: s.logins.targetName(row.TargetID), AgentConfigurationError: enum.Or(row.AgentConfigurationError),
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt,
 		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,

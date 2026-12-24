@@ -389,9 +389,9 @@ func TestTheOpenWorkspacesAreTheActiveAgentsOldestFirst(t *testing.T) {
 	code, raw := s.do(t, "GET", "/workspaces/api/work/workspaces", s.idp.Mint(t, api.System), nil)
 	var ids []string
 	for _, v := range views(t, raw) {
-		ids = append(ids, v["workId"].(string))
+		ids = append(ids, v["qualifiedId"].(string))
 	}
-	if code != 200 || !slices.Equal(ids, []string{epicID, featureID, taskID, bugID}) {
+	if code != 200 || !slices.Equal(ids, []string{"contract-00000001-1", "contract-00000001-5", "contract-00000001-4", "contract-00000001-9"}) {
 		t.Fatalf("%d %v", code, ids)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 
@@ -44,13 +43,13 @@ type goldenOp struct {
 	Status      int               `json:"status"`
 	File        *string           `json:"file"`
 	Frozen      struct {
-		Strings        []string `json:"strings"`
-		ListFilteredTo *string  `json:"listFilteredTo"`
+		Strings []string `json:"strings"`
 	} `json:"frozen"`
 }
 
 // TestGoldenMasters replays golden-masters/, the Java service's set, which the consumers write
-// their pacts against.
+// their pacts against. A list with frozen.listFilteredTo is compared whole too: the Java recorder
+// kept the state's own rows of it, and a state here has a fresh database.
 func TestGoldenMasters(t *testing.T) {
 	root := contracts.RepositoryRoot(".")
 	decl, err := contracts.ReadDeclaration(root)
@@ -198,9 +197,6 @@ func replay(t *testing.T, p *front, dir, state string, params map[string]string,
 		t.Fatal(err)
 	}
 	got := decodeOrdered(t, answer)
-	if op.Frozen.ListFilteredTo != nil {
-		got = filterTo(t, got, *op.Frozen.ListFilteredTo, params)
-	}
 	got = newJavaFreezer(p.rows).freeze(got, "")
 	want := decodeOrdered(t, committed)
 	for _, path := range op.Frozen.Strings {
@@ -416,44 +412,5 @@ func markAt(v any, path []string) any {
 			o.vals[path[0]] = markAt(child, path[1:])
 		}
 	}
-	return v
-}
-
-// filterTo keeps, in the array at a $.a.b path, the entries naming one of the state's params:
-// the rows the state made, as the Java recorder filtered them.
-func filterTo(t *testing.T, v any, path string, params map[string]string) any {
-	t.Helper()
-	keys := segments(path)
-	node := v
-	for _, k := range keys[:len(keys)-1] {
-		o, ok := node.(*ordered)
-		if !ok {
-			t.Fatalf("listFilteredTo %s leads to no array", path)
-		}
-		node = o.vals[k]
-	}
-	o, ok := node.(*ordered)
-	if !ok {
-		t.Fatalf("listFilteredTo %s leads to no array", path)
-	}
-	list, _ := o.vals[keys[len(keys)-1]].([]any)
-	values := make([]string, 0, len(params))
-	for _, p := range params {
-		if p != "" {
-			values = append(values, p)
-		}
-	}
-	sort.Strings(values)
-	kept := []any{}
-	for _, e := range list {
-		raw := render(e)
-		for _, p := range values {
-			if strings.Contains(raw, p) {
-				kept = append(kept, e)
-				break
-			}
-		}
-	}
-	o.vals[keys[len(keys)-1]] = kept
 	return v
 }

@@ -7,7 +7,6 @@
       "repositoryName": "contract-qits",
       "workId": "00000000-0000-4000-8000-00000000000b",
       "entityId": "contract-00000001-11",
-      "epicId": null,
       "wrapperBranch": "ticket/contract-00000001-11",
       "branches": [],
       "state": "ACTIVE",
@@ -52,7 +51,6 @@
           "closedAt": null,
           "subjectKind": "RELEASE_REQUEST",
           "subjectRef": "00000000-0000-4000-8000-0000000000ba",
-          "subjectId": "00000000-0000-4000-8000-0000000000ba",
           "subjectQualifiedId": "contract-qits-rr-369",
           "targetStates": [
             "FINALIZED",
@@ -90,7 +88,6 @@
           "closedAt": null,
           "subjectKind": "COMMENTS",
           "subjectRef": "00000000-0000-4000-8000-00000000000b",
-          "subjectId": "00000000-0000-4000-8000-00000000000b",
           "subjectQualifiedId": "contract-00000001-11",
           "targetStates": [],
           "subjectState": null,

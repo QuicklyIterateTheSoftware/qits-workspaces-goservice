@@ -32,7 +32,7 @@ components:
       - ENDED
     AgentDto:
       type: object
-      required: [agentId, workspaceRowId, repositoryId, workId, entityId, epicId, wrapperBranch,
+      required: [agentId, workspaceRowId, repositoryId, workId, entityId, wrapperBranch,
         branches, state, runState, admin, harness, sessionId, entityTitle, entityStatus,
         entityBlocked, activity, waitingSince, waitingOn, waitingOnSince, lastActivityAt,
         createdAt, obsoleteAt, removedAt, startRefusal, startRefusedAt, waits, attention,
@@ -56,8 +56,6 @@ components:
           description: >-
             The work item's qualified id (qits-123), as qits-projects named it at the dispatch. Null when
             it could not be told then: such an agent is known by workId alone.
-        epicId:
-          type: [string, "null"]
         wrapperBranch:
           type: string
         branches:
@@ -438,8 +436,8 @@ components:
           $ref: "#/components/schemas/AgentKind"
         project:
           type: string
-        projectId:
-          type: string
+          description: "The slug of the agent's project. Left out for an agent that was dispatched onto one work item, and
+            while the slug is not known."
         name:
           type: string
         entityId:
@@ -1531,10 +1529,8 @@ components:
       - repositories
     SweepError:
       type: object
-      required: [repositoryId, repositoryName, branch, error]
+      required: [repositoryName, branch, error]
       properties:
-        repositoryId:
-          type: string
         repositoryName:
           type: [string, "null"]
           description: "The repository's name as the request gave it; null when it gave none."
@@ -1802,7 +1798,7 @@ components:
     WaitView:
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
-        closedAt, subjectKind, subjectRef, subjectId, subjectQualifiedId, targetStates,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates,
         subjectState, subjectStateAt, subjectExpectedBy, subjectError, brokenReason]
       properties:
         id:
@@ -1842,14 +1838,11 @@ components:
           description: "What the selection waits on; TIMER for a timer (qits-2309), whose selection is null"
         subjectRef:
           type: [string, "null"]
-          description: The subject's id as the selection names it; null for OTHER
-            and TIMER
-        subjectId:
-          type: [string, "null"]
-          description: "The subject's id at its service, once resolved: a work item's uuid, a step run's number; null for a release request, which subjectQualifiedId names"
+          description: The subject's id as the selection names it, a step run's number for a run; null for
+            OTHER and TIMER
         subjectQualifiedId:
           type: [string, "null"]
-          description: "The subject's qualified id, once resolved; null for a run"
+          description: "The subject's qualified id, once resolved; until then, and for a run or a branch, null: subjectRef names it"
         targetStates:
           type: [array, "null"]
           items:
@@ -1885,16 +1878,16 @@ components:
           - qits-123
     WorkItemWorkspaceDto:
       type: object
-      required: [id, workId, qualifiedId, workspaceId, branch, status, runtimeStatus, createdAt,
+      required: [id, qualifiedId, workspaceId, branch, status, runtimeStatus, createdAt,
         resolvedAt]
       properties:
         id:
           type: integer
           format: int64
-        workId:
-          type: [string, "null"]
         qualifiedId:
           type: [string, "null"]
+          description: "The qualified id of the agent's work item (qits-123). Null for an agent that works on no one item,
+            and when the id could not be told at the dispatch: null does not prove that there is no item."
         repositoryName:
           type: string
           description: The repository's name. Left out while it cannot be looked up.
@@ -1930,7 +1923,7 @@ components:
       required: [id, workspaceId, parent, branch, repositoryMainBranch, ahead, behind,
         conflictsWithParent, status, runtimeStatus, runtimeError, clean, agentActivity, preamble,
         result, createdAt, resolvedAt, daemonConnectedAt, daemonVersion, daemonBuildTime,
-        daemonOutdated, admin, placement, leaseId, targetId, oomKills, oomScope, queuedAt,
+        daemonOutdated, admin, placement, leaseId, oomKills, oomScope, queuedAt,
         affectedAgentIds]
       properties:
         id:
@@ -1996,13 +1989,10 @@ components:
           oneOf:
           - $ref: "#/components/schemas/UUID"
           - type: "null"
-        targetId:
-          oneOf:
-          - $ref: "#/components/schemas/UUID"
-          - type: "null"
         targetName:
           type: string
-          description: "The name of targetId's target. Left out without a target, and until qits-system has told it."
+          description: "The name of the target the workspace is placed on, as qits-system last told it. Left out without a
+            target, and while the name is not known: a missing name never proves that there is no target."
         oomKills:
           type: [integer, "null"]
           format: int64

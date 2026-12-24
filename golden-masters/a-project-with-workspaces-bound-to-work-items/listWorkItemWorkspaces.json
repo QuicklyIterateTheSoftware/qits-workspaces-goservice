@@ -3,7 +3,6 @@
     {
       "workspace": {
         "id": 6,
-        "workId": "00000000-0000-4000-8000-000000000001",
         "qualifiedId": "contract-00000001-9",
         "repositoryName": "invoices",
         "workspaceId": "ticket-invoice-totals-are-off-by-one-cent",
@@ -17,7 +16,6 @@
     {
       "workspace": {
         "id": 2,
-        "workId": "00000000-0000-4000-8000-000000000001",
         "qualifiedId": "contract-00000001-9",
         "repositoryName": "invoices",
         "workspaceId": "ticket-invoice-totals-are-off-by-one-cent",
@@ -31,7 +29,6 @@
     {
       "workspace": {
         "id": 1,
-        "workId": "00000000-0000-4000-8000-000000000001",
         "qualifiedId": "contract-00000001-9",
         "repositoryName": "invoices",
         "workspaceId": "ticket-invoice-totals-are-off-by-one-cent",

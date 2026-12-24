@@ -595,9 +595,7 @@
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value",
               "$.agents[*].waits[*].subjectRef",
-              "$.agents[*].waits[*].subjectId",
-              "$.agents[*].attention.waitId",
-              "$.agents[*].epicId"
+              "$.agents[*].attention.waitId"
             ],
             "instants": [
               "$.agents[*].waitingOnSince",
@@ -650,8 +648,7 @@
             "ids": [
               "$.agents[*].agentId",
               "$.agents[*].repositoryId",
-              "$.agents[*].workId",
-              "$.agents[*].epicId"
+              "$.agents[*].workId"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -696,7 +693,6 @@
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value",
               "$.agents[*].waits[*].subjectRef",
-              "$.agents[*].waits[*].subjectId",
               "$.agents[*].attention.waitId"
             ],
             "instants": [
@@ -747,8 +743,7 @@
               "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
-              "$.agents[*].waits[*].selection.when[*][*].value",
-              "$.agents[*].epicId"
+              "$.agents[*].waits[*].selection.when[*][*].value"
             ],
             "instants": [
               "$.agents[*].lastActivityAt",
@@ -776,8 +771,7 @@
           "file": "a-project-with-workspace-slots-hosting-agents/listWorkspaces.json",
           "frozen": {
             "ids": [
-              "$.entries[*].workspace.leaseId",
-              "$.entries[*].workspace.targetId"
+              "$.entries[*].workspace.leaseId"
             ],
             "instants": [
               "$.entries[*].workspace.createdAt"
@@ -814,9 +808,7 @@
           "status": 200,
           "file": "a-project-with-workspaces-bound-to-work-items/listOpenWorkspaces.json",
           "frozen": {
-            "ids": [
-              "$.entries[*].workspace.workId"
-            ],
+            "ids": [],
             "instants": [
               "$.entries[*].workspace.createdAt"
             ],
@@ -834,9 +826,7 @@
           "status": 200,
           "file": "a-project-with-workspaces-bound-to-work-items/listWorkItemWorkspaces.json",
           "frozen": {
-            "ids": [
-              "$.entries[*].workspace.workId"
-            ],
+            "ids": [],
             "instants": [
               "$.entries[*].workspace.createdAt",
               "$.entries[*].workspace.resolvedAt"
@@ -1243,8 +1233,7 @@
           "file": "a-workspace-slot-hosting-agents/getWorkspace.json",
           "frozen": {
             "ids": [
-              "$.workspace.leaseId",
-              "$.workspace.targetId"
+              "$.workspace.leaseId"
             ],
             "instants": [
               "$.workspace.createdAt"
@@ -1286,8 +1275,7 @@
               "$.agents[*].workId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
-              "$.agents[*].waits[*].selection.when[*][*].value",
-              "$.agents[*].epicId"
+              "$.agents[*].waits[*].selection.when[*][*].value"
             ],
             "instants": [
               "$.agents[*].waitingOnSince",
@@ -1314,7 +1302,6 @@
               "$.agents[*].agentId",
               "$.agents[*].repositoryId",
               "$.agents[*].workId",
-              "$.agents[*].epicId",
               "$.agents[*].waits[*].id",
               "$.agents[*].waits[*].agentId",
               "$.agents[*].waits[*].selection.when[*][*].value"
@@ -1398,7 +1385,6 @@
           "frozen": {
             "ids": [
               "$.leaseId",
-              "$.targetId",
               "$.affectedAgentIds[*]"
             ],
             "instants": [
@@ -1617,8 +1603,7 @@
           "frozen": {
             "ids": [
               "$.id",
-              "$.agentId",
-              "$.subjectId"
+              "$.agentId"
             ],
             "instants": [
               "$.createdAt",
@@ -1657,8 +1642,7 @@
           "frozen": {
             "ids": [
               "$.id",
-              "$.agentId",
-              "$.subjectId"
+              "$.agentId"
             ],
             "instants": [
               "$.createdAt",
@@ -1726,8 +1710,7 @@
           "frozen": {
             "ids": [
               "$.id",
-              "$.agentId",
-              "$.subjectId"
+              "$.agentId"
             ],
             "instants": [
               "$.createdAt",
@@ -2064,8 +2047,7 @@
           "file": "an-agent-whose-workspace-is-starting/getWorkspace.json",
           "frozen": {
             "ids": [
-              "$.workspace.leaseId",
-              "$.workspace.targetId"
+              "$.workspace.leaseId"
             ],
             "instants": [
               "$.workspace.createdAt"
@@ -3241,8 +3223,7 @@
           "file": "an-agent-named-by-its-work-item/listWorkspaces.json",
           "frozen": {
             "ids": [
-              "$.entries[*].workspace.leaseId",
-              "$.entries[*].workspace.targetId"
+              "$.entries[*].workspace.leaseId"
             ],
             "instants": [
               "$.entries[*].workspace.createdAt"
@@ -3704,8 +3685,7 @@
           "file": "a-workspace-slot-on-a-target-qits-system-has-named/getWorkspace.json",
           "frozen": {
             "ids": [
-              "$.workspace.leaseId",
-              "$.workspace.targetId"
+              "$.workspace.leaseId"
             ],
             "instants": [
               "$.workspace.createdAt"
@@ -3728,8 +3708,7 @@
           "file": "a-workspace-slot-on-a-target-qits-system-has-named/listWorkspaces.json",
           "frozen": {
             "ids": [
-              "$.entries[*].workspace.leaseId",
-              "$.entries[*].workspace.targetId"
+              "$.entries[*].workspace.leaseId"
             ],
             "instants": [
               "$.entries[*].workspace.createdAt"

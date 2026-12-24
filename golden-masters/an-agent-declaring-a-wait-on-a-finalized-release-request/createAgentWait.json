@@ -62,7 +62,6 @@
   "closedAt": "2026-01-01T00:00:00Z",
   "subjectKind": "RELEASE_REQUEST",
   "subjectRef": "contract-qits-rr-7",
-  "subjectId": null,
   "subjectQualifiedId": "contract-qits-rr-7",
   "targetStates": [
     "FINALIZED",

@@ -35,7 +35,7 @@ type WaitView = apigen.WaitView
 func waitView(w store.AgentWait) WaitView {
 	v := WaitView{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: stamp(&w.CreatedAt),
 		ExpiresAt: stamp(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: stamp(w.ClosedAt),
-		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef, SubjectID: w.SubjectID,
+		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef,
 		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: stamp(w.SubjectStateAt), SubjectExpectedBy: stamp(w.SubjectExpectedBy),
 		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
@@ -272,7 +272,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		ph := phaseOf(a, slot, live, s.isStarted(a.ID), reported)
 		v := Agent{
 			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryID: deref(a.RepositoryID), RepositoryName: enum.Or(repoName(a.Repository().Key())), WorkID: deref(a.WorkID),
-			EntityID: a.EntityID, EpicID: a.EpicID, WrapperBranch: deref(a.WrapperBranch),
+			EntityID: a.EntityID, WrapperBranch: deref(a.WrapperBranch),
 			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: enum.Ptr(apigen.ParseAgentActivityState, reported), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,

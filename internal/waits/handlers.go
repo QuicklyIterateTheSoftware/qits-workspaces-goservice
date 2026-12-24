@@ -76,7 +76,7 @@ func ViewOf(w store.AgentWait) View {
 	h := heldView(w)
 	return View{ID: h.ID, AgentID: h.AgentID, Label: h.Label, Selection: h.Selection, State: h.State, CreatedAt: h.CreatedAt,
 		ExpiresAt: h.ExpiresAt, MatchedEventID: h.MatchedEventID, ClosedAt: h.ClosedAt, SubjectKind: h.SubjectKind,
-		SubjectRef: h.SubjectRef, SubjectID: w.SubjectID, SubjectQualifiedID: h.SubjectQualifiedID, TargetStates: h.TargetStates,
+		SubjectRef: h.SubjectRef, SubjectQualifiedID: h.SubjectQualifiedID, TargetStates: h.TargetStates,
 		SubjectState: h.SubjectState, SubjectStateAt: h.SubjectStateAt, SubjectExpectedBy: h.SubjectExpectedBy,
 		SubjectError: h.SubjectError, BrokenReason: h.BrokenReason, Work: deref(w.WorkQualifiedID)}
 }

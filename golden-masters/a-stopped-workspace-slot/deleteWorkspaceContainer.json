@@ -23,7 +23,6 @@
   "admin": false,
   "placement": "TARGET",
   "leaseId": null,
-  "targetId": null,
   "oomKills": null,
   "oomScope": null,
   "queuedAt": null,
