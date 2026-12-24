@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -64,7 +65,7 @@ func TestARenewalGivesARunningAgentANewTokenAndRestartsItOnItsSession(t *testing
 	if env["QITS_TOKEN"] != "secret-"+id+"-2" || session != "session-1" {
 		t.Fatalf("the next start: env token %v, session %v", env["QITS_TOKEN"], session)
 	}
-	if e.row(id).RunState != store.RunRunning || !sameSession(before.SessionID, e.row(id).SessionID) {
+	if e.row(id).RunState != apigen.AgentRunStateRunning.String() || !sameSession(before.SessionID, e.row(id).SessionID) {
 		t.Fatalf("after: %+v", e.row(id))
 	}
 }
@@ -129,7 +130,7 @@ func TestARenewalLeavesAStoppedAgentStopped(t *testing.T) {
 	}
 	e.pass()
 	a := e.row(id)
-	if r.RunState.String() != store.RunStopped || a.RunState != store.RunStopped || deref(a.CommissionedTokenID) == old {
+	if r.RunState.String() != apigen.AgentRunStateStopped.String() || a.RunState != apigen.AgentRunStateStopped.String() || deref(a.CommissionedTokenID) == old {
 		t.Fatalf("answer %s, row %s, token %v", r.RunState, a.RunState, deref(a.CommissionedTokenID))
 	}
 	if len(e.daemon.starts()) != 0 || len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)) != 0 {
@@ -205,7 +206,7 @@ func TestARenewalOfAStandingAgentRotatesItsTokenInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.setAgent(sa.ID.String(), func(a *store.AgentWorktree) {
-		a.RunState = store.RunStopped
+		a.RunState = apigen.AgentRunStateStopped.String()
 		a.CommissionedTokenID = ptr("tok-sa-qits-developer")
 		a.CommissionedTokenSubject = ptr("tok-project-agent-qits-developer")
 		a.CommissionedToken = ptr("secret-old")
@@ -228,7 +229,7 @@ func TestARenewalOfAStandingAgentRotatesItsTokenInPlace(t *testing.T) {
 	if len(e.tokens.revokedIDs()) != 0 || len(e.tokens.deletedIDs()) != 0 {
 		t.Fatalf("revoked %v, deleted %v", e.tokens.revokedIDs(), e.tokens.deletedIDs())
 	}
-	if a.RunState != store.RunStopped {
+	if a.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("run state %s", a.RunState)
 	}
 }

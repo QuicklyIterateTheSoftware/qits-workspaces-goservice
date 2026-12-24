@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -51,7 +52,7 @@ func TestADispatchedAgentIsToldOfARefusedPushOncePerCommit(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-refused", "go")
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
-	e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
 	e.pass()
 	e.daemon.forget()
 	said := func(sha string) int {
@@ -96,7 +97,7 @@ func TestAStandingAgentIsToldOfARefusedPush(t *testing.T) {
 	e.up(slot)
 	e.pass()
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
-	e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
 	e.daemon.forget()
 	// Its worktrees are of many items: the branch is none of its row's.
 	for range 2 {
@@ -128,7 +129,7 @@ func TestARefusedPushOfAnAgentThatCannotHearItIsNoError(t *testing.T) {
 	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
 	e.sent(slot, refusedPush(id, "ticket/w-deaf", "aaaa"))
 	e.pass()
-	if r := e.row(id); r.RunState != store.RunStopped || e.heard(id, "at aaaa was not pushed") != 1 {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || e.heard(id, "at aaaa was not pushed") != 1 {
 		t.Fatalf("a stopped agent: %s, pending %q", r.RunState, deref(r.PendingText))
 	}
 
@@ -142,7 +143,7 @@ func TestARefusedPushOfAnAgentThatCannotHearItIsNoError(t *testing.T) {
 	if n := e.heard(other, "was not pushed"); n != 0 {
 		t.Fatalf("told %d times by a daemon that is not its own", n)
 	}
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentRemoved })
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
 	e.sent(slot, refusedPush(id, "ticket/w-deaf", "bbbb"))
 	if n := e.heard(id, "at bbbb"); n != 0 {
 		t.Fatal("a removed agent was told")

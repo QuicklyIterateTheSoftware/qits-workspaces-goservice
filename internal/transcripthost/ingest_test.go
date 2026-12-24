@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
@@ -79,7 +80,7 @@ func agent(t *testing.T, db store.DBTX, row int64, command string) uuid.UUID {
 	id := uuid.New()
 	w, b := "w-"+id.String(), "ticket/w-"+id.String()
 	if _, err := store.New(db).InsertAgent(t.Context(), store.InsertAgentParams{ID: id, RepositoryID: "repo-transcripts",
-		WorkID: &w, WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+		WorkID: &w, WrapperBranch: &b, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	var cmd *string

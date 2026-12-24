@@ -83,7 +83,7 @@ func (w ProjectAgents) check() error {
 			return badRequest("The agent " + a.Name + " is named twice")
 		case strings.TrimSpace(a.Surface) == "":
 			return badRequest("The agent " + a.Name + " needs a surface")
-		case a.State != store.RunRunning && a.State != store.RunStopped:
+		case a.State != apigen.AgentRunStateRunning.String() && a.State != apigen.AgentRunStateStopped.String():
 			return badRequest("The agent " + a.Name + " needs a state: RUNNING or STOPPED")
 		case !slices.Contains(lifecycle.ProjectTokenKinds, a.Token.Kind):
 			return badRequest("The agent " + a.Name + " needs a token kind of a project agent: " + strings.Join(lifecycle.ProjectTokenKinds, ", "))
@@ -279,7 +279,7 @@ func (s *Service) insertProjectAgent(ctx context.Context, projectID string, want
 		RepositoryProject: repoProject, RepositoryName: repoName, ProjectID: &projectID, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
-		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: store.HarnessClaude,
+		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: apigen.AgentHarnessClaude.String(),
 		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now})
 	if uniqueViolation(err) {
 		return conflict(CodeNameTaken, "Another agent of the project is named "+w.Name)
@@ -293,10 +293,10 @@ func (s *Service) insertProjectAgent(ctx context.Context, projectID string, want
 
 // startState: a wanted agent waits for its workspace first.
 func startState(wanted string) string {
-	if wanted == store.RunStopped {
-		return store.RunStopped
+	if wanted == apigen.AgentRunStateStopped.String() {
+		return apigen.AgentRunStateStopped.String()
 	}
-	return store.RunQueued
+	return apigen.AgentRunStateQueued.String()
 }
 
 func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a store.AgentWorktree, want ProjectAgents, w ProjectAgent) error {
@@ -313,11 +313,11 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 	}
 	var err error
 	switch {
-	case w.State == store.RunStopped && a.RunState != store.RunStopped:
+	case w.State == apigen.AgentRunStateStopped.String() && a.RunState != apigen.AgentRunStateStopped.String():
 		_, err = s.stopWhen(ctx, a.ID, projectWantedBy, nil)
-	case w.State == store.RunRunning && a.RunState == store.RunStopped:
+	case w.State == apigen.AgentRunStateRunning.String() && a.RunState == apigen.AgentRunStateStopped.String():
 		_, err = s.Restart(ctx, a.ID, projectWantedBy)
-	case newToken && a.RunState == store.RunRunning && s.isStarted(a.ID):
+	case newToken && a.RunState == apigen.AgentRunStateRunning.String() && s.isStarted(a.ID):
 		// Its harness holds the old token in its environment.
 		if again := s.restartRunning(ctx, a, projectWantedBy); again != nil {
 			s.log().Warn("a project agent's token changed, but its harness could not be stopped; the old token is revoked, "+
@@ -332,7 +332,7 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 
 func (s *Service) removeProjectAgent(ctx context.Context, a store.AgentWorktree) {
 	stopped := false
-	if a.WorkspaceID != nil && a.RunState == store.RunRunning {
+	if a.WorkspaceID != nil && a.RunState == apigen.AgentRunStateRunning.String() {
 		stopped = s.removeOn(ctx, *a.WorkspaceID, a.ID, true) == outcomeOK
 	}
 	s.markRemoved(ctx, a.ID, RemovedNotWanted, stopped, "its project does not want it any more", projectWantedBy)

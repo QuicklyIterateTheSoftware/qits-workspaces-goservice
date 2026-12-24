@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -101,7 +102,7 @@ func started(t *testing.T, e *lt.Env) (store.Workspace, leases.Lease) {
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(w.ID)
 	e.Service.Provisioned(w.ID, true, "")
-	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeRunning })
+	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID), e.System.Lease(l.ID)
 }
 
@@ -190,7 +191,7 @@ func TestStartAsksForALease(t *testing.T) {
 		t.Fatalf("spec project %q: the container would see every project's session files", req.Spec.Project)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeQueued || str(got.RuntimeError) != lt.QueuedDetail || got.QueuedAt == nil ||
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || str(got.RuntimeError) != lt.QueuedDetail || got.QueuedAt == nil ||
 		got.LeaseID == nil || got.LeaseID.String() != e.System.Last().ID || str(got.CommissionedToken) != "qits_tok_1" {
 		t.Fatalf("row: %+v", got)
 	}
@@ -252,19 +253,19 @@ func TestALeaseRunsTheWorkspace(t *testing.T) {
 	e.System.Set(l.ID, leases.StateGranted, func(l *leases.Lease) { l.TargetID = target; l.Detail = "pulling the image" })
 	e.Service.ReconcileLeases(ctx)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeProvisioning || got.TargetID == nil || got.TargetID.String() != target ||
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.TargetID == nil || got.TargetID.String() != target ||
 		str(got.RuntimeError) != "pulling the image" || got.QueuedAt != nil {
 		t.Fatalf("granted: %+v", got)
 	}
 	e.System.Set(l.ID, leases.StateRunning)
 	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeProvisioning || got.RuntimeError != nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.RuntimeError != nil {
 		t.Fatalf("running, awaiting the daemon: %+v", got)
 	}
 	e.Service.DaemonConnected(w.ID)
 	e.Service.ProvisionLine(w.ID, "cloning")
 	e.Service.Provisioned(w.ID, true, "")
-	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeRunning })
+	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	eventually(t, "WorkspaceStarted", func() bool { return slices.Contains(e.Names(), "WorkspaceStarted") })
 	if p := event(t, e, "WorkspaceStarted"); p["workspaceId"] != strconv.FormatInt(w.ID, 10) ||
 		p["repositoryId"] != lt.RepoID || p["repoName"] != "invoices" {
@@ -281,7 +282,7 @@ func TestADaemonThatNeverDialsFailsTheRow(t *testing.T) {
 	_, _ = e.Service.Start(ctx, w.ID)
 	e.System.Set(e.System.Last().ID, leases.StateRunning)
 	e.Service.ReconcileLeases(ctx)
-	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeFailed })
+	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() })
 	if got := str(row(t, e, w.ID).RuntimeError); got != "no workspace-daemon dialed home within 2000ms" {
 		t.Fatalf("error: %s", got)
 	}
@@ -297,7 +298,7 @@ func TestAFailedSelfProvisionFailsTheRow(t *testing.T) {
 	e.Service.ReconcileLeases(ctx)
 	e.Service.DaemonConnected(w.ID)
 	e.Service.Provisioned(w.ID, false, "clone failed")
-	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeFailed })
+	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() })
 	if got := str(row(t, e, w.ID).RuntimeError); got != "workspace-daemon self-provision failed: clone failed" {
 		t.Fatalf("error: %s", got)
 	}
@@ -313,12 +314,12 @@ func TestAnUnexpectedRunningLeaseIsRunning(t *testing.T) {
 	id := uuid.MustParse(l.ID)
 	now := time.Now()
 	tok := "t1"
-	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: store.WorkspaceActive,
-		RuntimeStatus: store.RuntimeQueued, LeaseID: &id, QueuedAt: &now, CommissionedTokenID: &tok}); err != nil {
+	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: apigen.WorkspaceStatusActive.String(),
+		RuntimeStatus: apigen.WorkspaceRuntimeStatusQueued.String(), LeaseID: &id, QueuedAt: &now, CommissionedTokenID: &tok}); err != nil {
 		t.Fatal(err)
 	}
 	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeRunning || got.QueuedAt != nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.QueuedAt != nil {
 		t.Fatalf("row: %+v", got)
 	}
 	if !slices.Contains(e.Names(), "WorkspaceStarted") {
@@ -336,7 +337,7 @@ func TestNoPublicDomainFailsTheStart(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "EDGE_PLANE_UNCONFIGURED: QITS_DOMAIN 'localhost' is not a public domain" {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "EDGE_PLANE_UNCONFIGURED: QITS_DOMAIN 'localhost' is not a public domain" {
 		t.Fatalf("row: %+v %s", got, str(got.RuntimeError))
 	}
 	if len(e.System.Leases) != 0 || len(e.Tokens.Minted) != 0 {
@@ -358,7 +359,7 @@ func TestNoTokenFailsTheStart(t *testing.T) {
 	w := slot(t, e)
 	_, _ = e.Service.Start(ctx, w.ID)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "WORKSPACE_TOKEN_UNAVAILABLE: qits-idp answered 503" {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "WORKSPACE_TOKEN_UNAVAILABLE: qits-idp answered 503" {
 		t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
 	}
 }
@@ -371,7 +372,7 @@ func TestAStartWaitsForTheProjectAndNothingElseDoes(t *testing.T) {
 	e.Repos.ProjectsDown = true
 	_, _ = e.Service.Start(ctx, w.ID)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeFailed || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_TOKEN_UNAVAILABLE: ") ||
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_TOKEN_UNAVAILABLE: ") ||
 		got.CommissionedTokenID != nil || got.LeaseID != nil || len(e.Tokens.Minted) != 0 {
 		t.Fatalf("row %+v %s", got, str(got.RuntimeError))
 	}
@@ -391,7 +392,7 @@ func TestAStartWaitsForTheProjectAndNothingElseDoes(t *testing.T) {
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, asked := row(t, e, w.ID), e.System.Last(); got.LeaseID == nil || got.RuntimeStatus == store.RuntimeFailed || asked.Spec.Project != lt.ProjectID {
+	if got, asked := row(t, e, w.ID), e.System.Last(); got.LeaseID == nil || got.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() || asked.Spec.Project != lt.ProjectID {
 		t.Fatalf("the next start: %+v %s", got, str(got.RuntimeError))
 	}
 }
@@ -410,7 +411,7 @@ func TestARepositoryWithoutAProjectGetsNoLease(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := row(t, e, w.ID)
-		if got.RuntimeStatus != store.RuntimeFailed || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_PROJECT_UNKNOWN: ") ||
+		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_PROJECT_UNKNOWN: ") ||
 			!strings.Contains(str(got.RuntimeError), lt.RepoID) || got.CommissionedTokenID != nil || got.LeaseID != nil {
 			t.Fatalf("project %q: row %+v %s", project, got, str(got.RuntimeError))
 		}
@@ -443,7 +444,7 @@ func TestAPermanentRefusalFailsTheRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "TARGET_REFUSED: qits-workspaces-goservice may lease no slot" ||
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "TARGET_REFUSED: qits-workspaces-goservice may lease no slot" ||
 		got.CommissionedTokenID != nil {
 		t.Fatalf("row: %+v %s", got, str(got.RuntimeError))
 	}
@@ -463,7 +464,7 @@ func TestAnUnreachableSystemIs409(t *testing.T) {
 	if r.Message != want {
 		t.Fatalf("message %q", r.Message)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped || got.CommissionedTokenID != nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.CommissionedTokenID != nil {
 		t.Fatalf("row: %+v", got)
 	}
 }
@@ -489,7 +490,7 @@ func TestAnExitedLeaseStopsTheRow(t *testing.T) {
 	e.System.Set(l.ID, leases.StateExited, func(l *leases.Lease) { l.ExitCode = &code })
 	e.Service.ReconcileLeases(ctx)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeStopped || got.CommissionedTokenID != nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.CommissionedTokenID != nil {
 		t.Fatalf("row: %+v", got)
 	}
 	if ends := e.System.EndsOf(l.ID); !slices.Contains(ends, "the container exited, so its lease ends") {
@@ -512,7 +513,7 @@ func TestAFailedLeaseFailsTheRow(t *testing.T) {
 	w, l := started(t, e)
 	e.System.Set(l.ID, leases.StateFailed, func(l *leases.Lease) { l.Detail = "image pull failed" })
 	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeFailed || str(got.RuntimeError) != "image pull failed" {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "image pull failed" {
 		t.Fatalf("row: %+v", got)
 	}
 	if ends := e.System.EndsOf(l.ID); !slices.Contains(ends, "the target failed the lease") {
@@ -558,7 +559,7 @@ func TestStopEndsTheLease(t *testing.T) {
 		t.Fatalf("ends: %v", ends)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeStopped || got.LeaseID == nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID == nil {
 		t.Fatalf("row: %+v", got)
 	}
 	if p := event(t, e, "WorkspaceStopped"); p["stoppedBy"] != "alice" || p["reason"] != "stop-container by alice" {
@@ -594,7 +595,7 @@ func TestA404ForAListedLeaseEndsNothing(t *testing.T) {
 	}
 	refusal(t, e.Service.Delete(ctx, w.ID, "alice"), 409, "TARGET_UNAVAILABLE")
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeRunning || got.LeaseID == nil || got.LeaseID.String() != l.ID ||
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.LeaseID == nil || got.LeaseID.String() != l.ID ||
 		got.CommissionedTokenID == nil || *got.CommissionedTokenID != *before.CommissionedTokenID {
 		t.Fatalf("row: %+v", got)
 	}
@@ -602,7 +603,7 @@ func TestA404ForAListedLeaseEndsNothing(t *testing.T) {
 	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
 		t.Fatalf("row: %+v", got)
 	}
 }
@@ -639,7 +640,7 @@ func TestAStopOfAForgottenLeaseStops(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		got := row(t, e, w.ID)
-		if got.RuntimeStatus != store.RuntimeStopped || got.LeaseID != nil || got.CommissionedTokenID != nil {
+		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID != nil || got.CommissionedTokenID != nil {
 			t.Fatalf("%s: row %+v", name, got)
 		}
 	}
@@ -650,8 +651,8 @@ func TestStopWithoutSystemIs409(t *testing.T) {
 	e := lt.New(t, lt.DownURL(t))
 	w := slot(t, e)
 	id := uuid.New()
-	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: store.WorkspaceActive,
-		RuntimeStatus: store.RuntimeRunning, LeaseID: &id}); err != nil {
+	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: apigen.WorkspaceStatusActive.String(),
+		RuntimeStatus: apigen.WorkspaceRuntimeStatusRunning.String(), LeaseID: &id}); err != nil {
 		t.Fatal(err)
 	}
 	err := e.Service.Stop(ctx, w.ID, "alice")
@@ -679,7 +680,7 @@ func TestDeletePurgesTheVolume(t *testing.T) {
 		}
 	})
 	got := row(t, e, w.ID)
-	if got.Status != store.WorkspaceActive || got.RuntimeStatus != store.RuntimeStopped || got.LeaseID != nil ||
+	if got.Status != apigen.WorkspaceStatusActive.String() || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID != nil ||
 		got.TargetID != nil || got.CommissionedTokenID != nil {
 		t.Fatalf("row: %+v", got)
 	}
@@ -734,7 +735,7 @@ func TestRecreate(t *testing.T) {
 		t.Fatalf("ends: %v", ends)
 	}
 	got := row(t, e, w.ID)
-	if got.LeaseID == nil || got.LeaseID.String() == l.ID || got.RuntimeStatus != store.RuntimeQueued {
+	if got.LeaseID == nil || got.LeaseID.String() == l.ID || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() {
 		t.Fatalf("row: %+v", got)
 	}
 }
@@ -752,7 +753,7 @@ func TestDiscardReleasesTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.Status != store.WorkspaceAbandoned || got.ResolvedAt == nil || got.RuntimeStatus != store.RuntimeStopped ||
+	if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.ResolvedAt == nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() ||
 		str(got.Result) != "Abandoned from the slot page." || got.CommissionedTokenID != nil || got.LeaseID != nil {
 		t.Fatalf("row: %+v", got)
 	}
@@ -768,7 +769,7 @@ func TestDiscardReleasesTheLease(t *testing.T) {
 		}
 	})
 	evs, _ := q(e).ListWorkspaceEvents(ctx, w.ID)
-	if len(evs) != 1 || evs[0].Type != store.EventAbandoned {
+	if len(evs) != 1 || evs[0].Type != apigen.WorkspaceEventTypeAbandoned.String() {
 		t.Fatalf("events: %+v", evs)
 	}
 	if _, err := e.Service.Get(ctx, w.ID); err == nil {
@@ -782,8 +783,8 @@ func TestReconcile(t *testing.T) {
 	e := lt.New(t, "")
 	w := slot(t, e)
 	gone := uuid.New()
-	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: store.WorkspaceActive,
-		RuntimeStatus: store.RuntimeRunning, LeaseID: &gone}); err != nil {
+	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: apigen.WorkspaceStatusActive.String(),
+		RuntimeStatus: apigen.WorkspaceRuntimeStatusRunning.String(), LeaseID: &gone}); err != nil {
 		t.Fatal(err)
 	}
 	old := leases.Lease{ID: uuid.NewString(), OwnerRef: "999", State: leases.StateRunning, RequestedAt: time.Now().Add(-3 * time.Minute)}
@@ -791,7 +792,7 @@ func TestReconcile(t *testing.T) {
 	e.System.Add(old)
 	e.System.Add(young)
 	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped || got.LeaseID != nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID != nil {
 		t.Fatalf("row: %+v", got)
 	}
 	if ends := e.System.EndsOf(old.ID); !slices.Equal(ends, []string{"orphan: no workspace row names it"}) {
@@ -810,24 +811,24 @@ func TestLeaselessRowsStopAfterTheGrace(t *testing.T) {
 	w := slot(t, e)
 	kept := slot(t, e)
 	for _, id := range []int64{w.ID, kept.ID} {
-		if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: id, Status: store.WorkspaceActive,
-			RuntimeStatus: store.RuntimeRunning}); err != nil {
+		if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: id, Status: apigen.WorkspaceStatusActive.String(),
+			RuntimeStatus: apigen.WorkspaceRuntimeStatusRunning.String()}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: kept.ID})
 	e.Service.ReconcileLeases(ctx)
-	if row(t, e, w.ID).RuntimeStatus != store.RuntimeRunning {
+	if row(t, e, w.ID).RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		t.Fatal("stopped before the grace")
 	}
 	now = now.Add(5*time.Minute + time.Second)
 	e.Service.ReconcileLeases(ctx)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != store.RuntimeStopped || str(got.RuntimeError) !=
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || str(got.RuntimeError) !=
 		"the container is gone: the workspace holds no lease and no workspace-daemon has connected for 5m" {
 		t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
 	}
-	if row(t, e, kept.ID).RuntimeStatus != store.RuntimeRunning {
+	if row(t, e, kept.ID).RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		t.Fatal("a row with a live daemon was stopped")
 	}
 }
@@ -869,7 +870,7 @@ func TestTheLeaseListener(t *testing.T) {
 	if err := lease.Handle(ctx, nil, f); err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeProvisioning {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 		t.Fatalf("row: %+v", got)
 	}
 }
@@ -892,18 +893,18 @@ func TestLogins(t *testing.T) {
 		}
 	}
 	send("ABSENT", "2026-01-01T00:00:10Z")
-	a, ok := e.Service.Logins().Absent(target, store.HarnessClaude)
+	a, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String())
 	if !ok || a.TargetName != "node-1" || a.Harness != "claude" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 10, 0, time.UTC)) {
 		t.Fatalf("absence: %+v %v", a, ok)
 	}
 	send("PRESENT", "2026-01-01T00:00:05Z") // older: ignored
-	if _, ok := e.Service.Logins().Absent(target, store.HarnessClaude); !ok {
+	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String()); !ok {
 		t.Fatal("an older report changed it")
 	}
-	if _, ok := e.Service.Logins().Absent(target, store.HarnessKimi); ok {
+	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessKimi.String()); ok {
 		t.Fatal("kimi absent")
 	}
-	if _, ok := e.Service.Logins().Absent(target, store.HarnessAgy); ok {
+	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); ok {
 		t.Fatal("agy absent: a report without the agy field is UNKNOWN, not ABSENT")
 	}
 	// An explicit agy=ABSENT on TargetLoginChanged is recorded under "agy".
@@ -911,7 +912,7 @@ func TestLogins(t *testing.T) {
 	if err := login.Handle(ctx, nil, eventstream.Frame{ID: uuid.NewString(), Name: "TargetLoginChanged", Payload: string(rawAgy), OccurredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	a, ok = e.Service.Logins().Absent(target, store.HarnessAgy)
+	a, ok = e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String())
 	if !ok || a.TargetName != "node-1" || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
 		t.Fatalf("agy absence: %+v %v", a, ok)
 	}
@@ -921,15 +922,15 @@ func TestLogins(t *testing.T) {
 		s.Targets = []leases.Target{{ID: target, Name: "node-1", Login: &leases.Login{Claude: "PRESENT", Kimi: "PRESENT", Agy: "ABSENT", CheckedAt: &checkedAt}}}
 	})
 	e.Service.ReconcileLogins(ctx)
-	if _, ok := e.Service.Logins().Absent(target, store.HarnessClaude); ok {
+	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String()); ok {
 		t.Fatal("claude still absent after reconcile PRESENT")
 	}
-	if a, ok := e.Service.Logins().Absent(target, store.HarnessAgy); !ok || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
+	if a, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); !ok || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
 		t.Fatalf("agy absence after reconcile: %+v %v", a, ok)
 	}
 	e.System.Snapshot(func(s *lt.System) { s.Targets = nil })
 	e.Service.ReconcileLogins(ctx)
-	if _, ok := e.Service.Logins().Absent(target, store.HarnessAgy); ok {
+	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); ok {
 		t.Fatal("a target gone from the list still counts")
 	}
 	e.Agents.Read(func(a *lt.Agents) {
@@ -1034,14 +1035,14 @@ func TestCreateSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeQueued {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() {
 		t.Fatalf("row: %+v", got)
 	}
 	if a, _ := e.Service.ActiveProcess(ctx, w.ID); a != "" {
 		t.Fatal("an unnarrated start has a process")
 	}
 	evs, _ := q(e).ListWorkspaceEvents(ctx, w.ID)
-	if len(evs) != 1 || evs[0].Type != store.EventCreated {
+	if len(evs) != 1 || evs[0].Type != apigen.WorkspaceEventTypeCreated.String() {
 		t.Fatalf("events: %+v", evs)
 	}
 	if _, err := e.Service.CreateSlot(ctx, "nope"); err == nil {
@@ -1054,14 +1055,14 @@ func TestRunStops(t *testing.T) {
 	e := lt.New(t, "")
 	w := slot(t, e)
 	gone := uuid.New()
-	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: store.WorkspaceActive,
-		RuntimeStatus: store.RuntimeQueued, LeaseID: &gone}); err != nil {
+	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: apigen.WorkspaceStatusActive.String(),
+		RuntimeStatus: apigen.WorkspaceRuntimeStatusQueued.String(), LeaseID: &gone}); err != nil {
 		t.Fatal(err)
 	}
 	c, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { e.Service.Run(c); close(done) }()
-	eventually(t, "the first sweep", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeStopped })
+	eventually(t, "the first sweep", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() })
 	cancel()
 	select {
 	case <-done:

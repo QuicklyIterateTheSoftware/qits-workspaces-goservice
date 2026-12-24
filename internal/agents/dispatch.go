@@ -20,13 +20,6 @@ import (
 // branchPattern is a branch git and the daemon both take.
 var branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
-// The launches a dispatch answers (Java AgentLaunch).
-const (
-	LaunchScheduled      = "SCHEDULED"
-	LaunchSkippedRunning = "SKIPPED_RUNNING"
-	LaunchQueued         = "QUEUED"
-)
-
 // Facts are a work item's title, status and block, as a dispatch or a mark
 // states them (Java EntityFacts).
 type Facts struct {
@@ -74,7 +67,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if !branchPattern.MatchString(branch) {
 		return Dispatch{}, badRequest("Invalid wrapper branch: " + cut(r.WrapperBranch, 200))
 	}
-	if r.Harness != "" && r.Harness != store.HarnessClaude && r.Harness != store.HarnessKimi && r.Harness != store.HarnessAgy {
+	if r.Harness != "" && r.Harness != apigen.AgentHarnessClaude.String() && r.Harness != apigen.AgentHarnessKimi.String() && r.Harness != apigen.AgentHarnessAgy.String() {
 		return Dispatch{}, badRequest("Unknown harness: " + cut(r.Harness, 40))
 	}
 	repo, err := s.requireRepository(ctx, r.RepositoryID)
@@ -104,7 +97,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	id := uuid.Must(uuid.NewV7())
 	harness := r.Harness
 	if harness == "" {
-		harness = store.HarnessClaude
+		harness = apigen.AgentHarnessClaude.String()
 	}
 	refs, _ := json.Marshal(gitRefsFor(branch, main))
 	now := s.now()
@@ -141,9 +134,9 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if err != nil {
 		return Dispatch{}, err
 	}
-	launch := LaunchScheduled
-	if placed.RunState == store.RunQueued {
-		launch = LaunchQueued
+	launch := apigen.AgentLaunchScheduled.String()
+	if placed.RunState == apigen.AgentRunStateQueued.String() {
+		launch = apigen.AgentLaunchQueued.String()
 	}
 	return Dispatch{Agent: v, Fresh: true, AgentLaunch: enum.Of(apigen.ParseAgentLaunch, launch), AgentIdentity: placed.CommissionedTokenSubject}, nil
 }
@@ -271,10 +264,10 @@ func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch 
 			return err
 		}
 		a, found, err := lockAgent(ctx, q, live[0].ID)
-		if err != nil || !found || a.State != store.AgentObsolete || deref(a.WrapperBranch) != branch || !a.Repository().Is(repository) {
+		if err != nil || !found || a.State != apigen.AgentStateObsolete.String() || deref(a.WrapperBranch) != branch || !a.Repository().Is(repository) {
 			return err
 		}
-		a.State = store.AgentActive
+		a.State = apigen.AgentStateActive.String()
 		a.ObsoleteAt, a.CleanupPromptedAt = nil, nil
 		clearConsumed(&a)
 		if isDropped(a.EntityStatus) {
@@ -309,7 +302,7 @@ func otherRepository(workID string) error {
 func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch, error) {
 	instruction := trimmed(r.Instruction)
 	wasStopped := false
-	launch := LaunchScheduled
+	launch := apigen.AgentLaunchScheduled.String()
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, f.id)
 		if err != nil || !found {
@@ -323,7 +316,7 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 			a.EntityStatus = nil
 		}
 		switch {
-		case a.RunState == store.RunStopped:
+		case a.RunState == apigen.AgentRunStateStopped.String():
 			wasStopped = true
 			if instruction != nil {
 				s.appendTurn(&a, *instruction, false)
@@ -334,15 +327,15 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 			if instruction != nil {
 				s.appendTurn(&a, *instruction, false)
 			}
-		case a.RunState == store.RunRunning && s.isStarted(f.id):
-			launch = LaunchSkippedRunning
+		case a.RunState == apigen.AgentRunStateRunning.String() && s.isStarted(f.id):
+			launch = apigen.AgentLaunchSkippedRunning.String()
 			return nil
 		case instruction != nil && a.PendingText == nil:
 			a.PendingText = instruction
 			a.NudgeCount = 0
 		}
-		if a.RunState == store.RunQueued {
-			launch = LaunchQueued
+		if a.RunState == apigen.AgentRunStateQueued.String() {
+			launch = apigen.AgentLaunchQueued.String()
 		}
 		return update(ctx, q, a)
 	})
@@ -354,20 +347,20 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 		return Dispatch{}, err
 	}
 	if wasStopped {
-		s.audit(a, "dispatched", "the dispatch API", store.RunStopped, a.RunState)
-		if a.RunState == store.RunQueued {
+		s.audit(a, "dispatched", "the dispatch API", apigen.AgentRunStateStopped.String(), a.RunState)
+		if a.RunState == apigen.AgentRunStateQueued.String() {
 			s.placeQueued(ctx)
 			if a, err = s.require(ctx, f.id); err != nil {
 				return Dispatch{}, err
 			}
-			launch = LaunchScheduled
-			if a.RunState == store.RunQueued {
-				launch = LaunchQueued
+			launch = apigen.AgentLaunchScheduled.String()
+			if a.RunState == apigen.AgentRunStateQueued.String() {
+				launch = apigen.AgentLaunchQueued.String()
 			}
 		}
 		s.bringUp(ctx, a)
 		s.settled(ctx, a)
-	} else if launch != LaunchSkippedRunning {
+	} else if launch != apigen.AgentLaunchSkippedRunning.String() {
 		s.bringUp(ctx, a)
 	}
 	s.Kick()
@@ -383,9 +376,9 @@ func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch,
 // turn restarts it (startSlotForTurn).
 func resumeState(a store.AgentWorktree) string {
 	if a.WorkspaceID == nil {
-		return store.RunQueued
+		return apigen.AgentRunStateQueued.String()
 	}
-	return store.RunRunning
+	return apigen.AgentRunStateRunning.String()
 }
 
 func (s *Service) appendTurn(a *store.AgentWorktree, said string, compactFirst bool) {
@@ -451,12 +444,12 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		if !found {
 			return notFound("Agent not found: " + id.String())
 		}
-		if row.State == store.AgentRemoved {
+		if row.State == apigen.AgentStateRemoved.String() {
 			return conflict(CodeRemoved, "The agent was removed; nothing was said.")
 		}
 		before = row.RunState
 		s.appendTurn(&row, said, compactFirst)
-		if row.RunState == store.RunStopped && by != "" && !isAdhoc(row) {
+		if row.RunState == apigen.AgentRunStateStopped.String() && by != "" && !isAdhoc(row) {
 			row.RunState = resumeState(row)
 			s.resumedAt(&row)
 		}
@@ -467,12 +460,12 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		return Delivery{}, err
 	}
 	agentID := ptr(id.String())
-	if a.RunState == store.RunStopped && isAdhoc(a) {
+	if a.RunState == apigen.AgentRunStateStopped.String() && isAdhoc(a) {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "A person leads this agent on their own machine and it is " +
 			"STOPPED; this turn waits until that person starts it.",
 			Launched: false, Resumed: false}, nil
 	}
-	if a.RunState == store.RunStopped {
+	if a.RunState == apigen.AgentRunStateStopped.String() {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "The agent is STOPPED; this turn waits on it until a person " +
 			"prompts or restarts it, or its item is dispatched again.",
 			Launched: false, Resumed: false}, nil
@@ -482,13 +475,13 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	}
 	s.bringUp(ctx, a)
 	s.Kick()
-	if before == store.RunStopped {
-		return Delivery{AgentID: agentID, Launched: a.RunState == store.RunQueued, Resumed: a.RunState == store.RunRunning,
+	if before == apigen.AgentRunStateStopped.String() {
+		return Delivery{AgentID: agentID, Launched: a.RunState == apigen.AgentRunStateQueued.String(), Resumed: a.RunState == apigen.AgentRunStateRunning.String(),
 			Detail:    "The agent was stopped; it starts again with this turn.",
 			Delivered: false}, nil
 	}
 	switch a.RunState {
-	case store.RunRunning:
+	case apigen.AgentRunStateRunning.String():
 		if s.isStarted(id) {
 			return Delivery{AgentID: agentID, Delivered: true, Detail: "Queued: said at once if the agent is idle, else when its " +
 				"current turn ends, and after " + s.turnWindowPhrase() + " regardless.",
@@ -497,7 +490,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		return Delivery{AgentID: agentID, Launched: true,
 			Detail:    "The agent starts with this as its turn once its workspace's daemon answers.",
 			Delivered: false, Resumed: false}, nil
-	case store.RunQueued:
+	case apigen.AgentRunStateQueued.String():
 		return Delivery{AgentID: agentID, Launched: true,
 			Detail:    "The agent waits for a workspace slot; this is part of its first turn.",
 			Delivered: false, Resumed: false}, nil
@@ -535,7 +528,7 @@ func (s *Service) stopWhen(ctx context.Context, id uuid.UUID, by string, may fun
 			return nil
 		}
 		before = row.RunState
-		row.RunState = store.RunStopped
+		row.RunState = apigen.AgentRunStateStopped.String()
 		unplaced(&row)
 		a = row
 		return update(ctx, q, row)
@@ -544,13 +537,13 @@ func (s *Service) stopWhen(ctx context.Context, id uuid.UUID, by string, may fun
 		return false, err
 	}
 	s.forget(id)
-	if before != store.RunStopped && before != store.RunQueued && a.WorkspaceID != nil {
+	if before != apigen.AgentRunStateStopped.String() && before != apigen.AgentRunStateQueued.String() && a.WorkspaceID != nil {
 		if s.yieldOn(ctx, *a.WorkspaceID, id) == outcomeUnreachable {
 			s.log().Warn("an agent is STOPPED, but its daemon did not stop its harness: no daemon answered", "agent", id, "workspace", *a.WorkspaceID)
 		}
 	}
-	s.audit(a, "stopped", by, before, store.RunStopped)
-	if before != store.RunStopped {
+	s.audit(a, "stopped", by, before, apigen.AgentRunStateStopped.String())
+	if before != apigen.AgentRunStateStopped.String() {
 		s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), a.Item(), &Stopped{AgentID: id.String(), WorkID: deref(a.WorkID),
 			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: by, Previous: before})
 		s.settled(ctx, a)
@@ -564,16 +557,16 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	if err != nil {
 		return Agent{}, err
 	}
-	if a.State == store.AgentRemoved {
+	if a.State == apigen.AgentStateRemoved.String() {
 		return Agent{}, conflict(CodeRemoved, "The agent was removed.")
 	}
 	if err := refuseAdhoc(a); err != nil {
 		return Agent{}, err
 	}
 	switch a.RunState {
-	case store.RunQueued:
+	case apigen.AgentRunStateQueued.String():
 		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
-	case store.RunRunning:
+	case apigen.AgentRunStateRunning.String():
 		if err := s.restartRunning(ctx, a, by); err != nil {
 			return Agent{}, err
 		}
@@ -586,7 +579,7 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 				return err
 			}
 			before = locked.RunState
-			if locked.RunState == store.RunStopped {
+			if locked.RunState == apigen.AgentRunStateStopped.String() {
 				locked.RunState = resumeState(locked)
 				s.resumedAt(&locked)
 			}
@@ -612,7 +605,7 @@ func (s *Service) restartRunning(ctx context.Context, a store.AgentWorktree, by 
 	if s.parked(ctx, a) {
 		// Its workspace stopped under it (qits-4237): the restart brings that workspace up.
 		s.forget(id)
-		s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+		s.audit(a, "restarted", by, apigen.AgentRunStateRunning.String(), apigen.AgentRunStateRunning.String())
 		s.bringUp(ctx, a)
 		s.settled(ctx, a)
 		return nil
@@ -633,7 +626,7 @@ func (s *Service) restartRunning(ctx context.Context, a store.AgentWorktree, by 
 	}); err != nil {
 		return err
 	}
-	s.audit(a, "restarted", by, store.RunRunning, store.RunRunning)
+	s.audit(a, "restarted", by, apigen.AgentRunStateRunning.String(), apigen.AgentRunStateRunning.String())
 	return nil
 }
 
@@ -646,10 +639,10 @@ func (s *Service) Interrupt(ctx context.Context, id uuid.UUID, by string) (Inter
 	if err := refuseAdhoc(a); err != nil {
 		return Interrupt{}, err
 	}
-	if a.State == store.AgentRemoved || a.RunState != store.RunRunning || a.CommandID == nil || a.WorkspaceID == nil {
+	if a.State == apigen.AgentStateRemoved.String() || a.RunState != apigen.AgentRunStateRunning.String() || a.CommandID == nil || a.WorkspaceID == nil {
 		state := a.RunState
-		if a.State == store.AgentRemoved {
-			state = store.AgentRemoved
+		if a.State == apigen.AgentStateRemoved.String() {
+			state = apigen.AgentStateRemoved.String()
 		}
 		return Interrupt{}, conflict(CodeNotRunning, "The agent has no running session (runState "+state+").")
 	}
@@ -678,7 +671,7 @@ func lockedLive(ctx context.Context, q *store.Queries, id uuid.UUID) (store.Agen
 	if !found {
 		return a, notFound("Agent not found: " + id.String())
 	}
-	if a.State == store.AgentRemoved {
+	if a.State == apigen.AgentStateRemoved.String() {
 		return a, conflict(CodeRemoved, "The agent was removed.")
 	}
 	return a, nil
@@ -850,7 +843,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 			if !isClosed(a.EntityStatus) || (!isDropped(a.EntityStatus) && s.stillWorks(ctx, q, a)) {
 				open = append(open, a.ID.String())
 			} else {
-				a.State, a.ObsoleteAt = store.AgentObsolete, &now
+				a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
 				obsolete = append(obsolete, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 					RepositoryID: deref(a.RepositoryID), Branch: branch, Version: version, CommitSha: sha,
 					repository: a.Repository().Key(), item: a.Item()})
@@ -886,10 +879,10 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if err != nil {
 		return Agent{}, err
 	}
-	if a.State == store.AgentRemoved {
+	if a.State == apigen.AgentStateRemoved.String() {
 		return s.view(ctx, a)
 	}
-	if isStanding(a) && a.State == store.AgentActive && !force {
+	if isStanding(a) && a.State == apigen.AgentStateActive.String() && !force {
 		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
 	if err := refuseAdhoc(a); err != nil {
@@ -935,14 +928,14 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 // leftOnAStoppedSlot: an OBSOLETE agent whose slot is down, which nothing
 // starts again for it (qits-3965), so no daemon is there to answer a check.
 func (s *Service) leftOnAStoppedSlot(ctx context.Context, a store.AgentWorktree) bool {
-	if a.State != store.AgentObsolete || a.WorkspaceID == nil || s.daemonLive(*a.WorkspaceID) {
+	if a.State != apigen.AgentStateObsolete.String() || a.WorkspaceID == nil || s.daemonLive(*a.WorkspaceID) {
 		return false
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
 	if err != nil {
 		return false
 	}
-	return w == nil || w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed
+	return w == nil || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 }
 
 // markRemoved makes the agent REMOVED: its token, drafts and attachments go.
@@ -955,7 +948,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || a.State == store.AgentRemoved {
+		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
 		token = deref(a.CommissionedTokenID)
@@ -973,9 +966,9 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 			}
 		}
 		a.WaitingSince = nil
-		a.State, a.RemovedAt = store.AgentRemoved, &now
-		if a.RunState == store.RunRunning {
-			a.RunState = store.RunStopped
+		a.State, a.RemovedAt = apigen.AgentStateRemoved.String(), &now
+		if a.RunState == apigen.AgentRunStateRunning.String() {
+			a.RunState = apigen.AgentRunStateStopped.String()
 		}
 		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken, a.PendingText = nil, nil, nil, nil
 		clearSaid(&a)
@@ -1024,7 +1017,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 		return
 	}
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved {
+	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() {
 		return
 	}
 	refs, named := gitRefsOf(a), a.GitRefs
@@ -1049,7 +1042,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	stored := false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+		if err != nil || !found || holdsToken(row) || row.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
 		row.CommissionedTokenID, row.CommissionedTokenSubject, row.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -17,7 +18,7 @@ func newAgent(t *testing.T, q *store.Queries, work string, minute int) store.Age
 	t.Helper()
 	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{
 		ID: uuid.New(), RepositoryID: "wrapper", WorkID: ptr(work), EntityID: ptr("qits-" + work),
-		WrapperBranch: ptr("ticket/" + work), Harness: store.HarnessClaude, PendingText: ptr("go"),
+		WrapperBranch: ptr("ticket/" + work), Harness: apigen.AgentHarnessClaude.String(), PendingText: ptr("go"),
 		CreatedAt: at(minute), QueuedAt: ptr(at(minute)),
 	})
 	must(t, "insert agent "+work, err)
@@ -85,12 +86,12 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	must(t, "slot", err)
 
 	queued := newAgent(t, q, "w1", 1)
-	if queued.State != store.AgentActive || queued.RunState != store.RunQueued || queued.NudgeCount != 0 ||
+	if queued.State != apigen.AgentStateActive.String() || queued.RunState != apigen.AgentRunStateQueued.String() || queued.NudgeCount != 0 ||
 		queued.PendingCompact || queued.ProvisionFailures != 0 || *queued.PendingText != "go" {
 		t.Fatalf("a new agent: %+v", queued)
 	}
 	running := newAgent(t, q, "w2", 2)
-	running.WorkspaceID, running.RunState = &slot.ID, store.RunRunning
+	running.WorkspaceID, running.RunState = &slot.ID, apigen.AgentRunStateRunning.String()
 	running.CommandID, running.SessionID = ptr("cmd-2"), ptr("session-2")
 	running.CommissionedTokenID, running.CommissionedTokenSubject = ptr("tok-2"), ptr("tok-agent-2")
 	running.EntityStatus = ptr("Implementing")
@@ -101,22 +102,22 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	running.SaidFirstAt, running.SaidAt, running.SaidHeldReason = ptr(at(4)), ptr(at(5)), ptr("DIALOG")
 	save(t, q, running)
 	obsolete := newAgent(t, q, "w2-old", 0)
-	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = ptr("w2"), store.AgentObsolete, ptr(at(9))
-	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, store.RunRunning
+	obsolete.WorkID, obsolete.State, obsolete.ObsoleteAt = ptr("w2"), apigen.AgentStateObsolete.String(), ptr(at(9))
+	obsolete.WorkspaceID, obsolete.RunState = &slot.ID, apigen.AgentRunStateRunning.String()
 	obsolete.StartedWorkspaceID = &slot.ID
 	obsolete.CommandID = ptr("cmd-old")
 	obsolete.EntityStatus = ptr("VERIFIED")
 	obsolete.BranchConsumedAt = ptr(at(8))
 	save(t, q, obsolete)
 	removed := newAgent(t, q, "w2-gone", 3)
-	removed.WorkID, removed.State, removed.RemovedAt = ptr("w2"), store.AgentRemoved, ptr(at(10))
-	removed.WorkspaceID, removed.RunState = &slot.ID, store.RunStopped
+	removed.WorkID, removed.State, removed.RemovedAt = ptr("w2"), apigen.AgentStateRemoved.String(), ptr(at(10))
+	removed.WorkspaceID, removed.RunState = &slot.ID, apigen.AgentRunStateStopped.String()
 	removed.CommissionedTokenID, removed.CommissionedTokenSubject = ptr("tok-gone"), ptr("tok-agent-gone")
 	save(t, q, removed)
 
 	got, err := q.GetAgent(ctx, running.ID)
 	must(t, "get", err)
-	if *got.WorkspaceID != slot.ID || got.RunState != store.RunRunning || *got.CommandID != "cmd-2" ||
+	if *got.WorkspaceID != slot.ID || got.RunState != apigen.AgentRunStateRunning.String() || *got.CommandID != "cmd-2" ||
 		got.ProvisionFailures != 2 || *got.ProvisionFailureSlots != "1,2" || *got.AttentionCode != "IDLE" {
 		t.Fatalf("after the update: %+v", got)
 	}
@@ -201,7 +202,7 @@ func TestAgentQueriesReadWhatTheyWrite(t *testing.T) {
 	search, err := q.SearchAgents(ctx, store.SearchAgentsParams{})
 	must(t, "search all", err)
 	sameAgents(t, "search all", search, removed, running, queued, obsolete)
-	search, err = q.SearchAgents(ctx, store.SearchAgentsParams{ByWork: true, WorkID: "w2", WorkspaceID: &slot.ID, State: ptr(store.AgentActive)})
+	search, err = q.SearchAgents(ctx, store.SearchAgentsParams{ByWork: true, WorkID: "w2", WorkspaceID: &slot.ID, State: ptr(apigen.AgentStateActive.String())})
 	must(t, "search", err)
 	sameAgents(t, "search", search, running)
 	byRef, err := q.ListPlacedAgentsByWorkRef(ctx, store.ListPlacedAgentsByWorkRefParams{WorkID: "qits-w1"})
@@ -223,10 +224,10 @@ func TestAgentChecks(t *testing.T) {
 	a := newAgent(t, q, "w1", 1)
 
 	_, err := q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
-		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: store.HarnessKimi, CreatedAt: at(2)})
+		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: apigen.AgentHarnessKimi.String(), CreatedAt: at(2)})
 	refused(t, "a second ACTIVE agent of a work item", err, uniqueViolation, "uq_agent_worktree_active_work")
 	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
-		WorkID: ptr("w-agy"), WrapperBranch: ptr("b-agy"), Harness: store.HarnessAgy, CreatedAt: at(2)})
+		WorkID: ptr("w-agy"), WrapperBranch: ptr("b-agy"), Harness: apigen.AgentHarnessAgy.String(), CreatedAt: at(2)})
 	must(t, "an AGY agent", err)
 	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
 		WorkID: ptr("w9"), WrapperBranch: ptr("b"), Harness: "CODEX", CreatedAt: at(2)})
@@ -247,11 +248,11 @@ func TestAgentChecks(t *testing.T) {
 	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
 	refused(t, "the retired YIELDED run state (qits-4237)", err, checkViolation, "ck_agent_worktree_run_state")
 	bad = a
-	bad.RunState = store.RunRunning
+	bad.RunState = apigen.AgentRunStateRunning.String()
 	_, err = q.UpdateAgent(ctx, agentUpdate(bad))
 	refused(t, "RUNNING with no slot", err, checkViolation, "ck_agent_worktree_placed")
 	bad = a
-	bad.RunState = store.RunStopped
+	bad.RunState = apigen.AgentRunStateStopped.String()
 	if _, err := q.UpdateAgent(ctx, agentUpdate(bad)); err != nil {
 		t.Fatalf("a STOPPED agent needs no slot: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestAgentChecks(t *testing.T) {
 	refused(t, "a missing slot", err, fkViolation, "fk_agent_worktree_workspace")
 
 	// An OBSOLETE agent frees its work item for a new ACTIVE one.
-	a.State = store.AgentObsolete
+	a.State = apigen.AgentStateObsolete.String()
 	save(t, q, a)
 	newAgent(t, q, "w1", 3)
 }

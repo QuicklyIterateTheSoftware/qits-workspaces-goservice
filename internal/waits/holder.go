@@ -130,7 +130,7 @@ func (a API) createWait(ctx context.Context, call apigen.CreateWaitCall) (none a
 		return none, err
 	}
 	created, err := a.Service.declareFor(ctx, h, b, principal(ctx))
-	if err == nil && created.State == store.WaitBroken {
+	if err == nil && created.State == apigen.AgentWaitStateBroken.String() {
 		err = conflict(codeBroken, "The wait was declared but is already BROKEN: "+deref(created.BrokenReason)+
 			"; nothing will fire it, so do not end the turn waiting for it.")
 	}
@@ -278,7 +278,7 @@ func (s *Service) reaching(ctx context.Context, d *Declaration, ref string, stat
 
 // noteOf tells the holder what to do now, and where a preset's subject stands.
 func noteOf(w store.AgentWait, b createBody) string {
-	open := w.State == store.WaitOpen
+	open := w.State == apigen.AgentWaitStateOpen.String()
 	subject, waiting := "", "for its outcome"
 	switch branch, _ := scalar(b.Branch); {
 	case branch != nil:
@@ -307,7 +307,7 @@ func noteOf(w store.AgentWait, b createBody) string {
 			lines = append(lines, subject+" is "+now+" now; waiting for its next outcome.")
 		case open:
 			lines = append(lines, subject+" is "+now+" now; waiting "+waiting+".")
-		case w.State == store.WaitMatched:
+		case w.State == apigen.AgentWaitStateMatched.String():
 			lines = append(lines, subject+" is already "+now+".")
 		}
 	}
@@ -318,7 +318,7 @@ func noteOf(w store.AgentWait, b createBody) string {
 	switch {
 	case open:
 		lines = append(lines, "Declared. End your turn now: you get a new turn "+wakes+". Do not poll.")
-	case w.State == store.WaitMatched:
+	case w.State == apigen.AgentWaitStateMatched.String():
 		lines = append(lines, "Matched already when declared: carry on, there is nothing to wait for.")
 	default:
 		lines = append(lines, "Already "+w.State+": carry on, there is nothing to wait for.")
@@ -347,7 +347,7 @@ func (s *Service) ownAgentOf(ctx context.Context, h holder) (*uuid.UUID, error) 
 		return nil, nil
 	}
 	a, err := s.q.FindActiveAgentByTokenSubject(ctx, h.subject)
-	if isNoRows(err) || (err == nil && a.Kind != store.KindStanding) {
+	if isNoRows(err) || (err == nil && a.Kind != apigen.AgentKindStanding.String()) {
 		return nil, nil
 	}
 	return &a.ID, err

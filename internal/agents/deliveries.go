@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -206,7 +207,7 @@ func (s *Service) OnBranchDeliveryChanged(ctx context.Context, eventID string, e
 		}
 		return err
 	}
-	return s.deliverBranchNotice(ctx, owner, keys, eventID, text, func(a store.AgentWorktree) bool { return a.State == store.AgentActive })
+	return s.deliverBranchNotice(ctx, owner, keys, eventID, text, func(a store.AgentWorktree) bool { return a.State == apigen.AgentStateActive.String() })
 }
 
 // branchOwner is the ACTIVE agent that may push the branch, in a repository
@@ -335,7 +336,7 @@ func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, keys []
 		return err
 	}
 	s.log().Info("an agent was told of its branch", "agent", id, "notice", keys[0])
-	if a.RunState != store.RunStopped {
+	if a.RunState != apigen.AgentRunStateStopped.String() {
 		s.bringUp(ctx, a)
 		s.Kick()
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -45,7 +46,7 @@ func TestAMatchingEventClosesTheWaitAndWakesTheAgentWithATurn(t *testing.T) {
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev-2", "EntityTransitioned", &at, transitioned("e-1", "VERIFIED")))(t), 1, "the match")
 
 	row := e.wait(w.ID)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(row.MatchedEventID), "ev-2")
 	if row.ClosedAt == nil {
 		t.Fatal("no closedAt")
@@ -74,14 +75,14 @@ func TestTheSweepTimesWaitsOutAndCancelsThoseOfAgentsNoLongerActive(t *testing.T
 	}
 	e.expire(w.ID, 2*time.Hour)
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(w.ID).State, store.WaitTimedOut)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateTimedOut.String())
 	contains(t, e.pending(id), "timed out after 2h")
 
 	gone := e.agent("w-gone")
 	g := must(e.s.Create(e.ctx(), gone, decl("x", entityVerified(t, "e-1"), nil)))(t)
-	e.setAgent(gone, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
+	e.setAgent(gone, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(g.ID).State, store.WaitCancelled)
+	eq(t, e.wait(g.ID).State, apigen.AgentWaitStateCancelled.String())
 	if e.row(gone).PendingText != nil {
 		t.Fatalf("a cancel wakes nobody: %q", e.pending(gone))
 	}
@@ -148,13 +149,13 @@ func TestAnAgentHoldsAtMostEightOpenWaitsAndACancelIsIdempotent(t *testing.T) {
 
 	c1 := must(e.s.Cancel(e.ctx(), id, first.ID))(t)
 	c2 := must(e.s.Cancel(e.ctx(), id, first.ID))(t)
-	eq(t, c1.State, store.WaitCancelled)
+	eq(t, c1.State, apigen.AgentWaitStateCancelled.String())
 	eq(t, c2.ClosedAt.Equal(*c1.ClosedAt), true, "the second cancel changes nothing")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, first.ID)), 1, "one close announced")
 
 	must(e.s.Create(e.ctx(), id, decl("w", entityVerified(t, "e-1"), nil)))(t)
 	eq(t, len(must(e.s.List(e.ctx(), id, nil, nil))(t)), 9)
-	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)), 8)
+	eq(t, len(must(e.s.List(e.ctx(), id, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 8)
 }
 
 func TestOnlyTheAgentsOwnCredentialActsOnItsWaits(t *testing.T) {
@@ -236,7 +237,7 @@ func TestTheSubjectIsRecordedAndMovedByItsEvents(t *testing.T) {
 	id := e.agent("w-subject")
 	qid := "qits-ci-service-rr-41"
 	w := must(e.s.Create(e.ctx(), id, decl("rr", requestEnds(t, qid), nil)))(t)
-	eq(t, deref(w.SubjectKind), KindReleaseRequest)
+	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindReleaseRequest.String())
 	eq(t, deref(w.SubjectRef), qid)
 	eq(t, deref(w.TargetStates), `["FINALIZED","REJECTED"]`)
 	opened := e.bus.of(NameAgentWaitOpened, w.ID)
@@ -265,7 +266,7 @@ func TestTheSubjectIsRecordedAndMovedByItsEvents(t *testing.T) {
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
 	c := payloadOf[agentWaitClosed](t, closes[0].Payload)
-	eq(t, c.State, store.WaitMatched)
+	eq(t, c.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(c.MatchedEventID), "e-4")
 }
 
@@ -299,7 +300,7 @@ func TestBranchWaitsRecordTheirOwnScopesStep(t *testing.T) {
 	b := "ticket/qits-9"
 	whole := must(e.s.Create(e.ctx(), id, decl("whole", branchLive(t, b, ""), nil)))(t)
 	scoped := must(e.s.Create(e.ctx(), id, decl("scoped", branchLive(t, b, "repo-a"), nil)))(t)
-	eq(t, deref(whole.SubjectKind), KindBranch)
+	eq(t, deref(whole.SubjectKind), apigen.WaitSubjectKindBranch.String())
 	on := func(eid, repo, step, everywhere string) int {
 		return must(e.s.OnEvent(e.ctx(), eid, "BranchDeliveryChanged", nil, branchEvent(b, repo, step, everywhere)))(t)
 	}
@@ -313,7 +314,7 @@ func TestBranchWaitsRecordTheirOwnScopesStep(t *testing.T) {
 	eq(t, on("b-3", "repo-b", "JOINED", ""), 0)
 	eq(t, state(whole), "PUSHED", "no everywhere: the whole branch keeps its state")
 	eq(t, on("b-4", "repo-a", "LIVE", "LIVE"), 2)
-	eq(t, e.wait(whole.ID).State, store.WaitMatched)
+	eq(t, e.wait(whole.ID).State, apigen.AgentWaitStateMatched.String())
 	eq(t, state(whole), "LIVE")
 	eq(t, state(scoped), "LIVE")
 }
@@ -325,10 +326,10 @@ func TestACancelIsAnnouncedAndAnUnknownSubjectIsOther(t *testing.T) {
 	must(e.s.Cancel(e.ctx(), id, w.ID))(t)
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
-	eq(t, payloadOf[agentWaitClosed](t, closes[0].Payload).State, store.WaitCancelled)
+	eq(t, payloadOf[agentWaitClosed](t, closes[0].Payload).State, apigen.AgentWaitStateCancelled.String())
 
 	o := must(e.s.Create(e.ctx(), id, decl("rel", sel(t, "SCMRelease", group(exact("repositoryName", "x"))), nil)))(t)
-	eq(t, deref(o.SubjectKind), KindOther)
+	eq(t, deref(o.SubjectKind), apigen.WaitSubjectKindOther.String())
 	if o.SubjectRef != nil {
 		t.Fatalf("subjectRef %q", *o.SubjectRef)
 	}
@@ -406,7 +407,7 @@ func TestAnOtherWaitIsNeverLookedUp(t *testing.T) {
 	id := e.agent("w-never")
 	must(e.s.Create(e.ctx(), id, decl("rel", sel(t, "SCMRelease"), nil)))(t)
 	e.s.ResolveUnresolved(e.ctx())
-	eq(t, e.resolver.askedOfKind(KindOther), 0)
+	eq(t, e.resolver.askedOfKind(apigen.WaitSubjectKindOther.String()), 0)
 }
 
 func comment(entity, changedBy, author string) string {
@@ -435,7 +436,7 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-timer")
 	w := must(e.s.Create(e.ctx(), id, decl("look at the deploy", nil, minutes(60))))(t)
-	eq(t, deref(w.SubjectKind), KindTimer)
+	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindTimer.String())
 	if w.Selection != nil || w.EventName != nil {
 		t.Fatal("a timer has no selection and no event")
 	}
@@ -445,7 +446,7 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 	if opened.EventName != nil {
 		t.Fatal("eventName on a timer's Opened")
 	}
-	eq(t, opened.SubjectKind, KindTimer)
+	eq(t, opened.SubjectKind, apigen.WaitSubjectKindTimer.String())
 	b, _ := json.Marshal(opened)
 	if strings.Contains(string(b), "eventName") {
 		t.Fatalf("eventName written: %s", b)
@@ -463,7 +464,7 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 	eq(t, e.pending(id), `Your timer "look at the deploy" is up (set 60m ago).`)
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
-	eq(t, payloadOf[agentWaitClosed](t, closes[0].Payload).State, store.WaitTimedOut)
+	eq(t, payloadOf[agentWaitClosed](t, closes[0].Payload).State, apigen.AgentWaitStateTimedOut.String())
 	eq(t, e.reporter.last(t, *e.row(id).WorkID).Cause, CauseTimedOut)
 
 	_, err := e.s.Create(e.ctx(), id, decl("x", nil, nil))
@@ -494,7 +495,7 @@ func TestAnUnknownAgentHasNoWaitsToList(t *testing.T) {
 func TestOnlyAnActiveAgentDeclares(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-inactive")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
+	e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
 	_, err := e.s.Create(e.ctx(), id, decl("x", entityVerified(t, "e-1"), nil))
 	eq(t, status(err), 409)
 	_, err = e.s.Create(e.ctx(), uuid.New(), decl("x", entityVerified(t, "e-1"), nil))

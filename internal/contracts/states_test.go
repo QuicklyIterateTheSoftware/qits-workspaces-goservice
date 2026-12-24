@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
@@ -102,17 +103,17 @@ var stateSetups = map[string]stateSetup{
 	"a-project-with-no-agents-of-its-own-named-by-its-slug": seed(func(_ testing.TB, b *backend) { b.knowsTheTicket() }),
 	"an-agent-working-on-a-ticket-asked-for-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
 		b.knowsTheTicket()
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeQueued})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}),
 	"a-wrapper-repository-and-a-ticket-to-dispatch-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
 		b.knowsTheTicket()
-		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
+		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 	}),
 	"an-agent-working-on-a-ticket-that-is-dispatched-again-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
 		b.knowsTheTicket()
-		slot := b.slot(t, slotOf{repo: dispatchRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
-		b.agent(t, agentActive, &slot, store.AgentActive, store.RunRunning, bugTicket, dispatchRepo, time.Now())
+		slot := b.slot(t, slotOf{repo: dispatchRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
+		b.agent(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), bugTicket, dispatchRepo, time.Now())
 	}),
 	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
 		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})
@@ -134,7 +135,7 @@ var stateSetups = map[string]stateSetup{
 			AgentName:    ptr("developer"),
 			Surface:      ptr("project.agent"),
 			Description:  ptr("Standing developer agent"),
-			Harness:      store.HarnessClaude,
+			Harness:      apigen.AgentHarnessClaude.String(),
 			CreatedAt:    now,
 			QueuedAt:     &now,
 		})
@@ -142,7 +143,7 @@ var stateSetups = map[string]stateSetup{
 			t.Fatal(err)
 		}
 		a.WorkspaceID = &slot.ID
-		a.RunState = store.RunRunning
+		a.RunState = apigen.AgentRunStateRunning.String()
 		a.CommissionedTokenSubject = ptr(projectAgentSubject)
 		a.PlacedAt = &now
 		a.StartedAt = &now
@@ -152,10 +153,10 @@ var stateSetups = map[string]stateSetup{
 	// The ad-hoc agents of contractPerson (qits-4755).
 	"a-project-to-run-an-adhoc-agent-in": seed(func(t testing.TB, b *backend) { b.adhocWrapper() }),
 	"an-adhoc-agent-whose-lease-waits-for-its-claim": seed(func(t testing.TB, b *backend) {
-		b.adhocAgent(t, store.RuntimeQueued, leases.StateQueued)
+		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusQueued.String(), leases.StateQueued)
 	}),
 	"a-running-adhoc-agent": seed(func(t testing.TB, b *backend) {
-		slot := b.adhocAgent(t, store.RuntimeRunning, leases.StateRunning)
+		slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), leases.StateRunning)
 		b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
 		b.change(t, agentActive, func(a *store.AgentWorktree) {
 			a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
@@ -165,8 +166,10 @@ var stateSetups = map[string]stateSetup{
 		b.agents.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, DaemonVersion: imageVersion})
 	}),
 	"a-stopped-adhoc-agent": seed(func(t testing.TB, b *backend) {
-		b.adhocAgent(t, store.RuntimeStopped, "")
-		b.change(t, agentActive, func(a *store.AgentWorktree) { a.RunState, a.SessionID = store.RunStopped, ptr(sessionID) })
+		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
+		b.change(t, agentActive, func(a *store.AgentWorktree) {
+			a.RunState, a.SessionID = apigen.AgentRunStateStopped.String(), ptr(sessionID)
+		})
 	}),
 	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
@@ -175,13 +178,13 @@ var stateSetups = map[string]stateSetup{
 
 	"a-wrapper-repository-and-a-ticket-to-dispatch": seed(func(t testing.TB, b *backend) {
 		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
-		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued})
+		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 	}),
 	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-		b.byState(t, agentRemoved, &slot, store.AgentRemoved, store.RunStopped)
-		b.byState(t, agentObsolete, &slot, store.AgentObsolete, store.RunStopped)
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+		b.byState(t, agentRemoved, &slot, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String())
+		b.byState(t, agentObsolete, &slot, apigen.AgentStateObsolete.String(), apigen.AgentRunStateStopped.String())
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 		sha := "0123456789abcdef0123456789abcdef01234567"
 		if err := b.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentActive),
 			RepositoryID: releasedRepo, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: time.Now()}); err != nil {
@@ -189,14 +192,14 @@ var stateSetups = map[string]stateSetup{
 		}
 	}),
 	"an-agent-working-on-a-ticket": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeQueued})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}),
 	"a-project-with-workspace-slots-hosting-agents": seed(slotsHostingAgents),
 	"a-workspace-slot-hosting-agents":               seed(slotsHostingAgents),
 	"an-agent-whose-workspace-is-starting": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeProvisioning, leased: true})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusProvisioning.String(), leased: true})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 		b.openWait(t)
 		b.life.Service.Processes.Begin(slot)
 	}),
@@ -213,7 +216,7 @@ var stateSetups = map[string]stateSetup{
 		agentInARunningSlot(t, b)
 		raw, _ := base64.StdEncoding.DecodeString(onePixelPNG)
 		if _, err := b.q.InsertPromptAttachment(context.Background(), store.InsertPromptAttachmentParams{ID: attachmentID,
-			AgentID: uuid.MustParse(agentActive), MimeType: "image/png", Label: "Pasted image 1", Source: store.AttachmentPaste,
+			AgentID: uuid.MustParse(agentActive), MimeType: "image/png", Label: "Pasted image 1", Source: apigen.PromptAttachmentSourcePaste.String(),
 			Bytes: raw, CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
@@ -223,28 +226,28 @@ var stateSetups = map[string]stateSetup{
 		b.daemon.serve(agentInARunningSlot(t, b))
 	}),
 	"an-agent-in-the-middle-of-a-turn": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 		b.change(t, agentActive, func(a *store.AgentWorktree) { a.CommandID = ptr("contract-command-1") })
 		b.daemon.serve(slot)
 	}),
 	"an-agent-waiting-for-a-workspace-slot": seed(func(t testing.TB, b *backend) {
-		b.agent(t, agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
+		b.agent(t, agentQueued, nil, apigen.AgentStateActive.String(), apigen.AgentRunStateQueued.String(), improvement, wrapperRepo, time.Now())
 	}),
 	"a-stopped-workspace-slot": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String()})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}),
 	// A STOPPED agent holding its commissioned token, which a renewal replaces (qits-4742): the
 	// fake qits-idp mints tok-<agent id>, so the old id goes.
 	"an-agent-holding-a-commissioned-token": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunStopped)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String()})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateStopped.String())
 		b.exec(t, `update agent_worktree set commissioned_token_id = '00000000-0000-4000-8000-000000000024',
 			commissioned_token = 'qits_tok_contract-agent' where id = $1`, agentActive)
 	}),
 	"a-stopped-workspace-slot-with-no-agents": seed(func(t testing.TB, b *backend) {
-		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped})
+		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String()})
 	}),
 	"a-workspace-slot-with-its-daemon-connected": seed(func(t testing.TB, b *backend) {
 		b.connectDaemon(t, agentInARunningSlot(t, b))
@@ -258,18 +261,18 @@ var stateSetups = map[string]stateSetup{
 		})
 	}),
 	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeStopped, lease: leaseID})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String(), lease: leaseID})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}},
 	"a-workspace-slot-running-on-a-target": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-		b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotWorkspace, OwnerApp: lifecycle.OwnerApp,
 			OwnerRef: fmt.Sprint(slot), State: leases.StateRunning, TargetID: targetID, RequestedAt: time.Now()})
 		b.system.Ending = -1
 	}),
 	"a-workspace-slot-on-a-target-qits-system-has-named": seed(func(t testing.TB, b *backend) {
-		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
 		b.system.Snapshot(func(s *lt.System) { s.Targets = []leases.Target{{ID: targetID, Name: "contract-node"}} })
 		b.life.Service.ReconcileLogins(context.Background())
 	}),
@@ -280,16 +283,16 @@ var stateSetups = map[string]stateSetup{
 	// The reads (qits-3347).
 	"a-project-with-workspaces-bound-to-work-items": seed(boundToWorkItems),
 	"a-repository-with-workspace-history": seed(func(t testing.TB, b *backend) {
-		b.row(t, row{repo: historyRepo, label: "ticket-invoice-totals-are-off-by-one-cent", status: store.WorkspaceIntegrated,
+		b.row(t, row{repo: historyRepo, label: "ticket-invoice-totals-are-off-by-one-cent", status: apigen.WorkspaceStatusIntegrated.String(),
 			preamble: ptr("Fix the rounding in the invoice totals."), result: ptr("Rounded each line before summing; integrated."),
 			resolved: true})
 	}),
 	"a-resolved-workspace-slot-with-an-archived-agent-session": seed(func(t testing.TB, b *backend) {
-		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: store.WorkspaceAbandoned,
+		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: apigen.WorkspaceStatusAbandoned.String(),
 			result: ptr("Removed: its last agent was removed (qits-1152, D2)."), resolved: true})
 		b.life.Agent(t, uuid.MustParse(agentActive), slot, entity, false)
 		b.exec(t, `update agent_worktree set state = $2, run_state = $3, removed_at = now() where id = $1`,
-			agentActive, store.AgentRemoved, store.RunStopped)
+			agentActive, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String())
 		branch := "ticket/" + entity
 		turn := func(typ, text, at string) string {
 			return `{"type":"` + typ + `","gitBranch":"` + branch + `","timestamp":"` + at + `","message":{"content":"` + text + `"}}`
@@ -301,9 +304,9 @@ var stateSetups = map[string]stateSetup{
 		}
 	}),
 	"an-agent-owning-a-released-branch": seed(func(t testing.TB, b *backend) {
-		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: store.WorkspaceActive, runtime: store.RuntimeQueued})
+		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: apigen.WorkspaceStatusActive.String(), runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 		b.readAgent(t, readAgent{id: agentActive, workID: bugTicket.id, entity: entity, branch: "ticket/" + entity,
-			state: store.AgentActive, entityStatus: "VERIFIED", workspace: slot})
+			state: apigen.AgentStateActive.String(), entityStatus: "VERIFIED", workspace: slot})
 	}),
 	"repositories-with-merged-branches": seed(func(t testing.TB, b *backend) {
 		b.bares.Register(sweptRepo, bt.Origin(t, "contract-service"))
@@ -341,11 +344,11 @@ var stateSetups = map[string]stateSetup{
 	// subject looked up at the declaration.
 	"a-project-agent-declaring-a-wait-on-a-branch-in-a-release-request": seed(func(t testing.TB, b *backend) {
 		projectAgentWait(t, b, false)
-		b.lookups.add(waits.KindBranch, projectBranch, waits.Resolved{Branch: deliveredTo("JOINED")})
+		b.lookups.add(apigen.WaitSubjectKindBranch.String(), projectBranch, waits.Resolved{Branch: deliveredTo("JOINED")})
 	}),
 	"a-project-agent-declaring-a-wait-on-a-live-branch": seed(func(t testing.TB, b *backend) {
 		projectAgentWait(t, b, false)
-		b.lookups.add(waits.KindBranch, projectBranch, waits.Resolved{Branch: deliveredTo("LIVE")})
+		b.lookups.add(apigen.WaitSubjectKindBranch.String(), projectBranch, waits.Resolved{Branch: deliveredTo("LIVE")})
 	}),
 	"an-agent-declaring-a-wait-on-a-pending-release-request":   seed(func(t testing.TB, b *backend) { requestIn(t, b, "PENDING") }),
 	"an-agent-declaring-a-wait-on-a-rejected-release-request":  seed(func(t testing.TB, b *backend) { requestIn(t, b, "REJECTED") }),
@@ -384,7 +387,7 @@ func aRunningDesk(t testing.TB, b *backend) {
 	if _, err := b.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{
 		ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract"),
 		AgentName: ptr("desk"), Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr(projectID),
-		SessionID: ptr(sessionID), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: time.Now(),
+		SessionID: ptr(sessionID), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +416,7 @@ func (b *backend) slot(t testing.TB, s slotOf) int64 {
 			leaseID, targetID, w.ID)
 	case s.lease != "":
 		b.exec(t, "update workspace set lease_id = $1 where id = $2", s.lease, w.ID)
-	case s.runtime == store.RuntimeQueued && s.repo == waitingRepo:
+	case s.runtime == apigen.WorkspaceRuntimeStatusQueued.String() && s.repo == waitingRepo:
 		b.exec(t, "update workspace set lease_id = $1 where id = $2", uuid.New(), w.ID)
 	}
 	if !s.unlisted {
@@ -437,25 +440,25 @@ func (b *backend) agent(t testing.TB, id string, slot *int64, state, run string,
 		ticket = &it.id
 	}
 	status := "VERIFIED"
-	if state == store.AgentActive {
+	if state == apigen.AgentStateActive.String() {
 		status = "IMPLEMENTING"
 	}
 	refs := `["refs/heads/` + branch + `","refs/heads/` + branch + `-*"]`
 	a, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(id), RepositoryID: repository,
-		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: store.HarnessClaude,
+		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(),
 		EntityTitle: &it.title, EntityStatus: &status, EntityBlocked: ptr(false), GitRefs: &refs, CreatedAt: created})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
 	a.WorkspaceID, a.State, a.RunState, a.CommissionedTokenSubject, a.LastActivityAt = slot, state, run, ptr(contractCaller), &now
-	if state != store.AgentActive {
+	if state != apigen.AgentStateActive.String() {
 		a.ObsoleteAt = &now
 	}
-	if state == store.AgentRemoved {
+	if state == apigen.AgentStateRemoved.String() {
 		a.RemovedAt = &now
 	}
-	if run == store.RunQueued {
+	if run == apigen.AgentRunStateQueued.String() {
 		a.QueuedAt = &created
 	}
 	b.update(t, a)
@@ -480,7 +483,7 @@ func (b *backend) change(t testing.TB, id string, fn func(a *store.AgentWorktree
 
 // byState is an agent of the bug ticket, created a minute earlier per state ordinal.
 func (b *backend) byState(t testing.TB, id string, slot *int64, state, run string) {
-	ordinal := map[string]int{store.AgentActive: 0, store.AgentObsolete: 1, store.AgentRemoved: 2}[state]
+	ordinal := map[string]int{apigen.AgentStateActive.String(): 0, apigen.AgentStateObsolete.String(): 1, apigen.AgentStateRemoved.String(): 2}[state]
 	b.agent(t, id, slot, state, run, bugTicket, wrapperRepo, time.Now().Add(-time.Duration(ordinal)*time.Minute))
 }
 
@@ -530,17 +533,17 @@ func (b *backend) openWait(t testing.TB) {
 }
 
 func slotsHostingAgents(t testing.TB, b *backend) {
-	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
+	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
 	// Each created as it is written, so newest first is the reverse order.
-	b.agent(t, agentEpic, &slot, store.AgentActive, store.RunStopped, epic, wrapperRepo, time.Now())
-	b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	b.agent(t, agentEpic, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateStopped.String(), epic, wrapperRepo, time.Now())
+	b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	b.openWait(t)
-	b.agent(t, agentQueued, nil, store.AgentActive, store.RunQueued, improvement, wrapperRepo, time.Now())
+	b.agent(t, agentQueued, nil, apigen.AgentStateActive.String(), apigen.AgentRunStateQueued.String(), improvement, wrapperRepo, time.Now())
 }
 
 func agentInARunningSlot(t testing.TB, b *backend) int64 {
-	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: store.RuntimeRunning, leased: true})
-	b.byState(t, agentActive, &slot, store.AgentActive, store.RunRunning)
+	slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+	b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	b.change(t, agentActive, func(a *store.AgentWorktree) { a.StartedWorkspaceID = &slot })
 	return slot
 }
@@ -551,9 +554,9 @@ const rrTargets = `["FINALIZED","REJECTED","FAILED","WITHDRAWN","OBSOLETE"]`
 
 func agentsNeedingAttention(t testing.TB, b *backend) {
 	now := time.Now()
-	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 	at := func(id string, it item, age int) {
-		b.agent(t, id, &slot, store.AgentActive, store.RunRunning, it, attentionRepo, now.Add(-time.Duration(age)*time.Minute))
+		b.agent(t, id, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), it, attentionRepo, now.Add(-time.Duration(age)*time.Minute))
 	}
 	at("00000000-0000-4000-8000-0000000000a6", bugTicket, 1)
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b2", agent: "00000000-0000-4000-8000-0000000000a6",
@@ -596,10 +599,10 @@ func agentsNeedingAttention(t testing.TB, b *backend) {
 
 func agentOverdueOnARequest(t testing.TB, b *backend) {
 	now := time.Now()
-	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: store.RuntimeQueued})
+	slot := b.slot(t, slotOf{repo: attentionRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 	id := "00000000-0000-4000-8000-0000000000b7"
 	overdueRR := "00000000-0000-4000-8000-0000000000ba"
-	b.agent(t, id, &slot, store.AgentActive, store.RunRunning, maintenance, attentionRepo, now.Add(-time.Minute))
+	b.agent(t, id, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), maintenance, attentionRepo, now.Add(-time.Minute))
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b8", agent: id, label: "release request contract-qits-rr-369 to end",
 		event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: overdueRR, kind: "RELEASE_REQUEST", targets: rrTargets,
 		state: ptr("RELEASED"), stateAt: ptr(now.Add(-(3*time.Hour + 5*time.Minute + 5*time.Second))), created: now.Add(-4 * time.Hour),
@@ -614,18 +617,18 @@ func agentsStartingUp(t testing.TB, b *backend) {
 	now := time.Now()
 	// A lease of this service waits, so the queued agent is offered no new slot. Java leaves it out
 	// of the state's write order.
-	b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: store.RuntimeQueued, unlisted: true})
-	provisioning := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-1", runtime: store.RuntimeProvisioning})
+	b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String(), unlisted: true})
+	provisioning := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-1", runtime: apigen.WorkspaceRuntimeStatusProvisioning.String()})
 	b.exec(t, "update workspace set runtime_error = 'pulling the workspace image' where id = $1", provisioning)
-	running := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-2", runtime: store.RuntimeRunning})
+	running := b.slot(t, slotOf{repo: startupRepo, label: "ws-contract-2", runtime: apigen.WorkspaceRuntimeStatusRunning.String()})
 	up := func(id string, slot *int64, run string, it item, age int) {
-		b.agent(t, id, slot, store.AgentActive, run, it, startupRepo, now.Add(-time.Duration(age)*time.Minute))
+		b.agent(t, id, slot, apigen.AgentStateActive.String(), run, it, startupRepo, now.Add(-time.Duration(age)*time.Minute))
 	}
-	up("00000000-0000-4000-8000-0000000000ab", nil, store.RunQueued, improvement, 1)
+	up("00000000-0000-4000-8000-0000000000ab", nil, apigen.AgentRunStateQueued.String(), improvement, 1)
 	b.change(t, "00000000-0000-4000-8000-0000000000ab", func(a *store.AgentWorktree) { a.QueuedAt = ptr(now.Add(-time.Minute)) })
-	up("00000000-0000-4000-8000-0000000000ac", &provisioning, store.RunRunning, epic, 2)
+	up("00000000-0000-4000-8000-0000000000ac", &provisioning, apigen.AgentRunStateRunning.String(), epic, 2)
 	b.change(t, "00000000-0000-4000-8000-0000000000ac", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-110 * time.Second)) })
-	up("00000000-0000-4000-8000-0000000000ad", &running, store.RunRunning, bugTicket, 3)
+	up("00000000-0000-4000-8000-0000000000ad", &running, apigen.AgentRunStateRunning.String(), bugTicket, 3)
 	b.change(t, "00000000-0000-4000-8000-0000000000ad", func(a *store.AgentWorktree) { a.PlacedAt = ptr(now.Add(-170 * time.Second)) })
 	for i, id := range []string{"00000000-0000-4000-8000-0000000000ae", "00000000-0000-4000-8000-0000000000af"} {
 		age := 4 + i
@@ -633,7 +636,7 @@ func agentsStartingUp(t testing.TB, b *backend) {
 		if i == 1 {
 			it = task
 		}
-		up(id, &running, store.RunRunning, it, age)
+		up(id, &running, apigen.AgentRunStateRunning.String(), it, age)
 		b.change(t, id, func(a *store.AgentWorktree) {
 			placed := now.Add(-(time.Duration(age)*time.Minute - 10*time.Second))
 			a.PlacedAt, a.StartedAt, a.StartedWorkspaceID = &placed, ptr(placed.Add(5*time.Second)), &running
@@ -669,7 +672,7 @@ func (b *backend) row(t testing.TB, r row) int64 {
 		resolved = ptr(time.Now())
 	}
 	if r.runtime == "" {
-		r.runtime = store.RuntimeStopped
+		r.runtime = apigen.WorkspaceRuntimeStatusStopped.String()
 	}
 	b.exec(t, `update workspace set workspace_id = $1, status = $2, runtime_status = $3, preamble = $4, result = $5,
 		resolved_at = $6 where id = $7`, r.label, r.status, r.runtime, r.preamble, r.result, resolved, w.ID)
@@ -698,7 +701,7 @@ func (b *backend) readAgent(t testing.TB, a readAgent) {
 		status = &a.entityStatus
 	}
 	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(a.id), RepositoryID: wrapperRepo,
-		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: store.HarnessClaude, EntityStatus: status,
+		WorkID: &a.workID, EntityID: &a.entity, WrapperBranch: &a.branch, Harness: apigen.AgentHarnessClaude.String(), EntityStatus: status,
 		CreatedAt: a.created}); err != nil {
 		t.Fatal(err)
 	}
@@ -717,20 +720,20 @@ func boundToWorkItems(t testing.TB, b *backend) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	bugBranch := "ticket/invoice-totals-are-off-by-one-cent"
 	for i, w := range []struct{ workID, entity, branch, state, runtime string }{
-		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentRemoved, store.RuntimeStopped},
-		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentObsolete, store.RuntimeStopped},
-		{epic.id, epic.qualified, "epic/export-invoices-for-the-accountants", store.AgentActive, store.RuntimeRunning},
-		{feature.id, feature.qualified, "feature/pdf-export", store.AgentActive, store.RuntimeStopped},
-		{task.id, task.qualified, "task/download-button-on-the-invoice-list", store.AgentActive, store.RuntimeRunning},
-		{bugTicket.id, bugTicket.qualified, bugBranch, store.AgentActive, store.RuntimeRunning},
+		{bugTicket.id, bugTicket.qualified, bugBranch, apigen.AgentStateRemoved.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{bugTicket.id, bugTicket.qualified, bugBranch, apigen.AgentStateObsolete.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{epic.id, epic.qualified, "epic/export-invoices-for-the-accountants", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
+		{feature.id, feature.qualified, "feature/pdf-export", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusStopped.String()},
+		{task.id, task.qualified, "task/download-button-on-the-invoice-list", apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
+		{bugTicket.id, bugTicket.qualified, bugBranch, apigen.AgentStateActive.String(), apigen.WorkspaceRuntimeStatusRunning.String()},
 	} {
 		label := regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(w.branch, "-")
-		id := b.row(t, row{repo: wrapperRepo, label: label, status: store.WorkspaceActive, runtime: w.runtime})
+		id := b.row(t, row{repo: wrapperRepo, label: label, status: apigen.WorkspaceStatusActive.String(), runtime: w.runtime})
 		b.readAgent(t, readAgent{workID: w.workID, entity: w.entity, branch: w.branch, state: w.state, workspace: id,
 			created: base.Add(time.Duration(i) * time.Minute)})
 	}
 	// A hand-made workspace bound to nothing: in no list.
-	b.row(t, row{repo: wrapperRepo, label: "hand-made", status: store.WorkspaceActive})
+	b.row(t, row{repo: wrapperRepo, label: "hand-made", status: apigen.WorkspaceStatusActive.String()})
 }
 
 // --- the waits -----------------------------------------------------------------------------------
@@ -742,7 +745,7 @@ func (b *backend) waitingAgent(t testing.TB) {
 	id := uuid.MustParse(agentActive)
 	wid, br := "w-wait-access-"+id.String(), "ticket/w-wait-access"
 	if _, err := b.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: wrapperRepo,
-		WorkID: &wid, WrapperBranch: &br, Harness: store.HarnessClaude,
+		WorkID: &wid, WrapperBranch: &br, Harness: apigen.AgentHarnessClaude.String(),
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -785,7 +788,7 @@ func projectAgentWait(t testing.TB, b *backend, open bool) {
 	b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(projectWaitID), ProjectAgentSubject: ptr(projectAgentSubject),
 		ProjectAgentProjectID: ptr(uuid.MustParse(projectAgentProject)), WorkID: ptr(uuid.MustParse(projectWorkID)),
 		WorkQualifiedID: ptr(projectWork), WaiterSubject: ptr(projectAgentSubject), Label: "release-request " + releaseRequestID,
-		Selection: &sel, EventName: ptr("ReleaseRequestStateChanged"), SubjectKind: ptr(waits.KindReleaseRequest),
+		Selection: &sel, EventName: ptr("ReleaseRequestStateChanged"), SubjectKind: ptr(apigen.WaitSubjectKindReleaseRequest.String()),
 		SubjectRef: ptr(releaseRequestID), TargetStates: ptr(`["FINALIZED"]`)})
 }
 
@@ -799,7 +802,7 @@ func deliveredTo(step string) *waits.Branch {
 // requestIn: the waiting agent, and the release request in state.
 func requestIn(t testing.TB, b *backend, state string) {
 	b.waitingAgent(t)
-	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{
+	b.lookups.add(apigen.WaitSubjectKindReleaseRequest.String(), releaseRequestQualified, waits.Resolved{
 		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
 }
 
@@ -826,7 +829,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	now := time.Now()
 	if _, err := b.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.MustParse(agentActive), WorkspaceID: &w.ID,
 		RepositoryID: adhocRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract-qits"), AgentName: ptr("fox"),
-		WrapperBranch: ptr("external/fox"), Harness: store.HarnessClaude, CreatedAt: now, PlacedAt: &now}); err != nil {
+		WrapperBranch: ptr("external/fox"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	return w.ID

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -37,7 +38,7 @@ func TestWaitDeliveryQueries(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 
-	wait.State, wait.ClosedAt = store.WaitMatched, ptr(at(6))
+	wait.State, wait.ClosedAt = apigen.AgentWaitStateMatched.String(), ptr(at(6))
 	_, err = q.UpdateWait(ctx, waitUpdate(wait))
 	must(t, "close", err)
 	for _, c := range []struct {

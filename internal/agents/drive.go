@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -18,7 +19,7 @@ func (s *Service) driveRunning(ctx context.Context) {
 		return
 	}
 	for _, a := range placed {
-		if a.RunState == store.RunRunning {
+		if a.RunState == apigen.AgentRunStateRunning.String() {
 			s.drive(ctx, a)
 		}
 	}
@@ -33,7 +34,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 	if isAdhoc(a) && !s.driveAdhoc(ctx, a, w) {
 		return
 	}
-	if w == nil || w.Status != store.WorkspaceActive {
+	if w == nil || w.Status != apigen.WorkspaceStatusActive.String() {
 		s.requeueGone(ctx, a)
 		return
 	}
@@ -44,7 +45,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		}
 		return
 	}
-	if w.RuntimeStatus == store.RuntimeFailed {
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 		if !mayHoldWorktree(a, w.ID) {
 			s.requeueFromFailed(ctx, a, *w)
 			return
@@ -101,7 +102,7 @@ func (s *Service) requeueGone(ctx context.Context, a store.AgentWorktree) {
 			return err
 		}
 		row.WorkspaceID = nil
-		row.RunState = store.RunQueued
+		row.RunState = apigen.AgentRunStateQueued.String()
 		unplaced(&row)
 		row.QueuedAt = ptr(s.now())
 		return update(ctx, q, row)
@@ -141,10 +142,10 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 		row.WorkspaceID = nil
 		unplaced(&row)
 		if !alwaysPlaced(row) && limit > 0 && times >= limit {
-			row.RunState = store.RunStopped
+			row.RunState = apigen.AgentRunStateStopped.String()
 			row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		} else {
-			row.RunState = store.RunQueued
+			row.RunState = apigen.AgentRunStateQueued.String()
 			row.QueuedAt = ptr(s.now())
 			if alwaysPlaced(row) && limit > 0 && times >= limit {
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
@@ -152,7 +153,7 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = times, &cause, &slots
 			}
 		}
-		inPlace = row.RunState == store.RunQueued && s.keptFor(row, w)
+		inPlace = row.RunState == apigen.AgentRunStateQueued.String() && s.keptFor(row, w)
 		taken = true
 		return update(ctx, q, row)
 	})
@@ -200,7 +201,7 @@ func (s *Service) stopForProvisionFailures(ctx context.Context, a store.AgentWor
 		"); slots tried: " + describeSlots(slots) + ". The agent is stopped rather than queued for another workspace: " +
 		"fix the cause, then restart the agent or dispatch the item again."
 	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
-	s.audit(a, "stopped", provisionFailedBy, a.RunState, store.RunStopped)
+	s.audit(a, "stopped", provisionFailedBy, a.RunState, apigen.AgentRunStateStopped.String())
 	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
 		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	s.recordRefusal(ctx, w.ID, a, reason)
@@ -503,7 +504,7 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 	if err != nil || w == nil || s.daemonLive(w.ID) {
 		return
 	}
-	if w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed {
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 		// At once, as Java does: the answer shows the slot asked for.
 		s.startQuietly(ctx, w.ID)
 	}
@@ -512,14 +513,14 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 // parked: a RUNNING agent whose slot stopped or failed under it, with no
 // daemon there, waits for a turn or a restart to bring that slot up.
 func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
-	if a.RunState != store.RunRunning || a.WorkspaceID == nil || isAdhoc(a) {
+	if a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil || isAdhoc(a) {
 		return false
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
 	if err != nil || w == nil || s.daemonLive(w.ID) {
 		return false
 	}
-	return w.RuntimeStatus == store.RuntimeStopped || w.RuntimeStatus == store.RuntimeFailed
+	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 }
 
 // startSlotForTurn: a slot with no daemon, whose RUNNING agent has a turn to
@@ -528,13 +529,13 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // arrives (qits-4237); a standing agent (qits-4213) and a project agent restart
 // their slot regardless.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
-	stopped := w.RuntimeStatus == store.RuntimeStopped && w.LeaseID == nil
-	if isAdhoc(a) || (!stopped && w.RuntimeStatus != store.RuntimeFailed) {
+	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
+	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
 		return
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)
 	if err != nil || !found || halted(fresh) || !sameInt(fresh.WorkspaceID, &w.ID) ||
-		fresh.RunState != store.RunRunning || (fresh.PendingText == nil && !alwaysPlaced(fresh)) {
+		fresh.RunState != apigen.AgentRunStateRunning.String() || (fresh.PendingText == nil && !alwaysPlaced(fresh)) {
 		return
 	}
 	if !s.askSlotStart(w.ID) {
@@ -576,7 +577,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 	}
 	forgot := false
 	for _, a := range live {
-		if a.RunState != store.RunRunning {
+		if a.RunState != apigen.AgentRunStateRunning.String() {
 			continue
 		}
 		forgot = true

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const otherEvent = "LookbackTestOtherHappened"
@@ -47,7 +47,7 @@ func TestAWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
 	e.recent.add("ev-later", "ReleaseRequestStepChanged", failedAt.Add(5*time.Second), runPayload(other, "RUNNING"))
 
 	w := must(e.s.Create(e.ctx(), id, decl("run-1 failed", failedRun(t, run), hours(1))))(t)
-	eq(t, w.State, store.WaitMatched)
+	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(w.MatchedEventID), "ev-failed")
 	contains(t, e.pending(id), `"run-1 failed" matched: ReleaseRequestStepChanged`)
 	eq(t, w.CreatedAt.Sub(e.recent.askedAt[0]), 15*time.Minute, "asked from the look-back")
@@ -59,11 +59,11 @@ func TestAnEventOlderThanTheLookbackDoesNotFireTheWait(t *testing.T) {
 	run := "run-2-" + uuid.NewString()
 	e.recent.add("ev-old", "ReleaseRequestStepChanged", time.Now().Add(-16*time.Minute), runPayload(run, "FAILED"))
 	w := must(e.s.Create(e.ctx(), id, decl("", failedRun(t, run), hours(1))))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, e.pending(id), "")
 	now := time.Now()
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev-new", "ReleaseRequestStepChanged", &now, runPayload(run, "FAILED")))(t), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestADeskWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
@@ -71,7 +71,7 @@ func TestADeskWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
 	run := "run-3-" + uuid.NewString()
 	e.recent.add("ev-desk", "ReleaseRequestStepChanged", time.Now().Add(-10*time.Second), runPayload(run, "FAILED"))
 	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("run-3 failed", failedRun(t, run), nil), ""))(t)
-	eq(t, w.State, store.WaitMatched)
+	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(w.MatchedEventID), "ev-desk")
 }
 
@@ -79,7 +79,7 @@ func TestALogThatCannotBeReadLeavesTheWaitOpen(t *testing.T) {
 	e := newEnv(t)
 	e.recent.failure = errors.New("qits-events answered 503")
 	w := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", failedRun(t, "run-4"), nil)))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 }
 
 func TestARequestThatMovedOnFromItsEndStateDoesNotFireTheWait(t *testing.T) {
@@ -91,9 +91,9 @@ func TestARequestThatMovedOnFromItsEndStateDoesNotFireTheWait(t *testing.T) {
 	e.recent.add("rr-pending", "ReleaseRequestStateChanged", now.Add(-30*time.Second), requestPayload(request, "PENDING"))
 	a := must(e.s.Create(e.ctx(), id, decl("", requestFinals(t, request), hours(1))))(t)
 	d := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", requestFinals(t, request), nil), ""))(t)
-	eq(t, deref(a.SubjectKind), KindReleaseRequest)
-	eq(t, a.State, store.WaitOpen)
-	eq(t, d.State, store.WaitOpen)
+	eq(t, deref(a.SubjectKind), apigen.WaitSubjectKindReleaseRequest.String())
+	eq(t, a.State, apigen.AgentWaitStateOpen.String())
+	eq(t, d.State, apigen.AgentWaitStateOpen.String())
 	eq(t, e.pending(id), "")
 }
 
@@ -109,7 +109,7 @@ func TestTheLatestEventFindsTheSubjectByTheIdItsLookupResolved(t *testing.T) {
 	byUUID := sel(t, "ReleaseRequestStateChanged", group(exact("releaseRequestId", rid), exact("state", "FAILED")))
 	w := must(e.s.Create(e.ctx(), id, decl("", byUUID, hours(1))))(t)
 	eq(t, deref(w.SubjectQualifiedID), request)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 }
 
 // A wait an older version looked up holds its request's UUID, which this version neither reads nor
@@ -133,8 +133,8 @@ func TestAWaitWithItsRequestsUUIDKeepsIt(t *testing.T) {
 	eq(t, deref(e.wait(byUUID.ID).SubjectState), "RELEASED")
 	must(e.s.OnEvent(e.ctx(), "o-2", "ReleaseRequestStateChanged", &now,
 		`{"releaseRequestId":"`+rid+`","releaseRequestQualifiedId":"`+request+`","state":"FINALIZED"}`))(t)
-	eq(t, e.wait(byName.ID).State, store.WaitMatched)
-	eq(t, e.wait(byUUID.ID).State, store.WaitMatched)
+	eq(t, e.wait(byName.ID).State, apigen.AgentWaitStateMatched.String())
+	eq(t, e.wait(byUUID.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func commentOn(entity string) string { return `{"entityId":"` + entity + `"}` }
@@ -147,13 +147,13 @@ func TestACommentFromBeforeTheWaitDoesNotFireIt(t *testing.T) {
 	s := sel(t, EntityCommented, group(exact("entityId", entity)))
 	a := must(e.s.Create(e.ctx(), id, decl("", s, hours(1))))(t)
 	d := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", s, nil), ""))(t)
-	eq(t, deref(a.SubjectKind), KindComments)
-	eq(t, a.State, store.WaitOpen)
-	eq(t, d.State, store.WaitOpen)
+	eq(t, deref(a.SubjectKind), apigen.WaitSubjectKindComments.String())
+	eq(t, a.State, apigen.AgentWaitStateOpen.String())
+	eq(t, d.State, apigen.AgentWaitStateOpen.String())
 	now := time.Now()
 	eq(t, must(e.s.OnEvent(e.ctx(), "c-new", EntityCommented, &now, commentOn(entity)))(t), 2)
-	eq(t, e.wait(a.ID).State, store.WaitMatched)
-	eq(t, e.wait(d.ID).State, store.WaitMatched)
+	eq(t, e.wait(a.ID).State, apigen.AgentWaitStateMatched.String())
+	eq(t, e.wait(d.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestALookedBackCommentFiresOnlyTheWaitsThatDidNotWriteIt(t *testing.T) {
@@ -167,9 +167,9 @@ func TestALookedBackCommentFiresOnlyTheWaitsThatDidNotWriteIt(t *testing.T) {
 	s := sel(t, EntityCommented, group(exact("entityId", entity)))
 	a := must(e.s.Create(e.ctx(), id, decl("", s, hours(1))))(t)
 	d := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", s, nil), desk))(t)
-	eq(t, a.State, store.WaitMatched)
+	eq(t, a.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(a.MatchedEventID), "c-desk")
-	eq(t, d.State, store.WaitMatched)
+	eq(t, d.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(d.MatchedEventID), "c-agent")
 }
 
@@ -180,7 +180,7 @@ func TestTheWaitersOwnLookedBackCommentLeavesItsWaitOpen(t *testing.T) {
 	e.recent.add("c-own", EntityCommented, time.Now().Add(5*time.Second),
 		`{"entityId":"`+entity+`","changedBy":"tok-workspace-agent-`+id.String()+`"}`)
 	w := must(e.s.Create(e.ctx(), id, decl("", sel(t, EntityCommented, group(exact("entityId", entity))), hours(1))))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, e.pending(id), "")
 }
 
@@ -191,8 +191,8 @@ func TestASelectionNamingNoSubjectReplaysNothingOlderThanTheWait(t *testing.T) {
 		`{"releaseRequestQualifiedId":"qits-x-rr-any","state":"`+state+`"}`)
 	w := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", sel(t, "ReleaseRequestStateChanged",
 		group(exact("state", state))), hours(1))))(t)
-	eq(t, deref(w.SubjectKind), KindOther)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindOther.String())
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 }
 
 func TestARunsLatestEarlierEventFiresTheWaitAtOnce(t *testing.T) {
@@ -203,9 +203,9 @@ func TestARunsLatestEarlierEventFiresTheWaitAtOnce(t *testing.T) {
 	e.recent.add("r-failed", "ReleaseRequestStepChanged", now.Add(-60*time.Second), runPayload(run, "FAILED"))
 	a := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", failedRun(t, run), hours(1))))(t)
 	d := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", failedRun(t, run), nil), ""))(t)
-	eq(t, a.State, store.WaitMatched)
+	eq(t, a.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(a.MatchedEventID), "r-failed")
-	eq(t, d.State, store.WaitMatched)
+	eq(t, d.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(d.MatchedEventID), "r-failed")
 }
 
@@ -216,7 +216,7 @@ func TestADeliveredEventOlderThanTheWaitDoesNotMatchIt(t *testing.T) {
 	w := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", sel(t, otherEvent, group(exact("key", key))), hours(1))))(t)
 	created := e.wait(w.ID).CreatedAt
 	eq(t, must(e.s.OnEvent(e.ctx(), "o-old", otherEvent, tp(created.Add(-time.Second)), p))(t), 0)
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	eq(t, must(e.s.OnEvent(e.ctx(), "o-new", otherEvent, &created, p))(t), 1)
 	eq(t, deref(e.wait(w.ID).MatchedEventID), "o-new")
 }
@@ -227,7 +227,7 @@ func TestADeliveredEventAfterTheWaitMatchesIt(t *testing.T) {
 	w := must(e.s.Create(e.ctx(), e.agent("w-lb"), decl("", sel(t, otherEvent, group(exact("key", key))), hours(1))))(t)
 	eq(t, must(e.s.OnEvent(e.ctx(), "o-after", otherEvent, tp(e.wait(w.ID).CreatedAt.Add(time.Second)),
 		`{"key":"`+key+`"}`))(t), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestAnEventWithinTheWaitsOwnMicrosecondIsNotBeforeIt(t *testing.T) {

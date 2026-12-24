@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -22,7 +23,7 @@ func (s *apiServer) adhocAgent(t *testing.T) uuid.UUID {
 	}
 	a, err := s.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &slot.ID, RepositoryID: lifecycletest.RepoID,
 		ProjectID: ptr(lifecycletest.ProjectID), ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
-		Harness: store.HarnessClaude, CreatedAt: now, PlacedAt: &now})
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now})
 	if err != nil {
 		t.Fatal(err)
 	}

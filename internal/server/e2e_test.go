@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -100,14 +101,14 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 		TechnicalProcessID string
 	}
 	_ = json.Unmarshal(body, &started)
-	if started.Workspace.RuntimeStatus != store.RuntimeQueued || started.TechnicalProcessID == "" {
+	if started.Workspace.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || started.TechnicalProcessID == "" {
 		t.Fatalf("ensure-container: %s", body)
 	}
 
 	lease := env.System.Last()
 	env.System.Set(lease.ID, leases.StateRunning, func(l *leases.Lease) { l.TargetID = uuid.NewString() })
 	env.Service.ReconcileLeases(t.Context())
-	if got := get(w.ID); got.RuntimeStatus != store.RuntimeProvisioning {
+	if got := get(w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 		t.Fatalf("lease running, no daemon yet: %+v", got)
 	}
 
@@ -123,7 +124,7 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 		Text: daemonproto.S("Cloning into '/workspace/invoices'...\nchecked out main\n")})
 	daemon.Send(t, daemonproto.Provisioned{WorkspaceID: daemonproto.S("ws-" + id), Head: daemonproto.S("abc123")})
 
-	eventually(t, "RUNNING", func() bool { return get(w.ID).RuntimeStatus == store.RuntimeRunning })
+	eventually(t, "RUNNING", func() bool { return get(w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	eventually(t, "WorkspaceStarted", func() bool {
 		for _, e := range env.Bus.Snapshot() {
 			if e.Name == "WorkspaceStarted" {
@@ -154,7 +155,7 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 
 	daemon.Close()
 	eventually(t, "the daemon gone", func() bool { return get(w.ID).DaemonConnectedAt == nil })
-	if got := get(w.ID); got.RuntimeStatus != store.RuntimeRunning {
+	if got := get(w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		t.Fatalf("a daemon disconnect changed the row: %+v", got)
 	}
 
@@ -193,7 +194,7 @@ func TestRecreateAsksTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.RuntimeStatus = store.RuntimeRunning
+	w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
 	env.Row(t, w)
 	agent := env.Agent(t, uuid.New(), w.ID, "contract-00000001-9", true)
 	asked := make(chan string, 4)

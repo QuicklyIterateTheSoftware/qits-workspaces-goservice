@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -51,13 +52,13 @@ func TestAReleasedBranchMakesAVerifiedItemsAgentObsoleteAndTheSweepRemovesItOnce
 		t.Fatalf("AgentObsolete %v", o)
 	}
 	e.pass()
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("removed while recently active")
 	}
 	e.idleLongAgo(id)
 	e.pass()
 	row := e.row(id)
-	if row.State != store.AgentRemoved || row.RemovedAt == nil {
+	if row.State != apigen.AgentStateRemoved.String() || row.RemovedAt == nil {
 		t.Fatalf("not removed: %+v", row)
 	}
 	removed := e.payloads(agents.EventRemoved)
@@ -91,14 +92,14 @@ func TestAnOpenItemsAgentStaysActiveAcrossAReleaseOfItsBranch(t *testing.T) {
 	if err != nil || !r.Resolved || len(r.AgentIds) != 0 {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if e.row(id).State != store.AgentActive || e.row(id).BranchConsumedAt == nil {
+	if e.row(id).State != apigen.AgentStateActive.String() || e.row(id).BranchConsumedAt == nil {
 		t.Fatal("an open item's agent stays active and is marked consumed")
 	}
 	if _, err := e.svc.MarkEntity(ctx, "w-open", agents.Facts{Status: ptr("VERIFIED")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	e.pass()
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("verified after the release: obsolete")
 	}
 	if none, _ := e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/nobody", nil, nil); none.Resolved {
@@ -113,7 +114,7 @@ func TestADispatchAfterTheReleaseClearsItsMarkAndRevivesAnObsoleteAgent(t *testi
 	e.quiet(id, 0) // its turn is over
 	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
 	_, _ = e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-revive", ptr("v1"), nil)
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("not obsolete")
 	}
 	d := e.dispatch("w-revive", "more work")
@@ -121,7 +122,7 @@ func TestADispatchAfterTheReleaseClearsItsMarkAndRevivesAnObsoleteAgent(t *testi
 		t.Fatalf("not revived: %+v", d)
 	}
 	r := e.row(id)
-	if r.State != store.AgentActive || r.BranchConsumedAt != nil || r.ObsoleteAt != nil {
+	if r.State != apigen.AgentStateActive.String() || r.BranchConsumedAt != nil || r.ObsoleteAt != nil {
 		t.Fatalf("row %+v", r)
 	}
 	e.pass()
@@ -139,13 +140,13 @@ func TestADroppedItemsIdleCleanAgentIsRemovedWithoutARelease(t *testing.T) {
 	}
 	e.cleanupAnswers(`{"clean":true,"delivered":false,"dirty":[],"unpushed":[],"inRelease":[]}`)
 	e.pass()
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("a dropped item's agent is obsolete")
 	}
 	e.idleLongAgo(id)
 	e.pass()
 	removed := e.payloads(agents.EventRemoved)
-	if e.row(id).State != store.AgentRemoved || len(removed) != 1 || removed[0]["reason"] != agents.RemovedDroppedIdleClean {
+	if e.row(id).State != apigen.AgentStateRemoved.String() || len(removed) != 1 || removed[0]["reason"] != agents.RemovedDroppedIdleClean {
 		t.Fatalf("removed %v", removed)
 	}
 }
@@ -153,14 +154,16 @@ func TestADroppedItemsIdleCleanAgentIsRemovedWithoutARelease(t *testing.T) {
 func TestLeftoverWorkIsHandedBackToTheAgentNeverDeleted(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-leftover", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+	})
 	e.cleanupAnswers(`{"clean":false,"dirty":["qits-ci-service"],"unpushed":[{"repository":"wrapper","branch":"ticket/w-leftover","commits":2}]}`)
 	e.idleLongAgo(id)
 	e.daemon.forget()
 	e.pass()
 	e.pass()
 	r := e.row(id)
-	if r.State != store.AgentObsolete || r.CleanupPromptedAt == nil {
+	if r.State != apigen.AgentStateObsolete.String() || r.CleanupPromptedAt == nil {
 		t.Fatalf("row %+v", r)
 	}
 	said := strings.Join(e.daemon.turns(), "\n")
@@ -186,12 +189,14 @@ func TestLeftoverWorkIsHandedBackToTheAgentNeverDeleted(t *testing.T) {
 func TestWorkInAReleaseWaitsForTheDefaultBranchAndAsksNothing(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-in-release", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+	})
 	e.cleanupAnswers(`{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/w-in-release","commits":1}]}`)
 	e.idleLongAgo(id)
 	e.daemon.forget()
 	e.pass()
-	if e.row(id).State != store.AgentObsolete || len(e.daemon.turns()) != 0 {
+	if e.row(id).State != apigen.AgentStateObsolete.String() || len(e.daemon.turns()) != 0 {
 		t.Fatal("work in a release is waited for, silently")
 	}
 }
@@ -199,12 +204,14 @@ func TestWorkInAReleaseWaitsForTheDefaultBranchAndAsksNothing(t *testing.T) {
 func TestAnAgentBusyInTheBackgroundIsNeitherRemovedNorPrompted(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-busy", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+	})
 	e.cleanupAnswers(`{"clean":false,"busy":true,"dirty":["x"]}`)
 	e.idleLongAgo(id)
 	e.daemon.forget()
 	e.pass()
-	if e.row(id).State != store.AgentObsolete || len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+	if e.row(id).State != apigen.AgentStateObsolete.String() || len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
 		t.Fatal("a busy agent was touched")
 	}
 }
@@ -212,7 +219,9 @@ func TestAnAgentBusyInTheBackgroundIsNeitherRemovedNorPrompted(t *testing.T) {
 func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-forgotten", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+	})
 	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
 		if strings.HasSuffix(c.path, "/cleanup-check") {
 			return answer(404, `{"message":"No such agent"}`), nil
@@ -221,7 +230,7 @@ func TestAnAgentItsDaemonNoLongerKnowsIsRemoved(t *testing.T) {
 	})
 	e.idleLongAgo(id)
 	e.pass()
-	if p := e.payloads(agents.EventRemoved); e.row(id).State != store.AgentRemoved || p[0]["reason"] != agents.RemovedUnknownToDaemon {
+	if p := e.payloads(agents.EventRemoved); e.row(id).State != apigen.AgentStateRemoved.String() || p[0]["reason"] != agents.RemovedUnknownToDaemon {
 		t.Fatalf("removed %v", p)
 	}
 }
@@ -233,7 +242,9 @@ func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
 		`{"code":"AGENT_NOT_STARTED","message":"Agent x is not started in this workspace; POST agent-worktrees starts it"}`} {
 		e := newEnv(t)
 		id, _ := e.placed("w-misrouted", "go")
-		e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+		e.setAgent(id, func(a *store.AgentWorktree) {
+			a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+		})
 		said := body
 		e.daemon.on(func(c call) (*daemonhostAnswer, error) {
 			if strings.HasSuffix(c.path, "/cleanup-check") {
@@ -243,7 +254,7 @@ func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
 		})
 		e.idleLongAgo(id)
 		e.pass()
-		if e.row(id).State != store.AgentObsolete || len(e.payloads(agents.EventRemoved)) != 0 {
+		if e.row(id).State != apigen.AgentStateObsolete.String() || len(e.payloads(agents.EventRemoved)) != 0 {
 			t.Fatalf("%q removed the agent unchecked", body)
 		}
 		if p := e.payloads(agents.EventCleanupDeferred); len(p) != 1 || p[0]["reason"] != agents.DeferredCheckUnanswered {
@@ -251,7 +262,7 @@ func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
 		}
 		said = `{"message":"No such agent"}`
 		e.pass()
-		if e.row(id).State != store.AgentRemoved {
+		if e.row(id).State != apigen.AgentStateRemoved.String() {
 			t.Fatalf("%q: an agent its daemon does not know was not removed after", body)
 		}
 	}
@@ -269,7 +280,9 @@ func TestARemovalOfAnAgentThatIsOnlyNotStartedRemovesNothing(t *testing.T) {
 	} {
 		e := newEnv(t)
 		id, _ := e.placed("w-not-started", "go")
-		e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("DONE") })
+		e.setAgent(id, func(a *store.AgentWorktree) {
+			a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("DONE")
+		})
 		e.daemon.on(func(c call) (*daemonhostAnswer, error) {
 			switch {
 			case strings.HasSuffix(c.path, "/cleanup-check"):
@@ -281,7 +294,7 @@ func TestARemovalOfAnAgentThatIsOnlyNotStartedRemovesNothing(t *testing.T) {
 		})
 		e.idleLongAgo(id)
 		e.pass()
-		if got := e.row(id).State == store.AgentRemoved; got != removed {
+		if got := e.row(id).State == apigen.AgentStateRemoved.String(); got != removed {
 			t.Errorf("%s: removed %v, want %v", body, got, removed)
 		}
 		if p := e.payloads(agents.EventCleanupDeferred); !removed && (len(p) != 1 || p[0]["reason"] != agents.DeferredRemovalUnanswered) {
@@ -293,10 +306,12 @@ func TestARemovalOfAnAgentThatIsOnlyNotStartedRemovesNothing(t *testing.T) {
 func TestANonClosingStatusRemovesNothing(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.placed("w-not-closed", "go")
-	e.setAgent(id, func(a *store.AgentWorktree) { a.State, a.EntityStatus = store.AgentObsolete, ptr("IMPLEMENTING") })
+	e.setAgent(id, func(a *store.AgentWorktree) {
+		a.State, a.EntityStatus = apigen.AgentStateObsolete.String(), ptr("IMPLEMENTING")
+	})
 	e.idleLongAgo(id)
 	e.pass()
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("removed with its item open")
 	}
 }
@@ -306,13 +321,13 @@ func TestAnObsoleteAgentNeverPlacedOrWhoseWorkspaceIsGoneIsRemoved(t *testing.T)
 	e.leaseWaits()
 	never := e.dispatch("w-never", "go").Agent.AgentID
 	e.setAgent(never, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped
+		a.State, a.EntityStatus, a.RunState = apigen.AgentStateObsolete.String(), ptr("DONE"), apigen.AgentRunStateStopped.String()
 	})
 	gone, slot := e.placedOn(t, "w-gone")
 	e.setAgent(gone, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.RunState = store.AgentObsolete, ptr("DONE"), store.RunStopped
+		a.State, a.EntityStatus, a.RunState = apigen.AgentStateObsolete.String(), ptr("DONE"), apigen.AgentRunStateStopped.String()
 	})
-	e.setWorkspace(slot, func(w *store.Workspace) { w.Status = store.WorkspaceAbandoned })
+	e.setWorkspace(slot, func(w *store.Workspace) { w.Status = apigen.WorkspaceStatusAbandoned.String() })
 	e.pass()
 	reasons := map[string]any{}
 	for _, p := range e.payloads(agents.EventRemoved) {
@@ -347,7 +362,7 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 		t.Fatal("a placed agent holds its token")
 	}
 	a, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice")
-	if err != nil || a.State.String() != store.AgentRemoved {
+	if err != nil || a.State.String() != apigen.AgentStateRemoved.String() {
 		t.Fatalf("%+v %v", a, err)
 	}
 	removed := e.payloads(agents.EventRemoved)
@@ -358,7 +373,7 @@ func TestAPersonsDiscardRefusesLeftoverWorkOrABusyAgentUnlessForced(t *testing.T
 	if removed[0]["tokenSubject"] != *subject || e.row(id).CommissionedTokenSubject != nil {
 		t.Fatalf("AgentRemoved tokenSubject %v, row %v", removed[0]["tokenSubject"], e.row(id).CommissionedTokenSubject)
 	}
-	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State.String() != store.AgentRemoved {
+	if again, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice"); err != nil || again.State.String() != apigen.AgentStateRemoved.String() {
 		t.Fatal("a second discard answers the removed agent")
 	}
 }
@@ -372,7 +387,7 @@ func TestAPersonsDiscardOfAnAgentItsDaemonForgotNeedsNoForce(t *testing.T) {
 		}
 		return nil, nil
 	})
-	if a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, ""); err != nil || a.State.String() != store.AgentRemoved {
+	if a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, ""); err != nil || a.State.String() != apigen.AgentStateRemoved.String() {
 		t.Fatalf("%+v %v", a, err)
 	}
 	if p := e.payloads(agents.EventRemoved); p[0]["discardedBy"] != nil {
@@ -383,7 +398,7 @@ func TestAPersonsDiscardOfAnAgentItsDaemonForgotNeedsNoForce(t *testing.T) {
 func TestDiscardingAWaitingAgentTellsQitsProjectsItNoLongerWaitsOnce(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-waiting-discard", "go")
-	e.frame(slot, id, agents.ActivityWaiting, "Stop", ptr(true))
+	e.frame(slot, id, apigen.AgentActivityStateWaiting.String(), "Stop", ptr(true))
 	before := len(e.projects.reports())
 	if _, err := e.svc.Discard(context.Background(), uuid.MustParse(id), true, "alice"); err != nil {
 		t.Fatal(err)
@@ -421,12 +436,12 @@ func TestAnAgentWhoseWorkspaceNeverCameUpIsQueuedForAnotherAndSaysWhy(t *testing
 	d := e.dispatch("w-failed-slot", "go")
 	slot := *d.Agent.WorkspaceRowID
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("the image could not be pulled")
+		w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), ptr("the image could not be pulled")
 	})
 	e.leaseWaits()
 	e.pass()
 	r := e.row(d.Agent.AgentID)
-	if r.WorkspaceID != nil && *r.WorkspaceID == slot && r.RunState == store.RunRunning {
+	if r.WorkspaceID != nil && *r.WorkspaceID == slot && r.RunState == apigen.AgentRunStateRunning.String() {
 		t.Fatalf("still placed on the failed slot: %+v", r)
 	}
 	if r.ProvisionFailures != 1 {
@@ -445,27 +460,27 @@ func TestAnAgentWhoseWorkspacesKeepFailingTheSameWayIsStoppedAndItsItemBlocked(t
 	for i := range 2 {
 		r := e.row(id)
 		if r.WorkspaceID == nil {
-			slot := e.slot(store.RuntimeStopped)
-			e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = &slot, store.RunRunning })
+			slot := e.slot(apigen.WorkspaceRuntimeStatusStopped.String())
+			e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = &slot, apigen.AgentRunStateRunning.String() })
 			r = e.row(id)
 		}
 		e.setWorkspace(*r.WorkspaceID, func(w *store.Workspace) {
-			w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("the image could not be pulled")
+			w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), ptr("the image could not be pulled")
 		})
 		e.leaseWaits()
 		e.pass()
-		if i == 0 && e.row(id).RunState == store.RunStopped {
+		if i == 0 && e.row(id).RunState == apigen.AgentRunStateStopped.String() {
 			t.Fatal("stopped at the first failure")
 		}
 		if i == 0 {
 			// The slot it is kept for is discarded, so the next failure is
 			// another slot's.
 			if r := e.row(id); r.WorkspaceID != nil {
-				e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = nil, store.RunQueued })
+				e.setAgent(id, func(a *store.AgentWorktree) { a.WorkspaceID, a.RunState = nil, apigen.AgentRunStateQueued.String() })
 			}
 		}
 	}
-	if r := e.row(id); r.RunState != store.RunStopped {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("not stopped at the limit: %+v", r)
 	}
 	if b := e.projects.blocked(); len(b) != 1 || !strings.HasPrefix(b[0], "w-keeps-failing: ") {
@@ -505,7 +520,7 @@ func (e *env) finishedIn(workID string) (string, int64) {
 	e.t.Helper()
 	id, slot := e.placed(workID, "go")
 	e.setAgent(id, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunRunning, nil
+		a.State, a.EntityStatus, a.RunState, a.PendingText = apigen.AgentStateObsolete.String(), ptr("DONE"), apigen.AgentRunStateRunning.String(), nil
 	})
 	e.cleanupAnswers(`{"clean":true,"delivered":false,"inRelease":[{"repository":"wrapper","branch":"ticket/` + workID + `","commits":1}]}`)
 	e.idleLongAgo(id)
@@ -531,11 +546,13 @@ func TestAStoppedSlotOfAFinishedAgentIsNeverStartedAgainAndItsAgentDiscardsWitho
 	e := newEnv(t)
 	id, slot := e.finishedIn("w-finished-stopped")
 	e.pass()
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("its work is in a release: the sweep waits")
 	}
 	// A person stops the slot: no lease, no daemon.
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID, w.TargetID = store.RuntimeStopped, nil, nil })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID, w.TargetID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+	})
 	e.daemon.setLive(slot, false)
 	before := e.starts(slot)
 	for range 3 {
@@ -544,11 +561,11 @@ func TestAStoppedSlotOfAFinishedAgentIsNeverStartedAgainAndItsAgentDiscardsWitho
 	if n := e.starts(slot) - before; n != 0 {
 		t.Fatalf("the stopped slot of a finished agent was started again %d time(s)", n)
 	}
-	if w := e.workspace(slot); w.RuntimeStatus != store.RuntimeStopped || w.LeaseID != nil {
+	if w := e.workspace(slot); w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || w.LeaseID != nil {
 		t.Fatalf("the slot queued for a lease: %+v", w)
 	}
 	a, err := e.svc.Discard(context.Background(), uuid.MustParse(id), false, "alice")
-	if err != nil || a.State.String() != store.AgentRemoved {
+	if err != nil || a.State.String() != apigen.AgentStateRemoved.String() {
 		t.Fatalf("a plain discard of a finished agent on a stopped slot: %+v %v", a, err)
 	}
 }
@@ -570,7 +587,7 @@ func TestAFinishedAgentsSlotGivesItsLeaseBackAfterTheGrace(t *testing.T) {
 	if !slices.Contains(stops, slot) {
 		t.Fatalf("a finished agent's slot did not give its lease back: %v", stops)
 	}
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("giving the lease back removes no agent")
 	}
 }
@@ -636,7 +653,7 @@ func (e *env) obsoleteRunningIn(workID, body string) (string, int64) {
 	e.t.Helper()
 	id, slot := e.placed(workID, "go")
 	e.setAgent(id, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.RunState, a.PendingText = store.AgentObsolete, ptr("DONE"), store.RunRunning, nil
+		a.State, a.EntityStatus, a.RunState, a.PendingText = apigen.AgentStateObsolete.String(), ptr("DONE"), apigen.AgentRunStateRunning.String(), nil
 	})
 	e.cleanupAnswers(body)
 	e.idleLongAgo(id)
@@ -660,7 +677,7 @@ func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeas
 	e.daemon.forget()
 	e.pass()
 	r := e.row(id)
-	if r.State != store.AgentObsolete || r.RunState != store.RunStopped {
+	if r.State != apigen.AgentStateObsolete.String() || r.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("an idle obsolete agent left in place keeps running: %+v", r)
 	}
 	if len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)) != 1 {
@@ -671,7 +688,7 @@ func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeas
 	}
 	stopped := e.payloads(agents.EventStopped)
 	if len(stopped) != 1 || stopped[0]["agentId"] != id || stopped[0]["by"] != "the cleanup sweep" ||
-		stopped[0]["previous"] != store.RunRunning {
+		stopped[0]["previous"] != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("AgentStopped %v", stopped)
 	}
 	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) == 0 ||
@@ -686,7 +703,7 @@ func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeas
 	if !slices.Contains(e.stoppedSlots(), slot) {
 		t.Fatalf("the slot did not give its lease back: %v", e.stoppedSlots())
 	}
-	if e.row(id).State != store.AgentObsolete {
+	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("giving the lease back removes no agent")
 	}
 	if n := len(e.payloads(agents.EventStopped)); n != 1 {
@@ -704,7 +721,7 @@ func TestAnIdleObsoleteAgentPromptedForLeftoverWorkIsStoppedOnceIdle(t *testing.
 	e.daemon.forget()
 	e.pass()
 	r := e.row(id)
-	if r.State != store.AgentObsolete || r.RunState != store.RunStopped {
+	if r.State != apigen.AgentStateObsolete.String() || r.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("a prompted, idle obsolete agent keeps running: %+v", r)
 	}
 	if len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
@@ -728,7 +745,7 @@ func TestAnObsoleteAgentWithLeftoverWorkGetsItsPromptBeforeAnyStop(t *testing.T)
 	e.daemon.forget()
 	e.pass()
 	r := e.row(id)
-	if r.CleanupPromptedAt == nil || r.RunState == store.RunStopped {
+	if r.CleanupPromptedAt == nil || r.RunState == apigen.AgentRunStateStopped.String() {
 		t.Fatalf("not prompted first: %+v", r)
 	}
 	if len(e.payloads(agents.EventStopped)) != 0 {
@@ -744,7 +761,7 @@ func TestAnObsoleteAgentThatIsBusyOrHasATurnToHearIsNotStopped(t *testing.T) {
 	}
 	cases := map[string]func(e *env, id string, slot int64) string{
 		"harness busy": func(e *env, id string, slot int64) string {
-			e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+			e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
 			e.idleLongAgo(id)
 			return inRelease("w-busy-harness")
 		},
@@ -768,7 +785,7 @@ func TestAnObsoleteAgentThatIsBusyOrHasATurnToHearIsNotStopped(t *testing.T) {
 			e.pass()
 			time.Sleep(80 * time.Millisecond)
 			e.pass()
-			if r := e.row(id); r.RunState != store.RunRunning || r.State != store.AgentObsolete {
+			if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || r.State != apigen.AgentStateObsolete.String() {
 				t.Fatalf("touched: %+v", r)
 			}
 			if len(e.payloads(agents.EventStopped)) != 0 {
@@ -798,11 +815,11 @@ func TestACleanupCheckThatCannotBeReadLeavesTheAgent(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	e.setAgent(id, func(a *store.AgentWorktree) {
-		a.State, a.EntityStatus, a.ObsoleteAt = store.AgentObsolete, ptr("VERIFIED"), ptr(time.Now())
+		a.State, a.EntityStatus, a.ObsoleteAt = apigen.AgentStateObsolete.String(), ptr("VERIFIED"), ptr(time.Now())
 	})
 	e.idleLongAgo(id)
 	e.pass()
-	if row := e.row(id); row.State != store.AgentObsolete || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
+	if row := e.row(id); row.State != apigen.AgentStateObsolete.String() || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
 		t.Fatalf("cleaned up: %+v", row)
 	}
 	deferred := e.payloads(agents.EventCleanupDeferred)
@@ -813,7 +830,7 @@ func TestACleanupCheckThatCannotBeReadLeavesTheAgent(t *testing.T) {
 	if _, err := e.svc.Discard(ctx, uuid.MustParse(id), true, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if row := e.row(id); row.State != store.AgentRemoved || len(e.daemon.callsTo(http.MethodDelete, id)) != 1 {
+	if row := e.row(id); row.State != apigen.AgentStateRemoved.String() || len(e.daemon.callsTo(http.MethodDelete, id)) != 1 {
 		t.Fatalf("not removed: %+v", row)
 	}
 }

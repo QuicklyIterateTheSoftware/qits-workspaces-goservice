@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -64,7 +65,7 @@ func TestABranchLiveInAnotherRepositoryIsNoMatch(t *testing.T) {
 	here := gRow(gHere, "JOINED", 20*time.Minute)
 	e.ledger("JOINED", here, gRow(gThere, "LIVE", 10*time.Minute))
 	w := must(e.s.Create(e.ctx(), id, decl("x", ticketWait(t), nil)))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, e.pending(id), "")
 	eq(t, deref(w.SubjectState), "JOINED", "the state in the repository it names")
 	eq(t, w.SubjectStateAt.Equal(*here.ChangedAt), true)
@@ -75,7 +76,7 @@ func TestABranchLiveInAnotherRepositoryIsNoMatch(t *testing.T) {
 	live := gRow(gHere, "LIVE", 0)
 	e.ledger("LIVE", gRow(gThere, "LIVE", 10*time.Minute), live)
 	row := e.lookAgain(w)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	contains(t, e.pending(id), gBranch+" is already LIVE since "+hhmm(*live.ChangedAt)+" UTC, as looked up")
 	accounted := must(e.q.ListWaitDeliveries(e.ctx(), w.ID))(t)
 	eq(t, len(accounted), 1)
@@ -85,8 +86,8 @@ func TestABranchLiveInAnotherRepositoryIsNoMatch(t *testing.T) {
 func TestADesksAndAProjectAgentsWaitAreReadPerGroupToo(t *testing.T) {
 	e, project := newEnv(t), uuid.New()
 	e.ledger("JOINED", gRow(gHere, "JOINED", 20*time.Minute), gRow(gThere, "LIVE", 10*time.Minute))
-	eq(t, must(e.s.CreateForDesk(e.ctx(), project, decl("x", ticketWait(t), nil), ""))(t).State, store.WaitOpen)
-	eq(t, must(e.paCreate(project, newItem("5117"), decl("x", ticketWait(t), nil)))(t).State, store.WaitOpen)
+	eq(t, must(e.s.CreateForDesk(e.ctx(), project, decl("x", ticketWait(t), nil), ""))(t).State, apigen.AgentWaitStateOpen.String())
+	eq(t, must(e.paCreate(project, newItem("5117"), decl("x", ticketWait(t), nil)))(t).State, apigen.AgentWaitStateOpen.String())
 }
 
 // A wait stored by a version before has another repository's state recorded.
@@ -97,11 +98,11 @@ func TestAWaitStoredWithAnotherRepositorysStateMatchesOnItsOwn(t *testing.T) {
 	e.ledger("JOINED", here, there)
 	w := must(e.s.Create(e.ctx(), id, decl("x", ticketWait(t), nil)))(t)
 	e.exec("update agent_wait set subject_state = 'LIVE', subject_state_at = $2 where id = $1", w.ID, *there.ChangedAt)
-	eq(t, e.lookAgain(w).State, store.WaitOpen)
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateOpen.String())
 	here = gRow(gHere, "LIVE", 0)
 	e.ledger("LIVE", here, there)
 	row := e.lookAgain(w)
-	eq(t, row.State, store.WaitMatched)
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	eq(t, row.SubjectStateAt.Equal(*here.ChangedAt), true, "the time is its own repository's")
 }
 
@@ -165,21 +166,21 @@ func TestAWaitOnTwoRepositoriesBreaksOnlyWhenNoGroupCanBeMet(t *testing.T) {
 	third := gRow("qits-ci-service", "JOINED", time.Hour)
 	e.ledger("JOINED", third, gRow(gThere, "JOINED", 10*time.Minute))
 	w := must(e.s.Create(e.ctx(), id, decl("x", either, nil)))(t)
-	eq(t, e.lookAgain(w).State, store.WaitOpen, "unknown in one, on its way in the other")
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateOpen.String(), "unknown in one, on its way in the other")
 	e.ledger("JOINED", third)
 	row := e.lookAgain(w)
-	eq(t, row.State, store.WaitBroken, "a repository no group names keeps no hope")
+	eq(t, row.State, apigen.AgentWaitStateBroken.String(), "a repository no group names keeps no hope")
 	contains(t, deref(row.BrokenReason), "branch "+gBranch+" has no delivery in "+gHere+" 31 min after")
 
 	e.ledger("LIVE", gRow(gHere, "WITHDRAWN", 10*time.Minute), gRow(gThere, "LIVE", 10*time.Minute))
 	row = must(e.s.Create(e.ctx(), id, decl("y", either, nil)))(t)
-	eq(t, row.State, store.WaitBroken)
+	eq(t, row.State, apigen.AgentWaitStateBroken.String())
 	contains(t, deref(row.BrokenReason), "branch "+gBranch+" in "+gHere+" is WITHDRAWN")
 }
 
 func TestAWaitOnTwoRepositoriesCoversNoThird(t *testing.T) {
 	w := func(s *selection.Selection) []store.AgentWait {
-		return []store.AgentWait{{State: store.WaitOpen, SubjectKind: ptr(KindBranch), SubjectRef: ptr(gBranch), Selection: ptr(s.JSON())}}
+		return []store.AgentWait{{State: apigen.AgentWaitStateOpen.String(), SubjectKind: ptr(apigen.WaitSubjectKindBranch.String()), SubjectRef: ptr(gBranch), Selection: ptr(s.JSON())}}
 	}
 	either := w(pSel(t, BranchDeliveryChanged, on("step=LIVE", "repository="+gHere), on("step=LIVE", "repository="+gThere)))
 	for repository, covered := range map[string]bool{gHere: true, gThere: true, "qits-ci-service": false} {
@@ -196,7 +197,7 @@ func TestALookupConfirmsNoConditionItDoesNotRead(t *testing.T) {
 	e.resolver.answer(request, Resolved{SubjectID: "u-1", SubjectQualifiedID: request, State: "FAILED", StateAt: ptr(time.Now())})
 	name, failed := pEx("releaseRequestQualifiedId", request), pEx("state", "FAILED")
 	narrowed := sel(t, ReleaseRequestStateChanged, group(name, failed, pEx("previousState", "RELEASED")), group(name, pEx("state", "FINALIZED")))
-	eq(t, must(e.s.Create(e.ctx(), id, decl("x", narrowed, nil)))(t).State, store.WaitOpen)
+	eq(t, must(e.s.Create(e.ctx(), id, decl("x", narrowed, nil)))(t).State, apigen.AgentWaitStateOpen.String())
 	plain := sel(t, ReleaseRequestStateChanged, group(name, failed), group(name, pEx("state", "FINALIZED")))
-	eq(t, must(e.s.Create(e.ctx(), id, decl("y", plain, nil)))(t).State, store.WaitMatched)
+	eq(t, must(e.s.Create(e.ctx(), id, decl("y", plain, nil)))(t).State, apigen.AgentWaitStateMatched.String())
 }

@@ -98,7 +98,7 @@ func (s *Reads) detail(ctx context.Context, row store.Workspace) (HistoryDetail,
 	}
 	d := HistoryDetail{ID: row.ID, WorkspaceID: row.WorkspaceID, Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), Preamble: row.Preamble,
 		Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: utc(row.ResolvedAt),
-		Events: make([]HistoryEvent, 0, len(events)), Placement: enum.Of(apigen.ParseWorkspacePlacement, store.Placement),
+		Events: make([]HistoryEvent, 0, len(events)), Placement: enum.Of(apigen.ParseWorkspacePlacement, apigen.WorkspacePlacementTarget.String()),
 		Parent: nil}
 	for _, e := range events {
 		d.Events = append(d.Events, HistoryEvent{Type: enum.Of(apigen.ParseWorkspaceEventType, e.Type), Branch: e.Branch, Parent: e.Parent, Target: e.Target,
@@ -168,7 +168,7 @@ func (a API) listOpenWorkspaces(ctx context.Context, _ apigen.ListOpenWorkspaces
 	}
 	active := agents[:0]
 	for _, a := range agents {
-		if a.State == store.AgentActive {
+		if a.State == apigen.AgentStateActive.String() {
 			active = append(active, a)
 		}
 	}
@@ -260,18 +260,18 @@ func (s *Reads) views(ctx context.Context, agents []store.AgentWorktree) ([]Work
 		if !ok {
 			continue
 		}
-		status := store.WorkspaceActive
+		status := apigen.WorkspaceStatusActive.String()
 		var resolved *time.Time
 		switch a.State {
-		case store.AgentObsolete:
-			status = store.WorkspaceIntegrated
-		case store.AgentRemoved:
-			status = store.WorkspaceAbandoned
+		case apigen.AgentStateObsolete.String():
+			status = apigen.WorkspaceStatusIntegrated.String()
+		case apigen.AgentStateRemoved.String():
+			status = apigen.WorkspaceStatusAbandoned.String()
 			if a.ObsoleteAt != nil {
-				status = store.WorkspaceIntegrated
+				status = apigen.WorkspaceStatusIntegrated.String()
 			}
 		}
-		if a.State != store.AgentActive {
+		if a.State != apigen.AgentStateActive.String() {
 			resolved = a.RemovedAt
 			if resolved == nil {
 				resolved = a.ObsoleteAt

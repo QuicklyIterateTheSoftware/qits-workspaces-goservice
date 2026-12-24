@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -16,7 +17,7 @@ func joinOf(t *testing.T, e *env) store.AgentWait {
 	t.Helper()
 	agent := e.agent("w-join")
 	e.from(t, "qits", memberRepoID, joinRepo, "JOINED", deref(e.row(agent).CommissionedTokenSubject))
-	open := must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)
 	eq(t, len(open), 1)
 	return open[0]
 }
@@ -46,13 +47,13 @@ func TestAJoinsWaitIsFiredByItsOwnRepositoryOnly(t *testing.T) {
 	e.from(t, "other", "another", joinRepo, "FAILED", "")
 	e.from(t, "", "another", joinRepo, "FAILED", "") // no project known: nobody's
 	row := e.wait(w.ID)
-	eq(t, row.State, store.WaitOpen)
+	eq(t, row.State, apigen.AgentWaitStateOpen.String())
 	eq(t, deref(row.SubjectState), "", "nor is their state shown as its own")
 	e.ledger("JOINED", delivered("other", joinRepo, "FAILED"), delivered("", joinRepo, "LIVE"))
-	eq(t, e.lookAgain(w).State, store.WaitOpen)
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateOpen.String())
 
 	e.from(t, "qits", "", joinRepo, "LIVE", "") // without its id, as later versions of qits-release say it
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 	turn := e.pending(*w.AgentID)
 	contains(t, turn, `projectSlug = "qits"`)
 	if strings.Contains(turn, "repoId") {
@@ -65,7 +66,7 @@ func TestAJoinsWaitIsMetByItsOwnRow(t *testing.T) {
 	w := joinOf(t, e)
 	e.repos.down = true // the git host is not asked
 	e.ledger("LIVE", delivered("other", joinRepo, "JOINED"), delivered("qits", joinRepo, "LIVE"))
-	eq(t, e.lookAgain(w).State, store.WaitMatched)
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateMatched.String())
 }
 
 // The same name in another project is another join, with a wait of its own.
@@ -74,10 +75,10 @@ func TestAWaitDoesNotStandForAnotherProjectsJoin(t *testing.T) {
 	w := joinOf(t, e)
 	time.Sleep(2 * time.Millisecond)
 	e.from(t, "other", "another", joinRepo, "JOINED", deref(w.WaiterSubject))
-	eq(t, len(must(e.s.List(e.ctx(), *w.AgentID, nil, ptr(store.WaitOpen)))(t)), 2)
+	eq(t, len(must(e.s.List(e.ctx(), *w.AgentID, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 2)
 	e.from(t, "other", "another", joinRepo, "LIVE", "")
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
-	eq(t, len(must(e.s.List(e.ctx(), *w.AgentID, nil, ptr(store.WaitOpen)))(t)), 1)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
+	eq(t, len(must(e.s.List(e.ctx(), *w.AgentID, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 1)
 }
 
 func TestAJoinWithoutAProjectNamesTheIDOrDeclaresNothing(t *testing.T) {
@@ -90,9 +91,9 @@ func TestAJoinWithoutAProjectNamesTheIDOrDeclaresNothing(t *testing.T) {
 
 	e.from(t, "", memberRepoID, joinRepo, "JOINED", subject)
 	e.from(t, "", "another", joinRepo, "LIVE", "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)), 1)
+	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 1)
 	e.from(t, "", memberRepoID, joinRepo, "LIVE", "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(store.WaitOpen)))(t)), 0)
+	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 0)
 }
 
 func TestAWaitFollowsItsRenamedRepository(t *testing.T) {
@@ -106,14 +107,14 @@ func TestAWaitFollowsItsRenamedRepository(t *testing.T) {
 			e.renamed(t, "qits", memberRepoID, joinRepo, "renamed", at)
 			e.renamed(t, "qits", memberRepoID, joinRepo, "renamed", at) // again
 			e.from(t, "qits", "taker", joinRepo, "LIVE", "")            // the name's next repository
-			eq(t, e.wait(w.ID).State, store.WaitOpen)
+			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 			e.called("renamed")
 			e.ledger("JOINED", delivered("qits", "renamed", "JOINED"))
 			row := e.lookAgain(w)
-			eq(t, row.State, store.WaitOpen)
+			eq(t, row.State, apigen.AgentWaitStateOpen.String())
 			eq(t, deref(row.SubjectState), "JOINED")
 			e.from(t, "qits", memberRepoID, "renamed", "LIVE", "")
-			eq(t, e.wait(w.ID).State, store.WaitMatched)
+			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 		})
 	}
 }
@@ -126,7 +127,7 @@ func TestAConflictOfARenamedRepositoryIsToldToItsJoin(t *testing.T) {
 	conflict := delivered("qits", "renamed", "CONFLICTED")
 	conflict.ChangedAt = ptr(time.Now())
 	e.ledger("JOINED", conflict)
-	eq(t, e.lookAgain(w).State, store.WaitMatched)
+	eq(t, e.lookAgain(w).State, apigen.AgentWaitStateMatched.String())
 }
 
 func TestARenameLeavesAWaitDeclaredAfterItAndOneOnTheNameAlone(t *testing.T) {
@@ -143,7 +144,7 @@ func TestARenameLeavesAWaitDeclaredAfterItAndOneOnTheNameAlone(t *testing.T) {
 	e.exec("update agent_wait set created_at = $2 where id = $1", alone.ID, time.Now().Add(-UnfollowedAfter-time.Minute))
 	e.ledger("LIVE", delivered("qits", "renamed", "LIVE"))
 	row := e.lookAgain(alone)
-	eq(t, row.State, store.WaitBroken)
+	eq(t, row.State, apigen.AgentWaitStateBroken.String())
 	contains(t, deref(row.BrokenReason), "has no delivery in "+joinRepo)
 }
 

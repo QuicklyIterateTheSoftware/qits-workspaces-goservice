@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -64,7 +65,7 @@ func (f *fixture) agent(workspace int64, runState, command, subject string) uuid
 	w, b := id.String(), "ticket/x"
 	_, err := store.New(f.env.Deps.DB).InsertAgent(context.Background(), store.InsertAgentParams{
 		ID: id, RepositoryID: "wrapper", WorkID: &w, WrapperBranch: &b,
-		Harness: store.HarnessClaude, CreatedAt: time.Now(),
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now(),
 	})
 	if err != nil {
 		f.t.Fatal(err)

@@ -163,7 +163,7 @@ func (s *server) slot(repository, label, runtime string, leased bool) int64 {
 			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace' where id = $3`,
 			leaseID, targetID, w.ID)
 	}
-	if runtime == store.RuntimeQueued && !leased && repository == waitingRepo {
+	if runtime == apigen.WorkspaceRuntimeStatusQueued.String() && !leased && repository == waitingRepo {
 		s.exec("update workspace set lease_id = $1 where id = $2", uuid.New(), w.ID)
 	}
 	return w.ID
@@ -184,25 +184,25 @@ func (s *server) agent(id string, slot *int64, state, run string, it item, repos
 		ticket = &it.id
 	}
 	status := "VERIFIED"
-	if state == store.AgentActive {
+	if state == apigen.AgentStateActive.String() {
 		status = "IMPLEMENTING"
 	}
 	refs := `["refs/heads/` + branch + `","refs/heads/` + branch + `-*"]`
 	a, err := s.q.InsertAgent(context.Background(), store.InsertAgentParams{ID: uuid.MustParse(id), RepositoryID: repository,
-		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: store.HarnessClaude,
+		WorkID: &it.id, EntityID: &it.qualified, TicketID: ticket, EpicID: epicID, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(),
 		EntityTitle: &it.title, EntityStatus: &status, EntityBlocked: ptr(false), GitRefs: &refs, CreatedAt: created})
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	now := time.Now()
 	a.WorkspaceID, a.State, a.RunState, a.CommissionedTokenSubject, a.LastActivityAt = slot, state, run, ptr(contractCaller), &now
-	if state != store.AgentActive {
+	if state != apigen.AgentStateActive.String() {
 		a.ObsoleteAt = &now
 	}
-	if state == store.AgentRemoved {
+	if state == apigen.AgentStateRemoved.String() {
 		a.RemovedAt = &now
 	}
-	if run == store.RunQueued {
+	if run == apigen.AgentRunStateQueued.String() {
 		a.QueuedAt = &created
 	}
 	s.update(a)
@@ -226,7 +226,7 @@ func (s *server) change(id string, fn func(a *store.AgentWorktree)) {
 }
 
 func (s *server) byState(id string, slot *int64, state, run string) {
-	ordinal := map[string]int{store.AgentActive: 0, store.AgentObsolete: 1, store.AgentRemoved: 2}[state]
+	ordinal := map[string]int{apigen.AgentStateActive.String(): 0, apigen.AgentStateObsolete.String(): 1, apigen.AgentStateRemoved.String(): 2}[state]
 	s.agent(id, slot, state, run, bugTicket, wrapperRepo, time.Now().Add(-time.Duration(ordinal)*time.Minute))
 }
 
@@ -273,7 +273,7 @@ func (f *fakeLife) Start(ctx context.Context, id int64) (string, error) {
 		return "", err
 	}
 	l := uuid.New()
-	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status, RuntimeStatus: store.RuntimeQueued,
+	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status, RuntimeStatus: apigen.WorkspaceRuntimeStatusQueued.String(),
 		Preamble: w.Preamble, LeaseID: &l, OomKills: w.OomKills, QueuedAt: ptr(time.Now())})
 	return "", err
 }
@@ -301,17 +301,17 @@ func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader str
 	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin})
 }
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
-	return f.end(ctx, id, store.WorkspaceActive)
+	return f.end(ctx, id, apigen.WorkspaceStatusActive.String())
 }
 func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, _ string) error {
-	return f.end(ctx, id, store.WorkspaceAbandoned)
+	return f.end(ctx, id, apigen.WorkspaceStatusAbandoned.String())
 }
 func (f *fakeLife) end(ctx context.Context, id int64, status string) error {
 	w, err := f.q.GetWorkspace(ctx, id)
 	if err != nil {
 		return err
 	}
-	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: status, RuntimeStatus: store.RuntimeStopped,
+	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: status, RuntimeStatus: apigen.WorkspaceRuntimeStatusStopped.String(),
 		Preamble: w.Preamble, OomKills: w.OomKills})
 	return err
 }

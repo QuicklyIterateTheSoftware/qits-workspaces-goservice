@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -158,7 +159,7 @@ func heard(a *store.AgentWorktree, at time.Time) {
 // its person prompts too, and what another harness reports is not known: as before the ids, there
 // a message counts as heard once the daemon accepted it.
 func confirms(a store.AgentWorktree) bool {
-	return !isAdhoc(a) && a.Harness == store.HarnessClaude
+	return !isAdhoc(a) && a.Harness == apigen.AgentHarnessClaude.String()
 }
 
 // dialogOpen: the agent's harness shows a dialog that only a person can answer.
@@ -248,7 +249,7 @@ func (s *Service) heldWhileBusy(a store.AgentWorktree, now time.Time) bool {
 	}
 	s.mu.Unlock()
 	st, ok := s.activity.stateOf(a)
-	return ok && st == ActivityBusy && since.Add(s.Settings.LaunchWindow).After(now)
+	return ok && st == apigen.AgentActivityStateBusy.String() && since.Add(s.Settings.LaunchWindow).After(now)
 }
 
 // mayRepeat: an older daemon was given the message, and the idle agent shows no sign of it.
@@ -410,7 +411,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 		if taken && label == "" {
 			label = s.UnheardLabel(a) // the service before this one may have reported it
 		}
-		if taken && a.WaitingSince != nil && a.RunState == store.RunRunning &&
+		if taken && a.WaitingSince != nil && a.RunState == apigen.AgentRunStateRunning.String() &&
 			!(s.readsIdle(a) && a.LastActivityAt != nil && a.LastActivityAt.After(at)) {
 			// It works on the message, also when no frame says so, so its next Stop is news again.
 			a.WaitingSince, works = nil, true
@@ -538,7 +539,7 @@ func messageState(state string) string {
 // message: that, and not a person. "" when it does not apply: such as with a dialog open, which
 // only a person can answer, or for an ad-hoc agent, whose person is there.
 func (s *Service) UnheardLabel(a store.AgentWorktree) string {
-	if a.PendingText == nil || a.WaitingSince == nil || a.RunState != store.RunRunning || isAdhoc(a) || s.dialogOpen(a) {
+	if a.PendingText == nil || a.WaitingSince == nil || a.RunState != apigen.AgentRunStateRunning.String() || isAdhoc(a) || s.dialogOpen(a) {
 		return ""
 	}
 	if !saidStands(a) || a.SaidFirstAt == nil {
@@ -570,7 +571,7 @@ func (s *Service) reportUnheard(ctx context.Context) {
 		case label == before:
 		case label != "":
 			s.relayActivity(ctx, a, true, causeWait, a.SessionID, now)
-		case a.WaitingSince != nil && a.RunState == store.RunRunning:
+		case a.WaitingSince != nil && a.RunState == apigen.AgentRunStateRunning.String():
 			s.relayAnew(ctx, a, now)
 		default:
 			s.setLabelled(a.ID, "")
@@ -601,14 +602,14 @@ func (s *Service) relayAnew(ctx context.Context, a store.AgentWorktree, now time
 // service does not raise it again.
 func (s *Service) unheard(a store.AgentWorktree, now time.Time) *attention {
 	after := s.Settings.UnheardAfter
-	if after <= 0 || a.State == store.AgentRemoved || a.RunState != store.RunRunning || a.WorkspaceID == nil || isAdhoc(a) ||
+	if after <= 0 || a.State == apigen.AgentStateRemoved.String() || a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil || isAdhoc(a) ||
 		a.SaidFirstAt == nil || !saidStands(a) || s.dialogOpen(a) {
 		return nil
 	}
-	if st, ok := s.activity.stateOf(a); ok && st == ActivityBusy {
+	if st, ok := s.activity.stateOf(a); ok && st == apigen.AgentActivityStateBusy.String() {
 		return nil
 	}
-	known := deref(a.AttentionCode) == AttentionMessageUnheard && sameTime(micros(a.SaidFirstAt), a.AttentionSince)
+	known := deref(a.AttentionCode) == apigen.AttentionCodeMessageUnheard.String() && sameTime(micros(a.SaidFirstAt), a.AttentionSince)
 	if !known {
 		since := *a.SaidFirstAt
 		if a.WaitingSince != nil && a.WaitingSince.After(since) {
@@ -639,5 +640,5 @@ func (s *Service) unheard(a store.AgentWorktree, now time.Time) *attention {
 		s.log().Error("an agent's session does not take the platform's message", "agent", a.ID, "work", deref(a.EntityID),
 			"workspace", *a.WorkspaceID, "message", *a.SaidID, "since", *a.SaidFirstAt, "tries", a.SaidTries, "daemon", last)
 	}
-	return &attention{code: AttentionMessageUnheard, reason: reason, since: a.SaidFirstAt}
+	return &attention{code: apigen.AttentionCodeMessageUnheard.String(), reason: reason, since: a.SaidFirstAt}
 }

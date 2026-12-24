@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
 func adhocAgent(workspace int64, project, name string, minute int) store.InsertAdhocAgentParams {
 	return store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &workspace, RepositoryID: "r1", ProjectID: &project,
-		ProjectSlug: ptr("qits"), AgentName: &name, WrapperBranch: ptr("external/" + name), Harness: store.HarnessClaude,
+		ProjectSlug: ptr("qits"), AgentName: &name, WrapperBranch: ptr("external/" + name), Harness: apigen.AgentHarnessClaude.String(),
 		CreatedAt: at(minute), PlacedAt: ptr(at(minute))}
 }
 
@@ -20,7 +21,7 @@ func TestAdhocWorkspaceQueries(t *testing.T) {
 	q := store.New(testkit.Database(t))
 	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
 	must(t, "insert", err)
-	if !w.Adhoc || *w.Leader != "alice" || w.Standing || w.Host != nil || w.DaemonApiToken != nil || w.RuntimeStatus != store.RuntimeStopped {
+	if !w.Adhoc || *w.Leader != "alice" || w.Standing || w.Host != nil || w.DaemonApiToken != nil || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
 		t.Fatalf("slot %+v", w)
 	}
 	plain, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
@@ -41,7 +42,7 @@ func TestAdhocWorkspaceQueries(t *testing.T) {
 
 	// Both wait for a claim; only the one on a node waits for a target.
 	for _, row := range []store.Workspace{got, plain} {
-		row.LeaseID, row.RuntimeStatus, row.QueuedAt = ptr(uuid.New()), store.RuntimeQueued, ptr(at(1))
+		row.LeaseID, row.RuntimeStatus, row.QueuedAt = ptr(uuid.New()), apigen.WorkspaceRuntimeStatusQueued.String(), ptr(at(1))
 		must(t, "queue", errOf(q.UpdateWorkspace(ctx, fullUpdate(row))))
 	}
 	if n, err := q.CountWaitingForTarget(ctx); err != nil || n != 1 {
@@ -114,7 +115,7 @@ func TestAdhocAgentQueries(t *testing.T) {
 	in.EntityID, in.TicketID = ptr("qits-1"), ptr("t-1")
 	fox, err := q.InsertAdhocAgent(ctx, in)
 	must(t, "fox", err)
-	if fox.Kind != store.KindAdhoc || fox.State != store.AgentActive || fox.RunState != store.RunRunning || fox.WorkID != nil ||
+	if fox.Kind != apigen.AgentKindAdhoc.String() || fox.State != apigen.AgentStateActive.String() || fox.RunState != apigen.AgentRunStateRunning.String() || fox.WorkID != nil ||
 		*fox.TicketID != "t-1" || *fox.EntityID != "qits-1" {
 		t.Fatalf("fox %+v", fox)
 	}
@@ -129,7 +130,7 @@ func TestAdhocAgentQueries(t *testing.T) {
 	_, err = q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p1", "Fox", 4))
 	refused(t, "a taken name", err, "23505", "uq_agent_worktree_active_name")
 	_, err = q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"),
-		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), Surface: ptr("project.agent"), Harness: store.HarnessClaude, CreatedAt: at(5), QueuedAt: ptr(at(5))})
+		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), Surface: ptr("project.agent"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(5), QueuedAt: ptr(at(5))})
 	refused(t, "a standing agent of that name", err, "23505", "uq_agent_worktree_active_name")
 
 	all, err := q.ListActiveAdhocAgents(ctx)
@@ -143,7 +144,7 @@ func TestAdhocAgentQueries(t *testing.T) {
 	if len(named) != 2 {
 		t.Fatalf("named %v", agentIDs(named))
 	}
-	owl.State = store.AgentRemoved
+	owl.State = apigen.AgentStateRemoved.String()
 	save(t, q, owl)
 	if own, _ = q.ListLiveAdhocAgentsByLeader(ctx, "alice"); len(own) != 1 {
 		t.Fatalf("a removed agent is listed: %v", agentIDs(own))
@@ -182,7 +183,7 @@ func TestAgentSessionNameQueries(t *testing.T) {
 				QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(5)})))
 		}
 	}
-	owl.State = store.AgentRemoved
+	owl.State = apigen.AgentStateRemoved.String()
 	save(t, q, owl)
 	for entity, want := range map[string]int{"e1": 1, "e2": 0} {
 		if ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, store.ListActiveAdhocAgentIDsByClaimedEntityParams{EntityID: entity}); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {

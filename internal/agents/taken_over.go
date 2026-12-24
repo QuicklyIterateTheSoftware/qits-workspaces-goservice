@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -48,7 +49,7 @@ func atAnEnd(status string) bool {
 
 // tellTakenOver tells the agent that the item of e is no longer its own.
 func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store.AgentWorktree, e EntityAssignedEvent) error {
-	if atAnEnd(e.Status) || agent.State != store.AgentActive ||
+	if atAnEnd(e.Status) || agent.State != apigen.AgentStateActive.String() ||
 		e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 		return nil
 	}
@@ -68,7 +69,7 @@ func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store
 		return nil
 	}
 	_, err := s.queueNotice(ctx, agent.ID, eventID, takenOverText(e, standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)),
-		func(a store.AgentWorktree) bool { return isNamed(a) || a.Kind == store.KindWork })
+		func(a store.AgentWorktree) bool { return isNamed(a) || a.Kind == apigen.AgentKindWork.String() })
 	return err
 }
 
@@ -102,7 +103,7 @@ func (s *Service) dispatchedHolder(ctx context.Context, item workids.Ref, e Enti
 		a = row
 	}
 	moved := standingMatchesAssignee(a, was) && !standingMatchesAssignee(a, e.holder())
-	return a, moved && a.Kind == store.KindWork && a.State == store.AgentActive, nil
+	return a, moved && a.Kind == apigen.AgentKindWork.String() && a.State == apigen.AgentStateActive.String(), nil
 }
 
 // heldByAnother: qits-projects says that a user or another agent holds the

@@ -101,7 +101,7 @@ func NotFoundAgent(id string) error { return refuse(http.StatusNotFound, "Agent 
 // live is the agent, unless it does not exist or was removed.
 func live(ctx context.Context, q *store.Queries, id uuid.UUID) (store.AgentWorktree, error) {
 	a, err := q.GetAgent(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.State == store.AgentRemoved) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.State == apigen.AgentStateRemoved.String()) {
 		return a, NotFoundAgent(id.String())
 	}
 	return a, err
@@ -266,7 +266,7 @@ type Image struct {
 // type and the source.
 func (s *Service) check(img Image) ([]byte, string, string, error) {
 	source := strings.ToUpper(img.Source)
-	if source != store.AttachmentSketch && source != store.AttachmentPaste {
+	if source != apigen.PromptAttachmentSourceSketch.String() && source != apigen.PromptAttachmentSourcePaste.String() {
 		return nil, "", "", refuse(http.StatusBadRequest, "Unknown attachment source: %s", cut(img.Source))
 	}
 	if utf8.RuneCountInString(img.Label) > labelMax || strings.ContainsRune(img.Label, 0) {

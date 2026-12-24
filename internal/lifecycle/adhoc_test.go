@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -60,7 +61,7 @@ func claimed(t *testing.T, e *lt.Env) (store.Workspace, leases.Lease) {
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(w.ID)
 	e.Service.Provisioned(w.ID, true, "")
-	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeRunning })
+	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID), e.System.Lease(l.ID)
 }
 
@@ -77,7 +78,7 @@ func TestAnAdhocLeaseIsForItsLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.LeaseID == nil || got.RuntimeStatus != store.RuntimeQueued || got.TargetID != nil {
+	if got.LeaseID == nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.TargetID != nil {
 		t.Fatalf("started: %+v", got)
 	}
 	var req leases.CreateLease
@@ -173,7 +174,7 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 	e.System.Set(l.ID, leases.StateEnded)
 	e.Service.ReconcileLeases(ctx)
 	stopped := row(t, e, w.ID)
-	if stopped.RuntimeStatus != store.RuntimeStopped || stopped.LeaseID != nil || stopped.CommissionedToken != nil || stopped.Status != store.WorkspaceActive {
+	if stopped.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || stopped.LeaseID != nil || stopped.CommissionedToken != nil || stopped.Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("ended: %+v", stopped)
 	}
 	if !slices.Contains(e.Daemons.Dropped, w.ID) {
@@ -192,7 +193,7 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 // EXITED and FAILED leases are ended here: they would keep the owner ref.
 func TestAnAdhocLeaseThatStoppedIsEnded(t *testing.T) {
 	for state, want := range map[leases.LeaseState]string{
-		leases.StateExited: store.RuntimeStopped, leases.StateFailed: store.RuntimeFailed} {
+		leases.StateExited: apigen.WorkspaceRuntimeStatusStopped.String(), leases.StateFailed: apigen.WorkspaceRuntimeStatusFailed.String()} {
 		e := lt.New(t, "")
 		w, l := claimed(t, e)
 		e.System.Set(l.ID, state)
@@ -215,7 +216,7 @@ func TestAnAdhocStopThenStart(t *testing.T) {
 	if err := e.Service.StopAdhoc(ctx, w.ID, "me"); err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeStopped || got.LeaseID == nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID == nil {
 		t.Fatalf("stopping: %+v", got)
 	}
 	start := time.Now()
@@ -252,7 +253,7 @@ func TestAnAdhocDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.Status != store.WorkspaceAbandoned || got.LeaseID != nil || len(e.System.EndsOf(l.ID)) == 0 || !slices.Contains(e.Daemons.Dropped, w.ID) {
+	if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.LeaseID != nil || len(e.System.EndsOf(l.ID)) == 0 || !slices.Contains(e.Daemons.Dropped, w.ID) {
 		t.Fatalf("discarded: %+v", got)
 	}
 	e.System.Snapshot(func(s *lt.System) {
@@ -332,7 +333,7 @@ func TestTheSweepsKnowAdhocLeases(t *testing.T) {
 			}
 		}
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != store.RuntimeProvisioning || len(str(got.Host)) != 255 {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || len(str(got.Host)) != 255 {
 		t.Fatalf("granted: %+v", got)
 	}
 	e2 := lt.New(t, "")
@@ -380,7 +381,7 @@ func TestAnAdhocDaemonThatNeverDials(t *testing.T) {
 	}
 	e.System.Set(e.System.Last().ID, leases.StateRunning)
 	e.Service.ReconcileLeases(ctx)
-	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == store.RuntimeFailed })
+	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() })
 	if got := str(row(t, e, w.ID).RuntimeError); !strings.Contains(got, "3000ms") {
 		t.Fatalf("error: %s", got)
 	}

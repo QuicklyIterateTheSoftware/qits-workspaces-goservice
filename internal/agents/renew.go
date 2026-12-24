@@ -28,7 +28,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	if err != nil {
 		return RenewedToken{}, err
 	}
-	if a.State == store.AgentRemoved {
+	if a.State == apigen.AgentStateRemoved.String() {
 		return RenewedToken{}, conflict(CodeRemoved, "The agent was removed.")
 	}
 	if err := refuseAdhoc(a); err != nil {
@@ -116,7 +116,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	// is answered, and a restart once the daemon is back starts the harness
 	// with the new token.
 	var restartErr error
-	if row.RunState == store.RunRunning && (s.isStarted(id) || row.StartedAt != nil || s.parked(ctx, row)) {
+	if row.RunState == apigen.AgentRunStateRunning.String() && (s.isStarted(id) || row.StartedAt != nil || s.parked(ctx, row)) {
 		restartErr = s.restartRunning(ctx, row, by)
 	}
 
@@ -147,7 +147,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 // turnRunning: the agent's harness is in a turn, or its daemon reports it
 // busy in the background (a subagent, a monitor or a background shell).
 func (s *Service) turnRunning(ctx context.Context, a store.AgentWorktree) bool {
-	if a.RunState != store.RunRunning || !s.isStarted(a.ID) {
+	if a.RunState != apigen.AgentRunStateRunning.String() || !s.isStarted(a.ID) {
 		return false
 	}
 	if a.WaitingSince == nil {

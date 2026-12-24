@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -70,7 +71,7 @@ func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader stri
 		if err != nil {
 			return err
 		}
-		return s.recordEvent(ctx, q, row.ID, store.EventCreated)
+		return s.recordEvent(ctx, q, row.ID, apigen.WorkspaceEventTypeCreated.String())
 	})
 	return row, err
 }

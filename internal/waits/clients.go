@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
 
@@ -360,13 +361,13 @@ type HTTPResolver struct {
 // Resolve looks the subject up; OTHER and a timer resolve to nothing.
 func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref string) (*Resolved, error) {
 	switch kind {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return r.releaseRequest(ctx, ref)
-	case KindWorkItem, KindComments:
+	case apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String():
 		return r.workItem(ctx, kind, ref)
-	case KindCIRun:
+	case apigen.WaitSubjectKindCiRun.String():
 		return r.stepRun(ctx, ref)
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		return r.branch(ctx, ref)
 	}
 	return nil, nil
@@ -449,7 +450,7 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 	if w.noID() {
 		return nil, errors.New("qits-projects answered no work item for " + ref + ".")
 	}
-	if kind == KindComments {
+	if kind == apigen.WaitSubjectKindComments.String() {
 		return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID}, nil
 	}
 	return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID, State: w.Status, StateAt: w.UpdatedAt.t}, nil

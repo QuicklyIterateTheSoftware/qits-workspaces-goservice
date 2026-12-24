@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -244,7 +245,7 @@ func (s *Service) deliverNotice(ctx context.Context, id uuid.UUID, commentID str
 	said := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || row.State == store.AgentRemoved {
+		if err != nil || !found || row.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
 		n, err := q.ClaimThreadNotice(ctx, store.ClaimThreadNoticeParams{CommentID: commentID, Revision: int32(revision),
@@ -260,7 +261,7 @@ func (s *Service) deliverNotice(ctx context.Context, id uuid.UUID, commentID str
 		return err
 	}
 	s.log().Info("an agent was told of a review-thread comment", "agent", id, "comment", commentID, "revision", revision)
-	if a.RunState != store.RunStopped {
+	if a.RunState != apigen.AgentRunStateStopped.String() {
 		s.bringUp(ctx, a)
 		s.Kick()
 	}

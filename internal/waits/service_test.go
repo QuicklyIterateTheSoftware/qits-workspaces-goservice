@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 )
 
 // --- WaitHolderLogTest ------------------------------------------------------------------------
@@ -79,12 +79,12 @@ func TestTheListenerSubscribesToEverythingAndSelectsOnlyWhatAnOpenWaitNames(t *t
 	if err := l.Handle(e.ctx(), nil, frame("e-1", "ReleaseRequestStepChanged", `{"stepRunId":"6"}`)); err != nil {
 		t.Fatal(err)
 	}
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	if err := l.Handle(e.ctx(), nil, frame("e-2", "ReleaseRequestStepChanged", `{"stepRunId":"7","state":"SUCCEEDED"}`)); err != nil {
 		t.Fatal(err)
 	}
 	m := must(e.s.Get(e.ctx(), id, w.ID))(t)
-	eq(t, m.State, store.WaitMatched)
+	eq(t, m.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(m.MatchedEventID), "e-2")
 	eq(t, l.Selects(frame("e-3", "ReleaseRequestStepChanged", "{}")), false, "the name is no OPEN wait's any more")
 }
@@ -100,7 +100,7 @@ func TestTheListenerMatchesADesksWaitAndMarksItAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := must(e.s.GetForDesk(e.ctx(), project, w.ID))(t)
-	eq(t, m.State, store.WaitMatched)
+	eq(t, m.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(m.MatchedEventID), "d-1")
 	if m.ClosedEventID == nil || m.AnnouncedAt == nil {
 		t.Fatal("recorded and marked once the bus took it")
@@ -204,7 +204,7 @@ func TestHostilePayloadsNeitherCrashNorMatch(t *testing.T) {
 		`{"stepRunId":["7"],"state":["SUCCEEDED"]}`, `{"stepRunId":{"x":"7"},"state":"SUCCEEDED"}`, "\x00\xff"} {
 		eq(t, must(e.s.OnEvent(e.ctx(), "h", "ReleaseRequestStepChanged", nil, p))(t), 0, p[:min(len(p), 40)])
 	}
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 	eq(t, must(e.s.OnEvent(e.ctx(), "ok", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1, "it still matches")
 }
 
@@ -221,9 +221,9 @@ func TestAHostileStoredSelectionIsSkippedAndTheOthersStillMatch(t *testing.T) {
 		bad = append(bad, w.ID)
 	}
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1)
-	eq(t, e.wait(good.ID).State, store.WaitMatched)
+	eq(t, e.wait(good.ID).State, apigen.AgentWaitStateMatched.String())
 	for _, id := range bad {
-		eq(t, e.wait(id).State, store.WaitOpen, "an unreadable selection never matches")
+		eq(t, e.wait(id).State, apigen.AgentWaitStateOpen.String(), "an unreadable selection never matches")
 	}
 	e.s.ResolveUnresolved(e.ctx())
 	e.s.Sweep(e.ctx())

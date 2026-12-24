@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -31,7 +32,7 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 	eq(t, len(must(e.q.ListOpenProjectAgentWaitsOnItem(e.ctx(), store.ListOpenProjectAgentWaitsOnItemParams{QualifiedID: "qits-77"}))(t)), 0)
 	// The item is dropped: the agent's wait stays open.
 	must(e.s.OnEvent(e.ctx(), "ev-1", EntityTransitioned, nil, transitioned(work.ID.String(), "DROPPED")))(t)
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 
 	must(e.s.OnEvent(e.ctx(), "ev-2", EntityTransitioned, nil, transitioned("e-1", "VERIFIED")))(t)
 	contains(t, e.pending(id), `Your wait "e-1 verified" for qits-77 matched: EntityTransitioned`)
@@ -51,12 +52,12 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 }
 
 func TestTheTurnsNameTheItem(t *testing.T) {
-	w := store.AgentWait{Label: "l", AgentID: ptr(uuid.New()), WorkQualifiedID: ptr("qits-7"), SubjectKind: ptr(KindTimer)}
+	w := store.AgentWait{Label: "l", AgentID: ptr(uuid.New()), WorkQualifiedID: ptr("qits-7"), SubjectKind: ptr(apigen.WaitSubjectKindTimer.String())}
 	contains(t, timedOutTurn(w), `Your timer "l" for qits-7 is up`)
 	w.SubjectKind, w.EventName = nil, ptr("E")
 	contains(t, timedOutTurn(w), `Your wait "l" for qits-7 timed out`)
 	contains(t, brokenTurn(w, WhyFinal, "r"), `Your wait "l" for qits-7 can no longer`)
-	contains(t, lookedUpTurn(w, KindWorkItem), `Your wait "l" for qits-7 matched when`)
+	contains(t, lookedUpTurn(w, apigen.WaitSubjectKindWorkItem.String()), `Your wait "l" for qits-7 matched when`)
 	contains(t, joinedTurn(calledBy(w), joined{branch: "b", qualifiedID: "r-rr-1"}), `Your wait "l" for qits-7 is still open: b joined r-rr-1.`)
 }
 
@@ -66,7 +67,7 @@ func TestAJoinedBranchsWaitIsHeldForItsItem(t *testing.T) {
 	e.repos.byID[testRepo] = lifecycle.RepositoryWithProject{ID: testRepo, ProjectID: project.String(), ProjectSlug: "qits"}
 	id := e.agent("w-joined")
 	e.step(t, "ticket/"+it.qid, "JOINED", *e.row(id).CommissionedTokenSubject)
-	open := must(e.s.List(e.ctx(), id, nil, ptr(store.WaitOpen)))(t)
+	open := must(e.s.List(e.ctx(), id, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)
 	eq(t, len(open), 1)
 	eq(t, deref(open[0].WorkQualifiedID), it.qid)
 	e.step(t, "ticket/"+it.qid, "LIVE", "")
@@ -90,7 +91,7 @@ func TestAnItemThatIsNotAnsweredHoldsNoDeclarationUp(t *testing.T) {
 	if took := time.Since(began); took > defaultWorkBudget+3*time.Second {
 		t.Errorf("it took %s", took)
 	}
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	if w.WorkID != nil || w.WorkQualifiedID != nil {
 		t.Errorf("held for %v", w.WorkQualifiedID)
 	}

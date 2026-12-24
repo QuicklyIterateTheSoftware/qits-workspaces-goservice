@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/docker"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -575,12 +576,12 @@ func (e *Env) Agent(t testing.TB, id uuid.UUID, rowID int64, entity string, with
 	q := store.New(e.Service.DB)
 	workID, branch := uuid.NewString(), "ticket/"+entity
 	a, err := q.InsertAgent(context.Background(), store.InsertAgentParams{ID: id, RepositoryID: RepoID,
-		WorkID: &workID, EntityID: &entity, WrapperBranch: &branch, Harness: store.HarnessClaude,
+		WorkID: &workID, EntityID: &entity, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(),
 		CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.WorkspaceID, a.RunState = &rowID, store.RunRunning
+	a.WorkspaceID, a.RunState = &rowID, apigen.AgentRunStateRunning.String()
 	if withCommand {
 		cmd := "cmd-1"
 		a.CommandID = &cmd

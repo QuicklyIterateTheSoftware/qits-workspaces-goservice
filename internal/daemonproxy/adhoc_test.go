@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -33,7 +34,7 @@ func (f *fixture) adhocAgent(workspace int64, name, subject string) uuid.UUID {
 	project, branch := "p-1", "external/"+name
 	if _, err := store.New(f.env.Deps.DB).InsertAdhocAgent(context.Background(), store.InsertAdhocAgentParams{ID: id,
 		WorkspaceID: &workspace, RepositoryID: "repo-1", ProjectID: &project, ProjectSlug: &project, AgentName: &name,
-		WrapperBranch: &branch, Harness: store.HarnessClaude, CreatedAt: now, PlacedAt: &now}); err != nil {
+		WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now}); err != nil {
 		f.t.Fatal(err)
 	}
 	f.exec(`update agent_worktree set command_id = 'c-1', commissioned_token_subject = $2 where id = $1`, id, subject)

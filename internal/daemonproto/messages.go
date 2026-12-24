@@ -59,14 +59,6 @@ const (
 	TypeTranscriptResync = "transcriptResync"
 )
 
-// The agent states an AgentActivity carries (DaemonProtocol.AgentState).
-const (
-	StateIdle    = "IDLE"
-	StateBusy    = "BUSY"
-	StateWaiting = "WAITING"
-	StateEnded   = "ENDED"
-)
-
 // The hook events of the frames the daemon sends without a hook (DaemonProtocol.AgentEvent).
 const (
 	EventOomKilled = "OomKilled"

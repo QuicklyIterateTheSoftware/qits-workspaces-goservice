@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -19,7 +20,7 @@ func (e *env) projectAgent(name, surface, tokenKind, tokenContext, tokenEntity s
 	a, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
 		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), TokenContext: ptr(tokenContext),
-		TokenEntity: nonBlank(tokenEntity), Harness: store.HarnessClaude, RunState: store.RunQueued,
+		TokenEntity: nonBlank(tokenEntity), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(),
 		CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
@@ -76,10 +77,10 @@ func TestAFailedProjectWorkspaceIsStartedAgainNotReplaced(t *testing.T) {
 	// More failures in a row than stop a ticket's agent.
 	for i := 0; i < 8; i++ {
 		e.setWorkspace(slot, func(w *store.Workspace) {
-			w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("no space left on device")
+			w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), ptr("no space left on device")
 		})
 		e.pass()
-		if a := e.agentRow(desk); a.RunState == store.RunStopped || a.State != store.AgentActive {
+		if a := e.agentRow(desk); a.RunState == apigen.AgentRunStateStopped.String() || a.State != apigen.AgentStateActive.String() {
 			t.Fatalf("after %d failures the desk reads %s %s", i+1, a.State, a.RunState)
 		}
 	}
@@ -102,9 +103,9 @@ func (f *refusingLife) Start(ctx context.Context, id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	w.RuntimeStatus, w.RuntimeError = store.RuntimeFailed, ptr("AGENT_CONFIGURATION_UNAVAILABLE: away")
+	w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), ptr("AGENT_CONFIGURATION_UNAVAILABLE: away")
 	if f.there.Load() {
-		w.RuntimeStatus, w.RuntimeError, w.LeaseID = store.RuntimeQueued, nil, ptr(uuid.New())
+		w.RuntimeStatus, w.RuntimeError, w.LeaseID = apigen.WorkspaceRuntimeStatusQueued.String(), nil, ptr(uuid.New())
 	}
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return "", err
@@ -132,12 +133,12 @@ func TestAProjectWorkspaceWithoutItsConfigurationComesBackByItself(t *testing.T)
 	for range 5 {
 		later()
 	}
-	if a, w := e.agentRow(desk), e.workspace(slot.ID); a.State != store.AgentActive || a.RunState == store.RunStopped || w.RuntimeStatus != store.RuntimeFailed {
+	if a, w := e.agentRow(desk), e.workspace(slot.ID); a.State != apigen.AgentStateActive.String() || a.RunState == apigen.AgentRunStateStopped.String() || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
 		t.Fatalf("away: the desk reads %s %s, its workspace %s", a.State, a.RunState, w.RuntimeStatus)
 	}
 	life.there.Store(true)
 	later()
-	if w := e.workspace(slot.ID); w.RuntimeStatus != store.RuntimeQueued || w.LeaseID == nil {
+	if w := e.workspace(slot.ID); w.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || w.LeaseID == nil {
 		t.Fatalf("the workspace was not started again: %+v", w)
 	}
 	if a := e.agentRow(desk); a.WorkspaceID == nil || *a.WorkspaceID != slot.ID {
@@ -226,7 +227,7 @@ func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {
 		_, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
 			ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
 			AgentName: ptr("x"), Surface: ptr("project.work"), TokenKind: ptr(c.kind), TokenContext: ptr("c"),
-			TokenEntity: nonBlank(c.entity), Harness: store.HarnessClaude, RunState: store.RunQueued, CreatedAt: now, QueuedAt: &now,
+			TokenEntity: nonBlank(c.entity), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: now, QueuedAt: &now,
 		})
 		if err == nil {
 			t.Fatalf("a project agent of token kind %s, entity %q was taken", c.kind, c.entity)

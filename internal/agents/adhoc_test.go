@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
@@ -65,7 +66,7 @@ func inWorkspace(ref string) func(*agents.AdhocRequest) {
 // container runs and its daemon is connected. There is never a target.
 func (e *env) claimed(row int64) {
 	e.t.Helper()
-	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(row, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.daemon.setLive(row, true)
 }
 
@@ -98,11 +99,11 @@ func (e *env) sent(row int64, f daemonproto.Message) {
 func TestAnAdhocAgentIsCreatedAndStarted(t *testing.T) {
 	e := newAdhocEnv(t)
 	a := e.adhoc("red-fox")
-	if a.Kind.String() != store.KindAdhoc || !enum.Or(a.Adhoc) || a.Name != "red-fox" || a.Leader != alice || a.Host != "" ||
-		a.RunState.String() != store.RunRunning || a.WrapperBranch != "external/red-fox" || a.WorkID != "" || a.CommandID != nil {
+	if a.Kind.String() != apigen.AgentKindAdhoc.String() || !enum.Or(a.Adhoc) || a.Name != "red-fox" || a.Leader != alice || a.Host != "" ||
+		a.RunState.String() != apigen.AgentRunStateRunning.String() || a.WrapperBranch != "external/red-fox" || a.WorkID != "" || a.CommandID != nil {
 		t.Fatalf("agent %+v", a)
 	}
-	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus.String() != store.RuntimeQueued || a.Workspace.DaemonConnected {
+	if a.Workspace.LeaseID == nil || a.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() || a.Workspace.DaemonConnected {
 		t.Fatalf("workspace %+v", a.Workspace)
 	}
 	if w := e.workspace(a.Workspace.ID); !w.Adhoc || *w.Leader != alice || w.Repository().Key() != repoID {
@@ -300,13 +301,13 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	// Nor is a workspace on a node.
-	slot := e.slot(store.RuntimeRunning)
+	slot := e.slot(apigen.WorkspaceRuntimeStatusRunning.String())
 	_, err = e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Leader: alice, ProjectID: "qits", Name: "newt", Workspace: fmt.Sprint(slot)})
 	refusal(t, err, 404)
 
 	// The workspace stops with the last one that runs.
 	for i, name := range []string{"fox", "owl"} {
-		if a, err := e.svc.StopAdhoc(ctx, alice, name, "alice"); err != nil || a.RunState.String() != store.RunStopped || a.CommandID != nil {
+		if a, err := e.svc.StopAdhoc(ctx, alice, name, "alice"); err != nil || a.RunState.String() != apigen.AgentRunStateStopped.String() || a.CommandID != nil {
 			t.Fatalf("stop %+v %v", a, err)
 		}
 		if len(e.life.adhocStops) != 0 {
@@ -314,7 +315,7 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 		}
 	}
 	a, err := e.svc.StopAdhoc(ctx, alice, "crane", "alice")
-	if err != nil || a.Workspace.RuntimeStatus.String() != store.RuntimeStopped || a.Workspace.LeaseID != nil {
+	if err != nil || a.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusStopped.String() || a.Workspace.LeaseID != nil {
 		t.Fatalf("stop %+v %v", a, err)
 	}
 	if !slices.Equal(e.life.adhocStops, []int64{one.Workspace.ID}) {
@@ -340,8 +341,8 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 	e.daemon.setLive(a.Workspace.ID, false)
 	e.pass()
 	back, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice")
-	if err != nil || back.RunState.String() != store.RunRunning || back.Workspace.LeaseID == nil || *back.Workspace.LeaseID == first ||
-		back.Workspace.RuntimeStatus.String() != store.RuntimeQueued || back.CommandID != nil {
+	if err != nil || back.RunState.String() != apigen.AgentRunStateRunning.String() || back.Workspace.LeaseID == nil || *back.Workspace.LeaseID == first ||
+		back.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() || back.CommandID != nil {
 		t.Fatalf("back %+v %v", back, err)
 	}
 	e.idle()
@@ -394,7 +395,7 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if row := e.row(a.AgentID); row.RunState != store.RunRunning || row.State != store.AgentActive {
+	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || row.State != apigen.AgentStateActive.String() {
 		t.Fatalf("row %+v", row)
 	}
 	// Others see that it exists.
@@ -448,7 +449,7 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	if err != nil || out.WorkspaceRemoved || out.WorkspaceID != one.Workspace.WorkspaceID {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if e.row(one.AgentID).State != store.AgentRemoved || e.workspace(one.Workspace.ID).Status != store.WorkspaceActive {
+	if e.row(one.AgentID).State != apigen.AgentStateRemoved.String() || e.workspace(one.Workspace.ID).Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatal("the workspace went with an agent left in it")
 	}
 	// A machine that is off cannot be asked, so it takes force.
@@ -461,7 +462,7 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	if err != nil || !out.WorkspaceRemoved {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if w := e.workspace(one.Workspace.ID); w.Status != store.WorkspaceAbandoned || w.LeaseID != nil {
+	if w := e.workspace(one.Workspace.ID); w.Status != apigen.WorkspaceStatusAbandoned.String() || w.LeaseID != nil {
 		t.Fatalf("%+v", w)
 	}
 	if len(e.life.removed) != 1 {
@@ -483,7 +484,7 @@ func TestTheSchedulerNeverPlacesAWorkAgentOnAPersonsMachine(t *testing.T) {
 		t.Fatal("a work agent on a person's machine after a pass")
 	}
 	// Nor when the ad-hoc one is QUEUED, STOPPED or FAILED and stands idle.
-	for _, runtime := range []string{store.RuntimeQueued, store.RuntimeStopped, store.RuntimeFailed} {
+	for _, runtime := range []string{apigen.WorkspaceRuntimeStatusQueued.String(), apigen.WorkspaceRuntimeStatusStopped.String(), apigen.WorkspaceRuntimeStatusFailed.String()} {
 		e.setWorkspace(a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = runtime })
 		n := e.dispatch("work-"+runtime, "do it")
 		e.pass()
@@ -495,11 +496,13 @@ func TestTheSchedulerNeverPlacesAWorkAgentOnAPersonsMachine(t *testing.T) {
 
 func TestAStoppedMachineMovesNoAdhocAgent(t *testing.T) {
 	for name, down := range map[string]func(w *store.Workspace){
-		"stopped": func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil },
-		"failed": func(w *store.Workspace) {
-			w.RuntimeStatus, w.LeaseID, w.RuntimeError = store.RuntimeFailed, nil, ptr("The container exited.")
+		"stopped": func(w *store.Workspace) {
+			w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 		},
-		"abandoned": func(w *store.Workspace) { w.Status = store.WorkspaceAbandoned },
+		"failed": func(w *store.Workspace) {
+			w.RuntimeStatus, w.LeaseID, w.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), nil, ptr("The container exited.")
+		},
+		"abandoned": func(w *store.Workspace) { w.Status = apigen.WorkspaceStatusAbandoned.String() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAdhocEnv(t)
@@ -510,7 +513,7 @@ func TestAStoppedMachineMovesNoAdhocAgent(t *testing.T) {
 			e.pass()
 			e.pass()
 			row := e.row(a.AgentID)
-			if row.RunState != store.RunStopped || row.State != store.AgentActive || row.WorkspaceID == nil || *row.WorkspaceID != a.Workspace.ID ||
+			if row.RunState != apigen.AgentRunStateStopped.String() || row.State != apigen.AgentStateActive.String() || row.WorkspaceID == nil || *row.WorkspaceID != a.Workspace.ID ||
 				row.SessionID == nil {
 				t.Fatalf("row %+v", row)
 			}
@@ -523,7 +526,7 @@ func TestAStoppedMachineMovesNoAdhocAgent(t *testing.T) {
 				t.Fatalf("%+v %v", d, err)
 			}
 			e.pass()
-			if row := e.row(a.AgentID); row.RunState != store.RunStopped || row.PendingText == nil {
+			if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() || row.PendingText == nil {
 				t.Fatalf("row %+v", row)
 			}
 			if len(e.life.adhocStarts) != 1 || len(e.life.starts) != 0 {
@@ -564,12 +567,12 @@ func TestAnAdhocHarnessThatEndsIsNotStartedAgain(t *testing.T) {
 			a := e.runningAdhoc("fox")
 			command := *e.adhocOf("fox").CommandID
 			e.sent(a.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &a.AgentID, CommandID: ptr("an-older-one"), StoppedBy: by})
-			if e.row(a.AgentID).RunState != store.RunRunning {
+			if e.row(a.AgentID).RunState != apigen.AgentRunStateRunning.String() {
 				t.Fatal("an older command's end stopped the agent")
 			}
 			e.sent(a.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &a.AgentID, CommandID: &command, StoppedBy: by})
 			e.pass()
-			if row := e.row(a.AgentID); row.RunState != store.RunStopped {
+			if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() {
 				t.Fatalf("row %+v", row)
 			}
 			if len(e.daemon.starts()) != 1 || !slices.Equal(e.life.adhocStops, []int64{a.Workspace.ID}) {
@@ -592,7 +595,7 @@ func TestAnAdhocHarnessThatEndsBeforeItsStartIsAnswered(t *testing.T) {
 	})
 	e.claimed(a.Workspace.ID)
 	e.pass()
-	if row := e.row(a.AgentID); row.RunState != store.RunStopped {
+	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("row %+v", row)
 	}
 	if n := len(e.daemon.starts()); n != 1 {
@@ -609,13 +612,13 @@ func TestAReconnectNeverLaunchesAnAdhocHarness(t *testing.T) {
 		run    string
 		calls  bool
 	}{
-		"it runs":        {answer(200, `{"harnessRunning":true,"commandId":"cmd-new","sessionId":"s-new"}`), nil, store.RunRunning, true},
-		"it ended":       {answer(200, `{"harnessRunning":false}`), nil, store.RunStopped, false},
-		"unknown":        {answer(404, `{"message":"No such agent","code":"NO_SUCH_AGENT"}`), nil, store.RunStopped, false},
-		"not started":    {answer(404, `{"message":"Not started","code":"AGENT_NOT_STARTED"}`), nil, store.RunStopped, false},
-		"no answer":      {nil, errors.New("reset"), store.RunRunning, false},
-		"not an answer":  {answer(200, `what`), nil, store.RunRunning, false},
-		"a server error": {answer(500, `{}`), nil, store.RunRunning, false},
+		"it runs":        {answer(200, `{"harnessRunning":true,"commandId":"cmd-new","sessionId":"s-new"}`), nil, apigen.AgentRunStateRunning.String(), true},
+		"it ended":       {answer(200, `{"harnessRunning":false}`), nil, apigen.AgentRunStateStopped.String(), false},
+		"unknown":        {answer(404, `{"message":"No such agent","code":"NO_SUCH_AGENT"}`), nil, apigen.AgentRunStateStopped.String(), false},
+		"not started":    {answer(404, `{"message":"Not started","code":"AGENT_NOT_STARTED"}`), nil, apigen.AgentRunStateStopped.String(), false},
+		"no answer":      {nil, errors.New("reset"), apigen.AgentRunStateRunning.String(), false},
+		"not an answer":  {answer(200, `what`), nil, apigen.AgentRunStateRunning.String(), false},
+		"a server error": {answer(500, `{}`), nil, apigen.AgentRunStateRunning.String(), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAdhocEnv(t)
@@ -662,7 +665,7 @@ func TestAnAdhocAgentIsNeverNudgedOrCleanedUp(t *testing.T) {
 		e.pass()
 	}
 	row := e.row(a.AgentID)
-	if row.State != store.AgentActive || row.RunState != store.RunRunning || row.NudgeCount != 0 || row.PendingText != nil {
+	if row.State != apigen.AgentStateActive.String() || row.RunState != apigen.AgentRunStateRunning.String() || row.NudgeCount != 0 || row.PendingText != nil {
 		t.Fatalf("row %+v", row)
 	}
 	if n := e.daemon.turns(); len(n) != 0 {
@@ -678,7 +681,7 @@ func TestAnAdhocAgentIsNeverNudgedOrCleanedUp(t *testing.T) {
 	if _, err := e.svc.ResolveReleasedBranch(context.Background(), repoID, "external/fox", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if row := e.row(a.AgentID); row.State != store.AgentActive || row.BranchConsumedAt != nil {
+	if row := e.row(a.AgentID); row.State != apigen.AgentStateActive.String() || row.BranchConsumedAt != nil {
 		t.Fatalf("row %+v", row)
 	}
 }
@@ -690,14 +693,14 @@ func TestAnEmptyAdhocWorkspaceGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.pass()
-	if e.workspace(w.ID).Status != store.WorkspaceActive {
+	if e.workspace(w.ID).Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatal("a new workspace went before its agent came")
 	}
 	if _, err := e.db.Exec(context.Background(), "update workspace set created_at = now() - interval '1 day'"); err != nil {
 		t.Fatal(err)
 	}
 	e.pass()
-	if e.workspace(w.ID).Status != store.WorkspaceAbandoned || len(e.life.discards) != 0 {
+	if e.workspace(w.ID).Status != apigen.WorkspaceStatusAbandoned.String() || len(e.life.discards) != 0 {
 		t.Fatal("an empty ad-hoc workspace stays")
 	}
 }
@@ -753,7 +756,7 @@ func TestAnAdhocAgentFollowsTheWorkAssignedToItsName(t *testing.T) {
 	}
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
-	if row := e.row(a.AgentID); row.State != store.AgentActive || row.RunState != store.RunRunning {
+	if row := e.row(a.AgentID); row.State != apigen.AgentStateActive.String() || row.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("row %+v", row)
 	}
 	if got := e.adhocOf("fox"); len(got.WorkItems) != 0 {
@@ -834,7 +837,7 @@ func TestAnotherMachinesDaemonIsNotBelieved(t *testing.T) {
 		t.Fatalf("branches %+v %v", branches, err)
 	}
 	e.sent(mine.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &work, CommandID: &command, StoppedBy: ptr(agents.StoppedBySelf)})
-	if n := len(e.payloads(agents.EventHarnessExited)); n != 0 || e.row(work).RunState != store.RunRunning {
+	if n := len(e.payloads(agents.EventHarnessExited)); n != 0 || e.row(work).RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("%d exits announced, run state %s", n, e.row(work).RunState)
 	}
 	e.sent(mine.Workspace.ID, daemonproto.AgentActivity{AgentID: &work, CommandID: &command, State: ptr("WAITING"), At: time.Now().UnixMilli()})

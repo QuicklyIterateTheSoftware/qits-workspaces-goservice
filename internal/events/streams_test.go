@@ -41,17 +41,17 @@ const otherRepo = "00000000-0000-4000-8000-0000000000ee"
 func (workspaces) GetWorkspace(_ context.Context, id int64) (store.Workspace, error) {
 	switch id {
 	case 1:
-		return store.Workspace{ID: 1, RepositoryID: ptrTo(lt.RepoID), Status: store.WorkspaceActive}, nil
+		return store.Workspace{ID: 1, RepositoryID: ptrTo(lt.RepoID), Status: apigen.WorkspaceStatusActive.String()}, nil
 	case 2:
-		return store.Workspace{ID: 2, RepositoryID: ptrTo(otherRepo), Status: store.WorkspaceActive}, nil
+		return store.Workspace{ID: 2, RepositoryID: ptrTo(otherRepo), Status: apigen.WorkspaceStatusActive.String()}, nil
 	case 3:
-		return store.Workspace{ID: 3, RepositoryID: ptrTo(lt.RepoID), Status: store.WorkspaceIntegrated}, nil
+		return store.Workspace{ID: 3, RepositoryID: ptrTo(lt.RepoID), Status: apigen.WorkspaceStatusIntegrated.String()}, nil
 	}
 	return store.Workspace{}, pgx.ErrNoRows
 }
 
 func (w workspaces) FindActiveWorkspace(ctx context.Context, id int64) (store.Workspace, error) {
-	if row, err := w.GetWorkspace(ctx, id); err == nil && row.Status == store.WorkspaceActive {
+	if row, err := w.GetWorkspace(ctx, id); err == nil && row.Status == apigen.WorkspaceStatusActive.String() {
 		return row, nil
 	}
 	return store.Workspace{}, pgx.ErrNoRows

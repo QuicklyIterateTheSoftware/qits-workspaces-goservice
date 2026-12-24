@@ -82,17 +82,6 @@ func targetStatesOf(stored *string) []string {
 	return out
 }
 
-// The phases and slot words (Java AgentPhase, AgentSlot).
-const (
-	PhaseQueued       = "QUEUED"
-	PhaseProvisioning = "PROVISIONING"
-	PhaseStarting     = "STARTING"
-	PhaseReady        = "READY"
-	SlotHeld          = "HELD"
-	SlotQueued        = "QUEUED"
-	SlotNone          = "NONE"
-)
-
 type phaseReading struct {
 	phase  *string
 	since  *time.Time
@@ -101,42 +90,42 @@ type phaseReading struct {
 
 // phaseOf is Java AgentPhases.of: how far an agent's start has come.
 func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, startedHere bool, activity *string) phaseReading {
-	if a.State == store.AgentRemoved || (a.RunState != store.RunQueued && a.RunState != store.RunRunning) {
+	if a.State == apigen.AgentStateRemoved.String() || (a.RunState != apigen.AgentRunStateQueued.String() && a.RunState != apigen.AgentRunStateRunning.String()) {
 		return phaseReading{}
 	}
-	if a.RunState == store.RunQueued {
+	if a.RunState == apigen.AgentRunStateQueued.String() {
 		queued := a.CreatedAt
 		if a.QueuedAt != nil {
 			queued = *a.QueuedAt
 		}
-		return phaseReading{phase: ptr(PhaseQueued), since: &queued}
+		return phaseReading{phase: ptr(apigen.AgentPhaseQueued.String()), since: &queued}
 	}
-	if slot != nil && slot.RuntimeStatus == store.RuntimeQueued {
+	if slot != nil && slot.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String() {
 		since := a.PlacedAt
 		if slot.QueuedAt != nil {
 			since = slot.QueuedAt
 		}
-		return phaseReading{phase: ptr(PhaseQueued), since: since, detail: slotDetail(slot)}
+		return phaseReading{phase: ptr(apigen.AgentPhaseQueued.String()), since: since, detail: slotDetail(slot)}
 	}
-	if slot != nil && slot.RuntimeStatus == store.RuntimeStopped && slot.LeaseID == nil && !daemonConnected &&
+	if slot != nil && slot.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && slot.LeaseID == nil && !daemonConnected &&
 		a.PendingText == nil && !alwaysPlaced(a) {
 		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237).
 		return phaseReading{}
 	}
-	if slot == nil || slot.RuntimeStatus != store.RuntimeRunning || !daemonConnected {
-		r := phaseReading{phase: ptr(PhaseProvisioning), since: a.PlacedAt}
+	if slot == nil || slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !daemonConnected {
+		r := phaseReading{phase: ptr(apigen.AgentPhaseProvisioning.String()), since: a.PlacedAt}
 		if slot != nil {
 			r.detail = slotDetail(slot)
 		}
 		return r
 	}
 	if a.StartedAt != nil {
-		return phaseReading{phase: ptr(PhaseReady), since: a.StartedAt}
+		return phaseReading{phase: ptr(apigen.AgentPhaseReady.String()), since: a.StartedAt}
 	}
 	if a.PlacedAt == nil && (startedHere || activity != nil) {
-		return phaseReading{phase: ptr(PhaseReady)}
+		return phaseReading{phase: ptr(apigen.AgentPhaseReady.String())}
 	}
-	return phaseReading{phase: ptr(PhaseStarting), since: a.PlacedAt}
+	return phaseReading{phase: ptr(apigen.AgentPhaseStarting.String()), since: a.PlacedAt}
 }
 
 func slotDetail(w *store.Workspace) *string {
@@ -148,24 +137,24 @@ func slotDetail(w *store.Workspace) *string {
 
 // slotOf is Java AgentSlots.of for a TARGET slot.
 func slotOf(a store.AgentWorktree, w *store.Workspace) string {
-	if a.State == store.AgentRemoved {
-		return SlotNone
+	if a.State == apigen.AgentStateRemoved.String() {
+		return apigen.AgentSlotNone.String()
 	}
 	if a.WorkspaceID == nil {
-		if a.RunState == store.RunQueued {
-			return SlotQueued
+		if a.RunState == apigen.AgentRunStateQueued.String() {
+			return apigen.AgentSlotQueued.String()
 		}
-		return SlotNone
+		return apigen.AgentSlotNone.String()
 	}
 	switch {
-	case w == nil, w.RuntimeStatus == store.RuntimeFailed:
-		return SlotNone
-	case w.RuntimeStatus == store.RuntimeQueued:
-		return SlotQueued
+	case w == nil, w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String():
+		return apigen.AgentSlotNone.String()
+	case w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String():
+		return apigen.AgentSlotQueued.String()
 	case w.LeaseID != nil && (w.TargetID != nil || w.Adhoc):
-		return SlotHeld
+		return apigen.AgentSlotHeld.String()
 	}
-	return SlotNone
+	return apigen.AgentSlotNone.String()
 }
 
 // waitingOn is Java AgentWaits.WaitingOn: an agent's open waits' labels and
@@ -268,7 +257,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 	}
 	for _, a := range rows {
 		var reported *string
-		if a.State != store.AgentRemoved {
+		if a.State != apigen.AgentStateRemoved.String() {
 			if st, ok := s.activity.reportedOf(a); ok {
 				reported = &st
 			}
@@ -332,7 +321,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			}
 			v.WaitingOn = ptr(joinLabels(deref(v.WaitingOn), label))
 		}
-		if a.AttentionCode != nil && a.State == store.AgentActive {
+		if a.AttentionCode != nil && a.State == apigen.AgentStateActive.String() {
 			v.Attention = &Attention{Code: enum.Of(apigen.ParseAttentionCode, *a.AttentionCode), Reason: a.AttentionReason, Since: a.AttentionSince, WaitID: nil}
 			if a.AttentionWaitID != nil {
 				v.Attention.WaitID = ptr(a.AttentionWaitID.String())

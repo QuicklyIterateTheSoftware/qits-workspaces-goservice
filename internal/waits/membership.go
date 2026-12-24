@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -167,7 +168,7 @@ func MembershipDeclaration(branch, repository, projectSlug, repoID string) (Decl
 // the join's outcome first.
 func covering(open []store.AgentWait, branch string, of Delivery) *store.AgentWait {
 	for _, w := range slices.Backward(open) {
-		if w.State != store.WaitOpen || KindOf(w.SubjectKind) != KindBranch || deref(w.SubjectRef) != branch {
+		if w.State != apigen.AgentWaitStateOpen.String() || KindOf(w.SubjectKind) != apigen.WaitSubjectKindBranch.String() || deref(w.SubjectRef) != branch {
 			continue
 		}
 		sel, _ := storedSelection(w.Selection)
@@ -199,7 +200,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	agent, err := s.q.FindActiveAgentByTokenSubject(ctx, addedBy)
 	switch {
 	case err == nil:
-		open, err := s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agent.ID, State: ptr(store.WaitOpen)})
+		open, err := s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agent.ID, State: ptr(apigen.AgentWaitStateOpen.String())})
 		if err != nil {
 			return err
 		}
@@ -233,7 +234,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	if err1 != nil || err2 != nil || item.QualifiedID == "" {
 		return nil
 	}
-	open, err := s.ListForProjectAgent(ctx, addedBy, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(store.WaitOpen))
+	open, err := s.ListForProjectAgent(ctx, addedBy, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
 	if err != nil {
 		return err
 	}
@@ -289,17 +290,17 @@ func (s *Service) endMembershipOfItem(ctx context.Context, item workids.Ref) err
 			return err
 		}
 		for _, o := range open {
-			if KindOf(o.SubjectKind) != KindBranch && o.ExpiresAt != nil {
+			if KindOf(o.SubjectKind) != apigen.WaitSubjectKindBranch.String() && o.ExpiresAt != nil {
 				continue
 			}
 			w, err := q.LockWait(ctx, o.ID)
 			if err != nil {
 				return err
 			}
-			if w.State != store.WaitOpen {
+			if w.State != apigen.AgentWaitStateOpen.String() {
 				continue
 			}
-			s.closeRecorded(&w, store.WaitCancelled, nil, nil)
+			s.closeRecorded(&w, apigen.AgentWaitStateCancelled.String(), nil, nil)
 			if err := writeWait(ctx, q, w); err != nil {
 				return err
 			}

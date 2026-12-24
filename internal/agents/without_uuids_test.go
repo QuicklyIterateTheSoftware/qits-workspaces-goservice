@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -196,7 +197,7 @@ func TestTheReconcileKeepsAStandingAgentInEveryForm(t *testing.T) {
 			if after := e.ids(); after != before {
 				t.Errorf("after:\n%s\nbefore:\n%s", after, before)
 			}
-			if a := e.onlyStanding(); a.State != store.AgentActive {
+			if a := e.onlyStanding(); a.State != apigen.AgentStateActive.String() {
 				t.Errorf("the agent is %s", a.State)
 			}
 			var claims int

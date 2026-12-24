@@ -106,12 +106,12 @@ func (f *fixture) agent(t *testing.T, branch, state, entityStatus string) uuid.U
 	entity := "contract-00000001-9"
 	wid := uuid.NewString()
 	a, err := store.New(f.pool).InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: repoID,
-		WorkID: &wid, EntityID: &entity, WrapperBranch: &branch, Harness: store.HarnessClaude,
+		WorkID: &wid, EntityID: &entity, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(),
 		EntityStatus: &entityStatus, CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state != store.AgentActive {
+	if state != apigen.AgentStateActive.String() {
 		if _, err := f.pool.Exec(ctx, "update agent_worktree set state = $1, obsolete_at = now() where id = $2", state, a.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +179,7 @@ func TestMergeCleansUpASourceThatIsFullyMerged(t *testing.T) {
 // An ACTIVE agent's wrapper branch is never cleaned up after a merge.
 func TestMergeKeepsAnActiveAgentsWrapperBranch(t *testing.T) {
 	f := start(t)
-	f.agent(t, "merged-work", store.AgentActive, "IN_PROGRESS")
+	f.agent(t, "merged-work", apigen.AgentStateActive.String(), "IN_PROGRESS")
 	bt.CommitOn(t, f.bare, "integration", "feature", "integration.txt", "integration\n")
 	code, body := f.post(t, "/branches/merge?repositoryId="+repoID, f.admin, map[string]any{"source": "merged-work", "target": "integration"})
 	if code != http.StatusOK || body["cleanedUp"] != false || !f.has(t, "merged-work") {
@@ -296,7 +296,7 @@ func TestCleanupRemovesAFullyMergedBranch(t *testing.T) {
 
 func TestCleanupRefuses(t *testing.T) {
 	f := start(t)
-	f.agent(t, "agent-wrapper", store.AgentActive, "IN_PROGRESS")
+	f.agent(t, "agent-wrapper", apigen.AgentStateActive.String(), "IN_PROGRESS")
 	bt.Git(t, f.bare, "branch", "-f", "agent-wrapper", "master")
 	for name, c := range map[string]struct {
 		branch string
@@ -440,7 +440,7 @@ func TestAMergeStandsWhenItsSourceMovedAfterTheCheck(t *testing.T) {
 // Only ACTIVE protects: an OBSOLETE agent's wrapper branch is cleaned up.
 func TestCleanupTakesAnObsoleteAgentsWrapperBranch(t *testing.T) {
 	f := start(t)
-	f.agent(t, "merged-work", store.AgentObsolete, "DONE")
+	f.agent(t, "merged-work", apigen.AgentStateObsolete.String(), "DONE")
 	code, body := f.post(t, "/branches/cleanup?repositoryId="+repoID, f.admin, map[string]any{"branch": "merged-work"})
 	if code != http.StatusOK || f.has(t, "merged-work") {
 		t.Fatalf("%d %v", code, body)
@@ -509,7 +509,7 @@ func TestARealRunRemovesEveryMergedPlainBranch(t *testing.T) {
 
 func TestAnActiveAgentsWrapperBranchSurvivesARealSweep(t *testing.T) {
 	f := sweepOrigin(t)
-	f.agent(t, "merged-work", store.AgentActive, "IN_PROGRESS")
+	f.agent(t, "merged-work", apigen.AgentStateActive.String(), "IN_PROGRESS")
 	_, body := f.sweep(t, f.admin, false, nil)
 	if slices.Contains(removed(body), "merged-work") || !f.has(t, "merged-work") {
 		t.Fatalf("%v", body)
@@ -518,7 +518,7 @@ func TestAnActiveAgentsWrapperBranchSurvivesARealSweep(t *testing.T) {
 
 func TestAnObsoleteAgentsWrapperBranchIsStillSwept(t *testing.T) {
 	f := sweepOrigin(t)
-	f.agent(t, "merged-work", store.AgentObsolete, "DONE")
+	f.agent(t, "merged-work", apigen.AgentStateObsolete.String(), "DONE")
 	_, body := f.sweep(t, f.admin, false, nil)
 	if !slices.Contains(removed(body), "merged-work") || f.has(t, "merged-work") {
 		t.Fatalf("%v", body)
@@ -655,7 +655,7 @@ func (f *fixture) resolve(t *testing.T, bearer, branch string) (int, map[string]
 
 func TestAReleasedBranchMakesTheAgentOfAClosedItemObsolete(t *testing.T) {
 	f := start(t)
-	id := f.agent(t, "ticket/contract-00000001-9", store.AgentActive, "VERIFIED")
+	id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), "VERIFIED")
 	code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")
 	if code != 200 || body["resolved"] != true || len(body["agentIds"].([]any)) != 1 || body["agentIds"].([]any)[0] != id.String() {
 		t.Fatalf("%d %v", code, body)
@@ -664,7 +664,7 @@ func TestAReleasedBranchMakesTheAgentOfAClosedItemObsolete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.State != store.AgentObsolete || a.ObsoleteAt == nil || a.BranchConsumedAt == nil ||
+	if a.State != apigen.AgentStateObsolete.String() || a.ObsoleteAt == nil || a.BranchConsumedAt == nil ||
 		*a.ConsumedVersion != "2026.101.120000" || *a.ConsumedCommit != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("agent %+v", a)
 	}
@@ -696,13 +696,13 @@ func TestAReleasedBranchMakesTheAgentOfAClosedItemObsolete(t *testing.T) {
 // (qits-1605).
 func TestAReleasedBranchOfAnOpenItemKeepsTheAgentActive(t *testing.T) {
 	f := start(t)
-	id := f.agent(t, "ticket/contract-00000001-9", store.AgentActive, "IN_PROGRESS")
+	id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), "IN_PROGRESS")
 	code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")
 	if code != 200 || body["resolved"] != true || len(body["agentIds"].([]any)) != 0 {
 		t.Fatalf("%d %v", code, body)
 	}
 	a, _ := store.New(f.pool).GetAgent(context.Background(), id)
-	if a.State != store.AgentActive || a.BranchConsumedAt == nil {
+	if a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt == nil {
 		t.Fatalf("agent %+v", a)
 	}
 	if len(f.bus.Snapshot()) != 0 {
@@ -713,13 +713,13 @@ func TestAReleasedBranchOfAnOpenItemKeepsTheAgentActive(t *testing.T) {
 // An agent that still works stays ACTIVE with the release recorded, for the
 // scheduler's pass to mark; a dropped item's does not (qits-4820).
 func TestAReleasedBranchKeepsAnAgentThatStillWorksActive(t *testing.T) {
-	for status, want := range map[string]string{"VERIFIED": store.AgentActive, "DONE": store.AgentActive, "dropped": store.AgentObsolete} {
+	for status, want := range map[string]string{"VERIFIED": apigen.AgentStateActive.String(), "DONE": apigen.AgentStateActive.String(), "dropped": apigen.AgentStateObsolete.String()} {
 		t.Run(status, func(t *testing.T) {
 			f := start(t)
 			f.server.StillWorks = func(context.Context, store.AgentWorktree) bool { return true }
-			id := f.agent(t, "ticket/contract-00000001-9", store.AgentActive, status)
+			id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), status)
 			marked := 0
-			if want == store.AgentObsolete {
+			if want == apigen.AgentStateObsolete.String() {
 				marked = 1
 			}
 			code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -212,7 +213,7 @@ func (e *env) slotOf(repository, runtime string) int64 {
 	}
 	e.setWorkspace(w.ID, func(w *store.Workspace) {
 		w.RuntimeStatus = runtime
-		if runtime == store.RuntimeQueued {
+		if runtime == apigen.WorkspaceRuntimeStatusQueued.String() {
 			l := uuid.New()
 			w.LeaseID = &l
 		}
@@ -223,13 +224,15 @@ func (e *env) slotOf(repository, runtime string) int64 {
 // leaseWaits puts a waiting lease in the way, so a regular agent queues
 // rather than getting a new slot (Java's setUp). It is another
 // repository's: a slot of the agent's own repository would take it.
-func (e *env) leaseWaits() int64 { return e.slotOf("other", store.RuntimeQueued) }
+func (e *env) leaseWaits() int64 {
+	return e.slotOf("other", apigen.WorkspaceRuntimeStatusQueued.String())
+}
 
 // up makes the slot RUNNING with a live daemon.
 func (e *env) up(slot int64) {
 	e.t.Helper()
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus = store.RuntimeRunning
+		w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
 		if w.LeaseID == nil {
 			l, target := uuid.New(), uuid.New()
 			w.LeaseID, w.TargetID = &l, &target
@@ -390,7 +393,7 @@ func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {
 	if err != nil {
 		return err
 	}
-	w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil
+	w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }
@@ -404,7 +407,7 @@ func (f *fakeLife) Discard(ctx context.Context, id int64, result string) error {
 		return err
 	}
 	now := time.Now()
-	w.Status, w.RuntimeStatus, w.ResolvedAt, w.Result = store.WorkspaceAbandoned, store.RuntimeStopped, &now, &result
+	w.Status, w.RuntimeStatus, w.ResolvedAt, w.Result = apigen.WorkspaceStatusAbandoned.String(), apigen.WorkspaceRuntimeStatusStopped.String(), &now, &result
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }
@@ -429,10 +432,10 @@ func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, e
 		return store.Workspace{}, err
 	}
 	w, err := f.q.GetWorkspace(ctx, id)
-	if err != nil || (w.LeaseID != nil && w.RuntimeStatus != store.RuntimeFailed) {
+	if err != nil || (w.LeaseID != nil && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
 		return w, err
 	}
-	w.LeaseID, w.RuntimeStatus, w.QueuedAt = ptr(uuid.New()), store.RuntimeQueued, ptr(time.Now())
+	w.LeaseID, w.RuntimeStatus, w.QueuedAt = ptr(uuid.New()), apigen.WorkspaceRuntimeStatusQueued.String(), ptr(time.Now())
 	if _, err := f.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
 		return w, err
 	}
@@ -451,7 +454,7 @@ func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	if err != nil {
 		return err
 	}
-	w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil
+	w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }
@@ -464,7 +467,7 @@ func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, result string) er
 	if err != nil {
 		return err
 	}
-	w.Status, w.RuntimeStatus, w.LeaseID, w.ResolvedAt, w.Result = store.WorkspaceAbandoned, store.RuntimeStopped, nil, ptr(time.Now()), &result
+	w.Status, w.RuntimeStatus, w.LeaseID, w.ResolvedAt, w.Result = apigen.WorkspaceStatusAbandoned.String(), apigen.WorkspaceRuntimeStatusStopped.String(), nil, ptr(time.Now()), &result
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }

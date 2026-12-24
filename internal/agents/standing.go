@@ -42,7 +42,7 @@ var closedClaimStatuses = map[string]bool{
 }
 
 func isStanding(a store.AgentWorktree) bool {
-	return a.Kind == store.KindStanding
+	return a.Kind == apigen.AgentKindStanding.String()
 }
 
 func isClosedClaimStatus(status string) bool {
@@ -327,7 +327,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			AgentName:         ptr(name),
 			Surface:           ptr(surface),
 			Description:       ptr(desc),
-			Harness:           store.HarnessClaude,
+			Harness:           apigen.AgentHarnessClaude.String(),
 			CreatedAt:         now,
 			QueuedAt:          &now,
 		})
@@ -502,7 +502,7 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 		return false
 	}
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || holdsToken(a) || a.State == store.AgentRemoved || !isStanding(a) {
+	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() || !isStanding(a) {
 		return false
 	}
 	if gitRefs == nil {
@@ -521,7 +521,7 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 	stored := false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || holdsToken(row) || row.State == store.AgentRemoved {
+		if err != nil || !found || holdsToken(row) || row.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
 		row.CommissionedTokenID = &tok.ID
@@ -599,13 +599,13 @@ func (s *Service) namedRefs(ctx context.Context, a store.AgentWorktree) ([]strin
 // and answers its row as it was; ok = false when it is REMOVED already.
 func (s *Service) markRetired(ctx context.Context, q *store.Queries, a store.AgentWorktree) (was store.AgentWorktree, ok bool, err error) {
 	row, found, err := lockAgent(ctx, q, a.ID)
-	if err != nil || !found || row.State == store.AgentRemoved {
+	if err != nil || !found || row.State == apigen.AgentStateRemoved.String() {
 		return row, false, err
 	}
 	was = row
 	now := s.now()
-	row.State = store.AgentRemoved
-	row.RunState = store.RunStopped
+	row.State = apigen.AgentStateRemoved.String()
+	row.RunState = apigen.AgentRunStateStopped.String()
 	row.ObsoleteAt = &now
 	row.RemovedAt = &now
 	row.WaitingSince = nil
@@ -647,7 +647,7 @@ func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *i
 		return nil
 	}
 	for _, w := range all {
-		if !w.Standing || w.RuntimeStatus == store.RuntimeFailed {
+		if !w.Standing || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 			continue
 		}
 		if s.standingSlotAvailable(ctx, w.ID, a.ID) {
@@ -688,7 +688,7 @@ func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
 	}
 	kind := a.Kind
 	if kind == "" {
-		kind = store.KindWork
+		kind = apigen.AgentKindWork.String()
 	}
 	return MeView{
 		ID:        a.ID.String(),

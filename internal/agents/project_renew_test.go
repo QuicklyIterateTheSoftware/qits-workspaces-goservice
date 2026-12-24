@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -19,11 +20,11 @@ func deskOn(t *testing.T, version string, idle time.Duration) (e *env, slot int6
 		e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")}
 	e.pass()
 	slot = *e.agentRow(ids[0]).WorkspaceID
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = store.RuntimeRunning })
+	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.hello(slot, version)
 	e.pass()
 	for _, id := range ids {
-		e.state(slot, id, agents.ActivityIdle)
+		e.state(slot, id, apigen.AgentActivityStateIdle.String())
 		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-idle)) })
 	}
 	return e, slot, ids
@@ -53,19 +54,23 @@ func TestAQuietProjectWorkspaceMovesToTheNewImage(t *testing.T) {
 		t.Fatalf("%d starts on the old container", n-starts)
 	}
 	e.gone(slot)
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	})
 	e.pass()
 	if !slices.Contains(e.life.starts, slot) {
 		t.Fatalf("started %v: the workspace does not come back", e.life.starts)
 	}
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeRunning, ptr(uuid.New()) })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusRunning.String(), ptr(uuid.New())
+	})
 	e.hello(slot, currentImage)
 	e.pass()
 	if n := len(e.daemon.starts()); n != starts+len(ids) {
 		t.Fatalf("%d agents started on the new daemon, want %d", n-starts, len(ids))
 	}
 	for _, id := range ids {
-		if a := e.agentRow(id); a.RunState != store.RunRunning || a.StartedAt == nil || *a.WorkspaceID != slot {
+		if a := e.agentRow(id); a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || *a.WorkspaceID != slot {
 			t.Fatalf("%+v", a)
 		}
 	}
@@ -83,9 +88,9 @@ func TestAProjectWorkspaceInUseIsLeftAlone(t *testing.T) {
 	}{
 		"current":        {currentImage, time.Hour, nil},
 		"idle too short": {olderDaemon, time.Minute, nil},
-		"busy":           {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, agents.ActivityBusy) }},
+		"busy":           {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) { e.state(slot, id, apigen.AgentActivityStateBusy.String()) }},
 		"asks a person": {olderDaemon, time.Hour, func(e *env, slot int64, id uuid.UUID) {
-			e.notice(slot, id, agents.ActivityWaiting, ptr("Notification"), ptr(true))
+			e.notice(slot, id, apigen.AgentActivityStateWaiting.String(), ptr("Notification"), ptr(true))
 			e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
 		}},
 	} {
@@ -106,7 +111,7 @@ func TestAProjectWorkspaceInUseIsLeftAlone(t *testing.T) {
 func TestAnAgentAtRestIsQuietHoweverItIsCalled(t *testing.T) {
 	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
 	for _, id := range ids {
-		e.notice(slot, id, agents.ActivityWaiting, ptr("Notification"), nil)
+		e.notice(slot, id, apigen.AgentActivityStateWaiting.String(), ptr("Notification"), nil)
 		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
 	}
 	e.pass()
@@ -135,11 +140,13 @@ func TestAProjectWorkspaceIsRenewedOncePerImage(t *testing.T) {
 	e, slot, ids := deskOn(t, olderDaemon, time.Hour)
 	e.pass()
 	e.gone(slot)
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeRunning, ptr(uuid.New()) })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusRunning.String(), ptr(uuid.New())
+	})
 	e.hello(slot, "2026.1222.10000")
 	e.pass()
 	for _, id := range ids {
-		e.state(slot, id, agents.ActivityIdle)
+		e.state(slot, id, apigen.AgentActivityStateIdle.String())
 		e.setAgent(id.String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
 	}
 	e.pass()
@@ -151,7 +158,9 @@ func TestAProjectWorkspaceIsRenewedOncePerImage(t *testing.T) {
 func TestAStoppedProjectWorkspaceIsStartedAgainWithoutAMessage(t *testing.T) {
 	e, slot, _ := deskOn(t, currentImage, time.Hour)
 	e.gone(slot)
-	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus, w.LeaseID = store.RuntimeStopped, nil })
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	})
 	e.pass()
 	if !slices.Contains(e.life.starts, slot) {
 		t.Fatalf("started %v: the desk stays down until somebody writes", e.life.starts)

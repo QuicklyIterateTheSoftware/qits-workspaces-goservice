@@ -4,24 +4,12 @@ import (
 	"slices"
 	"sort"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 )
 
 // What a wait waits on (Java WaitSubjects, epic qits-1681): its subject, read
 // out of its selection. Pure.
-
-// The subject kinds (Java WaitSubjects.Kind).
-const (
-	KindReleaseRequest = "RELEASE_REQUEST"
-	// KindCIRun is a CI step run of a release request at qits-release
-	// (qits-4063); the kind keeps the name it had when qits-ci ran them.
-	KindCIRun    = "CI_RUN"
-	KindWorkItem = "WORK_ITEM"
-	KindComments = "COMMENTS"
-	KindBranch   = "BRANCH"
-	KindOther    = "OTHER"
-	KindTimer    = "TIMER"
-)
 
 // The events a subject is read from.
 const (
@@ -56,9 +44,9 @@ type Subject struct {
 }
 
 var (
-	subjectOther  = Subject{Kind: KindOther, TargetStates: []string{}}
-	subjectTimer  = Subject{Kind: KindTimer, TargetStates: []string{}}
-	anyBranchStep = &Subject{Kind: KindBranch, TargetStates: []string{}, StatePath: pathStep}
+	subjectOther  = Subject{Kind: apigen.WaitSubjectKindOther.String(), TargetStates: []string{}}
+	subjectTimer  = Subject{Kind: apigen.WaitSubjectKindTimer.String(), TargetStates: []string{}}
+	anyBranchStep = &Subject{Kind: apigen.WaitSubjectKindBranch.String(), TargetStates: []string{}, StatePath: pathStep}
 )
 
 type rule struct {
@@ -68,11 +56,11 @@ type rule struct {
 }
 
 var rules = map[string]rule{
-	ReleaseRequestStateChanged: {KindReleaseRequest, []string{"releaseRequestQualifiedId", "releaseRequestId"}, []string{"state"}},
-	ReleaseRequestStepChanged:  {KindCIRun, []string{"stepRunId"}, []string{"state"}},
-	EntityTransitioned:         {KindWorkItem, []string{"entities[].entityId"}, []string{"entities[].status"}},
-	EntityCommented:            {KindComments, []string{"entityId"}, nil},
-	BranchDeliveryChanged:      {KindBranch, []string{"branch"}, []string{pathStep, pathEvery}},
+	ReleaseRequestStateChanged: {apigen.WaitSubjectKindReleaseRequest.String(), []string{"releaseRequestQualifiedId", "releaseRequestId"}, []string{"state"}},
+	ReleaseRequestStepChanged:  {apigen.WaitSubjectKindCiRun.String(), []string{"stepRunId"}, []string{"state"}},
+	EntityTransitioned:         {apigen.WaitSubjectKindWorkItem.String(), []string{"entities[].entityId"}, []string{"entities[].status"}},
+	EntityCommented:            {apigen.WaitSubjectKindComments.String(), []string{"entityId"}, nil},
+	BranchDeliveryChanged:      {apigen.WaitSubjectKindBranch.String(), []string{"branch"}, []string{pathStep, pathEvery}},
 }
 
 // ParseSubject is the subject a selection names: OTHER with no ref when it
@@ -131,7 +119,7 @@ func ParseSubject(s *selection.Selection) Subject {
 	if targets == nil {
 		targets = []string{}
 	}
-	if r.kind != KindBranch {
+	if r.kind != apigen.WaitSubjectKindBranch.String() {
 		return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets}
 	}
 	repo, project := "", ""
@@ -194,7 +182,7 @@ func StateIn(subject *Subject, name string, payload any, refs []string) (string,
 		if !has("branch") {
 			return "", false
 		}
-		if subject == nil || subject.Kind != KindBranch {
+		if subject == nil || subject.Kind != apigen.WaitSubjectKindBranch.String() {
 			subject = anyBranchStep
 		}
 		if subject.Repository != "" {
@@ -253,13 +241,13 @@ func IsFinal(kind, state string) bool {
 		return false
 	}
 	switch kind {
-	case KindReleaseRequest:
+	case apigen.WaitSubjectKindReleaseRequest.String():
 		return state == "FINALIZED" || state == "WITHDRAWN" || state == "OBSOLETE"
-	case KindCIRun:
+	case apigen.WaitSubjectKindCiRun.String():
 		return !StepActive(state)
-	case KindWorkItem:
+	case apigen.WaitSubjectKindWorkItem.String():
 		return state == "DONE" || state == "DROPPED"
-	case KindBranch:
+	case apigen.WaitSubjectKindBranch.String():
 		return state == "LIVE" || state == "WITHDRAWN"
 	}
 	return false
@@ -271,15 +259,17 @@ func KindOf(stored *string) string {
 		return ""
 	}
 	switch *stored {
-	case KindReleaseRequest, KindCIRun, KindWorkItem, KindComments, KindBranch, KindOther, KindTimer:
+	case apigen.WaitSubjectKindReleaseRequest.String(), apigen.WaitSubjectKindCiRun.String(), apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String(), apigen.WaitSubjectKindBranch.String(), apigen.WaitSubjectKindOther.String(), apigen.WaitSubjectKindTimer.String():
 		return *stored
 	}
-	return KindOther
+	return apigen.WaitSubjectKindOther.String()
 }
 
 // looksUp tells whether a subject of kind is looked up: never OTHER, a timer
 // or none.
-func looksUp(kind string) bool { return kind != "" && kind != KindOther && kind != KindTimer }
+func looksUp(kind string) bool {
+	return kind != "" && kind != apigen.WaitSubjectKindOther.String() && kind != apigen.WaitSubjectKindTimer.String()
+}
 
 // BranchRows are the rows of a branch's lookup a BRANCH wait reads: its
 // repository's when it names one, else every row, but none that is known to
@@ -311,7 +301,7 @@ func BranchRows(subject *Subject, b *Branch) []Delivery {
 // BranchScopes are a BRANCH selection's subjects per repository: the groups
 // that name the same one, or none, taken together. Most waits have one.
 func BranchScopes(sel *selection.Selection) []Subject {
-	if ParseSubject(sel).Kind != KindBranch {
+	if ParseSubject(sel).Kind != apigen.WaitSubjectKindBranch.String() {
 		return nil
 	}
 	var repositories []string

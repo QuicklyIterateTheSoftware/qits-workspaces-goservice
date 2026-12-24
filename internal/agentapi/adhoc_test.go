@@ -9,8 +9,8 @@ import (
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const adhocPath = "/workspaces/api/adhoc/agents"
@@ -197,7 +197,7 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 		}
 	}
 	got, err = s.q.GetAgent(t.Context(), mustUUID(a.AgentID))
-	if err != nil || got.State != store.AgentActive || got.RunState != store.RunRunning {
+	if err != nil || got.State != apigen.AgentStateActive.String() || got.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("row %+v %v", got, err)
 	}
 }

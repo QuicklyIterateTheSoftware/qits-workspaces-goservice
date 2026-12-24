@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -106,7 +107,7 @@ func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, erro
 		return "", err
 	}
 	for _, a := range live {
-		if a.RunState != store.RunRunning || a.StartedAt == nil {
+		if a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil {
 			continue // no harness runs
 		}
 		name := "The agent " + deref(a.AgentName)
@@ -117,7 +118,7 @@ func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, erro
 		switch {
 		case !ok:
 			return name + " has not said that it is idle.", nil
-		case st == ActivityWaiting && s.activity.dialog(a):
+		case st == apigen.AgentActivityStateWaiting.String() && s.activity.dialog(a):
 			return name + " asks a person something.", nil
 		case !s.rests(a):
 			return name + " is " + st + ".", nil
@@ -136,10 +137,10 @@ func (s *Service) midTurn(ctx context.Context, rowID int64) (map[uuid.UUID]bool,
 	}
 	out := map[uuid.UUID]bool{}
 	for _, a := range live {
-		if a.RunState != store.RunRunning || a.StartedAt == nil {
+		if a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil {
 			continue // no harness runs
 		}
-		if st, ok := s.activity.reportedOf(a); ok && st == ActivityBusy {
+		if st, ok := s.activity.reportedOf(a); ok && st == apigen.AgentActivityStateBusy.String() {
 			out[a.ID] = true
 		}
 	}
@@ -156,13 +157,13 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 		return err
 	}
 	for _, a := range live {
-		if a.RunState != store.RunRunning {
+		if a.RunState != apigen.AgentRunStateRunning.String() {
 			continue
 		}
 		restarted := false
 		if err := s.tx(ctx, func(q *store.Queries) error {
 			row, err := lockedLive(ctx, q, a.ID)
-			if err != nil || row.RunState != store.RunRunning {
+			if err != nil || row.RunState != apigen.AgentRunStateRunning.String() {
 				return err
 			}
 			row.PlacedAt, row.StartedAt = ptr(s.now()), nil
@@ -178,7 +179,7 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 		if restarted {
 			s.toldOfCutOff(rowID, a.ID)
 			s.forget(a.ID)
-			s.audit(a, "its container is replaced", by, store.RunRunning, a.RunState)
+			s.audit(a, "its container is replaced", by, apigen.AgentRunStateRunning.String(), a.RunState)
 		}
 	}
 	return nil
@@ -242,7 +243,7 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 	}
 	d := s.daemons[w.ID]
 	switch {
-	case !r.since.Add(replaceHold).After(now), w.Status != store.WorkspaceActive:
+	case !r.since.Add(replaceHold).After(now), w.Status != apigen.WorkspaceStatusActive.String():
 	case liveRuntime(*w) && live && d.connectedAt.After(r.since) && d.version != "" && d.version != r.old:
 		// The new container's daemon: it starts them. The old one, back for a
 		// moment before its lease ended, still says the version it replaced.

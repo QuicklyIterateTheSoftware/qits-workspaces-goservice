@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
@@ -32,10 +32,10 @@ func TestADesksWaitWithoutItsUUIDIsTheDesks(t *testing.T) {
 	}
 	_, err = e.s.CreateForDesk(e.ctx(), project, deskRun(t, "4"), "")
 	eq(t, status(err), 409)
-	eq(t, must(e.s.CancelForDesk(e.ctx(), project, w.ID))(t).State, store.WaitCancelled)
+	eq(t, must(e.s.CancelForDesk(e.ctx(), project, w.ID))(t).State, apigen.AgentWaitStateCancelled.String())
 	e.expire(late.ID, 30*time.Minute)
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(late.ID).State, store.WaitTimedOut)
+	eq(t, e.wait(late.ID).State, apigen.AgentWaitStateTimedOut.String())
 	eq(t, len(e.bus.of(NameDeskWaitClosed, late.ID)), 1)
 }
 
@@ -50,9 +50,9 @@ func TestAProjectAgentsWaitWithoutUUIDsIsItsOwn(t *testing.T) {
 	e.exec(forgetUUIDs, pair.ID)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, nil))(t)), 2)
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{WorkID: it.id.String(), QualifiedID: it.qid}, nil))(t)), 2)
-	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, gone.ID))(t).State, store.WaitCancelled)
+	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, gone.ID))(t).State, apigen.AgentWaitStateCancelled.String())
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 1)
-	eq(t, e.wait(w.ID).State, store.WaitMatched)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
 	eq(t, len(evs), 1)
 	eq(t, e.reporter.last(t, it.qid).Cause, CauseMatched)

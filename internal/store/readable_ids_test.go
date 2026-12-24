@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
@@ -112,7 +113,7 @@ func TestTheReadableIDsOfARowThatChanges(t *testing.T) {
 
 	p, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"),
 		ProjectSlug: ptr("qits"), AgentName: ptr("room"), Surface: ptr("refinement"), TokenKind: ptr("refinement"), TokenContext: ptr("7"),
-		TokenEntity: ptr("w1"), Harness: store.HarnessClaude, RunState: store.RunStopped, CreatedAt: at(1)})
+		TokenEntity: ptr("w1"), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 	must(t, "project agent", err)
 	for _, c := range []struct {
 		entity, qualified, want string

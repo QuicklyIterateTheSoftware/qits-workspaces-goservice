@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -56,7 +57,7 @@ func TestPromptAttachmentQueries(t *testing.T) {
 	attach := func(agent uuid.UUID, id string, minute int) store.AgentPromptAttachment {
 		t.Helper()
 		att, err := q.InsertPromptAttachment(ctx, store.InsertPromptAttachmentParams{ID: id, AgentID: agent,
-			MimeType: "image/png", Label: id, Source: store.AttachmentPaste, Bytes: []byte{1, 2, 3}, CreatedAt: at(minute)})
+			MimeType: "image/png", Label: id, Source: apigen.PromptAttachmentSourcePaste.String(), Bytes: []byte{1, 2, 3}, CreatedAt: at(minute)})
 		must(t, "attach "+id, err)
 		return att
 	}
@@ -80,11 +81,11 @@ func TestPromptAttachmentQueries(t *testing.T) {
 	if _, err := q.GetPromptAttachment(ctx, store.GetPromptAttachmentParams{AgentID: a.ID, ID: "b1"}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("another agent's attachment: %v", err)
 	}
-	if _, err := q.UpdatePromptAttachment(ctx, store.UpdatePromptAttachmentParams{AgentID: a.ID, ID: "b1", MimeType: "image/jpeg", Label: "x", Source: store.AttachmentSketch, Bytes: []byte{9}}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := q.UpdatePromptAttachment(ctx, store.UpdatePromptAttachmentParams{AgentID: a.ID, ID: "b1", MimeType: "image/jpeg", Label: "x", Source: apigen.PromptAttachmentSourceSketch.String(), Bytes: []byte{9}}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("changed another agent's attachment: %v", err)
 	}
-	up, err := q.UpdatePromptAttachment(ctx, store.UpdatePromptAttachmentParams{AgentID: a.ID, ID: "a1", MimeType: "image/jpeg", Label: "sketch", Source: store.AttachmentSketch, Bytes: []byte{9}})
-	if err != nil || up.MimeType != "image/jpeg" || up.Label != "sketch" || up.Source != store.AttachmentSketch || !up.CreatedAt.Equal(at(1)) {
+	up, err := q.UpdatePromptAttachment(ctx, store.UpdatePromptAttachmentParams{AgentID: a.ID, ID: "a1", MimeType: "image/jpeg", Label: "sketch", Source: apigen.PromptAttachmentSourceSketch.String(), Bytes: []byte{9}})
+	if err != nil || up.MimeType != "image/jpeg" || up.Label != "sketch" || up.Source != apigen.PromptAttachmentSourceSketch.String() || !up.CreatedAt.Equal(at(1)) {
 		t.Fatalf("update: %+v %v", up, err)
 	}
 	if got, err := q.GetPromptAttachment(ctx, store.GetPromptAttachmentParams{AgentID: a.ID, ID: "a1"}); err != nil || string(got.Bytes) != "\x09" {
@@ -107,6 +108,6 @@ func TestPromptAttachmentQueries(t *testing.T) {
 		t.Fatalf("the attachments outlived their agent: %v %v", list, err)
 	}
 	_, err = q.InsertPromptAttachment(ctx, store.InsertPromptAttachmentParams{ID: "x", AgentID: b.ID,
-		MimeType: "image/png", Label: "x", Source: store.AttachmentPaste, Bytes: []byte{1}, CreatedAt: at(4)})
+		MimeType: "image/png", Label: "x", Source: apigen.PromptAttachmentSourcePaste.String(), Bytes: []byte{1}, CreatedAt: at(4)})
 	refused(t, "an attachment of a missing agent", err, fkViolation, "fk_agent_prompt_attachment_agent")
 }

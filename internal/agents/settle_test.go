@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 )
@@ -21,10 +22,10 @@ func TestATurnWaitsUntilTheDaemonCannotTypeARename(t *testing.T) {
 	const settle = 400 * time.Millisecond
 	for name, event := range map[string]func(e *env, slot int64, id string){
 		"the end of a turn": func(e *env, slot int64, id string) {
-			e.frame(slot, id, agents.ActivityIdle, "Stop", ptr(true))
+			e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
 		},
 		"new facts for an idle agent": func(e *env, slot int64, id string) {
-			e.frame(slot, id, agents.ActivityWaiting, "Notification", nil)
+			e.frame(slot, id, apigen.AgentActivityStateWaiting.String(), "Notification", nil)
 			if m, err := e.svc.MarkEntity(context.Background(), "w-settle", agents.Facts{Title: ptr("Another title")}, nil, nil); err != nil || !m.Applied {
 				e.t.Fatalf("%+v %v", m, err)
 			}
@@ -57,7 +58,7 @@ func TestATurnWaitsUntilTheDaemonCannotTypeARename(t *testing.T) {
 				defer mu.Unlock()
 				return slices.Clone(said)
 			}
-			e.frame(slot, id, agents.ActivityBusy, "UserPromptSubmit", ptr(false))
+			e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
 			if d, err := e.svc.DeliverToWork(context.Background(), "w-settle", "more", false); err != nil || !d.Delivered {
 				t.Fatalf("%+v %v", d, err)
 			}

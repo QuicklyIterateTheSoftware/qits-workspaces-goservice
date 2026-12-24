@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -226,12 +227,12 @@ func TestAProjectAgentsAnchorBranchIsAttended(t *testing.T) {
 	sa, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
 		ID: uuid.New(), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
 		AgentName: ptr("developer"), Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
-		Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now,
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sa.WorkspaceID, sa.RunState = &slot.ID, store.RunRunning
+	sa.WorkspaceID, sa.RunState = &slot.ID, apigen.AgentRunStateRunning.String()
 	sa.CommissionedTokenSubject = ptr("tok-project-agent-qits-developer")
 	if _, err := e.q.UpdateAgent(context.Background(), agents.Params(sa)); err != nil {
 		t.Fatal(err)

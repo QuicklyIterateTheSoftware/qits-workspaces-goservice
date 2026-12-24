@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // A body names its repository by projectSlug and repositoryName or by the deprecated repositoryId, which
@@ -39,8 +39,8 @@ func TestABodyNamesItsRepositoryByEitherForm(t *testing.T) {
 			s := start(t)
 			s.named()
 			s.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
-			slot := s.slot(wrapperRepo, "ws-contract", store.RuntimeQueued, false)
-			s.byState(agentActive, &slot, store.AgentActive, store.RunRunning)
+			slot := s.slot(wrapperRepo, "ws-contract", apigen.WorkspaceRuntimeStatusQueued.String(), false)
+			s.byState(agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 			for _, f := range forms {
 				code, body := s.do(http.MethodPost, path, s.bearer, []byte("{"+f.repository+more))
 				if code != f.code || !strings.Contains(string(body), f.want) {

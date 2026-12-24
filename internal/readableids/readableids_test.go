@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -162,8 +163,8 @@ func (e *env) count(f *readableids.Filler) map[string][2]int64 {
 func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 	e := newEnv(t)
 	e.p.names[item(1)], e.p.names[item(2)] = "qits-1", "qits-2"
-	active, removed := e.agent(item(1), store.AgentActive), e.agent(item(1), store.AgentRemoved)
-	lost, session, ended := e.agent(item(9), store.AgentObsolete), e.session(item(2), store.AgentActive), e.session(item(3), store.AgentRemoved)
+	active, removed := e.agent(item(1), apigen.AgentStateActive.String()), e.agent(item(1), apigen.AgentStateRemoved.String())
+	lost, session, ended := e.agent(item(9), apigen.AgentStateObsolete.String()), e.session(item(2), apigen.AgentStateActive.String()), e.session(item(3), apigen.AgentStateRemoved.String())
 	desk, held, closed := e.wait(project, "", "OPEN"), e.wait("", project, "OPEN"), e.wait("", project, "MATCHED")
 	strange := e.wait(gone, "", "OPEN")
 	own := uuid.New()
@@ -214,11 +215,11 @@ func TestTheFillGoesOnAfterARestart(t *testing.T) {
 	e := newEnv(t)
 	for n := range 50 {
 		e.p.names[item(n)] = "qits-1"
-		e.agent(item(n), store.AgentRemoved)
+		e.agent(item(n), apigen.AgentStateRemoved.String())
 	}
 	e.p.names[item(100)] = "qits-100"
 	e.exec("update agent_worktree set created_at = now() + interval '1 hour'")
-	living := e.agent(item(100), store.AgentActive)
+	living := e.agent(item(100), apigen.AgentStateActive.String())
 	if !e.pass(e.filler()) || len(e.p.asked) != 20 || e.p.asked[0] != item(100) {
 		t.Fatalf("the first batch asked %d, first %v", len(e.p.asked), e.p.asked)
 	}
@@ -240,7 +241,7 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 	var rows []uuid.UUID
 	for n := range 10 {
 		e.p.names[item(n)] = "qits-" + strconv.Itoa(n+1)
-		rows = append(rows, e.agent(item(n), store.AgentActive))
+		rows = append(rows, e.agent(item(n), apigen.AgentStateActive.String()))
 	}
 	desk := e.wait(project, "", "OPEN")
 	f := e.filler()
@@ -279,7 +280,7 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 func TestOneReplicaFills(t *testing.T) {
 	e := newEnv(t)
 	e.p.names[item(1)] = "qits-1"
-	id := e.agent(item(1), store.AgentActive)
+	id := e.agent(item(1), apigen.AgentStateActive.String())
 	other := &readableids.Filler{DB: e.db, Projects: &projects{down: true}, Log: slog.New(slog.DiscardHandler)}
 	asked := other.Projects.(*projects)
 	e.p.answering = func() {
@@ -302,7 +303,7 @@ func TestOneReplicaFills(t *testing.T) {
 func TestABusyRowIsNotWaitedFor(t *testing.T) {
 	e := newEnv(t)
 	e.p.names[item(1)] = "qits-1"
-	id := e.agent(item(1), store.AgentActive)
+	id := e.agent(item(1), apigen.AgentStateActive.String())
 	tx, err := e.db.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -328,10 +329,10 @@ func TestABusyRowIsNotWaitedFor(t *testing.T) {
 func TestAQualifiedIDTwiceStopsNoOther(t *testing.T) {
 	e := newEnv(t)
 	e.p.names[item(1)], e.p.names[item(2)], e.p.names[item(3)] = "qits-1", "qits-1", "qits-3"
-	first := e.agent(item(1), store.AgentActive)
+	first := e.agent(item(1), apigen.AgentStateActive.String())
 	f := e.filler()
 	e.pass(f)
-	twin, other := e.agent(item(2), store.AgentActive), e.agent(item(3), store.AgentActive)
+	twin, other := e.agent(item(2), apigen.AgentStateActive.String()), e.agent(item(3), apigen.AgentStateActive.String())
 	for range 8 {
 		e.pass(f)
 		e.clock = e.clock.Add(time.Minute)

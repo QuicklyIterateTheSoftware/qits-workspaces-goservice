@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -59,7 +60,7 @@ func ThreadDeclaration(threadID, requestQualifiedID string) Declaration {
 // an OPEN wait on ReleaseRequestThreadResolved whose every group names it.
 func coversThread(open []store.AgentWait, threadID string) bool {
 	return slices.ContainsFunc(open, func(w store.AgentWait) bool {
-		if w.State != store.WaitOpen || deref(w.EventName) != ReleaseRequestThreadResolved {
+		if w.State != apigen.AgentWaitStateOpen.String() || deref(w.EventName) != ReleaseRequestThreadResolved {
 			return false
 		}
 		sel, _ := storedSelection(w.Selection)
@@ -95,7 +96,7 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 	agent, err := s.q.FindActiveAgentByTokenSubject(ctx, starter)
 	switch {
 	case err == nil:
-		open, err := s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agent.ID, State: ptr(store.WaitOpen)})
+		open, err := s.q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: agent.ID, State: ptr(apigen.AgentWaitStateOpen.String())})
 		if err != nil {
 			return err
 		}
@@ -128,7 +129,7 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 	if err1 != nil || err2 != nil || item.QualifiedID == "" {
 		return nil
 	}
-	open, err := s.ListForProjectAgent(ctx, starter, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(store.WaitOpen))
+	open, err := s.ListForProjectAgent(ctx, starter, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
 	if err != nil {
 		return err
 	}

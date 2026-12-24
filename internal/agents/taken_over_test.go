@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -155,7 +156,7 @@ func TestNoTurnForAnItemThatMovedAway(t *testing.T) {
 	}
 	t.Run("removed", func(t *testing.T) {
 		e, id, dev := holding(t)
-		e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentRemoved })
+		e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
 		e.wantPending(id, "")
 	})
@@ -268,7 +269,7 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 	e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0002", fox, nobody, nil)
 	e.pass()
 	e.wantPending(a.AgentID, "(Alice has unassigned qits-100 from you"+stopWorking)
-	if got := e.row(a.AgentID); got.RunState != store.RunStopped {
+	if got := e.row(a.AgentID); got.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("the agent is %s", got.RunState)
 	}
 }
@@ -278,7 +279,7 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 func TestADispatchedAgentIsToldOnceThatItsItemWasTaken(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
-	e.frame(slot, id, agents.ActivityIdle, "Stop", nil)
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", nil)
 	was := agentWho("01a250f3-0000-7000-8000-0000000a0001", id)
 	for range 2 {
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", was, toBob, nil)
@@ -287,7 +288,7 @@ func TestADispatchedAgentIsToldOnceThatItsItemWasTaken(t *testing.T) {
 	if said := strings.Join(e.daemon.turns(), "\n"); strings.Count(said, aliceTo) != 1 {
 		t.Fatalf("turns %q", said)
 	}
-	if a := e.row(id); a.State != store.AgentActive || a.RunState != store.RunRunning || *a.WorkspaceID != slot || a.CommissionedTokenID == nil {
+	if a := e.row(id); a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateRunning.String() || *a.WorkspaceID != slot || a.CommissionedTokenID == nil {
 		t.Fatalf("the agent was touched: %+v", a)
 	}
 }
@@ -329,11 +330,11 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 		e.pass()
 		e.wantPending(id, aliceTo) // for its next start
-		if a := e.row(id); a.RunState != store.RunStopped || a.State != store.AgentActive {
+		if a := e.row(id); a.RunState != apigen.AgentRunStateStopped.String() || a.State != apigen.AgentStateActive.String() {
 			t.Fatalf("the agent is %s %s", a.State, a.RunState)
 		}
 	})
-	for _, runtime := range []string{store.RuntimeStopped, store.RuntimeFailed} {
+	for _, runtime := range []string{apigen.WorkspaceRuntimeStatusStopped.String(), apigen.WorkspaceRuntimeStatusFailed.String()} {
 		t.Run("its workspace "+runtime, func(t *testing.T) {
 			e := newEnv(t)
 			id, slot := e.placed("01a250f3-0000-7000-8000-0000000a0001", "go")
@@ -348,7 +349,7 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 			if n := e.starts(slot); n != before {
 				t.Fatalf("the workspace was started %d time(s)", n-before)
 			}
-			if a := e.row(id); a.State != store.AgentActive || a.RunState != store.RunRunning || a.PendingText != nil {
+			if a := e.row(id); a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateRunning.String() || a.PendingText != nil {
 				t.Fatalf("the agent was touched: %+v", a)
 			}
 		})
@@ -357,7 +358,7 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 		e := newEnv(t)
 		e.leaseWaits()
 		id := e.dispatch("01a250f3-0000-7000-8000-0000000a0001", "go").Agent.AgentID
-		if a := e.row(id); a.RunState != store.RunQueued {
+		if a := e.row(id); a.RunState != apigen.AgentRunStateQueued.String() {
 			t.Fatalf("the agent is %s", a.RunState)
 		}
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
@@ -366,7 +367,7 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 	t.Run("obsolete", func(t *testing.T) {
 		e := newEnv(t)
 		id, _ := e.stoppedAgent("01a250f3-0000-7000-8000-0000000a0001")
-		e.setAgent(id, func(a *store.AgentWorktree) { a.State = store.AgentObsolete })
+		e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
 		e.wantPending(id, "")
 	})
@@ -442,7 +443,7 @@ func TestTheRefsFollowTheItemAlthoughTheNewHoldersTurnFailed(t *testing.T) {
 	ctx := context.Background()
 	row, err := e.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
 		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("architect"), Surface: ptr(agents.DefaultStandingSurface),
-		Description: ptr("a"), Harness: store.HarnessClaude, CreatedAt: time.Now()})
+		Description: ptr("a"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -62,7 +63,7 @@ func TestAgentWaitQueries(t *testing.T) {
 	a, b := newAgent(t, q, "w1", 1), newAgent(t, q, "w2", 2)
 
 	first := insertWait(t, q, agentWait(a.ID, "CiRunFinished", 1))
-	if first.State != store.WaitOpen || first.ExpiryIsCeiling || first.ClosedAt != nil || *first.EventName != "CiRunFinished" {
+	if first.State != apigen.AgentWaitStateOpen.String() || first.ExpiryIsCeiling || first.ClosedAt != nil || *first.EventName != "CiRunFinished" {
 		t.Fatalf("a new wait: %+v", first)
 	}
 	if first.Preset != nil {
@@ -115,16 +116,16 @@ func TestAgentWaitQueries(t *testing.T) {
 	must(t, "lock by event", err)
 	sameWaits(t, "locked by event", locked, first, other)
 	matched := locked[0]
-	matched.State, matched.ClosedAt, matched.MatchedEventID = store.WaitMatched, ptr(at(5)), ptr("evt-1")
+	matched.State, matched.ClosedAt, matched.MatchedEventID = apigen.AgentWaitStateMatched.String(), ptr(at(5)), ptr("evt-1")
 	if n, err := q.WithTx(tx).UpdateWait(ctx, waitUpdate(matched)); err != nil || n != 1 {
 		t.Fatalf("match: %d %v", n, err)
 	}
 	must(t, "commit", tx.Commit(ctx))
-	ofA, err = q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: a.ID, State: ptr(store.WaitOpen)})
+	ofA, err = q.ListWaitsOfAgent(ctx, store.ListWaitsOfAgentParams{AgentID: a.ID, State: ptr(apigen.AgentWaitStateOpen.String())})
 	must(t, "open waits of a", err)
 	sameWaits(t, "open waits of a", ofA, second)
 	got, err := q.GetWait(ctx, first.ID)
-	if err != nil || got.State != store.WaitMatched || *got.MatchedEventID != "evt-1" {
+	if err != nil || got.State != apigen.AgentWaitStateMatched.String() || *got.MatchedEventID != "evt-1" {
 		t.Fatalf("the matched wait: %+v %v", got, err)
 	}
 	if _, err := q.GetWait(ctx, uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
@@ -144,7 +145,7 @@ func TestAgentWaitQueries(t *testing.T) {
 	none, err := q.LockOpenWaitsOfInactiveAgents(ctx)
 	must(t, "inactive, none", err)
 	sameWaits(t, "inactive while ACTIVE", none)
-	b.State = store.AgentObsolete
+	b.State = apigen.AgentStateObsolete.String()
 	save(t, q, b)
 	inactive, err := q.LockOpenWaitsOfInactiveAgents(ctx)
 	must(t, "inactive", err)
@@ -194,7 +195,7 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 	ofPA, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project})
 	must(t, "project agent", err)
 	sameWaits(t, "project agent, every item", ofPA, pa3, pa2, pa1)
-	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project, ByWork: true, WorkID: &item, State: ptr(store.WaitOpen)})
+	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project, ByWork: true, WorkID: &item, State: ptr(apigen.AgentWaitStateOpen.String())})
 	must(t, "project agent on an item", err)
 	sameWaits(t, "project agent on an item", ofPA, pa2, pa1)
 	onItem, err := q.ListOpenProjectAgentWaitsOnItem(ctx, store.ListOpenProjectAgentWaitsOnItemParams{WorkID: &item})
@@ -210,12 +211,12 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 
 	// A closed desk wait is owed its announcement until it is marked.
 	closed := desk1
-	closed.State, closed.ClosedAt = store.WaitTimedOut, ptr(at(7))
+	closed.State, closed.ClosedAt = apigen.AgentWaitStateTimedOut.String(), ptr(at(7))
 	closed.ClosedEventID, closed.ClosedTurn = ptr(uuid.New()), ptr("timed out")
 	_, err = q.UpdateWait(ctx, waitUpdate(closed))
 	must(t, "close desk wait", err)
 	cancelled := pa1
-	cancelled.State, cancelled.ClosedAt, cancelled.ClosedEventID = store.WaitCancelled, ptr(at(6)), ptr(uuid.New())
+	cancelled.State, cancelled.ClosedAt, cancelled.ClosedEventID = apigen.AgentWaitStateCancelled.String(), ptr(at(6)), ptr(uuid.New())
 	_, err = q.UpdateWait(ctx, waitUpdate(cancelled))
 	must(t, "cancel project agent wait", err)
 	owed, err := q.ListUnannouncedWaits(ctx)
@@ -299,14 +300,14 @@ func TestWaitChecks(t *testing.T) {
 	_, err = q.UpdateWait(ctx, waitUpdate(bad))
 	refused(t, "an unknown state", err, checkViolation, "ck_agent_wait_state")
 	bad = w
-	bad.State = store.WaitBroken
+	bad.State = apigen.AgentWaitStateBroken.String()
 	_, err = q.UpdateWait(ctx, waitUpdate(bad))
 	refused(t, "closed with no time", err, checkViolation, "ck_agent_wait_closed")
 	bad = w
 	bad.ClosedAt = ptr(at(2))
 	_, err = q.UpdateWait(ctx, waitUpdate(bad))
 	refused(t, "OPEN with a close time", err, checkViolation, "ck_agent_wait_closed")
-	bad.State, bad.BrokenReason = store.WaitBroken, ptr("the request was rejected")
+	bad.State, bad.BrokenReason = apigen.AgentWaitStateBroken.String(), ptr("the request was rejected")
 	if _, err := q.UpdateWait(ctx, waitUpdate(bad)); err != nil {
 		t.Fatalf("a broken wait: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -23,7 +24,7 @@ func TestADeskDeclaresListsAndCancelsItsWaits(t *testing.T) {
 	e := newEnv(t)
 	project, other := uuid.New(), uuid.New()
 	w := must(e.s.CreateForDesk(e.ctx(), project, deskRun(t, "1"), "tok-desk"))(t)
-	eq(t, w.State, store.WaitOpen)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, *w.DeskProjectID, project)
 	if w.AgentID != nil {
 		t.Fatal("a desk wait has no agent")
@@ -36,7 +37,7 @@ func TestADeskDeclaresListsAndCancelsItsWaits(t *testing.T) {
 	eq(t, status(err), 404)
 
 	c := must(e.s.CancelForDesk(e.ctx(), project, w.ID))(t)
-	eq(t, c.State, store.WaitCancelled)
+	eq(t, c.State, apigen.AgentWaitStateCancelled.String())
 	if c.ClosedEventID != nil {
 		t.Fatal("a desk's cancel records no announcement")
 	}
@@ -70,12 +71,12 @@ func TestTheDesksOwnCommentNeverMatchesAndAWaitWithNoWaiterTakesAny(t *testing.T
 	s := sel(t, EntityCommented, group(exact("entityId", "e-1")))
 	own := must(e.s.CreateForDesk(e.ctx(), project, decl("own", s, nil), "tok-desk"))(t)
 	eq(t, must(e.s.OnEvent(e.ctx(), "c-1", EntityCommented, nil, comment("e-1", "tok-desk", "x")))(t), 0)
-	eq(t, e.wait(own.ID).State, store.WaitOpen)
+	eq(t, e.wait(own.ID).State, apigen.AgentWaitStateOpen.String())
 
 	anyone := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("any", s, nil), ""))(t)
 	eq(t, must(e.s.OnEvent(e.ctx(), "c-2", EntityCommented, nil, comment("e-1", "tok-desk", "x")))(t), 1)
-	eq(t, e.wait(anyone.ID).State, store.WaitMatched)
-	eq(t, e.wait(own.ID).State, store.WaitOpen)
+	eq(t, e.wait(anyone.ID).State, apigen.AgentWaitStateMatched.String())
+	eq(t, e.wait(own.ID).State, apigen.AgentWaitStateOpen.String())
 }
 
 func TestADesksMatchIsAnnouncedOnceWithItsTurn(t *testing.T) {
@@ -92,7 +93,7 @@ func TestADesksMatchIsAnnouncedOnceWithItsTurn(t *testing.T) {
 	p := payloadOf[deskWaitClosed](t, ev.Payload)
 	eq(t, ev.ID, row.ClosedEventID.String())
 	eq(t, p.Label, "ci run 9")
-	eq(t, p.State, store.WaitMatched)
+	eq(t, p.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(p.EventName), "DeskTestBuildStatusChanged")
 	eq(t, deref(p.MatchedEventID), "m-1")
 	eq(t, p.ClosedAt, javaInstant(*row.ClosedAt))
@@ -119,9 +120,9 @@ func TestADesksTimeoutAndTimerAreAnnouncedWithTheirTurns(t *testing.T) {
 	e.expire(timer.ID, time.Hour)
 	e.s.Sweep(e.ctx())
 
-	eq(t, e.wait(w.ID).State, store.WaitTimedOut)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateTimedOut.String())
 	p := payloadOf[deskWaitClosed](t, e.bus.of(NameDeskWaitClosed, w.ID)[0].Payload)
-	eq(t, p.State, store.WaitTimedOut)
+	eq(t, p.State, apigen.AgentWaitStateTimedOut.String())
 	eq(t, deref(p.Turn), `Your wait "ci run 9" timed out after 2h: no DeskTestBuildStatusChanged event matched it. `+
 		`It is closed; declare a new one if you still need to wait.`)
 	tp := payloadOf[deskWaitClosed](t, e.bus.of(NameDeskWaitClosed, timer.ID)[0].Payload)
@@ -153,7 +154,7 @@ func TestTheSweepNeverCancelsADesksWait(t *testing.T) {
 	e := newEnv(t)
 	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), deskRun(t, "1"), ""))(t)
 	e.s.Sweep(e.ctx())
-	eq(t, e.wait(w.ID).State, store.WaitOpen)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 }
 
 func TestTheSweepPublishesAnUnannouncedDeskCloseAgainUnderItsId(t *testing.T) {
@@ -234,14 +235,14 @@ func TestTheWaitsOfTwoVersionsAreOneList(t *testing.T) {
 	}
 	_, err := e.s.CreateForDesk(e.ctx(), project, deskRun(t, "5"), "")
 	eq(t, status(err), 409)
-	eq(t, must(e.s.CancelForDesk(e.ctx(), project, old.ID))(t).State, store.WaitCancelled)
+	eq(t, must(e.s.CancelForDesk(e.ctx(), project, old.ID))(t).State, apigen.AgentWaitStateCancelled.String())
 
 	set(held.ID, nil)
 	for _, ref := range []workids.Ref{{QualifiedID: it.qid}, {WorkID: it.id.String()}, {QualifiedID: it.qid, WorkID: it.id.String()}} {
 		eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &ref, nil))(t)), 1)
 	}
 	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{QualifiedID: "ledger-9"}, nil))(t)), 0)
-	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, held.ID))(t).State, store.WaitCancelled)
+	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, held.ID))(t).State, apigen.AgentWaitStateCancelled.String())
 }
 
 // Each of the two locks holds a declaration back: the UUID's, which the version before takes alone, and

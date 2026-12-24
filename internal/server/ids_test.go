@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -138,7 +139,7 @@ func startIDs(t *testing.T) *idsFixture {
 func (f *idsFixture) agent(repo, work, qualified string) store.AgentWorktree {
 	f.t.Helper()
 	now, branch := time.Now(), "ticket/"+work
-	p := store.InsertAgentParams{ID: uuid.New(), RepositoryID: repo, WorkID: &work, WrapperBranch: &branch, Harness: store.HarnessClaude, CreatedAt: now, QueuedAt: &now}
+	p := store.InsertAgentParams{ID: uuid.New(), RepositoryID: repo, WorkID: &work, WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now}
 	if qualified != "" {
 		p.EntityID = &qualified
 	}

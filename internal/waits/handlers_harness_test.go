@@ -168,7 +168,7 @@ func (s *apiServer) agent(t *testing.T, id uuid.UUID, repo, subject string) {
 	ctx := context.Background()
 	w, b := "w-wait-access-"+id.String(), "ticket/w-wait-access"
 	if _, err := s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo, WorkID: &w,
-		WrapperBranch: &b, Harness: store.HarnessClaude, CreatedAt: time.Now()}); err != nil {
+		WrapperBranch: &b, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if subject != "" {

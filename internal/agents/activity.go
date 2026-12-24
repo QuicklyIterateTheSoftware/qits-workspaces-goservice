@@ -6,16 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
-)
-
-// The activity states a daemon reports (Java AgentActivityState).
-const (
-	ActivityBusy    = daemonproto.StateBusy
-	ActivityWaiting = daemonproto.StateWaiting
-	ActivityIdle    = daemonproto.StateIdle
-	ActivityEnded   = daemonproto.StateEnded
 )
 
 // maxTracked bounds the commands and agents held in memory, so a daemon
@@ -83,14 +75,14 @@ func newActivity(ttl time.Duration) *activity {
 
 func knownState(s string) bool {
 	switch s {
-	case ActivityBusy, ActivityWaiting, ActivityIdle, ActivityEnded:
+	case apigen.AgentActivityStateBusy.String(), apigen.AgentActivityStateWaiting.String(), apigen.AgentActivityStateIdle.String(), apigen.AgentActivityStateEnded.String():
 		return true
 	}
 	return false
 }
 
 func (a *activity) expired(e activityEntry, now time.Time) bool {
-	return e.state == ActivityEnded && !now.Before(e.at.Add(a.ttl))
+	return e.state == apigen.AgentActivityStateEnded.String() && !now.Before(e.at.Add(a.ttl))
 }
 
 // record keeps a frame's state and tells whether the row's rollup flipped.
@@ -107,13 +99,13 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 	if agentID != "" {
 		if last, ok := a.byAgent[agent]; ok || room(a.byAgent, rowID) {
 			idleAt := last.idleAt
-			if state == ActivityIdle {
+			if state == apigen.AgentActivityStateIdle.String() {
 				idleAt = now
 			}
 			freeAt := last.freeAt
-			if state == ActivityBusy {
+			if state == apigen.AgentActivityStateBusy.String() {
 				freeAt = time.Time{}
-			} else if !ok || last.state == ActivityBusy || freeAt.IsZero() {
+			} else if !ok || last.state == apigen.AgentActivityStateBusy.String() || freeAt.IsZero() {
 				freeAt = now
 			}
 			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
@@ -154,23 +146,23 @@ func (a *activity) rollupLocked(rowID int64, now time.Time) string {
 			continue
 		}
 		switch e.state {
-		case ActivityBusy:
-			return ActivityBusy
-		case ActivityWaiting:
+		case apigen.AgentActivityStateBusy.String():
+			return apigen.AgentActivityStateBusy.String()
+		case apigen.AgentActivityStateWaiting.String():
 			waiting = true
-		case ActivityIdle:
+		case apigen.AgentActivityStateIdle.String():
 			idle = true
-		case ActivityEnded:
+		case apigen.AgentActivityStateEnded.String():
 			ended = true
 		}
 	}
 	switch {
 	case waiting:
-		return ActivityWaiting
+		return apigen.AgentActivityStateWaiting.String()
 	case idle:
-		return ActivityIdle
+		return apigen.AgentActivityStateIdle.String()
 	case ended:
-		return ActivityEnded
+		return apigen.AgentActivityStateEnded.String()
 	}
 	return ""
 }
@@ -212,7 +204,7 @@ func (a *activity) freeAt(agent store.AgentWorktree) time.Time {
 // isDialog: the frame tells of a dialog. A daemon also reports a turn whose background work took too
 // long as a Stop that is WAITING and awaits input; there the prompt is open, and no dialog.
 func isDialog(state, hook string, awaitingInput *bool) bool {
-	return hook == hookNotification && state == ActivityWaiting && awaitingInput != nil && *awaitingInput
+	return hook == hookNotification && state == apigen.AgentActivityStateWaiting.String() && awaitingInput != nil && *awaitingInput
 }
 
 // dialog: the agent waits for an answer that only a person can give.
@@ -232,9 +224,9 @@ func (a *activity) reportedOf(agent store.AgentWorktree) (string, bool) {
 	if !ok || a.expired(e.activityEntry, a.now()) {
 		return "", false
 	}
-	idle := e.state == ActivityIdle || e.state == ActivityWaiting
+	idle := e.state == apigen.AgentActivityStateIdle.String() || e.state == apigen.AgentActivityStateWaiting.String()
 	if idle && e.backgroundWork && !(e.awaitingInput != nil && *e.awaitingInput) {
-		return ActivityBusy, true
+		return apigen.AgentActivityStateBusy.String(), true
 	}
 	return e.state, true
 }

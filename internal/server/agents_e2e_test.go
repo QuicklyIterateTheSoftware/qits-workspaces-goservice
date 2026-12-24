@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -203,17 +204,17 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 	// Its session takes the instruction, as a Claude session reports it.
 	working := false
 	daemon.Send(t, daemonproto.AgentActivity{CommandID: daemonproto.S("cmd-1"), SessionID: daemonproto.S("session-1"),
-		State: daemonproto.S(agents.ActivityBusy), HookEvent: daemonproto.S("UserPromptSubmit"), At: time.Now().UnixMilli(),
+		State: daemonproto.S(apigen.AgentActivityStateBusy.String()), HookEvent: daemonproto.S("UserPromptSubmit"), At: time.Now().UnixMilli(),
 		AgentID: daemonproto.S(agent.AgentID), AwaitingInput: &working})
 
 	// It ends its turn and waits for input.
 	waiting, at := true, time.Now().UnixMilli()
 	daemon.Send(t, daemonproto.AgentActivity{CommandID: daemonproto.S("cmd-1"), SessionID: daemonproto.S("session-1"),
-		State: daemonproto.S(agents.ActivityWaiting), HookEvent: daemonproto.S("Stop"), At: at,
+		State: daemonproto.S(apigen.AgentActivityStateWaiting.String()), HookEvent: daemonproto.S("Stop"), At: at,
 		AgentID: daemonproto.S(agent.AgentID), AwaitingInput: &waiting})
 	eventually(t, "WAITING", func() bool {
 		v := get(agent.AgentID)
-		return v.Activity != nil && *v.Activity == agents.ActivityWaiting && published(agents.EventActivityChanged)
+		return v.Activity != nil && *v.Activity == apigen.AgentActivityStateWaiting.String() && published(agents.EventActivityChanged)
 	})
 
 	code, body = call(http.MethodPost, "/agents/"+agent.AgentID+"/prompt", map[string]any{"text": "Add the tests."})

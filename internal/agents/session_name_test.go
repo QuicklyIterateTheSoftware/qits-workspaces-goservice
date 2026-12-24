@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const sessionNamePath = "/" + daemonhost.VerbSessionName
@@ -222,7 +222,7 @@ func TestADaemonIsToldAgainOnlyWhenItMust(t *testing.T) {
 	passes("a server error", 2, 2)
 	says(answer(404, `{"message":"No such endpoint"}`), nil)
 	passes("a daemon from before the call", 3, 1)
-	if row := e.row(a.AgentID); row.RunState != store.RunRunning || row.StartRefusal != nil {
+	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || row.StartRefusal != nil {
 		t.Fatalf("row %+v", row)
 	}
 	says(answer(200, `{"name":"qits-201 Item 201"}`), nil)
