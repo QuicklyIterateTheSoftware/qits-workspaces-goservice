@@ -35,6 +35,7 @@ import (
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/certificate"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
@@ -151,6 +152,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				// The standing project agent operational event listener (qits-4213).
 				{ConsumerID: agents.StandingAgentsID, Names: []string{agents.NameEntityAssigned, agents.NameEntityTransitioned, agents.NameEntityCommented, agents.NameEntityBlockChanged}},
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
+				// The names of repositories beside their UUIDs (qits-4935).
+				{ConsumerID: readableids.ListenerID, Names: []string{readableids.EventRepositoryRenamed}},
 				// The certificate held in memory (qits-3258).
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
