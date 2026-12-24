@@ -37,7 +37,8 @@
     "On 2026-12-17 (qits-4063): qits-ci is retired (qits-3382), so its BuildStatusChanged, BuildSuccessful and BuildFailed are gone; a CI step run is qits-release-service's ReleaseRequestStepChanged (internal/events StepChanged).",
     "On 2026-12-23 (qits-5034): qits-projects' EntityAssigned assigneeType, assigneeId, previousAssigneeType and previousAssigneeId, from its internal/events.",
     "On 2026-12-23 (qits-4876, qits-4970): the readable ids beside the technical ones, from the internal/events of qits-release-service (also StepChanged's pipelineId and jobId) and qits-projects, and the uncatalogued ReleaseRequestStalled, ReleaseRequestCheckoutChanged, ReleaseRequestAutomationChanged and PitchChanged.",
-    "On 2026-12-24 (qits-4935): projectSlug beside projectId in qits-workspaces' own events."
+    "On 2026-12-24 (qits-4935): projectSlug beside projectId in qits-workspaces' own events.",
+    "On 2026-12-24 (qits-4986): qits-system's TargetRenamed (qits-4999), from its internal/targets/events.go, and nodes-control-goservice's NodeDirectConnectionSuggested, from its docs/contract.md section 9.4 and internal/bus before its first release."
   ],
   "events": {
     "ReleaseRequestThreadCommented": {
@@ -763,6 +764,21 @@
     "TargetDeleted": {
       "targetId": "scalar",
       "targetName": "scalar"
+    },
+    "TargetRenamed": {
+      "previousName": "scalar",
+      "targetId": "scalar",
+      "targetName": "scalar"
+    },
+    "NodeDirectConnectionSuggested": {
+      "address": "scalar",
+      "calleeId": "scalar",
+      "calleeName": "scalar",
+      "callerId": "scalar",
+      "callerName": "scalar",
+      "port": "scalar",
+      "roundTripMicros": "scalar",
+      "suggestionId": "scalar"
     },
     "ApplicationRollbackRequested": {
       "applicationName": "scalar",

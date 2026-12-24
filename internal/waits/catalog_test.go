@@ -230,6 +230,14 @@ func TestTheEventsQits3226FoundUncataloguedAreAdmitted(t *testing.T) {
 	has(t, cRefused(t, "TargetDeleted", cHas("occurredAt")), "rides the envelope")
 }
 
+func TestARenamedTargetAndASuggestedConnectionAreAdmitted(t *testing.T) {
+	cAdmitted(t, "TargetRenamed", pEx("targetId", "t"), pEx("targetName", "new"), pEx("previousName", "old"))
+	has(t, cRefused(t, "TargetRenamed", cHas("eventId")), "rides the envelope")
+	cAdmitted(t, "NodeDirectConnectionSuggested", pEx("suggestionId", "s"), pEx("callerId", "a"), pEx("callerName", "laptop"),
+		pEx("calleeId", "b"), pEx("calleeName", "nas"), pEx("address", "192.0.2.7"), pEx("port", "27813"), cHas("roundTripMicros"))
+	has(t, cRefused(t, "NodeDirectConnectionSuggested", cHas("caller")), "carries no field")
+}
+
 func TestABrokenCatalogIsRefused(t *testing.T) {
 	for _, raw := range []string{`not json`, `{"E":"x"}`, `{"E":{"a":3}}`, `{"E":{"a":[]}}`} {
 		if _, err := ParseCatalog([]byte(raw)); err == nil {
