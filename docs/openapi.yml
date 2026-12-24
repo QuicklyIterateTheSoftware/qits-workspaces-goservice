@@ -5936,7 +5936,7 @@ paths:
         - qits workspaces items
         output:
           rows: entries
-          columns: [workspace.workId, workspace.id, workspace.branch]
+          columns: [workspace.qualifiedId, workspace.id, workspace.branch]
       responses:
         "200":
           description: OK
