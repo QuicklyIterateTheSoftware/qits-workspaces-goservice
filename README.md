@@ -300,6 +300,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
+  A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
+  `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes
+  its new facts on. The row keeps none of them, so the item stays no item of the agent's.
 - **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
   <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
   unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was

@@ -98,6 +98,16 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		// agent is nudged to carry on (qits-5035).
 		holder(contracts.OnEvent(agents.NameEntityAssigned)),
 		holder(reconcile),
+		// What a refinement session is named by, when the pass starts it (qits-4854).
+		contracts.GoldenRow{Trigger: reconcile, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(a refinement session's name)",
+			Client: agentsProjects, Consumes: append([]string{"title", "blocked", "blockSource"}, work...),
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				w, ok, err := (&agents.ProjectsClient{URL: withProjects(t, base)}).WorkItem(ctx, op.Params["qualifiedId"])
+				if err == nil && (!ok || w.Title == "" || w.Blocked == nil || w.BlockSource == nil) {
+					err = fmt.Errorf("the work item reads %+v", w)
+				}
+				return err
+			}},
 		reported(contracts.OnEvent("workspace-daemon:agent-waiting"), agentsProjects,
 			waitingBody{Waiting: true, Cause: "Wait", SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("release-request 42")},
 			func(ctx context.Context, base, workID string) error {
