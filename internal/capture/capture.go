@@ -30,7 +30,6 @@ const maxRepositoryID = 255
 
 // Filed is the ticket qits-projects filed.
 type Filed struct {
-	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 }
 

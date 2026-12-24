@@ -4035,8 +4035,6 @@ paths:
                   work:
                     type: object
                     properties:
-                      id:
-                        type: string
                       qualifiedId:
                         type: string
         "400":

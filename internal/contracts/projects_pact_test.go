@@ -146,13 +146,13 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 
 		// The capture's ticket (qits-3347).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("captureWork"), State: "a project with no work", OperationID: "createWork",
-			Client: captureFiler, Consumes: []string{"id", "qualifiedId"},
+			Client: captureFiler, Consumes: []string{"qualifiedId"},
 			Body: mustJSON(t, map[string]string{"archetype": "TICKET", "project": "00000000-0000-4000-8000-000000000001",
 				"title": "Captured: Greeting", "impetus": "# Captured page", "ticketType": "IMPROVEMENT"}),
 			BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				filed, err := (&capture.WorkFiler{URL: base}).File(ctx, op.Params["projectId"], "Captured: Greeting", "# Captured page")
-				if err == nil && (filed.ID == "" || filed.QualifiedID == "") {
+				if err == nil && filed.QualifiedID == "" {
 					err = fmt.Errorf("the filed ticket reads %+v", filed)
 				}
 				return err
