@@ -1615,7 +1615,7 @@ components:
           # Absent, null and a value are three things.
           x-qits-raw: true
           type: [string, "null"]
-          description: "The subject's uuid, once resolved"
+          description: "The subject's id at its service, once resolved: a work item's uuid, a step run's number; null for a release request, which subjectQualifiedId names"
         subjectQualifiedId:
           type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run"
@@ -1835,7 +1835,7 @@ components:
             and TIMER
         subjectId:
           type: [string, "null"]
-          description: "The subject's uuid, once resolved"
+          description: "The subject's id at its service, once resolved: a work item's uuid, a step run's number; null for a release request, which subjectQualifiedId names"
         subjectQualifiedId:
           type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run"

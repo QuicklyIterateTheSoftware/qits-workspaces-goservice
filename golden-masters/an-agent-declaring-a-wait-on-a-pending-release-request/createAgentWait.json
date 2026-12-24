@@ -62,7 +62,7 @@
   "closedAt": null,
   "subjectKind": "RELEASE_REQUEST",
   "subjectRef": "contract-qits-rr-7",
-  "subjectId": "00000000-0000-4000-8000-0000000000c1",
+  "subjectId": null,
   "subjectQualifiedId": "contract-qits-rr-7",
   "targetStates": [
     "FINALIZED",

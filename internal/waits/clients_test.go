@@ -149,14 +149,14 @@ func answer(status int, body string) func(*http.Request) (int, string) {
 
 func TestAReleaseRequestIsReadInAnyRepository(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"id":"u-1","qualifiedId":"qits-x-rr-3",`+
+		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"qualifiedId":"qits-x-rr-3",`+
 			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
 	})
 	got, err := r.Resolve(t.Context(), KindReleaseRequest, "qits-x-rr-3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pEq(t, *got, Resolved{SubjectID: "u-1", SubjectQualifiedID: "qits-x-rr-3", State: "REJECTED", StateAt: &rT0,
+	pEq(t, *got, Resolved{SubjectQualifiedID: "qits-x-rr-3", State: "REJECTED", StateAt: &rT0,
 		Detail: "Automation golden-recordings failed"})
 	pEq(t, p.all()[0].bearer, "Bearer machine")
 }
@@ -165,6 +165,7 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/repositories/-/release-requests/qa-rr-1": answer(200, `{"request":null}`),
 		"/release/api/repositories/-/release-requests/qb-rr-1": answer(204, ``),
+		"/release/api/repositories/-/release-requests/qc-rr-1": answer(200, `{"request":{"id":"u-1","state":"FINALIZED"}}`),
 		"/projects/api/work/c":                                 answer(200, `{"qualifiedId":"x"}`),
 		"/release/api/projects/-/steps/4":                      answer(200, `{"step":null}`),
 		"/release/api/branch-deliveries":                       answer(200, `null`),
@@ -172,6 +173,7 @@ func TestAnAnswerWithoutTheSubjectIsNoAnswer(t *testing.T) {
 	for _, c := range []struct{ kind, ref, want string }{
 		{KindReleaseRequest, "qa-rr-1", "qits-release answered no release request for qa-rr-1."},
 		{KindReleaseRequest, "qb-rr-1", "qits-release answered no release request for qb-rr-1."},
+		{KindReleaseRequest, "qc-rr-1", "qits-release answered no release request for qc-rr-1."},
 		{KindWorkItem, "c", "qits-projects answered no work item for c."},
 		{KindCIRun, "4", "qits-release answered no step run for 4."},
 		{KindBranch, "e", "qits-release answered no deliveries for branch e."},

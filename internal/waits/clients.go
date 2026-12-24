@@ -409,10 +409,12 @@ func describe(err error) string {
 	return err.Error()
 }
 
+// releaseRequest reads a release request by its qualified id, which every one has; an answer without
+// it is a failure that is asked again. A wait's subject_id stays as it is (qits-4925): older versions
+// wrote the request's UUID there.
 func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolved, error) {
 	var answer struct {
 		Request *struct {
-			ID          string   `json:"id"`
 			QualifiedID string   `json:"qualifiedId"`
 			State       string   `json:"state"`
 			UpdatedAt   javaTime `json:"updatedAt"`
@@ -429,11 +431,10 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolve
 		return nil, err
 	}
 	q := answer.Request
-	if q == nil || q.ID == "" {
+	if q == nil || javaBlank(q.QualifiedID) {
 		return nil, errors.New("qits-release answered no release request for " + ref + ".")
 	}
-	return &Resolved{SubjectID: q.ID, SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t,
-		Detail: q.Detail}, nil
+	return &Resolved{SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t, Detail: q.Detail}, nil
 }
 
 func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolved, error) {

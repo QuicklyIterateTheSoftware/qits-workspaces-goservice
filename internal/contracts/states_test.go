@@ -795,7 +795,7 @@ func deliveredTo(step string) *waits.Branch {
 // requestIn: the waiting agent, and the release request in state.
 func requestIn(t testing.TB, b *backend, state string) {
 	b.waitingAgent(t)
-	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{SubjectID: releaseRequestID,
+	b.lookups.add(waits.KindReleaseRequest, releaseRequestQualified, waits.Resolved{
 		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
 }
 
