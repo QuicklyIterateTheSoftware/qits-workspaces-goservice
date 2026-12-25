@@ -81,3 +81,43 @@ func TestASidechainLineReadsTheSameWay(t *testing.T) {
 		t.Fatalf("%+v", u)
 	}
 }
+
+const agyResponse = `{"step_index":12,"type":"PLANNER_RESPONSE","created_at":"2026-12-25T02:02:41Z","model":"gemini-4-neon-high","input_tokens":3024,"cache_read_tokens":33415,"output_tokens":1016,"content":"x"}`
+
+func TestAnAntigravityResponseYieldsItsUsage(t *testing.T) {
+	u, ok := UsageOf(agyResponse)
+	if !ok || u.MessageID != "agy-step-12" || u.Model == nil || *u.Model != "gemini-4-neon-high" || u.InputTokens != 3024 ||
+		u.OutputTokens != 1016 || u.CacheReadTokens != 33415 || u.CacheCreationTokens != 0 || u.At == nil ||
+		!u.At.Equal(at("2026-12-25T02:02:41Z")) {
+		t.Fatalf("%+v", u)
+	}
+	u, ok = UsageOf(`{"step_index":353,"type":"CHECKPOINT","created_at":"2026-12-25T12:04:54Z","input_tokens":495014,"cache_read_tokens":20074,"output_tokens":6052}`)
+	if !ok || u.MessageID != "agy-step-353" || u.Model != nil || u.InputTokens != 495014 || u.OutputTokens != 6052 {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestAnAntigravityStepWithoutCountsRecordsNone(t *testing.T) {
+	for _, line := range []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"x"}`,
+		`{"type":"PLANNER_RESPONSE","input_tokens":1}`,
+		`{"step_index":2,"type":"GENERIC","input_tokens":1}`,
+		`{"step_index":0,"type":"USER_INPUT","content":"x"}`,
+	} {
+		if _, ok := UsageOf(line); ok {
+			t.Errorf("%s counted", line)
+		}
+	}
+}
+
+// Step indexes start again in a sidechain's file, and the session's messages count once.
+func TestAnAntigravitySidechainsStepIsNotTheMainFiles(t *testing.T) {
+	u, _ := UsageOf(agyResponse)
+	if m, s := u.inFile("main"), u.inFile("subagents/agent-c1.jsonl"); m.MessageID != "agy-step-12" || s.MessageID != "subagents/agent-c1.jsonl#agy-step-12" {
+		t.Fatalf("%q %q", m.MessageID, s.MessageID)
+	}
+	c, _ := UsageOf(assistant("msg_1", "claude-opus-5-5", fullUsage, "{}"))
+	if s := c.inFile("subagents/agent-c1.jsonl"); s.MessageID != "msg_1" {
+		t.Fatal(s.MessageID)
+	}
+}

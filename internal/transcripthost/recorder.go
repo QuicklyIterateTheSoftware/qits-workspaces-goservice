@@ -67,7 +67,11 @@ func (r *Recorder) RecordAppended(ctx context.Context, agent store.AgentWorktree
 	if err := r.Store.CompleteLines(agent.ID, session, file, from, to, func(l string) { lines = append(lines, l) }); err != nil {
 		return 0, err
 	}
-	return r.record(ctx, agent, session, FirstPerMessage(lines))
+	usages := FirstPerMessage(lines)
+	for i, u := range usages {
+		usages[i] = u.inFile(file)
+	}
+	return r.record(ctx, agent, session, usages)
 }
 
 func (r *Recorder) record(ctx context.Context, agent store.AgentWorktree, session string, usages []Usage) (int, error) {
