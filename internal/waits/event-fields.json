@@ -869,6 +869,12 @@
       "route": "scalar",
       "screenshot": "scalar",
       "version": "scalar"
+    },
+    "ToggleChanged": {
+      "change": "scalar",
+      "changedAt": "scalar",
+      "slug": "scalar",
+      "version": "scalar"
     }
   }
 }

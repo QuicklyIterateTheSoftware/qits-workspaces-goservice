@@ -129,6 +129,11 @@ func TestThePresetPathsAreAdmitted(t *testing.T) {
 	cAdmitted(t, "SCMRelease", pEx("repositoryName", "qits-qits"))
 }
 
+func TestAToggleCanBeWaitedFor(t *testing.T) {
+	cAdmitted(t, "ToggleChanged", pEx("slug", "new-ui"), pEx("change", "RULES"), pEx("version", "3"), cHas("changedAt"))
+	has(t, cRefused(t, "ToggleChanged", pEx("value", "true")), "Its fields: change, changedAt, slug, version.")
+}
+
 func TestEveryGroupIsChecked(t *testing.T) {
 	s := pSel(t, "ReleaseRequestStepChanged", []selection.Condition{pEx("stepRunId", "11")}, []selection.Condition{pEx("stepRunId", "11"), pEx("repositoryName", "x")})
 	has(t, ShippedCatalog().Refusal(*s), "'repositoryName'")
