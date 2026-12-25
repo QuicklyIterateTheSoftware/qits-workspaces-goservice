@@ -19,12 +19,9 @@
           "branch": "ticket/qits-12",
           "foldAttempt": "c0bf8bd54d39be9e",
           "foldSha": "0000000000000000000000000000000000000001",
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "qualifiedId": "csa-rr-1",
-          "repoId": "00000000-0000-4000-8000-000000000002",
           "repository": "contract-suite-app",
-          "requestId": "00000000-0000-4000-8000-000000000003",
           "step": "CONFLICTED"
         },
         "contentType": "application/json",
@@ -57,15 +54,6 @@
               }
             ]
           },
-          "$.projectId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.projectSlug": {
             "combine": "AND",
             "matchers": [
@@ -82,29 +70,11 @@
               }
             ]
           },
-          "$.repoId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.repository": {
             "combine": "AND",
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.requestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           }
@@ -138,12 +108,9 @@
           "failure": "FOLD",
           "foldAttempt": "missing:The sources could not be folded: ticket/qits-12 is not in the githost. A push of it folds again.",
           "foldSha": "0000000000000000000000000000000000000001",
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "qualifiedId": "csa-rr-1",
-          "repoId": "00000000-0000-4000-8000-000000000002",
           "repository": "contract-suite-app",
-          "requestId": "00000000-0000-4000-8000-000000000003",
           "step": "FAILED"
         },
         "contentType": "application/json",
@@ -176,15 +143,6 @@
               }
             ]
           },
-          "$.projectId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.projectSlug": {
             "combine": "AND",
             "matchers": [
@@ -201,29 +159,11 @@
               }
             ]
           },
-          "$.repoId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.repository": {
             "combine": "AND",
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.requestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           }
@@ -255,13 +195,9 @@
         "content": {
           "branch": "ticket/qits-13",
           "previousQualifiedId": "csa-rr-1",
-          "previousRequestId": "00000000-0000-4000-8000-000000000011",
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "qualifiedId": "csa-rr-2",
-          "repoId": "00000000-0000-4000-8000-000000000002",
           "repository": "contract-suite-app",
-          "requestId": "00000000-0000-4000-8000-000000000012",
           "step": "MOVED"
         },
         "contentType": "application/json",
@@ -286,24 +222,6 @@
               }
             ]
           },
-          "$.previousRequestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
-          "$.projectId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.projectSlug": {
             "combine": "AND",
             "matchers": [
@@ -320,29 +238,11 @@
               }
             ]
           },
-          "$.repoId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.repository": {
             "combine": "AND",
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.requestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           }
@@ -400,7 +300,6 @@
             "desk",
             "desk"
           ],
-          "projectId": "00000000-0000-4000-8000-000000000001",
           "projectSlug": "contract",
           "recipients": [
             {
@@ -419,7 +318,6 @@
             }
           ],
           "releaseRequestQualifiedId": "csa-rr-1",
-          "requestId": "00000000-0000-4000-8000-000000000011",
           "revision": 1,
           "startedBy": "a-person",
           "threadId": "00000000-0000-4000-8000-000000000031"
@@ -542,15 +440,6 @@
               }
             ]
           },
-          "$.projectId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-              }
-            ]
-          },
           "$.projectSlug": {
             "combine": "AND",
             "matchers": [
@@ -617,15 +506,6 @@
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.requestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           },

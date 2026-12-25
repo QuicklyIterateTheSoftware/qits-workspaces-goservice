@@ -47,7 +47,7 @@ func (e *env) heard(id, text string) int {
 // listener.
 func (e *env) commented(payload map[string]any) {
 	e.t.Helper()
-	base := map[string]any{"projectId": projectID, "repoId": repoID, "requestId": "r-12",
+	base := map[string]any{"projectSlug": "qits",
 		"releaseRequestQualifiedId": threadRR, "threadId": "t-1", "commentId": "c-1", "revision": 1,
 		"first": true, "edited": false, "author": "bob", "startedBy": "bob"}
 	for k, v := range payload {
@@ -191,8 +191,8 @@ func TestAnAnchorThatReachesNobodyIsAnnouncedUnattendedOnce(t *testing.T) {
 		t.Fatalf("announced %d times", len(unattended))
 	}
 	p := e.payloads(agents.NameThreadUnattended)[0]
-	if p["commentId"] != "c-9" || p["revision"] != float64(3) || p["threadId"] != "t-1" || p["requestId"] != "r-12" ||
-		p["releaseRequestQualifiedId"] != threadRR || p["projectId"] != projectID || p["projectSlug"] != "qits" {
+	if p["commentId"] != "c-9" || p["revision"] != float64(3) || p["threadId"] != "t-1" || p["requestId"] != nil ||
+		p["releaseRequestQualifiedId"] != threadRR || p["projectId"] != "qits" || p["projectSlug"] != "qits" {
 		t.Fatalf("payload %v", p)
 	}
 	if b, _ := json.Marshal(p["branches"]); string(b) != `["feature/x","ticket/qits-404"]` {

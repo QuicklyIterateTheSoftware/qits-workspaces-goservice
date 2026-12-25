@@ -2160,7 +2160,7 @@ func projectAgentClosedTurn(w store.AgentWait) string {
 }
 
 func projectAgentJoinedTurn(w store.AgentWait, j joined) string {
-	return `(wait "` + w.Label + `" for ` + deref(w.WorkQualifiedID) + `: ` + j.branch + ` joined ` + j.request() + `)`
+	return `(wait "` + w.Label + `" for ` + deref(w.WorkQualifiedID) + `: ` + j.branch + ` joined ` + j.qualifiedID + `)`
 }
 
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {

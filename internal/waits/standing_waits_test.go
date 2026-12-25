@@ -78,7 +78,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	}
 	if err := e.s.announceJoin(ctx, joined{
 		eventID: "ev-join-1", branch: "ticket/qits-88", repository: "repo-a",
-		requestID: "rr-42", qualifiedID: "qits-rr-42", addedBy: "alice",
+		qualifiedID: "qits-rr-42", addedBy: "alice",
 	}, ptr(now)); err != nil {
 		t.Fatalf("announceJoin: %v", err)
 	}

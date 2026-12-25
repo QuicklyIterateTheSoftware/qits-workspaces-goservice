@@ -87,8 +87,8 @@ func scenarios(t *testing.T, p *front) []contracts.EventScenario {
 				for _, l := range b.agents.Listeners() {
 					if l.ConsumerID == agents.ThreadNoticesID {
 						return l.Handle(ctx, nil, eventstream.Frame{ID: matchedEventID, Name: agents.NameThreadCommented, OccurredAt: time.Now(),
-							Payload: `{"projectId":"` + projectID + `","projectSlug":"contract-qits","requestId":"` + releaseRequestID +
-								`","releaseRequestQualifiedId":"` + releaseRequestQualified + `","threadId":"` + threadID + `","commentId":"` + commentID +
+							Payload: `{"projectId":"` + projectID + `","projectSlug":"contract-qits"` +
+								`,"releaseRequestQualifiedId":"` + releaseRequestQualified + `","threadId":"` + threadID + `","commentId":"` + commentID +
 								`","revision":1,"first":true,"author":"a-person","startedBy":"a-person","anchorBranches":[{"branch":"ticket/` + entity +
 								`","addedBy":"a-person","workQualifiedId":"` + entity + `"}]}`})
 					}

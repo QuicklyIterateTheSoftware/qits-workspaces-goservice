@@ -674,7 +674,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 
 	// 5. ReleaseRequestThreadCommented delivers THREAD turn to standing agent by @mention.
 	var tc agents.ThreadCommented
-	tc.ProjectID = projectID
+	tc.ProjectSlug = "qits"
 	tc.ReleaseRequestQualifiedID = "qits-rr-9"
 	tc.ThreadID = "thr-1"
 	tc.CommentID = "cmt-1"
@@ -693,11 +693,9 @@ func TestStandingOperationalEvents(t *testing.T) {
 	sha := "abc123"
 	fail := "CI"
 	if err := e.svc.OnBranchDeliveryChanged(ctx, "ev-del-1", agents.BranchDeliveryChanged{
-		ProjectID:   projectID,
-		RepoID:      repoID,
+		ProjectSlug: "qits",
 		Repository:  "qits-qits",
 		Branch:      "epic/qits-101",
-		RequestID:   "rr-1",
 		QualifiedID: "qits-rr-1",
 		FoldSha:     &sha,
 		Step:        "FAILED",

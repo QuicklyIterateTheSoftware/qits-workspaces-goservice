@@ -599,9 +599,8 @@ failure. No such agent is nobody told.
 - MOVED: `fyi: your <branch> moved from <previous request> to <request>`.
 
 Each notice is said once: `branch_delivery_notice` (V0007) is claimed under the notice's key (step,
-the request's qualified id, fold sha or attempt, branch; for a move both requests) and under the
-technical ids' key of the versions before qits-4928, while the event has those, in the transaction that
-appends the turn, so a redelivered event, or the same step announced again, tells nobody twice. A step
+the request's qualified id, fold sha or attempt, branch; for a move both requests) in the transaction
+that appends the turn, so a redelivered event, or the same step announced again, tells nobody twice. A step
 older than a day is not said, and a STOPPED agent is not woken.
 
 **Refused pushes (qits-5113).** The workspace's daemon pushes what an agent commits. When the git host

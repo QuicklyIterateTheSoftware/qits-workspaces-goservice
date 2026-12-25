@@ -37,8 +37,8 @@ func deliveryListener(t *testing.T, s *agents.Service) eventstream.Listener {
 // test can hand the same one again.
 func (e *env) delivered(payload map[string]any) eventstream.Frame {
 	e.t.Helper()
-	base := map[string]any{"projectId": projectID, "repoId": "repo-svc", "repository": "invoices-service",
-		"requestId": "r-7", "qualifiedId": "invoices-service-rr-7", "changedAt": "2026-12-09T10:00:00Z"}
+	base := map[string]any{"projectSlug": "qits", "repository": "invoices-service",
+		"qualifiedId": "invoices-service-rr-7", "changedAt": "2026-12-09T10:00:00Z"}
 	for k, v := range payload {
 		base[k] = v
 	}
@@ -68,51 +68,43 @@ func TestTheDeliveryNoticeTexts(t *testing.T) {
 	sha, attempt := "abc", "0123456789abcdef"
 	cases := []struct {
 		e    agents.BranchDeliveryChanged
-		keys []string // the second is the version before's
+		key  string
 		text string
 	}{
-		{agents.BranchDeliveryChanged{RepoID: "r", Branch: "ticket/x-1", RequestID: "q", QualifiedID: "s-rr-2",
+		{agents.BranchDeliveryChanged{Branch: "ticket/x-1", QualifiedID: "s-rr-2",
 			Step: "FAILED", Failure: ptr("CI"), FoldSha: &sha},
-			[]string{"FAILED:s-rr-2:abc:ticket/x-1", "FAILED:q:abc:r:ticket/x-1"}, "fyi: your ticket/x-1 failed its build in s-rr-2"},
-		{agents.BranchDeliveryChanged{RepoID: "r", Branch: "ticket/x-1", RequestID: "q", QualifiedID: "s-rr-2",
+			"FAILED:s-rr-2:abc:ticket/x-1", "fyi: your ticket/x-1 failed its build in s-rr-2"},
+		{agents.BranchDeliveryChanged{Branch: "ticket/x-1", QualifiedID: "s-rr-2",
 			Step: "FAILED", Failure: ptr("AUTOMATION"), FoldSha: &sha},
-			[]string{"FAILED:s-rr-2:abc:ticket/x-1", "FAILED:q:abc:r:ticket/x-1"}, "fyi: your ticket/x-1 failed its build in s-rr-2"},
-		{agents.BranchDeliveryChanged{RepoID: "r", Branch: "ticket/x-1", RequestID: "q", QualifiedID: "s-rr-2",
+			"FAILED:s-rr-2:abc:ticket/x-1", "fyi: your ticket/x-1 failed its build in s-rr-2"},
+		{agents.BranchDeliveryChanged{Branch: "ticket/x-1", QualifiedID: "s-rr-2",
 			Step: "CONFLICTED", FoldAttempt: &attempt},
-			[]string{"CONFLICTED:s-rr-2:0123456789abcdef:ticket/x-1", "CONFLICTED:q:0123456789abcdef:r:ticket/x-1"}, "fyi: your ticket/x-1 conflicts in s-rr-2"},
-		{agents.BranchDeliveryChanged{RepoID: "r", Branch: "ticket/x-1", RequestID: "q", QualifiedID: "s-rr-3",
-			Step: "MOVED", PreviousRequestID: ptr("p"), PreviousQualifiedID: ptr("s-rr-2")},
-			[]string{"MOVED:ticket/x-1:s-rr-2:s-rr-3", "MOVED:r:ticket/x-1:p:q"}, "fyi: your ticket/x-1 moved from s-rr-2 to s-rr-3"},
-		{agents.BranchDeliveryChanged{RepoID: "r", Branch: "ticket/x-1", RequestID: "q", QualifiedID: "s-rr-2",
+			"CONFLICTED:s-rr-2:0123456789abcdef:ticket/x-1", "fyi: your ticket/x-1 conflicts in s-rr-2"},
+		{agents.BranchDeliveryChanged{Branch: "ticket/x-1", QualifiedID: "s-rr-3",
+			Step: "MOVED", PreviousQualifiedID: ptr("s-rr-2")},
+			"MOVED:ticket/x-1:s-rr-2:s-rr-3", "fyi: your ticket/x-1 moved from s-rr-2 to s-rr-3"},
+		{agents.BranchDeliveryChanged{Branch: "ticket/x-1", QualifiedID: "s-rr-2",
 			Step: "FAILED", Failure: ptr("FOLD"),
 			FoldAttempt: ptr("missing:The sources could not be folded: ticket/x-1 is not in the githost. A push of it folds again.")},
-			[]string{"FAILED:s-rr-2:missing:The sources could not be folded: ticket/x-1 is not in the githost. A push of it folds again.:ticket/x-1",
-				"FAILED:q:missing:The sources could not be folded: ticket/x-1 is not in the githost. A push of it folds again.:r:ticket/x-1"},
+			"FAILED:s-rr-2:missing:The sources could not be folded: ticket/x-1 is not in the githost. A push of it folds again.:ticket/x-1",
 			"fyi: your ticket/x-1 is missing on the git host; s-rr-2 cannot fold"},
 	}
 	for _, c := range cases {
-		keys, text, ok := agents.DeliveryNotice(c.e)
-		if !ok || !slices.Equal(keys, c.keys) || text != c.text {
-			t.Errorf("%+v: %q %q %v", c.e, keys, text, ok)
-		}
-		// Without the technical ids it is said under the readable key.
-		c.e.RepoID, c.e.RequestID, c.e.PreviousRequestID = "", "", nil
-		if keys, text, ok = agents.DeliveryNotice(c.e); !ok || !slices.Equal(keys, c.keys[:1]) || text != c.text {
-			t.Errorf("without ids %+v: %q %q %v", c.e, keys, text, ok)
+		if key, text, ok := agents.DeliveryNotice(c.e); !ok || key != c.key || text != c.text {
+			t.Errorf("%+v: %q %q %v", c.e, key, text, ok)
 		}
 	}
 	silent := []agents.BranchDeliveryChanged{
 		// No build of the branch's.
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "FAILED", Failure: ptr("RELEASE"), FoldSha: &sha},
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "FAILED", Failure: ptr("DEPLOYMENT"), FoldSha: &sha},
+		{Branch: "b", QualifiedID: "s", Step: "FAILED", Failure: ptr("RELEASE"), FoldSha: &sha},
+		{Branch: "b", QualifiedID: "s", Step: "FAILED", Failure: ptr("DEPLOYMENT"), FoldSha: &sha},
 		// Another branch is the missing one.
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "FAILED", Failure: ptr("FOLD"),
+		{Branch: "b", QualifiedID: "s", Step: "FAILED", Failure: ptr("FOLD"),
 			FoldAttempt: ptr("missing:The sources could not be folded: c is not in the githost.")},
 		// A move within one request is none.
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "MOVED", PreviousRequestID: ptr("q"),
-			PreviousQualifiedID: ptr("s")},
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "JOINED"},
-		{RepoID: "r", Branch: "b", RequestID: "q", QualifiedID: "s", Step: "LIVE"},
+		{Branch: "b", QualifiedID: "s", Step: "MOVED", PreviousQualifiedID: ptr("s")},
+		{Branch: "b", QualifiedID: "s", Step: "JOINED"},
+		{Branch: "b", QualifiedID: "s", Step: "LIVE"},
 	}
 	for _, e := range silent {
 		if key, text, ok := agents.DeliveryNotice(e); ok {
@@ -126,7 +118,7 @@ func TestTheBranchsAgentIsToldOfAFailedBuildOnce(t *testing.T) {
 	id, _ := e.stoppedAgent("w-fail")
 	e.repos.ProjectsDown = true // the slug tells whose the branch is (qits-4950)
 	text := "fyi: your ticket/w-fail failed its build in invoices-service-rr-7"
-	f := e.delivered(map[string]any{"branch": "ticket/w-fail", "step": "FAILED", "failure": "CI", "foldSha": "f1", "projectSlug": "qits"})
+	f := e.delivered(map[string]any{"branch": "ticket/w-fail", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
 	e.repos.ProjectsDown = false
 	if got := e.heard(id, text); got != 1 {
 		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
@@ -149,26 +141,23 @@ func TestTheBranchsAgentIsToldOfAFailedBuildOnce(t *testing.T) {
 	}
 }
 
-// A notice given by the version before, which claimed its own key alone, is not given again, nor is one
-// of this version by that one. Later the event has no technical ids; that changes nothing.
+// A notice is given once, also across this version and the one before, which claims the same key beside
+// one of the technical ids.
 func TestANoticeIsGivenOnceAcrossTheVersions(t *testing.T) {
 	for step, c := range map[string]struct {
-		event         map[string]any
-		before, after string // the keys
+		event map[string]any
+		key   string
 	}{
-		"FAILED": {map[string]any{"failure": "CI", "foldSha": "f1"},
-			"FAILED:r-7:f1:repo-svc:ticket/w-key", "FAILED:invoices-service-rr-7:f1:ticket/w-key"},
-		"CONFLICTED": {map[string]any{"foldAttempt": "a1"},
-			"CONFLICTED:r-7:a1:repo-svc:ticket/w-key", "CONFLICTED:invoices-service-rr-7:a1:ticket/w-key"},
-		"MOVED": {map[string]any{"previousRequestId": "r-6", "previousQualifiedId": "invoices-service-rr-6"},
-			"MOVED:repo-svc:ticket/w-key:r-6:r-7", "MOVED:ticket/w-key:invoices-service-rr-6:invoices-service-rr-7"},
+		"FAILED":     {map[string]any{"failure": "CI", "foldSha": "f1"}, "FAILED:invoices-service-rr-7:f1:ticket/w-key"},
+		"CONFLICTED": {map[string]any{"foldAttempt": "a1"}, "CONFLICTED:invoices-service-rr-7:a1:ticket/w-key"},
+		"MOVED": {map[string]any{"previousQualifiedId": "invoices-service-rr-6"},
+			"MOVED:ticket/w-key:invoices-service-rr-6:invoices-service-rr-7"},
 	} {
 		t.Run(step, func(t *testing.T) {
 			e := newEnv(t)
 			id, _ := e.stoppedAgent("w-key")
-			q := e.q
-			claim := func(key string) int64 {
-				n, err := q.ClaimBranchDeliveryNotice(context.Background(), store.ClaimBranchDeliveryNoticeParams{NoticeKey: key,
+			claim := func() int64 {
+				n, err := e.q.ClaimBranchDeliveryNotice(context.Background(), store.ClaimBranchDeliveryNoticeParams{NoticeKey: c.key,
 					AgentID: uuid.New(), EventID: "e", NoticedAt: time.Now()})
 				if err != nil {
 					t.Fatal(err)
@@ -176,26 +165,17 @@ func TestANoticeIsGivenOnceAcrossTheVersions(t *testing.T) {
 				return n
 			}
 			c.event["branch"], c.event["step"] = "ticket/w-key", step
-			claim(c.before) // told by the version before
+			claim() // told by the version before
 			e.delivered(c.event)
 			if got := deref(e.row(id).PendingText); got != "" {
 				t.Fatalf("told again: %q", got)
-			}
-			if claim(c.after) != 0 {
-				t.Error("the readable key was not claimed beside the old one")
 			}
 			if _, err := e.db.Exec(context.Background(), "delete from branch_delivery_notice"); err != nil {
 				t.Fatal(err)
 			}
 			e.delivered(c.event)
-			told := deref(e.row(id).PendingText)
-			if told == "" || claim(c.before) != 0 {
-				t.Fatalf("told %q; the version before would tell it again: %v", told, claim(c.before) != 0)
-			}
-			c.event["repoId"], c.event["requestId"], c.event["previousRequestId"] = nil, nil, nil
-			e.delivered(c.event)
-			if got := deref(e.row(id).PendingText); got != told {
-				t.Fatalf("told again without the ids: %q", got)
+			if told := deref(e.row(id).PendingText); told == "" || claim() != 0 {
+				t.Fatalf("told %q; the version before would tell it again", told)
 			}
 		})
 	}
@@ -217,10 +197,10 @@ func TestTheBranchsAgentIsToldOfAMoveNamingBothRequests(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.stoppedAgent("w-move")
 	text := "fyi: your ticket/w-move moved from invoices-service-rr-6 to invoices-service-rr-7"
-	f := e.delivered(map[string]any{"branch": "ticket/w-move", "step": "MOVED", "previousRequestId": "r-6",
+	f := e.delivered(map[string]any{"branch": "ticket/w-move", "step": "MOVED",
 		"previousQualifiedId": "invoices-service-rr-6"})
 	e.redeliver(f)
-	e.delivered(map[string]any{"branch": "ticket/w-move", "step": "MOVED", "previousRequestId": "r-6",
+	e.delivered(map[string]any{"branch": "ticket/w-move", "step": "MOVED",
 		"previousQualifiedId": "invoices-service-rr-6"})
 	if got := e.heard(id, text); got != 1 {
 		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
@@ -231,7 +211,7 @@ func TestNoActiveOwnerIsNoNotice(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.stoppedAgent("w-gone")
 	// Another project's branch of the same name is not the agent's.
-	e.delivered(map[string]any{"projectId": "00000000-0000-4000-8000-0000000000ff", "branch": "ticket/w-gone",
+	e.delivered(map[string]any{"projectSlug": "other", "branch": "ticket/w-gone",
 		"step": "FAILED", "failure": "CI", "foldSha": "f1"})
 	// Nor is a branch that merely starts with its wrapper branch.
 	e.delivered(map[string]any{"branch": "ticket/w-goner", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
@@ -254,8 +234,8 @@ func TestNoActiveOwnerIsNoNotice(t *testing.T) {
 func TestAStaleStepIsNotSaid(t *testing.T) {
 	e := newEnv(t)
 	id, _ := e.stoppedAgent("w-stale")
-	raw, _ := json.Marshal(map[string]any{"projectId": projectID, "repoId": "repo-svc", "branch": "ticket/w-stale",
-		"requestId": "r-7", "qualifiedId": "invoices-service-rr-7", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
+	raw, _ := json.Marshal(map[string]any{"projectSlug": "qits", "branch": "ticket/w-stale",
+		"qualifiedId": "invoices-service-rr-7", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
 	e.redeliver(eventstream.Frame{ID: uuid.NewString(), Name: agents.NameBranchDeliveryChanged,
 		OccurredAt: time.Now().Add(-48 * time.Hour), Payload: string(raw)})
 	if p := deref(e.row(id).PendingText); p != "" {
