@@ -50,10 +50,8 @@ var unattendedNamespace = uuid.MustParse("6f0b7d0e-3639-4c1a-9e57-7468726561ff")
 // ThreadCommented is the part of ReleaseRequestThreadCommented the notices
 // read.
 type ThreadCommented struct {
-	ProjectID   string `json:"projectId"`
-	ProjectSlug string `json:"projectSlug"`
-	// RequestID is only handed on, in ThreadUnattended.
-	RequestID                 string `json:"requestId"`
+	ProjectSlug               string `json:"projectSlug"`
+	ProjectID                 string `json:"projectId"` // names the project of an event without the slug
 	ReleaseRequestQualifiedID string `json:"releaseRequestQualifiedId"`
 	ThreadID                  string `json:"threadId"`
 	CommentID                 string `json:"commentId"`
@@ -84,7 +82,6 @@ type ThreadCommented struct {
 type ThreadUnattended struct {
 	ProjectID                 string   `json:"projectId"`
 	ProjectSlug               string   `json:"projectSlug,omitempty"`
-	RequestID                 string   `json:"requestId"`
 	ReleaseRequestQualifiedID string   `json:"releaseRequestQualifiedId"`
 	ThreadID                  string   `json:"threadId"`
 	CommentID                 string   `json:"commentId"`
@@ -283,7 +280,7 @@ func (s *Service) announceUnattended(ctx context.Context, e ThreadCommented, bra
 		}
 		id := uuid.NewSHA1(unattendedNamespace, []byte(e.CommentID+"/"+strconv.Itoa(e.Revision)))
 		if _, err := s.Bus.Publish(context.WithoutCancel(ctx), eventstream.Event{ID: id.String(), Name: NameThreadUnattended,
-			OccurredAt: occurredAt, Payload: ThreadUnattended{ProjectID: e.ProjectID, RequestID: e.RequestID,
+			OccurredAt: occurredAt, Payload: ThreadUnattended{ProjectID: e.ProjectID,
 				ProjectSlug:               cmp.Or(trimSpace(e.ProjectSlug), slugOnly(s.twins.slug(ctx, e.ProjectID))),
 				ReleaseRequestQualifiedID: e.ReleaseRequestQualifiedID, ThreadID: e.ThreadID, CommentID: e.CommentID,
 				Revision: e.Revision, Branches: branches}}); err != nil {

@@ -20,7 +20,8 @@ import (
 //     the branch (addedBy). A refold's JOINED names nobody and a MOVED is the
 //     request's own branches handed on, so neither is a join.
 //   - The waits told are the OPEN preset waits whose request it is: a release
-//     request wait on that request (its qualified id or uuid), and a branch
+//     request wait on that request (its qualified id, also when it was
+//     declared by the uuid), and a branch
 //     wait whose branch qits-projects has in that request in the joined
 //     branch's repository (its branch lookup). A branch wait narrowed to
 //     another repository is never in it, and is not looked up.
@@ -53,28 +54,19 @@ type projectAgentWaitNotice struct {
 	Kind                      string  `json:"kind"`
 	Branch                    string  `json:"branch"`
 	Repository                string  `json:"repository"`
-	ReleaseRequestID          string  `json:"releaseRequestId,omitempty"`
 	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
 	MatchedEventID            string  `json:"matchedEventId"`
 }
 
 // joined is an add's JOINED, as a join notice reads it.
 type joined struct {
-	eventID, branch, repository, requestID, qualifiedID, addedBy string
-}
-
-// request is how a notice names the request: its qualified id, else its uuid.
-func (j joined) request() string {
-	if j.qualifiedID != "" {
-		return j.qualifiedID
-	}
-	return j.requestID
+	eventID, branch, repository, qualifiedID, addedBy string
 }
 
 // joinedTurn is a workspace agent's notice.
 func joinedTurn(called string, j joined) string {
 	return `Your wait ` + called + ` is still open: ` + bounded(j.branch, maxValueShown) + " joined " +
-		bounded(j.request(), maxValueShown) + "."
+		bounded(j.qualifiedID, maxValueShown) + "."
 }
 
 // readJoined reads an add's JOINED; false for anything else.
@@ -86,10 +78,9 @@ func readJoined(eventID string, obj map[string]any) (joined, bool) {
 	j.addedBy, _ = text(obj, pathAddedBy)
 	j.branch, _ = text(obj, pathBranch)
 	j.repository, _ = text(obj, pathRepo)
-	j.requestID, _ = text(obj, "requestId")
 	j.qualifiedID, _ = text(obj, "qualifiedId")
-	j.addedBy, j.requestID, j.qualifiedID = javaTrim(j.addedBy), javaTrim(j.requestID), javaTrim(j.qualifiedID)
-	if j.addedBy == "" || javaBlank(j.branch) || javaBlank(j.repository) || (j.requestID == "" && j.qualifiedID == "") {
+	j.addedBy, j.qualifiedID = javaTrim(j.addedBy), javaTrim(j.qualifiedID)
+	if j.addedBy == "" || javaBlank(j.branch) || javaBlank(j.repository) || j.qualifiedID == "" {
 		return joined{}, false
 	}
 	return j, true
@@ -97,9 +88,7 @@ func readJoined(eventID string, obj map[string]any) (joined, bool) {
 
 // sameRequest tells whether ref names the request the add joined.
 func (j joined) sameRequest(ref string) bool {
-	ref = javaTrim(ref)
-	return ref != "" && ((j.qualifiedID != "" && strings.EqualFold(ref, j.qualifiedID)) ||
-		(j.requestID != "" && strings.EqualFold(ref, j.requestID)))
+	return strings.EqualFold(javaTrim(ref), j.qualifiedID)
 }
 
 // announceJoin tells the holders of the OPEN preset waits on the request the
@@ -205,7 +194,7 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 			kick = a != nil
 		}
 		s.log().Info("a wait's holder was told a branch joined its request", "holder", holderOf(w), "label", w.Label,
-			"branch", j.branch, "request", j.request(), "event", j.eventID)
+			"branch", j.branch, "request", j.qualifiedID, "event", j.eventID)
 		return nil
 	})
 	if err != nil {
@@ -226,5 +215,5 @@ func projectAgentNoticeEvent(w store.AgentWait, id uuid.UUID, at time.Time, j jo
 		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: w.HolderProject(),
 			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
 			Label: w.Label, Kind: NoticeJoined, Branch: j.branch, Repository: j.repository,
-			ReleaseRequestID: j.requestID, ReleaseRequestQualifiedID: j.qualifiedID, MatchedEventID: j.eventID}}
+			ReleaseRequestQualifiedID: j.qualifiedID, MatchedEventID: j.eventID}}
 }

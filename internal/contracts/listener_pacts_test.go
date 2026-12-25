@@ -180,12 +180,12 @@ func releaseListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerP
 	delivery := func(ctx context.Context, payload []byte) error {
 		return deliver(ctx, listenerNamed(t, lb.get().agents.Listeners(), agents.DeliveryNoticesID), agents.NameBranchDeliveryChanged, payload)
 	}
-	delivered := []string{"projectId", "projectSlug", "repoId", "repository", "branch", "requestId", "qualifiedId", "step"}
+	delivered := []string{"projectSlug", "repository", "branch", "qualifiedId", "step"}
 	return gm.EventPact(t, "qits-workspaces-goservice",
 		contracts.GoldenEvent{
 			Event: agents.NameThreadCommented, State: "a release request with a review thread on a line its branch changed",
 			OperationID: "addReleaseRequestThreadComment", Listener: agents.ThreadNoticesID,
-			Consumes: []string{"projectId", "projectSlug", "requestId", "releaseRequestQualifiedId", "threadId", "commentId",
+			Consumes: []string{"projectSlug", "releaseRequestQualifiedId", "threadId", "commentId",
 				"revision", "first", "edited", "author", "startedBy", "anchor.path", "anchor.lineStart", "anchor.lineEnd",
 				"recipients[].principal", "recipients[].rules", "anchorBranches[].branch", "anchorBranches[].addedBy",
 				"anchorBranches[].workQualifiedId", "mentions"},
@@ -219,7 +219,7 @@ func releaseListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerP
 		contracts.GoldenEvent{
 			Event: agents.NameBranchDeliveryChanged, State: "a folded release request with two branches",
 			OperationID: "moveReleaseRequestSource", Listener: agents.DeliveryNoticesID,
-			Consumes: append([]string{"previousRequestId", "previousQualifiedId"}, delivered...), Exact: []string{"step"},
+			Consumes: append([]string{"previousQualifiedId"}, delivered...), Exact: []string{"step"},
 			Handle: delivery,
 		},
 	)

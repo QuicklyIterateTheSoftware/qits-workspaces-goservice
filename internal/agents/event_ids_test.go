@@ -201,11 +201,13 @@ func TestABranchsStepIsToldByEitherIDOfItsProject(t *testing.T) {
 		project map[string]any
 		told    int
 	}{
-		"both ids":              {map[string]any{"projectSlug": "qits"}, 1},
-		"the slug as the id":    {map[string]any{"projectId": "qits"}, 1},
-		"the slug alone":        {map[string]any{"projectId": "", "projectSlug": "qits"}, 1},
-		"another project's id":  {map[string]any{"projectId": uuid.NewString()}, 0},
-		"a project of nobody's": {map[string]any{"projectId": "nowhere"}, 0},
+		"both ids":              {map[string]any{"projectId": projectID}, 1},
+		"the slug alone":        {map[string]any{}, 1},
+		"the slug as the id":    {map[string]any{"projectSlug": nil, "projectId": "qits"}, 1},
+		"the id alone":          {map[string]any{"projectSlug": nil, "projectId": projectID}, 1},
+		"another project's id":  {map[string]any{"projectSlug": nil, "projectId": uuid.NewString()}, 0},
+		"another project's":     {map[string]any{"projectSlug": "other"}, 0},
+		"a project of nobody's": {map[string]any{"projectSlug": nil, "projectId": "nowhere"}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
