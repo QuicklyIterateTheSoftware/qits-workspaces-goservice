@@ -857,7 +857,7 @@
               {
                 "archetype": "TICKET",
                 "assignee": "developer",
-                "assigneeId": "00000000-0000-4000-8000-000000000003",
+                "assigneeId": "00000000-0000-4000-8000-000000000002",
                 "assigneeType": "AGENT",
                 "qualifiedId": "contract-00000001-6",
                 "status": "IMPLEMENTING",
