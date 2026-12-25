@@ -4155,8 +4155,8 @@ paths:
         \ a token with the same claims and Git refs is minted and stored, a RUNNING\
         \ agent's harness is started again on its session so it reads the new `QITS_TOKEN`,\
         \ and the old token is revoked. A QUEUED or STOPPED agent is not started; its\
-        \ next start carries the new token. An ad-hoc agent is stopped, not restarted, and only its\
-        \ leader may renew its token. A standing agent's project-agent token\
+        \ next start carries the new token. An ad-hoc agent is stopped, not restarted.\
+        \ A standing agent's project-agent token\
         \ is rotated in place by qits-idp: the same token id, a new value. No token\
         \ value is answered. A caller holding only `qits:system` is refused (403),\
         \ though the role check admits it; one holding a person's role as well is that person."
@@ -4169,8 +4169,7 @@ paths:
           on its session with the new one. A QUEUED or STOPPED agent is not started; its next start
           carries it."
         notes:
-        - "Only the leader of an ad-hoc agent may renew its token. The agent stops: open it again with
-          `qits agents adhoc restore`."
+        - "An ad-hoc agent stops: open it again with `qits agents adhoc restore`."
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project; the platform's delivery desk in every one). qits:agent and qits:system are refused (HTTP 403) by design. No token value is
           answered or printed.
@@ -4246,8 +4245,8 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project`
-            claim is not the agent's project, a caller holding only `qits:system`, or for an ad-hoc agent
-            anyone but its leader (ADHOC_NOT_LEADER). Nothing was changed.
+            claim is not the agent's project, or a caller holding only `qits:system`.
+            Nothing was changed.
           content:
             application/json:
               schema:

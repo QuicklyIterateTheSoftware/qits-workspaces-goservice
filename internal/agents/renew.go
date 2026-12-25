@@ -26,7 +26,7 @@ type RenewedToken = apigen.RenewedToken
 //
 // A RUNNING ad-hoc agent is stopped instead: its leader's terminal ends with
 // the harness, and stops the agent then anyway. Its next start carries the new
-// token. Who may ask is MayRenew's to say.
+// token.
 func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by string) (RenewedToken, error) {
 	a, err := s.require(ctx, id)
 	if err != nil {

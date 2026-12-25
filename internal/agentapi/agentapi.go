@@ -419,9 +419,6 @@ func (a API) renewAgentToken(ctx context.Context, call apigen.RenewAgentTokenCal
 	if systemOnly(ctx) {
 		return none, calls.Refuse(http.StatusForbidden, noSystemRenewal)
 	}
-	if err := a.Service.MayRenew(ctx, id, auth.ClaimsFrom(ctx)); err != nil {
-		return none, err
-	}
 	b, err := calls.OptionalBody(bodies, call.Body)
 	if err != nil {
 		return none, err

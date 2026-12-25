@@ -173,16 +173,9 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 			t.Errorf("%s: %d %s", verb, code, raw)
 		}
 	}
-	// Only its leader renews its token.
-	renew := "/workspaces/api/agents/" + a.AgentID + "/renew-token"
-	for name, bearer := range map[string]string{"another admin": s.bearer, "bob": s.signedIn("bob"),
-		"the platform as admin": mint(map[string]any{"sub": "qits-projects"}, api.Admin, api.System)} {
-		if code, v, raw := s.adhoc("POST", renew, bearer, `{"force":true}`); code != http.StatusForbidden || v.Code != agents.CodeAdhocNotLeader {
-			t.Errorf("%s renews: %d %s", name, code, raw)
-		}
-	}
-	if code, _, raw := s.adhoc("POST", renew, s.signedIn("alice"), `{"force":true}`); code != http.StatusOK {
-		t.Errorf("its leader renews: %d %s", code, raw)
+	// Its token is renewed as any other agent's.
+	if code, _, raw := s.adhoc("POST", "/workspaces/api/agents/"+a.AgentID+"/renew-token", s.bearer, `{"force":true}`); code != http.StatusOK {
+		t.Errorf("an admin renews: %d %s", code, raw)
 	}
 	// Only its leader and the platform prompt it.
 	prompt := "/workspaces/api/agents/" + a.AgentID + "/prompt"

@@ -81,11 +81,6 @@ func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, c *auth.Claims) e
 	if leader.Platform(c) {
 		return nil
 	}
-	return s.MayRenew(ctx, id, c)
-}
-
-// MayRenew refuses a renewal of an ad-hoc agent's token to anyone but its leader.
-func (s *Service) MayRenew(ctx context.Context, id uuid.UUID, c *auth.Claims) error {
 	a, found, err := s.getAgent(ctx, id)
 	if err != nil || !found || !isAdhoc(a) {
 		return err
