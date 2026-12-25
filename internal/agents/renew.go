@@ -31,7 +31,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	if a.State == apigen.AgentStateRemoved.String() {
 		return RenewedToken{}, conflict(CodeRemoved, "The agent was removed.")
 	}
-	if err := refuseAdhoc(a); err != nil {
+	if err := refuseAdhoc(a, "Its token cannot be renewed."); err != nil {
 		return RenewedToken{}, err
 	}
 	if !holdsToken(a) || s.Tokens == nil || !edgeConfigured(s.Domain) {

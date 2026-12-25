@@ -53,12 +53,13 @@ func isAdhoc(a store.AgentWorktree) bool { return a.Kind == apigen.AgentKindAdho
 // isNamed: a standing or an ad-hoc agent, whose work is what it is assigned.
 func isNamed(a store.AgentWorktree) bool { return isStanding(a) || isAdhoc(a) }
 
-// refuseAdhoc keeps the verbs of the agent API off a person's own agent.
-func refuseAdhoc(a store.AgentWorktree) error {
+// refuseAdhoc keeps the verbs of the agent API off a person's own agent. instead says what to do;
+// NAME in it is the agent's name.
+func refuseAdhoc(a store.AgentWorktree, instead string) error {
 	if !isAdhoc(a) {
 		return nil
 	}
-	return conflict(CodeAdhocAgent, "A person leads this agent on their own machine; only that person starts, stops or removes it.")
+	return conflict(CodeAdhocAgent, "This is an ad-hoc agent. "+strings.ReplaceAll(instead, "NAME", deref(a.AgentName)))
 }
 
 // CodeAdhocAdminOnly refuses an admin agent to a person without qits:admin.

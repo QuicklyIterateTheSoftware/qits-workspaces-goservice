@@ -384,15 +384,15 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 	}
 	// The agent API's verbs are not for it, whoever asks.
 	id := uuid.MustParse(a.AgentID)
-	for name, err := range map[string]error{
-		"stop":      errOf(e.svc.Stop(ctx, id, "admin")),
-		"restart":   errOf(e.svc.Restart(ctx, id, "admin")),
-		"interrupt": errOf(e.svc.Interrupt(ctx, id, "admin")),
-		"discard":   errOf(e.svc.Discard(ctx, id, true, "admin")),
-		"renew":     errOf(e.svc.RenewToken(ctx, id, true, "admin")),
+	for instead, err := range map[string]error{
+		"Use: qits agents adhoc stop fox":                                      errOf(e.svc.Stop(ctx, id, "admin")),
+		"Use: qits agents adhoc stop fox, then: qits agents adhoc restore fox": errOf(e.svc.Restart(ctx, id, "admin")),
+		"Press Esc in its terminal.":                                           errOf(e.svc.Interrupt(ctx, id, "admin")),
+		"Use: qits agents adhoc remove fox":                                    errOf(e.svc.Discard(ctx, id, true, "admin")),
+		"Its token cannot be renewed.":                                         errOf(e.svc.RenewToken(ctx, id, true, "admin")),
 	} {
-		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != 409 || r.Code != agents.CodeAdhocAgent {
-			t.Errorf("%s: %v", name, err)
+		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != 409 || r.Code != agents.CodeAdhocAgent || r.Message != "This is an ad-hoc agent. "+instead {
+			t.Errorf("%s: %v", instead, err)
 		}
 	}
 	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || row.State != apigen.AgentStateActive.String() {
@@ -522,7 +522,7 @@ func TestAStoppedMachineMovesNoAdhocAgent(t *testing.T) {
 			}
 			// A turn waits, and starts nothing.
 			d, err := e.svc.Deliver(context.Background(), uuid.MustParse(a.AgentID), "are you there?", false, "admin")
-			if err != nil || !d.Delivered || !strings.Contains(d.Detail, "waits until that person starts it") {
+			if err != nil || !d.Delivered || !strings.Contains(d.Detail, "when its leader starts it") {
 				t.Fatalf("%+v %v", d, err)
 			}
 			e.pass()

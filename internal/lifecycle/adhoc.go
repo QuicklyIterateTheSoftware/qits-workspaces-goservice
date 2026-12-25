@@ -41,7 +41,7 @@ func (s *Service) requireOnNode(ctx context.Context, id int64) (store.Workspace,
 	row, err := s.requireActive(ctx, id)
 	if err == nil && row.Adhoc {
 		return row, &Refusal{Status: http.StatusConflict, Code: CodeAdhocWorkspace, Message: fmt.Sprintf(
-			"Workspace %d runs on its leader's own machine; only its leader starts, stops or removes it", id)}
+			"Workspace %d is an ad-hoc workspace. Its leader manages it with: qits agents adhoc", id)}
 	}
 	return row, err
 }

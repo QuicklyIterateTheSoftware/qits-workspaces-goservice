@@ -473,8 +473,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	}
 	agentID := ptr(id.String())
 	if a.RunState == apigen.AgentRunStateStopped.String() && isAdhoc(a) {
-		return Delivery{AgentID: agentID, Delivered: true, Detail: "A person leads this agent on their own machine and it is " +
-			"STOPPED; this turn waits until that person starts it.",
+		return Delivery{AgentID: agentID, Delivered: true, Detail: "This ad-hoc agent is stopped. It gets this turn when its leader starts it.",
 			Launched: false, Resumed: false}, nil
 	}
 	if a.RunState == apigen.AgentRunStateStopped.String() {
@@ -514,7 +513,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 func (s *Service) Stop(ctx context.Context, id uuid.UUID, by string) (Agent, error) {
 	if a, found, err := s.getAgent(ctx, id); err != nil {
 		return Agent{}, err
-	} else if err := refuseAdhoc(a); found && err != nil {
+	} else if err := refuseAdhoc(a, "Use: qits agents adhoc stop NAME"); found && err != nil {
 		return Agent{}, err
 	}
 	if _, err := s.stopWhen(ctx, id, by, nil); err != nil {
@@ -572,7 +571,7 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	if a.State == apigen.AgentStateRemoved.String() {
 		return Agent{}, conflict(CodeRemoved, "The agent was removed.")
 	}
-	if err := refuseAdhoc(a); err != nil {
+	if err := refuseAdhoc(a, "Use: qits agents adhoc stop NAME, then: qits agents adhoc restore NAME"); err != nil {
 		return Agent{}, err
 	}
 	switch a.RunState {
@@ -648,7 +647,7 @@ func (s *Service) Interrupt(ctx context.Context, id uuid.UUID, by string) (Inter
 	if err != nil {
 		return Interrupt{}, err
 	}
-	if err := refuseAdhoc(a); err != nil {
+	if err := refuseAdhoc(a, "Press Esc in its terminal."); err != nil {
 		return Interrupt{}, err
 	}
 	if a.State == apigen.AgentStateRemoved.String() || a.RunState != apigen.AgentRunStateRunning.String() || a.CommandID == nil || a.WorkspaceID == nil {
@@ -897,7 +896,7 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if isStanding(a) && a.State == apigen.AgentStateActive.String() && !force {
 		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
-	if err := refuseAdhoc(a); err != nil {
+	if err := refuseAdhoc(a, "Use: qits agents adhoc remove NAME"); err != nil {
 		return Agent{}, err
 	}
 	if err := s.discard(ctx, a, force, by); err != nil {
