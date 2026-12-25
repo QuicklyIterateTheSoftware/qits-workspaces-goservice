@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -70,51 +69,31 @@ func (s *Service) projectUUID(ctx context.Context, a store.AgentWorktree) (strin
 	return id, err
 }
 
-// errNoItemUUID: a refinement session's token cannot be minted, nor the session started without it.
-var errNoItemUUID = errors.New("qits-projects does not say the UUID of the work item, which the claim entity of a refinement session's token needs")
-
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
 	project, err := s.projectUUID(ctx, a)
 	if err != nil {
 		return lifecycle.Token{}, err
 	}
-	entity := deref(a.TokenEntity)
-	if q := deref(a.TokenEntityQualifiedID); entity == "" && q != "" {
-		item, found, err := s.lookUpWork(ctx, q)
-		if err != nil {
-			return lifecycle.Token{}, err
-		}
-		if !found {
-			return lifecycle.Token{}, errors.New("qits-projects knows no work item " + q)
-		}
-		// qits-projects compares the claim with the UUID, and a token without the claim is bound to no item.
-		if !uuidShaped.MatchString(item.WorkID) {
-			return lifecycle.Token{}, fmt.Errorf("%w: %s", errNoItemUUID, q)
-		}
-		entity = item.WorkID
-	}
+	// The claim names the item by its qualified id; qits-projects takes either (qits-4935).
+	entity := cmp.Or(deref(a.TokenEntityQualifiedID), deref(a.TokenEntity))
 	return s.Tokens.CommissionProjectAgent(ctx, deref(a.TokenKind), cmp.Or(deref(a.TokenContext), project), project, entity)
 }
 
 // mintProjectToken gives a project agent without a token its own. One another
-// writer stored first stays, and this one is deleted. The error is errNoItemUUID: any other is logged,
-// and the agent starts without a token.
-func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) error {
+// writer stored first stays, and this one is deleted.
+func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) {
 	if s.Tokens == nil || !edgeConfigured(s.Domain) {
-		return nil
+		return
 	}
 	a, found, err := s.getAgent(ctx, id)
 	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() || !isProject(a) {
-		return nil
+		return
 	}
 	tok, err := s.commissionProject(ctx, a)
 	if err != nil {
 		s.log().Warn("could not mint a project agent's token; the next start tries again", "agent", id, "name", deref(a.AgentName),
 			"kind", deref(a.TokenKind), "error", err)
-		if errors.Is(err, errNoItemUUID) {
-			return err
-		}
-		return nil
+		return
 	}
 	stored := false
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -130,5 +109,4 @@ func (s *Service) mintProjectToken(ctx context.Context, id uuid.UUID) error {
 		s.warn("store a project agent's token", err)
 		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
 	}
-	return nil
 }

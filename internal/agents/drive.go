@@ -263,10 +263,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			refs, _ := s.standingRefs(ctx, fresh.ID)
 			s.mintStandingToken(ctx, a.ID, refs)
 		} else if isProject(fresh) {
-			if err := s.mintProjectToken(ctx, a.ID); err != nil {
-				s.recordRefusal(ctx, w.ID, a, "The session was not started: "+err.Error()+".")
-				return
-			}
+			s.mintProjectToken(ctx, a.ID)
 		} else {
 			s.mintToken(ctx, a.ID)
 		}

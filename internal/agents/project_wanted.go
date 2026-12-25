@@ -97,10 +97,9 @@ func (w ProjectAgents) check() error {
 	return nil
 }
 
-// technicalTokens puts the UUIDs into the tokens of want, which is what they are minted with, as far as
-// they are known. The
-// project may name itself by its slug and an item by qits-123: an item that a known agent holds is as it
-// is there, any other is looked up. An item that is of another project, that is not there or that
+// technicalTokens puts the UUIDs into the tokens of want, by which rows without a readable id are found, as
+// far as they are known. The project may name itself by its slug and an item by qits-123: an item that a
+// known agent holds is as it is there, any other is looked up. An item that is of another project, that is not there or that
 // cannot be looked up refuses the whole statement, before anything of it is done.
 func (s *Service) technicalTokens(ctx context.Context, project projectRef, known []store.AgentWorktree, want *ProjectAgents) error {
 	want.Agents = slices.Clone(want.Agents)
@@ -148,7 +147,7 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 		}
 		a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
 		if item.ID == "" {
-			// A row that has the UUID alone may be the item's. Else it stays unknown, and commissionProject says so.
+			// A row that has the UUID alone may be the item's. Else it stays unknown, and nothing needs it.
 			var held []string
 			for _, row := range known {
 				if row.TokenEntity != nil && row.TokenEntityQualifiedID == nil {
