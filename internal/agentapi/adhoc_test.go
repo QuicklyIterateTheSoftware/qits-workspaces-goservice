@@ -1,10 +1,14 @@
 package agentapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -321,5 +325,72 @@ func TestAnAgentNeverBecomesAnAdminAgent(t *testing.T) {
 	}
 	if w, err := s.q.GetWorkspace(t.Context(), a.Workspace.ID); err != nil || w.AdminAgents {
 		t.Errorf("its workspace: %v %v", w.AdminAgents, err)
+	}
+}
+
+// commissions are the tests' tokens, but an agent's own is commissioned by the
+// service's client at an idp of the test, which keeps the kinds asked for.
+type commissions struct {
+	fakeTokens
+	client *lifecycle.TokenClient
+	mu     sync.Mutex
+	kinds  []string
+}
+
+func (c *commissions) CommissionAgent(ctx context.Context, agentID, projectID string, refs []string, admin bool) (lifecycle.Token, error) {
+	return c.client.CommissionAgent(ctx, agentID, projectID, refs, admin)
+}
+
+// asked are the kinds asked for since the last call.
+func (c *commissions) asked() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.kinds
+	c.kinds = nil
+	return out
+}
+
+func (s *server) commissions() *commissions {
+	c := &commissions{}
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ ContextKind, ContextID string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost || r.URL.Path != "/idp/api/tokens" {
+			s.t.Errorf("the idp is asked %s %s: %v", r.Method, r.URL.Path, err)
+		}
+		c.mu.Lock()
+		c.kinds = append(c.kinds, body.ContextKind)
+		c.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"tokenId": "tok-" + body.ContextID, "token": "v", "subject": "tok-" + body.ContextID})
+	}))
+	s.t.Cleanup(idp.Close)
+	c.client = &lifecycle.TokenClient{IdpURL: idp.URL + "/idp", HTTP: idp.Client()}
+	s.svc.Tokens = c
+	return c
+}
+
+// A stopped agent comes back as what it was made: an admin agent is one, and
+// its new token is of the kind that holds the role; an ordinary one is not.
+func TestARestoredAgentIsWhatItWasMade(t *testing.T) {
+	for admin, kind := range map[bool]string{true: "workspace-admin", false: "workspace"} {
+		t.Run(kind, func(t *testing.T) {
+			s := startAdhoc(t)
+			tokens, alice := s.commissions(), s.signedIn("alice")
+			code, a, raw := s.adhoc("POST", adhocPath, alice, fmt.Sprintf(`{"projectId":"qits","name":"fox","admin":%v}`, admin))
+			if asked := tokens.asked(); code != 200 || a.Admin != admin || !slices.Equal(asked, []string{kind}) {
+				t.Fatalf("create: %d %s, tokens %v", code, raw, asked)
+			}
+			code, a, raw = s.adhoc("POST", adhocPath+"/fox/stop", alice, "")
+			if code != 200 || a.Admin != admin || a.RunState != "STOPPED" {
+				t.Fatalf("stop: %d %s", code, raw)
+			}
+			// A stop keeps the token; without one the restore asks for a new one.
+			s.exec("update agent_worktree set commissioned_token = null, commissioned_token_id = null, commissioned_token_subject = null where id = $1", a.AgentID)
+			tokens.asked()
+			code, a, raw = s.adhoc("POST", adhocPath+"/fox/start", alice, "")
+			if asked := tokens.asked(); code != 200 || a.Admin != admin || a.RunState != "RUNNING" || !slices.Equal(asked, []string{kind}) {
+				t.Fatalf("restore: %d %s, tokens %v", code, raw, asked)
+			}
+		})
 	}
 }
