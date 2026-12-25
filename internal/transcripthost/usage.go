@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 )
 
-// Usage is the Claude usage one assistant message records (TranscriptUsage.Usage).
+// Usage is the usage one assistant message records (TranscriptUsage.Usage): a Claude message, or a
+// step of an Antigravity transcript.
 type Usage struct {
 	MessageID string
 	// Model is nil when the line names none.
@@ -22,8 +26,9 @@ type Usage struct {
 }
 
 // UsageOf is the usage a transcript line records (TranscriptUsage.of): only a line of
-// "type":"assistant" whose message has an id and a usage object counts. A missing number is 0.
-// Any other line, and one that does not parse, records none.
+// "type":"assistant" whose message has an id and a usage object counts, and an Antigravity step
+// that carries token counts (agyUsageOf). A missing number is 0. Any other line, and one that does
+// not parse, records none.
 func UsageOf(line string) (Usage, bool) {
 	if strings.TrimSpace(line) == "" {
 		return Usage{}, false
@@ -37,7 +42,11 @@ func UsageOf(line string) (Usage, bool) {
 	if json.Unmarshal([]byte(line), &l) != nil {
 		return Usage{}, false
 	}
-	if t := textual(l.Type); t == nil || *t != "assistant" {
+	t := textual(l.Type)
+	if t != nil && (*t == "PLANNER_RESPONSE" || *t == "CHECKPOINT") {
+		return agyUsageOf(line)
+	}
+	if t == nil || *t != "assistant" {
 		return Usage{}, false
 	}
 	var m struct {
@@ -69,6 +78,38 @@ func UsageOf(line string) (Usage, bool) {
 		CacheCreationTokens: number(u["cache_creation_input_tokens"]), CacheReadTokens: number(u["cache_read_input_tokens"]),
 		At: at, Cwd: textual(l.Cwd),
 	}, true
+}
+
+// agyUsageOf is the usage of an Antigravity step (qits-5301): a model response, or the CHECKPOINT
+// a compaction writes, which names no model. The counts are beside the step's index, which is its
+// identity in the file. input_tokens leaves out the cached ones, as Claude's does.
+func agyUsageOf(line string) (Usage, bool) {
+	var s struct {
+		StepIndex *int64          `json:"step_index"`
+		CreatedAt json.RawMessage `json:"created_at"`
+		Model     json.RawMessage `json:"model"`
+		Input     json.RawMessage `json:"input_tokens"`
+		Output    json.RawMessage `json:"output_tokens"`
+		CacheRead json.RawMessage `json:"cache_read_tokens"`
+	}
+	if json.Unmarshal([]byte(line), &s) != nil || s.StepIndex == nil || s.Input == nil && s.Output == nil && s.CacheRead == nil {
+		return Usage{}, false
+	}
+	return Usage{MessageID: agyStepID + strconv.FormatInt(*s.StepIndex, 10), Model: textual(s.Model),
+		InputTokens: number(s.Input), OutputTokens: number(s.Output), CacheReadTokens: number(s.CacheRead),
+		At: timestampOf(s.CreatedAt)}, true
+}
+
+// agyStepID starts the message id of an Antigravity step.
+const agyStepID = "agy-step-"
+
+// inFile tells the steps of a sidechain from the main file's: step indexes start again in each
+// file, and a message is counted once per session. A Claude message id is unique as it is.
+func (u Usage) inFile(file string) Usage {
+	if file != daemonproto.TranscriptMain && strings.HasPrefix(u.MessageID, agyStepID) {
+		u.MessageID = file + "#" + u.MessageID
+	}
+	return u
 }
 
 // FirstPerMessage are the usages of lines, each message once (its first line wins), in the

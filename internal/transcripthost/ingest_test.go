@@ -415,6 +415,49 @@ func TestTheUsageEventCarriesJavasPayload(t *testing.T) {
 	}
 }
 
+// An Antigravity session's steps are announced per model, once: also when the file is sent again,
+// and also when a sidechain has a step of the same index.
+func TestAnAntigravitySessionsUsageIsAnnouncedOnce(t *testing.T) {
+	db := testkit.Database(t)
+	st, _ := transcripthost.NewStore(t.TempDir())
+	bus := &testkit.Bus{}
+	rec := &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: &repos{}, Log: quiet}
+	a := agent(t, db, slot(t, db), "")
+	ag, err := store.New(db).GetAgent(t.Context(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(index int, typ, model string) string {
+		return fmt.Sprintf(`{"step_index":%d,"type":%q,"created_at":"2026-12-25T02:00:0%dZ",%s"input_tokens":10,"cache_read_tokens":100,"output_tokens":1}`+"\n",
+			index, typ, index, model)
+	}
+	main := step(1, "PLANNER_RESPONSE", `"model":"gemini",`) + step(2, "PLANNER_RESPONSE", `"model":"gemini",`) + step(3, "CHECKPOINT", "")
+	side := step(1, "PLANNER_RESPONSE", `"model":"gemini",`)
+	const sidechain = "subagents/agent-c1.jsonl"
+	for _, f := range []struct {
+		file, data string
+		events     int
+	}{{"main", main, 2}, {sidechain, side, 1}} {
+		if _, err := st.Append(a, session, f.file, 0, f.data); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []int{f.events, 0} {
+			if n, err := rec.RecordAppended(t.Context(), ag, session, f.file, 0, int64(len(f.data))); n != want || err != nil {
+				t.Fatalf("%s: %d events, want %d (%v)", f.file, n, want, err)
+			}
+		}
+	}
+	got := bus.Snapshot()
+	if len(got) != 3 {
+		t.Fatalf("%d events", len(got))
+	}
+	raw, _ := json.Marshal(got[0].Payload)
+	if !strings.Contains(string(raw), `"model":"gemini","messages":2,"inputTokens":20,"outputTokens":2,"cacheCreationTokens":0,"cacheReadTokens":200`) ||
+		!got[0].OccurredAt.Equal(time.Date(2026, 12, 25, 2, 0, 2, 0, time.UTC)) {
+		t.Fatalf("%s at %s", raw, got[0].OccurredAt)
+	}
+}
+
 // --- the session reads (AgentTranscriptsTest) ------------------------------------------------
 
 func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {

@@ -435,7 +435,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   daemon cut across two chunks is masked on both sides by `Append`. What was stored before is
   masked in place once, in the background at start-up (`Store.RedactHeld`); the marker
   `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
-- **Usage**: each assistant message is claimed once in `transcript_usage_message`; the newly
+- **Usage**: each assistant message, and each Antigravity step with token counts, is claimed once in `transcript_usage_message`; the newly
   claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
   twins (`workQualifiedId`, and the project's slug, in `projectSlug` and in `projectId`) come through `transcripthost.Twins`,
   the waits' qits-projects client (qits-3499).
