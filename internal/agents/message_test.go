@@ -377,16 +377,20 @@ func TestAHeldMessageShowsItsReason(t *testing.T) {
 
 // It is asked while the agent works too, and a prompt asks at once.
 func TestAPromptAsksForTheMessage(t *testing.T) {
-	k := newTalk(t, false)
-	k.on("Stop")
-	k.h.set(func(h *harness) { h.state = "TYPED" })
-	k.deliver("more")
-	k.wantPending("more")
-	k.h.set(func(h *harness) { h.state = "" })
-	k.on("UserPromptSubmit") // no pass here: the frame kicks one
-	k.wantPending("")
-	k.wantSaid("more")
-	k.wantTicket(false, "")
+	for _, hook := range []string{"UserPromptSubmit", "PreInvocation"} {
+		t.Run(hook, func(t *testing.T) {
+			k := newTalk(t, false)
+			k.on("Stop")
+			k.h.set(func(h *harness) { h.state = "TYPED" })
+			k.deliver("more")
+			k.wantPending("more")
+			k.h.set(func(h *harness) { h.state = "" })
+			k.on(hook) // no pass here: the frame kicks one
+			k.wantPending("")
+			k.wantSaid("more")
+			k.wantTicket(false, "")
+		})
+	}
 }
 
 func TestAReplacedServiceSaysNoMessageTwice(t *testing.T) {

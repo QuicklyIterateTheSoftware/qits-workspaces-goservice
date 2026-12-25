@@ -42,11 +42,16 @@ const (
 	// ... and never more often than this in all.
 	maxTries = 3
 
-	hookPrompt = "UserPromptSubmit"
-	hookStop   = "Stop"
+	hookPrompt        = "UserPromptSubmit"
+	hookPreInvocation = "PreInvocation"
+	hookStop          = "Stop"
 
 	hookNotification = "Notification"
 )
+
+func isPromptHook(hook string) bool {
+	return hook == hookPrompt || hook == hookPreInvocation
+}
 
 // daemonSeen is what the current connection of a workspace's daemon showed.
 type daemonSeen struct {
@@ -373,7 +378,7 @@ func heardByFrame(a store.AgentWorktree, hook, commandID string, at time.Time) b
 		return false
 	}
 	switch hook {
-	case hookPrompt:
+	case hookPrompt, hookPreInvocation:
 		// Until its start is answered, only the prompt of a harness the row does not name is the message.
 		return !at.Before(a.SaidAt.Add(-frameSlack)) && (a.SaidTries > 0 || deref(a.CommandID) != commandID)
 	case hookStop:

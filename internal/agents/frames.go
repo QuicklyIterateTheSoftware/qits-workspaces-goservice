@@ -219,7 +219,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.relayAnew(ctx, row, s.now())
 	}
 	// A prompt may be the message that waits to be confirmed.
-	if (awaitingInput != nil && *awaitingInput) || (hookEvent == hookPrompt && row.PendingText != nil) {
+	if (awaitingInput != nil && *awaitingInput) || (isPromptHook(hookEvent) && row.PendingText != nil) {
 		s.Kick()
 	}
 }
