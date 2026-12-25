@@ -673,6 +673,9 @@ qits-integrations-golib's `contracts` package from `internal/contracts`:
   published any more. A recording the Java service never made (the preset waits, qits-3651) is
   this service's answer frozen by the same rules; a peer the states fake for it, such as the
   waits' subject lookup (`fakeLookups`), answers only what the state seeded.
+- **The events** those requests publish, and the scenarios that publish off any request, are
+  recorded beside the answers (qits-5244). `TestGoldenEvents` holds them by the library's freezing
+  rules; `QITS_GOLDEN_UPDATE=true` writes them. The listeners of other services build their pacts of them.
 - **The OpenAPI document**, `docs/openapi.yml`, is edited by hand. Served at `/workspaces/q/openapi`
   and published as `@apidocs/qits-workspaces` (qits-3336). `TestOpenAPI` holds it to the routes, also
   to those Java hid from it, and `TestRoles` holds the roles it names to the running service. Routes

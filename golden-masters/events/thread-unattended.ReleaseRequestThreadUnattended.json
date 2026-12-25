@@ -1,0 +1,12 @@
+{
+  "branches": [
+    "ticket/contract-00000001-9"
+  ],
+  "commentId": "00000000-0000-4000-8000-000000000001",
+  "projectId": "00000000-0000-4000-8000-000000000002",
+  "projectSlug": "contract-qits",
+  "releaseRequestQualifiedId": "contract-qits-rr-7",
+  "requestId": "00000000-0000-4000-8000-000000000003",
+  "revision": 1,
+  "threadId": "00000000-0000-4000-8000-000000000004"
+}

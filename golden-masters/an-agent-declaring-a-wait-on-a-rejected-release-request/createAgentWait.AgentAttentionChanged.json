@@ -1,0 +1,12 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "code": "WAIT_SUBJECT_PASSED",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "reason": "Waits on contract-qits-rr-7 to end; it is REJECTED since 10:42",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000c3",
+  "since": "2026-01-01T00:00:00Z",
+  "waitId": "00000000-0000-4000-8000-0000000000c2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

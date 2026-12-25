@@ -240,6 +240,8 @@ var stateSetups = map[string]stateSetup{
 		b.daemon.serve(slot)
 	}),
 	"an-agent-waiting-for-a-workspace-slot": seed(func(t testing.TB, b *backend) {
+		// AgentRemoved names the item, which qits-projects' desk reads.
+		b.items.byID[improvement.id] = agents.WorkItem{ID: improvement.id, QualifiedID: improvement.qualified, ProjectID: projectID}
 		b.agent(t, agentQueued, nil, apigen.AgentStateActive.String(), apigen.AgentRunStateQueued.String(), improvement, wrapperRepo, time.Now())
 	}),
 	"a-stopped-workspace-slot": seed(func(t testing.TB, b *backend) {
@@ -823,8 +825,13 @@ func deliveredTo(step string) *waits.Branch {
 // requestIn: the waiting agent, and the release request in state.
 func requestIn(t testing.TB, b *backend, state string) {
 	b.waitingAgent(t)
+	at := time.Now().Add(-time.Minute)
+	if state == "REJECTED" {
+		// AgentAttentionChanged says the time of day in its reason, which nothing freezes.
+		at = subjectStateAt
+	}
 	b.lookups.add(apigen.WaitSubjectKindReleaseRequest.String(), releaseRequestQualified, waits.Resolved{
-		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: ptr(time.Now().Add(-time.Minute))})
+		SubjectQualifiedID: releaseRequestQualified, State: state, StateAt: &at})
 }
 
 func (b *backend) adhocWrapper() {

@@ -1,0 +1,10 @@
+{
+  "affectedAgentIds": [
+    "00000000-0000-4000-8000-0000000000a1"
+  ],
+  "reason": "stop-container by dev",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000013",
+  "stoppedBy": "dev",
+  "workspaceId": "1"
+}

@@ -1,0 +1,12 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "label": "look at the deploy again",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000a3",
+  "subjectKind": "TIMER",
+  "targetStates": [],
+  "waitId": "00000000-0000-4000-8000-0000000000a2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

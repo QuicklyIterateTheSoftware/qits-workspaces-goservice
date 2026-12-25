@@ -248,6 +248,15 @@ func (b *Bus) Snapshot() []eventstream.Event {
 	return append([]eventstream.Event(nil), b.Events...)
 }
 
+// Take returns the events since the last Take and forgets them.
+func (b *Bus) Take() []eventstream.Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	taken := b.Events
+	b.Events = nil
+	return taken
+}
+
 // Env is a running service.
 type Env struct {
 	URL  string

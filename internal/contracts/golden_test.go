@@ -45,6 +45,12 @@ type goldenOp struct {
 	Frozen      struct {
 		Strings []string `json:"strings"`
 	} `json:"frozen"`
+	Events []goldenEvent `json:"events"`
+}
+
+// goldenEvent is the payload of an event, which TestGoldenEvents holds.
+type goldenEvent struct {
+	File string `json:"file"`
 }
 
 // TestGoldenMasters replays golden-masters/, the Java service's set, which the consumers write
@@ -71,6 +77,9 @@ func TestGoldenMasters(t *testing.T) {
 			Params     map[string]string `json:"params"`
 			Operations []goldenOp        `json:"operations"`
 		} `json:"states"`
+		Scenarios []struct {
+			Events []goldenEvent `json:"events"`
+		} `json:"scenarios"`
 	}
 	if err := json.Unmarshal(raw, &index); err != nil {
 		t.Fatal(err)
@@ -84,6 +93,9 @@ func TestGoldenMasters(t *testing.T) {
 			if op.File != nil {
 				named[*op.File] = true
 			}
+			for _, e := range op.Events {
+				named[e.File] = true
+			}
 			t.Run(state.Slug+"/"+op.OperationID, func(t *testing.T) {
 				params, err := p.setUp(t, state.Name)
 				if err != nil {
@@ -91,6 +103,11 @@ func TestGoldenMasters(t *testing.T) {
 				}
 				replay(t, p, dir, state.Name, stringParams(params), op)
 			})
+		}
+	}
+	for _, s := range index.Scenarios {
+		for _, e := range s.Events {
+			named[e.File] = true
 		}
 	}
 	if n == 0 {
@@ -102,7 +119,7 @@ func TestGoldenMasters(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(dir, path)
 		if !named[filepath.ToSlash(rel)] {
-			t.Errorf("%s is a golden master no interaction of the index records", rel)
+			t.Errorf("%s is a golden master no interaction or scenario of the index records", rel)
 		}
 		return nil
 	})

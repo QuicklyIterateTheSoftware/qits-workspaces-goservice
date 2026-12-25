@@ -1,0 +1,13 @@
+{
+  "activity": "IDLE",
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "at": "2026-01-01T00:00:00Z",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000002",
+  "waitingSince": "2026-01-01T00:00:00Z",
+  "workId": "00000000-0000-4000-8000-000000000003",
+  "workQualifiedId": "contract-00000001-9",
+  "workspaceId": "1"
+}

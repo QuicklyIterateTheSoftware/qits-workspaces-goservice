@@ -304,7 +304,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 	}
 	d.Capture = &capture.Ingest{Repositories: repos, Filer: fakeFiler{}, Log: log}
 	d.Waits = waits.New(&waits.Service{DB: b.pool, Bus: b.life.Bus, Hints: b.hub, Repositories: repos, Agents: b.agents,
-		WorkItems: b.work, Lifecycles: b.work, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
+		WorkItems: b.work, Lifecycles: b.work, Twins: fakeTwins{b.agents, b.items}, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
 	b.agents.Waits = d.Waits
 	d.Daemons = daemonhost.New(b.pool, d.Config.DaemonAPIToken, log)
 	b.deps = d
@@ -315,11 +315,13 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 // --- fakes ---------------------------------------------------------------------------------------
 
 // fakeDaemon is a workspace daemon as Java's stub answers it: a served slot's cleanup check
-// finds leftover work, it takes an interrupt, and knows no other agent verb.
+// finds leftover work, it takes an interrupt and a start, and knows no other agent verb.
 type fakeDaemon struct {
 	mu     sync.Mutex
 	live   map[int64]bool
 	served map[int64]bool
+	// empty: it holds nothing of any agent, as a daemon on a new volume.
+	empty bool
 }
 
 func (d *fakeDaemon) serve(row int64) {
@@ -346,12 +348,18 @@ func (d *fakeDaemon) Live(row int64) bool {
 
 func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*daemonhost.Answer, error) {
 	d.mu.Lock()
-	served := d.served[row]
+	served, empty := d.served[row], d.empty
 	d.mu.Unlock()
 	if !served {
 		return nil, daemonhost.ErrNoTunnel
 	}
 	switch {
+	case empty:
+		return &daemonhost.Answer{Status: 404, Body: []byte(`{"code":"NO_SUCH_AGENT","message":"No such agent"}`)}, nil
+	case r.Method == http.MethodPost && r.Path == daemonhost.AgentWorktrees:
+		// The harness runs already: the start attaches to it.
+		return &daemonhost.Answer{Status: 200, Body: []byte(`{"commandId":"contract-command-1","sessionId":"` + sessionID +
+			`","resumed":false,"launched":false}`)}, nil
 	case r.Method == http.MethodPost && strings.HasSuffix(r.Path, "/interrupt"):
 		return &daemonhost.Answer{Status: 200, Body: []byte(`{}`)}, nil
 	case strings.HasSuffix(r.Path, "/cleanup-check"):
@@ -429,6 +437,21 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 }
 func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil
+}
+
+// fakeTwins are the names beside the ids in the waits' events, as main has them: the project's
+// slug from the agents, the item's qualified id from qits-projects.
+type fakeTwins struct {
+	agents *agents.Service
+	items  *fakeProjects
+}
+
+func (f fakeTwins) ProjectSlug(ctx context.Context, id string) string {
+	return f.agents.ProjectSlugOrID(ctx, id)
+}
+func (f fakeTwins) WorkQualifiedID(ctx context.Context, id string) string {
+	w, _, _ := f.items.WorkItem(ctx, id)
+	return w.QualifiedID
 }
 
 func (f *fakeItems) Lifecycles(context.Context) (map[string][]string, error) {

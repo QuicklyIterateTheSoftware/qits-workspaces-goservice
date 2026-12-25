@@ -1,0 +1,11 @@
+{
+  "agentSubject": "tok-project-agent-qits-developer",
+  "eventName": "BranchDeliveryChanged",
+  "label": "branch ticket/qits-123 live everywhere",
+  "outcome": "LIVE",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "state": "MATCHED",
+  "waitId": "00000000-0000-4000-8000-0000000000d3",
+  "workId": "00000000-0000-4000-8000-0000000000d2",
+  "workQualifiedId": "qits-123"
+}

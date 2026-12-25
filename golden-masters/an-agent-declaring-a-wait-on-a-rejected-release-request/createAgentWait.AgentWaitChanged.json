@@ -1,0 +1,14 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000c3",
+  "subjectKind": "RELEASE_REQUEST",
+  "subjectQualifiedId": "contract-qits-rr-7",
+  "subjectRef": "contract-qits-rr-7",
+  "subjectState": "REJECTED",
+  "subjectStateAt": "2026-01-01T00:00:00Z",
+  "waitId": "00000000-0000-4000-8000-0000000000c2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

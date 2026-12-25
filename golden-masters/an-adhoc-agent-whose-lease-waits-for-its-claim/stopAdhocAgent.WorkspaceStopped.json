@@ -1,0 +1,10 @@
+{
+  "affectedAgentIds": [
+    "00000000-0000-4000-8000-0000000000a1"
+  ],
+  "reason": "stop-container by contract-caller",
+  "repoName": "contract-qits-contract-qits",
+  "repositoryId": "00000000-0000-4000-8000-0000000000a2",
+  "stoppedBy": "contract-caller",
+  "workspaceId": "1"
+}

@@ -1,0 +1,17 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "eventName": "ReleaseRequestStepChanged",
+  "label": "CI step run 322 to end",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000a3",
+  "subjectKind": "CI_RUN",
+  "subjectRef": "322",
+  "targetStates": [
+    "SUCCEEDED",
+    "FAILED"
+  ],
+  "waitId": "00000000-0000-4000-8000-0000000000a2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

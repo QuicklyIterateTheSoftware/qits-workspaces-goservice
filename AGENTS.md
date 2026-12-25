@@ -24,8 +24,10 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - **Contracts are the library's.** Declare them in `.config/qits/release.yml` and call
   qits-integrations-golib `contracts` from `internal/contracts`; keep no contract logic here. One
   exception: the replay of the Java golden masters (`golden_test.go`) freezes as the Java recorder
-  did, which the library's freezer does not. A new outbound call needs a pact row or a library kit
-  (`TestEveryCallHasAPact`); a new operation needs a golden master.
+  did, which the library's freezer does not. The events are the library's again (`TestGoldenEvents`):
+  one that another service listens to needs a recording that holds every field it reads. A new
+  outbound call needs a pact row or a library kit (`TestEveryCallHasAPact`); a new operation needs a
+  golden master.
 - A Postgres query is SQL in `internal/store/queries`, compiled by sqlc on pgx (`sqlc.yaml`); run
   `sqlc generate` and commit the generated code. Every query has a test on the embedded Postgres.
 - Never edit an applied migration; add `V<next>__<name>.sql`.

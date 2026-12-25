@@ -67,7 +67,7 @@ func TestConsumerPacts(t *testing.T) {
 			return models.ProviderStateResponse(params), err
 		}
 	}
-	contracts.Verify(t, contracts.Options{Request: provider.VerifyRequest{
+	contracts.Verify(t, contracts.Options{Golden: golden(t, p), Request: provider.VerifyRequest{
 		ProviderBaseURL: p.url,
 		StateHandlers:   handlers,
 		RequestFilter: func(next http.Handler) http.Handler {

@@ -1,0 +1,16 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "eventName": "EntityTransitioned",
+  "label": "work contract-00000001-9 VERIFIED",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000c4",
+  "subjectKind": "WORK_ITEM",
+  "subjectRef": "00000000-0000-4000-8000-0000000000c3",
+  "targetStates": [
+    "VERIFIED"
+  ],
+  "waitId": "00000000-0000-4000-8000-0000000000c2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

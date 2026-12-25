@@ -1,6 +1,8 @@
 {
   "formatVersion": 1,
   "provider": "qits-workspaces",
+  "publishesRecorded": true,
+  "payloadsRecorded": true,
   "states": [
     {
       "name": "a configured workspace image",
@@ -204,7 +206,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ProjectAgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "ProjectAgentWaitClosed",
+              "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createProjectAgentWait.ProjectAgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.waitId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "createWait",
@@ -233,7 +253,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ProjectAgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "ProjectAgentWaitClosed",
+              "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createWait.ProjectAgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.waitId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -265,7 +303,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ProjectAgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "ProjectAgentWaitClosed",
+              "file": "a-project-agent-with-an-open-wait/cancelProjectAgentWait.ProjectAgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.waitId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "cancelWait",
@@ -289,7 +345,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ProjectAgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "ProjectAgentWaitClosed",
+              "file": "a-project-agent-with-an-open-wait/cancelWait.ProjectAgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.projectId",
+                  "$.waitId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "listProjectAgentWaits",
@@ -1373,7 +1447,24 @@
               "$.id"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "WorkspaceStopped"
+          ],
+          "events": [
+            {
+              "name": "WorkspaceStopped",
+              "file": "a-workspace-slot-running-on-a-target/stopWorkspaceContainer.WorkspaceStopped.json",
+              "frozen": {
+                "ids": [
+                  "$.affectedAgentIds[*]",
+                  "$.repositoryId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1483,7 +1574,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-timer/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1549,7 +1658,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-ci-run/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1588,7 +1715,55 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitChanged",
+            "AgentWaitClosed",
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitChanged",
+              "file": "an-agent-declaring-a-wait-on-a-finalized-release-request/createAgentWait.AgentWaitChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [
+                  "$.subjectStateAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitClosed",
+              "file": "an-agent-declaring-a-wait-on-a-finalized-release-request/createAgentWait.AgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-finalized-release-request/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1627,7 +1802,41 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitChanged",
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitChanged",
+              "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createAgentWait.AgentWaitChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [
+                  "$.subjectStateAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "createWait",
@@ -1655,7 +1864,41 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitChanged",
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitChanged",
+              "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createWait.AgentWaitChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [
+                  "$.subjectStateAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-pending-release-request/createWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1694,7 +1937,57 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentAttentionChanged",
+            "AgentWaitChanged",
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentAttentionChanged",
+              "file": "an-agent-declaring-a-wait-on-a-rejected-release-request/createAgentWait.AgentAttentionChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [
+                  "$.since"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitChanged",
+              "file": "an-agent-declaring-a-wait-on-a-rejected-release-request/createAgentWait.AgentWaitChanged.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [
+                  "$.subjectStateAt"
+                ],
+                "strings": []
+              }
+            },
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-rejected-release-request/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1796,7 +2089,26 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-declaring-a-wait-on-a-release-request/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.subjectRef",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -1898,7 +2210,27 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentObsolete"
+          ],
+          "events": [
+            {
+              "name": "AgentObsolete",
+              "file": "an-agent-owning-a-released-branch/resolveReleasedBranch.AgentObsolete.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": [
+                  "$.commitSha"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1932,7 +2264,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentRemoved"
+          ],
+          "events": [
+            {
+              "name": "AgentRemoved",
+              "file": "an-agent-waiting-for-a-workspace-slot/discardAgent.AgentRemoved.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "uploadAgentImage",
@@ -2296,7 +2646,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitClosed",
+              "file": "an-agent-with-an-open-wait/cancelAgentWait.AgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "cancelWait",
@@ -2322,7 +2690,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitClosed"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitClosed",
+              "file": "an-agent-with-an-open-wait/cancelWait.AgentWaitClosed.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "createAgentWait",
@@ -2366,7 +2752,26 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-with-an-open-wait/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.subjectRef",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "listAgentWaits",
@@ -2457,7 +2862,25 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentWaitOpened"
+          ],
+          "events": [
+            {
+              "name": "AgentWaitOpened",
+              "file": "an-agent-with-an-open-wait-for-a-work-item/createAgentWait.AgentWaitOpened.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.waitId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "listAgentWaits",
@@ -2745,7 +3168,25 @@
               "$.workspaceRowId"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentStopped"
+          ],
+          "events": [
+            {
+              "name": "AgentStopped",
+              "file": "an-agent-working-on-a-ticket/stopAgent.AgentStopped.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId",
+                  "$.workId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -3361,7 +3802,37 @@
               "$.workspace.id"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentStopped",
+            "WorkspaceStopped"
+          ],
+          "events": [
+            {
+              "name": "AgentStopped",
+              "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/stopAdhocAgent.AgentStopped.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            },
+            {
+              "name": "WorkspaceStopped",
+              "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/stopAdhocAgent.WorkspaceStopped.json",
+              "frozen": {
+                "ids": [
+                  "$.affectedAgentIds[*]",
+                  "$.repositoryId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         },
         {
           "operationId": "removeAdhocAgent",
@@ -3380,7 +3851,36 @@
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentRemoved",
+            "WorkspaceRemoved"
+          ],
+          "events": [
+            {
+              "name": "AgentRemoved",
+              "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/removeAdhocAgent.AgentRemoved.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.repositoryId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            },
+            {
+              "name": "WorkspaceRemoved",
+              "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/removeAdhocAgent.WorkspaceRemoved.json",
+              "frozen": {
+                "ids": [
+                  "$.repositoryId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ]
         }
       ]
     },
@@ -4075,6 +4575,208 @@
               "$.entries[*].agent.workspaceRowId"
             ],
             "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "agent-idle",
+      "events": [
+        {
+          "name": "AgentActivityChanged",
+          "file": "events/agent-idle.AgentActivityChanged.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId"
+            ],
+            "instants": [
+              "$.at",
+              "$.waitingSince"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "agent-of-a-dropped-item",
+      "events": [
+        {
+          "name": "AgentObsolete",
+          "file": "events/agent-of-a-dropped-item.AgentObsolete.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        },
+        {
+          "name": "AgentRemoved",
+          "file": "events/agent-of-a-dropped-item.AgentRemoved.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        },
+        {
+          "name": "WorkspaceRemoved",
+          "file": "events/agent-of-a-dropped-item.WorkspaceRemoved.json",
+          "frozen": {
+            "ids": [
+              "$.repositoryId"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "agent-wait-broken",
+      "events": [
+        {
+          "name": "AgentWaitChanged",
+          "file": "events/agent-wait-broken.AgentWaitChanged.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.waitId",
+              "$.workId"
+            ],
+            "instants": [
+              "$.subjectStateAt"
+            ],
+            "strings": []
+          }
+        },
+        {
+          "name": "AgentWaitClosed",
+          "file": "events/agent-wait-broken.AgentWaitClosed.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.waitId",
+              "$.workId"
+            ],
+            "instants": [],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "agent-wait-matched",
+      "events": [
+        {
+          "name": "AgentWaitClosed",
+          "file": "events/agent-wait-matched.AgentWaitClosed.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.matchedEventId",
+              "$.repositoryId",
+              "$.waitId"
+            ],
+            "instants": [],
+            "strings": [
+              "$.workId"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "agent-wait-timed-out",
+      "events": [
+        {
+          "name": "AgentWaitClosed",
+          "file": "events/agent-wait-timed-out.AgentWaitClosed.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.waitId"
+            ],
+            "instants": [],
+            "strings": [
+              "$.workId"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "desk-idle",
+      "events": [
+        {
+          "name": "AgentActivityChanged",
+          "file": "events/desk-idle.AgentActivityChanged.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId"
+            ],
+            "instants": [
+              "$.at",
+              "$.waitingSince"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "desk-wait-matched",
+      "events": [
+        {
+          "name": "DeskWaitClosed",
+          "file": "events/desk-wait-matched.DeskWaitClosed.json",
+          "frozen": {
+            "ids": [
+              "$.matchedEventId",
+              "$.waitId"
+            ],
+            "instants": [
+              "$.closedAt"
+            ],
+            "strings": [
+              "$.label",
+              "$.turn"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "thread-unattended",
+      "events": [
+        {
+          "name": "ReleaseRequestThreadUnattended",
+          "file": "events/thread-unattended.ReleaseRequestThreadUnattended.json",
+          "frozen": {
+            "ids": [
+              "$.commentId",
+              "$.projectId",
+              "$.requestId",
+              "$.threadId"
+            ],
+            "instants": [],
+            "strings": []
           }
         }
       ]

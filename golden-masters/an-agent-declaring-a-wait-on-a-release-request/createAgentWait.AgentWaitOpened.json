@@ -1,0 +1,20 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a1",
+  "eventName": "ReleaseRequestStateChanged",
+  "label": "release request 00000000 to end",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000c3",
+  "subjectKind": "RELEASE_REQUEST",
+  "subjectRef": "00000000-0000-4000-8000-0000000000c1",
+  "targetStates": [
+    "FINALIZED",
+    "REJECTED",
+    "FAILED",
+    "WITHDRAWN",
+    "OBSOLETE"
+  ],
+  "waitId": "00000000-0000-4000-8000-0000000000c2",
+  "workId": "w-wait-access-00000000-0000-4000-8000-0000000000a1"
+}

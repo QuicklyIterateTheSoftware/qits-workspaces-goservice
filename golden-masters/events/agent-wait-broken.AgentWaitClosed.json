@@ -1,0 +1,14 @@
+{
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "label": "release request contract-qits-rr-7 to end",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "reason": "contract-qits-rr-7 is WITHDRAWN since 10:42 UTC",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000002",
+  "state": "BROKEN",
+  "waitId": "00000000-0000-4000-8000-000000000003",
+  "workId": "00000000-0000-4000-8000-000000000004",
+  "workQualifiedId": "contract-00000001-9",
+  "workspaceId": "1"
+}

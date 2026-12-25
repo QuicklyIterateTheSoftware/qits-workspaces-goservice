@@ -1,0 +1,12 @@
+{
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "detail": "its daemon no longer knows it",
+  "harnessStopped": false,
+  "reason": "UNKNOWN_TO_DAEMON",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000002",
+  "tokenSubject": "contract-caller",
+  "workId": "00000000-0000-4000-8000-000000000003",
+  "workQualifiedId": "contract-00000001-9",
+  "workspaceId": "1"
+}

@@ -1,0 +1,12 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a5",
+  "detail": "discarded by a person",
+  "discardedBy": "dev",
+  "harnessStopped": false,
+  "reason": "DISCARDED",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-0000000000a6",
+  "tokenSubject": "contract-caller",
+  "workId": "00000000-0000-4000-8000-00000000000a",
+  "workQualifiedId": "contract-00000001-10"
+}

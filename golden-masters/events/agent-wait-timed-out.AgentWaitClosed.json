@@ -1,0 +1,10 @@
+{
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000002",
+  "state": "TIMED_OUT",
+  "waitId": "00000000-0000-4000-8000-000000000003",
+  "workId": "w-wait-access-00000000-0000-4000-8000-000000000001"
+}
