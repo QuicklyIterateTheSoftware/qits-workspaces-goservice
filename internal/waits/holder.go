@@ -103,7 +103,6 @@ func heldView(w store.AgentWait) apigen.HeldWait {
 	if w.ProjectAgentSubject != nil {
 		v.Work = nameOrNull(w.WorkQualifiedID)
 	} else {
-		v.SubjectID = nameOrNull(w.SubjectID)
 		if w.WorkQualifiedID != nil {
 			v.Work = textOf(*w.WorkQualifiedID)
 		}
@@ -140,7 +139,7 @@ func (a API) createWait(ctx context.Context, call apigen.CreateWaitCall) (none a
 	v := heldView(created)
 	return apigen.CreateWait201(apigen.DeclaredWait{ID: v.ID, AgentID: v.AgentID, Label: v.Label, Selection: v.Selection, State: v.State,
 		CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, MatchedEventID: v.MatchedEventID, ClosedAt: v.ClosedAt, SubjectKind: v.SubjectKind,
-		SubjectRef: v.SubjectRef, SubjectID: v.SubjectID, SubjectQualifiedID: v.SubjectQualifiedID, TargetStates: v.TargetStates,
+		SubjectRef: v.SubjectRef, SubjectQualifiedID: v.SubjectQualifiedID, TargetStates: v.TargetStates,
 		SubjectState: v.SubjectState, SubjectStateAt: v.SubjectStateAt, SubjectExpectedBy: v.SubjectExpectedBy,
 		SubjectError: v.SubjectError, BrokenReason: v.BrokenReason, Work: v.Work, Note: noteOf(created, b)}), nil
 }

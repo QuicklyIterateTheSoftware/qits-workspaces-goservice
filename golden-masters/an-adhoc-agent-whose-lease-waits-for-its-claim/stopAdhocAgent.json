@@ -34,7 +34,6 @@
   "slot": "NONE",
   "kind": "ADHOC",
   "name": "fox",
-  "projectId": "00000000-0000-4000-8000-00000000000e",
   "projectSlug": "contract-qits",
   "adhoc": true,
   "leader": "contract-caller",

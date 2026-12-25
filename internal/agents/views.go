@@ -300,7 +300,6 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		if holdsNoItem(a) {
 			v.Kind = enum.Of(apigen.ParseAgentKind, a.Kind)
 			v.Name = enum.Or(a.AgentName)
-			v.ProjectID = enum.Or(a.ProjectID)
 			v.ProjectSlug = enum.Or(a.ProjectSlug)
 			v.Surface = enum.Or(a.Surface)
 		}

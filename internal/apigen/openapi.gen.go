@@ -128,7 +128,6 @@ type AgentDto struct {
 	Slot              AgentSlot   `json:"slot"`
 	Kind              AgentKind   `json:"kind,omitzero"`
 	Name              string      `json:"name,omitempty"`
-	ProjectID         string      `json:"projectId,omitempty"`
 	ProjectSlug       string      `json:"projectSlug,omitempty"`
 	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
@@ -207,7 +206,6 @@ type AdhocAgentDto struct {
 	Slot              AgentSlot   `json:"slot"`
 	Kind              AgentKind   `json:"kind,omitzero"`
 	Name              string      `json:"name,omitempty"`
-	ProjectID         string      `json:"projectId,omitempty"`
 	ProjectSlug       string      `json:"projectSlug,omitempty"`
 	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
@@ -444,10 +442,7 @@ type DeclaredWait struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
-	// null for a release request, which subjectQualifiedId names
-	SubjectID json.RawMessage `json:"subjectId,omitempty"`
-	// The subject's qualified id, once resolved; null for a run
+	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
@@ -1353,7 +1348,7 @@ type ProjectAgentWaitView struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's qualified id, once resolved; null for a run
+	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
@@ -1554,7 +1549,6 @@ type RenewedToken struct {
 	Slot              AgentSlot   `json:"slot"`
 	Kind              AgentKind   `json:"kind,omitzero"`
 	Name              string      `json:"name,omitempty"`
-	ProjectID         string      `json:"projectId,omitempty"`
 	ProjectSlug       string      `json:"projectSlug,omitempty"`
 	Surface           string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
@@ -1750,9 +1744,8 @@ type UpdateHistoryRequest struct {
 	Result   *string `json:"result"`
 }
 
-// HeldWait: A wait as its holder's own API shows it: an agent's or a desk's has subjectId,
-// and an agent's has work when it named an item; that of a project's long-running agent
-// always has work.
+// HeldWait: A wait as its holder's own API shows it: an agent's has work when it named an
+// item; that of a project's long-running agent always has work.
 type HeldWait struct {
 	ID        string          `json:"id"`
 	AgentID   *string         `json:"agentId"`
@@ -1768,10 +1761,7 @@ type HeldWait struct {
 	SubjectKind *WaitSubjectKind `json:"subjectKind"`
 	// The subject's id as the selection names it; null for OTHER and TIMER
 	SubjectRef *string `json:"subjectRef"`
-	// The subject's id at its service, once resolved: a work item's uuid, a step run's number;
-	// null for a release request, which subjectQualifiedId names
-	SubjectID json.RawMessage `json:"subjectId,omitempty"`
-	// The subject's qualified id, once resolved; null for a run
+	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`

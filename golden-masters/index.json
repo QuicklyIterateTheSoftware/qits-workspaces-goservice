@@ -1644,8 +1644,7 @@
           "frozen": {
             "ids": [
               "$.id",
-              "$.agentId",
-              "$.subjectId"
+              "$.agentId"
             ],
             "instants": [
               "$.createdAt",
@@ -3250,7 +3249,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.projectId",
               "$.workspace.leaseId"
             ],
             "instants": [
@@ -3284,7 +3282,6 @@
           "frozen": {
             "ids": [
               "$.agents[*].agentId",
-              "$.agents[*].projectId",
               "$.agents[*].workspace.leaseId"
             ],
             "instants": [
@@ -3308,7 +3305,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.projectId",
               "$.workspace.leaseId"
             ],
             "instants": [
@@ -3332,7 +3328,6 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.projectId",
               "$.workspace.leaseId"
             ],
             "instants": [
@@ -3355,8 +3350,7 @@
           "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/stopAdhocAgent.json",
           "frozen": {
             "ids": [
-              "$.agentId",
-              "$.projectId"
+              "$.agentId"
             ],
             "instants": [
               "$.createdAt"
@@ -3408,7 +3402,6 @@
             "ids": [
               "$.agentId",
               "$.sessionId",
-              "$.projectId",
               "$.commandId",
               "$.workspace.leaseId"
             ],
@@ -3471,8 +3464,7 @@
           "frozen": {
             "ids": [
               "$.agentId",
-              "$.sessionId",
-              "$.projectId"
+              "$.sessionId"
             ],
             "instants": [
               "$.createdAt"
@@ -3495,7 +3487,6 @@
             "ids": [
               "$.agentId",
               "$.sessionId",
-              "$.projectId",
               "$.workspace.leaseId"
             ],
             "instants": [

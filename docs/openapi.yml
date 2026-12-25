@@ -157,8 +157,6 @@ components:
           $ref: "#/components/schemas/AgentKind"
         name:
           type: string
-        projectId:
-          type: string
         projectSlug:
           type: string
         surface:
@@ -1243,7 +1241,7 @@ components:
             and TIMER
         subjectQualifiedId:
           type: [string, "null"]
-          description: "The subject's qualified id, once resolved; null for a run"
+          description: "The subject's qualified id, once resolved; null for a run, whose number subjectRef is"
         targetStates:
           type: [array, "null"]
           items:
@@ -1597,7 +1595,7 @@ components:
         result:
           type: [string, "null"]
     HeldWait:
-      description: "A wait as its holder's own API shows it: an agent's or a desk's has subjectId, and an agent's has work when it named an item; that of a project's long-running agent always has work."
+      description: "A wait as its holder's own API shows it: an agent's has work when it named an item; that of a project's long-running agent always has work."
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
         closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
@@ -1642,14 +1640,9 @@ components:
           type: [string, "null"]
           description: The subject's id as the selection names it; null for OTHER
             and TIMER
-        subjectId:
-          # Absent, null and a value are three things.
-          x-qits-raw: true
-          type: [string, "null"]
-          description: "The subject's id at its service, once resolved: a work item's uuid, a step run's number; null for a release request, which subjectQualifiedId names"
         subjectQualifiedId:
           type: [string, "null"]
-          description: "The subject's qualified id, once resolved; null for a run"
+          description: "The subject's qualified id, once resolved; null for a run, whose number subjectRef is"
         targetStates:
           type: [array, "null"]
           items:
