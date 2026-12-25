@@ -4007,8 +4007,9 @@ func RenewAgentToken503(body APIError) RenewAgentTokenAnswer {
 }
 
 // RenewAgentToken403 answers 403. A `qits:desk` or `qits:desk-admin` caller, not the
-// platform's delivery desk, whose token's `project` claim is not the agent's project, or a
-// caller holding only `qits:system`. Nothing was changed.
+// platform's delivery desk, whose token's `project` claim is not the agent's project, a
+// caller holding only `qits:system`, or for an ad-hoc agent anyone but its leader
+// (ADHOC_NOT_LEADER). Nothing was changed.
 func RenewAgentToken403(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(403, body)}
 }

@@ -23,16 +23,24 @@ type RenewedToken = apigen.RenewedToken
 // its next start carries the new token. Without force, an agent with a turn
 // running (or harness work in the background) is refused, as the restart
 // would stop it.
+//
+// A RUNNING ad-hoc agent is stopped instead: its leader's terminal ends with
+// the harness, and stops the agent then anyway. Its next start carries the new
+// token. Who may ask is MayRenew's to say.
 func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by string) (RenewedToken, error) {
 	a, err := s.require(ctx, id)
 	if err != nil {
 		return RenewedToken{}, err
 	}
+	if isAdhoc(a) { // no start or stop of it goes on meanwhile
+		s.adhocLock.Lock()
+		defer s.adhocLock.Unlock()
+		if a, err = s.require(ctx, id); err != nil {
+			return RenewedToken{}, err
+		}
+	}
 	if a.State == apigen.AgentStateRemoved.String() {
 		return RenewedToken{}, conflict(CodeRemoved, "The agent was removed.")
-	}
-	if err := refuseAdhoc(a, "Its token cannot be renewed."); err != nil {
-		return RenewedToken{}, err
 	}
 	if !holdsToken(a) || s.Tokens == nil || !edgeConfigured(s.Domain) {
 		return RenewedToken{}, conflict(CodeNoToken, "The agent holds no token; it gets one on its next start.")
@@ -66,7 +74,13 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			return RenewedToken{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
 				Message: "The agent's project could not be read; nothing changed. Try again."}
 		}
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, gitRefsOf(a), a.AdminAgent)
+		refs = gitRefsOf(a)
+		if isAdhoc(a) {
+			if refs, err = s.namedRefs(ctx, a); err != nil {
+				return RenewedToken{}, err
+			}
+		}
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)
@@ -88,7 +102,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			return conflict(CodeTokenChanged, "The agent's token changed while it was renewed; renew it again.")
 		}
 		locked.CommissionedTokenID, locked.CommissionedTokenSubject, locked.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
-		if standing {
+		if isNamed(a) {
 			refsJSON, _ := json.Marshal(refs)
 			locked.GitRefs = ptr(string(refsJSON))
 		}
@@ -116,7 +130,11 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	// is answered, and a restart once the daemon is back starts the harness
 	// with the new token.
 	var restartErr error
-	if row.RunState == apigen.AgentRunStateRunning.String() && (s.isStarted(id) || row.StartedAt != nil || s.parked(ctx, row)) {
+	switch {
+	case row.RunState != apigen.AgentRunStateRunning.String() || !(s.isStarted(id) || row.StartedAt != nil || s.parked(ctx, row)):
+	case isAdhoc(row):
+		_, restartErr = s.stopWhen(ctx, id, by, nil)
+	default:
 		restartErr = s.restartRunning(ctx, row, by)
 	}
 

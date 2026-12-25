@@ -304,7 +304,8 @@ the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
 token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
-the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). Only the leader and `qits:system` may
+the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). Only the leader may renew its token,
+which stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
 
 - **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its

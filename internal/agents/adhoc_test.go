@@ -389,7 +389,6 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 		"Use: qits agents adhoc stop fox, then: qits agents adhoc restore fox": errOf(e.svc.Restart(ctx, id, "admin")),
 		"Press Esc in its terminal.":                                           errOf(e.svc.Interrupt(ctx, id, "admin")),
 		"Use: qits agents adhoc remove fox":                                    errOf(e.svc.Discard(ctx, id, true, "admin")),
-		"Its token cannot be renewed.":                                         errOf(e.svc.RenewToken(ctx, id, true, "admin")),
 	} {
 		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != 409 || r.Code != agents.CodeAdhocAgent || r.Message != "This is an ad-hoc agent. "+instead {
 			t.Errorf("%s: %v", instead, err)
@@ -945,5 +944,42 @@ func TestAnAdhocAgentsProjectByEitherID(t *testing.T) {
 	e.projects.mu.Unlock()
 	for _, ref := range []string{"qits", projectID} {
 		refusal(t, create(ref), 503)
+	}
+}
+
+// Its leader's terminal ends with the harness, so a renewal stops the agent; its next start has the new token.
+func TestARenewalStopsAnAdhocAgentAndItsNextStartHasTheNewToken(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+	a := e.runningAdhoc("fox")
+	id, before := uuid.MustParse(a.AgentID), e.row(a.AgentID)
+	if r := refusal(t, errOf(e.svc.RenewToken(ctx, id, false, "alice")), 409); r.Code != agents.CodeBusy {
+		t.Fatalf("mid-turn: %+v", r)
+	}
+	r, err := e.svc.RenewToken(ctx, id, true, "alice")
+	if err != nil || !r.OldTokenDeleted || r.RunState.String() != apigen.AgentRunStateStopped.String() {
+		t.Fatalf("answer %+v %v", r, err)
+	}
+	after := e.row(a.AgentID)
+	if deref(after.CommissionedToken) != "secret-"+a.AgentID+"-2" || deref(after.GitRefs) == "" || deref(after.GitRefs) != deref(before.GitRefs) {
+		t.Fatalf("token %q, refs %q, before %q", deref(after.CommissionedToken), deref(after.GitRefs), deref(before.GitRefs))
+	}
+	if got := e.tokens.revokedIDs(); !slices.Equal(got, []string{deref(before.CommissionedTokenID)}) {
+		t.Fatalf("revoked %v", got)
+	}
+	e.sent(a.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &a.AgentID, CommandID: before.CommandID})
+	e.pass()
+	if n := len(e.daemon.starts()); n != 1 {
+		t.Fatalf("%d starts: only its leader starts it", n)
+	}
+	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.idle()
+	e.claimed(a.Workspace.ID)
+	e.pass()
+	env, session := e.lastStart()
+	if len(e.daemon.starts()) != 2 || env["QITS_TOKEN"] != "secret-"+a.AgentID+"-2" || session != "session-1" {
+		t.Fatalf("the next start: token %v, session %v", env["QITS_TOKEN"], session)
 	}
 }
