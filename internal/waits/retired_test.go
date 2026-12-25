@@ -34,8 +34,9 @@ var retiredFields = map[string]map[string]string{
 		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
 	},
 	"ReleaseRequestStateChanged": {
-		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
-		"repoId":    "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
 	},
 	"ReleaseRequestThreadCommented": {
 		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",

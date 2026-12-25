@@ -121,7 +121,6 @@ func TestListElementsAreReachedWithBrackets(t *testing.T) {
 
 func TestThePresetPathsAreAdmitted(t *testing.T) {
 	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestQualifiedId", "qits-qits-rr-1"), pEx("state", "FINALIZED"))
-	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestId", "r")) // until no deployed CLI pact has it
 	cAdmitted(t, "ReleaseRequestStepChanged", pEx("stepRunId", "11"), pEx("state", "SUCCEEDED"))
 	cAdmitted(t, "EntityCommented", pEx("entityId", "e"), pEx("changedBy", "s"))
 	cAdmitted(t, "BranchDeliveryChanged", pEx("branch", "ticket/x"), pEx("repository", "r"), pEx("step", "LIVE"), pEx("everywhere", "LIVE"))

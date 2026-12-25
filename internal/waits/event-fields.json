@@ -44,9 +44,7 @@
     "On 2026-12-25 (qits-4928): the release request's UUID is out of qits-workspaces' own ReleaseRequestThreadUnattended and ProjectAgentWaitNotice.",
     "On 2026-12-25 (qits-4928): the technical ids qits-release-service stops to send are in \"retired\", with the conditions to name",
     "instead. A wait may not name one, though events still carry it: the live check does not admit it either. A wait stored before",
-    "is not checked, and fires while the field is sent. ReleaseRequestStateChanged.releaseRequestId is still admitted: a pact of",
-    "the deployed qits CLI declares a wait by it, and refusing it would stop this service's release. It is retired once no",
-    "deployed CLI has that pact."
+    "is not checked, and fires while the field is sent."
   ],
   "retired": {
     "ApprovalRequirementChanged": {
@@ -64,6 +62,7 @@
     },
     "ReleaseRequestStateChanged": {
       "projectId": ["projectSlug=qits"],
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
       "repoId": ["repoName=qits-ci-service", "projectSlug=qits"]
     },
     "ReleaseRequestThreadCommented": {
@@ -165,7 +164,6 @@
       "mergedSha": "scalar",
       "previousState": "scalar",
       "projectSlug": "scalar",
-      "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "repoName": "scalar",
       "state": "scalar",
