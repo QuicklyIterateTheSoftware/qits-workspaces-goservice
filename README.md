@@ -156,6 +156,11 @@ the service reaches the daemon's API through a reverse tunnel.
   ways (`waits/itemids.go`), and its UUID is looked up if it lacks it. `workQualifiedId` stands beside
   `workId` in the events, `entityId` in the answers, and `projectSlug` beside `projectId`, which holds
   the slug in the events too. Tokens hold the UUIDs.
+- **An agent's id in its token** (qits-5274): every agent's token, also a standing agent's, a desk's or a
+  refinement session's, has the claim `agent_id`, the agent's UUID. It is for display and links; no
+  right depends on it. The claim `agent` is only a workspace agent's, and services decide by it. A
+  qits-idp that refuses `agent_id` is asked once more without it (a WARN). A token from before has the
+  claim after its renewal (`qits agents renew-token`).
 - **An item without its UUID in qits-projects' answers** (qits-4935) is known by its qualified id; an
   answer with neither id is an error. A UUID that is said is still written to the rows. A row that names
   its item by the UUID alone is then met by asking qits-projects for that UUID and comparing the

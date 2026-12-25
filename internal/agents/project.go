@@ -76,7 +76,7 @@ func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) 
 	}
 	// The claim names the item by its qualified id; qits-projects takes either (qits-4935).
 	entity := cmp.Or(deref(a.TokenEntityQualifiedID), deref(a.TokenEntity))
-	return s.Tokens.CommissionProjectAgent(ctx, deref(a.TokenKind), cmp.Or(deref(a.TokenContext), project), project, entity)
+	return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), cmp.Or(deref(a.TokenContext), project), project, entity)
 }
 
 // mintProjectToken gives a project agent without a token its own. One another

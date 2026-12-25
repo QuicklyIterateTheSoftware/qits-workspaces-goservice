@@ -223,8 +223,9 @@ func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
 		}
 		set(sp, declared, false, known)
 		svc.ReconcileStandingAgents(t.Context())
-		if dev := e.onlyStanding(); deref(dev.ProjectID) != projectID || !slices.Equal(e.tokens.projects, []string{projectID}) {
-			t.Errorf("the agent %+v, tokens for %q", dev, e.tokens.projects)
+		if dev := e.onlyStanding(); deref(dev.ProjectID) != projectID || !slices.Equal(e.tokens.projects, []string{projectID}) ||
+			!slices.Equal(e.tokens.named, []string{dev.ID.String()}) {
+			t.Errorf("the agent %+v, tokens for %q of %q", dev, e.tokens.projects, e.tokens.named)
 		}
 	})
 	t.Run("declared no more", func(t *testing.T) {

@@ -319,15 +319,15 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
-		agentMinted("(its branch)", "an agent's token being commissioned", true),
-		agentMinted("(no branch)", "an agent's token being commissioned to push nothing", false),
+		agentMinted(t, "(its branch)", "an agent's token being commissioned", "refs/heads/ticket/contract", "refs/heads/ticket/contract-*"),
+		agentMinted(t, "(no branch)", "an agent's token being commissioned to push nothing"),
 		// An admin agent's (qits-5065). The recording is of another kind, so the row says its own body.
 		contracts.GoldenRow{
 			Trigger: contracts.OnOperation("createAdhocAgent"), State: "an agent's token being commissioned to push nothing",
 			OperationID: "commissionToken", Variant: "(an admin agent's)", Client: "internal/lifecycle.TokenClient.commissionOnce",
 			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
 			Body: mustJSON(t, map[string]any{"contextKind": "workspace-admin", "contextId": "agent-" + agentActive,
-				"claims": map[string]any{"agent": agentActive, "project": projectID}, "gitRefs": []string{}}), BodyType: "application/json",
+				"claims": map[string]any{"agent": agentActive, "agent_id": agentActive, "project": projectID}, "gitRefs": []string{}}), BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c, err := client(op)
 				if err != nil {
@@ -341,7 +341,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 		contracts.GoldenRow{
 			Trigger: contracts.OnOperation("dispatchAgent"), State: "an agent's token whose stated Git refs are refused",
 			OperationID: "commissionToken", Variant: "(refs refused)", Client: "internal/lifecycle.TokenClient.commissionOnce",
-			RequestHeaders: basic,
+			RequestHeaders: basic, Body: agentCommission(t, "refs/tags/contract"), BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c, err := client(op)
 				if err != nil {
@@ -392,10 +392,11 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 
 // agentMinted is the agent token a dispatch mints (qits-3344): its branch's
 // refs, or none.
-func agentMinted(variant, state string, refs bool) contracts.GoldenRow {
+func agentMinted(t *testing.T, variant, state string, refs ...string) contracts.GoldenRow {
 	return contracts.GoldenRow{
 		Trigger: contracts.OnOperation("dispatchAgent"), State: state, OperationID: "commissionToken", Variant: variant,
 		Client: "internal/lifecycle.TokenClient.commissionOnce", RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+		Body: agentCommission(t, refs...), BodyType: "application/json",
 		Consumes: []string{"tokenId", "token", "subject"},
 		Call: func(ctx context.Context, base string, op contracts.Operation) error {
 			id, secret, err := basicCredential(op.Params["authorization"])
@@ -403,17 +404,22 @@ func agentMinted(variant, state string, refs bool) contracts.GoldenRow {
 				return err
 			}
 			c := &lifecycle.TokenClient{IdpURL: base + "/idp", ClientID: id, ClientSecret: secret, HTTP: http.DefaultClient}
-			var gitRefs []string
-			if refs {
-				gitRefs = []string{op.Params["gitRef"], op.Params["gitRef"] + "-*"}
-			}
-			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], gitRefs, false)
+			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], refs, false)
 			if err == nil && (tok.ID == "" || tok.Value == "" || tok.Subject == "") {
 				err = errors.New("the agent's token names no id, value or subject")
 			}
 			return err
 		},
 	}
+}
+
+// agentCommission is the body that commissions the token of the recordings'
+// agent with these refs. The recordings state no agent_id (qits-5274), so the
+// rows say their own body.
+func agentCommission(t *testing.T, refs ...string) []byte {
+	const agent, project = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	return mustJSON(t, map[string]any{"contextKind": "workspace", "contextId": "agent-" + agent,
+		"claims": map[string]any{"agent": agent, "agent_id": agent, "project": project}, "gitRefs": append([]string{}, refs...)})
 }
 
 // basicCredential is the client id and secret of an HTTP Basic authorization.
