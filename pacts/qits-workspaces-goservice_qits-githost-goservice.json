@@ -6,6 +6,94 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryRenamed",
+            "listener": "qits-workspaces-repository-names",
+            "operationId": "renameProjectRepository"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "newName": "qits-ci-goservice",
+          "oldName": "qits-ci-service",
+          "projectId": "contract",
+          "renamedAt": "2026-01-01T00:00:00Z",
+          "repositoryId": "00000000-0000-4000-8000-000000000003"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryRenamed published by renameProjectRepository to qits-workspaces-repository-names",
+      "matchingRules": {
+        "body": {
+          "$.newName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.oldName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.renamedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.repositoryId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with a wrapper repository",
+          "params": {
+            "adoptRepositoryId": "00000000-0000-4000-8000-000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "projectSlug": "contract",
+            "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "undeclaredRepositoryId": "00000000-0000-4000-8000-000000000004",
+            "wrapperRepositoryId": "00000000-0000-4000-8000-000000000005"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
             "operationId": "getRepositoryRecord"

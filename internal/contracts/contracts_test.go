@@ -134,6 +134,8 @@ func TestRoles(t *testing.T) {
 // (auth, eventstream with the lifecycle's durable listeners, the leases
 // client) and the workspace tokens the lifecycle mints at qits-idp.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
+	// The durable listeners' message pacts (qits-5245) share one backend, built when a message is handed on.
+	lb := &listenerBackend{t: t}
 	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint,
 			// The gate (qits-3260): a caller's client pair, and a qits_tok_ value.
@@ -169,6 +171,11 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact
 		// file, since the same library makes both calls.
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
+		certificateEventsPact(t),
+		systemListenersPact(t, lb),
+		projectsListenersPact(t, lb),
+		releaseListenersPact(t, lb),
+		githostListenersPact(t, lb),
 	)
 }
 
@@ -441,5 +448,8 @@ func TestEveryCallHasAPact(t *testing.T) {
 	}
 	contracts.Guard(t, contracts.GuardOptions{
 		Pacts: ownPacts(t),
+		Excluded: map[string]string{
+			contracts.ExcludedListenerPrefix + waits.ListenerID: "it takes every event to close waits on any name an agent declares, so its message pacts cannot be enumerated",
+		},
 	})
 }
