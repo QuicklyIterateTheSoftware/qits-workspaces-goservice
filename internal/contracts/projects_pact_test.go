@@ -187,7 +187,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				"entities[].assignee", "entities[].assigneeType", "entities[].assigneeId"},
 			AnyLength: []string{"entities"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				held, err := (&agents.ProjectsClient{URL: onlyByName(t, base)}).ListAssignedWork(ctx, op.Params["projectId"], developerID, "developer")
+				held, err := (&agents.ProjectsClient{URL: onlyByName(t, base)}).ListAssignedWork(ctx, op.Params["projectId"], developerID(t), "developer")
 				if err == nil && (len(held) != 1 || held[0].QualifiedID == "" || held[0].Status == "" || held[0].Archetype == "" || held[0].Title == "") {
 					err = fmt.Errorf("the assigned work reads %+v", held)
 				}
@@ -267,8 +267,31 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
-// developerID is the id the recording gives the agent "developer".
-var developerID = uuid.MustParse("00000000-0000-4000-8000-000000000003")
+// developerID is the id the recording gives the agent "developer". It is read
+// there: qits-projects numbers its recorded ids anew when a field goes (qits-4935).
+func developerID(t *testing.T) uuid.UUID {
+	t.Helper()
+	raw, err := projectsgoldenmasters.FS.ReadFile("golden-masters/work-a-long-running-agent-holds/listProjectWork.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded struct {
+		Entities []struct {
+			Assignee   string    `json:"assignee"`
+			AssigneeID uuid.UUID `json:"assigneeId"`
+		} `json:"entities"`
+	}
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range recorded.Entities {
+		if e.Assignee == "developer" && e.AssigneeID != uuid.Nil {
+			return e.AssigneeID
+		}
+	}
+	t.Fatal("the recording names no work that the agent developer holds")
+	return uuid.Nil
+}
 
 // onlyByName is a front of the mock qits-projects at base that answers the list by an agent's id with no
 // items, and passes every other request on: one call reads both lists, and a row is one request.
