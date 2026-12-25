@@ -63,7 +63,7 @@ func (a Archive) Sessions() []Session {
 			continue
 		}
 		sessions = append(sessions, Session{SessionID: id, StartedAt: sc.first, EndedAt: sc.last,
-			MessageCount: int32(sc.turns), Subagents: a.subagents(id, true)})
+			MessageCount: int32(sc.turns), Subagents: listed(a.sidechains(id, true))})
 	}
 	slices.SortStableFunc(sessions, func(x, y Session) int {
 		switch {
@@ -97,8 +97,8 @@ func (a Archive) Lines(sessionID string, emit func(line string) error) error {
 		return err
 	}
 	sub := filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents)
-	for _, s := range a.subagents(sessionID, false) {
-		if err := emit(metaLine(sub, s)); err != nil {
+	for _, s := range a.sidechains(sessionID, false) {
+		if err := emit(metaLine(s)); err != nil {
 			return err
 		}
 		if err := readLines(filepath.Join(sub, "agent-"+s.AgentID+jsonl),
@@ -124,15 +124,31 @@ func readable(r *agyReader, emit func(string) error) func(string) error {
 // ErrNoSession is a session the archive does not hold.
 var ErrNoSession = errors.New("transcripthost: no such session")
 
-// subagents are the session's sidechains by name, the order the library imports them in. count
+// sidechain is a subagent as it is listed, and the tool_use block that spawned it when the session
+// tells it (Antigravity).
+type sidechain struct {
+	Subagent
+	toolUseID *string
+}
+
+func listed(chains []sidechain) []Subagent {
+	out := make([]Subagent, len(chains))
+	for i, c := range chains {
+		out[i] = c.Subagent
+	}
+	return out
+}
+
+// sidechains are the session's sidechains by name, the order the library imports them in. count
 // scans each for its turns; the transcript needs only the names.
-func (a Archive) subagents(sessionID string, count bool) []Subagent {
+func (a Archive) sidechains(sessionID string, count bool) []sidechain {
 	dir := filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return []Subagent{}
+		return nil
 	}
-	subagents := []Subagent{}
+	var chains []sidechain
+	var ids []string
 	for _, e := range entries {
 		name := e.Name()
 		if !e.Type().IsRegular() || !daemonproto.ValidTranscriptFile(daemonproto.TranscriptSubagents+"/"+name) {
@@ -146,10 +162,17 @@ func (a Archive) subagents(sessionID string, count bool) []Subagent {
 			}
 		}
 		m := readMeta(dir, id)
-		subagents = append(subagents, Subagent{AgentID: id, AgentType: clamp(m.text("agentType"), agentTypeMax),
-			Description: clamp(m.text("description"), descriptionMax), MessageCount: int32(turns)})
+		ids = append(ids, id)
+		chains = append(chains, sidechain{Subagent: Subagent{AgentID: id, AgentType: clamp(m.text("agentType"), agentTypeMax),
+			Description: clamp(m.text("description"), descriptionMax), MessageCount: int32(turns)}, toolUseID: m.text("toolUseId")})
 	}
-	return subagents
+	spawned := a.agySpawned(sessionID, dir, ids)
+	for i := range chains {
+		if s, ok := spawned[chains[i].AgentID]; ok {
+			chains[i].AgentType, chains[i].Description, chains[i].toolUseID = s.AgentType, s.Description, s.ToolUseID
+		}
+	}
+	return chains
 }
 
 // marker is the sidechain marker line, in the library's key order. A label or anchor the meta
@@ -163,13 +186,13 @@ type marker struct {
 }
 
 // metaLine is the marker before a sidechain. toolUseId anchors the sidechain to the tool_use
-// block that spawned it, so it is read from the meta file and not from the listing.
-func metaLine(dir string, s Subagent) string {
+// block that spawned it.
+func metaLine(s sidechain) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(marker{Type: AgentMetaType, AgentID: s.AgentID, AgentType: s.AgentType,
-		Description: s.Description, ToolUseID: readMeta(dir, s.AgentID).text("toolUseId")})
+		Description: s.Description, ToolUseID: s.toolUseID})
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
