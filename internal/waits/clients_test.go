@@ -291,6 +291,18 @@ func TestABranchIsItsDeliveriesInEveryProject(t *testing.T) {
 	pEq(t, []string{calls[0].query, calls[1].query}, []string{"branch=ticket%2Fqits-1961", "branch=maintenance%2Fx"})
 }
 
+func TestABranchInOneProjectIsAskedForThere(t *testing.T) {
+	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){"/release/api/branch-deliveries": answer(200,
+		`{"everywhere":"LIVE","deliveries":[{"projectSlug":null,"repository":"app","step":"LIVE"}]}`)})
+	got, err := r.ResolveBranch(t.Context(), "ticket/qits-1", "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A row whose slug qits-release does not know is of the project that was asked for.
+	pEq(t, *got.Branch, Branch{Everywhere: "LIVE", Deliveries: []Delivery{{Repository: "app", ProjectSlug: "qits", Step: "LIVE"}}})
+	pEq(t, p.all()[0].query, "branch=ticket%2Fqits-1&project=qits")
+}
+
 func TestA404ThatNamesTheSubjectIsNoSuchSubjectAndATimeoutIsNoAnswer(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(503, ""),

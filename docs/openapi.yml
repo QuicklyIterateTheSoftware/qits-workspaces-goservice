@@ -384,11 +384,11 @@ components:
             wait is on, or the <id> of its branch, when that item can be read and is of the project. A desk's
             wait takes none."
         project:
-          # A number or a boolean is taken for its text, as Jackson took it.
-          x-qits-raw: true
           type: string
-          deprecated: true
-          description: "Ignored: a branch wait is not scoped by project. Narrow it with `repository`."
+          description: "With `branch`: only deliveries in this project's repositories, by its slug (qits). Repositories of two
+            projects may have the same name. Default: every project counts. The holder's or the item's project is never taken for it."
+          examples:
+          - qits
     DeclaredWait:
       allOf:
       - $ref: "#/components/schemas/HeldWait"
@@ -5775,6 +5775,9 @@ paths:
         - "A target already reached answers at once: MATCHED, exit 0. A branch already FAILED or CONFLICTED is old
           news: the wait stays open for the next outcome."
         - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
+        - "With --project only that project's deliveries count. Without it every project counts, also another
+          project's repository of the same name, and the answer says so. An unknown project is refused (exit 1,
+          HTTP 404), and no wait is declared."
         - "Give the branch's whole name, as you pushed it: the wait matches it exactly."
         - "An agent's wait is held for the item that ticket/<id> or epic/<id> names, unless --work names another."
         - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
@@ -5784,11 +5787,12 @@ paths:
         - qits wait branch ticket/qits-123 --until joined --repository qits-ci-service
         - qits wait branch ticket/qits-123 --until live --timeout 1d
         - qits wait branch ticket/qits-123 --until failed --repository qits-ci-service
+        - qits wait branch ticket/qits-123 --until live --repository qits-ci-service --project qits
         args:
           body.branch: { position: 1, required: true, label: branch }
           body.until: { required: true }
           body.repository: {}
-          body.project: {}
+          body.project: { completes: projects list }
           body.timeout: {}
           body.label: {}
           body.agent: { completes: agents list }

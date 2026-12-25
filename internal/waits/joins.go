@@ -159,7 +159,7 @@ func (s *Service) inRequest(ctx context.Context, w store.AgentWait, j joined, lo
 	if found == nil || found.Branch == nil {
 		return false, nil
 	}
-	for _, d := range found.Branch.Deliveries {
+	for _, d := range BranchRows(subject, found.Branch) { // none of another project than the wait names
 		if d.Repository == j.repository && d.Step != "WITHDRAWN" && j.sameRequest(d.QualifiedID) {
 			return true, nil
 		}

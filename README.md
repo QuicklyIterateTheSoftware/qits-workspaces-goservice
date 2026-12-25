@@ -488,9 +488,13 @@ wait declare the same thing by the same rules (`internal/waits/presets.go`):
   this preset with `until` live and a 24-hour timeout, and names the repository's project
   (`projectSlug`) beside its name (qits-4928): a name is unique only in its project. By the
   technical `repoId` it goes only when the event has no slug; waits stored before still match by it.
-  When the repository is renamed, the wait follows (`internal/waits/renames.go`). A `repository`
-  named by hand has no project: such a wait hears of every repository of that name and follows no
-  rename; it then ends BROKEN, saying that the branch has no delivery there.
+  When the repository is renamed, the wait follows (`internal/waits/renames.go`). By hand, only
+  `/workspaces/api/waits` takes a `project` (qits-5168): its slug, or its name, which becomes the slug. An
+  unknown one is refused before a wait is opened. Then only that project's deliveries count, and without a
+  `repository` qits-release is asked for that project's `everywhere`. Without a `project`, as before, every
+  project counts, and the `note` says so: such a wait hears of every repository of the name and follows no
+  rename; it then ends BROKEN, saying that the branch has no delivery there. The holder's project is never
+  filled in.
 - `releaseRequest` (its id, or its whole uuid, for which qits-release is asked its id): the request's outcome, FINALIZED, REJECTED, CONFLICTED or
   FAILED; never an intermediate state such as PENDING or FOLDED. WITHDRAWN or OBSOLETE breaks it.
 

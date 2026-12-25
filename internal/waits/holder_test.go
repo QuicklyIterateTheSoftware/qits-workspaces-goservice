@@ -244,6 +244,10 @@ func TestAWaitForAWorkItemToReachAStatus(t *testing.T) {
 
 type subjects map[string]waits.Resolved
 
+func (f subjects) ResolveBranch(ctx context.Context, branch, _ string) (*waits.Resolved, error) {
+	return f.Resolve(ctx, "", branch)
+}
+
 func (f subjects) Resolve(_ context.Context, _, ref string) (*waits.Resolved, error) {
 	found, ok := f[ref]
 	if !ok {
@@ -262,6 +266,7 @@ func TestWhereThePresetsSubjectStands(t *testing.T) {
 		"ticket/qits-1": delivered("JOINED"), "ticket/qits-2": delivered("LIVE")}
 	project := uuid.NewString()
 	desk := s.bearer(t, "desk", map[string]any{"project": project, "context_kind": "desk-session"}, "qits:desk-admin")
+	const everyProject = "\nNo project is named, so every project counts."
 	const waiting, done = "\nDeclared. End your turn now: you get a new turn when it fires or times out. Do not poll.",
 		"\nMatched already when declared: carry on, there is nothing to wait for."
 	for _, c := range []struct {
@@ -271,9 +276,11 @@ func TestWhereThePresetsSubjectStands(t *testing.T) {
 		{map[string]any{"releaseRequest": "a-rr-1"}, "a-rr-1 is PENDING now; waiting for its outcome." + waiting},
 		{map[string]any{"releaseRequest": "a-rr-2"}, "a-rr-2 is already FINALIZED." + done},
 		{map[string]any{"releaseRequest": "a-rr-3"}, "a-rr-3 is REJECTED now; waiting for its next outcome." + waiting},
-		{map[string]any{"branch": "ticket/qits-1", "until": "LIVE", "repository": "r"}, "branch ticket/qits-1 in r is JOINED now; waiting until live." + waiting},
-		{map[string]any{"branch": "ticket/qits-1"}, "branch ticket/qits-1 is JOINED now; waiting until live." + waiting},
-		{map[string]any{"branch": "ticket/qits-2", "until": "released"}, "branch ticket/qits-2 is already LIVE." + done},
+		{map[string]any{"branch": "ticket/qits-1", "until": "LIVE", "repository": "r"}, "branch ticket/qits-1 in r is JOINED now; waiting until live." + everyProject + waiting},
+		{map[string]any{"branch": "ticket/qits-1", "repository": "r", "project": "qits"}, "branch ticket/qits-1 in r of project qits is JOINED now; waiting until live." + waiting},
+		{map[string]any{"branch": "ticket/qits-1", "project": "qits"}, "branch ticket/qits-1 of project qits is JOINED now; waiting until live." + waiting},
+		{map[string]any{"branch": "ticket/qits-1"}, "branch ticket/qits-1 is JOINED now; waiting until live." + everyProject + waiting},
+		{map[string]any{"branch": "ticket/qits-2", "until": "released"}, "branch ticket/qits-2 is already LIVE." + everyProject + done},
 		{map[string]any{"timeout": "1h"}, "Declared. End your turn now: you get a new turn when the time comes. Do not poll."},
 	} {
 		r := s.do(t, http.MethodPost, anyWaits, desk, c.body)
@@ -289,6 +296,45 @@ func TestWhereThePresetsSubjectStands(t *testing.T) {
 	}
 	if l := s.do(t, http.MethodGet, anyWaits+"?state=BROKEN", desk, nil); len(l.waits(t)) != 1 {
 		t.Errorf("%s", l.body)
+	}
+}
+
+// A branch wait names the project it was given in its conditions and its label; the APIs older than /waits
+// leave the field alone.
+func TestABranchWaitTakesAProject(t *testing.T) {
+	s := startAPI(t)
+	project := uuid.NewString()
+	platform := asSystem(t, s)
+	r := s.do(t, http.MethodPost, anyWaits, platform, map[string]any{"desk": project, "branch": "ticket/qits-1", "repository": "r", "project": " qits "})
+	want(t, r, 201)
+	for _, g := range conditions(t, r) {
+		if !strings.HasPrefix(g, "branch=ticket/qits-1 repository=r projectSlug=qits step=") {
+			t.Error(g)
+		}
+	}
+	if l := r.json(t)["label"]; l != "branch ticket/qits-1 live in r (project qits)" {
+		t.Error(l)
+	}
+	r = s.do(t, http.MethodPost, anyWaits, platform, map[string]any{"desk": project, "branch": "ticket/qits-1", "project": "qits"})
+	want(t, r, 201)
+	if got := conditions(t, r); len(got) != 4 || got[0] != "branch=ticket/qits-1 projectSlug=qits everywhere=LIVE" {
+		t.Error(got)
+	}
+	r = s.do(t, http.MethodPost, anyWaits, platform, map[string]any{"desk": project, "releaseRequest": "a-rr-1", "project": "qits"})
+	want(t, r, 400)
+	contains(t, r.message(t), "`project` belongs to a branch wait")
+	older := map[string]any{"branch": "ticket/qits-1", "project": "qits"}
+	for path, bearer := range map[string]string{deskWaits(project): platform, projectAgentWaits: asProjectAgent(t, s, developer, project)} {
+		if path == projectAgentWaits {
+			older["work"] = item(s, project, "TICKET").QualifiedID
+		} else {
+			delete(older, "work")
+		}
+		r = s.do(t, http.MethodPost, path, bearer, older)
+		want(t, r, 201)
+		if got := conditions(t, r)[0]; strings.Contains(got, "projectSlug") {
+			t.Errorf("%s: %s", path, got)
+		}
 	}
 }
 

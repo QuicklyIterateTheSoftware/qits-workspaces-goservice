@@ -56,6 +56,17 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		contracts.GoldenRow{Trigger: waitCreated, State: state, OperationID: "getBranchDeliveries", Variant: "in one project",
+			// A wait on one project's deliveries (qits-5168) reads that project's everywhere.
+			Query: map[string]string{"branch": "ticket/qits-12", "project": "contract"}, Client: waitsProjects,
+			Consumes: []string{"everywhere", "deliveries[].repository", "deliveries[].step", "deliveries[].qualifiedId", "deliveries[].changedAt"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				r, err := (&waits.HTTPResolver{ReleaseURL: base}).ResolveBranch(ctx, op.Params["branch"], "contract")
+				if err == nil && (r == nil || r.Branch == nil || r.Branch.Everywhere == "" || len(r.Branch.Deliveries) == 0) {
+					err = fmt.Errorf("the branch resolves to %+v", r)
+				}
+				return err
+			}},
 		// A step run waiting for its lease: its queuedAt is when its state began, and its
 		// expectedSeconds when it should end.
 		contracts.GoldenRow{Trigger: waitCreated, State: "a project with steps running, next and waiting",

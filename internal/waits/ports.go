@@ -83,7 +83,7 @@ type Resolved struct {
 	Branch             *Branch
 }
 
-// Branch is a branch's deliveries in its project.
+// Branch is a branch's deliveries: in every project, or in the one asked for.
 type Branch struct {
 	Everywhere string
 	Deliveries []Delivery
@@ -114,6 +114,8 @@ var ErrNotFound = errors.New("no such subject")
 // The subject may be of any project, not only the holder's (qits-5074).
 type Resolver interface {
 	Resolve(ctx context.Context, kind, ref string) (*Resolved, error)
+	// ResolveBranch looks a branch up in one project, by its slug: everywhere is then that project's.
+	ResolveBranch(ctx context.Context, branch, project string) (*Resolved, error)
 }
 
 // Frame is an event read back from the log.

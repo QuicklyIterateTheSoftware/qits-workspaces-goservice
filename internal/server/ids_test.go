@@ -430,6 +430,28 @@ func TestAReadableIDOpensNothing(t *testing.T) {
 	f.want("no-token", "GET", ws+"/agents/qits-1", "", 401, "")
 }
 
+// The project of a branch wait must be there: a slug nobody has would be a wait that nothing ends.
+func TestTheProjectOfABranchWait(t *testing.T) {
+	f := startIDs(t)
+	agent := f.idp.MintSubject(t, "tok-"+f.mine.ID.String(), api.Agent)
+	wait := func(project string) string {
+		return `{"agent":"qits-1","branch":"ticket/qits-1","repository":"shared","project":` + project + `}`
+	}
+	for project, refused := range map[string]int{`"nobody"`: 404, `"Twice"`: 409, `5`: 400} {
+		f.want(agent, "POST", ws+"/waits", wait(project), refused, "")
+	}
+	f.want(agent, "POST", ws+"/waits", wait(`"nobody"`), 404, "Project not found: nobody")
+	f.owners.down = true
+	f.want(agent, "POST", ws+"/waits", wait(`"third-of-them"`), 503, "qits-projects could not be asked")
+	f.owners.down = false
+	f.want(agent, "GET", ws+"/waits?agent=qits-1", "", 200, `"waits":[]`)
+	// Its slug is what the events say, whatever it was called here.
+	for _, project := range []string{`"billing"`, `"Billing"`} {
+		f.want(agent, "POST", ws+"/waits", wait(project), 201, `{"path":"projectSlug","op":"exact","value":"billing"}`)
+	}
+	f.want(agent, "POST", ws+"/waits", wait(`null`), 201, "every project counts")
+}
+
 func TestFiltersTakeReadableIDs(t *testing.T) {
 	f := startIDs(t)
 	admin := f.idp.Mint(t, api.Admin)

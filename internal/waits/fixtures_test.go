@@ -242,6 +242,11 @@ func (f *fakeResolver) Resolve(_ context.Context, kind, ref string) (*Resolved, 
 	return nil, nil
 }
 
+// ResolveBranch is answered by what was scripted for <branch>@<project>.
+func (f *fakeResolver) ResolveBranch(ctx context.Context, branch, project string) (*Resolved, error) {
+	return f.Resolve(ctx, apigen.WaitSubjectKindBranch.String(), branch+"@"+project)
+}
+
 func (f *fakeResolver) answer(ref string, r Resolved) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

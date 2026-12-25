@@ -276,12 +276,17 @@ func (s *Service) reaching(ctx context.Context, d *Declaration, ref string, stat
 // noteOf tells the holder what to do now, and where a preset's subject stands.
 func noteOf(w store.AgentWait, b createBody) string {
 	open := w.State == apigen.AgentWaitStateOpen.String()
-	subject, waiting := "", "for its outcome"
+	subject, waiting, everyProject := "", "for its outcome", false
 	switch branch, _ := scalar(b.Branch); {
 	case branch != nil:
 		subject = "branch " + bounded(javaTrim(*branch), maxValueShown)
 		if repository, _ := scalar(b.Repository); repository != nil && !javaBlank(*repository) {
 			subject += " in " + bounded(javaTrim(*repository), maxValueShown)
+		}
+		if project := javaTrim(b.Project); project != "" {
+			subject += " of project " + bounded(project, maxValueShown)
+		} else {
+			everyProject = true
 		}
 		until, _ := scalar(b.Until)
 		if waiting = "until live"; until != nil && !javaBlank(*until) {
@@ -307,6 +312,9 @@ func noteOf(w store.AgentWait, b createBody) string {
 		case w.State == apigen.AgentWaitStateMatched.String():
 			lines = append(lines, subject+" is already "+now+".")
 		}
+	}
+	if everyProject {
+		lines = append(lines, "No project is named, so every project counts.")
 	}
 	wakes := "when it fires or times out"
 	if w.Selection == nil {

@@ -422,8 +422,10 @@ type DeclareWaitRequest struct {
 	// its default is the work item the wait is on, or the <id> of its branch, when that item can
 	// be read and is of the project. A desk's wait takes none.
 	Work json.RawMessage `json:"work,omitempty"`
-	// Ignored: a branch wait is not scoped by project. Narrow it with `repository`.
-	Project json.RawMessage `json:"project,omitempty"`
+	// With `branch`: only deliveries in this project's repositories, by its slug (qits).
+	// Repositories of two projects may have the same name. Default: every project counts. The
+	// holder's or the item's project is never taken for it.
+	Project string `json:"project,omitempty"`
 }
 
 // DeclaredWait is the document's schema.

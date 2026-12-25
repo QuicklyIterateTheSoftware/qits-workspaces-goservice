@@ -2,6 +2,7 @@ package waits
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -295,8 +296,8 @@ func (c *ProjectsClient) ProjectSlug(ctx context.Context, projectID string) stri
 
 // HTTPResolver is Java HttpWaitSubjectResolver: work items in qits-projects;
 // release requests, branches and CI step runs in qits-release (qits-4063:
-// qits-ci, which ran CI runs before, is retired). It asks for no project: the
-// ids are unique on the platform (qits-5074).
+// qits-ci, which ran CI runs before, is retired). Resolve asks for no
+// project: the ids are unique on the platform (qits-5074).
 type HTTPResolver struct {
 	ProjectsURL string
 	ReleaseURL  string
@@ -318,7 +319,7 @@ func (r *HTTPResolver) Resolve(ctx context.Context, kind, ref string) (*Resolved
 	case apigen.WaitSubjectKindCiRun.String():
 		return r.stepRun(ctx, ref)
 	case apigen.WaitSubjectKindBranch.String():
-		return r.branch(ctx, ref)
+		return r.ResolveBranch(ctx, ref, "")
 	}
 	return nil, nil
 }
@@ -467,8 +468,12 @@ func expectedBy(run stepRun, now time.Time, factor float64, grace, unpredicted t
 	return from.Add(unpredicted)
 }
 
-func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error) {
+// ResolveBranch reads a branch's deliveries in the project, "" for every project.
+func (r *HTTPResolver) ResolveBranch(ctx context.Context, ref, project string) (*Resolved, error) {
 	q := url.Values{"branch": {ref}}
+	if project != "" {
+		q.Set("project", project)
+	}
 	var answer *struct {
 		Everywhere string `json:"everywhere"`
 		Deliveries []*struct {
@@ -491,7 +496,7 @@ func (r *HTTPResolver) branch(ctx context.Context, ref string) (*Resolved, error
 	b := &Branch{Everywhere: answer.Everywhere}
 	for _, d := range answer.Deliveries {
 		if d != nil {
-			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, ProjectSlug: d.ProjectSlug, Step: d.Step,
+			b.Deliveries = append(b.Deliveries, Delivery{Repository: d.Repository, ProjectSlug: cmp.Or(d.ProjectSlug, project), Step: d.Step,
 				QualifiedID: d.QualifiedID, RunID: d.RunID, ChangedAt: d.ChangedAt.t})
 		}
 	}

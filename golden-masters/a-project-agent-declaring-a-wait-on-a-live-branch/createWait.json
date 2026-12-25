@@ -75,5 +75,5 @@
   "subjectError": null,
   "brokenReason": null,
   "work": "qits-123",
-  "note": "branch ticket/qits-123 is already LIVE.\nMatched already when declared: carry on, there is nothing to wait for."
+  "note": "branch ticket/qits-123 is already LIVE.\nNo project is named, so every project counts.\nMatched already when declared: carry on, there is nothing to wait for."
 }

@@ -69,10 +69,9 @@ type BranchPreset struct {
 	// Repository narrows it to one repository's delivery, by name; "" is
 	// every repository that knows the branch, by their least advanced step.
 	Repository string
-	// ProjectSlug narrows a named repository to its project's. The membership
-	// wait names it; no API sets it.
+	// ProjectSlug narrows it to one project's repositories.
 	ProjectSlug string
-	// RepoID narrows it to the repository's id, when ProjectSlug is "".
+	// RepoID narrows a named repository to its id, when ProjectSlug is "".
 	RepoID string
 	// Until is joined, released, live or failed.
 	Until string
@@ -103,7 +102,7 @@ func branchTarget(until string, oneRepository bool) (path string, steps, early [
 
 // BranchDeclaration is the wait `qits wait branch` declares: one group per
 // target step and one per early step, each naming the branch, and the
-// repository and its project when given. The label is the CLI's; label and
+// repository and the project when given. The label is the CLI's; label and
 // timeout are the caller's to set.
 func BranchDeclaration(p BranchPreset) (Declaration, error) {
 	branch := javaTrim(p.Branch)
@@ -125,12 +124,12 @@ func BranchDeclaration(p BranchPreset) (Declaration, error) {
 	common := []selection.Condition{{Path: pathBranch, Op: selection.Exact, Value: branch}}
 	if repository != "" {
 		common = append(common, selection.Condition{Path: pathRepo, Op: selection.Exact, Value: repository})
-		switch {
-		case p.ProjectSlug != "":
-			common = append(common, selection.Condition{Path: pathProjectSlug, Op: selection.Exact, Value: p.ProjectSlug})
-		case p.RepoID != "":
-			common = append(common, selection.Condition{Path: pathRepoID, Op: selection.Exact, Value: p.RepoID})
-		}
+	}
+	switch {
+	case p.ProjectSlug != "":
+		common = append(common, selection.Condition{Path: pathProjectSlug, Op: selection.Exact, Value: p.ProjectSlug})
+	case repository != "" && p.RepoID != "":
+		common = append(common, selection.Condition{Path: pathRepoID, Op: selection.Exact, Value: p.RepoID})
 	}
 	var groups [][]selection.Condition
 	with := func(path, value string) {

@@ -25,6 +25,8 @@ const (
 	repository
 	// named is a work item whose agents are looked for: Resolver.Named.
 	named
+	// projectSlug is a project that is matched by its slug, as events and deliveries name it.
+	projectSlug
 )
 
 // fields are the ids of one route, by where they are. A query field holds one id, and only its first
@@ -59,7 +61,7 @@ var routes = map[string]fields{
 	"POST " + prefix + "/branches/merge":             {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/cleanup":           {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/resolution":        {query: map[string]kind{"repositoryId": repository}},
-	"POST " + prefix + "/waits":                      {body: map[string]kind{"agent": agent, "desk": project}},
+	"POST " + prefix + "/waits":                      {body: map[string]kind{"agent": agent, "desk": project, "project": projectSlug}},
 	"GET " + prefix + "/waits":                       {query: map[string]kind{"agent": agent, "desk": project}},
 	"DELETE " + prefix + "/waits/{waitId}":           {query: map[string]kind{"agent": agent, "desk": project}},
 }
@@ -117,6 +119,11 @@ func (r *Resolver) resolve(ctx context.Context, k kind, project, ref string) (st
 		return r.Named(ctx, ref)
 	case repository:
 		return r.Repository(ctx, project, ref)
+	case projectSlug:
+		if r.Projects == nil {
+			return ref, nil
+		}
+		return r.slug(ctx, ref)
 	}
 	return r.Project(ctx, ref)
 }

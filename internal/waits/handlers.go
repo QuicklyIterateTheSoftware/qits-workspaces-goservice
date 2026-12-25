@@ -164,6 +164,7 @@ func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, e
 	request, _ := scalar(b.ReleaseRequest)
 	repository, _ := scalar(b.Repository)
 	until, _ := scalar(b.Until)
+	project := javaTrim(b.Project)
 	sel := bytes.TrimSpace(b.Selection)
 	hasSelection := len(sel) > 0 && string(sel) != "null"
 	switch {
@@ -173,10 +174,16 @@ func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, e
 		return d, badRequest("`branch` and `releaseRequest` compose the selection themselves; give them or `selection`, not both.")
 	case branch == nil && (repository != nil || until != nil):
 		return d, badRequest("`repository` and `until` belong to a branch wait; name its `branch`.")
+	case branch == nil && project != "":
+		return d, badRequest("`project` belongs to a branch wait; name its `branch`. In a selection it is the condition projectSlug=<slug>.")
 	case branch != nil:
 		var err error
-		if d, err = BranchDeclaration(BranchPreset{Branch: *branch, Repository: deref(repository), Until: deref(until)}); err != nil {
+		if d, err = BranchDeclaration(BranchPreset{Branch: *branch, Repository: deref(repository), ProjectSlug: project, Until: deref(until)}); err != nil {
 			return d, err
+		}
+		if project != "" {
+			// The turn that ends the wait names it by its label.
+			*d.Label += " (project " + project + ")"
 		}
 	case request != nil:
 		var err error
@@ -369,10 +376,10 @@ func (a API) createAgentWait(ctx context.Context, call apigen.CreateAgentWaitCal
 	return apigen.CreateAgentWait201(ViewOf(created)), err
 }
 
-// onItsOwnAPI is a body of the agents' or the desks' own API, which know no
-// wait on a work item: those fields are left alone there, as ever.
+// onItsOwnAPI is a body of an API older than /waits, which knows no wait on a
+// work item and no project: those fields are left alone there, as ever.
 func onItsOwnAPI(b createBody) createBody {
-	b.WorkItem, b.Statuses = nil, nil
+	b.WorkItem, b.Statuses, b.Project = nil, nil, ""
 	return b
 }
 
@@ -521,7 +528,7 @@ func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProje
 	}
 	// A branch wait is held for the item its branch names (ticket/<id>, epic/<id>), as the
 	// membership wait is (qits-3651). This API waits on no work item itself.
-	b.WorkItem = nil
+	b = onItsOwnAPI(b)
 	work := workOf(b)
 	if work == "" {
 		return none, badRequest("a project agent's wait names its work item: work")

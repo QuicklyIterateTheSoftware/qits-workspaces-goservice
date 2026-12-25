@@ -1711,7 +1711,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		return false
 	}
 	ref := *w.SubjectRef
-	found, rerr := s.Resolver.Resolve(ctx, kind, ref)
+	found, rerr := s.lookUp(ctx, w, kind, ref)
 	if found == nil && rerr == nil {
 		return false
 	}
@@ -1817,6 +1817,17 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 	}
 	s.afterMatched(ctx, c)
 	return true
+}
+
+// lookUp asks for the wait's subject. The lookup of every project says the least advanced step of them
+// all as everywhere, so a preset wait on one project's asks for that project; its slug was checked.
+func (s *Service) lookUp(ctx context.Context, w store.AgentWait, kind, ref string) (*Resolved, error) {
+	if isPreset(w) && kind == apigen.WaitSubjectKindBranch.String() {
+		if subject := subjectOfWait(w); subject != nil && subject.Project != "" && subject.StatePath == pathEvery {
+			return s.Resolver.ResolveBranch(ctx, ref, subject.Project)
+		}
+	}
+	return s.Resolver.Resolve(ctx, kind, ref)
 }
 
 // applyResolution writes a lookup onto the wait: the ids, a run's expected

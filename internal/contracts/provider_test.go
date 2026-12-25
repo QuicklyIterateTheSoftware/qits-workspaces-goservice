@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
@@ -472,6 +473,10 @@ func (f *fakeLookups) add(kind, ref string, r waits.Resolved) {
 		f.subjects = map[string]waits.Resolved{}
 	}
 	f.subjects[kind+" "+ref] = r
+}
+
+func (f *fakeLookups) ResolveBranch(ctx context.Context, branch, _ string) (*waits.Resolved, error) {
+	return f.Resolve(ctx, apigen.WaitSubjectKindBranch.String(), branch)
 }
 
 func (f *fakeLookups) Resolve(_ context.Context, kind, ref string) (*waits.Resolved, error) {
