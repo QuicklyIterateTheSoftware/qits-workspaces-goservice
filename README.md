@@ -441,7 +441,8 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   the waits' qits-projects client (qits-3499).
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
-  as a path. A line over 32 MiB is skipped.
+  as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
+  the listing and the transcript read its steps as the Claude envelopes a live session shows (qits-5300).
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
 

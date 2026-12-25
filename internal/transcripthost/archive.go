@@ -85,14 +85,15 @@ func (a Archive) Holds(sessionID string) bool {
 	return daemonproto.ValidSessionID(sessionID) && regular(filepath.Join(a.dir, sessionID+jsonl))
 }
 
-// Lines calls emit with the session's raw JSONL: the main file's non-blank lines verbatim, then
-// each sidechain introduced by its AgentMetaType marker line. ErrNoSession when the directory
+// Lines calls emit with the session's JSONL: the main file's non-blank lines, then each sidechain
+// introduced by its AgentMetaType marker line. A line is served verbatim, but for an Antigravity
+// step, which reads as the envelopes agyReader makes of it. ErrNoSession when the directory
 // does not hold the session. emit's error stops the read and is returned.
 func (a Archive) Lines(sessionID string, emit func(line string) error) error {
 	if !a.Holds(sessionID) {
 		return ErrNoSession
 	}
-	if err := readLines(filepath.Join(a.dir, sessionID+jsonl), emit); err != nil {
+	if err := readLines(filepath.Join(a.dir, sessionID+jsonl), readable(&agyReader{id: sessionID}, emit)); err != nil {
 		return err
 	}
 	sub := filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents)
@@ -100,11 +101,24 @@ func (a Archive) Lines(sessionID string, emit func(line string) error) error {
 		if err := emit(metaLine(sub, s)); err != nil {
 			return err
 		}
-		if err := readLines(filepath.Join(sub, "agent-"+s.AgentID+jsonl), emit); err != nil {
+		if err := readLines(filepath.Join(sub, "agent-"+s.AgentID+jsonl),
+			readable(&agyReader{id: s.AgentID, sidechain: true}, emit)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// readable passes each line on to emit as r reads it.
+func readable(r *agyReader, emit func(string) error) func(string) error {
+	return func(line string) error {
+		for _, l := range r.lines(line) {
+			if err := emit(l); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // ErrNoSession is a session the archive does not hold.
@@ -251,7 +265,11 @@ func scanFile(path string) (scan, bool) {
 		if json.Unmarshal([]byte(line), &env) != nil {
 			return true
 		}
-		if ts := timestampOf(env.Timestamp); ts != nil {
+		stamp, turn := env.Timestamp, env.turn()
+		if step, ok := agyStepOf(line); ok {
+			stamp, turn = env.CreatedAt, step.turn()
+		}
+		if ts := timestampOf(stamp); ts != nil {
 			if sc.first == nil || ts.Before(*sc.first) {
 				sc.first = ts
 			}
@@ -259,7 +277,7 @@ func scanFile(path string) (scan, bool) {
 				sc.last = ts
 			}
 		}
-		if env.turn() {
+		if turn {
 			sc.turns++
 		}
 		return true
@@ -273,6 +291,8 @@ type envelope struct {
 	IsMeta    json.RawMessage `json:"isMeta"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	Message   json.RawMessage `json:"message"`
+	// CreatedAt is the timestamp of an Antigravity step.
+	CreatedAt json.RawMessage `json:"created_at"`
 }
 
 // turn is a conversation turn by the harness's own rule: a user or assistant envelope, not

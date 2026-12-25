@@ -1,0 +1,209 @@
+package transcripthost
+
+import (
+	"crypto/md5"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+// Antigravity (AGY) writes its own transcript lines: one step each, with a step_index, a type in
+// capitals and created_at. The store keeps them as shipped; the archive reads them as the Claude
+// envelopes its readers know, the ones the daemon renders a live session with (qits-5300,
+// AgyTranscriptNormalizer in qits-workspace-godaemon). Change both together.
+
+const (
+	agyUserInput = "USER_INPUT"
+	agyPlanner   = "PLANNER_RESPONSE"
+	agyGeneric   = "GENERIC"
+)
+
+// agyStep is one line of an Antigravity transcript.
+type agyStep struct {
+	StepIndex *int   `json:"step_index"`
+	Type      string `json:"type"`
+	CreatedAt string `json:"created_at"`
+	Content   string `json:"content"`
+	Thinking  string `json:"thinking"`
+	Error     string `json:"error"`
+	ExitCode  *int   `json:"exit_code"`
+	ToolCalls []struct {
+		Name string         `json:"name"`
+		Args map[string]any `json:"args"`
+	} `json:"tool_calls"`
+}
+
+// agyStepOf reads line as an Antigravity step. Only a line with a step_index and a type is one:
+// no other harness writes a step_index.
+func agyStepOf(line string) (agyStep, bool) {
+	if !strings.Contains(line, `"step_index"`) {
+		return agyStep{}, false
+	}
+	var s agyStep
+	if json.Unmarshal([]byte(line), &s) != nil || s.StepIndex == nil || s.Type == "" {
+		return agyStep{}, false
+	}
+	return s, true
+}
+
+// turn is a conversation turn: what a person asked, or a text the model answered.
+func (s agyStep) turn() bool {
+	switch s.Type {
+	case agyUserInput:
+		return agyRequests(s.Content) != ""
+	case agyPlanner:
+		return !blank(s.Content)
+	}
+	return false
+}
+
+// agyReader turns the lines of one transcript file into envelopes, in order: a result names no
+// call, so it answers the oldest call that has none yet.
+type agyReader struct {
+	// id is the session, or the sidechain in its own file: step indexes start again there.
+	id        string
+	sidechain bool
+	pending   []string
+}
+
+// lines are what one stored line reads as: itself when it is no Antigravity step, and none for a
+// step that is not part of the conversation (SYSTEM_MESSAGE, CHECKPOINT).
+func (r *agyReader) lines(line string) []string {
+	s, ok := agyStepOf(line)
+	if !ok {
+		return []string{line}
+	}
+	switch s.Type {
+	case agyUserInput:
+		if text := agyRequests(s.Content); text != "" {
+			return []string{r.envelope(s, "user", "user", agyBlock{Type: "text", Text: text})}
+		}
+	case agyPlanner:
+		var out []string
+		if !blank(s.Thinking) {
+			out = append(out, r.envelope(s, "assistant", "thinking", agyBlock{Type: "thinking", Thinking: s.Thinking}))
+		}
+		if !blank(s.Content) {
+			out = append(out, r.envelope(s, "assistant", "text", agyBlock{Type: "text", Text: s.Content}))
+		}
+		for i, c := range s.ToolCalls {
+			name := strings.TrimSpace(c.Name)
+			if name == "" {
+				name = "tool"
+			}
+			id := fmt.Sprintf("agy-step-%d-%d", *s.StepIndex, i)
+			r.pending = append(r.pending, id)
+			out = append(out, r.envelope(s, "assistant", fmt.Sprintf("tool-%d", i),
+				agyBlock{Type: "tool_use", ID: id, Name: name, Input: agyArgs(c.Args)}))
+		}
+		if !blank(s.Error) {
+			out = append(out, encodeLine(agyError{Type: "result", Subtype: "error", IsError: true, Result: s.Error, SessionID: r.id}))
+		}
+		return out
+	case agyGeneric:
+		// The step is a call's result even when it has nothing to show, so it always takes its call.
+		id := fmt.Sprintf("agy-step-%d", *s.StepIndex)
+		if len(r.pending) > 0 {
+			id, r.pending = r.pending[0], r.pending[1:]
+		}
+		failed := !blank(s.Error) || s.ExitCode != nil && *s.ExitCode != 0
+		text := s.Content
+		if blank(text) {
+			text = s.Error
+		}
+		if !blank(text) || failed {
+			return []string{r.envelope(s, "user", "tool_result",
+				agyBlock{Type: "tool_result", ToolUseID: id, Content: &text, IsError: failed})}
+		}
+	}
+	return nil
+}
+
+type agyBlock struct {
+	Type      string         `json:"type"`
+	Text      string         `json:"text,omitempty"`
+	Thinking  string         `json:"thinking,omitempty"`
+	ID        string         `json:"id,omitempty"`
+	Name      string         `json:"name,omitempty"`
+	Input     map[string]any `json:"input,omitempty"`
+	ToolUseID string         `json:"tool_use_id,omitempty"`
+	Content   *string        `json:"content,omitempty"`
+	IsError   bool           `json:"is_error,omitempty"`
+}
+
+type agyMessage struct {
+	Role    string     `json:"role"`
+	Content []agyBlock `json:"content"`
+}
+
+type agyEnvelope struct {
+	Type        string     `json:"type"`
+	Message     agyMessage `json:"message"`
+	UUID        string     `json:"uuid"`
+	SessionID   string     `json:"sessionId,omitempty"`
+	Timestamp   string     `json:"timestamp,omitempty"`
+	IsSidechain bool       `json:"isSidechain,omitempty"`
+}
+
+type agyError struct {
+	Type      string `json:"type"`
+	Subtype   string `json:"subtype"`
+	IsError   bool   `json:"is_error"`
+	Result    string `json:"result"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// envelope is one block of a step. Its uuid is the daemon's for the same step and kind, so a
+// reader that has the live line does not show the archived one again.
+func (r *agyReader) envelope(s agyStep, role, kind string, block agyBlock) string {
+	id := md5.Sum(fmt.Appendf(nil, "qits-agy:%s:%d:%s", r.id, *s.StepIndex, kind))
+	id[6] = id[6]&0x0f | 0x30
+	id[8] = id[8]&0x3f | 0x80
+	return encodeLine(agyEnvelope{Type: role, Message: agyMessage{Role: role, Content: []agyBlock{block}},
+		UUID: uuid.UUID(id).String(), SessionID: r.id, Timestamp: s.CreatedAt, IsSidechain: r.sidechain})
+}
+
+func encodeLine(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// agyRequests is what the person wrote in a USER_INPUT step: the text of every <USER_REQUEST>
+// block, a blank line between them, without the metadata blocks beside them. A content with no
+// such block is the request itself.
+func agyRequests(content string) string {
+	const open, end = "<USER_REQUEST>", "</USER_REQUEST>"
+	_, rest, found := strings.Cut(content, open)
+	if !found {
+		return strings.TrimSpace(content)
+	}
+	var texts []string
+	for found {
+		var text string
+		text, rest, _ = strings.Cut(rest, end)
+		if text = strings.TrimSpace(text); text != "" {
+			texts = append(texts, text)
+		}
+		_, rest, found = strings.Cut(rest, open)
+	}
+	return strings.Join(texts, "\n\n")
+}
+
+// agyArgs are a call's arguments: Antigravity stores a string as JSON text in a string.
+func agyArgs(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = v
+		if s, ok := v.(string); ok && len(s) >= 2 && s[0] == '"' {
+			var text string
+			if json.Unmarshal([]byte(s), &text) == nil {
+				out[k] = text
+			}
+		}
+	}
+	return out
+}
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
