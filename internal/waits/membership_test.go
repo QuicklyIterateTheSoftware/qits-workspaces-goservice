@@ -73,7 +73,7 @@ func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, deref(w.ProjectSlug), "qits")
 	eq(t, w.ExpiresAt.Sub(w.CreatedAt), MaxTimeout)
-	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits", ""))(t)
+	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits"))(t)
 	eq(t, *w.Selection, d.Selection.JSON())
 	eq(t, deref(w.Preset), PresetBranch)
 	eq(t, deref(e.reporter.last(t, it.id.String()).WaitingOn), w.Label)
@@ -111,7 +111,7 @@ func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
 
 func TestAHandDeclaredBranchWaitIsTheMembershipWait(t *testing.T) {
 	e, project, it := memberEnv(t)
-	by := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "", ""))(t)
+	by := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", ""))(t)
 	must(e.paCreate(project, it, by))(t)
 	e.step(t, "ticket/qits-2573", "JOINED", paSubject)
 	eq(t, len(e.projectAgentWaits(t, project, it, nil)), 1, "the hand-declared one already covers it")
@@ -142,7 +142,7 @@ func TestTheOutcomeClosesTheWait(t *testing.T) {
 // read that names a project with that project's rows only.
 func TestAJoinInAnotherProjectHoldsItsWaitUntilTheOutcome(t *testing.T) {
 	e, project, it := memberEnv(t)
-	other := uuid.NewString()
+	const other = "public"
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/release/api/branch-deliveries": func(q *http.Request) (int, string) {
 			if of := q.URL.Query().Get("project"); of != "" && of != other {
@@ -156,8 +156,8 @@ func TestAJoinInAnotherProjectHoldsItsWaitUntilTheOutcome(t *testing.T) {
 	step := func(step, addedBy string) {
 		now := time.Now()
 		must(e.s.OnEvent(e.ctx(), uuid.NewString(), BranchDeliveryChanged, &now, fmt.Sprintf(
-			`{"projectId":%q,"repoId":%q,"repository":"public-public","branch":"ticket/qits-2573","step":%q,"addedBy":%q}`,
-			other, memberRepoID, step, addedBy)))(t)
+			`{"projectSlug":"public","repository":"public-public","branch":"ticket/qits-2573","step":%q,"addedBy":%q}`,
+			step, addedBy)))(t)
 	}
 	step("JOINED", paSubject)
 	open := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateOpen.String()))

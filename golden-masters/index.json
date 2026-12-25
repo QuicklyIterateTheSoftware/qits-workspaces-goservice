@@ -36,7 +36,7 @@
       "params": {
         "authorization": "Bearer contract-project-agent-token",
         "projectId": "00000000-0000-4000-8000-000000000001",
-        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1",
+        "releaseRequestQualifiedId": "contract-qits-rr-7",
         "work": "qits-123",
         "workId": "00000000-0000-4000-8000-0000000000d2"
       },
@@ -50,15 +50,15 @@
             "Authorization": "{authorization}"
           },
           "body": {
-            "label": "release request 00000000 to end",
+            "label": "release request {releaseRequestQualifiedId} to end",
             "selection": {
               "event": "ReleaseRequestStateChanged",
               "when": [
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -76,8 +76,7 @@
           "frozen": {
             "ids": [
               "$.id",
-              "$.selection.when[*][*].value",
-              "$.subjectRef"
+              "$.selection.when[*][*].value"
             ],
             "instants": [
               "$.createdAt",
@@ -1996,7 +1995,7 @@
       "slug": "an-agent-declaring-a-wait-on-a-release-request",
       "params": {
         "agentId": "00000000-0000-4000-8000-0000000000a1",
-        "releaseRequestId": "00000000-0000-4000-8000-0000000000c1"
+        "releaseRequestQualifiedId": "contract-qits-rr-7"
       },
       "dependsOn": [],
       "operations": [
@@ -2005,15 +2004,15 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
           "body": {
-            "label": "release request 00000000 to end",
+            "label": "release request {releaseRequestQualifiedId} to end",
             "selection": {
               "event": "ReleaseRequestStateChanged",
               "when": [
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -2023,9 +2022,9 @@
                 ],
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -2035,9 +2034,9 @@
                 ],
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -2047,9 +2046,9 @@
                 ],
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -2059,9 +2058,9 @@
                 ],
                 [
                   {
-                    "path": "releaseRequestId",
+                    "path": "releaseRequestQualifiedId",
                     "op": "exact",
-                    "value": "{releaseRequestId}"
+                    "value": "{releaseRequestQualifiedId}"
                   },
                   {
                     "path": "state",
@@ -2079,8 +2078,7 @@
             "ids": [
               "$.id",
               "$.agentId",
-              "$.selection.when[*][*].value",
-              "$.subjectRef"
+              "$.selection.when[*][*].value"
             ],
             "instants": [
               "$.createdAt",
@@ -2101,7 +2099,6 @@
                 "ids": [
                   "$.agentId",
                   "$.repositoryId",
-                  "$.subjectRef",
                   "$.waitId"
                 ],
                 "instants": [],

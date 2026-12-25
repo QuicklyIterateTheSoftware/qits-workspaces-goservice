@@ -1,0 +1,164 @@
+package waits
+
+import (
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
+)
+
+// qits-4928: the ids qits-release stops to send in its events. No new wait may name one, whatever the
+// events carry; a wait stored before fires as long as they are sent.
+
+const goesAway = "' is an internal id that goes away, so a wait may not name it any more. "
+
+// retiredFields are the fields and what their refusal says to name instead.
+var retiredFields = map[string]map[string]string{
+	"ApprovalRequirementChanged": {
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"BranchDeliveryChanged": {
+		"previousRequestId": "Name 'previousQualifiedId' instead, for example previousQualifiedId=qits-ci-service-rr-12.",
+		"projectId":         "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":            "Name 'repository' and 'projectSlug' instead, for example repository=qits-ci-service projectSlug=qits.",
+		"requestId":         "Name 'qualifiedId' instead, for example qualifiedId=qits-ci-service-rr-12.",
+	},
+	"ReleaseRequestStalled": {
+		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"ReleaseRequestStateChanged": {
+		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":    "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+	},
+	"ReleaseRequestThreadCommented": {
+		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":    "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+		"requestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"SCMRelease": {
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"repository":       "Name 'repositoryName' and 'projectId' instead, for example repositoryName=qits-ci-service projectId=qits.",
+	},
+	"SoftwareRelease": {
+		"repository": "Name 'repoName' and 'projectId' instead, for example repoName=qits-ci-service projectId=qits.",
+	},
+}
+
+func TestARetiredFieldIsRefusedThoughEventsCarryIt(t *testing.T) {
+	for event, fields := range retiredFields {
+		eqList(t, slices.Sorted(maps.Keys(ShippedCatalog().events[event].retired)), slices.Sorted(maps.Keys(fields)))
+		for field, instead := range fields {
+			e := newEnv(t)
+			e.s.Settings.FieldWitnessWindow = 7 * 24 * time.Hour
+			e.recent.add("e-1", event, time.Now().Add(-time.Minute), fmt.Sprintf(`{%q:"x","freshField":"y"}`, field))
+			want := "Invalid selection: " + event + "'s '" + field + goesAway + instead
+			for _, body := range []string{
+				`[[{"path":%q,"op":"exact","value":"x"}]]`,
+				`[[{"path":%q,"op":"exists"}]]`,
+				`[[{"path":%q,"op":"absent"}]]`,
+				`[[{"path":"freshField","op":"exact","value":"y"}],[{"path":"freshField","op":"exact","value":"y"},{"path":%q,"op":"prefix","value":"x"}]]`,
+			} {
+				_, err := e.s.declaration(e.ctx(), createBody{Selection: []byte(fmt.Sprintf(`{"event":%q,"when":`+body+`}`, event, field))})
+				eq(t, status(err), http.StatusBadRequest)
+				eq(t, err.Error(), want)
+			}
+		}
+	}
+	for event := range ShippedCatalog().events {
+		if len(ShippedCatalog().events[event].retired) > 0 && retiredFields[event] == nil {
+			t.Errorf("%s has retired fields that no test names", event)
+		}
+	}
+}
+
+func TestTheFieldsThatStayAreAdmitted(t *testing.T) {
+	cAdmitted(t, "ApprovalRequirementChanged", pEx("projectId", "qits"), pEx("releaseRequestQualifiedId", "x-rr-1"))
+	cAdmitted(t, "SCMRelease", pEx("projectId", "qits"), pEx("repositoryName", "x"), pEx("releaseRequestQualifiedId", "x-rr-1"))
+	cAdmitted(t, "SoftwareRelease", pEx("projectId", "qits"), pEx("repoId", "r"), pEx("repoName", "x"))
+	cAdmitted(t, BranchDeliveryChanged, pEx("projectSlug", "qits"), pEx("repository", "x"), pEx("qualifiedId", "x-rr-2"), pEx("previousQualifiedId", "x-rr-1"))
+}
+
+// The hint for a name nobody has never leads to a retired field.
+func TestAMisspelledRetiredFieldIsAnsweredWithWhatToNameInstead(t *testing.T) {
+	has(t, cRefused(t, BranchDeliveryChanged, pEx("repositoryId", "x")), "did you mean 'repository'?")
+	r := cRefused(t, BranchDeliveryChanged, pEx("requestid", "x"))
+	has(t, r, "carries no field 'requestid'. Name 'qualifiedId' instead, for example qualifiedId=qits-ci-service-rr-12. Its fields: ")
+}
+
+// Declared before the deploy, a wait on a retired field is read, listed and fired by the event that
+// carries it, for every holder.
+func TestAWaitStoredOnARetiredFieldStillFires(t *testing.T) {
+	e := newEnv(t)
+	for event, fields := range retiredFields {
+		for field := range fields {
+			sel := pSel(t, event, []selection.Condition{pEx(field, "id-1")})
+			agent := e.agent("w-" + event + field)
+			project := uuid.New()
+			agents := must(e.s.Create(e.ctx(), agent, decl("", sel, nil)))(t)
+			desks := must(e.s.CreateForDesk(e.ctx(), project, decl("", sel, nil), ""))(t)
+			contains(t, string(ViewOf(agents).Selection), field)
+			now := time.Now()
+			must(e.s.OnEvent(e.ctx(), uuid.NewString(), event, &now, fmt.Sprintf(`{%q:"another"}`, field)))(t)
+			eq(t, e.wait(agents.ID).State, apigen.AgentWaitStateOpen.String(), event+"."+field)
+			must(e.s.OnEvent(e.ctx(), uuid.NewString(), event, &now, fmt.Sprintf(`{%q:"id-1"}`, field)))(t)
+			eq(t, e.wait(agents.ID).State, apigen.AgentWaitStateMatched.String(), event+"."+field)
+			eq(t, e.wait(desks.ID).State, apigen.AgentWaitStateMatched.String(), event+"."+field)
+		}
+	}
+}
+
+// A preset wait as older versions stored it for a request named by its uuid: found by its lookup and by
+// its event, and told with its outcome.
+func TestAPresetStoredOnARequestsUUIDStillFires(t *testing.T) {
+	e := newEnv(t)
+	id := e.agent("w-old")
+	d := rrPreset(t)
+	for _, g := range d.Selection.When {
+		g[0] = pEx("releaseRequestId", joinRequestID)
+	}
+	e.resolver.answer(joinRequestID, Resolved{SubjectQualifiedID: presetRR, State: "PENDING"})
+	w := must(e.s.Create(e.ctx(), id, d))(t)
+	eq(t, w.State, apigen.AgentWaitStateOpen.String())
+	eq(t, deref(w.SubjectQualifiedID), presetRR)
+	now := time.Now()
+	must(e.s.OnEvent(e.ctx(), "o-1", ReleaseRequestStateChanged, &now,
+		`{"releaseRequestId":"`+joinRequestID+`","releaseRequestQualifiedId":"`+presetRR+`","state":"FAILED"}`))(t)
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
+	contains(t, e.pending(id), "Outcome: release request "+presetRR+" is FAILED")
+}
+
+// Every selection a preset composes names catalogued fields only, so none that goes away.
+func TestThePresetsNameNoRetiredField(t *testing.T) {
+	ds := []Declaration{rrPreset(t), must(MembershipDeclaration("ticket/qits-1", "r", "qits"))(t), ThreadDeclaration("t-1", presetRR)}
+	for _, until := range []string{UntilJoined, UntilReleased, UntilLive, UntilFailed} {
+		for _, repository := range []string{"", "r"} {
+			for _, project := range []string{"", "qits"} {
+				ds = append(ds, must(BranchDeclaration(BranchPreset{Branch: "ticket/qits-1", Repository: repository, ProjectSlug: project, Until: until}))(t))
+			}
+		}
+	}
+	for _, d := range ds {
+		if r := ShippedCatalog().Refusal(*d.Selection); r != "" {
+			t.Errorf("%s: %s", *d.Label, r)
+		}
+	}
+}
+
+func TestABrokenRetiredListIsRefused(t *testing.T) {
+	const events = `{"events":{"E":{"a":"scalar"}},"retired":`
+	if _, err := ParseCatalog([]byte(events + `{"E":{"b":["a=1"]}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`3`, `{"X":{"b":["a=1"]}}`, `{"E":{"a":["a=1"]}}`, `{"E":{"b":[]}}`, `{"E":{"b":["c=1"]}}`, `{"E":{"b":["a"]}}`} {
+		if _, err := ParseCatalog([]byte(events + raw + `}`)); err == nil {
+			t.Errorf("%s was read", raw)
+		}
+	}
+}

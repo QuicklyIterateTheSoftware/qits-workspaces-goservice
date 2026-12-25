@@ -2,6 +2,7 @@ package waits
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,8 +72,6 @@ type BranchPreset struct {
 	Repository string
 	// ProjectSlug narrows it to one project's repositories.
 	ProjectSlug string
-	// RepoID narrows a named repository to its id, when ProjectSlug is "".
-	RepoID string
 	// Until is joined, released, live or failed.
 	Until string
 }
@@ -125,11 +124,8 @@ func BranchDeclaration(p BranchPreset) (Declaration, error) {
 	if repository != "" {
 		common = append(common, selection.Condition{Path: pathRepo, Op: selection.Exact, Value: repository})
 	}
-	switch {
-	case p.ProjectSlug != "":
+	if p.ProjectSlug != "" {
 		common = append(common, selection.Condition{Path: pathProjectSlug, Op: selection.Exact, Value: p.ProjectSlug})
-	case repository != "" && p.RepoID != "":
-		common = append(common, selection.Condition{Path: pathRepoID, Op: selection.Exact, Value: p.RepoID})
 	}
 	var groups [][]selection.Condition
 	with := func(path, value string) {
@@ -162,23 +158,15 @@ var (
 )
 
 // ReleaseRequestDeclaration is the wait `qits wait release-request` declares:
-// one group per outcome, on the request's qualified id as given or its uuid
-// in lower case.
+// one group per outcome, on the request's qualified id as given.
 func ReleaseRequestDeclaration(ref string) (Declaration, error) {
 	id := javaTrim(ref)
-	var which selection.Condition
-	var shown string
-	switch {
-	case qualifiedRequest.MatchString(id):
-		which, shown = selection.Condition{Path: "releaseRequestQualifiedId", Op: selection.Exact, Value: id}, id
-	case wholeUUID.MatchString(id):
-		id = strings.ToLower(id)
-		which, shown = selection.Condition{Path: "releaseRequestId", Op: selection.Exact, Value: id}, javaPrefix(id, 8)
-	default:
+	if !qualifiedRequest.MatchString(id) {
 		return Declaration{}, badRequest("'" + bounded(id, maxEcho) + "' is neither a release request's id" +
 			" (qits-ci-service-rr-12) nor a whole uuid. A wait matches it exactly, so the start of a uuid is not" +
 			" enough; `qits release-request list` shows the ids.")
 	}
+	which := selection.Condition{Path: "releaseRequestQualifiedId", Op: selection.Exact, Value: id}
 	var groups [][]selection.Condition
 	for _, s := range releaseRequestOutcomes {
 		groups = append(groups, []selection.Condition{which, {Path: "state", Op: selection.Exact, Value: s}})
@@ -187,24 +175,37 @@ func ReleaseRequestDeclaration(ref string) (Declaration, error) {
 	if err != nil {
 		return Declaration{}, badRequest("Invalid release request wait: " + err.Error())
 	}
-	return Declaration{Label: ptr("release request " + shown + " to end"), Selection: &sel, Preset: PresetReleaseRequest}, nil
+	return Declaration{Label: ptr("release request " + id + " to end"), Selection: &sel, Preset: PresetReleaseRequest}, nil
 }
 
 // readableRequest is ref, or the qualified id of the release request whose
-// uuid it is (qits-4928): what the events and the lists name it by. While
-// qits-release does not say it, the wait is declared on the uuid.
-func (s *Service) readableRequest(ctx context.Context, ref string) string {
+// uuid it is (qits-4928): what the events and the lists name it by. No wait is
+// declared on the uuid, so without qits-release's answer there is none.
+func (s *Service) readableRequest(ctx context.Context, ref string) (string, error) {
 	id := strings.ToLower(javaTrim(ref))
-	if !wholeUUID.MatchString(id) || s.Resolver == nil {
-		return ref
+	if !wholeUUID.MatchString(id) {
+		return ref, nil
+	}
+	unread := func(err error) error {
+		s.log().Warn("the release request of a wait could not be read by its uuid", "request", id, "error", err)
+		return &Error{503, "", "Release request " + id + " cannot be read now, so nothing was done. Try again, or name it by its id," +
+			" such as qits-ci-service-rr-12; `qits release-request list` shows the ids."}
+	}
+	if s.Resolver == nil {
+		return "", unread(errors.New("no release request lookup is configured"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultWorkBudget)
 	defer cancel()
 	found, err := s.Resolver.Resolve(ctx, apigen.WaitSubjectKindReleaseRequest.String(), id)
-	if err != nil || found == nil || !qualifiedRequest.MatchString(found.SubjectQualifiedID) {
-		return ref
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return "", notFound("Release request not found: " + id)
+	case err != nil:
+		return "", unread(err)
+	case found == nil || !qualifiedRequest.MatchString(found.SubjectQualifiedID):
+		return "", unread(errors.New("the answer names no qualified id"))
 	}
-	return found.SubjectQualifiedID
+	return found.SubjectQualifiedID, nil
 }
 
 // isPreset tells whether a preset declared the wait.

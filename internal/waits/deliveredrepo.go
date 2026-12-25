@@ -9,8 +9,8 @@ import (
 )
 
 // Which row of a branch's lookup is of the repository a wait names. The wait of a join names it as the
-// rows do, by its name and its project's slug (qits-4928). A wait stored before that, one whose event had
-// no slug and one declared so by hand name its id, which only BranchDeliveryChanged has: with it no other repository's event matches, whatever is renamed. The
+// rows do, by its name and its project's slug (qits-4928). A wait stored before that names its id, which
+// only BranchDeliveryChanged has: with it no other repository's event matches, whatever is renamed. The
 // git host says what the repository is called now, and the row that is called so is its row. A row that
 // may be another's is nobody's: the wait then waits for its event.
 

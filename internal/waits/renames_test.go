@@ -81,19 +81,15 @@ func TestAWaitDoesNotStandForAnotherProjectsJoin(t *testing.T) {
 	eq(t, len(must(e.s.List(e.ctx(), *w.AgentID, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 1)
 }
 
-func TestAJoinWithoutAProjectNamesTheIDOrDeclaresNothing(t *testing.T) {
+func TestAJoinWithoutAProjectDeclaresNothing(t *testing.T) {
 	e := newEnv(t)
 	agent := e.agent("w-none")
 	subject := deref(e.row(agent).CommissionedTokenSubject)
-	e.from(t, "", "", joinRepo, "JOINED", subject)
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil, nil))(t)), 0)
-	eq(t, len(e.logs.with("a branch's membership wait was not declared: its event names no project")), 1)
-
-	e.from(t, "", memberRepoID, joinRepo, "JOINED", subject)
-	e.from(t, "", "another", joinRepo, "LIVE", "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 1)
-	e.from(t, "", memberRepoID, joinRepo, "LIVE", "")
-	eq(t, len(must(e.s.List(e.ctx(), agent, nil, ptr(apigen.AgentWaitStateOpen.String())))(t)), 0)
+	for i, repoID := range []string{"", memberRepoID} { // its id does not stand for the project
+		e.from(t, "", repoID, joinRepo, "JOINED", subject)
+		eq(t, len(must(e.s.List(e.ctx(), agent, nil, nil))(t)), 0)
+		eq(t, len(e.logs.with("a branch's membership wait was not declared: its event names no project")), i+1)
+	}
 }
 
 func TestAWaitFollowsItsRenamedRepository(t *testing.T) {
@@ -148,15 +144,27 @@ func TestARenameLeavesAWaitDeclaredAfterItAndOneOnTheNameAlone(t *testing.T) {
 	contains(t, deref(row.BrokenReason), "has no delivery in "+joinRepo)
 }
 
-// A request named by its uuid is waited on by its qualified id; by the uuid while that is not known.
+// A request named by its uuid is waited on by its qualified id; while that is not known, no wait is declared.
 func TestAReleaseRequestIsWaitedOnByItsQualifiedID(t *testing.T) {
 	e := newEnv(t)
-	eq(t, e.s.readableRequest(e.ctx(), joinRequestID), joinRequestID)
+	byUUID := createBody{ReleaseRequest: []byte(`"` + joinRequestID + `"`)}
+	refused := func(want int, says string) {
+		t.Helper()
+		_, err := e.s.declaration(e.ctx(), byUUID)
+		eq(t, status(err), want)
+		contains(t, err.Error(), says)
+	}
+	const unread = "Release request " + joinRequestID + " cannot be read now, so nothing was done. Try again, or name it by its id,"
+	refused(503, unread)
 	e.resolver.fail(joinRequestID, "qits-release answered 503.")
-	eq(t, e.s.readableRequest(e.ctx(), joinRequestID), joinRequestID)
+	refused(503, unread)
+	e.resolver.notFound(joinRequestID, "qits-release knows no such request.")
+	refused(404, "Release request not found: "+joinRequestID)
+	e.resolver.answer(joinRequestID, Resolved{State: "PENDING"})
+	refused(503, unread)
 	e.resolver.answer(joinRequestID, Resolved{SubjectQualifiedID: joinRequest, State: "PENDING"})
-	eq(t, e.s.readableRequest(e.ctx(), " "+joinRequestID), joinRequest)
-	eq(t, e.s.readableRequest(e.ctx(), "x-rr-1"), "x-rr-1")
-	d := must(e.s.declaration(e.ctx(), createBody{ReleaseRequest: []byte(`"` + joinRequestID + `"`)}))(t)
+	eq(t, must(e.s.readableRequest(e.ctx(), " "+joinRequestID))(t), joinRequest)
+	eq(t, must(e.s.readableRequest(e.ctx(), "x-rr-1"))(t), "x-rr-1")
+	d := must(e.s.declaration(e.ctx(), byUUID))(t)
 	eq(t, groupsOf(d.Selection)[0], "releaseRequestQualifiedId="+joinRequest+" state=FINALIZED")
 }

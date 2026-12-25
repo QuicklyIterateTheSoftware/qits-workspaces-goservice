@@ -18,7 +18,7 @@ func aWait() map[string]any {
 	return map[string]any{
 		"label": "release-request 42",
 		"selection": map[string]any{"event": "ReleaseRequestStateChanged", "when": []any{[]any{
-			map[string]any{"path": "releaseRequestId", "op": "exact", "value": "42"},
+			map[string]any{"path": "releaseRequestQualifiedId", "op": "exact", "value": "42"},
 			map[string]any{"path": "state", "op": "exact", "value": "FINALIZED"}}}},
 		"timeout": "PT2H",
 	}
@@ -329,7 +329,7 @@ func deskWait() map[string]any {
 	return map[string]any{
 		"label": "release-request 42",
 		"selection": map[string]any{"event": "ReleaseRequestStateChanged", "when": []any{[]any{
-			map[string]any{"path": "releaseRequestId", "op": "exact", "value": "42"}}}},
+			map[string]any{"path": "releaseRequestQualifiedId", "op": "exact", "value": "42"}}}},
 		"timeout": "PT2H",
 	}
 }

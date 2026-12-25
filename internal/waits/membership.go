@@ -30,10 +30,9 @@ import (
 //     early on FAILED (a red build, release, publish or deployment),
 //     CONFLICTED and WITHDRAWN.
 //   - It names the repository as the JOINED does, by name and project's slug
-//     (qits-4928), and by its id only when qits-release knew no slug. A name
-//     alone may be another project's too, so with neither none is declared.
-//     The versions before stored the id always; their waits match by it. A
-//     rename is followed (renames.go).
+//     (qits-4928). A name alone may be another project's too, so without a
+//     slug none is declared. Versions before stored the id; their waits match
+//     by it while qits-release sends it. A rename is followed (renames.go).
 //   - It is declared once: not while the holder already has an OPEN BRANCH
 //     wait on the branch in that repository or in every repository, whether
 //     declared by hand or here. That wait then answers for the join.
@@ -66,7 +65,7 @@ const (
 	stepJoined      = "JOINED"
 	stepMoved       = "MOVED"
 	pathAddedBy     = "addedBy"
-	pathRepoID      = "repoId"
+	pathRepoID      = "repoId" // of the waits stored before qits-4928; the catalogue refuses a new one
 	pathProjectSlug = "projectSlug"
 	pathBranch      = "branch"
 	statDropped     = "DROPPED"
@@ -153,10 +152,10 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 
 // MembershipDeclaration is the wait an add declares: the create door's branch
 // preset (`qits wait branch <branch> --repository <repository> --until
-// live`), narrowed to the repository's project, or to its id when the event
-// names no project, with the platform's longest timeout.
-func MembershipDeclaration(branch, repository, projectSlug, repoID string) (Declaration, error) {
-	d, err := BranchDeclaration(BranchPreset{Branch: branch, Repository: repository, ProjectSlug: projectSlug, RepoID: repoID, Until: UntilLive})
+// live`), narrowed to the repository's project, with the platform's longest
+// timeout.
+func MembershipDeclaration(branch, repository, projectSlug string) (Declaration, error) {
+	d, err := BranchDeclaration(BranchPreset{Branch: branch, Repository: repository, ProjectSlug: projectSlug, Until: UntilLive})
 	if err != nil {
 		return d, err
 	}
@@ -195,7 +194,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	if err != nil || accounted {
 		return err
 	}
-	d, err := MembershipDeclaration(branch, repository, of.ProjectSlug, of.repoID)
+	d, err := MembershipDeclaration(branch, repository, of.ProjectSlug)
 	if err != nil {
 		// A name the preset refuses (too long, a branch the ledger never follows) will not change.
 		return s.declared(err, addedBy, branch, repository)
@@ -252,11 +251,11 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	return s.declared(err, addedBy, branch, repository)
 }
 
-// namesNoProject tells, and logs, that the add says neither the project nor
-// the id of its repository: a wait on the name alone would take another
-// project's outcome for the branch's.
+// namesNoProject tells, and logs, that the add does not say the project of its
+// repository: a wait on the name alone would take another project's outcome for
+// the branch's.
 func (s *Service) namesNoProject(of Delivery, addedBy, branch string) bool {
-	if of.ProjectSlug != "" || of.repoID != "" {
+	if of.ProjectSlug != "" {
 		return false
 	}
 	s.log().Warn("a branch's membership wait was not declared: its event names no project", "holder", addedBy, "branch", branch,

@@ -32,6 +32,9 @@ var envelopeFields = []string{"eventId", "occurredAt"}
 type field struct {
 	fields  map[string]*field
 	element *field
+	// retired are an event's fields that no wait may name any more, though its
+	// payloads may still carry them, each with the conditions to name instead.
+	retired map[string][]string
 }
 
 func (f *field) scalar() bool { return f.fields == nil && f.element == nil }
@@ -73,7 +76,35 @@ func ParseCatalog(raw []byte) (*Catalog, error) {
 		}
 		c.events[name] = f
 	}
-	return c, nil
+	return c, c.readRetired(root["retired"])
+}
+
+func (c *Catalog) readRetired(raw json.RawMessage) error {
+	if raw == nil {
+		return nil
+	}
+	var listed map[string]map[string][]string
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		return fmt.Errorf("%s: retired: %w", CatalogResource, err)
+	}
+	for event, fields := range listed {
+		payload, ok := c.events[event]
+		if !ok {
+			return fmt.Errorf("%s: retired names no event: %s", CatalogResource, event)
+		}
+		for name, instead := range fields {
+			if payload.fields[name] != nil || len(instead) == 0 {
+				return fmt.Errorf("%s: %s.%s is retired and a field, or has nothing instead", CatalogResource, event, name)
+			}
+			for _, example := range instead {
+				if path, _, ok := strings.Cut(example, "="); !ok || payload.fields[path] == nil {
+					return fmt.Errorf("%s: %s.%s: no condition on a field: %s", CatalogResource, event, name, example)
+				}
+			}
+		}
+		payload.retired = fields
+	}
+	return nil
 }
 
 func catalogObject(where string, raw json.RawMessage) (*field, error) {
@@ -176,6 +207,9 @@ func refusalIn(event string, payload *field, cond selection.Condition) string {
 			path = here + "." + name
 		}
 		if f == nil {
+			if instead, ok := at.retired[name]; ok {
+				return event + "'s '" + name + "' is an internal id that goes away, so a wait may not name it any more. " + nameInstead(instead)
+			}
 			return unknownField(event, here, name, path, at)
 		}
 		if each && f.element == nil {
@@ -204,6 +238,16 @@ func refusalIn(event string, payload *field, cond selection.Condition) string {
 	return ""
 }
 
+// retires tells whether the path is of a retired field of the event.
+func (c *Catalog) retires(event, path string) bool {
+	payload := c.events[event]
+	if payload == nil {
+		return false
+	}
+	first, _, _ := strings.Cut(path, ".")
+	return payload.retired[strings.TrimSuffix(first, "[]")] != nil
+}
+
 func (c *Catalog) unknownEvent(event string) string {
 	hint := "."
 	if javaLen(event) >= 3 {
@@ -225,7 +269,13 @@ func unknownField(event, parent, name, path string, object *field) string {
 	for k := range object.fields {
 		keys = append(keys, k)
 	}
-	if hint, ok := closest(name, keys); ok {
+	for k := range object.retired {
+		keys = append(keys, k)
+	}
+	hint, ok := closest(name, keys)
+	if instead, retired := object.retired[hint]; ok && retired {
+		b.WriteString(". " + nameInstead(instead))
+	} else if ok {
 		if parent != "" {
 			hint = parent + "." + hint
 		}
@@ -240,6 +290,17 @@ func unknownField(event, parent, name, path string, object *field) string {
 	}
 	b.WriteString(names(object) + ".")
 	return b.String()
+}
+
+// nameInstead says which fields to name in the place of a retired one, by
+// example: "Name 'repository' and 'projectSlug' instead, for example …".
+func nameInstead(examples []string) string {
+	fields := make([]string, len(examples))
+	for i, e := range examples {
+		path, _, _ := strings.Cut(e, "=")
+		fields[i] = "'" + path + "'"
+	}
+	return "Name " + strings.Join(fields, " and ") + " instead, for example " + strings.Join(examples, " ") + "."
 }
 
 func names(object *field) string {
@@ -330,7 +391,7 @@ var witnessWindows = []time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Ho
 // FieldRefusal is Java LiveEventFields.refusal: the catalogue's refusal,
 // unless recent events of the name carry every condition it refuses (and, for
 // an uncatalogued event, one was published). A nil log or a zero window is
-// the catalogue alone.
+// the catalogue alone. A retired field is refused whatever recent events carry.
 func FieldRefusal(ctx context.Context, c *Catalog, log RecentEvents, window time.Duration, s selection.Selection,
 	now time.Time, logger *slog.Logger) string {
 	refused := c.Refusal(s)
@@ -350,6 +411,9 @@ func FieldRefusal(ctx context.Context, c *Catalog, log RecentEvents, window time
 	for _, g := range s.When {
 		for _, cond := range g {
 			if r := c.ConditionRefusal(s.Event, cond); r != "" && !seen[cond] {
+				if c.retires(s.Event, cond.Path) {
+					return r
+				}
 				seen[cond] = true
 				pending = append(pending, open{cond, r})
 			}
@@ -483,7 +547,8 @@ func unfollowedDeliveryBranch(s selection.Selection) string {
 				return "BranchDeliveryChanged is never announced for '" + v + "': the delivery ledger follows only a" +
 					" request's named branches, never main, release/*, maintenance/* or a tag. To follow a machine bump," +
 					" wait on the repository's release requests: --event ReleaseRequestStateChanged --when" +
-					" 'repoName=<repository> state=FINALIZED' --when 'repoName=<repository> state=REJECTED', then check the" +
+					" 'repoName=<repository> projectSlug=<project> state=FINALIZED' --when 'repoName=<repository> projectSlug=<project>" +
+					" state=REJECTED', then check the" +
 					" request carries the change with qits release-request dependencies."
 			}
 		}
@@ -503,7 +568,8 @@ func maintenanceBranchOnRequest(s selection.Selection) string {
 			if exact || prefix {
 				return "No release request names a '" + v + "' branch: a machine bump is committed onto the fold of the" +
 					" repository's release request, whose sources are main and the ticket or epic branches that joined it." +
-					" Wait on --when 'repoName=<repository> state=FINALIZED' --when 'repoName=<repository> state=REJECTED'" +
+					" Wait on --when 'repoName=<repository> projectSlug=<project> state=FINALIZED' --when" +
+					" 'repoName=<repository> projectSlug=<project> state=REJECTED'" +
 					" instead, then check the request carries the change with qits release-request dependencies."
 			}
 		}

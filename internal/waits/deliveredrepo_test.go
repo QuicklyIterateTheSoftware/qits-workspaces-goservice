@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -16,7 +17,10 @@ import (
 // memberWait is an open wait as the versions before qits-4928 store it for a join, declared long ago.
 func memberWait(t *testing.T, e *env) store.AgentWait {
 	t.Helper()
-	d := must(MembershipDeclaration(gBranch, joinRepo, "", memberRepoID))(t)
+	d := must(MembershipDeclaration(gBranch, joinRepo, ""))(t)
+	for i, g := range d.Selection.When {
+		d.Selection.When[i] = slices.Insert(g, 2, pEx("repoId", memberRepoID))
+	}
 	return must(e.s.Create(e.ctx(), e.agent("w-member"), d))(t)
 }
 
@@ -117,11 +121,11 @@ func TestAJoinsConflictIsNotAnotherProjectsRepositorys(t *testing.T) {
 	})
 }
 
-// What is stored for a join, by its paths: with the project's slug, else as the versions before store it.
+// What is stored for a join, by its paths: with the project's slug; and as the versions before stored it.
 // Every value is matched exactly, which those versions read the same way.
 func TestTheStoredWaitOfAJoin(t *testing.T) {
 	e := newEnv(t)
-	readable := must(MembershipDeclaration(gBranch, joinRepo, "qits", memberRepoID))(t)
+	readable := must(MembershipDeclaration(gBranch, joinRepo, "qits"))(t)
 	for path, w := range map[string]store.AgentWait{
 		"repoId":      memberWait(t, e),
 		"projectSlug": must(e.s.Create(e.ctx(), e.agent("w-new"), readable))(t),

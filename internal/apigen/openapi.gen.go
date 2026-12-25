@@ -401,8 +401,8 @@ type DeclareWaitRequest struct {
 	// With `branch`, what to wait for: joined (in a release request), released (tagged), live
 	// (deployed, or released for a library; the default) or failed (a red fold or a conflict).
 	Until json.RawMessage `json:"until,omitempty"`
-	// Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12) or its
-	// whole uuid.
+	// Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12). A whole
+	// uuid is replaced by that id, which qits-release is asked for.
 	ReleaseRequest json.RawMessage `json:"releaseRequest,omitempty"`
 	// Wait on this work item to reach one of `statuses`: its id (qits-123).
 	WorkItem json.RawMessage `json:"workItem,omitempty"`
@@ -5129,6 +5129,11 @@ func CreateProjectAgentWait401() CreateProjectAgentWaitAnswer {
 // CreateProjectAgentWait413 answers 413. The body is too large
 func CreateProjectAgentWait413(body APIError) CreateProjectAgentWaitAnswer {
 	return CreateProjectAgentWaitAnswer{apicall.JSON(413, body)}
+}
+
+// CreateProjectAgentWait503 answers 503. A service this one needs is not there
+func CreateProjectAgentWait503(body APIError) CreateProjectAgentWaitAnswer {
+	return CreateProjectAgentWaitAnswer{apicall.JSON(503, body)}
 }
 
 // OpCancelProjectAgentWait is the operation cancelProjectAgentWait.

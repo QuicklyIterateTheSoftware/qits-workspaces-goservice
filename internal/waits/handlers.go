@@ -186,8 +186,11 @@ func (s *Service) declaration(ctx context.Context, b createBody) (Declaration, e
 			*d.Label += " (project " + project + ")"
 		}
 	case request != nil:
-		var err error
-		if d, err = ReleaseRequestDeclaration(s.readableRequest(ctx, *request)); err != nil {
+		id, err := s.readableRequest(ctx, *request)
+		if err != nil {
+			return d, err
+		}
+		if d, err = ReleaseRequestDeclaration(id); err != nil {
 			return d, err
 		}
 	}

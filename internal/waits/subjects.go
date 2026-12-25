@@ -55,6 +55,7 @@ type rule struct {
 	targetPaths []string
 }
 
+// releaseRequestId is read for the waits stored before qits-4928.
 var rules = map[string]rule{
 	ReleaseRequestStateChanged: {apigen.WaitSubjectKindReleaseRequest.String(), []string{"releaseRequestQualifiedId", "releaseRequestId"}, []string{"state"}},
 	ReleaseRequestStepChanged:  {apigen.WaitSubjectKindCiRun.String(), []string{"stepRunId"}, []string{"state"}},

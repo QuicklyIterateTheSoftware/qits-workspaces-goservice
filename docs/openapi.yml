@@ -348,7 +348,7 @@ components:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
           type: string
-          description: "Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12) or its whole uuid."
+          description: "Wait on this release request's outcome, by its whole id (qits-ci-service-rr-12). A whole uuid is replaced by that id, which qits-release is asked for."
           examples:
           - qits-ci-service-rr-12
         workItem:
@@ -865,7 +865,7 @@ components:
         releaseRequest:
           type: string
           description: "Instead of a selection (qits-3651): wait on this release request's\
-            \ outcome, by its id (qits-ci-service-rr-12) or its whole uuid: FINALIZED\
+            \ outcome, by its id (qits-ci-service-rr-12), or its whole uuid, for which qits-release is asked the id: FINALIZED\
             \ (success: after the deployment for a deployable, at the release otherwise),\
             \ REJECTED, CONFLICTED or FAILED; never an intermediate state. A REJECTED,\
             \ CONFLICTED or FAILED the request is already in is old news: the wait\
@@ -916,7 +916,7 @@ components:
         releaseRequest:
           type: string
           description: "Instead of a selection (qits-3651): wait on this release request's\
-            \ outcome, by its id (qits-ci-service-rr-12) or its whole uuid: FINALIZED\
+            \ outcome, by its id (qits-ci-service-rr-12), or its whole uuid, for which qits-release is asked the id: FINALIZED\
             \ (success: after the deployment for a deployable, at the release otherwise),\
             \ REJECTED, CONFLICTED or FAILED; never an intermediate state. A REJECTED,\
             \ CONFLICTED or FAILED the request is already in is old news: the wait\
@@ -5575,6 +5575,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Project Agent Wait Controller
       security:
@@ -5813,7 +5819,7 @@ paths:
         - "A request WITHDRAWN or OBSOLETE, or one that does not exist, can have no outcome."
         - "A wait that can never fire is refused (exit 1, HTTP 409 WAIT_BROKEN) and the message says why."
         - "Prefer `wait branch` for your own work: a request id goes stale when it refolds or is superseded."
-        - Give the whole id, in the case `qits release-request list` shows, or the whole uuid.
+        - Give the whole id, in the case `qits release-request list` shows, or the whole uuid, for which qits-release is asked the id.
         - "The holder is --agent or --desk. With neither it is the one the caller's token belongs to: an
           agent, a project's desk, or a project's long-running agent. Any other caller names one."
         examples:

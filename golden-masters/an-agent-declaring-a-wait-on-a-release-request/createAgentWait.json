@@ -1,15 +1,15 @@
 {
   "id": "00000000-0000-4000-8000-000000000100",
   "agentId": "00000000-0000-4000-8000-0000000000a1",
-  "label": "release request 00000000 to end",
+  "label": "release request contract-qits-rr-7 to end",
   "selection": {
     "event": "ReleaseRequestStateChanged",
     "when": [
       [
         {
-          "path": "releaseRequestId",
+          "path": "releaseRequestQualifiedId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c1"
+          "value": "contract-qits-rr-7"
         },
         {
           "path": "state",
@@ -19,9 +19,9 @@
       ],
       [
         {
-          "path": "releaseRequestId",
+          "path": "releaseRequestQualifiedId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c1"
+          "value": "contract-qits-rr-7"
         },
         {
           "path": "state",
@@ -31,9 +31,9 @@
       ],
       [
         {
-          "path": "releaseRequestId",
+          "path": "releaseRequestQualifiedId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c1"
+          "value": "contract-qits-rr-7"
         },
         {
           "path": "state",
@@ -43,9 +43,9 @@
       ],
       [
         {
-          "path": "releaseRequestId",
+          "path": "releaseRequestQualifiedId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c1"
+          "value": "contract-qits-rr-7"
         },
         {
           "path": "state",
@@ -55,9 +55,9 @@
       ],
       [
         {
-          "path": "releaseRequestId",
+          "path": "releaseRequestQualifiedId",
           "op": "exact",
-          "value": "00000000-0000-4000-8000-0000000000c1"
+          "value": "contract-qits-rr-7"
         },
         {
           "path": "state",
@@ -73,7 +73,7 @@
   "matchedEventId": null,
   "closedAt": null,
   "subjectKind": "RELEASE_REQUEST",
-  "subjectRef": "00000000-0000-4000-8000-0000000000c1",
+  "subjectRef": "contract-qits-rr-7",
   "subjectQualifiedId": null,
   "targetStates": [
     "FINALIZED",

@@ -82,7 +82,7 @@ func TestABranchWaitIsRefusedWithTheReason(t *testing.T) {
 }
 
 func TestTheMembershipWaitIsTheBranchPresetInTheRepositorysProject(t *testing.T) {
-	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits", memberRepoID))(t)
+	d := must(MembershipDeclaration("ticket/qits-2573", "qits-ci-service", "qits"))(t)
 	eq(t, d.Preset, PresetBranch)
 	eq(t, *d.Label, "branch ticket/qits-2573 live in qits-ci-service")
 	eq(t, *d.Timeout, fromDuration(MaxTimeout))
@@ -103,13 +103,11 @@ func TestAReleaseRequestWaitClosesOnItsOutcomes(t *testing.T) {
 	eqList(t, sub.TargetStates, []string{"FINALIZED", "REJECTED", "CONFLICTED", "FAILED"})
 
 	id := uuid.NewString()
-	d = must(ReleaseRequestDeclaration(strings.ToUpper(id)))(t)
-	eq(t, *d.Label, "release request "+id[:8]+" to end")
-	eq(t, groupsOf(d.Selection)[0], "releaseRequestId="+id+" state=FINALIZED")
-
-	_, err := ReleaseRequestDeclaration(id[:8])
-	eq(t, status(err), 400)
-	contains(t, err.Error(), "is neither a release request's id")
+	for _, ref := range []string{id, id[:8]} { // the API asks for the id of a whole uuid first
+		_, err := ReleaseRequestDeclaration(ref)
+		eq(t, status(err), 400)
+		contains(t, err.Error(), "is neither a release request's id")
+	}
 }
 
 const presetRR = "qits-ci-service-rr-12"

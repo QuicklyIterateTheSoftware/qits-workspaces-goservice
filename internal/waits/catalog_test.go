@@ -63,7 +63,7 @@ func TestTheHintPrefersACaseOnlyDifferenceThenTheSmallestEdit(t *testing.T) {
 	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("StepRunId", "1")), "did you mean 'stepRunId'?")
 	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("stat", "1")), "did you mean 'state'?")
 	has(t, cRefused(t, "ReleaseRequestStepChanged", pEx("worktree", "1")), "did you mean 'worktreeId'?")
-	has(t, cRefused(t, "ReleaseRequestStateChanged", pEx("repositoryId", "1")), "did you mean 'repoId'?")
+	has(t, cRefused(t, "ReleaseRequestStateChanged", pEx("repositoryId", "1")), "carries no field 'repositoryId'. Name 'repoName' and 'projectSlug' instead,")
 	if r := cRefused(t, "ReleaseRequestStepChanged", pEx("zzzzzzzz", "1")); strings.Contains(r, "did you mean") {
 		t.Fatal(r)
 	}
@@ -121,7 +121,7 @@ func TestListElementsAreReachedWithBrackets(t *testing.T) {
 
 func TestThePresetPathsAreAdmitted(t *testing.T) {
 	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestQualifiedId", "qits-qits-rr-1"), pEx("state", "FINALIZED"))
-	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestId", "r"))
+	cAdmitted(t, "ReleaseRequestStateChanged", pEx("releaseRequestId", "r")) // until no deployed CLI pact has it
 	cAdmitted(t, "ReleaseRequestStepChanged", pEx("stepRunId", "11"), pEx("state", "SUCCEEDED"))
 	cAdmitted(t, "EntityCommented", pEx("entityId", "e"), pEx("changedBy", "s"))
 	cAdmitted(t, "BranchDeliveryChanged", pEx("branch", "ticket/x"), pEx("repository", "r"), pEx("step", "LIVE"), pEx("everywhere", "LIVE"))
@@ -410,7 +410,7 @@ func TestAMaintenanceBumpBranchIsRefused(t *testing.T) {
 		t.Fatal(r)
 	}
 	has(t, r, "ReleaseRequestStateChanged")
-	has(t, r, "repoName=<repository> state=FINALIZED")
+	has(t, r, "'repoName=<repository> projectSlug=<project> state=FINALIZED' --when 'repoName=<repository> projectSlug=<project> state=REJECTED'")
 	if strings.Contains(r, "branches[]") {
 		t.Fatal(r)
 	}
@@ -424,6 +424,7 @@ func TestMaintenanceBranchOnAReleaseRequestIsRefused(t *testing.T) {
 			t.Errorf("%+v: %q", c, r)
 		}
 		has(t, r, "qits release-request dependencies")
+		has(t, r, "'repoName=<repository> projectSlug=<project> state=FINALIZED' --when 'repoName=<repository> projectSlug=<project> state=REJECTED'")
 	}
 	s := pSel(t, ReleaseRequestStateChanged, []selection.Condition{pEx("repoName", "x")}, []selection.Condition{cPre("branches[]", "maintenance/")})
 	has(t, UnfollowedRefusal(*s), "No release request names a 'maintenance/'")
