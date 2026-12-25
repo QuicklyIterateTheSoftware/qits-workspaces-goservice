@@ -222,6 +222,14 @@ func TestABranchTheDeliveryLedgerNeverFollowsIsA400NamingTheRequestToWaitOn(t *t
 	contains(t, r.message(t), "ReleaseRequestStateChanged")
 }
 
+func TestAMaintenanceBranchOnAReleaseRequestWaitIsA400(t *testing.T) {
+	a := agentFixture(t)
+	r := a.do(t, http.MethodPost, a.waits(), a.as(t, "alice", "qits:admin"),
+		map[string]any{"selection": sel("ReleaseRequestStateChanged", "branches[]", "prefix", "maintenance/")})
+	want(t, r, 400)
+	contains(t, r.message(t), "No release request names a 'maintenance/' branch")
+}
+
 func TestNoSelectionAndATimeoutIsATimer(t *testing.T) {
 	a := agentFixture(t)
 	me := a.as(t, a.subject, "qits:agent")

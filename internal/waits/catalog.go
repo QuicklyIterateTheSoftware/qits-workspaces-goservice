@@ -451,12 +451,25 @@ func resolves(node any, segs []string, op selection.Op) bool {
 
 var releasedTag = regexp.MustCompile(`^\d{4}\.\d{3,4}\.\d{1,6}$`)
 
-// UnfollowedRefusal is why a BranchDeliveryChanged wait naming a branch can
-// never be announced; "" for every other event, path and branch.
+// UnfollowedRefusal is why a wait can never be announced because it names a
+// branch nothing follows; "" for every other event, path and branch.
+//
+// BranchDeliveryChanged follows only a request's named branches, never main,
+// release/*, maintenance/* or a tag. ReleaseRequestStateChanged never carries a
+// maintenance/ branch either: a machine bump is committed onto the fold of the
+// consumer's release request, so its branches[] hold only main and ticket or
+// epic branches (qits-5250).
 func UnfollowedRefusal(s selection.Selection) string {
-	if s.Event != BranchDeliveryChanged {
-		return ""
+	switch s.Event {
+	case BranchDeliveryChanged:
+		return unfollowedDeliveryBranch(s)
+	case ReleaseRequestStateChanged:
+		return maintenanceBranchOnRequest(s)
 	}
+	return ""
+}
+
+func unfollowedDeliveryBranch(s selection.Selection) string {
 	for _, g := range s.When {
 		for _, c := range g {
 			if c.Path != "branch" {
@@ -468,11 +481,30 @@ func UnfollowedRefusal(s selection.Selection) string {
 			prefix := c.Op == selection.Prefix && (strings.HasPrefix(v, "release/") || strings.HasPrefix(v, "maintenance/"))
 			if exact || prefix {
 				return "BranchDeliveryChanged is never announced for '" + v + "': the delivery ledger follows only a" +
-					" request's named branches, never main, release/*, maintenance/* or a tag. To follow a bump branch," +
-					" wait on its request: --event ReleaseRequestStateChanged --when 'branches[]=" + v +
-					" state=FINALIZED' --when 'branches[]=" + v + " state=REJECTED'. When the bump's name is not known" +
-					" yet: --when 'repoName=<repository> branches[]^=maintenance/ state=FINALIZED' --when" +
-					" 'repoName=<repository> branches[]^=maintenance/ state=REJECTED'."
+					" request's named branches, never main, release/*, maintenance/* or a tag. To follow a machine bump," +
+					" wait on the repository's release requests: --event ReleaseRequestStateChanged --when" +
+					" 'repoName=<repository> state=FINALIZED' --when 'repoName=<repository> state=REJECTED', then check the" +
+					" request carries the change with qits release-request dependencies."
+			}
+		}
+	}
+	return ""
+}
+
+func maintenanceBranchOnRequest(s selection.Selection) string {
+	for _, g := range s.When {
+		for _, c := range g {
+			if c.Path != "branches[]" {
+				continue
+			}
+			v := c.Value
+			exact := c.Op == selection.Exact && strings.HasPrefix(v, "maintenance/")
+			prefix := c.Op == selection.Prefix && (strings.HasPrefix(v, "maintenance/") || v == "maintenance")
+			if exact || prefix {
+				return "No release request names a '" + v + "' branch: a machine bump is committed onto the fold of the" +
+					" repository's release request, whose sources are main and the ticket or epic branches that joined it." +
+					" Wait on --when 'repoName=<repository> state=FINALIZED' --when 'repoName=<repository> state=REJECTED'" +
+					" instead, then check the request carries the change with qits release-request dependencies."
 			}
 		}
 	}

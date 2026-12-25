@@ -405,6 +405,35 @@ func TestAMaintenanceBumpBranchIsRefused(t *testing.T) {
 		t.Fatal(r)
 	}
 	has(t, r, "ReleaseRequestStateChanged")
+	has(t, r, "repoName=<repository> state=FINALIZED")
+	if strings.Contains(r, "branches[]") {
+		t.Fatal(r)
+	}
+}
+
+func TestMaintenanceBranchOnAReleaseRequestIsRefused(t *testing.T) {
+	for _, c := range []selection.Condition{pEx("branches[]", "maintenance/automations/dependency-bump/x"),
+		cPre("branches[]", "maintenance/"), cPre("branches[]", "maintenance")} {
+		r := UnfollowedRefusal(one1(t, ReleaseRequestStateChanged, c))
+		if !strings.HasPrefix(r, "No release request names a '"+c.Value+"' branch:") {
+			t.Errorf("%+v: %q", c, r)
+		}
+		has(t, r, "qits release-request dependencies")
+	}
+	s := pSel(t, ReleaseRequestStateChanged, []selection.Condition{pEx("repoName", "x")}, []selection.Condition{cPre("branches[]", "maintenance/")})
+	has(t, UnfollowedRefusal(*s), "No release request names a 'maintenance/'")
+}
+
+func TestReleaseRequestWaitsWithoutMaintenanceAreAdmitted(t *testing.T) {
+	for _, s := range []selection.Selection{
+		one1(t, ReleaseRequestStateChanged, pEx("branches[]", "ticket/qits-1")),
+		one1(t, ReleaseRequestStateChanged, cPre("branches[]", "ticket/")),
+		one1(t, ReleaseRequestStateChanged, pEx("repoName", "x"), pEx("state", "FINALIZED")),
+	} {
+		if r := UnfollowedRefusal(s); r != "" {
+			t.Errorf("%+v: %s", s, r)
+		}
+	}
 }
 
 func TestUnfollowedBranchesAreRefused(t *testing.T) {
