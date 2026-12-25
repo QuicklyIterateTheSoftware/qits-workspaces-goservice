@@ -259,6 +259,7 @@
           "content": {
             "claims": {
               "agent": "00000000-0000-4000-8000-0000000000a1",
+              "agent_id": "00000000-0000-4000-8000-0000000000a1",
               "project": "00000000-0000-4000-8000-00000000000e"
             },
             "contextId": "agent-00000000-0000-4000-8000-0000000000a1",
@@ -540,6 +541,7 @@
           "content": {
             "claims": {
               "agent": "00000000-0000-4000-8000-000000000001",
+              "agent_id": "00000000-0000-4000-8000-000000000001",
               "project": "00000000-0000-4000-8000-000000000002"
             },
             "contextId": "agent-00000000-0000-4000-8000-000000000001",
@@ -553,28 +555,6 @@
           "encoded": false
         },
         "generators": {
-          "body": {
-            "$.claims.agent": {
-              "expression": "${agentId}",
-              "type": "ProviderState"
-            },
-            "$.claims.project": {
-              "expression": "${projectId}",
-              "type": "ProviderState"
-            },
-            "$.contextId": {
-              "expression": "agent-${agentId}",
-              "type": "ProviderState"
-            },
-            "$.gitRefs[0]": {
-              "expression": "${gitRef}",
-              "type": "ProviderState"
-            },
-            "$.gitRefs[1]": {
-              "expression": "${gitRef}-*",
-              "type": "ProviderState"
-            }
-          },
           "header": {
             "Authorization": {
               "expression": "${authorization}",
@@ -591,48 +571,6 @@
           ]
         },
         "matchingRules": {
-          "body": {
-            "$.claims.agent": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.claims.project": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.contextId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.gitRefs[0]": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.gitRefs[1]": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
           "header": {
             "Authorization": {
               "combine": "AND",
@@ -740,6 +678,7 @@
           "content": {
             "claims": {
               "agent": "00000000-0000-4000-8000-000000000001",
+              "agent_id": "00000000-0000-4000-8000-000000000001",
               "project": "00000000-0000-4000-8000-000000000002"
             },
             "contextId": "agent-00000000-0000-4000-8000-000000000001",
@@ -750,20 +689,6 @@
           "encoded": false
         },
         "generators": {
-          "body": {
-            "$.claims.agent": {
-              "expression": "${agentId}",
-              "type": "ProviderState"
-            },
-            "$.claims.project": {
-              "expression": "${projectId}",
-              "type": "ProviderState"
-            },
-            "$.contextId": {
-              "expression": "agent-${agentId}",
-              "type": "ProviderState"
-            }
-          },
           "header": {
             "Authorization": {
               "expression": "${authorization}",
@@ -780,32 +705,6 @@
           ]
         },
         "matchingRules": {
-          "body": {
-            "$.claims.agent": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.claims.project": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.contextId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
           "header": {
             "Authorization": {
               "combine": "AND",
@@ -913,6 +812,7 @@
           "content": {
             "claims": {
               "agent": "00000000-0000-4000-8000-000000000001",
+              "agent_id": "00000000-0000-4000-8000-000000000001",
               "project": "00000000-0000-4000-8000-000000000002"
             },
             "contextId": "agent-00000000-0000-4000-8000-000000000001",
@@ -925,24 +825,6 @@
           "encoded": false
         },
         "generators": {
-          "body": {
-            "$.claims.agent": {
-              "expression": "${agentId}",
-              "type": "ProviderState"
-            },
-            "$.claims.project": {
-              "expression": "${projectId}",
-              "type": "ProviderState"
-            },
-            "$.contextId": {
-              "expression": "agent-${agentId}",
-              "type": "ProviderState"
-            },
-            "$.gitRefs[0]": {
-              "expression": "${refusedGitRef}",
-              "type": "ProviderState"
-            }
-          },
           "header": {
             "Authorization": {
               "expression": "${authorization}",
@@ -959,40 +841,6 @@
           ]
         },
         "matchingRules": {
-          "body": {
-            "$.claims.agent": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.claims.project": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.contextId": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            },
-            "$.gitRefs[0]": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
           "header": {
             "Authorization": {
               "combine": "AND",

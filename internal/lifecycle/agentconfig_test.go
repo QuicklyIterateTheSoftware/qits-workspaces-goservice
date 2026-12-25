@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +106,70 @@ func TestCommissionAgentsKind(t *testing.T) {
 	}
 }
 
+// A qits-idp from before qits-5274 refuses the claim agent_id: every kind of agent still gets its
+// token, without that claim alone. A refusal of anything else is asked no second time for it.
+func TestAnAgentGetsItsTokenFromAnIdpThatKnowsNoAgentID(t *testing.T) {
+	type asked struct {
+		ContextKind, ContextID string
+		Claims                 map[string]string
+		GitRefs                []string
+	}
+	var asks []asked
+	knows := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body asked
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asks = append(asks, body)
+		refuse := func(why string) {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request", "error_description": why})
+		}
+		if _, named := body.Claims["agent_id"]; named && !knows {
+			refuse(`claim "agent_id" is not grantable`)
+		} else if slices.Contains(body.GitRefs, "main") {
+			refuse("gitRefs[0] must start with refs/heads/")
+		} else {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"tokenId":"t","token":"v","subject":"s"}`))
+		}
+	}))
+	defer srv.Close()
+	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
+	for name, mint := range map[string]func() (lifecycle.Token, error){
+		"agent": func() (lifecycle.Token, error) {
+			return tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/x"}, false)
+		},
+		"standing": func() (lifecycle.Token, error) {
+			return tc.CommissionStandingAgent(t.Context(), "a1", "qits", "p1", "developer", []string{"refs/heads/x"})
+		},
+		"project": func() (lifecycle.Token, error) {
+			return tc.CommissionProjectAgent(t.Context(), "a1", "refinement", "7", "p1", "e1")
+		},
+	} {
+		asks = nil
+		if tok, err := mint(); err != nil || tok.ID != "t" {
+			t.Fatalf("%s: %+v %v", name, tok, err)
+		}
+		if len(asks) != 2 || asks[0].Claims["agent_id"] != "a1" {
+			t.Fatalf("%s asked %+v", name, asks)
+		}
+		delete(asks[0].Claims, "agent_id")
+		if !reflect.DeepEqual(asks[0], asks[1]) {
+			t.Errorf("%s: the second ask differs in more than agent_id: %+v", name, asks)
+		}
+	}
+	// Refused refs and an unknown claim: the token still comes, without both.
+	asks = nil
+	if _, err := tc.CommissionStandingAgent(t.Context(), "a1", "qits", "p1", "developer", []string{"main"}); err != nil || len(asks[len(asks)-1].GitRefs) != 0 {
+		t.Errorf("bad refs: %+v %v", asks, err)
+	}
+	// Refused refs alone cost no claim.
+	asks, knows = nil, true
+	if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"main"}, false); err != nil || len(asks) != 2 || asks[1].Claims["agent_id"] != "a1" {
+		t.Errorf("bad refs at an idp that knows the claim: %+v %v", asks, err)
+	}
+}
+
 func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 	var commissionReq map[string]any
 	var syncPath string
@@ -130,7 +195,7 @@ func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 	defer srv.Close()
 
 	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", ClientID: "ws", ClientSecret: "sec", HTTP: srv.Client()}
-	tok, err := tc.CommissionStandingAgent(context.Background(), "qits", "proj-1", "developer", []string{"refs/heads/ticket/qits-1"})
+	tok, err := tc.CommissionStandingAgent(context.Background(), "a1", "qits", "proj-1", "developer", []string{"refs/heads/ticket/qits-1"})
 	if err != nil {
 		t.Fatalf("CommissionStandingAgent: %v", err)
 	}
@@ -141,7 +206,7 @@ func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 		t.Fatalf("unexpected commission body: %+v", commissionReq)
 	}
 	claims, _ := commissionReq["claims"].(map[string]any)
-	if claims["project"] != "proj-1" {
+	if _, workspaceAgent := claims["agent"]; claims["project"] != "proj-1" || claims["agent_id"] != "a1" || workspaceAgent {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 	if err := tc.SyncTokenGitRefs(context.Background(), tok.ID, []string{"refs/heads/epic/qits-2", "refs/heads/epic/qits-2-*"}); err != nil {
@@ -244,18 +309,19 @@ func TestCommissionProjectAgentTakesOnlyItsKinds(t *testing.T) {
 	defer srv.Close()
 	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", ClientID: "ws", ClientSecret: "sec", HTTP: srv.Client()}
 
-	if _, err := tc.CommissionProjectAgent(context.Background(), "refinement", "7", "proj-1", "item-1"); err != nil {
+	if _, err := tc.CommissionProjectAgent(context.Background(), "a1", "refinement", "7", "proj-1", "item-1"); err != nil {
 		t.Fatal(err)
 	}
 	claims, _ := asked[0]["claims"].(map[string]any)
-	if asked[0]["contextKind"] != "refinement" || asked[0]["contextId"] != "7" || claims["project"] != "proj-1" || claims["entity"] != "item-1" {
+	if asked[0]["contextKind"] != "refinement" || asked[0]["contextId"] != "7" || claims["project"] != "proj-1" || claims["entity"] != "item-1" ||
+		claims["agent_id"] != "a1" || claims["agent"] != nil {
 		t.Fatalf("commissioned %v", asked[0])
 	}
 	if refs, ok := asked[0]["gitRefs"].([]any); !ok || len(refs) != 0 {
 		t.Fatalf("a project agent may push %v", asked[0]["gitRefs"])
 	}
 	for _, kind := range []string{"workspace-admin", "project-agent", "agent-container", ""} {
-		if _, err := tc.CommissionProjectAgent(context.Background(), kind, "7", "proj-1", ""); err == nil {
+		if _, err := tc.CommissionProjectAgent(context.Background(), "a1", kind, "7", "proj-1", ""); err == nil {
 			t.Fatalf("minted a token of kind %q", kind)
 		}
 	}

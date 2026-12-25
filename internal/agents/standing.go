@@ -541,7 +541,7 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 	var tok lifecycle.Token
 	project, err := s.projectUUID(ctx, a)
 	if err == nil {
-		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), project, deref(a.AgentName), gitRefs)
+		tok, err = s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), project, deref(a.AgentName), gitRefs)
 	}
 	if err != nil {
 		s.log().Warn("could not mint standing agent token; will retry", "agent", id, "project", deref(a.ProjectSlug), "name", deref(a.AgentName), "error", err)

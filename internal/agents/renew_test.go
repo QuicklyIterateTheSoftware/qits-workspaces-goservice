@@ -221,8 +221,11 @@ func TestARenewalOfAStandingAgentRotatesItsTokenInPlace(t *testing.T) {
 	}
 	want := []string{"refs/heads/ticket/qits-10", "refs/heads/ticket/qits-10-*"}
 	e.tokens.mu.Lock()
-	got := e.tokens.minted["qits-developer"]
+	got, named := e.tokens.minted["qits-developer"], slices.Clone(e.tokens.named)
 	e.tokens.mu.Unlock()
+	if !slices.Equal(named, []string{sa.ID.String()}) {
+		t.Fatalf("the new token is of the agents %q", named)
+	}
 	if !slices.Equal(got, want) || deref(a.GitRefs) != `["refs/heads/ticket/qits-10","refs/heads/ticket/qits-10-*"]` {
 		t.Fatalf("refs passed %v, stored %v", got, deref(a.GitRefs))
 	}

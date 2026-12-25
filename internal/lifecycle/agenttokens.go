@@ -6,15 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 )
 
+// claimAgentID names the agent, by its UUID, in the token of every kind of
+// agent (qits-5274). It is for display and links only: nobody may decide by
+// it. The claim "agent" is another one: services take it for a workspace
+// agent, so a standing or project agent's token must not have it.
+const claimAgentID = "agent_id"
+
 // CommissionAgent mints an agent's own token (qits-3344): kind workspace, for
 // an admin agent workspace-admin, which adds qits:admin-agent (qits-5065),
-// agent-<id> as its context, its project and its id as claims, and the Git
+// agent-<id> as its context, its project and its id (agent, agent_id) as claims, and the Git
 // refs it may push. qits-idp refusing the refs (400) is answered once more
 // with none, so the agent still gets a token: it then pushes nothing, and
 // the refusal is logged as an ERROR.
@@ -31,7 +38,7 @@ func (c *TokenClient) CommissionAgent(ctx context.Context, agentID, projectID st
 // CommissionAgentWith is CommissionAgent with exactly these refs: a refusal
 // of them is the answer.
 func (c *TokenClient) CommissionAgentWith(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool) (Token, error) {
-	claims := map[string]string{"agent": agentID}
+	claims := map[string]string{"agent": agentID, claimAgentID: agentID}
 	if projectID != "" {
 		claims["project"] = projectID
 	}
@@ -42,32 +49,32 @@ func (c *TokenClient) CommissionAgentWith(ctx context.Context, agentID, projectI
 	if admin {
 		kind = "workspace-admin"
 	}
-	return c.commissionPatiently(ctx, commissionBody{ContextKind: kind, ContextID: "agent-" + agentID, Claims: claims, GitRefs: gitRefs})
+	return c.commissionNamed(ctx, commissionBody{ContextKind: kind, ContextID: "agent-" + agentID, Claims: claims, GitRefs: gitRefs})
 }
 
 // CommissionStandingAgent mints a standing project agent's token (qits-4213):
 // contextKind "project-agent", contextId "<projectSlug>-<agentName>",
-// claims {"project": "<projectID>"}, and its current dynamic gitRefs.
-func (c *TokenClient) CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
-	tok, err := c.CommissionStandingAgentWith(ctx, projectSlug, projectID, agentName, gitRefs)
+// claims {"project": "<projectID>", "agent_id": "<agentID>"}, and its current dynamic gitRefs.
+func (c *TokenClient) CommissionStandingAgent(ctx context.Context, agentID, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
+	tok, err := c.CommissionStandingAgentWith(ctx, agentID, projectSlug, projectID, agentName, gitRefs)
 	if err != nil && len(gitRefs) > 0 && strings.Contains(err.Error(), "answered 400") {
 		c.log().Error("qits-idp refused a standing agent's Git refs; its token is minted without any",
 			"project", projectSlug, "agent", agentName, "gitRefs", gitRefs, "error", err)
-		return c.CommissionStandingAgentWith(ctx, projectSlug, projectID, agentName, []string{})
+		return c.CommissionStandingAgentWith(ctx, agentID, projectSlug, projectID, agentName, []string{})
 	}
 	return tok, err
 }
 
 // CommissionStandingAgentWith is CommissionStandingAgent with exactly these refs.
-func (c *TokenClient) CommissionStandingAgentWith(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
-	claims := map[string]string{}
+func (c *TokenClient) CommissionStandingAgentWith(ctx context.Context, agentID, projectSlug, projectID, agentName string, gitRefs []string) (Token, error) {
+	claims := map[string]string{claimAgentID: agentID}
 	if projectID != "" {
 		claims["project"] = projectID
 	}
 	if gitRefs == nil {
 		gitRefs = []string{}
 	}
-	return c.commissionPatiently(ctx, commissionBody{
+	return c.commissionNamed(ctx, commissionBody{
 		ContextKind: "project-agent",
 		ContextID:   projectSlug + "-" + agentName,
 		Claims:      claims,
@@ -81,17 +88,17 @@ func (c *TokenClient) CommissionStandingAgentWith(ctx context.Context, projectSl
 var ProjectTokenKinds = []string{"desk-delivery", "desk-session", "named-agent", "refinement"}
 
 // CommissionProjectAgent mints a project agent's token as qits-projects did:
-// its context, the claim of its project and, for a refinement session, of the
+// its context, the claims of its project, its id (agent_id) and, for a refinement session, of the
 // work item it is of. It may push nothing.
-func (c *TokenClient) CommissionProjectAgent(ctx context.Context, kind, contextID, projectID, entityID string) (Token, error) {
+func (c *TokenClient) CommissionProjectAgent(ctx context.Context, agentID, kind, contextID, projectID, entityID string) (Token, error) {
 	if !slices.Contains(ProjectTokenKinds, kind) {
 		return Token{}, fmt.Errorf("%q is no token kind of a project agent", kind)
 	}
-	claims := map[string]string{"project": projectID}
+	claims := map[string]string{"project": projectID, claimAgentID: agentID}
 	if entityID != "" {
 		claims["entity"] = entityID
 	}
-	return c.commissionPatiently(ctx, commissionBody{ContextKind: kind, ContextID: contextID, Claims: claims, GitRefs: []string{}})
+	return c.commissionNamed(ctx, commissionBody{ContextKind: kind, ContextID: contextID, Claims: claims, GitRefs: []string{}})
 }
 
 // SyncTokenGitRefs replaces a token's dynamic gitRefs at qits-idp
@@ -124,6 +131,21 @@ func (c *TokenClient) SyncTokenGitRefs(ctx context.Context, tokenID string, gitR
 		return fmt.Errorf("qits-idp git-refs sync answered %d: %s", res.StatusCode, firstLine(raw))
 	}
 	return nil
+}
+
+// commissionNamed commissions a token with the claim agent_id. A qits-idp from
+// before qits-5274 refuses that claim (400, naming it): the token is asked for
+// once more without it, so an agent never lacks a token for want of a name.
+func (c *TokenClient) commissionNamed(ctx context.Context, body commissionBody) (Token, error) {
+	tok, err := c.commissionPatiently(ctx, body)
+	if err == nil || !strings.Contains(err.Error(), "answered 400") || !strings.Contains(err.Error(), claimAgentID) {
+		return tok, err
+	}
+	c.log().Warn("qits-idp refused the claim agent_id; the agent's token is minted without it",
+		"agent", body.Claims[claimAgentID], "contextKind", body.ContextKind, "error", err)
+	body.Claims = maps.Clone(body.Claims)
+	delete(body.Claims, claimAgentID)
+	return c.commissionPatiently(ctx, body)
 }
 
 func (c *TokenClient) commissionPatiently(ctx context.Context, body commissionBody) (Token, error) {

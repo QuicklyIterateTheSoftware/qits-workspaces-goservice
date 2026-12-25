@@ -83,8 +83,8 @@ func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request)
 // is one.
 type Tokens interface {
 	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool) (lifecycle.Token, error)
-	CommissionStandingAgent(ctx context.Context, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
-	CommissionProjectAgent(ctx context.Context, kind, contextID, projectID, entityID string) (lifecycle.Token, error)
+	CommissionStandingAgent(ctx context.Context, agentID, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
+	CommissionProjectAgent(ctx context.Context, agentID, kind, contextID, projectID, entityID string) (lifecycle.Token, error)
 	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error
 	Delete(ctx context.Context, tokenID string)
 	// Revoke deletes a token and answers whether it could: nil when qits-idp

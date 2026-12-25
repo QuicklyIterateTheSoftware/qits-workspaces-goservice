@@ -214,6 +214,10 @@ func TestEachProjectAgentStartsOnATokenOfItsOwnKind(t *testing.T) {
 			t.Fatalf("commissioned %v, want %v", got, want[got[0]])
 		}
 	}
+	// Each is named by its own id (qits-5274).
+	if named := e.tokens.named; len(named) != 2 || !slices.Contains(named, a.ID.String()) || !slices.Contains(named, b.ID.String()) {
+		t.Fatalf("tokens for the agents %q", named)
+	}
 }
 
 func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {

@@ -64,7 +64,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 		if unknown != nil {
 			return RenewedToken{}, unknown
 		}
-		tok, err = s.Tokens.CommissionStandingAgent(ctx, deref(a.ProjectSlug), project, deref(a.AgentName), refs)
+		tok, err = s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), project, deref(a.AgentName), refs)
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
