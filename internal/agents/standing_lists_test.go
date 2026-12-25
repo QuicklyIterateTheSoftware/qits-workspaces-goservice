@@ -127,10 +127,10 @@ func TestAStandingPassActsOnWholeListsOnly(t *testing.T) {
 		kept(what, pass(body, assigned), "could not list projects")
 	}
 	for what, body := range map[string]string{
-		"an empty work body":     ``,
-		"no entities":            `{}`,
-		"null entities":          `{"entities":null}`,
-		"an item without its id": `{"entities":[{"qualifiedId":"qits-10"}]}`,
+		"an empty work body":      ``,
+		"no entities":             `{}`,
+		"null entities":           `{"entities":null}`,
+		"an item without its ids": `{"entities":[{"title":"x"}]}`,
 	} {
 		kept(what, pass(declared, body), "claim settle failed")
 	}

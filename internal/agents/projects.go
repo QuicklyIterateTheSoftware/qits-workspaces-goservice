@@ -22,6 +22,7 @@ import (
 
 // WorkItem is a work item as qits-projects answers it.
 type WorkItem struct {
+	// The item is known by its qualified id. Its UUID may be missing (qits-4935).
 	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	Status      string `json:"status"`
@@ -421,10 +422,10 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, a
 	}
 	seen := map[string]bool{}
 	for _, w := range held {
-		seen[w.ID] = true
+		seen[w.ref().String()] = true
 	}
 	for _, w := range named {
-		if !seen[w.ID] {
+		if !seen[w.ref().String()] {
 			held = append(held, w)
 		}
 	}
@@ -445,8 +446,8 @@ func (c *ProjectsClient) assignedWork(ctx context.Context, project string, query
 	}
 	out := []WorkItem{}
 	for _, w := range answer.Entities {
-		if strings.TrimSpace(w.ID) == "" {
-			return nil, errors.New("qits-projects listed an assigned work item without its id")
+		if w.ref().IsZero() {
+			return nil, errors.New("qits-projects listed an assigned work item without its ids")
 		}
 		if keep(w) {
 			out = append(out, w)

@@ -23,7 +23,7 @@ type item struct {
 func newItem(n string) item { return item{uuid.New(), "qits-" + n} }
 
 func (e *env) paCreate(project uuid.UUID, it item, d Declaration) (store.AgentWait, error) {
-	return e.s.CreateForProjectAgent(e.ctx(), paSubject, project, it.id, it.qid, "qits", d)
+	return e.s.CreateForProjectAgent(e.ctx(), paSubject, project, &it.id, it.qid, "qits", d)
 }
 
 func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {

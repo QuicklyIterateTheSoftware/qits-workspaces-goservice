@@ -717,6 +717,8 @@ type fakeProjects struct {
 	waiting []waitingReport
 	blocks  []string
 	down    bool
+	// byEither: an item is found by its UUID too, and noUUIDs: it is answered without that and its project's (qits-4935).
+	byEither, noUUIDs bool
 	// What ListProjects, Repositories and ListAssignedWork answer.
 	decls    []agents.ProjectDecl
 	repos    []lifecycle.Repository
@@ -745,7 +747,30 @@ func (f *fakeProjects) WorkItem(_ context.Context, ref string) (agents.WorkItem,
 		return agents.WorkItem{}, false, errors.New("qits-projects did not answer")
 	}
 	w, ok := f.items[ref]
+	for _, item := range f.items {
+		if f.byEither && !ok && strings.EqualFold(item.ID, ref) {
+			w, ok = item, true
+		}
+	}
+	if f.noUUIDs && ok {
+		w = f.readable(w)
+	}
 	return w, ok, nil
+}
+
+// readable is the item without the UUIDs.
+func (f *fakeProjects) readable(w agents.WorkItem) agents.WorkItem {
+	if slug := f.slugs[w.ProjectID]; w.ProjectSlug == "" {
+		w.ProjectSlug = slug
+	}
+	w.ID, w.ProjectID = "", ""
+	return w
+}
+
+func (f *fakeProjects) set(change func(f *fakeProjects)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
 }
 
 func (f *fakeProjects) ReportWaiting(_ context.Context, workID string, w agents.Waiting) error {

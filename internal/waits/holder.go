@@ -1,6 +1,7 @@
 package waits
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -201,15 +202,12 @@ func workOf(b createBody) string {
 	return ""
 }
 
-func (s *Service) workOfProjectAgent(ctx context.Context, project uuid.UUID, ref string) (WorkItem, uuid.UUID, error) {
+func (s *Service) workOfProjectAgent(ctx context.Context, project uuid.UUID, ref string) (WorkItem, *uuid.UUID, error) {
 	item, err := s.RequireProjectAgentWork(ctx, project, ref)
 	if err != nil {
-		return item, uuid.Nil, err
+		return item, nil, err
 	}
-	id, err := uuid.Parse(item.ID)
-	if err != nil {
-		err = errors.New("qits-projects named work item " + ref + " by '" + item.ID + "'.")
-	}
+	id, err := item.uuid()
 	return item, id, err
 }
 
@@ -257,7 +255,7 @@ func (s *Service) reaching(ctx context.Context, d *Declaration, ref string, stat
 		if !slices.Contains(lifecycle, status) {
 			unknown = append(unknown, status)
 		}
-		groups = append(groups, []selection.Condition{{Path: "entities[].entityId", Op: selection.Exact, Value: item.ID},
+		groups = append(groups, []selection.Condition{{Path: "entities[].entityId", Op: selection.Exact, Value: cmp.Or(item.ID, item.QualifiedID)},
 			{Path: "entities[].status", Op: selection.Exact, Value: status}})
 	}
 	if len(unknown) > 0 {

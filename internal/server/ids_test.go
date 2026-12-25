@@ -55,6 +55,7 @@ type owners struct {
 	lookups   int                           // of work items
 	extra     map[string]agents.ProjectDecl // by their UUIDs
 	reposDown bool
+	unsaid    bool // items are answered without their UUIDs
 }
 
 var errDown = errors.New("connection refused")
@@ -68,7 +69,11 @@ func (o *owners) WorkItem(_ context.Context, ref string) (agents.WorkItem, bool,
 	}
 	for id, qualified := range map[string]string{workOne: "qits-1", workTwo: "ledger-2", workIdle: "qits-3", workUnnamed: "qits-4"} {
 		if ref == id || strings.EqualFold(ref, qualified) {
-			return agents.WorkItem{ID: id, QualifiedID: qualified, ProjectID: lt.ProjectID}, true, nil
+			item := agents.WorkItem{ID: id, QualifiedID: qualified, ProjectID: lt.ProjectID}
+			if o.unsaid {
+				item.ID, item.ProjectID, item.ProjectSlug = "", "", "billing"
+			}
+			return item, true, nil
 		}
 	}
 	return agents.WorkItem{}, false, nil
@@ -248,6 +253,43 @@ func TestAnAgentIsNamedByItsWorkItem(t *testing.T) {
 	f.want(admin, "GET", ws+"/agents/qits-1", "", 503, "qits-projects could not be asked for work item qits-1")
 	f.want(admin, "GET", ws+"/agents/"+f.mine.ID.String(), "", 200, mine)
 	f.want(admin, "GET", ws+"/agents/ledger-2", "", 503, "qits-projects could not be asked for work item ledger-2")
+}
+
+// qits-projects need not say an item's UUID (qits-4935): an agent whose row has only the one id of its item is
+// reached by the other, and a dispatch by either makes no second one.
+func TestAnAgentIsNamedByItsWorkItemWhoseUUIDIsNotSaid(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	f.owners.unsaid = true
+	mine := `"agentId":"` + f.mine.ID.String() + `"`
+	for form, sql := range map[string]string{
+		"the UUID alone":         `update agent_worktree set work_qualified_id = null, work_id = '` + workOne + `' where id = $1`,
+		"the qualified id alone": `update agent_worktree set work_qualified_id = 'qits-1', work_id = null where id = $1`,
+	} {
+		if _, err := f.life.Service.DB.Exec(t.Context(), sql, f.mine.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range []string{"qits-1", workOne} {
+			f.want(admin, "GET", ws+"/agents/"+ref, "", 200, mine)
+			f.want(admin, "GET", ws+"/agents?workId="+ref, "", 200, mine)
+			f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/`+workOne+`","workId":"`+ref+`"}`, 200, mine)
+		}
+		if t.Failed() {
+			t.Fatal(form)
+		}
+	}
+	f.want(admin, "GET", ws+"/agents/qits-3", "", 404, "No active agent works on qits-3.")
+	f.want(admin, "GET", ws+"/agents/"+workIdle, "", 404, workIdle)
+	// A new agent of such an item, by its qualified id.
+	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-3","workId":"qits-3","ticketId":"qits-3"}`, 200, `"entityId":"qits-3"`)
+	made, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{QualifiedID: "qits-3"})
+	if err != nil || made.TicketID == nil || *made.TicketID != "qits-3" {
+		t.Errorf("the ticket is %v, %v", made.TicketID, err)
+	}
+	f.want(admin, "POST", ws+"/agents/qits-3/discard", `{"force":true}`, 200, `"state":"REMOVED"`)
+	f.want(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"qits-3"}`, 200, `"entityId":"qits-3"`)
+	f.owners.down = true
+	f.want(admin, "GET", ws+"/agents/"+workUnnamed, "", 503, "qits-projects could not be asked for work item "+workUnnamed)
 }
 
 // The qualified id an agent carries selects nothing: only its item's id does.

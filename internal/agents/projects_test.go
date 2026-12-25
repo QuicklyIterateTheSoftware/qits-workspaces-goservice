@@ -114,7 +114,7 @@ func TestAListOfQitsProjectsThatIsNotWholeIsAnError(t *testing.T) {
 		}
 	}
 	for _, body = range []string{"", "null", `{}`, `{"entities":null}`, `{"entities":[{"id":"w-1"},null]}`,
-		`{"entities":[{"id":"w-1"},{"qualifiedId":"qits-2"}]}`} {
+		`{"entities":[{"id":"w-1"},{"title":"x"}]}`, `{"entities":[{"id":"w-1"},{"qualifiedId":" "}]}`} {
 		if got, err := c.ListAssignedWork(ctx, "qits", uuid.New(), "developer"); err == nil {
 			t.Errorf("work %q: %v", body, got)
 		}

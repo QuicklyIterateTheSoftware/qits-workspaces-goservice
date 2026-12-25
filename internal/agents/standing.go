@@ -450,14 +450,21 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 		return on
 	}
 
+	// Completed before anything is written: a claim that holds the item's other id is the item's too, and
+	// would be released.
+	refs := make([]workids.Ref, len(items))
+	for i, item := range items {
+		refs[i] = item.ref()
+	}
+	if refs, err = s.workIDs.Refs(ctx, refs); err != nil {
+		return false, err
+	}
+
 	seenOpen := map[uuid.UUID]bool{}
 	changed := false
-	for _, item := range items {
-		if strings.TrimSpace(item.ID) == "" {
-			continue
-		}
+	for i, item := range items {
 		if isClosedClaimStatus(item.Status) {
-			for _, open := range openOn(workids.RefOf(item.ID, item.QualifiedID)) {
+			for _, open := range openOn(refs[i]) {
 				seenOpen[open.ID] = true // settled here
 				if _, err := s.q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{
 					ID:         open.ID,
@@ -471,14 +478,14 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			}
 			continue
 		}
-		held := openOn(workids.RefOf(item.ID, item.QualifiedID))
+		held := openOn(refs[i])
 		for _, c := range held {
 			seenOpen[c.ID] = true
 		}
 		if len(held) == 0 {
 			qid := strings.TrimSpace(item.QualifiedID)
 			if qid == "" {
-				qid = item.ID
+				qid = refs[i].String()
 			}
 			arch := strings.TrimSpace(item.Archetype)
 			if arch == "" {
@@ -487,7 +494,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			_, err := s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 				ID:          uuid.Must(uuid.NewV7()),
 				AgentID:     agent.ID,
-				EntityID:    &item.ID,
+				EntityID:    trimmed(&refs[i].WorkID),
 				QualifiedID: qid,
 				Archetype:   arch,
 				Title:       item.Title,

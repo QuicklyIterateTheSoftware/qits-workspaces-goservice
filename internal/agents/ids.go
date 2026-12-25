@@ -15,11 +15,15 @@ import (
 // Partners name a work item by its UUID or its qualified id, and a project by its UUID or its slug
 // (workids has the rules). Agents, claims and waits are found by the readable ids (workids.Ref, projectRef).
 
-// complete gives an item of qits-projects the ids this service works with. An answer without the
-// item's UUID is an error: nothing here may take it for "no such item".
+// complete gives an item of qits-projects the ids this service works with. The item is known by its
+// qualified id, and its UUID may be missing. An answer with neither is an error: nothing here may take it
+// for "no such item".
 func complete(ref string, w *WorkItem) error {
-	if trimSpace(w.ID) == "" || w.ID == w.QualifiedID {
-		return fmt.Errorf("qits-projects answered the work item %s without its technical id", cut(ref, 100))
+	if w.ID = trimSpace(w.ID); w.ID == w.QualifiedID && !uuidShaped.MatchString(w.ID) {
+		w.ID = ""
+	}
+	if w.ref().IsZero() {
+		return fmt.Errorf("qits-projects answered the work item %s without its ids", cut(ref, 100))
 	}
 	p := projectRefOf(w.ProjectID, w.ProjectSlug)
 	if p.isZero() {
@@ -57,12 +61,24 @@ func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string,
 	return id, found, nil
 }
 
-func (s *Service) lookUpWork(ctx context.Context, ref string) (string, bool, error) {
-	if s.Projects == nil {
-		return "", false, errors.New("qits-projects is not configured")
+// ref is what the rows of the item are found by, as far as the answer says it.
+func (w WorkItem) ref() workids.Ref { return workids.RefOf(w.ID, w.QualifiedID) }
+
+// LookUp is the Lookup of a workids.IDs that asks projects.
+func LookUp(projects interface {
+	WorkItem(ctx context.Context, ref string) (WorkItem, bool, error)
+}) func(ctx context.Context, ref string) (workids.Ref, bool, error) {
+	return func(ctx context.Context, ref string) (workids.Ref, bool, error) {
+		w, found, err := projects.WorkItem(ctx, ref)
+		return w.ref(), found, err
 	}
-	w, found, err := s.Projects.WorkItem(ctx, ref)
-	return w.ID, found, err
+}
+
+func (s *Service) lookUpWork(ctx context.Context, ref string) (workids.Ref, bool, error) {
+	if s.Projects == nil {
+		return workids.Ref{}, false, errors.New("qits-projects is not configured")
+	}
+	return LookUp(s.Projects)(ctx, ref)
 }
 
 // workRef is what the agents of the work item a request names by either id are found by.

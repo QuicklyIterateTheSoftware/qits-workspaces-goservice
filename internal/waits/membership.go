@@ -137,7 +137,11 @@ func (s *Service) derive(ctx context.Context, eventID, name string, occurredAt *
 			}
 			id, _ := text(eo, pathEntityID)
 			qualified, _ := text(eo, pathQualifiedID)
-			if item := workids.RefOf(id, qualified); item.QualifiedID != "" || uuidPtr(item.WorkID) != nil {
+			item, err := s.workIDs.Ref(ctx, id, qualified)
+			if err != nil {
+				return err
+			}
+			if item.QualifiedID != "" || uuidPtr(item.WorkID) != nil {
 				if err := s.endMembershipOfItem(ctx, item); err != nil {
 					return err
 				}
@@ -229,9 +233,9 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	if !found || (item.Archetype != "EPIC" && item.Archetype != "TICKET") {
 		return nil
 	}
-	workID, err1 := uuid.Parse(item.ID)
+	workID, err1 := item.uuid()
 	projectID, err2 := uuid.Parse(item.ProjectID)
-	if err1 != nil || err2 != nil || item.QualifiedID == "" {
+	if err1 != nil || err2 != nil {
 		return nil
 	}
 	open, err := s.ListForProjectAgent(ctx, addedBy, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))

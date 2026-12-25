@@ -7,7 +7,8 @@
 //
 // This service finds its rows by the readable ids (Ref). The UUIDs are still stored, and find the rows
 // that lack a readable id and whatever a partner names by a UUID alone. Which UUID a qualified id
-// stands for is asked of qits-projects only while such rows exist, or where a UUID has to be written.
+// stands for, or which qualified id a UUID, is asked of qits-projects only while such rows exist, or
+// where a UUID is written. qits-projects need not say an item's UUID (qits-4935).
 // An id that cannot be looked up then is an error, never "no such item": the caller would start a
 // second agent on the item, or settle an event that is owed.
 package workids
@@ -87,59 +88,139 @@ func RefOf(id, qualifiedID string) Ref {
 	return r
 }
 
-// IDs finds the UUIDs of work items, and keeps those of qualified ids. The zero value with Lookup
+// IDs finds the other id of a work item, and keeps what qits-projects said. The zero value with Lookup
 // set is ready.
+//
+// qits-projects may answer an item without its UUID. A row that has the UUID alone is then found from
+// the other side: the UUIDs of such rows (Unnamed) are asked for their qualified ids.
 type IDs struct {
-	// Lookup asks qits-projects for the UUID of an item; found is false when it says there is none.
-	Lookup func(ctx context.Context, ref string) (id string, found bool, err error)
+	// Lookup asks qits-projects for both ids of the item ref names by either; found is false when it
+	// says there is none. The UUID may be missing, and then it is "".
+	Lookup func(ctx context.Context, ref string) (ids Ref, found bool, err error)
 	// Missing tells whether a row lacks its readable id, so that an item's UUID is needed to find it.
 	// nil: there may be one.
 	Missing func(ctx context.Context) (bool, error)
+	// Unnamed lists what such rows name their items by. nil: there are none.
+	Unnamed func(ctx context.Context) ([]string, error)
+	// Unlinked tells whether a row has the readable id alone, so that an item named by its UUID needs
+	// its qualified id to find it. nil: there is none.
+	Unlinked func(ctx context.Context) (bool, error)
 
-	mu  sync.Mutex
-	ids map[string]string
+	mu sync.Mutex
+	// ids are the items by their qualified ids, and names the qualified ids by UUID, "" for one that is
+	// not there.
+	ids   map[string]Ref
+	names map[string]string
 }
 
-// Find is the UUID, in lower case, of the item ref names by either id; found is false when
-// qits-projects says there is none. A UUID costs no call and is not checked.
-func (w *IDs) Find(ctx context.Context, ref string) (id string, found bool, err error) {
+// keep stores v, in a map that is begun again when it is full.
+func keep[V any](m *map[string]V, k string, v V) {
+	if *m == nil || len(*m) >= maxKept {
+		*m = map[string]V{}
+	}
+	(*m)[k] = v
+}
+
+func (w *IDs) ask(ctx context.Context, ref string) (Ref, bool, error) {
+	if w.Lookup == nil {
+		return Ref{}, false, errors.New("no work item lookup is configured; " + Short(ref) + " cannot be read")
+	}
+	r, found, err := w.Lookup(ctx, ref)
+	if err != nil {
+		return Ref{}, false, fmt.Errorf("the work item %s could not be looked up: %w", Short(ref), err)
+	}
+	return r, found, nil
+}
+
+// Find is the item ref names by either id; found is false when qits-projects says there is none. The
+// UUID is in lower case, and "" when qits-projects does not say it. A UUID costs no call and is not
+// checked, and nothing is said of its qualified id.
+func (w *IDs) Find(ctx context.Context, ref string) (item Ref, found bool, err error) {
 	ref = strings.TrimSpace(ref)
 	if IsUUID(ref) {
-		return strings.ToLower(ref), true, nil
+		return Ref{WorkID: strings.ToLower(ref)}, true, nil
 	}
 	if ref == "" {
-		return "", false, nil
+		return Ref{}, false, nil
 	}
 	w.mu.Lock()
-	id, ok := w.ids[ref]
+	item, ok := w.ids[ref]
 	w.mu.Unlock()
 	if ok {
-		return id, true, nil
+		return item, true, nil
 	}
-	if w.Lookup == nil {
-		return "", false, errors.New("no work item lookup is configured; " + Short(ref) + " cannot be read")
+	said, found, err := w.ask(ctx, ref)
+	if err != nil || !found {
+		return Ref{}, false, err
 	}
-	id, found, err = w.Lookup(ctx, ref)
-	switch {
-	case err != nil:
-		return "", false, fmt.Errorf("the work item %s could not be looked up: %w", Short(ref), err)
-	case !found:
-		return "", false, nil
-	case !IsUUID(id):
-		return "", false, fmt.Errorf("the work item %s was answered without its technical id", Short(ref))
+	if IsUUID(said.WorkID) {
+		item.WorkID = strings.ToLower(said.WorkID)
 	}
-	id = strings.ToLower(id)
+	item.QualifiedID = Qualified(said.QualifiedID)
+	if item.IsZero() {
+		return Ref{}, false, fmt.Errorf("the work item %s was answered without its ids", Short(ref))
+	}
+	if item.QualifiedID == "" {
+		item.QualifiedID = Qualified(ref)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.ids == nil || len(w.ids) >= maxKept {
-		w.ids = map[string]string{}
+	keep(&w.ids, ref, item)
+	return item, true, nil
+}
+
+// Name is the qualified id of the item with this UUID, "" when qits-projects says there is none.
+func (w *IDs) Name(ctx context.Context, id string) (string, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	w.mu.Lock()
+	name, ok := w.names[id]
+	w.mu.Unlock()
+	if ok {
+		return name, nil
 	}
-	w.ids[ref] = id
-	return id, true, nil
+	said, found, err := w.ask(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		name = Qualified(said.QualifiedID)
+		if name == "" {
+			return "", fmt.Errorf("the work item %s was answered without its qualified id", Short(id))
+		}
+		if said.WorkID != "" && !strings.EqualFold(said.WorkID, id) {
+			return "", fmt.Errorf("another work item was answered for %s", Short(id))
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	keep(&w.names, id, name)
+	return name, nil
+}
+
+// Among finds, for each qualified id, the one of held that names its item: held are UUIDs, or qualified
+// ids that stand in a UUID's place. An item none of them names is left out. One that cannot be looked up is
+// a LookupError, for it may be the one.
+func (w *IDs) Among(ctx context.Context, held []string) (map[string]string, error) {
+	names, err := each(ctx, held, func(ctx context.Context, id string) (string, error) {
+		if q := Qualified(id); q != "" || !IsUUID(id) {
+			return q, nil
+		}
+		return w.Name(ctx, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for id, name := range names {
+		if name != "" {
+			out[name] = id
+		}
+	}
+	return out, nil
 }
 
 // Ref is what the rows of the item named by id, and by qualifiedID beside it, are found by. It asks
-// qits-projects for the UUID of an item named by its qualified id alone, but only while a row needs it.
+// qits-projects for the other id of an item named by one alone, but only while a row needs it.
 func (w *IDs) Ref(ctx context.Context, id, qualifiedID string) (Ref, error) {
 	refs, err := w.Refs(ctx, []Ref{RefOf(id, qualifiedID)})
 	if err != nil {
@@ -151,37 +232,102 @@ func (w *IDs) Ref(ctx context.Context, id, qualifiedID string) (Ref, error) {
 // atOnce is how many items of a list are looked up at the same time.
 const atOnce = 8
 
-// Refs is Ref for a list. An item that is not there keeps its qualified id alone.
+// Refs is Ref for a list. An item that is not there keeps the id it has.
 func (w *IDs) Refs(ctx context.Context, refs []Ref) ([]Ref, error) {
-	incomplete := func(r Ref) bool { return r.QualifiedID != "" && r.WorkID == "" }
-	if !slices.ContainsFunc(refs, incomplete) {
-		return refs, nil
+	var named, linked []string
+	for _, r := range refs {
+		switch {
+		case r.QualifiedID != "" && r.WorkID == "":
+			named = append(named, r.QualifiedID)
+		case r.QualifiedID == "" && IsUUID(r.WorkID):
+			linked = append(linked, r.WorkID)
+		}
+	}
+	workIDs, err := w.workIDs(ctx, named)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	if len(linked) > 0 && w.Unlinked != nil {
+		unlinked, err := w.Unlinked(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if unlinked {
+			if names, err = each(ctx, linked, w.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	out := slices.Clone(refs)
+	for i, r := range out {
+		switch {
+		case r.WorkID == "":
+			out[i].WorkID = workIDs[r.QualifiedID]
+		case r.QualifiedID == "":
+			out[i].QualifiedID = names[r.WorkID]
+		}
+	}
+	return out, nil
+}
+
+// workIDs are the UUIDs that rows without a readable id have of the items with these qualified ids.
+func (w *IDs) workIDs(ctx context.Context, named []string) (map[string]string, error) {
+	if len(named) == 0 {
+		return nil, nil
 	}
 	if w.Missing != nil {
 		if missing, err := w.Missing(ctx); err != nil || !missing {
-			return refs, err
+			return nil, err
 		}
 	}
+	var mu sync.Mutex
+	unsaid := false
+	ids, err := each(ctx, named, func(ctx context.Context, q string) (string, error) {
+		item, found, err := w.Find(ctx, q)
+		if err == nil && found && item.WorkID == "" {
+			mu.Lock()
+			unsaid = true
+			mu.Unlock()
+		}
+		return item.WorkID, err
+	})
+	if err != nil || !unsaid || w.Unnamed == nil {
+		return ids, err
+	}
+	held, err := w.Unnamed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	among, err := w.Among(ctx, held)
+	if err != nil {
+		return nil, err
+	}
+	for q, id := range ids {
+		if id == "" {
+			ids[q] = among[q]
+		}
+	}
+	return ids, nil
+}
+
+// each asks for every one of refs, once and a few at a time. The first that fails is a LookupError.
+func each(ctx context.Context, refs []string, ask func(context.Context, string) (string, error)) (map[string]string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		failed error
-		ids    = map[string]string{}
+		out    = map[string]string{}
 		slots  = make(chan struct{}, atOnce)
 	)
-	for _, r := range refs {
-		if !incomplete(r) {
+	asked := map[string]bool{}
+	for _, ref := range refs {
+		if asked[ref] {
 			continue
 		}
-		mu.Lock()
-		_, asked := ids[r.QualifiedID]
-		ids[r.QualifiedID] += ""
-		mu.Unlock()
-		if asked {
-			continue
-		}
+		asked[ref] = true
 		slots <- struct{}{}
 		wg.Add(1)
 		go func() {
@@ -189,17 +335,17 @@ func (w *IDs) Refs(ctx context.Context, refs []Ref) ([]Ref, error) {
 			if ctx.Err() != nil {
 				return
 			}
-			id, _, err := w.Find(ctx, r.QualifiedID)
+			said, err := ask(ctx, ref)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				if failed == nil {
-					failed = &LookupError{Ref: r.QualifiedID, Err: err}
+					failed = &LookupError{Ref: ref, Err: err}
 				}
 				cancel()
 				return
 			}
-			ids[r.QualifiedID] = id
+			out[ref] = said
 		}()
 	}
 	wg.Wait()
@@ -208,12 +354,6 @@ func (w *IDs) Refs(ctx context.Context, refs []Ref) ([]Ref, error) {
 	}
 	if failed != nil {
 		return nil, failed
-	}
-	out := slices.Clone(refs)
-	for i, r := range out {
-		if incomplete(r) {
-			out[i].WorkID = ids[r.QualifiedID]
-		}
 	}
 	return out, nil
 }

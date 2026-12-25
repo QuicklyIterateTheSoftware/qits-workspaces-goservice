@@ -97,7 +97,8 @@ func (w ProjectAgents) check() error {
 	return nil
 }
 
-// technicalTokens puts the UUIDs into the tokens of want, which is what they are minted with. The
+// technicalTokens puts the UUIDs into the tokens of want, which is what they are minted with, as far as
+// they are known. The
 // project may name itself by its slug and an item by qits-123: an item that a known agent holds is as it
 // is there, any other is looked up. An item that is of another project, that is not there or that
 // cannot be looked up refuses the whole statement, before anything of it is done.
@@ -112,6 +113,16 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 		ref := strings.TrimSpace(a.Token.Entity)
 		if uuidShaped.MatchString(ref) {
 			a.Token.Entity = strings.ToLower(ref)
+			// A row that has the qualified id alone may be the item's.
+			if slices.ContainsFunc(known, func(row store.AgentWorktree) bool {
+				return row.TokenEntity == nil && row.TokenEntityQualifiedID != nil
+			}) {
+				q, err := s.workIDs.Name(ctx, ref)
+				if err != nil {
+					return itemAway(ref, err)
+				}
+				a.Token.entityQualifiedID = q
+			}
 			continue
 		}
 		if q := workids.Qualified(ref); q != "" {
@@ -136,6 +147,22 @@ func (s *Service) technicalTokens(ctx context.Context, project projectRef, known
 			return badRequest("The agent " + a.Name + " names a work item of another project: " + cut(ref, 100))
 		}
 		a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
+		if item.ID == "" {
+			// A row that has the UUID alone may be the item's. Else it stays unknown, and commissionProject says so.
+			var held []string
+			for _, row := range known {
+				if row.TokenEntity != nil && row.TokenEntityQualifiedID == nil {
+					held = append(held, *row.TokenEntity)
+				}
+			}
+			among, err := s.workIDs.Among(ctx, held)
+			if err != nil {
+				return itemAway(ref, err)
+			}
+			if id := among[workids.Qualified(item.QualifiedID)]; uuidShaped.MatchString(id) {
+				a.Token.Entity = strings.ToLower(id)
+			}
+		}
 	}
 	return nil
 }

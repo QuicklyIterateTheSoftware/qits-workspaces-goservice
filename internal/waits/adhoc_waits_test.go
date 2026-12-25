@@ -35,7 +35,7 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 	if _, err := e.s.Create(ctx, a.ID, Declaration{Label: ptr("its own"), Timeout: &timeout}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.CreateForProjectAgent(ctx, "tok-fox", project, uuid.New(), "qits-77", "qits",
+	if _, err := e.s.CreateForProjectAgent(ctx, "tok-fox", project, ptr(uuid.New()), "qits-77", "qits",
 		Declaration{Label: ptr("by subject"), Timeout: &timeout}); err != nil {
 		t.Fatal(err)
 	}

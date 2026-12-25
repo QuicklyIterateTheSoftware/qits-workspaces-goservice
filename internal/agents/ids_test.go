@@ -37,7 +37,13 @@ func TestAWorkItemHasItsProjectByEitherID(t *testing.T) {
 			t.Errorf("%s: %+v %v %v", project, w, ok, err)
 		}
 	}
-	for _, item = range []string{`{"qualifiedId":"qits-1","projectSlug":"qits"}`, `{"id":"qits-1","qualifiedId":"qits-1","projectSlug":"qits"}`,
+	// The item is known by its qualified id alone, which is no UUID in the field of one.
+	for _, item = range []string{`{"qualifiedId":"qits-1","projectSlug":"qits"}`, `{"id":"qits-1","qualifiedId":"qits-1","projectSlug":"qits"}`} {
+		if w, ok, err := c.WorkItem(t.Context(), "qits-1"); err != nil || !ok || w.ID != "" || w.QualifiedID != "qits-1" || w.ProjectSlug != "qits" {
+			t.Errorf("%s: %+v %v %v", item, w, ok, err)
+		}
+	}
+	for _, item = range []string{`{"projectSlug":"qits"}`, `{"id":" ","qualifiedId":"","projectSlug":"qits"}`, `{"qualifiedId":"qits","projectSlug":"qits"}`,
 		`{"id":"` + idsItem + `","qualifiedId":"qits-1"}`} {
 		if w, ok, err := c.WorkItem(t.Context(), "qits-1"); err == nil || ok {
 			t.Errorf("%s: %+v %v, no error", item, w, ok)

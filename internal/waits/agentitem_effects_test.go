@@ -15,7 +15,7 @@ import (
 func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-item")
-	work := &HeldFor{ID: uuid.New(), QualifiedID: "qits-77"}
+	work := &HeldFor{ID: ptr(uuid.New()), QualifiedID: "qits-77"}
 	declare := func(label, entity string) store.AgentWait {
 		d := decl(label, entityVerified(t, entity), hours(1))
 		d.Work = work
@@ -23,7 +23,7 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 	}
 	w := declare("e-1 verified", "e-1")
 	eq(t, deref(w.WorkQualifiedID), "qits-77")
-	eq(t, *w.WorkID, work.ID)
+	eq(t, *w.WorkID, *work.ID)
 	if len(e.reporter.of(work.ID.String())) != 0 {
 		t.Error("the item was reported as waiting")
 	}
@@ -41,7 +41,7 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 
 	// The cap is per agent, whatever the items.
 	for i := range MaxOpen {
-		work = &HeldFor{ID: uuid.New(), QualifiedID: "qits-" + string(rune('1'+i))}
+		work = &HeldFor{ID: ptr(uuid.New()), QualifiedID: "qits-" + string(rune('1'+i))}
 		declare("x", uuid.NewString())
 	}
 	d := decl("one more", entityVerified(t, "e-9"), nil)

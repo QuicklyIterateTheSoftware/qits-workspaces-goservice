@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -308,13 +309,14 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		RepositoryProject: repoProject, RepositoryName: repoName,
 		ProjectID: &proj.id, ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
 		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
-	if item.ID != "" {
+	if work := item.ref(); !work.IsZero() {
 		in.EntityID = &item.QualifiedID
+		id := cmp.Or(item.ID, work.QualifiedID)
 		switch strings.ToUpper(item.Archetype) {
 		case "TICKET":
-			in.TicketID = &item.ID
+			in.TicketID = &id
 		case "EPIC":
-			in.EpicID = &item.ID
+			in.EpicID = &id
 		}
 	}
 	a, err := s.q.InsertAdhocAgent(ctx, in)
@@ -769,7 +771,7 @@ func (s *Service) adhocWork(ctx context.Context, a store.AgentWorktree) (id, qua
 	if err != nil || len(open) != 1 {
 		return "", ""
 	}
-	return deref(open[0].EntityID), open[0].QualifiedID
+	return cmp.Or(deref(open[0].EntityID), open[0].QualifiedID), open[0].QualifiedID
 }
 
 func (s *Service) adhocByID(ctx context.Context, id uuid.UUID) (AdhocAgent, error) {

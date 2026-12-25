@@ -45,6 +45,7 @@ type Reporter interface {
 
 // WorkItem is what a project agent's wait reads of its item.
 type WorkItem struct {
+	// ID is the item's UUID, "" when qits-projects does not say it (qits-4935).
 	ID          string `json:"id"`
 	QualifiedID string `json:"qualifiedId"`
 	Archetype   string `json:"archetype"`

@@ -257,6 +257,7 @@ func New(s *Service) *Service {
 	s.activity = newActivity(s.Settings.ActivityEndedTTL)
 	s.sink = newSink()
 	s.workIDs.Lookup, s.workIDs.Missing = s.lookUpWork, s.q.AreReadableIDsMissing
+	s.workIDs.Unnamed, s.workIDs.Unlinked = s.q.ListItemsNamedByUUIDAlone, s.q.AreUUIDsMissing
 	s.twins = &twins{s: s, held: map[string]heldTwin{}, slugs: map[string]string{}}
 	s.started = map[uuid.UUID]int64{}
 	s.pendingSince = map[uuid.UUID]time.Time{}
