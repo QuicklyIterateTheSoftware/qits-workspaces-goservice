@@ -475,6 +475,454 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityAssigned",
+            "listener": "qits-workspaces-goservice.StandingAgents",
+            "operationId": "patchWork"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "archetype": "TICKET",
+          "assignedAt": "2026-01-01T00:00:00Z",
+          "changedBy": "dana.weber",
+          "changedByName": "dana.weber",
+          "claimed": false,
+          "entityId": "00000000-0000-4000-8000-000000000002",
+          "neededBy": [
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          "neededByQualifiedIds": [
+            "contract-00000001-2"
+          ],
+          "number": 1,
+          "previousAssignee": "developer",
+          "previousAssigneeId": "00000000-0000-4000-8000-000000000004",
+          "previousAssigneeType": "AGENT",
+          "projectId": "contract-00000001",
+          "qualifiedId": "contract-00000001-1",
+          "status": "IMPLEMENTING",
+          "title": "Shared work-id renderer"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityAssigned published by patchWork to qits-workspaces-goservice.StandingAgents",
+      "matchingRules": {
+        "body": {
+          "$.archetype": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.assignedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.changedBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedByName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.neededBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.neededBy[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.number": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.previousAssignee": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.previousAssigneeId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.previousAssigneeType": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.status": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.title": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityAssigned",
+            "listener": "qits-workspaces-goservice.StandingAgents",
+            "operationId": "putWork"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "archetype": "TICKET",
+          "assignedAt": "2026-01-01T00:00:00Z",
+          "assignee": "dana.weber",
+          "assigneeId": "00000000-0000-4000-8000-000000000004",
+          "assigneeType": "USER",
+          "changedBy": "dana.weber",
+          "changedByName": "dana.weber",
+          "claimed": true,
+          "entityId": "00000000-0000-4000-8000-000000000002",
+          "neededBy": [
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          "neededByQualifiedIds": [
+            "contract-00000001-2"
+          ],
+          "number": 1,
+          "previousAssignee": "developer",
+          "previousAssigneeId": "00000000-0000-4000-8000-000000000005",
+          "previousAssigneeType": "AGENT",
+          "projectId": "contract-00000001",
+          "qualifiedId": "contract-00000001-1",
+          "status": "IMPLEMENTING",
+          "title": "Shared work-id renderer"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityAssigned published by putWork to qits-workspaces-goservice.StandingAgents",
+      "matchingRules": {
+        "body": {
+          "$.archetype": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.assignedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.assignee": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.assigneeId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.assigneeType": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedByName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.claimed": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.neededBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.neededBy[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.number": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.previousAssignee": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.previousAssigneeId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.previousAssigneeType": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.status": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.title": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
             "operationId": "getWork"
@@ -627,6 +1075,645 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityBlockChanged",
+            "listener": "qits-workspaces-goservice.StandingAgents",
+            "operationId": "setWorkBlocked"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "blocked": true,
+          "changedBy": "dana.weber",
+          "changedByName": "dana.weber",
+          "createdBy": "contract-seeder",
+          "entityId": "00000000-0000-4000-8000-000000000002",
+          "neededBy": [
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          "neededByQualifiedIds": [
+            "contract-00000001-2"
+          ],
+          "number": 1,
+          "projectId": "contract-00000001",
+          "qualifiedId": "contract-00000001-1",
+          "reason": "Waiting for the design of the hover card."
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityBlockChanged published by setWorkBlocked to qits-workspaces-goservice.StandingAgents",
+      "matchingRules": {
+        "body": {
+          "$.blocked": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedByName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.createdBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.neededBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.neededBy[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.number": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.reason": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityCommented",
+            "listener": "qits-workspaces-goservice.DeskMentions",
+            "operationId": "addWorkComment"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "commentedAt": "2026-01-01T00:00:00Z",
+          "entityId": "00000000-0000-4000-8000-000000000002",
+          "mentions": [
+            "developer",
+            "developer"
+          ],
+          "qualifiedId": "contract-00000001-1"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityCommented published by addWorkComment to qits-workspaces-goservice.DeskMentions",
+      "matchingRules": {
+        "body": {
+          "$.commentedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.mentions": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 2,
+                "min": 2
+              }
+            ]
+          },
+          "$.mentions[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              },
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityCommented",
+            "listener": "qits-workspaces-goservice.StandingAgents",
+            "operationId": "addWorkComment"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "author": "00000000-0000-4000-8000-000000000005",
+          "authorAgentOf": "contract-00000001-2",
+          "authorName": "tok-workspace-agent-contract",
+          "changedBy": "tok-workspace-agent-contract",
+          "entityId": "00000000-0000-4000-8000-000000000002",
+          "mentions": [
+            "developer",
+            "developer"
+          ],
+          "neededBy": [
+            "00000000-0000-4000-8000-000000000003"
+          ],
+          "neededByQualifiedIds": [
+            "contract-00000001-2"
+          ],
+          "number": 1,
+          "projectId": "contract-00000001",
+          "qualifiedId": "contract-00000001-1",
+          "rootEntityId": "00000000-0000-4000-8000-000000000002",
+          "rootQualifiedId": "contract-00000001-1"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityCommented published by addWorkComment to qits-workspaces-goservice.StandingAgents",
+      "matchingRules": {
+        "body": {
+          "$.author": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.authorAgentOf": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.authorName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.changedBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.mentions": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 2,
+                "min": 2
+              }
+            ]
+          },
+          "$.mentions[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              },
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.neededBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.neededByQualifiedIds[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.neededBy[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.number": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.rootEntityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.rootQualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-projects-goservice",
+            "event": "EntityTransitioned",
+            "listener": "qits-workspaces-goservice.StandingAgents",
+            "operationId": "setWorkStatus"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "entities": [
+            {
+              "changedBy": "dana.weber",
+              "changedByName": "dana.weber",
+              "entityId": "00000000-0000-4000-8000-000000000002",
+              "neededBy": [
+                "00000000-0000-4000-8000-000000000003"
+              ],
+              "neededByQualifiedIds": [
+                "contract-00000001-2"
+              ],
+              "number": 1,
+              "qualifiedId": "contract-00000001-1",
+              "status": "IMPLEMENTED",
+              "statusBefore": "IMPLEMENTING"
+            }
+          ],
+          "transitionedAt": "2026-01-01T00:00:00Z"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "EntityTransitioned published by setWorkStatus to qits-workspaces-goservice.StandingAgents",
+      "matchingRules": {
+        "body": {
+          "$.entities": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.entities[*].changedBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entities[*].changedByName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entities[*].entityId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.entities[*].neededBy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.entities[*].neededByQualifiedIds": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.entities[*].neededByQualifiedIds[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entities[*].neededBy[*]": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.entities[*].number": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.entities[*].qualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entities[*].status": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.entities[*].statusBefore": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.transitionedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
     },
     {
       "comments": {

@@ -1,0 +1,289 @@
+{
+  "consumer": {
+    "name": "qits-workspaces-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-system-goservice",
+            "event": "TargetLeaseChanged",
+            "listener": "qits-workspaces-goservice.TargetLeaseEvents",
+            "scenario": "lease-exited"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "detail": "its container was killed",
+          "exitCode": 137,
+          "leaseId": "00000000-0000-4000-8000-000000000002",
+          "oomKills": 1,
+          "oomScope": "LEASE",
+          "ownerApp": "qits-workspaces-goservice",
+          "ownerRef": "17",
+          "slotType": "WORKSPACE",
+          "state": "EXITED",
+          "targetId": "00000000-0000-4000-8000-000000000003"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "TargetLeaseChanged published by lease-exited to qits-workspaces-goservice.TargetLeaseEvents",
+      "matchingRules": {
+        "body": {
+          "$.detail": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.exitCode": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.leaseId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.oomKills": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.oomScope": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.ownerRef": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.state": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.targetId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario lease-exited"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-system-goservice",
+            "event": "TargetLeaseChanged",
+            "listener": "qits-workspaces-goservice.TargetLeaseEvents",
+            "operationId": "reportLease"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "host": "laptop",
+          "leaseId": "00000000-0000-4000-8000-000000000002",
+          "ownerApp": "qits-workspaces-goservice",
+          "ownerRef": "17",
+          "slotType": "ADHOC",
+          "state": "RUNNING"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "TargetLeaseChanged published by reportLease to qits-workspaces-goservice.TargetLeaseEvents",
+      "matchingRules": {
+        "body": {
+          "$.host": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.leaseId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.ownerRef": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.state": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a claimed adhoc lease of the caller",
+          "params": {
+            "authorization": "Bearer qits_tok_contract-holder",
+            "leaseId": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-system-goservice",
+            "event": "TargetLoginChanged",
+            "listener": "qits-workspaces-goservice.TargetLoginEvents",
+            "scenario": "login-lost"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "agy": "UNKNOWN",
+          "checkedAt": "2026-01-01T00:00:00Z",
+          "claude": "ABSENT",
+          "kimi": "ABSENT",
+          "targetId": "00000000-0000-4000-8000-000000000002",
+          "targetName": "lab"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "TargetLoginChanged published by login-lost to qits-workspaces-goservice.TargetLoginEvents",
+      "matchingRules": {
+        "body": {
+          "$.agy": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.checkedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.claude": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.kimi": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.targetId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.targetName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario login-lost"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-system-goservice"
+  }
+}
