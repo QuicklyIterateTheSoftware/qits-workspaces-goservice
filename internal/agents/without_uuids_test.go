@@ -95,12 +95,18 @@ func TestAStatementByEitherFormKeepsEveryRow(t *testing.T) {
 	}
 }
 
-// A project agent whose row has no UUID gets the token it had: its claims still name the UUIDs.
+// A project agent whose row has no UUID gets the token it had: its claims name the project's UUID, and the
+// item by its qualified id.
 func TestATokenOfARowWithoutUUIDsNamesTheSame(t *testing.T) {
 	e := newEnv(t)
 	e.projects.items["qits-9"] = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}
 	e.wantedUp(wantDesk(), wantRoom())
 	first := slices.Clone(e.tokens.projectAsks)
+	for _, ask := range first {
+		if ask[0] == "refinement" {
+			ask[3] = "qits-9" // the statement named it by the UUID alone
+		}
+	}
 	e.exec(`update agent_worktree set token_entity_qualified_id = 'qits-9' where token_kind = 'refinement'`)
 	e.exec(forms["the version after, without UUIDs"])
 	for _, a := range e.rows() {

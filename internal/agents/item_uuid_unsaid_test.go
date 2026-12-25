@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -198,44 +197,36 @@ func (o oneAway) WorkItem(ctx context.Context, ref string) (agents.WorkItem, boo
 	return o.Projects.WorkItem(ctx, ref)
 }
 
-// A new session's token names the item by its UUID, which qits-projects compares. Without it no token is asked
-// for and the session does not start; it does once the UUID is said.
-func TestARefinementSessionWithoutItsItemsUUIDDoesNotStart(t *testing.T) {
-	e := newEnv(t)
-	e.projects.set(func(f *fakeProjects) {
-		f.items["qits-9"], f.byEither, f.noUUIDs = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}, true, true
-	})
-	room := wantRoom()
-	room.Token.Entity = "qits-9"
-	got, _ := e.wantedUp(wantDesk(), room)
-	starts := func() (n int) {
+// A session's token names the item by its qualified id, whether qits-projects says the UUID or not, and the
+// session starts with it.
+func TestARefinementSessionsTokenNamesTheQualifiedID(t *testing.T) {
+	for _, unsaid := range []bool{true, false} {
+		e := newEnv(t)
+		e.projects.set(func(f *fakeProjects) {
+			f.items["qits-9"], f.byEither, f.noUUIDs = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}, true, unsaid
+		})
+		room := wantRoom()
+		room.Token.Entity = "qits-9"
+		e.wantedUp(wantDesk(), room)
+		view := e.want(wantDesk(), room)["refinement-qits-9"]
+		starts := 0
 		for _, s := range e.daemon.starts() {
-			if strings.Contains(fmt.Sprint(s.body), got["refinement-qits-9"].AgentID) {
-				n++
+			if strings.Contains(fmt.Sprint(s.body), view.AgentID) {
+				starts++
 			}
 		}
-		return n
-	}
-	view := e.want(wantDesk(), room)["refinement-qits-9"]
-	if !strings.Contains(deref(view.StartRefusal), "does not say the UUID") || view.TokenSubject != nil || starts() != 0 {
-		t.Errorf("the session: %q, token %q, %d starts", deref(view.StartRefusal), deref(view.TokenSubject), starts())
-	}
-	for _, ask := range e.tokens.projectAsks {
-		if ask[0] == "refinement" {
-			t.Errorf("a token was asked for with %q", ask)
+		if view.StartRefusal != nil || view.TokenSubject == nil || starts != 1 {
+			t.Errorf("UUID unsaid %v: the session: %q, token %q, %d starts", unsaid, deref(view.StartRefusal), deref(view.TokenSubject), starts)
 		}
-	}
-	if desk := e.want(wantDesk(), room)["desk"]; desk.TokenSubject == nil || desk.StartRefusal != nil {
-		t.Errorf("the desk is held up: %+v", desk)
-	}
-	e.projects.set(func(f *fakeProjects) { f.noUUIDs = false })
-	e.pass()
-	view = e.want(wantDesk(), room)["refinement-qits-9"]
-	if view.StartRefusal != nil || starts() != 1 {
-		t.Errorf("the session: %q, %d starts", deref(view.StartRefusal), starts())
-	}
-	if last := e.tokens.projectAsks[len(e.tokens.projectAsks)-1]; !slices.Equal(last, []string{"refinement", "7", projectID, roomItem}) {
-		t.Errorf("its token was asked for with %q", last)
+		var asked [][]string
+		for _, ask := range e.tokens.projectAsks {
+			if ask[0] == "refinement" {
+				asked = append(asked, ask)
+			}
+		}
+		if !sameAsks(asked, [][]string{{"refinement", "7", projectID, "qits-9"}}) {
+			t.Errorf("UUID unsaid %v: its token was asked for with %q", unsaid, asked)
+		}
 	}
 }
 
