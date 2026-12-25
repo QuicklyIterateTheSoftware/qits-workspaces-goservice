@@ -78,11 +78,23 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 	if branch == main {
 		return Dispatch{}, badRequest("'" + branch + "' is the repository's default branch; an agent never works on it.")
 	}
-	entityID, unverified := s.qualifiedID(ctx, workID, trimmed(r.EntityID))
+	entityID, away, unverified := s.qualifiedID(ctx, workID, trimmed(r.EntityID))
 	if _, refused := lifecycle.AsRefusal(unverified); refused {
 		return Dispatch{}, unverified
 	}
 	work := workids.RefOf(workID, deref(entityID))
+	if s.Projects != nil && unverified == nil {
+		// An agent whose row has only the item's other id is the item's too.
+		if both, err := s.workIDs.Refs(ctx, []workids.Ref{work}); err != nil {
+			unverified = err
+		} else {
+			work = both[0]
+		}
+	}
+	stored := entityID // qits-projects' answer, or nil for the background pass (qits-4935)
+	if q := workids.Qualified(workID); away && q != "" {
+		stored = &q // which finds the agent whichever id the next dispatch has
+	}
 	if found, ok, err := s.activeOrRevived(ctx, work, branch, repo.Ref()); err != nil || ok {
 		if err != nil {
 			return Dispatch{}, err
@@ -110,7 +122,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
 		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx),
-		WorkQualifiedID: entityID}) // qits-projects' answer, or nil for the background pass (qits-4935)
+		WorkQualifiedID: stored})
 	if err != nil {
 		found, ok, again := s.activeOrRevived(ctx, work, branch, repo.Ref())
 		if _, refused := lifecycle.AsRefusal(again); refused {
@@ -144,28 +156,28 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 // qualifiedID is the qualified id qits-projects gives the work item. A
 // dispatch that names another one is refused: its agent would pass as the
 // other item's. One for an item qits-projects does not know is left out, and
-// one that cannot be checked is an error.
-func (s *Service) qualifiedID(ctx context.Context, workID string, given *string) (*string, error) {
+// one that cannot be checked is an error, unless no agent can be missed by it: then it is away.
+func (s *Service) qualifiedID(ctx context.Context, workID string, given *string) (qualified *string, away bool, _ error) {
 	if s.Projects == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	item, found, err := s.Projects.WorkItem(ctx, workID)
 	if err != nil {
 		if given == nil {
 			// The item may have an agent that only its qualified id finds: not a second one for it.
 			if missing, unread := s.q.AreWorkIDsMissing(ctx); unread == nil && !missing {
-				return nil, nil
+				return nil, true, nil
 			}
 		}
-		return nil, err
+		return nil, false, err
 	}
 	if !found || item.QualifiedID == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	if given != nil && !strings.EqualFold(*given, item.QualifiedID) {
-		return nil, badRequest("Work item " + cut(workID, 64) + " is " + item.QualifiedID + ", not " + cut(*given, 200) + ".")
+		return nil, false, badRequest("Work item " + cut(workID, 64) + " is " + item.QualifiedID + ", not " + cut(*given, 200) + ".")
 	}
-	return &item.QualifiedID, nil
+	return &item.QualifiedID, false, nil
 }
 
 func causation(ctx context.Context) *uuid.UUID { return nil }
@@ -246,7 +258,7 @@ type foundAgent struct {
 // not revived. Java answers either: a caller bound to the repository's
 // project would reach another project's agent through its work id.
 func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch string, repository store.Repository) (foundAgent, bool, error) {
-	workID := work.WorkID
+	workID := cmp.Or(work.WorkID, work.QualifiedID)
 	active, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
 	if err == nil {
 		if !active.Repository().Is(repository) {

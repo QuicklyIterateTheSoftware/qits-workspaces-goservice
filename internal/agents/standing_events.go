@@ -514,8 +514,8 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 	if count > 0 {
 		return false, "", nil
 	}
-	// The claim is stored with the item's UUID too.
-	entityID, found, err := s.workIDs.Find(ctx, cmp.Or(item.WorkID, item.QualifiedID))
+	// The claim is stored with the item's UUID too, where qits-projects says it.
+	stored, found, err := s.workIDs.Find(ctx, cmp.Or(item.WorkID, item.QualifiedID))
 	if err != nil {
 		return false, "", err
 	}
@@ -535,7 +535,7 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 	_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 		ID:          uuid.Must(uuid.NewV7()),
 		AgentID:     agent.ID,
-		EntityID:    &entityID,
+		EntityID:    trimmed(&stored.WorkID),
 		QualifiedID: qid,
 		Archetype:   arch,
 		Title:       e.Title,

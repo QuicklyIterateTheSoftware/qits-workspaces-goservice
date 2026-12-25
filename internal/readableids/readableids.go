@@ -289,7 +289,7 @@ func (f *Filler) ask(ctx context.Context, item string) (string, error) {
 	switch {
 	case err != nil || !found:
 		q = ""
-	case workids.IsUUID(item) && !strings.EqualFold(w.ID, item):
+	case workids.IsUUID(item) && w.ID != "" && !strings.EqualFold(w.ID, item): // it may be missing
 		err = fmt.Errorf("qits-projects answered another work item for %s", item)
 	case q == "" || workids.IsUUID(q):
 		err = fmt.Errorf("qits-projects answered the work item %s without its qualified id", item)

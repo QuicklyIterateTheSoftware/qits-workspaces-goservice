@@ -18,6 +18,7 @@ import (
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The HTTP clients of the ports: qits-projects, qits-release and qits-events,
@@ -113,9 +114,18 @@ type workItemAnswer struct {
 	ProjectSlug string `json:"projectSlug"`
 }
 
-// noID tells whether the answer lacks the item's UUID. It is then no "not
-// found": the item is there, and the waits cannot be held for it.
-func (w *workItemAnswer) noID() bool { return w == nil || w.ID == "" || w.ID == w.QualifiedID }
+// noID tells whether the answer names no item. It is then no "not found": the
+// item is there, and the waits cannot be held for it. The item is known by its
+// qualified id, and the UUID may be missing (qits-4935): ID is then "".
+func (w *workItemAnswer) noID() bool {
+	if w == nil {
+		return true
+	}
+	if w.ID == w.QualifiedID && !uuidShaped.MatchString(w.ID) {
+		w.ID = ""
+	}
+	return workids.RefOf(w.ID, w.QualifiedID).IsZero()
+}
 
 // The codes qits-projects and qits-release name a missing subject with
 // (qits-4385). Versions before it send only the sentence.
@@ -161,8 +171,8 @@ func (c *ProjectsClient) work(ctx context.Context, ref string) (int, *workItemAn
 }
 
 // FindWorkItem is Java HttpWorkItemLookup: a 404 that names the item as
-// missing is not found. An answer without the UUIDs of the item and of its
-// project is an error.
+// missing is not found. An answer without both ids of the item, or without its
+// project, is an error.
 func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem, bool, error) {
 	status, w, err := c.work(ctx, ref)
 	if err != nil {
@@ -174,7 +184,7 @@ func (c *ProjectsClient) FindWorkItem(ctx context.Context, ref string) (WorkItem
 	case status != http.StatusOK:
 		return WorkItem{}, false, fmt.Errorf("qits-projects answered %d for the work item %s.", status, ref)
 	case w.noID():
-		return WorkItem{}, false, fmt.Errorf("qits-projects answered the work item %s without its technical id", ref)
+		return WorkItem{}, false, fmt.Errorf("qits-projects answered the work item %s without its ids", ref)
 	}
 	project, err := c.projectID(ctx, w.ProjectID, w.ProjectSlug)
 	if err != nil {

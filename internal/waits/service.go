@@ -24,6 +24,7 @@
 package waits
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"hash/fnv"
@@ -157,7 +158,8 @@ type heldName struct {
 // New is a Service over its parts.
 func New(s *Service) *Service {
 	s.q = store.New(s.DB)
-	s.workIDs.Lookup = s.lookUpWork
+	s.workIDs.Lookup, s.workIDs.Unlinked = s.lookUpWork, s.q.AreWaitItemUUIDsMissing
+	s.workIDs.Missing = func(context.Context) (bool, error) { return false, nil } // a wait on an item has its qualified id
 	s.names = map[string]bool{}
 	s.retryAfter = map[uuid.UUID]time.Time{}
 	s.announcing = map[uuid.UUID]bool{}
@@ -244,9 +246,10 @@ type Declaration struct {
 	join *branchJoin
 }
 
-// HeldFor is the work item a wait is held for, by both its ids.
+// HeldFor is the work item a wait is held for, by both its ids. ID is nil when
+// qits-projects does not say the UUID.
 type HeldFor struct {
-	ID          uuid.UUID
+	ID          *uuid.UUID
 	QualifiedID string
 }
 
@@ -402,7 +405,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 		if d.Work != nil {
 			// It tells what the wait is for. It says nothing to qits-projects: the queries that cap,
 			// relay and end the waits of an item take a project agent's only.
-			p.WorkID, p.WorkQualifiedID = &d.Work.ID, &d.Work.QualifiedID
+			p.WorkID, p.WorkQualifiedID = d.Work.ID, &d.Work.QualifiedID
 		}
 		// The agent waits, even when an admin declares for it (qits-1759).
 		p.WaiterSubject = row.CommissionedTokenSubject
@@ -532,9 +535,9 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 	case !strings.EqualFold(projectID, item.ProjectID):
 		return nil, badRequest("Work item " + ref + " is not of the project of agent " + agentID.String() + ".")
 	}
-	id, err := uuid.Parse(item.ID)
-	if err != nil || item.QualifiedID == "" {
-		return nil, errors.New("qits-projects named work item " + ref + " by '" + item.ID + "' and '" + item.QualifiedID + "'")
+	id, err := item.uuid()
+	if err != nil {
+		return nil, err
 	}
 	return &HeldFor{ID: id, QualifiedID: item.QualifiedID}, nil
 }
@@ -739,16 +742,26 @@ func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UU
 		return WorkItem{}, badRequest("Work item " + ref + " is a " + item.Archetype +
 			"; a project agent's wait is held for an EPIC or a TICKET.")
 	}
-	if item.ID == "" || item.QualifiedID == "" {
+	if item.QualifiedID == "" {
 		return WorkItem{}, errors.New("qits-projects named no id for work item " + ref)
 	}
 	return item, nil
 }
 
+// uuid is the item's UUID, nil when qits-projects did not say it. A wait names
+// its item by the qualified id, so one without that is an error.
+func (w WorkItem) uuid() (*uuid.UUID, error) {
+	id := uuidPtr(w.ID)
+	if w.QualifiedID == "" || w.ID != "" && id == nil {
+		return nil, errors.New("qits-projects named a work item by '" + w.ID + "' and '" + w.QualifiedID + "'")
+	}
+	return id, nil
+}
+
 // CreateForProjectAgent declares a wait for a project's long-running agent,
 // held for one work item. projectSlug may be "": then the one this service holds counts, or the
-// background pass finds it.
-func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID, workID uuid.UUID,
+// background pass finds it. workID is nil when the item's UUID is not known.
+func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID uuid.UUID, workID *uuid.UUID,
 	workQualifiedID, projectSlug string, d Declaration) (store.AgentWait, error) {
 	declaredAt := micros(s.now())
 	label, err := validated(d, declaredAt)
@@ -765,9 +778,11 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		projectSlug = held.slug
 	}
 	err = s.tx(ctx, func(q *store.Queries) error {
-		// Always in this order: the version before takes the first alone.
-		if err := q.LockProjectAgent(ctx, store.LockProjectAgentParams{Subject: subject, WorkID: workID}); err != nil {
-			return err
+		// Always in this order. The second is every version's since qits-4935; those before take the first alone.
+		if workID != nil {
+			if err := q.LockProjectAgent(ctx, store.LockProjectAgentParams{Subject: subject, WorkID: *workID}); err != nil {
+				return err
+			}
 		}
 		if err := q.LockProjectAgentByItem(ctx, store.LockProjectAgentByItemParams{Subject: subject, QualifiedID: workQualifiedID}); err != nil {
 			return err
@@ -782,7 +797,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		}
 		p := insertParams(id, label, d, parsed, declaredAt)
 		p.ProjectAgentSubject, p.ProjectAgentProjectID = &subject, &projectID
-		p.WorkID, p.WorkQualifiedID, p.ProjectSlug = &workID, &workQualifiedID, optional(projectSlug)
+		p.WorkID, p.WorkQualifiedID, p.ProjectSlug = workID, &workQualifiedID, optional(projectSlug)
 		p.WaiterSubject = &subject
 		if _, err = q.InsertWait(ctx, p); err != nil {
 			return err
@@ -798,7 +813,7 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		s.resolveSubject(ctx, id, micros(s.now()))
 	}
 	if s.isOpen(ctx, id) {
-		s.relayItem(ctx, workQualifiedID, workID.String(), CauseWait)
+		s.relayItem(ctx, workQualifiedID, cmp.Or(idOrNone(workID), workQualifiedID), CauseWait)
 		s.catchUp(ctx, id, d.Selection, declaredAt, d.join)
 	}
 	return s.GetForProjectAgent(ctx, subject, projectID, id)

@@ -6,6 +6,7 @@ package waits
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -28,7 +29,17 @@ var itemEvents = map[string]func(it item, rest string) string{
 func knows(items ...item) *memberItems {
 	m := &memberItems{items: map[string]WorkItem{}}
 	for _, it := range items {
-		m.items[it.qid] = WorkItem{ID: it.id.String(), QualifiedID: it.qid, Archetype: "TICKET", ProjectID: uuid.NewString()}
+		w := WorkItem{ID: it.id.String(), QualifiedID: it.qid, Archetype: "TICKET", ProjectID: uuid.NewString()}
+		m.items[it.qid], m.items[it.id.String()] = w, w
+	}
+	return m
+}
+
+// withoutUUIDs is a qits-projects that takes either id and answers none of the UUIDs of items.
+func withoutUUIDs(m *memberItems) *memberItems {
+	for ref, w := range m.items {
+		w.ID = ""
+		m.items[ref] = w
 	}
 	return m
 }
@@ -36,13 +47,13 @@ func knows(items ...item) *memberItems {
 func TestAWaitIsClosedByAnEventThatNamesItsItemByTheOtherID(t *testing.T) {
 	it, other := newItem("7"), item{uuid.New(), "ledger-7"}
 	for named, event := range itemEvents {
-		for _, declared := range []string{it.id.String(), it.qid} {
-			if named == "by its id" && declared == it.qid {
-				continue // as before: such an event says nothing of the qualified id
-			}
-			t.Run(declared+" and an event "+named, func(t *testing.T) {
+		for i, declared := range []string{it.id.String(), it.qid, it.id.String(), it.qid} {
+			t.Run(fmt.Sprintf("%s and an event %s, the UUID answered: %v", declared, named, i < 2), func(t *testing.T) {
 				e := newEnv(t)
 				e.s.WorkItems = knows(it, other)
+				if i >= 2 {
+					e.s.WorkItems = withoutUUIDs(knows(it, other))
+				}
 				id := e.agent("w-ids")
 				moved := must(e.s.Create(e.ctx(), id, decl("moved", entityVerified(t, declared), nil)))(t)
 				said := must(e.s.Create(e.ctx(), id, decl("said", sel(t, EntityCommented, group(exact("entityId", declared))), nil)))(t)

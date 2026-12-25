@@ -39,7 +39,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	// Create a project-agent timer wait and let Sweep expire it.
 	workID := uuid.New()
 	timeout := fromDuration(10 * time.Second)
-	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, workID, "qits-77", "qits",
+	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, &workID, "qits-77", "qits",
 		Declaration{Label: ptr("check back"), Timeout: &timeout})
 	if err != nil {
 		t.Fatalf("CreateForProjectAgent: %v", err)
@@ -72,7 +72,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, workID, "qits-77", "qits", decl)
+	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, &workID, "qits-77", "qits", decl)
 	if err != nil {
 		t.Fatalf("CreateForProjectAgent preset: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -38,8 +39,9 @@ const blockReason = "Its workspace did not come up 3 times in a row with the sam
 // qits-release (releasePact).
 func projectsPact(t *testing.T) contracts.ConsumerPact {
 	projects := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
-	// projectId is not read when it is not there: the project is known by its slug (qits-4935).
-	work := []string{"id", "qualifiedId", "status", "archetype", "projectSlug"}
+	// id and projectId are not read when they are not there: the item is known by its qualified id and the
+	// project by its slug (qits-4935).
+	work := []string{"qualifiedId", "status", "archetype", "projectSlug"}
 	reported := func(trigger contracts.Trigger, client string, w waitingBody, call func(ctx context.Context, base, workID string) error) contracts.GoldenRow {
 		body, err := json.Marshal(w)
 		if err != nil {
@@ -84,7 +86,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			Client: agentsProjects, Consumes: work,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
-				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ID == "" || w.ProjectSlug == "") {
+				if err == nil && (!ok || w.QualifiedID != op.Params["qualifiedId"] || w.ProjectSlug == "") {
 					err = fmt.Errorf("the work item reads %+v", w)
 				}
 				return err
@@ -177,6 +179,20 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		// The work a named agent holds, which its claims are settled by. It is read by the agent's id
+		// (?assigneeId=) too: no state of qits-projects gives that id as a parameter, so that has no row.
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("StandingAgents.reconcile"), State: "work a long-running agent holds",
+			OperationID: "listProjectWork", Client: agentsProjects, Query: map[string]string{"assignee": "developer"},
+			Consumes: []string{"entities[].qualifiedId", "entities[].status", "entities[].archetype", "entities[].title",
+				"entities[].assignee", "entities[].assigneeType", "entities[].assigneeId"},
+			AnyLength: []string{"entities"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				held, err := (&agents.ProjectsClient{URL: onlyByName(t, base)}).ListAssignedWork(ctx, op.Params["projectId"], developerID, "developer")
+				if err == nil && (len(held) != 1 || held[0].QualifiedID == "" || held[0].Status == "" || held[0].Archetype == "" || held[0].Title == "") {
+					err = fmt.Errorf("the assigned work reads %+v", held)
+				}
+				return err
+			}},
 		// The one read of a project's id: the token's claim and the lease name a project by it (qits-4964).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "two projects exist", OperationID: "listProjects",
 			Variant: "(the UUID for a token and a lease)", Client: agentsProjects,
@@ -214,7 +230,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		contracts.GoldenRow{Trigger: waitCreated, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(a wait's subject)",
-			Client: waitsProjects, Consumes: []string{"id", "qualifiedId", "status", "updatedAt"},
+			Client: waitsProjects, Consumes: []string{"qualifiedId", "status", "updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ProjectsURL: base}).Resolve(ctx, apigen.WaitSubjectKindWorkItem.String(), op.Params["qualifiedId"])
 				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["qualifiedId"] || r.State == "" || r.StateAt == nil) {
@@ -249,6 +265,28 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 					SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("ci-run 7")})
 			}),
 	)
+}
+
+// developerID is the id the recording gives the agent "developer".
+var developerID = uuid.MustParse("00000000-0000-4000-8000-000000000003")
+
+// onlyByName is a front of the mock qits-projects at base that answers the list by an agent's id with no
+// items, and passes every other request on: one call reads both lists, and a row is one request.
+func onlyByName(t *testing.T, base string) string {
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("assigneeId") {
+			_, _ = w.Write([]byte(`{"entities":[]}`))
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // waitingBody is the agent-waiting report as this service sends it (agents.Waiting, waits.Waiting).

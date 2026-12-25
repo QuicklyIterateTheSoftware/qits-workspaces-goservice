@@ -412,8 +412,12 @@ func TestAWorkItemIsFoundAndA404IsNone(t *testing.T) {
 			t.Fatal(ref, item, ok, err)
 		}
 	}
+	// It is known by its qualified id alone (qits-4935).
+	if item, ok, err := c.FindWorkItem(t.Context(), "renamed"); err != nil || !ok || item.ID != "" || item.QualifiedID != "qits-6" {
+		t.Fatal(item, ok, err)
+	}
 	// An item that is there, but whose ids cannot be told, is an error and not "no such item".
-	for _, ref := range []string{"no-id", "renamed", "homeless", "unlisted"} {
+	for _, ref := range []string{"no-id", "homeless", "unlisted"} {
 		if _, ok, err := c.FindWorkItem(t.Context(), ref); ok || err == nil {
 			t.Fatal(ref, ok, err)
 		}

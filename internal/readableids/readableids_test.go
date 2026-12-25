@@ -33,6 +33,7 @@ type projects struct {
 	names map[string]string
 	fails map[string]bool
 	down  bool
+	ids   map[string]string // what is answered for the UUID, in place of the one asked for
 	asked []string
 	slugs []string // the projects asked for
 	// answering, when set, runs before each answer.
@@ -52,6 +53,9 @@ func (p *projects) WorkItem(_ context.Context, ref string) (agents.WorkItem, boo
 	q, ok := p.names[ref]
 	if !ok {
 		return agents.WorkItem{}, false, nil
+	}
+	if id, ok := p.ids[ref]; ok {
+		return agents.WorkItem{ID: id, QualifiedID: q, ProjectSlug: "qits"}, true, nil
 	}
 	return agents.WorkItem{ID: ref, QualifiedID: q, ProjectID: project}, true, nil
 }
@@ -211,6 +215,17 @@ func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 	if n := strings.Count(e.log.String(), "does not know"); n != 1 {
 		t.Errorf("the unknown item was logged %d times:\n%s", n, &e.log)
 	}
+}
+
+// An answer need not say the UUID; one that says another is another item's.
+func TestAnAnswerWithoutTheUUIDFillsARow(t *testing.T) {
+	e := newEnv(t)
+	unsaid, other := e.agent(item(1), "ACTIVE"), e.agent(item(2), "ACTIVE")
+	e.p.names[item(1)], e.p.names[item(2)] = "qits-1", "qits-2"
+	e.p.ids = map[string]string{item(1): "", item(2): item(3)}
+	e.pass(e.filler())
+	e.want("agent_worktree", "work_qualified_id", unsaid, "qits-1")
+	e.want("agent_worktree", "work_qualified_id", other, "")
 }
 
 // Living agents come first, a batch is bounded, and a process that starts half way goes on with the rest.

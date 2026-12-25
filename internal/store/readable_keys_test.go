@@ -266,3 +266,74 @@ func TestTheReadableKeysMigrateADatabaseThatViolatesThem(t *testing.T) {
 		})
 	}
 }
+
+// Which rows have one id of their item alone, and which UUIDs stand for an unnamed item (qits-4935).
+func TestWhichRowsHaveOneIDOfTheirItem(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := pool.Exec(ctx, sql, args...)
+		must(t, sql, err)
+	}
+	want := func(what string, unnamed, unlinked, dispatchable bool, items ...string) {
+		t.Helper()
+		missing, err := q.AreReadableIDsMissing(ctx)
+		must(t, "missing", err)
+		bare, err := q.AreUUIDsMissing(ctx)
+		must(t, "uuids", err)
+		work, err := q.AreWorkIDsMissing(ctx)
+		must(t, "work ids", err)
+		list, err := q.ListItemsNamedByUUIDAlone(ctx)
+		must(t, "list", err)
+		if missing != unnamed || bare != unlinked || work != dispatchable || !slices.Equal(list, items) {
+			t.Errorf("%s: %v %v %v %q, want %v %v %v %q", what, missing, bare, work, list, unnamed, unlinked, dispatchable, items)
+		}
+	}
+	want("no rows", false, false, false)
+	a := newAgent(t, q, itemOne, 1)
+	want("an agent with the UUID", true, false, false, itemOne)
+	exec(`update agent_worktree set work_qualified_id = 'qits-1'`)
+	want("with both", false, false, false)
+	exec(`update agent_worktree set work_id = null`)
+	want("with the qualified id", false, true, true)
+	exec(`update agent_worktree set work_id = 'qits-1'`)
+	want("in the UUID's place", false, true, true)
+	exec(`update agent_worktree set work_id = $1`, itemOne)
+
+	room, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"), ProjectSlug: ptr("qits"),
+		AgentName: ptr("room"), Surface: ptr("s"), TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntity: ptr(itemTwo),
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
+	must(t, "room", err)
+	want("a session with the UUID", true, false, false, itemTwo)
+	exec(`update agent_worktree set token_entity = null, token_entity_qualified_id = 'qits-2' where id = $1`, room.ID)
+	want("a session with the qualified id", false, true, false)
+	// A statement that does not say the UUID leaves the one a row has; another item's replaces it.
+	exec(`update agent_worktree set token_entity = $2 where id = $1`, room.ID, itemTwo)
+	for _, c := range []struct {
+		newItem bool
+		want    string
+	}{{false, itemTwo}, {true, ""}} {
+		_, err := q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{ID: room.ID, RepositoryID: "r1", ProjectSlug: ptr("qits"), Surface: ptr("s"),
+			TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntityQualifiedID: ptr("qits-2"), NewItem: c.newItem})
+		must(t, "update", err)
+		row, err := q.GetAgent(ctx, room.ID)
+		must(t, "get", err)
+		if got := row.TokenEntity; (got == nil) != (c.want == "") || got != nil && *got != c.want {
+			t.Errorf("new item %v: the session's item is %v", c.newItem, got)
+		}
+	}
+	exec(`delete from agent_worktree where id = $1`, room.ID)
+
+	claim := func(entity *string, qualified string) {
+		_, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: a.ID, EntityID: entity, QualifiedID: qualified,
+			Archetype: "TICKET", Title: "x", ClaimedAt: at(1)})
+		must(t, "claim", err)
+	}
+	claim(ptr(itemThree), itemThree)
+	want("a claim with the UUID", true, false, false, itemThree)
+	exec(`delete from standing_agent_claim`)
+	claim(nil, "ledger-1")
+	want("a claim with the qualified id", false, true, false)
+}

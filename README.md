@@ -156,6 +156,11 @@ the service reaches the daemon's API through a reverse tunnel.
   ways (`waits/itemids.go`), and its UUID is looked up if it lacks it. `workQualifiedId` stands beside
   `workId` in the events, `entityId` in the answers, and `projectSlug` beside `projectId`, which holds
   the slug in the events too. Tokens hold the UUIDs.
+- **An item without its UUID in qits-projects' answers** (qits-4935) is known by its qualified id; an
+  answer with neither id is an error. A UUID that is said is still written to the rows. A row that names
+  its item by the UUID alone is then met by asking qits-projects for that UUID and comparing the
+  qualified ids. The token of a refinement session needs the UUID in its claim `entity`, which
+  qits-projects compares: without it the session is not started, and its start refusal says why.
 - **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
   the claim `project` of a token, a lease and a new row name a project by it, and of a new project
   nobody else tells it. Everything else goes by the slug; `ProjectsClient.ProjectSlug` reads the slug of

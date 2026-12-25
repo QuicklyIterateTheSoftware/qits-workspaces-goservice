@@ -13,11 +13,12 @@ import (
 )
 
 const areWorkIDsMissing = `-- name: AreWorkIDsMissing :one
-select exists (select 1 from agent_worktree where kind = 'WORK' and state <> 'REMOVED' and work_id is null)
+select exists (select 1 from agent_worktree where kind = 'WORK' and state <> 'REMOVED'
+  and (work_id is null or work_id !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'))
 `
 
 // Whether an agent holds its item by the qualified id alone, so that a caller that knows only the item's
-// UUID may miss it (V0022).
+// UUID may miss it (V0022). A dispatch by the qualified id puts that into work_id.
 func (q *Queries) AreWorkIDsMissing(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, areWorkIDsMissing)
 	var exists bool

@@ -52,7 +52,9 @@ update agent_worktree set
   repository_name = sqlc.narg(repository_name)::text,
   repository_named_at = case when sqlc.narg(repository_name)::text is not null then now() end,
   project_slug = @project_slug, surface = @surface, description = @description,
-  token_kind = @token_kind, token_context = @token_context, token_entity = @token_entity,
+  token_kind = @token_kind, token_context = @token_context,
+  token_entity = case when @new_item::boolean then sqlc.narg(token_entity)::text
+    else coalesce(sqlc.narg(token_entity)::text, token_entity) end,
   token_entity_qualified_id = case when @new_item::boolean then sqlc.narg(token_entity_qualified_id)::text
     else coalesce(token_entity_qualified_id, sqlc.narg(token_entity_qualified_id)::text) end,
   readable_id_unknown_at = case when @new_item::boolean then null else readable_id_unknown_at end,

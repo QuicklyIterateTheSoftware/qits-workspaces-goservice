@@ -124,9 +124,9 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 	if !found || (item.Archetype != "EPIC" && item.Archetype != "TICKET") {
 		return nil
 	}
-	workID, err1 := uuid.Parse(item.ID)
+	workID, err1 := item.uuid()
 	projectID, err2 := uuid.Parse(item.ProjectID)
-	if err1 != nil || err2 != nil || item.QualifiedID == "" {
+	if err1 != nil || err2 != nil {
 		return nil
 	}
 	open, err := s.ListForProjectAgent(ctx, starter, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))

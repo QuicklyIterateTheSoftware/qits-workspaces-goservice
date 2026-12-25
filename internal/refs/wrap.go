@@ -2,6 +2,7 @@ package refs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -225,7 +226,7 @@ func (r *Resolver) body(req *http.Request, kinds map[string]kind) error {
 			if err != nil {
 				return err
 			}
-			id := item.ID
+			id := cmp.Or(item.ID, item.QualifiedID) // qits-projects need not say the UUID
 			if q := workids.Qualified(ref); k == named && q != "" {
 				id = q
 			}

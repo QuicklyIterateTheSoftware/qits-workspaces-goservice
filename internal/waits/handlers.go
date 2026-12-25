@@ -582,7 +582,7 @@ func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID,
 	}
 	ref := workids.RefOf(javaTrim(work), "")
 	if _, ok := uuidOf(javaTrim(work)); ok {
-		return &ref, nil
+		return s.namedByUUID(ctx, ref)
 	}
 	if ref.QualifiedID != "" {
 		if held, err := s.ListForProjectAgent(ctx, subject, project, &ref, nil); err != nil || len(held) > 0 {
@@ -593,6 +593,16 @@ func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID,
 	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, err
 }
 
+// namedByUUID is ref with the qualified id beside it, when a wait may be found by that alone.
+func (s *Service) namedByUUID(ctx context.Context, ref workids.Ref) (*workids.Ref, error) {
+	refs, err := s.workIDs.Refs(ctx, []workids.Ref{ref})
+	if err != nil {
+		s.log().Warn("the work item of a list of waits could not be read", "work", ref.WorkID, "error", err)
+		return nil, &Error{503, "", "Work item " + ref.WorkID + " cannot be read now. Try again."}
+	}
+	return &refs[0], nil
+}
+
 // itemOfAgent is itemOf for an agent's waits.
 func (s *Service) itemOfAgent(ctx context.Context, agent uuid.UUID, work string) (*workids.Ref, error) {
 	if javaBlank(work) {
@@ -600,7 +610,7 @@ func (s *Service) itemOfAgent(ctx context.Context, agent uuid.UUID, work string)
 	}
 	ref := workids.RefOf(javaTrim(work), "")
 	if _, ok := uuidOf(javaTrim(work)); ok {
-		return &ref, nil
+		return s.namedByUUID(ctx, ref)
 	}
 	if ref.QualifiedID != "" {
 		if held, err := s.List(ctx, agent, &ref, nil); err != nil || len(held) > 0 {
@@ -611,7 +621,7 @@ func (s *Service) itemOfAgent(ctx context.Context, agent uuid.UUID, work string)
 	if err != nil {
 		return nil, err
 	}
-	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID.String()}, nil
+	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: idOrNone(item.ID)}, nil
 }
 
 func (a API) cancelProjectAgentWait(ctx context.Context, call apigen.CancelProjectAgentWaitCall) (none apigen.CancelProjectAgentWaitAnswer, _ error) {

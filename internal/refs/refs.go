@@ -8,6 +8,7 @@
 package refs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,9 @@ type Resolver struct {
 	Projects Projects
 	Log      *slog.Logger
 
+	// workIDs finds the other id of an item whose agent's row has only that one.
+	workIDs workids.IDs
+
 	mu       sync.Mutex
 	projects []agents.ProjectDecl
 	readAt   time.Time
@@ -48,7 +52,12 @@ type Resolver struct {
 
 // New is a Resolver that asks projects; nil resolves nothing, and every id passes as it is.
 func New(q *store.Queries, projects Projects, log *slog.Logger) *Resolver {
-	return &Resolver{Queries: q, Projects: projects, Log: log}
+	r := &Resolver{Queries: q, Projects: projects, Log: log}
+	if projects != nil {
+		r.workIDs.Lookup = agents.LookUp(projects)
+		r.workIDs.Missing, r.workIDs.Unnamed, r.workIDs.Unlinked = q.AreReadableIDsMissing, q.ListItemsNamedByUUIDAlone, q.AreUUIDsMissing
+	}
+	return r
 }
 
 // projectsKept is how long the project list is kept. A project it does not hold is asked for again.
@@ -92,16 +101,25 @@ func (r *Resolver) Agent(ctx context.Context, ref string) (string, error) {
 	}
 	work := workids.RefOf(ref, "")
 	found, err := r.Queries.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
-	if errors.Is(err, pgx.ErrNoRows) && !isUUID(ref) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		if r.Projects == nil {
 			return ref, nil // the handler answers it as an unknown agent
 		}
-		// The item may not be there, or its agent's row may lack the qualified id.
-		item, again := r.asked(ctx, ref)
-		if again != nil {
-			return "", again
+		// The item may not be there, or its agent's row may have only the other id.
+		if !isUUID(ref) {
+			item, again := r.asked(ctx, ref)
+			if again != nil {
+				return "", again
+			}
+			work = workids.RefOf(item.ID, item.QualifiedID)
 		}
-		found, err = r.Queries.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(workids.RefOf(item.ID, item.QualifiedID)))
+		both, again := r.workIDs.Refs(ctx, []workids.Ref{work})
+		if again != nil {
+			return "", r.unreachable("qits-projects", "work item", ref, again)
+		}
+		if both[0] != workids.RefOf(ref, "") {
+			found, err = r.Queries.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(both[0]))
+		}
 	}
 	switch {
 	case err == nil:
@@ -114,10 +132,11 @@ func (r *Resolver) Agent(ctx context.Context, ref string) (string, error) {
 	return "", refuse(http.StatusNotFound, "No active agent works on %s.", short(ref))
 }
 
-// Work is the id of a work item, by its qualified id.
+// Work is the id of a work item, by its qualified id: that one itself when qits-projects does not say the
+// UUID, for the handlers take either.
 func (r *Resolver) Work(ctx context.Context, ref string) (string, error) {
 	item, err := r.item(ctx, ref)
-	return item.ID, err
+	return cmp.Or(item.ID, item.QualifiedID), err
 }
 
 // Named is the work item ref names by either id, for a route that only looks for its agents: a qualified

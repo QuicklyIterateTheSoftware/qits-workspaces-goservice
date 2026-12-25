@@ -128,6 +128,15 @@ where project_agent_subject is not null and state = 'OPEN'
   and (work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid))
 order by created_at;
 
+-- name: AreWaitItemUUIDsMissing :one
+-- Whether a wait has the qualified id of its item alone, so that an item named by its UUID needs its qualified id to find it.
+select exists (select 1 from agent_wait where work_id is null and work_qualified_id is not null);
+
+-- name: ListOpenWaitsNamingItems :many
+-- By what the OPEN waits on an event name the work items they are on.
+select selection, subject_id, subject_qualified_id from agent_wait
+where state = 'OPEN' and event_name = @event_name::text and selection is not null;
+
 -- name: LockProjectAgent :exec
 -- LockDesk for one project agent on one item, and as there LockProjectAgentByItem comes after it.
 select pg_advisory_xact_lock(

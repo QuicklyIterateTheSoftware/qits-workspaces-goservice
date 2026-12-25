@@ -12,6 +12,18 @@ import (
 	"github.com/google/uuid"
 )
 
+const areWaitItemUUIDsMissing = `-- name: AreWaitItemUUIDsMissing :one
+select exists (select 1 from agent_wait where work_id is null and work_qualified_id is not null)
+`
+
+// Whether a wait has the qualified id of its item alone, so that an item named by its UUID needs its qualified id to find it.
+func (q *Queries) AreWaitItemUUIDsMissing(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, areWaitItemUUIDsMissing)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const countOpenWaitsOfAgent = `-- name: CountOpenWaitsOfAgent :one
 select count(*) from agent_wait where agent_id = $1::uuid and state = 'OPEN'
 `
@@ -375,6 +387,38 @@ func (q *Queries) ListOpenProjectAgentWaitsOnItem(ctx context.Context, arg ListO
 			&i.ProjectSlug,
 			&i.ProjectUnknownAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenWaitsNamingItems = `-- name: ListOpenWaitsNamingItems :many
+select selection, subject_id, subject_qualified_id from agent_wait
+where state = 'OPEN' and event_name = $1::text and selection is not null
+`
+
+type ListOpenWaitsNamingItemsRow struct {
+	Selection          *string
+	SubjectID          *string
+	SubjectQualifiedID *string
+}
+
+// By what the OPEN waits on an event name the work items they are on.
+func (q *Queries) ListOpenWaitsNamingItems(ctx context.Context, eventName string) ([]ListOpenWaitsNamingItemsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenWaitsNamingItems, eventName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenWaitsNamingItemsRow
+	for rows.Next() {
+		var i ListOpenWaitsNamingItemsRow
+		if err := rows.Scan(&i.Selection, &i.SubjectID, &i.SubjectQualifiedID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

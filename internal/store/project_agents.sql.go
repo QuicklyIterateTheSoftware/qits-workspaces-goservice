@@ -494,10 +494,12 @@ update agent_worktree set
   repository_name = $3::text,
   repository_named_at = case when $3::text is not null then now() end,
   project_slug = $4, surface = $5, description = $6,
-  token_kind = $7, token_context = $8, token_entity = $9,
-  token_entity_qualified_id = case when $10::boolean then $11::text
+  token_kind = $7, token_context = $8,
+  token_entity = case when $9::boolean then $10::text
+    else coalesce($10::text, token_entity) end,
+  token_entity_qualified_id = case when $9::boolean then $11::text
     else coalesce(token_entity_qualified_id, $11::text) end,
-  readable_id_unknown_at = case when $10::boolean then null else readable_id_unknown_at end,
+  readable_id_unknown_at = case when $9::boolean then null else readable_id_unknown_at end,
   commissioned_token_id = case when $12::boolean then null else commissioned_token_id end,
   commissioned_token_subject = case when $12::boolean then null else commissioned_token_subject end,
   commissioned_token = case when $12::boolean then null else commissioned_token end
@@ -513,8 +515,8 @@ type UpdateProjectAgentParams struct {
 	Description            *string
 	TokenKind              *string
 	TokenContext           *string
-	TokenEntity            *string
 	NewItem                bool
+	TokenEntity            *string
 	TokenEntityQualifiedID *string
 	DropToken              bool
 	ID                     uuid.UUID
@@ -533,8 +535,8 @@ func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgent
 		arg.Description,
 		arg.TokenKind,
 		arg.TokenContext,
-		arg.TokenEntity,
 		arg.NewItem,
+		arg.TokenEntity,
 		arg.TokenEntityQualifiedID,
 		arg.DropToken,
 		arg.ID,

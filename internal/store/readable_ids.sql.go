@@ -16,14 +16,36 @@ const areReadableIDsMissing = `-- name: AreReadableIDsMissing :one
 select (exists (
     select 1 from agent_worktree where kind = 'WORK' and work_qualified_id is null and readable_id_unknown_at is null
   ) or exists (
+    select 1 from agent_worktree
+    where state <> 'REMOVED' and token_entity <> '' and token_entity_qualified_id is null and readable_id_unknown_at is null
+  ) or exists (
     select 1 from standing_agent_claim where qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$'
   ))::boolean as missing
 `
 
-// Whether an agent of a work item, or a claim, of any state is not findable by the item's qualified id
-// alone: then the item's UUID is asked for. One qits-projects does not know has no qualified id to be named by.
+// Whether an agent of a work item, a claim, or a refinement session is not findable by the item's qualified
+// id alone: then the item's UUID is asked for. One qits-projects does not know has no qualified id to be named by.
 func (q *Queries) AreReadableIDsMissing(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, areReadableIDsMissing)
+	var missing bool
+	err := row.Scan(&missing)
+	return missing, err
+}
+
+const areUUIDsMissing = `-- name: AreUUIDsMissing :one
+select (exists (
+    select 1 from agent_worktree where kind = 'WORK' and work_qualified_id is not null
+      and (work_id is null or work_id !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+  ) or exists (
+    select 1 from agent_worktree where state <> 'REMOVED' and token_entity is null and token_entity_qualified_id is not null
+  ) or exists (
+    select 1 from standing_agent_claim where entity_id is null
+  ))::boolean as missing
+`
+
+// Whether such a row has the qualified id alone, so that an item named by its UUID needs its qualified id to find it.
+func (q *Queries) AreUUIDsMissing(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, areUUIDsMissing)
 	var missing bool
 	err := row.Scan(&missing)
 	return missing, err
@@ -223,6 +245,40 @@ func (q *Queries) FillWorkQualifiedID(ctx context.Context, arg FillWorkQualified
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listItemsNamedByUUIDAlone = `-- name: ListItemsNamedByUUIDAlone :many
+select work_id::text as item from agent_worktree
+where kind = 'WORK' and work_id <> '' and work_qualified_id is null and readable_id_unknown_at is null
+union
+select token_entity::text from agent_worktree
+where state <> 'REMOVED' and token_entity <> '' and token_entity_qualified_id is null and readable_id_unknown_at is null
+union
+select entity_id::text from standing_agent_claim
+where entity_id <> '' and (qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')
+order by 1
+`
+
+// What the rows of AreReadableIDsMissing name their items by. qits-projects is asked for the qualified id of each when
+// it does not say the UUID of the item that is looked for.
+func (q *Queries) ListItemsNamedByUUIDAlone(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listItemsNamedByUUIDAlone)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var item string
+		if err := rows.Scan(&item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listItemsWithoutReadableID = `-- name: ListItemsWithoutReadableID :many

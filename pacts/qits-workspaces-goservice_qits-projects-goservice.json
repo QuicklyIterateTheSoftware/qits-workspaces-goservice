@@ -135,7 +135,6 @@
             "archetype": "TICKET",
             "blockSource": "EXPLICIT",
             "blocked": true,
-            "id": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING",
@@ -172,15 +171,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -302,7 +292,6 @@
             "assignee": "dana.weber",
             "assigneeId": "00000000-0000-4000-8000-000000000012",
             "assigneeType": "USER",
-            "id": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
@@ -346,15 +335,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -560,7 +540,6 @@
             "assignee": "dana.weber",
             "assigneeId": "00000000-0000-4000-8000-000000000012",
             "assigneeType": "USER",
-            "id": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
@@ -604,15 +583,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -827,6 +797,163 @@
           }
         },
         "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
+            "operationId": "listProjectWork"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "StandingAgents.reconcile"
+          }
+        }
+      },
+      "description": "StandingAgents.reconcile: listProjectWork",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "work a long-running agent holds",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/projects/api/projects/${projectId}/work",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/projects/api/projects/00000000-0000-4000-8000-000000000001/work",
+        "query": {
+          "assignee": [
+            "developer"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "entities": [
+              {
+                "archetype": "TICKET",
+                "assignee": "developer",
+                "assigneeId": "00000000-0000-4000-8000-000000000003",
+                "assigneeType": "AGENT",
+                "qualifiedId": "contract-00000001-6",
+                "status": "IMPLEMENTING",
+                "title": "Totals round the wrong way"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.entities": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.entities[*].archetype": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].assignee": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].assigneeId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].assigneeType": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].qualifiedId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].title": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
@@ -1088,7 +1215,6 @@
       "response": {
         "body": {
           "content": {
-            "id": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING",
             "updatedAt": "2026-01-01T00:00:00Z"
@@ -1103,15 +1229,6 @@
         },
         "matchingRules": {
           "body": {
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.qualifiedId": {
               "combine": "AND",
               "matchers": [
@@ -1306,7 +1423,6 @@
         "body": {
           "content": {
             "archetype": "TICKET",
-            "id": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING",
@@ -1327,15 +1443,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -1773,7 +1880,6 @@
         "body": {
           "content": {
             "archetype": "TICKET",
-            "id": "00000000-0000-4000-8000-000000000001",
             "projectSlug": "contract-00000001",
             "qualifiedId": "contract-00000001-9",
             "status": "IMPLEMENTING"
@@ -1793,15 +1899,6 @@
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },

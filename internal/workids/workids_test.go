@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -13,17 +14,20 @@ const item = "01a250f3-0000-7000-8000-0000000000aa"
 // A qualified id is looked up once: it never stands for another item. A failure is not kept.
 func TestWhatAQualifiedIDStandsForIsKept(t *testing.T) {
 	asked, answer := 0, errors.New("connection refused")
-	ids := IDs{Lookup: func(_ context.Context, ref string) (string, bool, error) {
+	ids := IDs{Lookup: func(_ context.Context, ref string) (Ref, bool, error) {
 		asked++
-		if ref == "qits-3" {
-			return "qits-3", true, answer
+		switch ref {
+		case "qits-3":
+			return Ref{}, true, answer
+		case "qits-4":
+			return Ref{QualifiedID: "qits-4"}, true, answer
 		}
-		return strings.ToUpper(item), ref == "qits-1", answer
+		return Ref{WorkID: strings.ToUpper(item)}, ref == "qits-1", answer
 	}}
 	find := func(ref, want string, found, fails bool, lookups int) {
 		t.Helper()
-		if id, ok, err := ids.Find(t.Context(), ref); id != want || ok != found || (err != nil) != fails || asked != lookups {
-			t.Errorf("%q: %q %v %v after %d lookups", ref, id, ok, err, asked)
+		if id, ok, err := ids.Find(t.Context(), ref); id.WorkID != want || ok != found || (err != nil) != fails || asked != lookups {
+			t.Errorf("%q: %+v %v %v after %d lookups", ref, id, ok, err, asked)
 		}
 	}
 	find(strings.ToUpper(item), item, true, false, 0)
@@ -34,7 +38,9 @@ func TestWhatAQualifiedIDStandsForIsKept(t *testing.T) {
 	find("qits-1", item, true, false, 2)
 	find("qits-2", "", false, false, 3)
 	find("qits-2", "", false, false, 4)
-	find("qits-3", "", false, true, 5) // an answer without the UUID is not "no such item"
+	find("qits-3", "", false, true, 5) // an answer without its ids is not "no such item"
+	find("qits-4", "", true, false, 6)
+	find("qits-4", "", true, false, 6)
 	if _, _, err := (&IDs{}).Find(t.Context(), "qits-1"); err == nil {
 		t.Error("an id nobody can look up is no error")
 	}
@@ -72,9 +78,9 @@ func TestAnItemsUUIDIsAskedForOnlyWhenARowNeedsIt(t *testing.T) {
 	asked, missing := 0, false
 	var away error
 	ids := IDs{Missing: func(context.Context) (bool, error) { return missing, nil },
-		Lookup: func(_ context.Context, ref string) (string, bool, error) {
+		Lookup: func(_ context.Context, ref string) (Ref, bool, error) {
 			asked++
-			return item, ref == "qits-1", away
+			return Ref{WorkID: item}, ref == "qits-1", away
 		}}
 	refs := func(want []Ref, lookups int, in ...Ref) {
 		t.Helper()
@@ -94,4 +100,65 @@ func TestAnItemsUUIDIsAskedForOnlyWhenARowNeedsIt(t *testing.T) {
 	away, asked = nil, 0
 	refs([]Ref{{"qits-1", item}, {"qits-1", item}}, 1, Ref{"qits-1", ""}, Ref{"qits-1", ""})
 	refs([]Ref{{"qits-2", ""}, {"qits-1", item}}, 2, Ref{"qits-2", ""}, Ref{"qits-1", ""})
+}
+
+// qits-projects says no UUID, and each side of a comparison may have one id alone: rows that have the UUID
+// are found by a qualified id, and rows that have the qualified id by a UUID.
+func TestTheOtherIDIsFoundWithoutTheUUIDInTheAnswer(t *testing.T) {
+	const gone, other = "01a250f3-0000-7000-8000-0000000000bb", "01a250f3-0000-7000-8000-0000000000cc"
+	names := map[string]string{item: "qits-1", "qits-1": "qits-1", other: "qits-2", "qits-2": "qits-2", "qits-3": "qits-3"}
+	asked, away, unlinked := map[string]int{}, "", true
+	var mu sync.Mutex
+	newIDs := func() *IDs {
+		return &IDs{Lookup: func(_ context.Context, ref string) (Ref, bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[ref]++
+			if ref == away {
+				return Ref{}, false, errors.New("connection refused")
+			}
+			return Ref{QualifiedID: names[ref]}, names[ref] != "", nil
+		},
+			Missing:  func(context.Context) (bool, error) { return true, nil },
+			Unnamed:  func(context.Context) ([]string, error) { return []string{gone, item, "qits-9"}, nil },
+			Unlinked: func(context.Context) (bool, error) { return unlinked, nil },
+		}
+	}
+	ids := newIDs()
+	var failed *LookupError
+	for _, away = range []string{item, gone} {
+		if _, err := newIDs().Ref(t.Context(), "qits-1", ""); !errors.As(err, &failed) || failed.Ref != away {
+			t.Errorf("a row's item cannot be asked for: %v", err) // it may be the one
+		}
+	}
+	away = other
+	if _, err := ids.Ref(t.Context(), other, ""); !errors.As(err, &failed) {
+		t.Errorf("a UUID that cannot be asked for: %v", err)
+	}
+	away = ""
+	clear(asked)
+	for range 2 {
+		got, err := ids.Refs(t.Context(), []Ref{{"qits-1", ""}, {"qits-3", ""}, {"qits-404", ""}, {"", other}, {"", gone}, {"", "w-1"}})
+		want := []Ref{{"qits-1", item}, {"qits-3", ""}, {"qits-404", ""}, {"qits-2", other}, {"", gone}, {"", "w-1"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%+v %v, want %+v", got, err, want)
+		}
+	}
+	if asked[item] != 1 || asked[gone] != 1 || asked[other] != 1 {
+		t.Errorf("asked again for what is known: %v", asked)
+	}
+	unlinked = false
+	if got, err := ids.Ref(t.Context(), other, ""); err != nil || got != (Ref{"", other}) {
+		t.Errorf("no row needs the qualified id: %+v %v", got, err)
+	}
+	bad := IDs{Lookup: func(_ context.Context, ref string) (Ref, bool, error) {
+		return Ref{QualifiedID: "qits-7", WorkID: item}, true, nil
+	}}
+	if _, err := bad.Name(t.Context(), other); err == nil {
+		t.Error("another item's answer was taken")
+	}
+	bad.Lookup = func(context.Context, string) (Ref, bool, error) { return Ref{WorkID: item}, true, nil }
+	if _, err := bad.Name(t.Context(), item); err == nil {
+		t.Error("an item without its qualified id is no error")
+	}
 }
