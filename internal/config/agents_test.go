@@ -14,3 +14,18 @@ func TestTheUnheardMessageSetting(t *testing.T) {
 		t.Fatalf("%v %v", a.UnheardAfter, err)
 	}
 }
+
+func TestTheGoalSettings(t *testing.T) {
+	if a, err := loadAgents(); err != nil || !a.Goals || a.GoalSettle != 10*time.Second || a.CompactBeforeTurn {
+		t.Fatalf("%+v %v", a, err)
+	}
+	t.Setenv("QITS_WORKSPACES_AGENT_GOALS", "false")
+	t.Setenv("QITS_WORKSPACES_AGENT_GOAL_SETTLE", "PT30S")
+	if a, err := loadAgents(); err != nil || a.Goals || a.GoalSettle != 30*time.Second {
+		t.Fatalf("%+v %v", a, err)
+	}
+	t.Setenv("QITS_WORKSPACES_AGENT_GOALS", "no")
+	if _, err := loadAgents(); err == nil {
+		t.Fatal("a setting that is neither true nor false is taken")
+	}
+}

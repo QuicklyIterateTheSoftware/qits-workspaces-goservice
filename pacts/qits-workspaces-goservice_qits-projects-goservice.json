@@ -1946,9 +1946,13 @@
                 "assignee": "developer",
                 "assigneeId": "00000000-0000-4000-8000-000000000002",
                 "assigneeType": "AGENT",
+                "blocked": false,
+                "needs": [],
                 "qualifiedId": "contract-00000001-6",
                 "status": "IMPLEMENTING",
-                "title": "Totals round the wrong way"
+                "tags": [],
+                "title": "Totals round the wrong way",
+                "updatedAt": "2026-01-01T00:00:00Z"
               }
             ]
           },
@@ -2003,6 +2007,14 @@
                 }
               ]
             },
+            "$.entities[*].blocked": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.entities[*].qualifiedId": {
               "combine": "AND",
               "matchers": [
@@ -2024,6 +2036,15 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].updatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
                 }
               ]
             }

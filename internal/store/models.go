@@ -40,6 +40,14 @@ type AgentBranch struct {
 	RepositoryNamedAt *time.Time
 }
 
+type AgentGoal struct {
+	AgentID  uuid.UUID
+	DueAt    *time.Time
+	Told     string
+	SaidID   *uuid.UUID
+	SaidTold *string
+}
+
 type AgentPromptAttachment struct {
 	ID        string
 	AgentID   uuid.UUID

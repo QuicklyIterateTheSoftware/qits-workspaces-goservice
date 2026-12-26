@@ -146,6 +146,14 @@ func beginMessage(a *store.AgentWorktree, now time.Time) {
 
 // heard cuts the locked row's message from what the agent has to hear: its session took it at at.
 func heard(a *store.AgentWorktree, at time.Time) {
+	cutSaid(a)
+	if a.LastActivityAt == nil || at.After(*a.LastActivityAt) {
+		a.LastActivityAt = &at
+	}
+}
+
+// cutSaid cuts the locked row's message from what the agent has to hear.
+func cutSaid(a *store.AgentWorktree) {
 	if a.PendingText != nil && a.SaidText != nil {
 		if rest, ok := afterSaid(*a.PendingText, *a.SaidText); ok {
 			a.PendingText = nil
@@ -155,9 +163,6 @@ func heard(a *store.AgentWorktree, at time.Time) {
 		}
 	}
 	clearSaid(a)
-	if a.LastActivityAt == nil || at.After(*a.LastActivityAt) {
-		a.LastActivityAt = &at
-	}
 }
 
 // confirms: an older daemon's frames tell what this agent took. An ad-hoc agent's do not, because
@@ -182,6 +187,14 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 			s.dropSaid(ctx, a.ID)
 		}
 		return
+	}
+	goal := false
+	if saidStands(a) {
+		var err error
+		if goal, err = s.q.IsAgentGoal(ctx, store.IsAgentGoalParams{AgentID: a.ID, SaidID: a.SaidID}); err != nil {
+			s.warn("say", err)
+			return
+		}
 	}
 	now := s.now()
 	given := saidStands(a) && a.SaidAt != nil
@@ -211,7 +224,10 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 		}
 	}
 	id := *a.SaidID
-	t := s.tell(ctx, rowID, a.ID, id, *a.SaidText)
+	t := s.tell(ctx, rowID, a.ID, id, *a.SaidText, goal)
+	if t.restarted {
+		s.goalAnew(ctx, a)
+	}
 	if t.outcome == outcomeUnknownAgent {
 		// A daemon restart the socket did not show: it is started again, with the text as its turn.
 		s.mu.Lock()
@@ -226,9 +242,12 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 	case t.state != "":
 		s.learnDaemon(rowID, true)
 		s.noteTold(a, t.state, t.reason)
-		if t.state == messageTaken {
+		switch {
+		case t.state == messageTaken:
 			s.taken(ctx, a.ID, id, t.takenAt)
-		} else {
+		case t.dropped && goal:
+			s.goalDropped(ctx, a.ID, id)
+		default:
 			s.noteHeld(ctx, a, t)
 		}
 	case !t.read:
@@ -422,6 +441,9 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 			a.WaitingSince, works = nil, true
 		}
 		heard(&a, at)
+		if err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: agentID, SaidID: &id}); err != nil {
+			return err
+		}
 		row, found, more = a, true, a.PendingText != nil
 		return update(ctx, q, a)
 	})
@@ -494,15 +516,23 @@ type told struct {
 	untyped       bool
 	state, reason string
 	takenAt       time.Time
+	// dropped: a goal is HELD, and the daemon did not keep it. One that does not say so may type it later.
+	dropped bool
+	// restarted: the daemon launched the harness anew for it.
+	restarted bool
 }
 
-// tell says text to the agent's harness as the message id, or asks what became of it.
-func (s *Service) tell(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string) told {
+// tell says text to the agent's harness as the message id, or asks what became of it. A goal is typed as
+// the harness's /goal; a daemon that does not know the field types the text alone.
+func (s *Service) tell(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string, goal bool) told {
 	if strings.TrimSpace(text) == "" {
 		return told{outcome: outcomeRefused, untyped: true}
 	}
-	a, err := s.agentCall(ctx, rowID, http.MethodPost, agentID, daemonhost.VerbTurn,
-		map[string]string{"text": text, "messageId": id.String()})
+	body := map[string]any{"text": text, "messageId": id.String()}
+	if goal {
+		body["goal"] = true
+	}
+	a, err := s.agentCall(ctx, rowID, http.MethodPost, agentID, daemonhost.VerbTurn, body)
 	t := told{outcome: daemonhost.OutcomeOf(a, err), read: a != nil}
 	status := 0
 	var unread *daemonhost.Unread
@@ -517,12 +547,15 @@ func (s *Service) tell(ctx context.Context, rowID int64, agentID, id uuid.UUID, 
 		return t
 	}
 	var out struct {
-		State   string `json:"state"`
-		Reason  string `json:"reason"`
-		TakenAt string `json:"takenAt"`
+		State     string `json:"state"`
+		Reason    string `json:"reason"`
+		TakenAt   string `json:"takenAt"`
+		Dropped   bool   `json:"dropped"`
+		Restarted bool   `json:"restarted"`
 	}
 	_ = json.Unmarshal(a.Body, &out)
 	t.state, t.reason = messageState(out.State), cut(out.Reason, 40)
+	t.dropped, t.restarted = out.Dropped && t.state == messageHeld, out.Restarted
 	if at, err := time.Parse(time.RFC3339Nano, out.TakenAt); err == nil {
 		t.takenAt = at
 	}
