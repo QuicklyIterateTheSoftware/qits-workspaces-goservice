@@ -190,6 +190,31 @@ type PlacementNode struct {
 	AddedBy  *string
 }
 
+type ProjectMemoryFile struct {
+	ProjectID  uuid.UUID
+	Path       string
+	Content    []byte
+	Sha256     string
+	ModifiedAt time.Time
+	DeletedAt  *time.Time
+}
+
+type ProjectMemorySeen struct {
+	ProjectID uuid.UUID
+	VolumeID  uuid.UUID
+	Path      string
+	Sha256    string
+}
+
+type ProjectMemoryVersion struct {
+	ProjectID  uuid.UUID
+	Path       string
+	Sha256     string
+	Content    []byte
+	ModifiedAt time.Time
+	KeptAt     time.Time
+}
+
 type StandingAgentClaim struct {
 	ID          uuid.UUID
 	AgentID     uuid.UUID

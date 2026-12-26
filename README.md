@@ -546,6 +546,21 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   the listing and the transcript read its steps as the Claude envelopes a live session shows (qits-5300).
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
+- **The memory files** (qits-5408, `internal/projectmemory`): the Claude Code memory of a project's agents,
+  `.claude/projects/<folder>/memory/<file>.md` on the project's sessions volume, of which each node has its
+  own. `project_memory_file` holds them per project, `project_memory_version` the last 5 contents of each
+  that lost a conflict or were deleted, and `project_memory_seen` what each volume had after its last
+  sync, which tells a deleted file from one that never was there. The volume has an id of its own, so a new
+  or emptied one deletes nothing. The sync goes both ways (`decide` is its table): of two edits the later
+  one wins, and `MEMORY.md` also gets the other's lines that link to a file still held. It runs before each start of
+  an agent, for 30 s at most, after which the agent starts anyway with a WARN; and when the daemon says that
+  the files changed (`workspaceChanged`, topic `memory`, which the event streams leave out); and, for 10 s
+  at most, before a container is stopped, deleted or released on purpose (`lifecycle.Service.BeforeEnd`). One sync
+  of a project runs at a time, over all replicas. The project is that of the workspace's repository; a
+  workspace without one, and an ad-hoc one, is never synced, since its `.claude/projects` may hold other projects' files. Platform tokens are masked
+  before hashing and storing. A daemon from before the doors (`memory-files`, 404) is skipped,
+  and a file with a NUL byte is left alone. No route reads the files,
+  and the container proxy refuses the doors to everybody (403).
 
 ## How long the events are kept (qits-5391)
 

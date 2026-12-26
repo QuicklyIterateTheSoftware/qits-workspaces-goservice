@@ -2,12 +2,14 @@ package contracts_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httputil"
 	"net/url"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
@@ -16,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/projectmemory"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
@@ -32,7 +35,22 @@ const (
 	worktreeFiles    = "a workspace daemon with an agent whose worktree holds files"
 	sessionFilesGone = "a workspace daemon with an agent whose session files are gone"
 	messageTaken     = "a workspace daemon with an agent that took a message"
+	memoryFiles      = "a workspace daemon with memory files"
+	noMemoryFiles    = "a workspace daemon without memory files"
+	memoryFileLinked = "a workspace daemon with a memory file that cannot be copied"
 	daemonClient     = "internal/daemonhost.Client.Do"
+)
+
+// The memory files of the recordings (qits-5408).
+const (
+	memoryIndex, memoryNote = "-workspace/MEMORY.md", "-workspace/short-answers.md"
+	memoryIndexBefore       = "- [Short answers](short-answers.md)\n"
+	memoryIndexAfter        = memoryIndexBefore + "- [No commits](no-commits.md)\n"
+	// The hashes of memoryIndexBefore and of the note.
+	memoryIndexSHA = "58340d3d9e2ac7fe8699c679133d099785d644100b13ce2f8ab0076fff57a2b0"
+	memoryNoteSHA  = "56b4f2fa90997a380a5e6bf1d2dc37b2975f181f5342bdab05763a4f5e6985ee"
+	// A hash neither has: memoryIndexAfter's.
+	memoryOtherSHA = "38030d6fda4509486557e897ecf581dbeb2084422a9e8ced32eae050922232e8"
 )
 
 // The session the session-files rows name (the recordings' request body).
@@ -128,7 +146,73 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 				return want(c.Yield(ctx, row, agent), daemonhost.OutcomeOK)
 			})
 	}
+	// memory is a call of the memory files' sync (qits-5408), which runs before an agent's start and on the
+	// daemon's nudge.
+	memory := func(state, op string, consumes []string, do func(ctx context.Context, v projectmemory.Volume) error) contracts.GoldenRow {
+		var exact []string
+		if slices.Contains(consumes, "code") {
+			exact = byCode
+		}
+		return contracts.GoldenRow{Trigger: reconcile, State: state, OperationID: op, Client: daemonClient, Consumes: consumes, Exact: exact,
+			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
+				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
+				return do(ctx, projectmemory.Volume{Daemon: host.Client, WorkspaceID: row})
+			}}
+	}
+	memoryList := func(state string, files, skipped int, consumes ...string) contracts.GoldenRow {
+		return memory(state, "listMemoryFiles", append([]string{"volumeId", "complete"}, consumes...),
+			func(ctx context.Context, v projectmemory.Volume) error {
+				l, err := v.List(ctx)
+				if err == nil && (!l.Complete || len(l.Files) != files || len(l.Skipped) != skipped) {
+					err = fmt.Errorf("the list read %+v", l)
+				}
+				return err
+			})
+	}
+	memoryWrite := func(state, content, expected string, consumes []string, want error) contracts.GoldenRow {
+		return memory(state, "writeMemoryFile", consumes, func(ctx context.Context, v projectmemory.Volume) error {
+			err := v.Write(ctx, memoryIndex, []byte(content), time.Date(2026, 1, 2, 3, 4, 5, 678e6, time.UTC), expected)
+			if !errors.Is(err, want) {
+				return fmt.Errorf("the write came to %v, want %v", err, want)
+			}
+			return nil
+		})
+	}
+	memoryDelete := func(state, expected string, consumes []string, want error) contracts.GoldenRow {
+		return memory(state, "deleteMemoryFile", consumes, func(ctx context.Context, v projectmemory.Volume) error {
+			if err := v.Delete(ctx, memoryNote, expected); !errors.Is(err, want) {
+				return fmt.Errorf("the deletion came to %v, want %v", err, want)
+			}
+			return nil
+		})
+	}
+	listed := []string{"files[*].path", "files[*].sha256", "files[*].size", "files[*].modifiedAt"}
 	return daemon.Pact(t, "qits-workspaces-goservice", nil,
+		// The memory files of the project (qits-5408).
+		memoryList(memoryFiles, 2, 0, listed...),
+		memoryList(noMemoryFiles, 0, 0, "files"),
+		memoryList(memoryFileLinked, 2, 1, append(listed, "skipped[*]")...),
+		memory(memoryFiles, "readMemoryFile", []string{"path", "sha256", "modifiedAt", "content"},
+			func(ctx context.Context, v projectmemory.Volume) error {
+				f, content, err := v.Read(ctx, memoryIndex)
+				if err == nil && (f.SHA256 != memoryIndexSHA || string(content) != memoryIndexBefore) {
+					err = fmt.Errorf("the file read %+v, %q", f, content)
+				}
+				return err
+			}),
+		memory(noMemoryFiles, "readMemoryFile", unknown, func(ctx context.Context, v projectmemory.Volume) error {
+			if _, _, err := v.Read(ctx, memoryIndex); !errors.Is(err, projectmemory.ErrNoFile) {
+				return fmt.Errorf("the read of an absent file came to %v", err)
+			}
+			return nil
+		}),
+		memoryWrite(memoryFiles, memoryIndexAfter, memoryIndexSHA, []string{"sha256"}, nil),
+		memoryWrite(noMemoryFiles, memoryIndexBefore, "", []string{"sha256"}, nil),
+		memoryWrite(memoryFileLinked, memoryIndexAfter, memoryOtherSHA, nil, projectmemory.ErrChanged),
+		memoryDelete(memoryFiles, memoryNoteSHA, nil, nil),
+		memoryDelete(noMemoryFiles, memoryNoteSHA, unknown, projectmemory.ErrNoFile),
+		memoryDelete(memoryFileLinked, memoryOtherSHA, nil, projectmemory.ErrChanged),
+
 		// The agent machinery's start (qits-3344).
 		call(reconcile, signedIn, "startAgentWorktree", "", []string{"commandId", "sessionId", "resumed", "launched"},
 			func(ctx context.Context, c agents.DaemonClient, row int64, _ uuid.UUID) error {

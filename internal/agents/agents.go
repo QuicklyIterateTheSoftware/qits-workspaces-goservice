@@ -111,6 +111,16 @@ type Sessions interface {
 	Restore(ctx context.Context, rowID int64, agentID uuid.UUID, sessionID string) (bool, string)
 }
 
+// Memory syncs the project's memory files with the volume of row rowID's
+// workspace (qits-5408, internal/projectmemory). Until it is wired, an agent
+// finds the files its machine has.
+type Memory interface {
+	Sync(ctx context.Context, rowID int64) error
+}
+
+// memoryWait bounds the sync before an agent's start.
+const memoryWait = 30 * time.Second
+
 // Branches answers whether a branch holds anything its repository's main
 // branch lacks, from the Git mirror. ok = false when it cannot be told.
 type Branches interface {
@@ -140,6 +150,7 @@ type Service struct {
 	Bus                    lifecycle.Publisher
 	Waits                  Waits
 	Sessions               Sessions
+	Memory                 Memory
 	Branches               Branches
 	StandingReconcileEvery time.Duration
 	// ImageVersion is the workspace image's tag a new lease gets now: the

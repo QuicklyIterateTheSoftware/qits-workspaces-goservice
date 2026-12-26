@@ -202,3 +202,35 @@ func TestContainerCallers(t *testing.T) {
 		t.Errorf("an agent's upgrade to its own workspace: %d", status)
 	}
 }
+
+// Nobody reaches a project's memory files through the proxy, however the path is written (qits-5408); a
+// file of that name in a worktree is another thing.
+func TestContainerRefusesTheMemoryFiles(t *testing.T) {
+	f := start(t)
+	id := f.slot("own")
+	f.connect(id)
+	base := fmt.Sprintf("/workspaces/container/%d/", id)
+	own := f.env.Idp.MintSubject(t, "own", "qits:agent")
+	for _, rest := range []string{"memory-files", "memory-files/", "memory-files/content?path=-workspace%2FMEMORY.md",
+		"%6demory-files", "memory%2Dfiles/content", "memory-files%2Fcontent", "/memory-files", "%2Fmemory-files", "./memory-files", "%2e/memory-files",
+		"files/../memory-files", "files/%2e%2e/memory-files", "files%2F..%2Fmemory-files", "Memory-Files"} {
+		for _, bearer := range []string{f.system(), f.env.Idp.Mint(t, "qits:admin"), own} {
+			for _, method := range []string{"GET", "PUT", "DELETE"} {
+				if a := f.do(method, base+rest, bearer, ""); a.status != http.StatusForbidden || a.echo["uri"] != "" {
+					t.Errorf("%s %s: %d %s", method, rest, a.status, a.body)
+				}
+			}
+		}
+		if ws, status, _ := f.dial(base+rest, f.system()); ws != nil || status == http.StatusNotFound {
+			t.Errorf("a WebSocket to %s: %d", rest, status)
+		}
+	}
+	for _, rest := range []string{"agent-worktrees/a/files/memory-files/x.go", "memory-files-of-mine", "%256demory-files"} {
+		if a := f.do("GET", base+rest, f.system(), ""); a.status != http.StatusOK || a.echo["uri"] != base+rest {
+			t.Errorf("%s: %d %s", rest, a.status, a.body)
+		}
+	}
+	if a := f.do("GET", base+"memory-files", "", ""); a.status != http.StatusUnauthorized {
+		t.Errorf("without a bearer: %d", a.status)
+	}
+}

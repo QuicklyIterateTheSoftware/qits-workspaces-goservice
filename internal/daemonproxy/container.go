@@ -3,6 +3,7 @@ package daemonproxy
 import (
 	"errors"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 
@@ -21,7 +22,8 @@ import (
 // qits:system, qits:admin and qits:admin-agent reach any workspace. A qits:agent caller reaches
 // a workspace it is bound to: its subject is the ACTIVE row's bound subject, or the token
 // subject of a live agent placed in it. Anyone else is 403; the desk never gets here. An ad-hoc
-// workspace opens only for its leader, qits:system and its own agents (leader.Leads).
+// workspace opens only for its leader, qits:system and its own agents (leader.Leads). A project's
+// memory files are nobody's to reach here (memoryFiles).
 func (p *Proxies) Container() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.EscapedPath(), daemonhost.ContainerPrefix)
@@ -36,6 +38,10 @@ func (p *Proxies) Container() http.Handler {
 		if claims == nil {
 			refusal.Refuse(r, p.log, "the proxy: "+msgAuthRequired)
 			respond(w, http.StatusUnauthorized, msgAuthRequired)
+			return
+		}
+		if memoryFiles(r.URL.Path) {
+			p.refuse(w, r, http.StatusForbidden, msgMemoryFiles, claims, "workspace", id)
 			return
 		}
 		row, err := p.queries.FindActiveWorkspace(r.Context(), id)
@@ -68,6 +74,16 @@ func (p *Proxies) Container() http.Handler {
 		}
 		p.forward(w, r, id, row.Adhoc)
 	})
+}
+
+// memoryFiles tells whether a path, unescaped, is the daemon's memory-files or below it (qits-5408): only
+// this service calls those, over the tunnel (internal/projectmemory). It reads the path as any router might:
+// cleaned of empty, "." and ".." segments, wherever they were escaped, and in any case.
+func memoryFiles(unescaped string) bool {
+	rest := strings.TrimPrefix(path.Clean(unescaped), daemonhost.ContainerPrefix)
+	_, rest, _ = strings.Cut(rest, "/")
+	first, _, _ := strings.Cut(rest, "/")
+	return strings.EqualFold(first, "memory-files")
 }
 
 // bound reports whether subject is bound to the workspace; pgx.ErrNoRows when there is no

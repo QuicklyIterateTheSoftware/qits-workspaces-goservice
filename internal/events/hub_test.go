@@ -192,6 +192,9 @@ func TestADaemonsNudgeBecomesItsHint(t *testing.T) {
 	topic := "PROMPT_DRAFT"
 	unknown := "SOMETHING_NEW"
 	l.DaemonFrame(8, daemonproto.WorkspaceChanged{Topic: &unknown})
+	for _, memory := range []string{"memory", "MEMORY"} { // the project memory's own (qits-5408), no browser's
+		l.DaemonFrame(8, daemonproto.WorkspaceChanged{Topic: &memory})
+	}
 	l.DaemonFrame(8, daemonproto.WorkspaceChanged{})
 	l.DaemonFrame(8, daemonproto.WorkspaceChanged{Topic: &topic})
 	if got := next(s); got != "prompt-draft" || !quiet(s, 200*time.Millisecond) {

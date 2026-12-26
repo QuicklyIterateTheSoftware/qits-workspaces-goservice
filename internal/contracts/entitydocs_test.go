@@ -77,6 +77,12 @@ var entityDocs = entitydocs.Options{
 			"delivery, so an outcome after a join is told, and once (qits-5060); bookkeeping no API hands out"),
 		"wait_notice": entitydocs.Technical("The joined branches each preset wait's holder was told " +
 			"of, so it is told once (qits-3651); bookkeeping no API hands out"),
+		"project_memory_file": entitydocs.Technical("The Claude Code memory files of each project (qits-5408), " +
+			"which only the sync with its workspaces' volumes reads; no API hands them out"),
+		"project_memory_seen": entitydocs.Technical("What each sessions volume had after its last sync of the " +
+			"memory files, so a deletion is told from a file that never was there (qits-5408); bookkeeping no API hands out"),
+		"project_memory_version": entitydocs.Technical("The last contents of a memory file that lost a conflict or " +
+			"were deleted (qits-5408); no API hands them out"),
 		"standing_agent_claim": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents",
 			"startAdhocAgent", "stopAdhocAgent").Through(agents.AdhocWorkItem{}),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +

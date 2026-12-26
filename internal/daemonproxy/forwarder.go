@@ -32,6 +32,7 @@ const (
 	msgLookupFailed  = "Workspace lookup failed."
 	msgAuthRequired  = "Authentication required."
 	msgNotYours      = "Not permitted to reach this workspace."
+	msgMemoryFiles   = "The memory files of a project are not served here."
 	msgAgentNotYours = "Not permitted to reach this agent."
 	msgNoRoute       = "No such agent route"
 	msgNoAgent       = "No agent here."

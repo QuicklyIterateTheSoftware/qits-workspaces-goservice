@@ -1029,6 +1029,36 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ProjectMemoryFile",
+      "table": "project_memory_file",
+      "marking": "technical",
+      "reason": "The Claude Code memory files of each project (qits-5408), which only the sync with its workspaces' volumes reads; no API hands them out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ProjectMemorySeen",
+      "table": "project_memory_seen",
+      "marking": "technical",
+      "reason": "What each sessions volume had after its last sync of the memory files, so a deletion is told from a file that never was there (qits-5408); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ProjectMemoryVersion",
+      "table": "project_memory_version",
+      "marking": "technical",
+      "reason": "The last contents of a memory file that lost a conflict or were deleted (qits-5408); no API hands them out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentClaim",
       "table": "standing_agent_claim",
       "marking": "domain",

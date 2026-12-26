@@ -69,6 +69,10 @@ type Service struct {
 	// OnResolved, when set, hears that a row was resolved: what other
 	// contexts drop with it (prompt drafts, qits-3344).
 	OnResolved func(ctx context.Context, rowID int64)
+	// BeforeEnd, when set, runs before a row's container is stopped, deleted or
+	// released on purpose, while its daemon is still connected: the last sync of
+	// the memory files (qits-5408). It bounds itself, and its failure stops nothing.
+	BeforeEnd func(ctx context.Context, rowID int64)
 	// AgentActivity, when set, is a row's agents' activity rollup
 	// (qits-3344): the workspace's agentActivity.
 	AgentActivity func(rowID int64) *string
@@ -923,7 +927,15 @@ func (s *Service) Stop(ctx context.Context, id int64, by string) error {
 	return s.stop(ctx, row, by)
 }
 
+// beforeEnd runs BeforeEnd for a row whose daemon is connected.
+func (s *Service) beforeEnd(ctx context.Context, row store.Workspace) {
+	if s.BeforeEnd != nil && s.Registry.Connected(row.ID) {
+		s.BeforeEnd(ctx, row.ID)
+	}
+}
+
 func (s *Service) stop(ctx context.Context, row store.Workspace, by string) error {
+	s.beforeEnd(ctx, row)
 	if row.LeaseID == nil && placedOnNodes(row) && s.Containers != nil {
 		return s.stopOnNodes(ctx, row, by)
 	}
@@ -1005,6 +1017,7 @@ func (s *Service) Delete(ctx context.Context, id int64, by string) error {
 
 func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string) error {
 	const verb = "delete its container"
+	s.beforeEnd(ctx, row)
 	if row.LeaseID == nil && row.ContainerID != nil {
 		// On nodes, deleting the container is giving its placement up (qits-5341).
 		return s.giveUp(ctx, row, why)
@@ -1153,6 +1166,7 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 	if _, err := s.requireRepository(ctx, row.Repository().Key()); err != nil {
 		return err
 	}
+	s.beforeEnd(ctx, row)
 	var token string
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)

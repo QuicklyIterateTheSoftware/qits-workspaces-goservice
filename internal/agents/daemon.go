@@ -105,8 +105,23 @@ func (s *Service) call(ctx context.Context, rowID int64, method, path string, qu
 	return s.Daemon.Do(ctx, rowID, daemonhost.Request{Method: method, Path: path, Query: query, Body: body})
 }
 
+// syncMemory brings the project's memory files to the workspace, for a harness reads its index when a
+// session starts (qits-5408). The start never depends on it: a later sync does what this one did not.
+func (s *Service) syncMemory(ctx context.Context, rowID int64, agent string) {
+	if s.Memory == nil {
+		return
+	}
+	bounded, cancel := context.WithTimeout(ctx, memoryWait)
+	defer cancel()
+	if err := s.Memory.Sync(bounded, rowID); err != nil && ctx.Err() == nil {
+		s.log().Warn("could not sync the project's memory files before an agent's start; it starts with those its workspace has",
+			"workspace", rowID, "agent", agent, "error", err)
+	}
+}
+
 // startOnDaemon starts (or attaches to) the agent's harness.
 func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartRequest) started {
+	s.syncMemory(ctx, rowID, req.AgentID)
 	id, _ := uuid.Parse(req.AgentID)
 	restorable := req.Harness == "CLAUDE" && req.SessionID != nil && s.Sessions != nil &&
 		s.Sessions.Holds(ctx, id, *req.SessionID)
