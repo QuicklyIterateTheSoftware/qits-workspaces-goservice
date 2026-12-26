@@ -294,6 +294,36 @@ func TestCapacityPartitionsANodeThatIsATarget(t *testing.T) {
 	}
 }
 
+// An ending container counts while it may still run: one of this service with an exit code has ended
+// and takes nothing; one without, and another consumer's with one, take their memory (qits-5406).
+func TestCapacityCountsAnEndingContainerWhileItMayRun(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 16000, NodeReserveBytes: 2 * gib,
+		MemoryMaxBytes: (16000 + 2048 + 2*6144) << 20}}
+	code := 0
+	add := func(id, consumer string, memoryMb int, exit *int) {
+		e.Nodes.Add(nodescontrol.Container{ID: id, Consumer: consumer, Reference: ref(id), Node: nodescontrol.NodeRef{Target: lt.NodeNas},
+			MemoryMb: memoryMb, Wanted: "ended", State: nodescontrol.StateEnding, ExitCode: exit})
+	}
+	node := func(partitionMb int64, held, grantable int) {
+		t.Helper()
+		c, err := e.Service.Capacity(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := c.Targets[len(c.Targets)-1]
+		if r.Name != lt.NodeNas || r.PartitionMb == nil || *r.PartitionMb != partitionMb || r.Held != held || r.Grantable != grantable {
+			t.Fatal(targets(c))
+		}
+	}
+	add("c1", lifecycle.Consumer, 6144, &code)
+	node(12288, 0, 2)
+	add("c2", lifecycle.Consumer, 6144, nil)
+	node(6144, 1, 1)
+	add("c3", "someone", 2048, &code)
+	node(4096, 1, 0)
+}
+
 // A start passes over a listed node whose room, less what it keeps for qits-system, is too small,
 // before asking nodes-control for anything there; with no node left it is refused no-space.
 func TestAStartPassesOverANodeThatKeepsItsMemoryForReleases(t *testing.T) {

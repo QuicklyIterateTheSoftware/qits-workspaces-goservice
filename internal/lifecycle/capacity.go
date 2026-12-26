@@ -430,12 +430,16 @@ func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Pro
 
 // takesMemory tells whether a container takes memory on its node, as far as its answer shows:
 // nodes-control's busy states, and one wanted running its node has not taken over yet (waiting). An
-// ending one counts while it ends, since its node may still run it; the answer does not tell.
+// ending one counts while it may still run. One of this service with an exit code has ended: the node's
+// agent sends the code only for a container that does not run, and this service's have the restart
+// policy no. Another consumer's may carry one while it waits to be restarted, so it counts.
 func takesMemory(c nodescontrol.Container) bool {
 	switch c.State {
 	case nodescontrol.StatePulling, nodescontrol.StateStarting, nodescontrol.StateRunning, nodescontrol.StateRestarting,
-		nodescontrol.StateStopping, nodescontrol.StateEnding:
+		nodescontrol.StateStopping:
 		return true
+	case nodescontrol.StateEnding:
+		return c.Consumer != Consumer || c.ExitCode == nil
 	case nodescontrol.StateWaiting:
 		return c.Wanted == "running"
 	}

@@ -335,6 +335,8 @@ func TestGiveUpPlacement(t *testing.T) {
 			t.Fatalf("give-ups %v", n.GiveUps)
 		}
 	})
+	// Its node removed it: until then the container, ending, keeps its memory.
+	e.Nodes.Forget(w.ContainerID.String())
 	again := startedOnNodes2(t, e, w.ID)
 	if again.ContainerID == nil || *again.ContainerID == *w.ContainerID {
 		t.Fatalf("the next start took %v", again.ContainerID)
@@ -351,6 +353,8 @@ func TestDeleteAndDiscardGiveThePlacementUp(t *testing.T) {
 	if got := row(t, e, w.ID); got.ContainerID != nil || got.Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("after delete-container: %+v", got)
 	}
+	// Its node removed it: until then the container, ending, keeps its memory.
+	e.Nodes.Forget(w.ContainerID.String())
 	v := startedOnNodes(t, e)
 	if err := e.Service.Discard(ctx, v.ID, ""); err != nil {
 		t.Fatal(err)
@@ -637,6 +641,29 @@ func TestTwoStartsAtOnceTakeTheLastPlaceOnce(t *testing.T) {
 			}
 			if nasPuts != 1 {
 				t.Fatalf("%d containers requested on nas", nasPuts)
+			}
+		})
+	}
+}
+
+// A start's own preparation container is given up and still listed, ending, while the workspace's
+// container is requested: it has ended, so a partition of one workspace takes the start (qits-5406).
+func TestAStartIsNotRefusedForItsEndedPreparation(t *testing.T) {
+	for _, extra := range []int64{0, 511, 512} {
+		t.Run(fmt.Sprintf("%d MiB to spare", extra), func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas)
+			e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 16000, NodeReserveBytes: 2 * gib,
+				MemoryMaxBytes: (16000 + 2048 + 6144 + extra) << 20}}
+			c, err := e.Service.Capacity(ctx)
+			if err != nil || c.Grantable != 1 {
+				t.Fatal(targets(c), err)
+			}
+			w := slot(t, e)
+			if _, err := e.Service.Start(ctx, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			if puts := e.Nodes.WorkspacePuts(); len(puts) != 1 || puts[0].Request.Node != lt.NodeNas {
+				t.Fatalf("puts: %+v", puts)
 			}
 		})
 	}

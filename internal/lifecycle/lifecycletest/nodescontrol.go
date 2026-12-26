@@ -32,7 +32,9 @@ type Put struct {
 
 // NodesControl is a fake nodes-control: the container API, the nodes and their resources. A
 // preparation container (its reference ends in " preparation") exits at once with PrepareExit; any
-// other container runs at once.
+// other container runs at once. A container given up stays listed, wanted ended and ending with the
+// exit code it had, as long as its node has not removed it: the fake never does (Forget does). It
+// takes no put, start or stop any more.
 type NodesControl struct {
 	URL string
 
@@ -98,6 +100,9 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("POST /nodes/api/containers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
 			n.Starts = append(n.Starts, c.c.ID)
+			if n.refusedEnded(w, c.c.ID) {
+				return
+			}
 			if n.StartNoSpace {
 				problem(w, 409, nodescontrol.CodeNoSpace, "no space available: 6144 MiB were asked for, and the most that a fitting node has free is 512 MiB")
 				return
@@ -110,6 +115,9 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("POST /nodes/api/containers/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
 			n.Stops = append(n.Stops, c.c.ID)
+			if n.refusedEnded(w, c.c.ID) {
+				return
+			}
 			c.c.Wanted, c.c.State = "stopped", nodescontrol.StateStopped
 			answer(w, 200, c.c)
 		})
@@ -117,7 +125,7 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("DELETE /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
 			n.GiveUps = append(n.GiveUps, c.c.ID)
-			delete(n.containers, c.c.ID)
+			c.c.Wanted, c.c.State = "ended", nodescontrol.StateEnding
 			n.ended[c.c.ID] = true
 			w.WriteHeader(http.StatusAccepted)
 		})
@@ -139,6 +147,14 @@ func NewNodesControl(t testing.TB) *NodesControl {
 
 func problem(w http.ResponseWriter, status int, code, message string) {
 	answer(w, status, map[string]string{"code": code, "message": message})
+}
+
+// refusedEnded answers ended for a container that was given up, and says whether it did.
+func (n *NodesControl) refusedEnded(w http.ResponseWriter, id string) bool {
+	if n.ended[id] {
+		problem(w, 409, nodescontrol.CodeEnded, "the container "+id+" was given up")
+	}
+	return n.ended[id]
 }
 
 // with runs fn on the container the path names under the lock, or answers 404.
@@ -166,8 +182,7 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	defer n.mu.Unlock()
 	id := r.PathValue("id")
 	n.Puts = append(n.Puts, Put{ID: id, Request: req})
-	if n.ended[id] {
-		problem(w, 409, nodescontrol.CodeEnded, "the container "+id+" was given up")
+	if n.refusedEnded(w, id) {
 		return
 	}
 	node := req.Node
