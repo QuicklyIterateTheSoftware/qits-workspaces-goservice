@@ -251,6 +251,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentGoal",
+      "table": "agent_goal",
+      "marking": "technical",
+      "reason": "When an agent's next goal is due, and which state of its items it was told of; nobody reads it back.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment",
       "table": "agent_prompt_attachment",
       "marking": "domain",

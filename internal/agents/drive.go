@@ -403,6 +403,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.yieldLaunched(ctx, a, w)
 		return
 	}
+	if answer.launched {
+		s.goalAnew(ctx, fresh)
+	}
 	if message != nil {
 		s.learnDaemon(w.ID, answer.instructionState != "")
 		switch {

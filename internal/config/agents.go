@@ -38,6 +38,8 @@ type Agents struct {
 	AttentionBlockedAfter     time.Duration // QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER, 30m
 	AttentionRequestOverdue   time.Duration // QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER, 3h
 	StandingReconcileInterval time.Duration // QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL, 2m
+	Goals                     bool          // QITS_WORKSPACES_AGENT_GOALS, true
+	GoalSettle                time.Duration // QITS_WORKSPACES_AGENT_GOAL_SETTLE, 10s
 }
 
 // AgentDefaults are the Java defaults.
@@ -50,7 +52,7 @@ func AgentDefaults() Agents {
 		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, SettleBeforeTurn: 2 * time.Second, UnheardAfter: 5 * time.Minute, RequestTimeout: 30 * time.Second,
 		ActivityEndedTTL: 30 * time.Minute, ActivitySweepInterval: 60 * time.Second,
 		AttentionIdleAfter: 30 * time.Minute, AttentionBlockedAfter: 30 * time.Minute, AttentionRequestOverdue: 3 * time.Hour,
-		StandingReconcileInterval: 2 * time.Minute,
+		StandingReconcileInterval: 2 * time.Minute, Goals: true, GoalSettle: 10 * time.Second,
 	}
 }
 
@@ -79,6 +81,7 @@ func loadAgents() (Agents, error) {
 		{"QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER", &a.AttentionBlockedAfter},
 		{"QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER", &a.AttentionRequestOverdue},
 		{"QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL", &a.StandingReconcileInterval},
+		{"QITS_WORKSPACES_AGENT_GOAL_SETTLE", &a.GoalSettle},
 	}
 	for _, d := range durations {
 		v, err := duration(d.name, *d.to)
@@ -106,12 +109,21 @@ func loadAgents() (Agents, error) {
 		}
 		*i.to = n
 	}
-	switch get("QITS_WORKSPACES_AGENT_DISPATCH_COMPACT_BEFORE_TURN", "false") {
-	case "true":
-		a.CompactBeforeTurn = true
-	case "false":
-	default:
-		return a, fmt.Errorf("QITS_WORKSPACES_AGENT_DISPATCH_COMPACT_BEFORE_TURN: true or false")
+	for _, b := range []struct {
+		name string
+		to   *bool
+	}{
+		{"QITS_WORKSPACES_AGENT_DISPATCH_COMPACT_BEFORE_TURN", &a.CompactBeforeTurn},
+		{"QITS_WORKSPACES_AGENT_GOALS", &a.Goals},
+	} {
+		switch get(b.name, strconv.FormatBool(*b.to)) {
+		case "true":
+			*b.to = true
+		case "false":
+			*b.to = false
+		default:
+			return a, fmt.Errorf("%s: true or false", b.name)
+		}
 	}
 	a.AgentConfigRepositoryID = get("QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_ID", "")
 	a.AgentConfigRepositoryPath = get("QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_PATH", "")

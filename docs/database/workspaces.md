@@ -35,6 +35,14 @@ erDiagram
     text repository_project
     varchar sha "length 64"
   }
+  %% agent_goal: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentGoal (service)
+  agent_goal {
+    uuid agent_id PK, FK "not null"
+    timestamptz due_at
+    uuid said_id
+    text said_told
+    text told "not null"
+  }
   %% agent_prompt_attachment: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment (service)
   agent_prompt_attachment {
     varchar id PK "not null, length 255"
@@ -326,6 +334,7 @@ erDiagram
   }
   adhoc_lease }o--|| workspace : "workspace_id"
   agent_branch }o--|| agent_worktree : "agent_id"
+  agent_goal }o--|| agent_worktree : "agent_id"
   agent_prompt_attachment }o--|| agent_worktree : "agent_id"
   agent_prompt_draft }o--|| agent_worktree : "agent_id"
   agent_wait }o--o| agent_worktree : "agent_id"

@@ -44,7 +44,7 @@ func (c DaemonClient) Turn(ctx context.Context, rowID int64, id uuid.UUID, text 
 // Say says text to the agent's harness as the message id, or asks what became of it: the state, ""
 // from a daemon that knows no ids, and when the session took it.
 func (c DaemonClient) Say(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string) (daemonhost.Outcome, string, time.Time) {
-	t := c.s.tell(ctx, rowID, agentID, id, text)
+	t := c.s.tell(ctx, rowID, agentID, id, text, false)
 	return t.outcome, t.state, t.takenAt
 }
 

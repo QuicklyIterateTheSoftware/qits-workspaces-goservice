@@ -26,6 +26,7 @@ type harness struct {
 	mu     sync.Mutex
 	old    bool
 	state  string // what a daemon that knows ids answers, "" is TAKEN
+	drops  bool   // it keeps no goal that it cannot type
 	reason string
 	// fail answers a turn instead of the daemon; typed tells whether the text was typed all the same.
 	fail  func() (a *daemonhostAnswer, err error, typed bool)
@@ -70,7 +71,8 @@ func (h *harness) answer(c call) (*daemonhostAnswer, error) {
 	if state == "" {
 		state = "TAKEN"
 	}
-	return answer(200, fmt.Sprintf(`{"delivered":%t,"state":"%s","reason":"%s"}`, state != "HELD", state, h.reason)), nil
+	dropped := h.drops && state == "HELD" && c.body["goal"] == true
+	return answer(200, fmt.Sprintf(`{"delivered":%t,"state":"%s","reason":"%s","dropped":%t}`, state != "HELD", state, h.reason, dropped)), nil
 }
 
 func (h *harness) set(change func(h *harness)) {
