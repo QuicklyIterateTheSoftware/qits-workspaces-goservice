@@ -39,7 +39,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -468,7 +467,7 @@ func (s *Service) List(ctx context.Context, agentID uuid.UUID, work *workids.Ref
 	return s.q.ListWaitsOfAgent(ctx, in)
 }
 
-// workOfAgent is the work item an agent names with its wait: one of its own
+// workOfAgent is the work item an agent names with its wait: one of any
 // project, of any archetype. Unlike a project agent's, the wait changes
 // nothing about the item, so it need not be an EPIC or a TICKET.
 func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work string) (*HeldFor, error) {
@@ -484,7 +483,7 @@ func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work strin
 
 // workOfSubject is the item of an agent's wait that names none: the one it is
 // on, or the one its branch is worked for (qits-5109). Nobody asked for it, so
-// one that is not there, is of another project or cannot be read soon is nil.
+// one that is not there or cannot be read soon is nil.
 func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject Subject) *HeldFor {
 	var ref string
 	switch subject.Kind {
@@ -506,12 +505,11 @@ func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject 
 	return item
 }
 
-// unreadWork: whether the item is there and of the project is not known now.
+// unreadWork: whether the item is there is not known now.
 type unreadWork struct{ error }
 
 func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work string) (*HeldFor, error) {
-	agent, err := s.requireAgent(ctx, agentID)
-	if err != nil {
+	if _, err := s.requireAgent(ctx, agentID); err != nil {
 		return nil, err
 	}
 	ref := bounded(javaTrim(work), maxEcho)
@@ -526,24 +524,6 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 		return nil, notFound("Work item not found: " + ref)
 	}
 	id, err := item.uuid()
-	if err == nil && desk.StandingWithoutProject(ctx) {
-		// The caller is this agent (authorizedAgent), and may wait for an item of any project.
-		return &HeldFor{ID: id, QualifiedID: item.QualifiedID}, nil
-	}
-	projectID, slug := deref(agent.ProjectID), deref(agent.ProjectSlug)
-	if slug == "" && projectID == "" {
-		slug = s.projectOf(ctx, agent.Repository().Key())
-	}
-	switch {
-	case slug != "" && item.ProjectSlug != "":
-		if !strings.EqualFold(slug, item.ProjectSlug) {
-			return nil, badRequest("Work item " + ref + " is not of this agent's project " + slug + ".")
-		}
-	case projectID == "":
-		return nil, &unreadWork{errors.New("the project of the agent's repository is not known")}
-	case !strings.EqualFold(projectID, item.ProjectID):
-		return nil, badRequest("Work item " + ref + " is not of the project of agent " + agentID.String() + ".")
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -752,9 +732,9 @@ func (s *Service) CancelForDesk(ctx context.Context, projectID, waitID uuid.UUID
 
 // --- a project agent's APIs (qits-2596) ----------------------------------------------------
 
-// requireProjectAgentWork is the work item the project agent h may hold a wait
-// for: an EPIC or a TICKET, of its project or, for h.anyItem, of any.
-func (s *Service) requireProjectAgentWork(ctx context.Context, h holder, work string) (WorkItem, error) {
+// requireProjectAgentWork is the work item a project agent may hold a wait
+// for: an EPIC or a TICKET of any project.
+func (s *Service) requireProjectAgentWork(ctx context.Context, work string) (WorkItem, error) {
 	if javaBlank(work) {
 		return WorkItem{}, badRequest("a project agent's wait names its work item: work")
 	}
@@ -768,9 +748,6 @@ func (s *Service) requireProjectAgentWork(ctx context.Context, h holder, work st
 	}
 	if !found {
 		return WorkItem{}, notFound("Work item not found: " + ref)
-	}
-	if !h.anyItem && !strings.EqualFold(h.project.String(), item.ProjectID) {
-		return WorkItem{}, badRequest("Work item " + ref + " is not of this agent's project " + h.project.String() + ".")
 	}
 	if item.Archetype != "EPIC" && item.Archetype != "TICKET" {
 		return WorkItem{}, badRequest("Work item " + ref + " is a " + item.Archetype +

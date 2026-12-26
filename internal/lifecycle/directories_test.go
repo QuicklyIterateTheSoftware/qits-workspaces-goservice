@@ -102,7 +102,7 @@ func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
 // Until it is turned on, and for a repository that is no wrapper, everything is as before.
 func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
 	for name, change := range map[string]func(e *lt.Env){
-		"off": func(e *lt.Env) { e.Service.Settings.FillFromMirror = false },
+		"off": func(e *lt.Env) { e.Service.FillFromMirror = nil },
 		"no wrapper": func(e *lt.Env) {
 			r := e.Repos.Byid[lt.RepoID]
 			r.Name = "billing-service"
@@ -201,7 +201,7 @@ func TestStopAndStartKeepTheDirectoryWithoutTheMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Reserves.List = nil
-	e.Service.Settings.FillFromMirror = false
+	e.Service.FillFromMirror = nil
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -413,8 +413,13 @@ func TestAStartThatFillsForLongIsNotTakenForDead(t *testing.T) {
 	e.Service.Settings.FillTimeout, e.Service.Settings.PrepareTimeout = 8*time.Minute, 2*time.Minute
 	pass := clock(e)
 	w := slot(t, e)
-	if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = 'filling' where id = $1", w.ID); err != nil {
-		t.Fatal(err)
+	for _, sql := range []string{
+		"update workspace set commissioned_token_id = 'filling' where id = $1",
+		"insert into workspace_directory (id, workspace_id, node, directory, created_at) values (gen_random_uuid(), $1, 'lab', '/srv/qits/workspaces/ws', now())",
+	} {
+		if _, err := e.Service.DB.Exec(ctx, sql, w.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.Service.ReconcileLeases(ctx)
 	pass(9 * time.Minute)

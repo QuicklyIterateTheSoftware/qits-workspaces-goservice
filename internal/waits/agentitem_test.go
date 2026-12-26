@@ -31,7 +31,7 @@ func TestAnAgentsWaitCarriesTheItemItNames(t *testing.T) {
 	s.repos.ProjectsDown = true // the slugs are enough (qits-4950)
 	for _, path := range []string{own, anyWaits} {
 		for given, named := range map[string]string{ticket.QualifiedID: ticket.QualifiedID, " " + ticket.ID + " ": ticket.QualifiedID,
-			task.QualifiedID: task.QualifiedID} {
+			task.QualifiedID: task.QualifiedID, foreign.QualifiedID: foreign.QualifiedID} {
 			r := s.do(t, http.MethodPost, path, me, with(aWait(), "work", given))
 			want(t, r, 201)
 			if b := r.json(t); b["work"] != named || b["agentId"] != agent.String() {
@@ -47,7 +47,7 @@ func TestAnAgentsWaitCarriesTheItemItNames(t *testing.T) {
 			}
 			want(t, s.do(t, http.MethodDelete, path+"/"+r.json(t)["id"].(string), me, nil), 200)
 		}
-		for work, status := range map[string]int{"qits-999999": 404, foreign.QualifiedID: 400, uuid.NewString(): 404} {
+		for work, status := range map[string]int{"qits-999999": 404, uuid.NewString(): 404} {
 			r := s.do(t, http.MethodPost, path, me, with(aWait(), "work", work))
 			want(t, r, status)
 			contains(t, r.message(t), work)
@@ -56,7 +56,7 @@ func TestAnAgentsWaitCarriesTheItemItNames(t *testing.T) {
 			}
 		}
 		for query, n := range map[string]int{"?work=" + ticket.QualifiedID: 2, "?work=" + ticket.ID: 2, "?work=" + task.QualifiedID: 1,
-			"?work=" + ticket.QualifiedID + "&state=CANCELLED": 0, "?state=OPEN": 3} {
+			"?work=" + ticket.QualifiedID + "&state=CANCELLED": 0, "?work=" + foreign.QualifiedID: 1, "?state=OPEN": 4} {
 			l := s.do(t, http.MethodGet, path+query, me, nil).waits(t)
 			if len(l) != n {
 				t.Errorf("%s%s: want %d: %v", path, query, n, l)
@@ -145,7 +145,9 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 			}
 		}
 	}
-	want(t, s.do(t, http.MethodGet, anyWaits+"?work="+foreign.QualifiedID, me, nil), 400)
+	if l := s.do(t, http.MethodGet, anyWaits+"?work="+foreign.QualifiedID, me, nil); len(l.waits(t)) != 0 {
+		t.Errorf("%s", l.body)
+	}
 	// Another project agent, and one of a token that no agent holds, see none of them.
 	other := asProjectAgent(t, s, "tok-project-agent-qits-other", project)
 	if l := s.do(t, http.MethodGet, anyWaits, other, nil); len(l.waits(t)) != 0 {
@@ -198,9 +200,12 @@ func TestAnAgentsWaitIsHeldForTheItemItIsOn(t *testing.T) {
 		for _, body := range []map[string]any{branch("ticket/qits-7"), branch(" epic/qits-7-web "), reaches("qits-7"), reaches(mine.ID)} {
 			declare(path, body, "qits-7")
 		}
+		for _, body := range []map[string]any{branch("ticket/other-7"), reaches("other-7")} { // of another project (qits-5428)
+			declare(path, body, "other-7")
+		}
 		declare(path, with(branch("ticket/qits-7"), "work", named.QualifiedID), named.QualifiedID)
-		for _, body := range []map[string]any{branch("ticket/qits-8"), branch("ticket/other-7"), branch("feature/qits-7"),
-			reaches("qits-8"), reaches("other-7"), {"releaseRequest": "qits-rr-7"}, {"timeout": "PT1H"}} {
+		for _, body := range []map[string]any{branch("ticket/qits-8"), branch("feature/qits-7"),
+			reaches("qits-8"), {"releaseRequest": "qits-rr-7"}, {"timeout": "PT1H"}} {
 			declare(path, body, nil)
 		}
 	}

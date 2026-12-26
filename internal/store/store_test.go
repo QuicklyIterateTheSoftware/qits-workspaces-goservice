@@ -68,7 +68,7 @@ func TestMigrationsApplyOnAnEmptyDatabase(t *testing.T) {
 	}
 	must(t, "rows", rows.Err())
 	want := []string{"adhoc_lease", "agent_branch", "agent_goal", "agent_prompt_attachment", "agent_prompt_draft", "agent_wait",
-		"agent_worktree", "branch_delivery_notice", "placement_node", "project_memory_file", "project_memory_seen",
+		"agent_worktree", "branch_delivery_notice", "kept_work_volume", "placement_node", "project_memory_file", "project_memory_seen",
 		"project_memory_version", "standing_agent_claim", "standing_agent_notice",
 		"thread_notice", "transcript_usage_message", "wait_delivery", "wait_notice", "workspace", "workspace_directory", "workspace_event"}
 	if len(tables) != len(want) {

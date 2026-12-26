@@ -1005,6 +1005,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.KeptWorkVolume",
+      "table": "kept_work_volume",
+      "marking": "technical",
+      "reason": "The work volumes that a recreate left behind and when, so that each is purged a week later (qits-5400); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.PlacementNode",
       "table": "placement_node",
       "marking": "domain",

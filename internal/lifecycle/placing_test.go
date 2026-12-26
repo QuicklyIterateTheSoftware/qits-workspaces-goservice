@@ -65,6 +65,7 @@ func TestManyStartsAtOnceDoNotUseUpTheConnections(t *testing.T) {
 func TestAStoppedStartRequestsNoContainerLater(t *testing.T) {
 	e := onNodes(t, lt.NodeLab)
 	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
+	lifecycle.SetPause(e.Service, 5*time.Millisecond)
 	preparing, end := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(end) })
 	defer release()
@@ -91,11 +92,10 @@ func TestAStoppedStartRequestsNoContainerLater(t *testing.T) {
 	token := str(row(t, e, w.ID).CommissionedTokenID)
 	// The stop ended the process, so the old start is over once its preparation is given up and time went by.
 	release()
-	prepared := e.Nodes.PreparePuts()
 	eventually(t, "the end of the old start "+old, func() bool {
 		gone := 0
 		e.Nodes.Snapshot(func(n *lt.NodesControl) { gone = len(n.GiveUps) })
-		return gone >= len(prepared) && len(e.Nodes.PreparePuts()) == 2
+		return gone == 2 // both preparations
 	})
 	time.Sleep(300 * time.Millisecond)
 	if n := len(e.Nodes.WorkspacePuts()); n != 1 {

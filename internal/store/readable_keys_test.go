@@ -152,11 +152,8 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 		must(t, "count", err)
 		ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, store.ListActiveAdhocAgentIDsByClaimedEntityParams(key))
 		must(t, "agents", err)
-		in, err := q.ListOpenStandingClaimsByEntityInProject(ctx, store.ListOpenStandingClaimsByEntityInProjectParams{
-			QualifiedID: key.QualifiedID, EntityID: key.EntityID, ProjectSlug: "qits"})
-		must(t, "in the project", err)
-		if len(open) != len(c.agents) || int(n) != len(c.agents) || len(ids) != len(c.agents) || len(in) != len(c.agents) {
-			t.Errorf("%+v: %d claims, %d counted, %d agents, %d in the project; want %d", c.ref, len(open), n, len(ids), len(in), len(c.agents))
+		if len(open) != len(c.agents) || int(n) != len(c.agents) || len(ids) != len(c.agents) {
+			t.Errorf("%+v: %d claims, %d counted, %d agents; want %d", c.ref, len(open), n, len(ids), len(c.agents))
 		}
 		_, latest := q.FindLatestStandingClaimByEntity(ctx, store.FindLatestStandingClaimByEntityParams(key))
 		if (latest == nil) != (len(c.agents) > 0) {
@@ -175,6 +172,28 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 	}
 	refused(t, "an open claim twice", claim(fox, uuid.NewString(), "qits-1"), "23505", "uq_standing_agent_claim_open_qualified")
 	must(t, "two claims with no number", claim(owl, uuid.NewString(), "qits-0"))
+}
+
+// The agents of a name are those of every project, ACTIVE and named ones only (qits-5428).
+func TestTheAgentsOfANameAreFoundInEveryProject(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+	for i, project := range []string{"p1", "p2", "p3"} {
+		w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: project})
+		must(t, "slot", err)
+		a := adhocAgent(w.ID, project, "Fox", i+1)
+		a.ProjectSlug = ptr(project)
+		_, err = q.InsertAdhocAgent(ctx, a)
+		must(t, "agent", err)
+	}
+	_, err := pool.Exec(ctx, `update agent_worktree set state = 'REMOVED' where project_id = 'p3'`)
+	must(t, "removed", err)
+	for name, want := range map[string]int{"fox": 2, "FOX": 2, "owl": 0, "": 0} {
+		if got, err := q.ListActiveNamedAgentsByName(ctx, name); err != nil || len(got) != want {
+			t.Errorf("%q: %d agents %v, want %d", name, len(got), err, want)
+		}
+	}
 }
 
 // A project's agents and waits are found by its slug, and by its UUID when a row has none.

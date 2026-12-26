@@ -94,6 +94,9 @@ type Service struct {
 	// FillProjects, when set, lists every project's wrapper: what a new workspace is filled with on its
 	// node (qits-5400, directories.go).
 	FillProjects func(ctx context.Context) ([]workspacefill.Project, error)
+	// FillFromMirror, when set, tells whether a new placement of the row gets a directory filled from the
+	// node's git mirror (filltoggle.go), instead of a volume its daemon clones into.
+	FillFromMirror func(ctx context.Context, rowID int64) bool
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
 	// desk's capacity (Capacity).
 	SlotCapacity SlotCapacity
@@ -1106,7 +1109,12 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 	if err := s.retirePreviousLease(ctx, row.ID, verb, why); err != nil {
 		return err
 	}
-	if _, _, err := s.Leases.PurgeWorkVolume(ctx, workKey(row.ID)); err != nil {
+	keep := restart && s.leavesVolume(ctx, row)
+	var err error
+	if !keep {
+		err = s.purgeWorkVolume(ctx, row)
+	}
+	if err != nil {
 		if r, ok := leases.AsRefused(err); ok && r.Status == http.StatusConflict {
 			return timeout(row.ID, verb)
 		}
@@ -1114,7 +1122,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 	}
 	restart = restart && s.PlacesOnNodes(ctx)
 	var token string
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1126,7 +1134,12 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 			return nil
 		}
 		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil, nil
-		// Its volume is gone, so nothing holds it on leases: its next start chooses its home (qits-5341).
+		if keep {
+			if err := q.KeepWorkVolume(ctx, store.KeepWorkVolumeParams{WorkspaceID: w.ID, EndedAt: s.now().UTC()}); err != nil {
+				return err
+			}
+		}
+		// Its volume is gone or left behind, so nothing holds it on leases: its next start chooses its home (qits-5341).
 		w.Home = nil
 		clearRecreate(&w)
 		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
@@ -1334,7 +1347,7 @@ func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 		return
 	}
 	if !row.Adhoc {
-		s.purgeQuietly(ctx, row.ID)
+		s.purgeQuietly(ctx, row)
 	}
 }
 

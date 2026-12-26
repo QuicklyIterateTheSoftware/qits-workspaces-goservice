@@ -21,7 +21,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Ad-hoc agents (qits-4755): a person leads them from a terminal, in a
@@ -254,9 +253,6 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		}
 		if !found {
 			return AdhocAgent{}, notFound("Work item not found: " + cut(ref, 64))
-		}
-		if !proj.has(item.ProjectID, workids.Slug(item.ProjectSlug)) {
-			return AdhocAgent{}, badRequest("Work item " + item.QualifiedID + " is not of the project " + proj.slug + ".")
 		}
 	}
 	repository, err := s.resolveWrapperRepo(ctx, proj.slug)

@@ -192,6 +192,11 @@ type BranchDeliveryNotice struct {
 	NoticedAt time.Time
 }
 
+type KeptWorkVolume struct {
+	WorkspaceID int64
+	EndedAt     time.Time
+}
+
 type PlacementNode struct {
 	Name     string
 	Position int32

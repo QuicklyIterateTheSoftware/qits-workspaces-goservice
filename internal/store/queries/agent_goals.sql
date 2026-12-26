@@ -23,7 +23,7 @@ where agent_id = @agent_id and due_at = @due_at;
 -- name: PutOffAgentGoal :exec
 update agent_goal set due_at = @later where agent_id = @agent_id and due_at = @due_at;
 
--- name: TakeAgentGoal :exec
+-- name: TakeAgentGoal :execrows
 -- The agent has taken the message, if it was a goal.
 update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null
 where agent_id = @agent_id and said_id = @said_id;

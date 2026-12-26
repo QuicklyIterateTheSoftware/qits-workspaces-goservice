@@ -475,6 +475,109 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 	return i, err
 }
 
+const listActiveNamedAgentsByName = `-- name: ListActiveNamedAgentsByName :many
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason from agent_worktree
+where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+  and lower(trim(agent_name)) = lower($1::text)
+order by created_at, id
+`
+
+// The agents of that name in every project.
+func (q *Queries) ListActiveNamedAgentsByName(ctx context.Context, agentName string) ([]AgentWorktree, error) {
+	rows, err := q.db.Query(ctx, listActiveNamedAgentsByName, agentName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentWorktree
+	for rows.Next() {
+		var i AgentWorktree
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RepositoryID,
+			&i.WorkID,
+			&i.EntityID,
+			&i.TicketID,
+			&i.EpicID,
+			&i.WrapperBranch,
+			&i.Harness,
+			&i.State,
+			&i.RunState,
+			&i.SessionID,
+			&i.CommandID,
+			&i.EntityTitle,
+			&i.EntityStatus,
+			&i.EntityBlocked,
+			&i.BlockSource,
+			&i.BlockAuthor,
+			&i.PendingText,
+			&i.PendingCompact,
+			&i.CommissionedTokenID,
+			&i.CommissionedTokenSubject,
+			&i.CommissionedToken,
+			&i.GitRefs,
+			&i.WaitingSince,
+			&i.LastActivityAt,
+			&i.CleanupPromptedAt,
+			&i.ObsoleteAt,
+			&i.BranchConsumedAt,
+			&i.ConsumedVersion,
+			&i.ConsumedCommit,
+			&i.StartRefusal,
+			&i.StartRefusedAt,
+			&i.StartedWorkspaceID,
+			&i.NudgedAt,
+			&i.NudgeCount,
+			&i.BlockedAt,
+			&i.DeskAskedAt,
+			&i.AttentionCode,
+			&i.AttentionReason,
+			&i.AttentionSince,
+			&i.AttentionWaitID,
+			&i.PlacedAt,
+			&i.StartedAt,
+			&i.QueuedAt,
+			&i.ProvisionFailures,
+			&i.ProvisionFailureCause,
+			&i.ProvisionFailureSlots,
+			&i.CreatedAt,
+			&i.RemovedAt,
+			&i.CausationID,
+			&i.Kind,
+			&i.ProjectID,
+			&i.ProjectSlug,
+			&i.AgentName,
+			&i.Surface,
+			&i.Description,
+			&i.SaidID,
+			&i.SaidText,
+			&i.SaidAt,
+			&i.SaidFirstAt,
+			&i.SaidTries,
+			&i.TokenKind,
+			&i.TokenContext,
+			&i.TokenEntity,
+			&i.SessionName,
+			&i.AdminAgent,
+			&i.WorkQualifiedID,
+			&i.TokenEntityQualifiedID,
+			&i.ReadableIDUnknownAt,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
+			&i.SaidHeldReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveNamedAgentsByProject = `-- name: ListActiveNamedAgentsByProject :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason from agent_worktree
 where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
@@ -777,64 +880,6 @@ type ListOpenStandingClaimsByEntityParams struct {
 
 func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, arg ListOpenStandingClaimsByEntityParams) ([]StandingAgentClaim, error) {
 	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntity, arg.QualifiedID, arg.EntityID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []StandingAgentClaim
-	for rows.Next() {
-		var i StandingAgentClaim
-		if err := rows.Scan(
-			&i.ID,
-			&i.AgentID,
-			&i.EntityID,
-			&i.QualifiedID,
-			&i.Archetype,
-			&i.Title,
-			&i.ClaimedBy,
-			&i.ClaimedAt,
-			&i.ReleasedAt,
-			&i.ReleasedBy,
-			&i.ReleasedOn,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOpenStandingClaimsByEntityInProject = `-- name: ListOpenStandingClaimsByEntityInProject :many
-select c.id, c.agent_id, c.entity_id, c.qualified_id, c.archetype, c.title, c.claimed_by, c.claimed_at, c.released_at, c.released_by, c.released_on from standing_agent_claim c
-join agent_worktree a on a.id = c.agent_id
-where c.released_at is null
-  and a.kind in ('STANDING', 'ADHOC')
-  and a.state = 'ACTIVE'
-  and (c.qualified_id = nullif($1::text, '')
-       or (c.entity_id = $2::text
-           and ($1::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
-  and (a.project_slug = nullif($3::text, '')
-       or (lower(a.project_id) = lower($4::text) and ($3::text = '' or coalesce(a.project_slug, '') = '')))
-order by c.claimed_at, c.id
-`
-
-type ListOpenStandingClaimsByEntityInProjectParams struct {
-	QualifiedID string
-	EntityID    string
-	ProjectSlug string
-	ProjectID   string
-}
-
-func (q *Queries) ListOpenStandingClaimsByEntityInProject(ctx context.Context, arg ListOpenStandingClaimsByEntityInProjectParams) ([]StandingAgentClaim, error) {
-	rows, err := q.db.Query(ctx, listOpenStandingClaimsByEntityInProject,
-		arg.QualifiedID,
-		arg.EntityID,
-		arg.ProjectSlug,
-		arg.ProjectID,
-	)
 	if err != nil {
 		return nil, err
 	}

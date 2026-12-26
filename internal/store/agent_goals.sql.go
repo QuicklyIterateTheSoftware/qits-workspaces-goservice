@@ -245,7 +245,7 @@ func (q *Queries) SettleAgentGoal(ctx context.Context, arg SettleAgentGoalParams
 	return result.RowsAffected(), nil
 }
 
-const takeAgentGoal = `-- name: TakeAgentGoal :exec
+const takeAgentGoal = `-- name: TakeAgentGoal :execrows
 update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null
 where agent_id = $1 and said_id = $2
 `
@@ -256,7 +256,10 @@ type TakeAgentGoalParams struct {
 }
 
 // The agent has taken the message, if it was a goal.
-func (q *Queries) TakeAgentGoal(ctx context.Context, arg TakeAgentGoalParams) error {
-	_, err := q.db.Exec(ctx, takeAgentGoal, arg.AgentID, arg.SaidID)
-	return err
+func (q *Queries) TakeAgentGoal(ctx context.Context, arg TakeAgentGoalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeAgentGoal, arg.AgentID, arg.SaidID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

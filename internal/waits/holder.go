@@ -38,9 +38,8 @@ type holder struct {
 	subject string    // of a project's long-running agent, with its project
 	project uuid.UUID
 	// Of a long-running agent whose token names no project: the slug of its project, "" when its row
-	// has none, and that its waits may be for an item of any project.
-	slug    string
-	anyItem bool
+	// has none.
+	slug string
 }
 
 // holderOf is the named agent or desk, else the one of the caller's token,
@@ -182,7 +181,7 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 	}
 	switch {
 	case h.subject != "":
-		work, workID, err := s.workOfProjectAgent(ctx, h, workOf(b))
+		work, workID, err := s.workOfProjectAgent(ctx, workOf(b))
 		if err != nil {
 			return store.AgentWait{}, err
 		}
@@ -213,17 +212,17 @@ func workOf(b createBody) string {
 	return ""
 }
 
-// slugFor is the slug of the project agent's project, "" when it is not known here. An item of the
-// project its token names says it.
+// slugFor is the slug of the project agent's project, "" when it is not known here. An item of that
+// project says it too; one of another project does not.
 func (h holder) slugFor(item WorkItem) string {
-	if h.anyItem {
-		return h.slug
+	if h.slug == "" && strings.EqualFold(h.project.String(), item.ProjectID) {
+		return item.ProjectSlug
 	}
-	return item.ProjectSlug
+	return h.slug
 }
 
-func (s *Service) workOfProjectAgent(ctx context.Context, h holder, ref string) (WorkItem, *uuid.UUID, error) {
-	item, err := s.requireProjectAgentWork(ctx, h, ref)
+func (s *Service) workOfProjectAgent(ctx context.Context, ref string) (WorkItem, *uuid.UUID, error) {
+	item, err := s.requireProjectAgentWork(ctx, ref)
 	if err != nil {
 		return item, nil, err
 	}

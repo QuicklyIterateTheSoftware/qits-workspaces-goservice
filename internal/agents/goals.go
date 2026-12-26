@@ -200,8 +200,7 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 			next = ptr(now.Add(goalRetry))
 		}
 	}
-	sent := false
-	err := s.tx(ctx, func(q *store.Queries) error {
+	return s.tx(ctx, func(q *store.Queries) error {
 		if text == "" {
 			_, err := q.SettleAgentGoal(ctx, store.SettleAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Told: toldText(told)})
 			return err
@@ -217,13 +216,8 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 			SaidTold: ptr(toldText(told))}); err != nil || n == 0 {
 			return err // an event came meanwhile
 		}
-		sent = true
 		return update(ctx, q, row)
 	})
-	if err == nil && sent {
-		s.log().Info("an agent gets a goal: items of it wait for their next phase", "agent", g.AgentID, "items", len(told))
-	}
-	return err
 }
 
 // goalDropped takes the goal id back that the daemon could not type and did not keep: until it can be

@@ -540,7 +540,7 @@ func (s *Service) projectAgent(ctx context.Context) (h holder, ok bool, _ error)
 	if err != nil {
 		return h, false, err
 	}
-	h = holder{subject: subject, slug: deref(a.ProjectSlug), anyItem: true}
+	h = holder{subject: subject, slug: deref(a.ProjectSlug)}
 	if id := uuidPtr(deref(a.ProjectID)); id != nil {
 		h.project = *id
 		return h, true, nil
@@ -581,7 +581,7 @@ func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProje
 	if err != nil {
 		return none, err
 	}
-	item, workID, err := a.Service.workOfProjectAgent(ctx, h, work)
+	item, workID, err := a.Service.workOfProjectAgent(ctx, work)
 	if err != nil {
 		return none, err
 	}
@@ -639,7 +639,7 @@ func (s *Service) itemOf(ctx context.Context, h holder, work string) (*workids.R
 			return &ref, err
 		}
 	}
-	item, _, err := s.workOfProjectAgent(ctx, h, work)
+	item, _, err := s.workOfProjectAgent(ctx, work)
 	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, err
 }
 
