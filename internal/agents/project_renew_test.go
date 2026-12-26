@@ -166,3 +166,48 @@ func TestAStoppedProjectWorkspaceIsStartedAgainWithoutAMessage(t *testing.T) {
 		t.Fatalf("started %v: the desk stays down until somebody writes", e.life.starts)
 	}
 }
+
+// A workspace on nodes-control has no lease: its agents start as soon as the new container's daemon is
+// there, also when a requested recreate brings the same version again (qits-5416).
+func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		before string
+		asked  bool
+	}{"renewed to a new image": {olderDaemon, false}, "recreated on the same version": {currentImage, true}} {
+		t.Run(name, func(t *testing.T) {
+			e, slot, ids := deskOn(t, c.before, time.Hour)
+			container := uuid.New()
+			e.setWorkspace(slot, func(w *store.Workspace) {
+				w.LeaseID, w.Home, w.ContainerID, w.Node, w.ContainerGeneration = nil, ptr("nodes"), &container, ptr("nas"), ptr(int64(1))
+				if c.asked {
+					w.RecreateRequestedAt, w.RecreateRequestedBy = ptr(time.Now()), ptr("desk")
+				}
+			})
+			starts := len(e.daemon.starts())
+			e.pass()
+			if !slices.Equal(e.life.stops, []int64{slot}) {
+				t.Fatalf("stopped %v, want %d", e.life.stops, slot)
+			}
+			// The old daemon is back for a moment while its container ends.
+			e.gone(slot)
+			e.hello(slot, c.before)
+			e.pass()
+			if n := len(e.daemon.starts()); n != starts {
+				t.Fatalf("%d starts on the old container", n-starts)
+			}
+			e.gone(slot)
+			e.setWorkspace(slot, func(w *store.Workspace) {
+				w.RuntimeStatus, w.RecreateRequestedAt, w.RecreateRequestedBy = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+			})
+			e.pass()
+			e.setWorkspace(slot, func(w *store.Workspace) {
+				w.RuntimeStatus, w.LeaseID, w.ContainerID, w.ContainerGeneration = apigen.WorkspaceRuntimeStatusRunning.String(), nil, &container, ptr(int64(2))
+			})
+			e.hello(slot, currentImage)
+			e.pass()
+			if n := len(e.daemon.starts()); n != starts+len(ids) {
+				t.Fatalf("%d agents started on the new daemon, want %d", n-starts, len(ids))
+			}
+		})
+	}
+}
