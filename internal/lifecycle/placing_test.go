@@ -1,0 +1,156 @@
+package lifecycle_test
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The starts on nodes-control that go on behind their caller (qits-5400).
+
+// Each start waits for the node's lock on a connection, and its holder needs another one.
+func TestManyStartsAtOnceDoNotUseUpTheConnections(t *testing.T) {
+	const starts = 12
+	e := onNodes(t, lt.NodeLab)
+	pool := e.Service.DB
+	cfg := pool.(*db.Pool).Config().Copy()
+	cfg.MaxConns = 4
+	small, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(small.Close)
+	e.Service.DB = small
+	s := restarted(t, e)
+	e.Service.DB = pool // what the test reads with
+	s.Settings.ContainerMemoryMb = 64
+	lifecycle.SetAnswerWithin(s, 50*time.Millisecond)
+	lifecycle.SetPause(s, 5*time.Millisecond)
+	var ready sync.WaitGroup
+	ready.Add(starts)
+	e.Nodes.BeforePrepare = func() { ready.Done(); ready.Wait() }
+	var rows []store.Workspace
+	for range starts {
+		rows = append(rows, slot(t, e))
+	}
+	for _, w := range rows {
+		go func() {
+			if _, err := s.Start(ctx, w.ID); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	eventually(t, "every container", func() bool {
+		for _, w := range rows {
+			if row(t, e, w.ID).Node == nil {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// The container's id stays the row's over a stop, so a late request of the stopped start would replace
+// the container of the next one, with a token that is deleted.
+func TestAStoppedStartRequestsNoContainerLater(t *testing.T) {
+	e := onNodes(t, lt.NodeLab)
+	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
+	preparing, end := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(end) })
+	defer release()
+	var preparations atomic.Int32
+	e.Nodes.BeforePrepare = func() {
+		if preparations.Add(1) == 1 {
+			close(preparing)
+			<-end
+		}
+	}
+	w := slot(t, e)
+	old, err := e.Service.Start(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-preparing
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the second start's container", func() bool { return row(t, e, w.ID).Node != nil })
+	token := str(row(t, e, w.ID).CommissionedTokenID)
+	// The stop ended the process, so the old start is over once its preparation is given up and time went by.
+	release()
+	prepared := e.Nodes.PreparePuts()
+	eventually(t, "the end of the old start "+old, func() bool {
+		gone := 0
+		e.Nodes.Snapshot(func(n *lt.NodesControl) { gone = len(n.GiveUps) })
+		return gone >= len(prepared) && len(e.Nodes.PreparePuts()) == 2
+	})
+	time.Sleep(300 * time.Millisecond)
+	if n := len(e.Nodes.WorkspacePuts()); n != 1 {
+		t.Fatalf("%d containers requested", n)
+	}
+	if got := row(t, e, w.ID); str(got.CommissionedTokenID) != token || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		t.Fatalf("the newer start is disturbed: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+}
+
+// broken panics in one of the calls of a start.
+type broken struct {
+	lifecycle.Containers
+	in string
+}
+
+func (b broken) ListResources(ctx context.Context) ([]nodescontrol.Resources, error) {
+	if b.in == "the start" {
+		panic("a fault")
+	}
+	return b.Containers.ListResources(ctx)
+}
+
+func (b broken) GetContainer(ctx context.Context, id string) (nodescontrol.Container, bool, error) {
+	if b.in == "its preparation" {
+		panic("a fault")
+	}
+	return b.Containers.GetContainer(ctx, id)
+}
+
+func TestAPanicFailsTheStartAlone(t *testing.T) {
+	for _, in := range []string{"the start", "its preparation"} {
+		t.Run(in, func(t *testing.T) {
+			e := onNodes(t, lt.NodeLab)
+			whole := e.Service.Containers
+			e.Service.Containers = broken{whole, in}
+			w := slot(t, e)
+			p, err := e.Service.Start(ctx, w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := row(t, e, w.ID)
+			if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || got.CommissionedTokenID != nil ||
+				!strings.Contains(str(got.RuntimeError), "WORKSPACE_START_BROKE") || !strings.Contains(str(got.RuntimeError), "a fault") {
+				t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+			}
+			if proc, _ := e.Service.Processes.Find(p); proc == nil {
+				t.Fatal("no process")
+			} else if done, ok := proc.Done(); !done || ok {
+				t.Fatalf("the process: done %v ok %v", done, ok)
+			}
+			e.Service.Containers = whole
+			if _, err := e.Service.Start(ctx, w.ID); err != nil || row(t, e, w.ID).Node == nil {
+				t.Fatalf("it does not start again: %v", err)
+			}
+		})
+	}
+}

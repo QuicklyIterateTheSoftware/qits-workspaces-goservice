@@ -342,6 +342,26 @@ func TestAStopOfTheServiceDuringTheTryKeepsTheWait(t *testing.T) {
 	startsNow(t, e, w)
 }
 
+// So does a start a person asked for, which did not wait before.
+func TestAStopOfTheServiceDuringAStartHandsItOn(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	w := slot(t, e)
+	stopping, stop := context.WithCancel(ctx)
+	defer stop()
+	e.Service.SetBackground(stopping)
+	e.Nodes.BeforePrepare = stop
+	if p, err := e.Service.Start(ctx, w.ID); err != nil || p == "" {
+		t.Fatalf("the start answers %q, %v", p, err)
+	}
+	e.Service.Wait()
+	if got := waits(t, e, w.ID, "qits-workspaces was stopped during the start; it is tried again by itself"); strings.Contains(str(got.RuntimeError), "did not end") {
+		t.Fatal(str(got.RuntimeError))
+	}
+	e.Nodes.BeforePrepare = nil
+	e.Service = restarted(t, e)
+	startsNow(t, e, w)
+}
+
 // A caller that went away once the old container was given up does not lose the start.
 type hangsUp struct {
 	lifecycle.Containers

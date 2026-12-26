@@ -415,7 +415,8 @@ The daemon then only fetches.
   has a wrapper. A wrapper without a commit is left out. What it says, such as a submodule the mirror lacks, is in the start's narration.
 - **Its time.** The start does not end with the request that asked for it. After 10 seconds the caller gets the
   row as it is, STOPPED, and the `technicalProcessId` that goes on telling; another start joins it. So
-  the scheduler, which makes its starts one after the other, waits 10 seconds for each at most.
+  the scheduler, which makes its starts one after the other, waits 10 seconds for each at most. A start
+  that a stop of this service cuts short waits in its row, and the next process goes on with it.
 - **Which node.** Only one whose target has `gitMirror` on. Where the mirror lacks a wrapper, or the container
   cannot run, the next listed node is tried. When none is left the start is refused with 409
   `NO_SPACE_AVAILABLE` and says why. A node that could not fill is not asked again for 5 minutes, by any start,

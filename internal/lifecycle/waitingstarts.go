@@ -36,6 +36,8 @@ const (
 	startsByItself = "; it starts by itself once a node has room"
 	// triedByItself ends it when a node with room could not fill the workspace (directories.go).
 	triedByItself = "; it is tried again by itself"
+	// serviceStopped is why a start ended that the end of this process cut short.
+	serviceStopped = "qits-workspaces was stopped during the start"
 )
 
 // waitsToStart tells whether a start of the row waits.

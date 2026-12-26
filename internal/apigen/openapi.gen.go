@@ -6368,7 +6368,10 @@ func (a EnsureWorkspaceContainerAnswer) With(name, value string) EnsureWorkspace
 }
 
 // EnsureWorkspaceContainer200 answers 200. The start this call made, or the start under way
-// that it joined.
+// that it joined. It can still be going on - after 10 seconds the call answers all the same,
+// with the workspace as it is, STOPPED until its container is placed, and
+// `technicalProcessId` tells how it goes on. A start refused or failed after that is no 409
+// any more; `runtimeError` of the workspace has the reason.
 func EnsureWorkspaceContainer200(body Response10) EnsureWorkspaceContainerAnswer {
 	return EnsureWorkspaceContainerAnswer{apicall.JSON(200, body)}
 }

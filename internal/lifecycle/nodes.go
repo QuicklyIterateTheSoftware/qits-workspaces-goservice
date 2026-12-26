@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
@@ -45,6 +46,8 @@ const (
 	codeNodesUnavailable = "NODES_CONTROL_UNAVAILABLE"
 	// codePrepareFailed starts a runtime error: the shared volumes could not be made ready.
 	codePrepareFailed = "WORKSPACE_PREPARATION_FAILED"
+	// codeStartBroke starts a runtime error: the start panicked.
+	codeStartBroke = "WORKSPACE_START_BROKE"
 	// codePlacementNodes: the list of placement nodes was refused.
 	codePlacementNodes = "INVALID_PLACEMENT_NODES"
 )
@@ -377,7 +380,7 @@ func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, 
 	for {
 		select {
 		case <-ctx.Done():
-			return failed("it did not end within " + javaDuration(timeout))
+			return failed(s.notEnded(timeout))
 		case <-time.After(s.pause):
 		}
 		c, found, err := s.Containers.GetContainer(ctx, id)
@@ -401,6 +404,14 @@ func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, 
 			return failed(cmp.Or(deref(c.Problem), "it is "+c.State))
 		}
 	}
+}
+
+// notEnded says why a container of a start is not waited for any more.
+func (s *Service) notEnded(timeout time.Duration) string {
+	if s.background().Err() != nil {
+		return serviceStopped
+	}
+	return "it did not end within " + javaDuration(timeout)
 }
 
 // lastLines are the last lines of a container's logs, for a runtime error; "" when there are none.
@@ -604,6 +615,12 @@ func (s *Service) place(ctx context.Context, row, current store.Workspace, repo 
 		defer cancel()
 		defer stop()
 		id, err := s.startOnNodes(own, row, current, repo, spec, tokenID, unconfigured, p.process, narrate)
+		if err != nil && s.background().Err() != nil {
+			// The next process goes on with it (endStartTo).
+			if id, err = "", nil; p.process != nil {
+				id = p.process.ID
+			}
+		}
 		s.mu.Lock()
 		if s.placing[row.ID] == p {
 			delete(s.placing, row.ID)
@@ -655,12 +672,19 @@ func (s *Service) joinPlacing(row store.Workspace, p *placing, narrate bool) str
 // and node, so its /workspace comes back. When no node takes it, the row stays STOPPED with "no space
 // available" and the start answers CodeNoSpace: nothing is queued.
 func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec leases.LeaseSpec,
-	tokenID, unconfigured string, process *Process, narrate bool) (string, error) {
+	tokenID, unconfigured string, process *Process, narrate bool) (answer string, failure error) {
 	slot := s.expectProvision(row.ID)
 	giveUp := func() {
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			why := s.startBroke(row.ID, r)
+			giveUp()
+			answer, failure = s.failUnplaceable(ctx, row, tokenID, why, process, narrate)
+		}
+	}()
 	unavailableNow := func(err error) (string, error) {
 		giveUp()
 		r := nodesUnavailable(row.ID, "start", err)
@@ -724,7 +748,14 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		}
 		// Both take seconds, so the directory is filled meanwhile.
 		prepared := make(chan error, 1)
-		go func() { prepared <- s.prepare(ctx, row.ID, spec.Image, node, v) }()
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					prepared <- errors.New(s.startBroke(row.ID, r))
+				}
+			}()
+			prepared <- s.prepare(ctx, row.ID, spec.Image, node, v)
+		}()
 		var unfilled error
 		if filling {
 			if process != nil {
@@ -746,16 +777,15 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, err.Error(), process, narrate)
 		}
-		// The filling took its time, and a stop or a delete may have come meanwhile.
-		if now, err := s.q.GetWorkspace(ctx, row.ID); filling && err == nil && deref(now.CommissionedTokenID) != tokenID {
-			giveUp()
-			return s.leaveAlone(row, startOvertaken, "it was stopped while it was filled", process, narrate)
-		}
 		request := containerRequest(memoryMb, row.ID, spec, node, v)
 		if dir != nil {
 			mountDirectory(&request, dir.path)
 		}
-		got, p, err := s.placeOn(ctx, id.String(), node, size, request)
+		got, p, err := s.placeOn(ctx, row.ID, tokenID, id.String(), node, size, request)
+		if errors.Is(err, errOvertaken) {
+			giveUp()
+			return s.leaveAlone(row, startOvertaken, err.Error(), process, narrate)
+		}
 		if err == nil && p == nil {
 			placed = &got
 			break
@@ -835,14 +865,32 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	return "", nil
 }
 
+// startBroke logs a panic of a start with its stack, which would else end the service, and says it for
+// the row.
+func (s *Service) startBroke(rowID int64, r any) string {
+	s.log().Error("a workspace's start panicked", "workspace", rowID, "panic", r, "stack", string(debug.Stack()))
+	return fmt.Sprintf("%s: the start ended on a fault in qits-workspaces (%v); start the workspace again", codeStartBroke, r)
+}
+
+// errOvertaken: a stop, a delete or another start took the token of this start off its row.
+var errOvertaken = errors.New("it was stopped before its container was requested")
+
 // placeOn requests the container on node once the node's room is measured again, both under the node's
 // advisory lock so that two starts, in this process or another, cannot both take the last place: the
 // preparation before it ran without the lock, and nodes-control knows only the measured memory, not the
 // partition. The lock is held for the measurement and the request only. A node without room comes back
 // as a no-space problem and no error.
-func (s *Service) placeOn(ctx context.Context, id, node string, size int64, req nodescontrol.Request) (nodescontrol.Container, *nodescontrol.Problem, error) {
+//
+// The start's token is read under the lock too: the container's id is the row's, so the request of a
+// start that was stopped meanwhile would replace the container of a newer one. That is errOvertaken.
+//
+// The transaction holds a connection while it waits for the lock, and measure needs a second one, so
+// starts that came at once would take the whole pool: one at a time in this process.
+func (s *Service) placeOn(ctx context.Context, rowID int64, tokenID, id, node string, size int64, req nodescontrol.Request) (nodescontrol.Container, *nodescontrol.Problem, error) {
 	var got nodescontrol.Container
 	var refused *nodescontrol.Problem
+	s.placeLock.Lock()
+	defer s.placeLock.Unlock()
 	err := s.tx(ctx, func(q *store.Queries) error {
 		if err := q.LockNodePlacement(ctx, node); err != nil {
 			return err
@@ -853,6 +901,13 @@ func (s *Service) placeOn(ctx context.Context, id, node string, size int64, req 
 		}
 		if refused = noRoomOn(room, s, node, size); refused != nil {
 			return nil
+		}
+		now, err := q.GetWorkspace(ctx, rowID)
+		if err != nil {
+			return err
+		}
+		if deref(now.CommissionedTokenID) != tokenID {
+			return errOvertaken
 		}
 		got, _, err = s.Containers.PutContainer(ctx, id, req)
 		return err

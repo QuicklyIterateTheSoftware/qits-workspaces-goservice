@@ -128,6 +128,8 @@ type Service struct {
 	// the caller of one waits for its outcome (nodes.go).
 	placing      map[int64]*placing
 	answerWithin time.Duration
+	// placeLock lets one start at a time into placeOn.
+	placeLock sync.Mutex
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
 	wake     chan struct{}
@@ -767,9 +769,11 @@ func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string
 
 // endStartTo is endStart that writes the row's runtime status to, FAILED or STOPPED, or keeps it
 // with "". A row written STOPPED takes why as its runtime error whatever it read before, and a start
-// that waited goes on waiting (qits-5432).
+// that waited goes on waiting (qits-5432). A start on nodes-control that the end of this process cut
+// short waits from now on, so the next process goes on with it.
 func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to string) (startFound, error) {
-	if ctx.Err() != nil {
+	cut := ctx.Err() != nil
+	if cut {
 		to = ""
 	}
 	fail := to == apigen.WorkspaceRuntimeStatusFailed.String()
@@ -795,8 +799,15 @@ func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to 
 			return nil
 		}
 		found, was = startOurs, w.RuntimeStatus
+		goesOn := cut && tokenID != "" && s.background().Err() != nil && s.placingNow(w) != nil
 		if tokenID != "" {
 			clearToken(&w)
+		}
+		if goesOn {
+			s.setWaiting(&w, w.QueuedAt, waitingFor("")+": "+serviceStopped+triedByItself)
+			row = w
+			_, err = q.UpdateWorkspace(ctx, updateOf(w))
+			return err
 		}
 		if to != "" {
 			if fail || !waitsToStart(w) {

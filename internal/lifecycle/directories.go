@@ -378,7 +378,7 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, "", fmt.Errorf("it did not end within %s: %s", javaDuration(timeout), s.lastLines(ctx, id))
+			return nil, "", fmt.Errorf("%s: %s", s.notEnded(timeout), s.lastLines(ctx, id))
 		case <-time.After(s.pause):
 		}
 		c, found, err := s.Containers.GetContainer(ctx, id)

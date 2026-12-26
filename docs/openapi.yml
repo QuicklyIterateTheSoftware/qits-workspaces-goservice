@@ -7057,6 +7057,8 @@ paths:
         notes:
         - Start on a slot's page.
         - "`qits workspaces log <process id>` follows the start."
+        - It answers after 10 seconds at the latest, also while the workspace is still starting. The reason
+          of a later refusal is in the workspace's runtimeError.
         - It needs qits:admin, qits:admin-agent or qits:desk-admin (the delivery desk, within
           its own project), which a person's token or the desk's carries. qits:agent alone
           is refused (HTTP 403) by design.
@@ -7078,7 +7080,10 @@ paths:
           minimum: 1
       responses:
         "200":
-          description: "The start this call made, or the start under way that it joined."
+          description: The start this call made, or the start under way that it joined. It can still be
+            going on - after 10 seconds the call answers all the same, with the workspace as it is, STOPPED
+            until its container is placed, and `technicalProcessId` tells how it goes on. A start refused
+            or failed after that is no 409 any more; `runtimeError` of the workspace has the reason.
           content:
             application/json:
               schema:
