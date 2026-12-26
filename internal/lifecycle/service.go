@@ -51,8 +51,9 @@ type Publisher interface {
 
 // Service is the workspace lifecycle on execution targets.
 type Service struct {
-	Settings     config.Lifecycle
-	DB           DB
+	Settings config.Lifecycle
+	DB       DB
+	// Leases is given as qits-system's; New puts the leases kept here in front of it (leaseHomes).
 	Leases       Leases
 	Tokens       Tokens
 	Repositories Repositories
@@ -93,6 +94,7 @@ type Service struct {
 	provisions     map[int64]*provisionSlot
 	leaselessSince map[int64]time.Time
 	tokenSince     map[int64]heldToken // the lease reconcile's alone
+	reportable     time.Time           // since when the CLIs can report; the lease reconcile's alone
 	refreshedTo    map[string]refreshed
 	names          map[string]heldName
 	logins         *Logins
@@ -120,6 +122,8 @@ func New(s *Service) *Service {
 		s.pause = 500 * time.Millisecond
 	}
 	s.q = store.New(s.DB)
+	s.Leases = leaseHomes{Leases: s.Leases, s: s}
+	s.reportable = s.now()
 	s.base = context.Background()
 	s.starts = map[int64]*Process{}
 	s.expected = map[string]bool{}

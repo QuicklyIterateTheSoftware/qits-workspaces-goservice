@@ -1,0 +1,29 @@
+{
+  "lease": {
+    "id": "00000000-0000-4000-8000-000000000023",
+    "workspaceRowId": 1,
+    "state": "RUNNING",
+    "detail": null,
+    "exitCode": null,
+    "holder": "contract-caller",
+    "host": "contract-laptop",
+    "requestedAt": "2026-01-01T00:00:00Z",
+    "grantedAt": "2026-01-01T00:00:00Z",
+    "startedAt": "2026-01-01T00:00:00Z",
+    "endedAt": null
+  },
+  "spec": {
+    "image": "registry.qits.example.test/qits/workspace:2026.101.120000",
+    "env": {
+      "QITS_TOKEN": "contract-token"
+    },
+    "user": "1000:1000",
+    "limits": {
+      "memory": "6g",
+      "memorySwap": "8g",
+      "pidsLimit": 4096,
+      "cpus": "2",
+      "oomScoreAdj": 600
+    }
+  }
+}

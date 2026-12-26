@@ -10,6 +10,24 @@ import (
 	"github.com/google/uuid"
 )
 
+type AdhocLease struct {
+	ID           uuid.UUID
+	WorkspaceID  int64
+	Holder       string
+	State        string
+	Spec         []byte
+	Detail       *string
+	ExitCode     *int32
+	Host         *string
+	Claimant     *string
+	RequestedAt  time.Time
+	GrantedAt    *time.Time
+	StartedAt    *time.Time
+	LastReportAt *time.Time
+	EndingSince  *time.Time
+	EndedAt      *time.Time
+}
+
 type AgentBranch struct {
 	AgentID           uuid.UUID
 	RepositoryID      *string

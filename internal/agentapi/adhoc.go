@@ -171,3 +171,29 @@ func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentC
 	v, err := a.Service.RemoveAdhoc(ctx, p, call.ID(), force, principal(ctx))
 	return apigen.RemoveAdhocAgent200(v), err
 }
+
+// claimAdhocLease and reportAdhocLease are the CLI's side of a lease kept here
+// (qits-5350). Who is no person is no holder either, and is refused as such.
+func (a API) claimAdhocLease(ctx context.Context, call apigen.ClaimAdhocLeaseCall) (none apigen.ClaimAdhocLeaseAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Lifecycle.ClaimAdhocLease(ctx, call.LeaseID(), person(ctx), b)
+	// The spec carries secrets.
+	return apigen.ClaimAdhocLease200(v).With("Cache-Control", "no-store"), err
+}
+
+func (a API) reportAdhocLease(ctx context.Context, call apigen.ReportAdhocLeaseCall) (none apigen.ReportAdhocLeaseAnswer, _ error) {
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	state, err := calls.Member[string](bodies, b.State, "ReportAdhocLeaseRequest", "state")
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Lifecycle.ReportAdhocLease(ctx, call.LeaseID(), person(ctx),
+		lifecycle.LeaseReport{Claimant: b.Claimant, State: enum.Or(state), Detail: b.Detail, ExitCode: b.ExitCode})
+	return apigen.ReportAdhocLease200(v), err
+}

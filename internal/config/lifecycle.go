@@ -78,7 +78,16 @@ type Lifecycle struct {
 	ProvisionConnectTimeout time.Duration // QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT, 30s
 	// AdhocConnectTimeout is the same wait for a workspace on a person's own machine (qits-4755).
 	AdhocConnectTimeout time.Duration // QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT, 5m
-	ProvisionTimeout    time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
+	// AdhocReportGrace is how long a claimed ad-hoc lease kept here lives without a report of its CLI (qits-5350).
+	AdhocReportGrace time.Duration // QITS_WORKSPACES_ADHOC_REPORT_GRACE, 10m
+	// AdhocLeasesHere: a new ad-hoc lease is kept here, not at qits-system
+	// (QITS_WORKSPACES_ADHOC_LEASES_HERE, default false). Those that are kept
+	// here already work with either value. It is off at first because a deploy
+	// is start-first: the older process asks qits-system about every lease and
+	// would take one it does not know for ended. So the release that turns it on
+	// must come after one that knows them.
+	AdhocLeasesHere  bool
+	ProvisionTimeout time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
 	// AgentConfigurationPatience is how long a start waits out a qits-projects that does not answer
 	// the agent configuration (qits-5154).
 	AgentConfigurationPatience time.Duration // QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE, 15s
@@ -128,6 +137,9 @@ func loadLifecycle() (Lifecycle, error) {
 	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
 		return l, err
 	}
+	if l.AdhocLeasesHere, err = onOff("QITS_WORKSPACES_ADHOC_LEASES_HERE", "false"); err != nil {
+		return l, err
+	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
@@ -154,6 +166,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.AgentConfigurationPatience, "QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE", 15 * time.Second},
 		{&l.ProvisionConnectTimeout, "QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", 30 * time.Second},
 		{&l.AdhocConnectTimeout, "QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT", 5 * time.Minute},
+		{&l.AdhocReportGrace, "QITS_WORKSPACES_ADHOC_REPORT_GRACE", 10 * time.Minute},
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {

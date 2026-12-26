@@ -7,6 +7,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/entitydocs"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
@@ -34,6 +35,7 @@ var entityDocs = entitydocs.Options{
 			"recreateWorkspaceContainer", "resolveReleasedBranch", "renewAgentToken", "restartAgent", "stopAgent",
 			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory").Through(agents.Agent{}, agents.AdhocAgent{}, agents.AdhocWorkspace{}, agents.AdhocRemoval{}, agents.Attention{}, agents.Branch{}, lifecycle.Workspace{},
 			readapi.HistoryEntry{}, readapi.HistoryDetail{}, readapi.WorkItemWorkspace{}),
+		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait",

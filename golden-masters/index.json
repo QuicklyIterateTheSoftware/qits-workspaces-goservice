@@ -4001,6 +4001,312 @@
       ]
     },
     {
+      "name": "an adhoc lease waiting for its claim",
+      "slug": "an-adhoc-lease-waiting-for-its-claim",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 200,
+          "file": "an-adhoc-lease-waiting-for-its-claim/claimAdhocLease.json",
+          "frozen": {
+            "ids": [
+              "$.lease.id"
+            ],
+            "instants": [
+              "$.lease.requestedAt",
+              "$.lease.grantedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.lease.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 409,
+          "file": "an-adhoc-lease-waiting-for-its-claim/reportAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a claimed adhoc lease",
+      "slug": "a-claimed-adhoc-lease",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 200,
+          "file": "a-claimed-adhoc-lease/claimAdhocLease.json",
+          "frozen": {
+            "ids": [
+              "$.lease.id"
+            ],
+            "instants": [
+              "$.lease.requestedAt",
+              "$.lease.grantedAt",
+              "$.lease.startedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.lease.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 200,
+          "file": "a-claimed-adhoc-lease/reportAdhocLease.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.grantedAt",
+              "$.startedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an ending adhoc lease",
+      "slug": "an-ending-adhoc-lease",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 409,
+          "file": "an-ending-adhoc-lease/claimAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 200,
+          "file": "an-ending-adhoc-lease/reportAdhocLease.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.requestedAt",
+              "$.grantedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an ended adhoc lease",
+      "slug": "an-ended-adhoc-lease",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 410,
+          "file": "an-ended-adhoc-lease/claimAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 410,
+          "file": "an-ended-adhoc-lease/reportAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an adhoc lease claimed by another installation",
+      "slug": "an-adhoc-lease-claimed-by-another-installation",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 409,
+          "file": "an-adhoc-lease-claimed-by-another-installation/claimAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 409,
+          "file": "an-adhoc-lease-claimed-by-another-installation/reportAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no adhoc lease with that id",
+      "slug": "no-adhoc-lease-with-that-id",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "body": {
+            "claimant": "contract-installation",
+            "host": "contract-laptop"
+          },
+          "status": 404,
+          "file": "no-adhoc-lease-with-that-id/claimAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "body": {
+            "claimant": "contract-installation",
+            "state": "RUNNING"
+          },
+          "status": 404,
+          "file": "no-adhoc-lease-with-that-id/reportAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project with no agents of its own",
       "slug": "a-project-with-no-agents-of-its-own",
       "params": {

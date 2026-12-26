@@ -262,6 +262,133 @@ type AdhocWorkspace struct {
 	DaemonOutdated bool `json:"daemonOutdated"`
 }
 
+// AdhocLease: The lease of an ad-hoc workspace, kept by this service. It never shows the
+// claimant or the spec.
+type AdhocLease struct {
+	ID UUID `json:"id"`
+	// The row id of the workspace it is for.
+	WorkspaceRowID int64           `json:"workspaceRowId"`
+	State          AdhocLeaseState `json:"state"`
+	// Why it is in this state, in words.
+	Detail   *string `json:"detail"`
+	ExitCode *int32  `json:"exitCode"`
+	// The person it is for: the subject of their token.
+	Holder string `json:"holder"`
+	// The machine that claimed it; null until then.
+	Host        *string `json:"host"`
+	RequestedAt Instant `json:"requestedAt"`
+	// When it was claimed.
+	GrantedAt *time.Time `json:"grantedAt"`
+	StartedAt *time.Time `json:"startedAt"`
+	EndedAt   *time.Time `json:"endedAt"`
+}
+
+// AdhocLeaseState: QUEUED waits for its claim, GRANTED is claimed, RUNNING runs its
+// container, EXITED and FAILED stopped by themselves, ENDING asks for the container to be
+// stopped, ENDED is over.
+type AdhocLeaseState struct{ isAdhocLeaseState string }
+
+// The values of AdhocLeaseState. There are no others: the zero AdhocLeaseState is no value, and is not written.
+var (
+	AdhocLeaseStateQueued  = AdhocLeaseState{"QUEUED"}
+	AdhocLeaseStateGranted = AdhocLeaseState{"GRANTED"}
+	AdhocLeaseStateRunning = AdhocLeaseState{"RUNNING"}
+	AdhocLeaseStateExited  = AdhocLeaseState{"EXITED"}
+	AdhocLeaseStateFailed  = AdhocLeaseState{"FAILED"}
+	AdhocLeaseStateEnding  = AdhocLeaseState{"ENDING"}
+	AdhocLeaseStateEnded   = AdhocLeaseState{"ENDED"}
+)
+
+// ParseAdhocLeaseState is the AdhocLeaseState that s names, or an *apicall.EnumError.
+func ParseAdhocLeaseState(s string) (AdhocLeaseState, error) {
+	switch s {
+	case "QUEUED":
+		return AdhocLeaseStateQueued, nil
+	case "GRANTED":
+		return AdhocLeaseStateGranted, nil
+	case "RUNNING":
+		return AdhocLeaseStateRunning, nil
+	case "EXITED":
+		return AdhocLeaseStateExited, nil
+	case "FAILED":
+		return AdhocLeaseStateFailed, nil
+	case "ENDING":
+		return AdhocLeaseStateEnding, nil
+	case "ENDED":
+		return AdhocLeaseStateEnded, nil
+	}
+	return AdhocLeaseState{}, &apicall.EnumError{Enum: "AdhocLeaseState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AdhocLeaseState.
+func (e AdhocLeaseState) String() string { return e.isAdhocLeaseState }
+
+// IsZero reports whether e is no value.
+func (e AdhocLeaseState) IsZero() bool { return e == AdhocLeaseState{} }
+
+// MarshalText refuses the zero AdhocLeaseState.
+func (e AdhocLeaseState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AdhocLeaseState"}
+	}
+	return []byte(e.isAdhocLeaseState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AdhocLeaseState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAdhocLeaseState(string(text))
+	return err
+}
+
+// ClaimAdhocLeaseRequest is the document's schema.
+type ClaimAdhocLeaseRequest struct {
+	// The id of the CLI installation that claims. Keep it secret: every report needs it and no
+	// answer shows it.
+	Claimant string `json:"claimant"`
+	// The name of the machine the container runs on.
+	Host string `json:"host"`
+}
+
+// ClaimedAdhocLease is the document's schema.
+type ClaimedAdhocLease struct {
+	Lease AdhocLease       `json:"lease"`
+	Spec  ClaimedLeaseSpec `json:"spec"`
+}
+
+// ClaimedLeaseSpecLimits is the document's schema.
+type ClaimedLeaseSpecLimits struct {
+	Memory      string `json:"memory,omitempty"`
+	MemorySwap  string `json:"memorySwap,omitempty"`
+	PidsLimit   *int64 `json:"pidsLimit,omitempty"`
+	Cpus        string `json:"cpus,omitempty"`
+	OomScoreAdj *int32 `json:"oomScoreAdj,omitempty"`
+}
+
+// ClaimedLeaseSpec: What the holder's CLI starts, and nothing else: it carries secrets, so do
+// not log it. Give env to the container as its environment only, never to the docker client's
+// own. Add no mount, privilege, device or network because of anything in the spec: the CLI
+// alone decides those.
+type ClaimedLeaseSpec struct {
+	// The workspace image, with this platform's own registry in its name.
+	Image  string                  `json:"image"`
+	Env    map[string]string       `json:"env,omitempty"`
+	User   string                  `json:"user,omitempty"`
+	Limits *ClaimedLeaseSpecLimits `json:"limits,omitempty"`
+}
+
+// ReportAdhocLeaseRequest is the document's schema.
+type ReportAdhocLeaseRequest struct {
+	// The claimant of the claim.
+	Claimant string `json:"claimant"`
+	// RUNNING: the container runs; repeat it, it keeps the lease alive. EXITED: it ended by
+	// itself. FAILED: it could not start. ENDED: it is removed.
+	State json.RawMessage `json:"state"`
+	// A reason, cut to 2000 characters; ignored with RUNNING.
+	Detail *string `json:"detail"`
+	// The container's exit code, for EXITED, FAILED and ENDED.
+	ExitCode *int32 `json:"exitCode"`
+}
+
 // AdhocRemoval is the document's schema.
 type AdhocRemoval struct {
 	AgentID     string `json:"agentId"`
@@ -2609,6 +2736,144 @@ func ReplaceAdhocAgent403(body APIError) ReplaceAdhocAgentAnswer {
 func ReplaceAdhocAgent401() ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.Empty(401)}
 }
+
+// OpClaimAdhocLease is the operation claimAdhocLease.
+var OpClaimAdhocLease = apicall.Operation{ID: "claimAdhocLease", Pattern: "POST /workspaces/api/adhoc/leases/{leaseId}/claim"}
+
+// ClaimAdhocLeaseCall is a call of claimAdhocLease.
+type ClaimAdhocLeaseCall struct{ isClaimAdhocLeaseCall apicall.Call }
+
+// LeaseID is the path parameter leaseId.
+func (c ClaimAdhocLeaseCall) LeaseID() string { return c.isClaimAdhocLeaseCall.Text("path", "leaseId") }
+
+// Body is the call's body, of at most limit bytes.
+func (c ClaimAdhocLeaseCall) Body(limit int64) (ClaimAdhocLeaseRequest, error) {
+	return apicall.Body[ClaimAdhocLeaseRequest](c.isClaimAdhocLeaseCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ClaimAdhocLeaseCall) ContentType() string { return c.isClaimAdhocLeaseCall.ContentType() }
+
+// ClaimAdhocLeaseAnswer is an answer of claimAdhocLease. Only the functions below make one.
+type ClaimAdhocLeaseAnswer struct{ isClaimAdhocLeaseAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ClaimAdhocLeaseAnswer) With(name, value string) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{a.isClaimAdhocLeaseAnswer.With(name, value)}
+}
+
+// ClaimAdhocLease200 answers 200. The lease and its spec. The spec carries secrets, so the
+// answer is not stored (Cache-Control: no-store).
+func ClaimAdhocLease200(body ClaimedAdhocLease) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(200, body)}
+}
+
+// ClaimAdhocLease400 answers 400. No claimant or no host.
+func ClaimAdhocLease400(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(400, body)}
+}
+
+// ClaimAdhocLease403 answers 403. NOT_YOUR_LEASE: the caller is not the lease's holder with
+// their own sign-in token.
+func ClaimAdhocLease403(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(403, body)}
+}
+
+// ClaimAdhocLease404 answers 404. NO_SUCH_LEASE: this service keeps no such lease.
+func ClaimAdhocLease404(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(404, body)}
+}
+
+// ClaimAdhocLease409 answers 409. LEASE_CLAIMED: another installation claimed it.
+// LEASE_ENDING: its end was asked for, so stop the container and report ENDED.
+// LEASE_NOT_RUNNING: its container EXITED or FAILED and is not started again.
+func ClaimAdhocLease409(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(409, body)}
+}
+
+// ClaimAdhocLease410 answers 410. LEASE_ENDED: it is over; ask for a new lease.
+func ClaimAdhocLease410(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(410, body)}
+}
+
+// ClaimAdhocLease413 answers 413. The request body is too large.
+func ClaimAdhocLease413(body APIError) ClaimAdhocLeaseAnswer {
+	return ClaimAdhocLeaseAnswer{apicall.JSON(413, body)}
+}
+
+// ClaimAdhocLease401 answers 401. Not Authorized
+func ClaimAdhocLease401() ClaimAdhocLeaseAnswer { return ClaimAdhocLeaseAnswer{apicall.Empty(401)} }
+
+// OpReportAdhocLease is the operation reportAdhocLease.
+var OpReportAdhocLease = apicall.Operation{ID: "reportAdhocLease", Pattern: "POST /workspaces/api/adhoc/leases/{leaseId}/report"}
+
+// ReportAdhocLeaseCall is a call of reportAdhocLease.
+type ReportAdhocLeaseCall struct{ isReportAdhocLeaseCall apicall.Call }
+
+// LeaseID is the path parameter leaseId.
+func (c ReportAdhocLeaseCall) LeaseID() string {
+	return c.isReportAdhocLeaseCall.Text("path", "leaseId")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c ReportAdhocLeaseCall) Body(limit int64) (ReportAdhocLeaseRequest, error) {
+	return apicall.Body[ReportAdhocLeaseRequest](c.isReportAdhocLeaseCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ReportAdhocLeaseCall) ContentType() string { return c.isReportAdhocLeaseCall.ContentType() }
+
+// ReportAdhocLeaseAnswer is an answer of reportAdhocLease. Only the functions below make one.
+type ReportAdhocLeaseAnswer struct{ isReportAdhocLeaseAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ReportAdhocLeaseAnswer) With(name, value string) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{a.isReportAdhocLeaseAnswer.With(name, value)}
+}
+
+// ReportAdhocLease200 answers 200. The lease after the report. GRANTED and RUNNING become
+// what was reported, and ENDED becomes EXITED until this service ends the lease. ENDING stays
+// with RUNNING and becomes ENDED with any other state. EXITED and FAILED stay.
+func ReportAdhocLease200(body AdhocLease) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(200, body)}
+}
+
+// ReportAdhocLease400 answers 400. No claimant, an unknown state, or an exitCode out of
+// range.
+func ReportAdhocLease400(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(400, body)}
+}
+
+// ReportAdhocLease403 answers 403. NOT_YOUR_LEASE: the caller is not the lease's holder with
+// their own sign-in token.
+func ReportAdhocLease403(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(403, body)}
+}
+
+// ReportAdhocLease404 answers 404. NO_SUCH_LEASE: this service keeps no such lease.
+func ReportAdhocLease404(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(404, body)}
+}
+
+// ReportAdhocLease409 answers 409. LEASE_NOT_CLAIMED: claim it first. LEASE_CLAIMED: another
+// installation claimed it.
+func ReportAdhocLease409(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(409, body)}
+}
+
+// ReportAdhocLease410 answers 410. LEASE_ENDED: it is over, by its workspace or the grace
+// time; stop the container.
+func ReportAdhocLease410(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(410, body)}
+}
+
+// ReportAdhocLease413 answers 413. The request body is too large.
+func ReportAdhocLease413(body APIError) ReportAdhocLeaseAnswer {
+	return ReportAdhocLeaseAnswer{apicall.JSON(413, body)}
+}
+
+// ReportAdhocLease401 answers 401. Not Authorized
+func ReportAdhocLease401() ReportAdhocLeaseAnswer { return ReportAdhocLeaseAnswer{apicall.Empty(401)} }
 
 // OpDispatchAgent is the operation dispatchAgent.
 var OpDispatchAgent = apicall.Operation{ID: "dispatchAgent", Pattern: "POST /workspaces/api/agent-dispatches"}
@@ -5963,6 +6228,12 @@ type AdhocControllerEndpoints interface {
 	// ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 	// Replace an ad-hoc agent's container
 	ReplaceAdhocAgent(ctx context.Context, call ReplaceAdhocAgentCall) (ReplaceAdhocAgentAnswer, error)
+	// ClaimAdhocLease answers POST /workspaces/api/adhoc/leases/{leaseId}/claim.
+	// Claim an ad-hoc workspace's lease and get its spec
+	ClaimAdhocLease(ctx context.Context, call ClaimAdhocLeaseCall) (ClaimAdhocLeaseAnswer, error)
+	// ReportAdhocLease answers POST /workspaces/api/adhoc/leases/{leaseId}/report.
+	// Say what the container of a claimed ad-hoc lease does
+	ReportAdhocLease(ctx context.Context, call ReportAdhocLeaseCall) (ReportAdhocLeaseAnswer, error)
 }
 
 // RegisterAdhocController registers them on mux, each behind gate. fail is the body of a 500.
@@ -5995,6 +6266,14 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 	mux.Handle(OpReplaceAdhocAgent.Pattern, gate(OpReplaceAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ReplaceAdhocAgent(ctx, ReplaceAdhocAgentCall{c})
 		return a.isReplaceAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpClaimAdhocLease.Pattern, gate(OpClaimAdhocLease, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ClaimAdhocLease(ctx, ClaimAdhocLeaseCall{c})
+		return a.isClaimAdhocLeaseAnswer, err
+	}, options...)))
+	mux.Handle(OpReportAdhocLease.Pattern, gate(OpReportAdhocLease, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ReportAdhocLease(ctx, ReportAdhocLeaseCall{c})
+		return a.isReportAdhocLeaseAnswer, err
 	}, options...)))
 }
 

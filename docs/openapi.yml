@@ -242,6 +242,133 @@ components:
         daemonOutdated:
           type: boolean
           description: "True when a daemon is connected, says its version, and that is not imageVersion. A running container is never replaced by itself: replace it (POST /workspaces/api/adhoc/agents/{id}/replace) for the current daemon."
+    AdhocLease:
+      description: "The lease of an ad-hoc workspace, kept by this service. It never shows the claimant or the spec."
+      type: object
+      required: [id, workspaceRowId, state, detail, exitCode, holder, host, requestedAt, grantedAt, startedAt, endedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        workspaceRowId:
+          type: integer
+          format: int64
+          description: "The row id of the workspace it is for."
+        state:
+          $ref: "#/components/schemas/AdhocLeaseState"
+        detail:
+          type: [string, "null"]
+          description: "Why it is in this state, in words."
+        exitCode:
+          type: [integer, "null"]
+          format: int32
+        holder:
+          type: string
+          description: "The person it is for: the subject of their token."
+        host:
+          type: [string, "null"]
+          description: "The machine that claimed it; null until then."
+        requestedAt:
+          $ref: "#/components/schemas/Instant"
+        grantedAt:
+          type: [string, "null"]
+          format: date-time
+          description: "When it was claimed."
+        startedAt:
+          type: [string, "null"]
+          format: date-time
+        endedAt:
+          type: [string, "null"]
+          format: date-time
+    AdhocLeaseState:
+      type: string
+      description: "QUEUED waits for its claim, GRANTED is claimed, RUNNING runs its container, EXITED and FAILED
+        stopped by themselves, ENDING asks for the container to be stopped, ENDED is over."
+      enum:
+      - QUEUED
+      - GRANTED
+      - RUNNING
+      - EXITED
+      - FAILED
+      - ENDING
+      - ENDED
+    ClaimAdhocLeaseRequest:
+      type: object
+      required: [claimant, host]
+      properties:
+        claimant:
+          type: string
+          maxLength: 255
+          description: "The id of the CLI installation that claims. Keep it secret: every report needs it and no
+            answer shows it."
+        host:
+          type: string
+          maxLength: 255
+          description: "The name of the machine the container runs on."
+    ClaimedAdhocLease:
+      type: object
+      required: [lease, spec]
+      properties:
+        lease:
+          $ref: "#/components/schemas/AdhocLease"
+        spec:
+          $ref: "#/components/schemas/ClaimedLeaseSpec"
+    ClaimedLeaseSpec:
+      description: "What the holder's CLI starts, and nothing else: it carries secrets, so do not log it. Give env to
+        the container as its environment only, never to the docker client's own. Add no mount, privilege, device or
+        network because of anything in the spec: the CLI alone decides those."
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          description: "The workspace image, with this platform's own registry in its name."
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        user:
+          type: string
+        limits:
+          type: object
+          properties:
+            memory:
+              type: string
+            memorySwap:
+              type: string
+            pidsLimit:
+              type: integer
+              format: int64
+            cpus:
+              type: string
+            oomScoreAdj:
+              type: integer
+              format: int32
+    ReportAdhocLeaseRequest:
+      type: object
+      required: [claimant, state]
+      properties:
+        claimant:
+          type: string
+          maxLength: 255
+          description: "The claimant of the claim."
+        state:
+          # The service tells what it refuses.
+          x-qits-raw: true
+          type: string
+          enum:
+          - RUNNING
+          - EXITED
+          - FAILED
+          - ENDED
+          description: "RUNNING: the container runs; repeat it, it keeps the lease alive. EXITED: it ended by itself.
+            FAILED: it could not start. ENDED: it is removed."
+        detail:
+          type: [string, "null"]
+          description: "A reason, cut to 2000 characters; ignored with RUNNING."
+        exitCode:
+          type: [integer, "null"]
+          format: int32
+          description: "The container's exit code, for EXITED, FAILED and ENDED."
     AdhocRemoval:
       type: object
       required: [agentId, workspaceId, workspaceRemoved]
@@ -2532,6 +2659,148 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/adhoc/leases/{leaseId}/claim:
+    post:
+      summary: Claim an ad-hoc workspace's lease and get its spec
+      description: "Only the lease's holder may, with the token they got by signing in: no role alone opens it, nor a token of an agent, a desk or a service. The lease becomes GRANTED. The same claimant may claim again while it is GRANTED or RUNNING and gets the same answer. Report RUNNING within the grace time (QITS_WORKSPACES_ADHOC_REPORT_GRACE, 10 minutes), and keep reporting."
+      operationId: claimAdhocLease
+      parameters:
+      - name: leaseId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimAdhocLeaseRequest"
+        required: true
+      responses:
+        "200":
+          description: "The lease and its spec. The spec carries secrets, so the answer is not stored (Cache-Control: no-store)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimedAdhocLease"
+        "400":
+          description: "No claimant or no host."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "NOT_YOUR_LEASE: the caller is not the lease's holder with their own sign-in token."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "NO_SUCH_LEASE: this service keeps no such lease."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "LEASE_CLAIMED: another installation claimed it. LEASE_ENDING: its end was asked for, so stop the container and report ENDED. LEASE_NOT_RUNNING: its container EXITED or FAILED and is not started again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "410":
+          description: "LEASE_ENDED: it is over; ask for a new lease."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The request body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:agent
+  /workspaces/api/adhoc/leases/{leaseId}/report:
+    post:
+      summary: Say what the container of a claimed ad-hoc lease does
+      description: "Only the lease's holder may, with the claimant of the claim. Without a report for the grace time (QITS_WORKSPACES_ADHOC_REPORT_GRACE, 10 minutes) the lease ends. Read the answer's state: ENDING asks for the container to be stopped and ENDED to be reported."
+      operationId: reportAdhocLease
+      parameters:
+      - name: leaseId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportAdhocLeaseRequest"
+        required: true
+      responses:
+        "200":
+          description: "The lease after the report. GRANTED and RUNNING become what was reported, and ENDED becomes EXITED until this service ends the lease. ENDING stays with RUNNING and becomes ENDED with any other state. EXITED and FAILED stay."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocLease"
+        "400":
+          description: "No claimant, an unknown state, or an exitCode out of range."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "NOT_YOUR_LEASE: the caller is not the lease's holder with their own sign-in token."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "NO_SUCH_LEASE: this service keeps no such lease."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "LEASE_NOT_CLAIMED: claim it first. LEASE_CLAIMED: another installation claimed it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "410":
+          description: "LEASE_ENDED: it is over, by its workspace or the grace time; stop the container."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The request body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:agent
   /workspaces/api/agent-dispatches:
     post:
       operationId: dispatchAgent

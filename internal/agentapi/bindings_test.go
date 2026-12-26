@@ -40,7 +40,7 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 	n := 0
 	for _, r := range built {
 		n++
-		path := strings.NewReplacer("{id}", agentActive, "{projectId}", projectID).Replace(r.Path)
+		path := strings.NewReplacer("{id}", agentActive, "{leaseId}", agentActive, "{projectId}", projectID).Replace(r.Path)
 		if strings.Contains(r.Path, "/workspaces/{id}/agents") {
 			path = strings.ReplaceAll(r.Path, "{id}", "1")
 		}
@@ -49,6 +49,9 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 		}
 		if code, _ := s.do(r.Method, path, stranger, nil); code != http.StatusForbidden {
 			t.Errorf("%s as a stranger: %d", r.Key(), code)
+		}
+		if strings.HasPrefix(r.Path, "/workspaces/api/adhoc/leases/") {
+			continue // refused by the lease (TestOnlyItsHolderClaimsALease)
 		}
 		if strings.HasPrefix(r.Path, "/workspaces/api/adhoc/") {
 			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
@@ -73,10 +76,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 26 {
-		t.Fatalf("%d built routes, want 26", n)
+	if n != 28 {
+		t.Fatalf("%d built routes, want 28", n)
 	}
-	if len(built) != 26 {
+	if len(built) != 28 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }

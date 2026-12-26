@@ -59,6 +59,7 @@ var (
 	people           = []string{Admin, AdminAgent, DeskAdmin, Desk}
 	readers          = []string{Admin, AdminAgent, DeskAdmin, Agent}
 	readersAndSystem = []string{Admin, AdminAgent, DeskAdmin, System, Agent}
+	holders          = []string{Admin, AdminAgent, DeskAdmin, Desk, Agent} // the roles a person may hold
 	peopleAndSystem  = []string{Admin, AdminAgent, DeskAdmin, System, Desk}
 	everyone         = []string{Admin, AdminAgent, DeskAdmin, System, Desk, Agent}
 )
@@ -101,6 +102,10 @@ var Routes = []Route{
 	op(apigen.OpStopAdhocAgent, people...),
 	op(apigen.OpReplaceAdhocAgent, people...),
 	op(apigen.OpRemoveAdhocAgent, people...),
+	// /adhoc/leases (qits-5350), with the roles of qits-system's: the handler
+	// admits only the lease's holder.
+	op(apigen.OpClaimAdhocLease, holders...),
+	op(apigen.OpReportAdhocLease, holders...),
 	// AgentDispatchController: /agent-dispatches. Class: peopleAndSystem.
 	op(apigen.OpDispatchAgent, peopleAndSystem...),
 	op(apigen.OpDeliverAgentTurn, peopleAndSystem...),
