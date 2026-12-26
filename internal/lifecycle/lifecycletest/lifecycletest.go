@@ -662,7 +662,9 @@ func (e *Env) Row(t testing.TB, w store.Workspace) {
 		ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
 		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy}); err != nil {
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
+		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
+		ContainerGoneAt: w.ContainerGoneAt}); err != nil {
 		t.Fatal(err)
 	}
 }
