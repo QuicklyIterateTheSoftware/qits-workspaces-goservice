@@ -345,7 +345,8 @@ func (s *Service) requireLeader(ctx context.Context, id uuid.UUID) error {
 }
 
 // requireDeskAgent is Java DeskBinding.requireAgent: an unknown agent is left
-// to the call; a known one's repository must be of the token's project.
+// to the call; a known one's repository must be of the token's project, or of
+// any for the platform's desk (desk.IsPlatform).
 func (s *Service) requireDeskAgent(ctx context.Context, id uuid.UUID) error {
 	a, err := s.q.GetAgent(ctx, id)
 	if isNoRows(err) {
