@@ -552,7 +552,7 @@ func Settings() config.Lifecycle {
 		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
-		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, ProvisionTimeout: 5 * time.Second,
+		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
 	}
 }
 

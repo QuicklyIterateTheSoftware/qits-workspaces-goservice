@@ -1,0 +1,13 @@
+{
+  "id": "00000000-0000-4000-8000-000000000023",
+  "workspaceRowId": 1,
+  "state": "RUNNING",
+  "detail": null,
+  "exitCode": null,
+  "holder": "contract-caller",
+  "host": "contract-laptop",
+  "requestedAt": "2026-01-01T00:00:00Z",
+  "grantedAt": "2026-01-01T00:00:00Z",
+  "startedAt": "2026-01-01T00:00:00Z",
+  "endedAt": null
+}

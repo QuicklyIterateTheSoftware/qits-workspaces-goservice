@@ -1,0 +1,4 @@
+{
+  "message": "Lease 00000000-0000-4000-8000-000000000023 is ENDING; stop its container and report ENDED",
+  "code": "LEASE_ENDING"
+}

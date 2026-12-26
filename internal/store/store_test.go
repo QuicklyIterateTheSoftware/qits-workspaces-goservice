@@ -67,7 +67,7 @@ func TestMigrationsApplyOnAnEmptyDatabase(t *testing.T) {
 		tables = append(tables, name)
 	}
 	must(t, "rows", rows.Err())
-	want := []string{"agent_branch", "agent_prompt_attachment", "agent_prompt_draft", "agent_wait",
+	want := []string{"adhoc_lease", "agent_branch", "agent_prompt_attachment", "agent_prompt_draft", "agent_wait",
 		"agent_worktree", "branch_delivery_notice", "standing_agent_claim", "standing_agent_notice",
 		"thread_notice", "transcript_usage_message", "wait_delivery", "wait_notice", "workspace", "workspace_event"}
 	if len(tables) != len(want) {

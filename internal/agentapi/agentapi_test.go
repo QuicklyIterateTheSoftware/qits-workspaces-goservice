@@ -72,6 +72,7 @@ type server struct {
 	daemon *fakeDaemon
 	repos  *lt.Repos
 	items  *fakeProjects
+	life   *lifecycle.Service // keeps the ad-hoc leases
 }
 
 func start(t *testing.T) *server {
@@ -98,7 +99,11 @@ func start(t *testing.T) *server {
 	type workspaceOthers struct {
 		apigen.WorkspaceControllerEndpoints
 	}
-	served, gate := agentapi.API{Service: s.svc}, apitest.Gate(s.idp.Validator())
+	s.life = lifecycle.New(&lifecycle.Service{Settings: lt.Settings(), DB: pool, Tokens: &lt.Tokens{}, Repositories: s.repos,
+		Registry: &lt.Daemons{}, AgentDaemons: &lt.Daemons{}, Agents: &lt.Agents{}, Bus: &testkit.Bus{}, Log: log})
+	s.life.Settings.AdhocLeasesHere = true
+	t.Cleanup(s.life.Wait)
+	served, gate := agentapi.API{Service: s.svc, Lifecycle: s.life}, apitest.Gate(s.idp.Validator())
 	apigen.RegisterAgentController(mux, struct {
 		agentapi.API
 		agentOthers

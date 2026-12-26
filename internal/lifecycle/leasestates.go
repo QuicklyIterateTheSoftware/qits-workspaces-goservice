@@ -251,7 +251,7 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		}
 	}
 	if a.endLease {
-		if _, _, err := s.Leases.EndLease(ctx, l.ID, endReason(row, l)); err != nil {
+		if err := s.endLease(ctx, l.ID, endReason(row, l)); err != nil {
 			s.log().Warn("could not end a lease; the reconcile asks again", "lease", l.ID, "workspace", row.ID, "error", err)
 		}
 	}
@@ -407,25 +407,46 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 	s.abandonStart(rowID, errText, false)
 	if written.Adhoc {
 		// Nothing else tells the leader's machine to stop the container.
-		if _, _, err := s.Leases.EndLease(ctx, leaseID, "The workspace did not come up."); err != nil {
+		if err := s.endLease(ctx, leaseID, "The workspace did not come up."); err != nil {
 			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
 		}
 	}
 }
 
-// reconcile compares every row that names a lease with qits-system's
-// leases, applies what moved, and ends the leases no row names once they are
-// older than orphanAfter (Java TargetLeaseStates.reconcile).
+// reconcile compares every row that names a lease with that lease, applies
+// what moved, and ends the leases no row names once they are older than
+// orphanAfter (Java TargetLeaseStates.reconcile). The leases kept here come
+// first: they do not wait for qits-system.
 func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 	rows, err := s.q.ListWorkspacesWithLease(ctx)
 	if err != nil {
 		s.log().Warn("could not read the workspaces with a lease", "error", err)
 		return nil
 	}
+	keptRows, err := s.q.ListAdhocLeases(ctx)
+	if err != nil {
+		s.log().Warn("could not read the ad-hoc leases kept here", "error", err)
+		return nil
+	}
+	kept := map[string]leases.Lease{}
+	for _, l := range keptRows {
+		kept[l.ID.String()] = asLease(l)
+	}
+	var moved []int64
+	var others []store.Workspace
+	for _, row := range rows {
+		l, ok := kept[row.LeaseID.String()]
+		if !ok {
+			others = append(others, row)
+		} else if s.observe(ctx, l, true) == changed {
+			moved = append(moved, row.ID)
+		}
+	}
+	s.endOrphans(ctx, kept, now)
 	listed, err := s.Leases.ListLeases(ctx, leases.ListFilter{})
 	if err != nil {
 		s.log().Debug("could not list this service's leases; the next pass asks again", "error", err)
-		return nil
+		return moved
 	}
 	byID := map[string]leases.Lease{}
 	for _, l := range listed {
@@ -433,8 +454,7 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 			byID[l.ID] = l
 		}
 	}
-	var moved []int64
-	for _, row := range rows {
+	for _, row := range others {
 		id := row.LeaseID.String()
 		l, ok := byID[id]
 		if !ok {
@@ -452,13 +472,19 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 			moved = append(moved, row.ID)
 		}
 	}
+	s.endOrphans(ctx, byID, now)
+	return moved
+}
+
+// endOrphans ends the leases of byID that no row names.
+func (s *Service) endOrphans(ctx context.Context, byID map[string]leases.Lease, now time.Time) {
+	rows, err := s.q.ListWorkspacesWithLease(ctx)
+	if err != nil {
+		return
+	}
 	named := map[string]bool{}
-	if again, err := s.q.ListWorkspacesWithLease(ctx); err == nil {
-		for _, row := range again {
-			named[row.LeaseID.String()] = true
-		}
-	} else {
-		return moved
+	for _, row := range rows {
+		named[row.LeaseID.String()] = true
 	}
 	for _, l := range byID {
 		if named[l.ID] || !l.State.Live() || l.State == leases.StateEnding ||
@@ -470,7 +496,6 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 			s.log().Warn("could not end an orphaned lease", "lease", l.ID, "error", err)
 		}
 	}
-	return moved
 }
 
 // stopLeaseless writes STOPPED the RUNNING or PROVISIONING rows that hold no

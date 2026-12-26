@@ -11,10 +11,12 @@ import (
 	"sync"
 	"testing"
 
+	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const adhocPath = "/workspaces/api/adhoc/agents"
@@ -396,5 +398,66 @@ func TestARestoredAgentIsWhatItWasMade(t *testing.T) {
 				t.Fatalf("restore: %d %s, tokens %v", code, raw, asked)
 			}
 		})
+	}
+}
+
+// Only the holder's own sign-in claims a lease and reports on it: a role alone does not.
+func TestOnlyItsHolderClaimsALease(t *testing.T) {
+	s := start(t)
+	ctx := context.Background()
+	w, err := s.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: wrapperRepo, Leader: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.life.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotAdhoc, OwnerRef: fmt.Sprint(w.ID), Holder: "alice",
+		Spec: leases.LeaseSpec{Image: "workspace:1", Env: map[string]string{"QITS_TOKEN": "t"}, User: "1000"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/workspaces/api/adhoc/leases/" + l.ID
+	const claim, report = `{"claimant":"cli-1","host":"laptop"}`, `{"claimant":"cli-1","state":"RUNNING"}`
+	for who, bearer := range map[string]string{
+		"another person":    s.signedIn("bob"),
+		"no sign-in":        s.idp.MintWith(t, map[string]any{"sub": "alice"}, api.Admin),
+		"a delegated token": s.signedIn("alice", map[string]any{"act": map[string]any{"sub": "x"}}),
+		"an agent":          s.idp.MintWith(t, map[string]any{"sub": "alice", "credential_type": "cli"}, api.Agent, api.System),
+	} {
+		for verb, body := range map[string]string{"/claim": claim, "/report": report} {
+			code, v, raw := s.adhoc("POST", path+verb, bearer, body)
+			if code != 403 || v.Code != "NOT_YOUR_LEASE" && who != "an agent" {
+				t.Errorf("%s %s: %d %s", who, verb, code, raw)
+			}
+		}
+	}
+	alice := s.signedIn("alice")
+	for _, bad := range []string{`{}`, `{"claimant":"cli-1"}`, `nonsense`} {
+		if code, _, raw := s.adhoc("POST", path+"/claim", alice, bad); code != 400 {
+			t.Errorf("claim %s: %d %s", bad, code, raw)
+		}
+	}
+	req, _ := http.NewRequest("POST", s.url+path+"/claim", strings.NewReader(claim))
+	req.Header.Set("Authorization", "Bearer "+alice)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got struct {
+		Lease map[string]any
+		Spec  map[string]any
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil || res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" ||
+		got.Lease["state"] != "GRANTED" || got.Lease["host"] != "laptop" || got.Spec["image"] != "workspace:1" || got.Lease["claimant"] != nil {
+		t.Fatalf("claim: %d %v %v %v", res.StatusCode, res.Header, got.Lease, err)
+	}
+	for _, bad := range []string{`{"claimant":"cli-1"}`, `{"claimant":"cli-1","state":"GONE"}`, `{"state":"RUNNING"}`,
+		`{"claimant":"cli-1","state":"EXITED","exitCode":3000000000}`} {
+		if code, _, raw := s.adhoc("POST", path+"/report", alice, bad); code != 400 {
+			t.Errorf("report %s: %d %s", bad, code, raw)
+		}
+	}
+	if code, _, raw := s.adhoc("POST", path+"/report", alice, report); code != 200 || !strings.Contains(raw, `"state":"RUNNING"`) || strings.Contains(raw, "cli-1") {
+		t.Fatalf("report: %d %s", code, raw)
 	}
 }

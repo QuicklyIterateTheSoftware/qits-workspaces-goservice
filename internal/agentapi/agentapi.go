@@ -25,7 +25,11 @@ import (
 )
 
 // API is the operations of the agent machinery.
-type API struct{ Service *agents.Service }
+type API struct {
+	Service *agents.Service
+	// Lifecycle keeps the ad-hoc leases.
+	Lifecycle *lifecycle.Service
+}
 
 // agentID reads the {id} path parameter: a UUID, else 404 as Java answers.
 func agentID(raw string) (uuid.UUID, error) {

@@ -28,35 +28,36 @@ import (
 
 // The Java fixtures' ids.
 const (
-	projectID        = lt.ProjectID                           // ...000e
-	otherProjectID   = "00000000-0000-4000-8000-0000000000ef" // a project of no fixture repository
-	wrapperRepo      = lt.RepoID                              // ...0013, invoices
-	dispatchRepo     = "00000000-0000-4000-8000-000000000014"
-	releasedRepo     = "00000000-0000-4000-8000-000000000015"
-	sweptRepo        = "00000000-0000-4000-8000-000000000016" // contract-service
-	waitingRepo      = "00000000-0000-4000-8000-000000000017"
-	attentionRepo    = "00000000-0000-4000-8000-000000000018"
-	historyRepo      = "00000000-0000-4000-8000-000000000019"
-	startupRepo      = "00000000-0000-4000-8000-00000000001a"
-	otherRepo        = "00000000-0000-4000-8000-0000000000e1" // of another project
-	goneRepo         = "00000000-0000-4000-8000-0000000000e2" // the git host has none with this id
-	targetID         = "00000000-0000-4000-8000-000000000020"
-	leaseID          = "00000000-0000-4000-8000-000000000023"
-	agentActive      = "00000000-0000-4000-8000-0000000000a1"
-	agentObsolete    = "00000000-0000-4000-8000-0000000000a2"
-	agentRemoved     = "00000000-0000-4000-8000-0000000000a3"
-	agentEpic        = "00000000-0000-4000-8000-0000000000a4"
-	agentQueued      = "00000000-0000-4000-8000-0000000000a5"
-	openWaitID       = "00000000-0000-4000-8000-0000000000b1"
-	deskWaitID       = "00000000-0000-4000-8000-0000000000b6"
-	projectWaitID    = "00000000-0000-4000-8000-0000000000bb"
-	releaseRequestID = "00000000-0000-4000-8000-0000000000c1"
-	ciRunID          = "00000000-0000-4000-8000-0000000000c2"
-	sessionID        = "00000000-0000-4000-8000-0000000000d1"
-	attachmentID     = "00000000-0000-4000-8000-0000000000f1"
-	contractCaller   = "contract-caller"
-	contractPerson   = contractCaller // who leads the ad-hoc agents
-	adhocRepo        = "00000000-0000-4000-8000-00000000001b"
+	projectID            = lt.ProjectID                           // ...000e
+	otherProjectID       = "00000000-0000-4000-8000-0000000000ef" // a project of no fixture repository
+	wrapperRepo          = lt.RepoID                              // ...0013, invoices
+	dispatchRepo         = "00000000-0000-4000-8000-000000000014"
+	releasedRepo         = "00000000-0000-4000-8000-000000000015"
+	sweptRepo            = "00000000-0000-4000-8000-000000000016" // contract-service
+	waitingRepo          = "00000000-0000-4000-8000-000000000017"
+	attentionRepo        = "00000000-0000-4000-8000-000000000018"
+	historyRepo          = "00000000-0000-4000-8000-000000000019"
+	startupRepo          = "00000000-0000-4000-8000-00000000001a"
+	otherRepo            = "00000000-0000-4000-8000-0000000000e1" // of another project
+	goneRepo             = "00000000-0000-4000-8000-0000000000e2" // the git host has none with this id
+	targetID             = "00000000-0000-4000-8000-000000000020"
+	leaseID              = "00000000-0000-4000-8000-000000000023"
+	agentActive          = "00000000-0000-4000-8000-0000000000a1"
+	agentObsolete        = "00000000-0000-4000-8000-0000000000a2"
+	agentRemoved         = "00000000-0000-4000-8000-0000000000a3"
+	agentEpic            = "00000000-0000-4000-8000-0000000000a4"
+	agentQueued          = "00000000-0000-4000-8000-0000000000a5"
+	openWaitID           = "00000000-0000-4000-8000-0000000000b1"
+	deskWaitID           = "00000000-0000-4000-8000-0000000000b6"
+	projectWaitID        = "00000000-0000-4000-8000-0000000000bb"
+	releaseRequestID     = "00000000-0000-4000-8000-0000000000c1"
+	ciRunID              = "00000000-0000-4000-8000-0000000000c2"
+	sessionID            = "00000000-0000-4000-8000-0000000000d1"
+	attachmentID         = "00000000-0000-4000-8000-0000000000f1"
+	contractCaller       = "contract-caller"
+	contractPerson       = contractCaller          // who leads the ad-hoc agents
+	contractInstallation = "contract-installation" // the CLI that claims their leases
+	adhocRepo            = "00000000-0000-4000-8000-00000000001b"
 	// A project agent's credential: its subject, its token's project and the work item it waits on.
 	projectAgentSubject = "tok-project-agent-qits-developer"
 	projectAgentProject = "00000000-0000-4000-8000-000000000001"
@@ -172,6 +173,23 @@ var stateSetups = map[string]stateSetup{
 			a.RunState, a.SessionID = apigen.AgentRunStateStopped.String(), ptr(sessionID)
 		})
 	}),
+	// Their leases that this service keeps (qits-5350).
+	"an-adhoc-lease-waiting-for-its-claim": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateQueued, "")
+	}),
+	"a-claimed-adhoc-lease": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateRunning, contractInstallation)
+	}),
+	"an-ending-adhoc-lease": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateEnding, contractInstallation)
+	}),
+	"an-ended-adhoc-lease": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateEnded, contractInstallation)
+	}),
+	"an-adhoc-lease-claimed-by-another-installation": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateGranted, "another-installation")
+	}),
+	"no-adhoc-lease-with-that-id":        seed(func(testing.TB, *backend) {}),
 	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
@@ -861,4 +879,33 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 		t.Fatal(err)
 	}
 	return w.ID
+}
+
+// keptLease is the lease of contractPerson's ad-hoc workspace, kept by this service, in state and
+// claimed by claimant, or by nobody.
+func (b *backend) keptLease(t testing.TB, state leases.LeaseState, claimant string) {
+	t.Helper()
+	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
+	b.exec(t, `insert into adhoc_lease (id, workspace_id, holder, state, spec, requested_at) values ($1, $2, $3, 'QUEUED', $4, now())`,
+		leaseID, slot, contractPerson, `{"image": "registry.qits.example.test/qits/workspace:2026.101.120000",
+			"env": {"QITS_TOKEN": "contract-token"}, "user": "1000:1000",
+			"limits": {"memory": "6g", "memorySwap": "8g", "pidsLimit": 4096, "cpus": "2", "oomScoreAdj": 600}}`)
+	if claimant != "" {
+		b.exec(t, `update adhoc_lease set state = 'GRANTED', claimant = $2, host = 'contract-laptop', granted_at = now(), last_report_at = now()
+			where id = $1`, leaseID, claimant)
+	}
+	switch state {
+	case leases.StateQueued:
+		b.exec(t, `update workspace set runtime_status = 'QUEUED', lease_id = $2 where id = $1`, slot, leaseID)
+	case leases.StateGranted:
+		b.exec(t, `update workspace set runtime_status = 'PROVISIONING', lease_id = $2 where id = $1`, slot, leaseID)
+	case leases.StateRunning:
+		b.exec(t, `update workspace set runtime_status = 'RUNNING', lease_id = $2 where id = $1`, slot, leaseID)
+		b.exec(t, `update adhoc_lease set state = 'RUNNING', started_at = now() where id = $1`, leaseID)
+	case leases.StateEnding:
+		b.exec(t, `update workspace set lease_id = $2 where id = $1`, slot, leaseID)
+		b.exec(t, `update adhoc_lease set state = 'ENDING', detail = 'Stopped by its leader.', ending_since = now() where id = $1`, leaseID)
+	case leases.StateEnded:
+		b.exec(t, `update adhoc_lease set state = 'ENDED', detail = 'Stopped by its leader.', spec = null, ended_at = now() where id = $1`, leaseID)
+	}
 }

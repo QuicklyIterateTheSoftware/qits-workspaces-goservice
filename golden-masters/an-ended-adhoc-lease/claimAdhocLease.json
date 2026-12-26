@@ -1,0 +1,4 @@
+{
+  "message": "Lease 00000000-0000-4000-8000-000000000023 is ENDED: Stopped by its leader.",
+  "code": "LEASE_ENDED"
+}

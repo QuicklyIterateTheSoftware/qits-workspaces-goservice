@@ -123,8 +123,11 @@ func TestRoles(t *testing.T) {
 			"writeAgentDaemon qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			"uploadAgentImage qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			"uploadAgentImage qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
-			"sweepBranches qits:desk":          "the desk may only rehearse the sweep, and the recorded one deletes",
-			"sweepBranches qits:desk-admin":    "the desk may only rehearse the sweep, and the recorded one deletes",
+			// A person holds an ad-hoc lease; a token with the agent role alone is an agent's.
+			"claimAdhocLease qits:agent":    "only the lease's holder claims it, with their own sign-in",
+			"reportAdhocLease qits:agent":   "only the lease's holder reports on it, with their own sign-in",
+			"sweepBranches qits:desk":       "the desk may only rehearse the sweep, and the recorded one deletes",
+			"sweepBranches qits:desk-admin": "the desk may only rehearse the sweep, and the recorded one deletes",
 		},
 	})
 }

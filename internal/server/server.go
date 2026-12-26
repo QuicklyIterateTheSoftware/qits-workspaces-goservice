@@ -108,7 +108,7 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 			next.ServeHTTP(w, calls.WithRequest(r))
 		})))
 	})
-	agentsAPI := agentOps{Service: d.Agents}
+	agentsAPI := agentOps{Service: d.Agents, Lifecycle: d.Lifecycle}
 	var sessions sessionOps
 	if d.Lifecycle != nil {
 		sessions = sessionOps{DB: d.DB, Transcripts: d.Transcripts, Repositories: d.Lifecycle.Repositories, Log: d.Log,

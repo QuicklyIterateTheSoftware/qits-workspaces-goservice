@@ -3,6 +3,46 @@
   "application": "qits-workspaces",
   "entities": [
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AdhocLease",
+      "table": "adhoc_lease",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocLease",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ClaimedLeaseSpec",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "claimAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
+          "dto": "ClaimedAdhocLease",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "reportAdhocLease",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/{leaseId}/report",
+          "dto": "AdhocLease",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentBranch",
       "table": "agent_branch",
       "marking": "domain",
