@@ -734,6 +734,20 @@ branch-delivery notices are, and once for good: `branch_delivery_notice` holds
 nothing. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
 workspace than the daemon's, is told nothing.
 
+**Goals (qits-5415).** An agent that leads its own items (a standing or an ad-hoc agent) is told in one
+message which of them wait for their next phase, so that it starts a fresh subagent for each: REPORTED
+(refine), READY_FOR_DEV (implement), IMPLEMENTED (verify). An item that is blocked, or reserved for a person
+or a condition, is left out; one with an unmet need is named once, to do the rest or to give it back. An
+agent of one item gets no goal: its dispatch tells it the phases.
+
+`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
+goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such
+event. It is sent when the agent is idle and has heard every other message, never to a stopped one, and only
+if an item is in a state the agent was not told of (`agent_goal.told`). So a restart, a redelivered event or a
+burst repeats nothing, and what was so before the first event is not announced. The turn carries `goal: true`,
+and the workspace's daemon types it as `/goal` where the harness has that; an older daemon types the text.
+`QITS_WORKSPACES_AGENT_GOALS=false` turns goals off; it is a deployment setting, so that needs no release.
+
 The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
 and attention re-evaluation are the waits' `Agents` port (`waits.go`).
 

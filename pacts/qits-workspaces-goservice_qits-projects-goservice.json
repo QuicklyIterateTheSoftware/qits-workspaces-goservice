@@ -1946,8 +1946,11 @@
                 "assignee": "developer",
                 "assigneeId": "00000000-0000-4000-8000-000000000002",
                 "assigneeType": "AGENT",
+                "blocked": false,
+                "needs": [],
                 "qualifiedId": "contract-00000001-6",
                 "status": "IMPLEMENTING",
+                "tags": [],
                 "title": "Totals round the wrong way"
               }
             ]
@@ -1996,6 +1999,14 @@
               ]
             },
             "$.entities[*].assigneeType": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].blocked": {
               "combine": "AND",
               "matchers": [
                 {

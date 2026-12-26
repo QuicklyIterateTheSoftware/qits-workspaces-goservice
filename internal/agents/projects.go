@@ -38,6 +38,18 @@ type WorkItem struct {
 	Assignee     *string `json:"assignee,omitempty"`
 	AssigneeType *string `json:"assigneeType,omitempty"`
 	AssigneeID   *string `json:"assigneeId,omitempty"`
+	// RESERVED_FOR_HUMAN or CONDITION, and what the item waits for.
+	Tags  []string `json:"tags,omitempty"`
+	Needs []Need   `json:"needs,omitempty"`
+}
+
+// Need is one thing a work item waits for: an item or a release request, which has a qualified id, or a
+// branch or a date, which Title says in words.
+type Need struct {
+	QualifiedID *string `json:"qualifiedId"`
+	Title       string  `json:"title"`
+	Status      string  `json:"status"`
+	Met         bool    `json:"met"`
 }
 
 func (w WorkItem) holder() assignee { return assignee{w.Assignee, w.AssigneeType, w.AssigneeID} }

@@ -183,6 +183,14 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 		}
 		return
 	}
+	goal := false
+	if saidStands(a) {
+		var err error
+		if goal, err = s.q.IsAgentGoal(ctx, store.IsAgentGoalParams{AgentID: a.ID, SaidID: a.SaidID}); err != nil {
+			s.warn("say", err)
+			return
+		}
+	}
 	now := s.now()
 	given := saidStands(a) && a.SaidAt != nil
 	asks := given && s.daemonSeen(rowID).takesIDs
@@ -211,7 +219,7 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 		}
 	}
 	id := *a.SaidID
-	t := s.tell(ctx, rowID, a.ID, id, *a.SaidText)
+	t := s.tell(ctx, rowID, a.ID, id, *a.SaidText, goal)
 	if t.outcome == outcomeUnknownAgent {
 		// A daemon restart the socket did not show: it is started again, with the text as its turn.
 		s.mu.Lock()
@@ -496,13 +504,17 @@ type told struct {
 	takenAt       time.Time
 }
 
-// tell says text to the agent's harness as the message id, or asks what became of it.
-func (s *Service) tell(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string) told {
+// tell says text to the agent's harness as the message id, or asks what became of it. A goal is typed as
+// the harness's /goal; a daemon that does not know the field types the text alone.
+func (s *Service) tell(ctx context.Context, rowID int64, agentID, id uuid.UUID, text string, goal bool) told {
 	if strings.TrimSpace(text) == "" {
 		return told{outcome: outcomeRefused, untyped: true}
 	}
-	a, err := s.agentCall(ctx, rowID, http.MethodPost, agentID, daemonhost.VerbTurn,
-		map[string]string{"text": text, "messageId": id.String()})
+	body := map[string]any{"text": text, "messageId": id.String()}
+	if goal {
+		body["goal"] = true
+	}
+	a, err := s.agentCall(ctx, rowID, http.MethodPost, agentID, daemonhost.VerbTurn, body)
 	t := told{outcome: daemonhost.OutcomeOf(a, err), read: a != nil}
 	status := 0
 	var unread *daemonhost.Unread
