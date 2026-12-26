@@ -1,6 +1,7 @@
 package lifecycle_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -493,4 +495,51 @@ func TestAFailedPreparationSurfacesItsLogs(t *testing.T) {
 			t.Fatalf("preparation %v give-ups %v", prep, n.GiveUps)
 		}
 	})
+}
+
+// An outOfMemory told once is not told again by a restarted service: the row keeps the generation it
+// was told of. A newer generation that runs out of memory is told.
+func TestAnOutOfMemoryIsToldOnceAcrossRestarts(t *testing.T) {
+	e := onNodes(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	agent := e.Agent(t, uuid.New(), w.ID, "contract-00000001-9", false)
+	id := w.ContainerID.String()
+	e.Nodes.Set(id, func(c *nodescontrol.Container) { c.OutOfMemory = true })
+	e.Service.ReconcileContainers(ctx)
+	told := func() int {
+		n := 0
+		e.Agents.Read(func(a *lt.Agents) { n = len(a.Delivered[agent.String()]) })
+		return n
+	}
+	gen, _, _ := e.Nodes.Container(id)
+	if got := row(t, e, w.ID); told() != 1 || got.ContainerOomGeneration == nil || *got.ContainerOomGeneration != gen.Generation {
+		t.Fatalf("told %d, oom generation %v", told(), got.ContainerOomGeneration)
+	}
+
+	// A restart: a new Service over the same database and the same fakes.
+	client, err := leases.New(leases.Options{URL: e.System.URL, Client: &http.Client{Timeout: 10 * time.Second}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := lifecycle.New(&lifecycle.Service{
+		Settings: lt.Settings(), DB: e.Service.DB, Leases: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Containers: e.Service.Containers,
+	})
+	bg, cancel := context.WithCancel(context.Background())
+	restarted.SetBackground(bg)
+	t.Cleanup(func() {
+		cancel()
+		restarted.Wait()
+	})
+	restarted.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); told() != 1 || *got.OomKills != 1 {
+		t.Fatalf("the restarted service told it again: told %d, oom kills %d", told(), *got.OomKills)
+	}
+
+	// The next generation runs out of memory too.
+	e.Nodes.Set(id, func(c *nodescontrol.Container) { c.Generation++ })
+	restarted.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); told() != 2 || *got.OomKills != 2 || *got.ContainerOomGeneration != gen.Generation+1 {
+		t.Fatalf("a new generation: told %d, oom kills %d, generation %v", told(), *got.OomKills, *got.ContainerOomGeneration)
+	}
 }

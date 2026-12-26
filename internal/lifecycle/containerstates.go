@@ -96,7 +96,11 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 		node := c.Node.Target
 		row.Node = &node
 	}
-	if c.OutOfMemory && s.oomUncounted(c.ID, c.Generation) {
+	// An outOfMemory is told once per generation, which the row keeps, so a restart of this service
+	// does not tell it again.
+	if c.OutOfMemory && (row.ContainerOomGeneration == nil || c.Generation > *row.ContainerOomGeneration) {
+		g := c.Generation
+		row.ContainerOomGeneration = &g
 		kills := int64(1)
 		if row.OomKills != nil {
 			kills += *row.OomKills
@@ -178,20 +182,10 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	}
 	a.changed = row.RuntimeStatus != before.RuntimeStatus || deref(row.RuntimeError) != deref(before.RuntimeError) ||
 		!sameInt(row.ContainerGeneration, before.ContainerGeneration) || !sameInt(row.OomKills, before.OomKills) ||
+		!sameInt(row.ContainerOomGeneration, before.ContainerOomGeneration) ||
 		deref(row.Node) != deref(before.Node) || a.token != "" || !sameTime(row.ContainerGoneAt, before.ContainerGoneAt)
 	a.row = row
 	return a
-}
-
-// oomUncounted tells whether an outOfMemory of this generation of the container is new, and counts it.
-func (s *Service) oomUncounted(containerID string, generation int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.oomSeen[containerID] >= generation {
-		return false
-	}
-	s.oomSeen[containerID] = generation
-	return true
 }
 
 // afterContainer does what a written container state asks for, as after does for a lease.

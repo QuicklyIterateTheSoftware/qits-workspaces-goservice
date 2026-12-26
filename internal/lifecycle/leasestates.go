@@ -685,7 +685,7 @@ func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
 		OomKills: w.OomKills, OomScope: w.OomScope, QueuedAt: w.QueuedAt,
 		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
 		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
-		ContainerGoneAt: w.ContainerGoneAt,
+		ContainerGoneAt: w.ContainerGoneAt, ContainerOomGeneration: w.ContainerOomGeneration,
 	}
 }
 

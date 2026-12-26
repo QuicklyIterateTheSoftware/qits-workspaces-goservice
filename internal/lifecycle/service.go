@@ -108,8 +108,6 @@ type Service struct {
 	logins         *Logins
 	// expectedContainers are the containers a start of this process requested, whose daemon it waits for.
 	expectedContainers map[string]bool
-	// oomSeen is the newest generation of each container whose outOfMemory was told.
-	oomSeen map[string]int64
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -147,7 +145,6 @@ func New(s *Service) *Service {
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
 	s.expectedContainers = map[string]bool{}
-	s.oomSeen = map[string]int64{}
 	return s
 }
 
