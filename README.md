@@ -500,10 +500,12 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   lists (filtered), the workspace and process streams, capture, the resolution and the sweep. The
   sweep takes a desk's repository names and main branches from the registry, and allows it a dry
   run only. **The platform's delivery desk** (`desk.IsPlatform`, qits-5058), a token with `qits:desk`
-  that names the project with the slug `qits`, is bound to no project, here and in every desk binding
+  that names the project with the slug `qits`, or that has no `project` claim and the `context_kind`
+  `desk-delivery` (qits-5426), is bound to no project, here and in every desk binding
   below: it serves every project. A binding compares slugs: the one of the token's project is read
   from qits-projects and kept, and while it cannot be read the caller is refused. Its own waits
-  (`/desks/{projectId}/waits`) stay its project's. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+  (`/desks/{projectId}/waits`) stay those of the project its token names; a token without a project has
+  none. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
 
@@ -523,7 +525,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Who reads sessions and transcripts** (qits-4739): admin, admin-agent and system those of every
   project; everybody else, an agent and the desk, only those of its token's `project`, else 403. An
   agent's project is the one its row names (`project_id`), else its repository's. A token without a
-  project, or a project that cannot be looked up, is 403 too. The history's routes check the
+  project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
   workspace's repository, then leave out an agent of another project. The platform's delivery desk
   reads those of every project (qits-5058).
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
