@@ -1575,6 +1575,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceDirectory",
+      "table": "workspace_directory",
+      "marking": "technical",
+      "reason": "The directories of the workspaces on the nodes and when each ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceEvent",
       "table": "workspace_event",
       "marking": "domain",

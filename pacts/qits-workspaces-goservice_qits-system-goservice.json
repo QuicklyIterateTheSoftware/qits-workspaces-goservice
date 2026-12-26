@@ -306,7 +306,7 @@
           }
         }
       },
-      "description": "ensureWorkspaceContainer: listTargets (the release budgets and node reserves)",
+      "description": "ensureWorkspaceContainer: listTargets (the release budgets, node reserves and git mirrors)",
       "pending": false,
       "providerStates": [
         {
@@ -324,6 +324,7 @@
         "body": {
           "content": [
             {
+              "gitMirror": false,
               "id": "00000000-0000-4000-8000-000000000001",
               "memory": {
                 "nodeMemoryReserveBytes": 2147483648
@@ -351,6 +352,14 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                }
+              ]
+            },
+            "$[*].gitMirror": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -419,7 +428,7 @@
           }
         }
       },
-      "description": "getWorkspaceCapacity: listTargets (the release budgets and node reserves)",
+      "description": "getWorkspaceCapacity: listTargets (the release budgets, node reserves and git mirrors)",
       "pending": false,
       "providerStates": [
         {
@@ -437,6 +446,7 @@
         "body": {
           "content": [
             {
+              "gitMirror": false,
               "id": "00000000-0000-4000-8000-000000000001",
               "memory": {
                 "nodeMemoryReserveBytes": 2147483648
@@ -464,6 +474,14 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                }
+              ]
+            },
+            "$[*].gitMirror": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
