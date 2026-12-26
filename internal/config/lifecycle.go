@@ -77,6 +77,9 @@ type Lifecycle struct {
 	CommissionReconcile     time.Duration // QITS_WORKSPACES_COMMISSION_RECONCILE_INTERVAL, 1h
 	CommissionPatience      time.Duration // QITS_WORKSPACES_COMMISSION_PATIENCE, 30s
 	ProvisionConnectTimeout time.Duration // QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT, 30s
+	// LateDaemonGrace is how long after a missed ProvisionConnectTimeout nothing automatic starts the
+	// workspace again or moves its agents, since its daemon may still connect (qits-5438); 0: not at all.
+	LateDaemonGrace time.Duration // QITS_WORKSPACES_LATE_DAEMON_GRACE, 5m
 	// AdhocConnectTimeout is the same wait for a workspace on a person's own machine (qits-4755).
 	AdhocConnectTimeout time.Duration // QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT, 5m
 	// AdhocReportGrace is how long a claimed ad-hoc lease lives without a report of its CLI (qits-5350).
@@ -240,6 +243,9 @@ func loadLifecycle() (Lifecycle, error) {
 		if *d.to, err = duration(d.name, d.def); err != nil {
 			return l, err
 		}
+	}
+	if l.LateDaemonGrace, err = durationOrZero("QITS_WORKSPACES_LATE_DAEMON_GRACE", 5*time.Minute); err != nil {
+		return l, err
 	}
 	return l, nil
 }

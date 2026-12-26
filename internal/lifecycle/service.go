@@ -107,6 +107,7 @@ type Service struct {
 	expected       map[string]bool
 	awaiting       map[int64]bool
 	provisions     map[int64]*provisionSlot
+	late           map[int64]lateRow // the rows FAILED for the connect limit (latedaemon.go)
 	leaselessSince map[int64]time.Time
 	tokenSince     map[int64]heldToken // the lease reconcile's alone
 	reportable     time.Time           // since when the CLIs can report; the lease reconcile's alone
@@ -150,6 +151,7 @@ func New(s *Service) *Service {
 	s.expected = map[string]bool{}
 	s.awaiting = map[int64]bool{}
 	s.provisions = map[int64]*provisionSlot{}
+	s.late = map[int64]lateRow{}
 	s.leaselessSince = map[int64]time.Time{}
 	s.tokenSince = map[int64]heldToken{}
 	s.refreshedTo = map[string]refreshed{}
@@ -772,7 +774,8 @@ func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to 
 		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		if tokenID == "" && startHolds(w) || tokenID != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != tokenID) {
+		if tokenID == "" && startHolds(w) || tokenID != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != tokenID ||
+			placedOnNodes(w) && live(w.RuntimeStatus)) { // its daemon connected late, and it was taken over (qits-5438)
 			found = startOvertaken
 			return nil
 		}
@@ -840,6 +843,12 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) (stri
 			return nil
 		}
 		w.CommissionedTokenID, w.CommissionedTokenSubject, w.CommissionedToken = &tok.ID, nullable(tok.Subject), &tok.Value
+		if w.ContainerID != nil {
+			// A daemon of the old container is not this start's, whose container has the same id (qits-5438).
+			s.mu.Lock()
+			s.late[w.ID] = lateRow{}
+			s.mu.Unlock()
+		}
 		found = startOurs
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
@@ -865,8 +874,8 @@ func (s *Service) decommission(ctx context.Context, rowID int64) error {
 		if err != nil {
 			return err
 		}
-		if w.LeaseID != nil {
-			return nil
+		if w.LeaseID != nil || placedOnNodes(w) && live(w.RuntimeStatus) {
+			return nil // in the second case its daemon connected late, and it was taken over (qits-5438)
 		}
 		if token = clearToken(&w); token == "" {
 			return nil

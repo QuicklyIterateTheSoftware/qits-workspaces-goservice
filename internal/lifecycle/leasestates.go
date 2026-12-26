@@ -366,17 +366,15 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 // awaitDaemonOf is awaitDaemon for the row lock finds, under a lease or a container. adhocLease is the
 // lease ended when an ad-hoc workspace did not come up.
 func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(context.Context, *store.Queries) (store.Workspace, error), adhocLease string) {
-	defer func() {
-		s.mu.Lock()
-		delete(s.awaiting, rowID)
-		s.mu.Unlock()
-	}()
-	errText := s.awaitProvision(ctx, rowID)
+	slot, errText := s.awaitProvision(ctx, rowID)
+	then := func() { s.endWait(rowID, slot, false) }
+	defer func() { then() }()
 	if ctx.Err() != nil {
 		return
 	}
+	forgotten := errText == slotForgotten
 	to := apigen.WorkspaceRuntimeStatusRunning.String()
-	if errText != "" {
+	if errText != "" && !forgotten {
 		to = apigen.WorkspaceRuntimeStatusFailed.String()
 		s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	}
@@ -392,8 +390,21 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			return nil
 		}
+		if forgotten {
+			// Another start took the slot and ended, or has the row now: wait on as before.
+			then = func() { s.awaitDaemonOf(ctx, rowID, lock, adhocLease) }
+			return nil
+		}
 		row.RuntimeStatus = to
 		row.RuntimeError = truncated(errText)
+		if failedToConnect(row) {
+			s.noteLate(row)
+			then = func() {
+				if !s.endWait(rowID, slot, true) {
+					s.takeOver(ctx, rowID, slot, true)
+				}
+			}
+		}
 		written = &row
 		_, err = q.UpdateWorkspace(ctx, updateOf(row))
 		return err
@@ -416,6 +427,7 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 			done.SettleSegment(segClone, true)
 			done.FinishProvision(true)
 		}
+		s.Agents.Kick() // its agents wait for this (qits-5438)
 		return
 	}
 	s.announceFailed(ctx, *written)
@@ -588,6 +600,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 		s.log().Warn("could not read the workspaces whose start may have died", "error", err)
 		return nil
 	}
+	s.forgetLate(rows)
 	seen := map[int64]heldToken{}
 	var ended []int64
 	for _, row := range rows {

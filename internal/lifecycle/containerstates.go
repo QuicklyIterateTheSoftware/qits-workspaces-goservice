@@ -119,6 +119,8 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	awaiting := s.awaiting[row.ID]
 	s.mu.Unlock()
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
+	// No daemon of a container that ended connects late (qits-5438): without its token nothing waits for it.
+	_, late := s.lateSince(row)
 	switch c.State {
 	case nodescontrol.StateRunning:
 		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
@@ -147,6 +149,8 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			clearRecreate(&row)
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 			a.follow = followStopped
+		} else if late {
+			a.token = clearToken(&row)
 		}
 	case nodescontrol.StateFailed:
 		if isLive {
@@ -155,9 +159,14 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
 			row.RuntimeError = truncated(cmp.Or(deref(c.Problem), "nodes-control could not start the container"))
 			a.follow = followFailed
+		} else if late {
+			a.token = clearToken(&row)
 		}
 	case nodescontrol.StateGone:
 		if !isLive {
+			if late {
+				a.token = clearToken(&row)
+			}
 			break
 		}
 		recent := row.ContainerGoneAt != nil && s.now().Sub(*row.ContainerGoneAt) < goneAgainWithin
