@@ -23,7 +23,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 	if err != nil {
 		return nil, err
 	}
-	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)}
+	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens)}
 	svc := &lifecycle.Service{
 		Settings: cfg.Lifecycle,
 		DB:       pool,
@@ -42,6 +42,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		svc.Containers = nodescontrol.New(cfg.Lifecycle.NodesURL, tokens)
 		targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 		svc.CredentialVolumes, svc.TargetReserves = targets, targets
+		svc.FillProjects = projects.FillProjects
 	}
 	return lifecycle.New(svc), nil
 }

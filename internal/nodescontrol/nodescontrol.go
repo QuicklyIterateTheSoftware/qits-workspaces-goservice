@@ -32,6 +32,8 @@ const (
 	CodeUnknownContainer = "unknown-container"
 	CodeUnknownNode      = "unknown-node"
 	CodeInvalidRequest   = "invalid-request"
+	// CodeDirectoryRefused: the source is not below /srv/<the project this service's token names>.
+	CodeDirectoryRefused = "directory-refused"
 )
 
 // The states of a container (ContainerState).
@@ -101,6 +103,14 @@ type Mount struct {
 	Subpath  string `json:"subpath,omitempty"`
 }
 
+// Directory is a directory of the node in a request (ContainerDirectory): below /srv/<project>, with the
+// project of this service. It has to be there. nodes-control never deletes one.
+type Directory struct {
+	Source   string `json:"source"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+}
+
 // Restart is a request's restart policy (ContainerRestart).
 type Restart struct {
 	Policy string `json:"policy"`
@@ -124,6 +134,7 @@ type Request struct {
 	SharedMemoryMb int               `json:"sharedMemoryMb,omitempty"`
 	Volumes        []Mount           `json:"volumes,omitempty"`
 	SharedVolumes  []Mount           `json:"sharedVolumes,omitempty"`
+	Directories    []Directory       `json:"directories,omitempty"`
 }
 
 // NodeRef names a node (NodeRef): its id, which is its target's, and the target's name.

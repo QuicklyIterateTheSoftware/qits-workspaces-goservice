@@ -185,6 +185,12 @@ func (s *Service) onNodes(ctx context.Context, row store.Workspace) (bool, error
 	if s.Containers == nil {
 		return false, nil
 	}
+	// Its container is gone from nodes-control, but its directory is on a node (qits-5400).
+	if _, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID); err == nil {
+		return true, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
 	listed, err := s.q.ListPlacementNodes(ctx)
 	if err != nil {
 		return false, err
@@ -590,6 +596,11 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		return unavailableNow(err)
 	}
 	current.ContainerID = &id
+	dir, err := s.directoryFor(ctx, &current, repo)
+	if err != nil {
+		giveUp()
+		return s.failUnplaceable(ctx, row, tokenID, codeFillFailed+": "+err.Error(), process, narrate)
+	}
 	cands, unknown, err := s.candidates(ctx, current)
 	if err != nil {
 		return unavailableNow(err)
@@ -620,19 +631,48 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			refusals = append(refusals, p)
 			continue
 		}
+		filling := dir != nil && dir.fill != nil
+		if filling && !room.mirrored(c.node) {
+			p := cannotFill(node, "has no git mirror")
+			if process != nil {
+				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
+			}
+			refusals = append(refusals, p)
+			continue
+		}
 		v := volumesOn(s.Settings, c.node, credentials, project)
 		if process != nil {
 			process.AppendLine(segQueued, "Making the shared volumes ready on node "+node+".")
 		}
-		if err := s.prepare(ctx, row.ID, spec.Image, node, v); err != nil {
+		// Both take seconds, so the directory is filled meanwhile.
+		prepared := make(chan error, 1)
+		go func() { prepared <- s.prepare(ctx, row.ID, spec.Image, node, v) }()
+		var unfilled error
+		if filling {
+			if process != nil {
+				process.AppendLine(segQueued, "Filling the workspace from the git mirror of node "+node+".")
+			}
+			var said string
+			if said, unfilled = s.fill(ctx, row.ID, spec, node, *dir); unfilled == nil && said != "" && process != nil {
+				process.AppendLine(segQueued, said)
+			}
+		}
+		if err := cmp.Or(<-prepared, unfilled); err != nil {
 			if p, ok := nodescontrol.AsProblem(err); ok {
+				if process != nil {
+					process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
+				}
 				refusals = append(refusals, p)
 				continue
 			}
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, err.Error(), process, narrate)
 		}
-		got, p, err := s.placeOn(ctx, id.String(), node, size, containerRequest(memoryMb, row.ID, spec, node, v))
+		request := containerRequest(memoryMb, row.ID, spec, node, v)
+		if dir != nil {
+			mountDirectory(&request, dir.path)
+		}
+		got, p, err := s.placeOn(ctx, id.String(), node, size, request)
 		if err == nil && p == nil {
 			placed = &got
 			break
@@ -662,7 +702,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	}
 	if placed == nil {
 		giveUp()
-		why := noSpaceText(refusals, unknown)
+		why := whyNoNode(refusals, unknown)
 		if _, err := s.endStartTo(ctx, row.ID, tokenID, why, apigen.WorkspaceRuntimeStatusStopped.String()); err != nil {
 			s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "error", err)
 		}
@@ -672,8 +712,8 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		s.log().Info("no node took a workspace's container", "workspace", row.ID, "why", why)
 		return "", &Refusal{Status: http.StatusConflict, Code: CodeNoSpace, Message: why}
 	}
-	n, err := s.q.RecordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: placed.Node.Target,
-		Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID})
+	n, err := s.recordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: placed.Node.Target,
+		Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID}, dir)
 	if err != nil || n == 0 {
 		s.log().Info("a workspace moved while its container was requested", "workspace", row.ID, "container", id, "error", err)
 		giveUp()
@@ -813,15 +853,15 @@ func (s *Service) stopOnNodes(ctx context.Context, row store.Workspace, by strin
 
 // GiveUpPlacement gives the row's container up (qits-5341): nodes-control ends it, its own volume
 // becomes an orphan there, which is deleted after a week, and the row is STOPPED with no container and
-// no node. The next start gets a new placement with an empty /workspace. A row with no container is
-// left as it is; a lease is no placement this gives up (delete-container is).
+// no node. The next start gets a new placement with an empty /workspace. A directory in the place of the
+// volume ends too (qits-5400). A row with no container is left as it is; a lease is no placement this gives up (delete-container is).
 func (s *Service) GiveUpPlacement(ctx context.Context, rowID int64, by string) error {
 	row, err := s.requireOnNode(ctx, rowID)
 	if err != nil {
 		return err
 	}
 	if row.ContainerID == nil {
-		return nil
+		return s.endDirectories(ctx, s.q, row.ID, "")
 	}
 	return s.giveUp(ctx, row, reason("give-up-placement", by))
 }
@@ -847,6 +887,9 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string) e
 		}
 		if w.ContainerID == nil || *w.ContainerID != id {
 			return nil
+		}
+		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
+			return err
 		}
 		was, token = w.RuntimeStatus, clearToken(&w)
 		clearContainer(&w)

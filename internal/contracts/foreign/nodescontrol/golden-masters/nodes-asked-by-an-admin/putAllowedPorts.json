@@ -37,6 +37,8 @@
     "gateway": false,
     "docker": false,
     "dockerSwarm": "none",
-    "dockerReportedAt": null
+    "dockerReportedAt": null,
+    "kvm": false,
+    "architecture": ""
   }
 }

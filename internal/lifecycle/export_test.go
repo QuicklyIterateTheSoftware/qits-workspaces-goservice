@@ -1,9 +1,19 @@
 package lifecycle
 
-import "time"
+import (
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
+)
 
 // SetClock sets the service's clock, for the sweeps' ages.
 func SetClock(s *Service, now func() time.Time) { s.setClock(now) }
+
+// CleanCommand is the command that cleans up what ended, below root instead of /srv/qits/workspaces.
+func CleanCommand(root string, args ...string) []string {
+	return append([]string{"bash", "-c", strings.ReplaceAll(cleanScript, workspacefill.Workspaces, root), "qits-workspace-clean"}, args...)
+}
 
 // SetPause sets the wait between two reads of an ending lease.
 func SetPause(s *Service, d time.Duration) { s.pause = d }

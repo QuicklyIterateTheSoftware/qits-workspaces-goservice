@@ -334,12 +334,19 @@ func (s *Service) containerMissing(ctx context.Context, row store.Workspace) boo
 		if err != nil || w.ContainerID == nil || *w.ContainerID != id {
 			return err
 		}
+		// A directory has not ended with that, since nobody asked for it: the next container gets it again.
+		with := "an empty /workspace"
+		if _, err := q.FindUsedWorkspaceDirectory(ctx, w.ID); err == nil {
+			with = "the same /workspace"
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		was, token = w.RuntimeStatus, clearToken(&w)
 		clearContainer(&w)
 		if w.Status == apigen.WorkspaceStatusActive.String() {
 			if live(was) {
 				w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
-				w.RuntimeError = truncated("nodes-control does not know the container any more; the next start places a new one, with an empty /workspace")
+				w.RuntimeError = truncated("nodes-control does not know the container any more; the next start places a new one, with " + with)
 			}
 			clearRecreate(&w)
 		}

@@ -69,6 +69,24 @@ func prepareRequest(node string) nodescontrol.Request {
 	}
 }
 
+// inDirectory is a workspace container's request whose /workspace is a directory of its node (qits-5400).
+func inDirectory(r nodescontrol.Request, source string) nodescontrol.Request {
+	r.Volumes, r.Directories = nil, []nodescontrol.Directory{{Source: source, Path: "/workspace"}}
+	return r
+}
+
+// directoriesRequest is a container that fills or cleans up the workspaces' directories of its node
+// (directoriesRequest in internal/lifecycle/directories.go).
+func directoriesRequest(reference string, args ...string) nodescontrol.Request {
+	return nodescontrol.Request{
+		Consumer: lifecycle.Consumer, Reference: reference, MemoryMb: 1024,
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", Entrypoint: []string{"bash"},
+		Command: append([]string{"-c", "set -u"}, args...), User: "0", Environment: map[string]string{"HOME": "/root"},
+		Restart:     &nodescontrol.Restart{Policy: "no"},
+		Directories: []nodescontrol.Directory{{Source: "/srv/qits", Path: "/srv/qits"}},
+	}
+}
+
 // What the lifecycle reads of a container, and of a refusal.
 var (
 	containerReads = []string{"id", "node.target", "generation", "wanted", "state", "exitCode", "outOfMemory", "problem", "stateSince", "requestedAt"}
@@ -171,6 +189,8 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		fullStopped  = "a stopped container on a node without free memory, asked by an admin"
 		noSuch       = "no such container, asked by an admin"
 		withDocker   = "a node with Docker, asked by an admin"
+		ofQits       = "a node with Docker, asked by a service of the project qits"
+		notOfQits    = "a node with Docker, asked by a service of the project qits for a directory of another project"
 		someNodes    = "nodes, asked by an admin"
 		noNodes      = "no nodes, asked by an admin"
 		theResources = "the resources of nodes, asked by an agent of the platform"
@@ -195,6 +215,11 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		// A start: the preparation container and the workspace's, on a node or refused by it.
 		put(withDocker, "(the preparation container)", "container", prepareRequest("laptop"), ""),
 		put(withDocker, "(a new workspace container, pinned)", "container", workspaceRequest("laptop"), ""),
+		// Both with a directory of the node: only a service of the project qits gets one below /srv/qits.
+		put(ofQits, "(the filling container)", "container", directoriesRequest("ws-1 filling", "qits-workspace-fill", "ws-1"), ""),
+		put(ofQits, "(a new workspace container, in the directory that was filled)", "container",
+			inDirectory(workspaceRequest(""), "/srv/qits/workspaces/ws-1"), ""),
+		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
 		put(awayStopped, "(its node is away)", "container", workspaceRequest(""), nodescontrol.CodeNodeUnfit),
@@ -317,8 +342,8 @@ func credentialVolumesPact(t *testing.T) contracts.ConsumerPact {
 	system := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	reserves := func(trigger contracts.Trigger) contracts.GoldenRow {
 		return contracts.GoldenRow{Trigger: trigger, State: "a target with a release lease", OperationID: "listTargets",
-			Variant: "(the release budgets and node reserves)", Client: targetsClient,
-			Consumes: []string{"$[*].id", "$[*].name", "$[*].releaseMemory.total", "$[*].memory.nodeMemoryReserveBytes"},
+			Variant: "(the release budgets, node reserves and git mirrors)", Client: targetsClient,
+			Consumes: []string{"$[*].id", "$[*].name", "$[*].releaseMemory.total", "$[*].memory.nodeMemoryReserveBytes", "$[*].gitMirror"},
 			// Not memory.memoryMaxBytes: qits-system records it null in every state, so no pact can bind
 			// it; without it the start and the capacity take the whole release budget off the free memory.
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {

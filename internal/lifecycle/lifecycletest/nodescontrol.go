@@ -57,6 +57,12 @@ type NodesControl struct {
 	// PrepareExit is the exit code of every preparation container; PrepareLog its lines.
 	PrepareExit int
 	PrepareLog  []string
+	// FillExit is the exit code of the filling containers by node, 0 when it names none; Unfillable are
+	// the nodes a filling container never runs on, as one without /srv/qits; CleanExit is the exit code
+	// of the containers that clean ended directories up.
+	FillExit   map[string]int
+	Unfillable map[string]bool
+	CleanExit  int
 	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
 	// fake's lock: a test holds starts there until they have all come.
 	BeforePrepare func()
@@ -73,6 +79,7 @@ type fakeContainer struct {
 // the more memory.
 func NewNodesControl(t testing.TB) *NodesControl {
 	n := &NodesControl{containers: map[string]*fakeContainer{}, ended: map[string]bool{}, NoSpace: map[string]int{}, Unfit: map[string]bool{},
+		FillExit: map[string]int{}, Unfillable: map[string]bool{},
 		Nodes: []nodescontrol.Node{
 			{ID: NodeLabID, Target: NodeLab, Capabilities: nodescontrol.Capabilities{Docker: true}},
 			{ID: NodeNasID, Target: NodeNas, Capabilities: nodescontrol.Capabilities{Docker: true}},
@@ -204,7 +211,18 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, nodescontrol.CodeUnknownNode, "no node "+node)
 		return
 	}
-	state, exit := nodescontrol.StateRunning, (*int)(nil)
+	state, exit, why := nodescontrol.StateRunning, (*int)(nil), (*string)(nil)
+	if code := n.FillExit[node]; isFilling(req) {
+		state, exit = nodescontrol.StateExited, &code
+		if n.Unfillable[node] {
+			gone := "the directory /srv/qits is not there"
+			state, exit, why = nodescontrol.StateFailed, nil, &gone
+		}
+	}
+	if isCleaning(req) {
+		code := n.CleanExit
+		state, exit = nodescontrol.StateExited, &code
+	}
 	if strings.HasSuffix(req.Reference, " preparation") {
 		code := n.PrepareExit
 		state, exit = nodescontrol.StateExited, &code
@@ -224,7 +242,7 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	ref := req.Reference
 	c := &fakeContainer{req: req, c: nodescontrol.Container{ID: id, Consumer: req.Consumer, Reference: &ref,
 		Node: nodescontrol.NodeRef{ID: nodeID, Target: node}, MemoryMb: req.MemoryMb, Generation: 1, Wanted: "running",
-		State: state, ExitCode: exit, StateSince: now, RequestedAt: now}}
+		State: state, ExitCode: exit, Problem: why, StateSince: now, RequestedAt: now}}
 	n.containers[id] = c
 	n.order = append(n.order, id)
 	answer(w, 201, c.c)
@@ -299,13 +317,33 @@ func (n *NodesControl) Snapshot(fn func(n *NodesControl)) {
 	fn(n)
 }
 
-// WorkspacePuts are the requests of workspace containers, without the preparation ones.
+func isFilling(r nodescontrol.Request) bool  { return strings.HasSuffix(r.Reference, " filling") }
+func isCleaning(r nodescontrol.Request) bool { return r.Reference == "ended directories" }
+
+// FillPuts and CleanPuts are the requests of the containers that fill a workspace's directory, and of
+// those that clean ended ones up.
+func (n *NodesControl) FillPuts() []Put  { return n.putsOf(isFilling) }
+func (n *NodesControl) CleanPuts() []Put { return n.putsOf(isCleaning) }
+
+func (n *NodesControl) putsOf(is func(nodescontrol.Request) bool) (out []Put) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, p := range n.Puts {
+		if is(p.Request) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// WorkspacePuts are the requests of workspace containers, without the preparation ones and those that
+// work on directories.
 func (n *NodesControl) WorkspacePuts() []Put {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var out []Put
 	for _, p := range n.Puts {
-		if !strings.HasSuffix(p.Request.Reference, " preparation") {
+		if !strings.HasSuffix(p.Request.Reference, " preparation") && !isFilling(p.Request) && !isCleaning(p.Request) {
 			out = append(out, p)
 		}
 	}

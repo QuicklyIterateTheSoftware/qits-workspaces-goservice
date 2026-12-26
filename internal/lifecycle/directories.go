@@ -1,0 +1,346 @@
+package lifecycle
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
+	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The directories of the workspaces (qits-5400). With QITS_WORKSPACES_FILL_FROM_MIRROR a new placement
+// gets no volume at /workspace, but a directory of its node that a filling container linked from the
+// node's git mirror before: every project's wrapper with its submodules. nodes-control never deletes a
+// directory, so the table workspace_directory says which there are:
+//
+//	filled    its row is written first; a container has it once used_at is set
+//	stop      keeps it, and the next start needs neither the mirror nor the setting
+//	ended     by recreate, delete-container and the end of the workspace: renamed, deleted after a week
+//
+// A row placed with a volume before keeps that until it ends.
+
+const (
+	// endedDirectoriesFor is how long an ended directory stays, so that somebody can save work from it.
+	endedDirectoriesFor = 7 * 24 * time.Hour
+	// cleanMemoryMb is what the container that renames and deletes directories may use.
+	cleanMemoryMb = 256
+	// cleanAtOnce is the most directories one container is told of.
+	cleanAtOnce = 100
+	// codeCannotFill marks the refusal of a node that has nothing to fill a workspace from. It is this
+	// service's own beside those of nodes-control.
+	codeCannotFill = "cannot-fill"
+	// codeFillFailed starts a runtime error: the filling container failed.
+	codeFillFailed = "WORKSPACE_FILLING_FAILED"
+
+	fillingSuffix = " filling"
+	// cleaningReference names a container that is no workspace's.
+	cleaningReference = "ended directories"
+)
+
+// workspaceDirectory is what a start mounts at /workspace instead of the row's volume.
+type workspaceDirectory struct {
+	path string
+	// fill are the projects to fill it with first; nil when it has been used and is only mounted again.
+	fill []workspacefill.Project
+}
+
+// directoryFor is the row's directory, nil when it has a volume: it was placed with one before, the
+// setting is off, or its repository is no project's wrapper, and those are all that is linked. A
+// directory that was in use pins the row to its node.
+func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo RepositoryWithProject) (*workspaceDirectory, error) {
+	used, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID)
+	switch {
+	case err == nil && (row.Node == nil || *row.Node == used.Node):
+		row.Node = &used.Node
+		return &workspaceDirectory{path: used.Directory}, nil
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	if row.Node != nil || !s.Settings.FillFromMirror || s.FillProjects == nil {
+		return nil, nil
+	}
+	projects, err := s.FillProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the projects to fill the workspace with could not be read: %w", err)
+	}
+	own := func(p workspacefill.Project) bool {
+		return strings.EqualFold(p.ID, repo.ProjectID) && strings.EqualFold(p.Wrapper, repo.Name)
+	}
+	if !slices.ContainsFunc(projects, own) {
+		return nil, nil
+	}
+	return &workspaceDirectory{path: workspacefill.Directory(workKey(row.ID)), fill: projects}, nil
+}
+
+// mountDirectory replaces the request's own volume at /workspace by the directory.
+func mountDirectory(req *nodescontrol.Request, path string) {
+	req.Volumes = nil
+	req.Directories = []nodescontrol.Directory{{Source: path, Path: "/workspace"}}
+}
+
+// cannotFill is the refusal of a node that a workspace cannot be filled on.
+func cannotFill(node, why string) *nodescontrol.Problem {
+	return &nodescontrol.Problem{Status: http.StatusConflict, Code: codeCannotFill, Message: "node " + node + " " + why}
+}
+
+// whyNoNode is noSpaceText with the nodes that could not fill the workspace beside it.
+func whyNoNode(refusals []*nodescontrol.Problem, unknown []string) string {
+	var filling []string
+	var others []*nodescontrol.Problem
+	for _, p := range refusals {
+		if p.Code == codeCannotFill {
+			filling = append(filling, p.Message)
+		} else {
+			others = append(others, p)
+		}
+	}
+	if len(filling) == 0 {
+		return noSpaceText(others, unknown)
+	}
+	why := "a new workspace is filled from its node's git mirror: " + strings.Join(filling, "; ")
+	if len(others) == 0 {
+		return "no node can fill the workspace: " + why
+	}
+	return noSpaceText(others, unknown) + "; " + why
+}
+
+// fill fills the row's directory on node, and first renames what ended there under the same name. lines
+// are what the command said, a submodule the mirror lacks for example. A node that cannot take the
+// container or has nothing to fill from comes back as a *nodescontrol.Problem.
+func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, node string, dir workspaceDirectory) (lines string, err error) {
+	argv, err := workspacefill.Command(workKey(rowID), spec.Env["QITS_WORKSPACE_DAEMON_GIT_BASE_URL"], dir.fill)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", codeFillFailed, err)
+	}
+	now := s.now().UTC()
+	if err := s.q.OpenWorkspaceDirectory(ctx, store.OpenWorkspaceDirectoryParams{ID: uuid.New(), WorkspaceID: rowID, Node: node,
+		Directory: dir.path, CreatedAt: now}); err != nil {
+		return "", err
+	}
+	unmoved, err := s.q.ListUnmovedWorkspaceDirectories(ctx, store.ListUnmovedWorkspaceDirectoriesParams{WorkspaceID: rowID, Node: node})
+	if err != nil {
+		return "", err
+	}
+	args, moved, _ := cleanArguments(unmoved, time.Time{})
+	exit, said, err := s.runOnNode(ctx, s.directoriesRequest(workKey(rowID)+fillingSuffix, s.Settings.FillMemoryMb, spec.Image, node, append(args, argv...)),
+		s.Settings.FillTimeout)
+	switch {
+	case err != nil:
+		if p, ok := nodescontrol.AsProblem(err); ok && (p.Code == nodescontrol.CodeNoSpace || p.Code == nodescontrol.CodeNodeUnfit) {
+			return "", p
+		}
+		return "", fmt.Errorf("%s: the filling container on node %s could not be run: %w", codeFillFailed, node, err)
+	case exit == nil:
+		// It never ran: /srv/qits is not there yet, for example.
+		return "", cannotFill(node, "could not run the filling container ("+said+")")
+	case *exit == workspacefill.NotInMirror:
+		return "", cannotFill(node, "has not every project in its mirror yet ("+said+")")
+	case *exit != 0:
+		return "", fmt.Errorf("%s: the workspace could not be filled on node %s (exit %d): %s", codeFillFailed, node, *exit, said)
+	}
+	if len(moved) > 0 {
+		if err := s.q.MoveWorkspaceDirectories(ctx, store.MoveWorkspaceDirectoriesParams{At: now, Ids: moved}); err != nil {
+			return "", err
+		}
+	}
+	return said, nil
+}
+
+// recordContainer writes the placement on the row, and with it which directory is in use: any other
+// that was filled for the row, on a node that then did not take the container, has ended. dir is nil for
+// a row with a volume.
+func (s *Service) recordContainer(ctx context.Context, p store.RecordContainerParams, dir *workspaceDirectory) (n int64, err error) {
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if n, err = q.RecordContainer(ctx, p); err != nil || n == 0 {
+			return err
+		}
+		keep := ""
+		if dir != nil {
+			keep = p.Node
+			if err := q.UseWorkspaceDirectory(ctx, store.UseWorkspaceDirectoryParams{WorkspaceID: p.ID, Node: p.Node, At: s.now().UTC()}); err != nil {
+				return err
+			}
+		}
+		return s.endDirectories(ctx, q, p.ID, keep)
+	})
+	return n, err
+}
+
+// endDirectories ends the row's directories, except the one on the node keep. It goes in the transaction
+// that takes the node off the row: afterwards nothing else knows where they are.
+func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID int64, keep string) error {
+	at := s.now().UTC()
+	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, KeepNode: keep, At: at, Stamp: endedStamp(at)})
+}
+
+func endedStamp(at time.Time) string { return at.Format("20060102T150405.000000Z") }
+
+// SweepDirectories renames the directories that have ended and deletes those that ended a week ago, with
+// one container per node. A node that is away is asked again on the next pass.
+func (s *Service) SweepDirectories(ctx context.Context) {
+	if s.Containers == nil || ctx.Err() != nil {
+		return
+	}
+	now := s.now().UTC()
+	if err := s.q.EndAbandonedWorkspaceDirectories(ctx, store.EndAbandonedWorkspaceDirectoriesParams{At: now, Stamp: endedStamp(now)}); err != nil {
+		s.log().Warn("could not end the directories of workspaces that are over", "error", err)
+		return
+	}
+	before := now.Add(-endedDirectoriesFor)
+	rows, err := s.q.ListWorkspaceDirectoriesToClean(ctx, before)
+	if err != nil {
+		s.log().Warn("could not read the workspace directories that ended", "error", err)
+		return
+	}
+	for len(rows) > 0 && ctx.Err() == nil {
+		node := rows[0].Node
+		n := slices.IndexFunc(rows, func(d store.WorkspaceDirectory) bool { return d.Node != node })
+		if n < 0 {
+			n = len(rows)
+		}
+		s.cleanDirectories(ctx, node, rows[:min(n, cleanAtOnce)], before)
+		rows = rows[n:]
+	}
+}
+
+func (s *Service) cleanDirectories(ctx context.Context, node string, rows []store.WorkspaceDirectory, before time.Time) {
+	args, moved, deleted := cleanArguments(rows, before)
+	exit, said, err := s.runOnNode(ctx, s.directoriesRequest(cleaningReference, cleanMemoryMb, workspaceImage(s.Settings.Domain, s.Settings.ImageVersion), node, args), s.Settings.FillTimeout)
+	if err == nil && (exit == nil || *exit != 0) {
+		err = errors.New(said)
+	}
+	if err != nil {
+		s.log().Warn("the ended workspace directories of a node could not be cleaned up; the next pass tries again", "node", node, "error", err)
+		return
+	}
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if err := q.MoveWorkspaceDirectories(ctx, store.MoveWorkspaceDirectoriesParams{At: s.now().UTC(), Ids: moved}); err != nil {
+			return err
+		}
+		return q.DeleteWorkspaceDirectories(ctx, deleted)
+	})
+	if err != nil {
+		s.log().Warn("could not write which workspace directories were cleaned up", "node", node, "error", err)
+		return
+	}
+	s.log().Info("cleaned up the ended workspace directories of a node", "node", node, "renamed", len(moved), "deleted", len(deleted))
+}
+
+// --- the container that works on the directories ---------------------------------------------------
+
+// cleanScript renames and deletes ended directories, and then becomes the command that follows, if any.
+// Each argument group is "move <from> <to>" or "delete <directory>".
+//
+// It may run twice, and late: a directory that is there under its ended name was renamed already, and
+// what is at the old name now is a newer one. So where there was nothing to rename, an empty directory
+// takes the ended name. The lock is that of the filling.
+const cleanScript = `set -u
+root=` + workspacefill.Workspaces + `
+mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 1; }
+failed=0
+while [ "${1-}" = move ]; do
+  if [ ! -e "$3" ]; then
+    if [ -e "$2" ]; then mv -T -- "$2" "$3"; else mkdir -- "$3"; fi || { echo "$2 could not be renamed" >&2; failed=1; }
+  fi
+  shift 3
+done
+exec 9>&-
+while [ "${1-}" = delete ]; do
+  case "${2#"$root"/}" in
+    */*) echo "$2 is no ended directory" >&2; failed=1 ;;
+    *.ended-*) rm -rf --one-file-system -- "$2" || failed=1 ;;
+    *) echo "$2 is no ended directory" >&2; failed=1 ;;
+  esac
+  shift 2
+done
+[ "$failed" = 0 ] || exit 1
+[ "$#" = 0 ] || exec "$@"
+`
+
+// cleanArguments is cleanScript with a "move" for each row not renamed yet and a "delete" for each that
+// ended at before or earlier, and the ids of both.
+func cleanArguments(rows []store.WorkspaceDirectory, before time.Time) (argv []string, moved, deleted []uuid.UUID) {
+	argv = []string{"bash", "-c", cleanScript, "qits-workspace-clean"}
+	for _, d := range rows {
+		if d.MovedAt == nil {
+			argv, moved = append(argv, "move", d.Directory, deref(d.EndedDirectory)), append(moved, d.ID)
+		}
+	}
+	for _, d := range rows {
+		if d.EndedAt != nil && !d.EndedAt.After(before) {
+			argv, deleted = append(argv, "delete", deref(d.EndedDirectory)), append(deleted, d.ID)
+		}
+	}
+	return argv, moved, deleted
+}
+
+// directoriesRequest is a container that works on the workspaces' directories of node: as root, with
+// /srv/qits alone. One mount, because no hard link leads from one mount to another.
+func (s *Service) directoriesRequest(reference string, memoryMb int, image, node string, argv []string) nodescontrol.Request {
+	return nodescontrol.Request{
+		Consumer: Consumer, Reference: reference, MemoryMb: memoryMb, Node: node,
+		Image: image, Entrypoint: argv[:1], Command: argv[1:], User: "0",
+		Environment: map[string]string{"HOME": "/root"},
+		Restart:     &nodescontrol.Restart{Policy: "no"},
+		Directories: []nodescontrol.Directory{{Source: workspacefill.Root, Path: workspacefill.Root}},
+	}
+}
+
+// runOnNode runs a container once and gives it up. exit is nil when it never ran, and said says why;
+// else said are its last lines. err is nodes-control's refusal of the request, or that the container
+// did not end in time.
+func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeout time.Duration) (exit *int, said string, err error) {
+	id := uuid.NewString()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer func() {
+		bg, done := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
+		defer done()
+		if _, err := s.Containers.GiveUpContainer(bg, id); err != nil {
+			s.log().Warn("could not give a container up; the container watch will", "container", id, "reference", req.Reference, "error", err)
+		}
+	}()
+	if _, _, err := s.Containers.PutContainer(ctx, id, req); err != nil {
+		return nil, "", err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, "", fmt.Errorf("it did not end within %s: %s", javaDuration(timeout), s.lastLines(ctx, id))
+		case <-time.After(s.pause):
+		}
+		c, found, err := s.Containers.GetContainer(ctx, id)
+		switch {
+		case err != nil:
+			continue
+		case !found:
+			return nil, "", errors.New("nodes-control does not know it any more")
+		}
+		switch c.State {
+		case nodescontrol.StateExited:
+			if c.ExitCode == nil {
+				return nil, "", errors.New("it ended without an exit code")
+			}
+			said = s.lastLines(ctx, id)
+			if said == "" && *c.ExitCode != 0 {
+				said = "exit " + strconv.Itoa(*c.ExitCode)
+			}
+			return c.ExitCode, said, nil
+		case nodescontrol.StateFailed:
+			return nil, cmp.Or(deref(c.Problem), "it failed"), nil
+		case nodescontrol.StateGone, nodescontrol.StateStopped:
+			return nil, "", errors.New("it is " + c.State)
+		}
+	}
+}

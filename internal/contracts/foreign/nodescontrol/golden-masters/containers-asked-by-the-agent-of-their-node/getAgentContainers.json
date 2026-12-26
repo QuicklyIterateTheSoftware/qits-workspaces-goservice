@@ -61,6 +61,14 @@
             "readOnly": true,
             "subpath": "repository"
           }
+        ],
+        "directories": [
+          {
+            "source": "/srv/qits/workspaces/17",
+            "path": "/data",
+            "readOnly": false,
+            "create": true
+          }
         ]
       },
       "secretNames": [
@@ -70,6 +78,7 @@
       "sealedFor": "YSBzZWFsaW5nIGtleSAgICAgICAgICAgICAgICAgICA="
     }
   ],
+  "services": [],
   "removals": [
     {
       "kind": "volume",

@@ -304,6 +304,18 @@ type Workspace struct {
 	ContainerOomGeneration   *int64
 }
 
+type WorkspaceDirectory struct {
+	ID             uuid.UUID
+	WorkspaceID    int64
+	Node           string
+	Directory      string
+	CreatedAt      time.Time
+	UsedAt         *time.Time
+	EndedAt        *time.Time
+	EndedDirectory *string
+	MovedAt        *time.Time
+}
+
 type WorkspaceEvent struct {
 	ID            int64
 	WorkspaceIDFk int64

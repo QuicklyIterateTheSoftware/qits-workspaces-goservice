@@ -38,6 +38,8 @@ type TargetReserve struct {
 	NodeReserveBytes int64
 	// MemoryMaxBytes is memory.memoryMaxBytes, what the node's containers may use together; 0 when not told.
 	MemoryMaxBytes int64
+	// GitMirror: its node keeps a git mirror, which a workspace can be filled from (qits-5400).
+	GitMirror bool
 }
 
 // TargetReserves tells each qits-system target's reserve. *TargetVolumeClient is one.
@@ -50,6 +52,7 @@ type target struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	CredentialVolume string `json:"credentialVolume"`
+	GitMirror        bool   `json:"gitMirror"`
 	ReleaseMemory    *struct {
 		Total int64 `json:"total"`
 	} `json:"releaseMemory"`
@@ -112,7 +115,7 @@ func (c *TargetVolumeClient) TargetReserves(ctx context.Context) ([]TargetReserv
 	}
 	out := make([]TargetReserve, 0, len(list))
 	for _, t := range list {
-		r := TargetReserve{ID: t.ID, Name: t.Name}
+		r := TargetReserve{ID: t.ID, Name: t.Name, GitMirror: t.GitMirror}
 		if id := parseUUID(t.ID); id != nil {
 			r.ID = id.String()
 		}

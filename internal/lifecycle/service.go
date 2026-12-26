@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
@@ -90,6 +91,9 @@ type Service struct {
 	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil
 	// leaves no room on a node, as qits-system's answer would when it fails.
 	TargetReserves TargetReserves
+	// FillProjects, when set, lists every project's wrapper: what a new workspace is filled with on its
+	// node (qits-5400, directories.go).
+	FillProjects func(ctx context.Context) ([]workspacefill.Project, error)
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
 	// desk's capacity (Capacity).
 	SlotCapacity SlotCapacity
@@ -1046,6 +1050,9 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		// Its volume is gone, so nothing holds it on leases: its next start chooses its home (qits-5341).
 		w.Home = nil
 		clearRecreate(&w)
+		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
+			return err
+		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})

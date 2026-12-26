@@ -119,7 +119,7 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryW
 	adj := s.OOMScoreAdj
 	limits.OOMScoreAdj = &adj
 	return leases.LeaseSpec{
-		Image:  "registry." + "qits." + p.domain + "/qits/workspace:" + s.ImageVersion,
+		Image:  workspaceImage(p.domain, s.ImageVersion),
 		Env:    env,
 		User:   "1000",
 		Limits: limits,
@@ -137,4 +137,8 @@ type workspaceRow struct {
 	TokenSubject string
 	// ProjectAgents: the workspace a project's own agents share (qits-4851).
 	ProjectAgents bool
+}
+
+func workspaceImage(domain, version string) string {
+	return "registry." + "qits." + domain + "/qits/workspace:" + version
 }

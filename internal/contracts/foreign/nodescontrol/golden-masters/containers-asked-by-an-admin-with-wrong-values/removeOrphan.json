@@ -1,4 +1,4 @@
 {
   "code": "invalid-request",
-  "message": "the kind of an orphan is container or volume"
+  "message": "the kind of an orphan is container, volume or service"
 }

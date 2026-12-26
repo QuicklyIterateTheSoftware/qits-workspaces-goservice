@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/docker"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -580,6 +581,19 @@ func (e *Env) WithNodes(t testing.TB) *NodesControl {
 	return e.Nodes
 }
 
+// FillFromMirror turns the filling of new workspaces on, with a git mirror on each of the nodes given:
+// the fixture's repository counts as its project's wrapper.
+func (e *Env) FillFromMirror(nodes ...string) {
+	e.Service.Settings.FillFromMirror = true
+	e.Service.FillProjects = func(context.Context) ([]workspacefill.Project, error) {
+		return []workspacefill.Project{{ID: PlatformProjectID, Slug: "qits", Wrapper: "qits-qits"}, {ID: ProjectID, Slug: "billing", Wrapper: "invoices"}}, nil
+	}
+	e.Reserves.List = nil
+	for _, n := range nodes {
+		e.Reserves.List = append(e.Reserves.List, lifecycle.TargetReserve{Name: n, GitMirror: true})
+	}
+}
+
 // PlaceOn sets the placement nodes.
 func (e *Env) PlaceOn(t testing.TB, nodes ...string) {
 	t.Helper()
@@ -598,6 +612,7 @@ func Settings() config.Lifecycle {
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
 		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
+		FillMemoryMb: 1024, FillTimeout: 5 * time.Second, DirectorySweep: 10 * time.Minute,
 	}
 }
 

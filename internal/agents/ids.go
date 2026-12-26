@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -208,4 +209,29 @@ func (s *Service) projectNamed(ctx context.Context, id, slug string) (projectRef
 // namedAgents are the ACTIVE agents of the project that a work item's assignee may name.
 func (s *Service) namedAgents(ctx context.Context, p projectRef) ([]store.AgentWorktree, error) {
 	return s.q.ListActiveNamedAgentsByProject(ctx, store.ListActiveNamedAgentsByProjectParams{ProjectSlug: p.slug, ProjectID: p.id})
+}
+
+// FillProjects lists what a workspace is filled with on its node (qits-5400): each project with its
+// wrapper, <slug>-<slug>. A project without one yet has nothing to link and is left out.
+func (c *ProjectsClient) FillProjects(ctx context.Context) ([]workspacefill.Project, error) {
+	all, err := listProjects[struct{ ID, Slug string }](ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workspacefill.Project, 0, len(all))
+	for _, p := range all {
+		if trimSpace(p.ID) == "" || trimSpace(p.Slug) == "" {
+			return nil, errors.New("qits-projects listed a project without its id or its slug")
+		}
+		repos, err := c.Repositories(ctx, p.Slug)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range repos {
+			if strings.EqualFold(trimSpace(r.Name), p.Slug+"-"+p.Slug) {
+				out = append(out, workspacefill.Project{ID: p.ID, Slug: p.Slug, Wrapper: trimSpace(r.Name)})
+			}
+		}
+	}
+	return out, nil
 }

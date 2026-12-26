@@ -266,6 +266,9 @@ func (s *Service) Run(ctx context.Context) {
 	if s.Containers != nil && s.Settings.ContainerReconcile > 0 {
 		every(s.Settings.ContainerReconcile, s.ReconcileContainers)
 	}
+	if s.Containers != nil && s.Settings.DirectorySweep > 0 {
+		every(s.Settings.DirectorySweep, s.SweepDirectories)
+	}
 	every(s.Settings.LoginReconcile, s.ReconcileLogins)
 	every(s.Settings.ResolverRefresh, func(ctx context.Context) { s.RefreshStale(ctx) })
 	every(s.Settings.CommissionReconcile, func(ctx context.Context) { s.ReapTokens(ctx) })

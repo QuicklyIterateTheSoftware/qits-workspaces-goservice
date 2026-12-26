@@ -455,7 +455,18 @@ func restOf(c nodescontrol.Container) int64 {
 	return max(rest, 0)
 }
 
-// isPreparation tells whether a container is a preparation container of a start.
+// isPreparation tells whether a container only works for a workspace and is none: a preparation or
+// filling container of a start, or one that cleans up directories.
 func isPreparation(c nodescontrol.Container) bool {
-	return c.Reference != nil && strings.HasSuffix(*c.Reference, " preparation")
+	ref := deref(c.Reference)
+	return strings.HasSuffix(ref, " preparation") || strings.HasSuffix(ref, fillingSuffix) || ref == cleaningReference
+}
+
+// mirrored tells whether node's target has its git mirror on, which a workspace is filled from.
+func (m measured) mirrored(node nodescontrol.Node) bool {
+	id := node.ID
+	if u := parseUUID(id); u != nil {
+		id = u.String()
+	}
+	return slices.ContainsFunc(m.targets, func(t TargetReserve) bool { return (t.ID == id || t.Name == node.Target) && t.GitMirror })
 }

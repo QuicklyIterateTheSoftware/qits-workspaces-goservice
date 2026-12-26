@@ -1,0 +1,382 @@
+package lifecycle_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// filled is an Env whose new workspaces are filled from the mirror of node lab.
+func filled(t *testing.T, nodes ...string) *lt.Env {
+	t.Helper()
+	e := onNodes(t, nodes...)
+	lifecycle.SetPause(e.Service, 5*time.Millisecond)
+	e.FillFromMirror(lt.NodeLab)
+	return e
+}
+
+func directoryOf(id int64) string { return "/srv/qits/workspaces/ws-" + lt.Itoa(id) }
+
+// directories are the rows of workspace_directory.
+func directories(t *testing.T, e *lt.Env) []store.WorkspaceDirectory {
+	t.Helper()
+	rows, err := e.Service.DB.Query(ctx, "select id, workspace_id, node, directory, used_at, ended_at, ended_directory, moved_at from workspace_directory order by created_at")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []store.WorkspaceDirectory
+	for rows.Next() {
+		var d store.WorkspaceDirectory
+		if err := rows.Scan(&d.ID, &d.WorkspaceID, &d.Node, &d.Directory, &d.UsedAt, &d.EndedAt, &d.EndedDirectory, &d.MovedAt); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func inDirectory(t *testing.T, p lt.Put, id int64) {
+	t.Helper()
+	want := nodescontrol.Directory{Source: directoryOf(id), Path: "/workspace"}
+	if d := p.Request.Directories; len(d) != 1 || d[0] != want || len(p.Request.Volumes) != 0 {
+		t.Fatalf("the workspace mounts %+v and the volumes %+v", d, p.Request.Volumes)
+	}
+}
+
+func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
+	e := filled(t, lt.NodeNas, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	if str(w.Node) != lt.NodeLab {
+		t.Fatalf("it is on %s, which keeps no mirror", str(w.Node))
+	}
+	fills := e.Nodes.FillPuts()
+	if len(fills) != 1 {
+		t.Fatalf("%d filling containers", len(fills))
+	}
+	r := fills[0].Request
+	command, err := workspacefill.Command("ws-"+lt.Itoa(w.ID), "https://githost.qits."+lt.Domain+"/git", []workspacefill.Project{
+		{ID: lt.PlatformProjectID, Slug: "qits", Wrapper: "qits-qits"}, {ID: lt.ProjectID, Slug: "billing", Wrapper: "invoices"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := append(slices.Clone(r.Entrypoint), r.Command...)
+	if len(got) < len(command) || !slices.Equal(got[len(got)-len(command):], command) {
+		t.Fatalf("the filling command ends with %q", got[max(0, len(got)-8):])
+	}
+	// One mount: a hard link leads to no other. And nothing of the credential volume, as it is root.
+	if r.User != "0" || r.MemoryMb != 1024 || r.Node != lt.NodeLab || len(r.Volumes)+len(r.SharedVolumes)+len(r.Secrets) != 0 ||
+		len(r.Directories) != 1 || r.Directories[0] != (nodescontrol.Directory{Source: "/srv/qits", Path: "/srv/qits"}) {
+		t.Fatalf("the filling container is %+v", r)
+	}
+	if !slices.Contains(e.Nodes.GiveUps, fills[0].ID) {
+		t.Fatal("the filling container was not given up")
+	}
+	puts := e.Nodes.WorkspacePuts()
+	if len(puts) != 1 {
+		t.Fatalf("%d workspace containers", len(puts))
+	}
+	inDirectory(t, puts[0], w.ID)
+	if len(e.Nodes.PreparePuts()) != 1 {
+		t.Fatal("the shared volumes were not made ready")
+	}
+	if ds := directories(t, e); len(ds) != 1 || ds[0].Node != lt.NodeLab || ds[0].UsedAt == nil || ds[0].EndedAt != nil {
+		t.Fatalf("directories: %+v", ds)
+	}
+}
+
+// Until it is turned on, and for a repository that is no wrapper, everything is as before.
+func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
+	for name, change := range map[string]func(e *lt.Env){
+		"off": func(e *lt.Env) { e.Service.Settings.FillFromMirror = false },
+		"no wrapper": func(e *lt.Env) {
+			r := e.Repos.Byid[lt.RepoID]
+			r.Name = "billing-service"
+			e.Repos.Byid[lt.RepoID] = r
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			change(e)
+			startedOnNodes(t, e)
+			r := e.Nodes.WorkspacePuts()[0].Request
+			if len(r.Directories) != 0 || mount(t, r.Volumes, "/workspace").Name != "workspace" || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
+				t.Fatalf("it mounts %+v and %+v", r.Volumes, r.Directories)
+			}
+		})
+	}
+}
+
+func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
+	e := onNodes(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	e.FillFromMirror(lt.NodeLab)
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	puts := e.Nodes.WorkspacePuts()
+	if last := puts[len(puts)-1].Request; len(puts) != 2 || len(last.Directories) != 0 || len(last.Volumes) != 1 || len(e.Nodes.FillPuts()) != 0 {
+		t.Fatalf("%d requests, the last %+v", len(puts), last)
+	}
+}
+
+func TestTheNextNodeWhenTheMirrorLacksAWrapper(t *testing.T) {
+	for name, broken := range map[string]func(n *lt.NodesControl){
+		"exit 3":       func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = workspacefill.NotInMirror },
+		"no /srv/qits": func(n *lt.NodesControl) { n.Unfillable[lt.NodeLab] = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab, lt.NodeNas)
+			e.FillFromMirror(lt.NodeLab, lt.NodeNas)
+			broken(e.Nodes)
+			w := startedOnNodes(t, e)
+			if str(w.Node) != lt.NodeNas || len(e.Nodes.FillPuts()) != 2 {
+				t.Fatalf("it is on %s after %d fillings", str(w.Node), len(e.Nodes.FillPuts()))
+			}
+			// What was begun on lab is cleaned up like any other.
+			ds := directories(t, e)
+			if len(ds) != 2 || ds[0].Node != lt.NodeLab || ds[0].EndedAt == nil || ds[1].EndedAt != nil {
+				t.Fatalf("directories: %+v", ds)
+			}
+		})
+	}
+}
+
+func TestNoMirrorNoWorkspace(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(e *lt.Env)
+		says   string
+	}{
+		"none has one":     {func(e *lt.Env) { e.FillFromMirror() }, "node lab has no git mirror"},
+		"a wrapper is not": {func(e *lt.Env) { e.Nodes.FillExit[lt.NodeLab] = 3 }, "node lab has not every project in its mirror yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			c.change(e)
+			w := slot(t, e)
+			_, err := e.Service.Start(ctx, w.ID)
+			r := refusal(t, err, 409, lifecycle.CodeNoSpace)
+			got := row(t, e, w.ID)
+			if !strings.Contains(r.Message, c.says) || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() ||
+				!strings.Contains(str(got.RuntimeError), c.says) || len(e.Nodes.WorkspacePuts()) != 0 {
+				t.Fatalf("%s; the row is %s: %s", r.Message, got.RuntimeStatus, str(got.RuntimeError))
+			}
+		})
+	}
+}
+
+func TestAFillingThatFailsFailsTheStart(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.FillExit[lt.NodeLab], e.Nodes.PrepareLog = 1, []string{"fatal: failed to create link"}
+	w := slot(t, e)
+	_, _ = e.Service.Start(ctx, w.ID)
+	got := row(t, e, w.ID)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !strings.Contains(str(got.RuntimeError), "failed to create link") {
+		t.Fatalf("the row is %s: %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+}
+
+func TestStopAndStartKeepTheDirectoryWithoutTheMirror(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.Reserves.List = nil
+	e.Service.Settings.FillFromMirror = false
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	puts := e.Nodes.WorkspacePuts()
+	if len(puts) != 2 || puts[1].ID != puts[0].ID || len(e.Nodes.FillPuts()) != 1 {
+		t.Fatalf("%d requests and %d fillings", len(puts), len(e.Nodes.FillPuts()))
+	}
+	inDirectory(t, puts[1], w.ID)
+	if ds := directories(t, e); len(ds) != 1 || ds[0].EndedAt != nil {
+		t.Fatalf("directories: %+v", ds)
+	}
+}
+
+// nodes-control forgot the container; nobody asked for the directory's end, and it may hold work.
+func TestALostContainerKeepsItsDirectory(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	e.Nodes.Forget(w.ContainerID.String())
+	e.Service.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); got.ContainerID != nil || !strings.Contains(str(got.RuntimeError), "the same /workspace") {
+		t.Fatalf("the row names %v: %s", got.ContainerID, str(got.RuntimeError))
+	}
+	// Even with another node first in the list.
+	e.PlaceOn(t, lt.NodeNas, lt.NodeLab)
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	puts := e.Nodes.WorkspacePuts()
+	if len(puts) != 2 || puts[1].ID == puts[0].ID || puts[1].Request.Node != lt.NodeLab || len(e.Nodes.FillPuts()) != 1 {
+		t.Fatalf("puts: %+v", puts)
+	}
+	inDirectory(t, puts[1], w.ID)
+}
+
+func TestARecreateEndsTheDirectoryAndFillsANewOne(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30 // the old container ends meanwhile
+	w := startedOnNodes(t, e)
+	if _, err := e.Service.Recreate(ctx, w.ID, "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	ds := directories(t, e)
+	if len(ds) != 2 || ds[0].EndedAt == nil || ds[0].MovedAt == nil || ds[1].EndedAt != nil || ds[1].UsedAt == nil {
+		t.Fatalf("directories: %+v", ds)
+	}
+	if !strings.HasPrefix(str(ds[0].EndedDirectory), directoryOf(w.ID)+".ended-") {
+		t.Fatalf("it is renamed to %s", str(ds[0].EndedDirectory))
+	}
+	fills := e.Nodes.FillPuts()
+	if len(fills) != 2 {
+		t.Fatalf("%d fillings", len(fills))
+	}
+	// The old one goes away in the same container, before the filling: else that would find it there.
+	command := fills[1].Request.Command
+	if i := slices.Index(command, "move"); i < 0 || command[i+1] != directoryOf(w.ID) || command[i+2] != str(ds[0].EndedDirectory) || command[i+3] != "bash" {
+		t.Fatalf("the second filling is %q", command)
+	}
+	if slices.Contains(fills[0].Request.Command, "move") || slices.Contains(command, "delete") {
+		t.Fatal("something was renamed or deleted that must not be")
+	}
+}
+
+func TestEveryEndOfAPlacementEndsItsDirectory(t *testing.T) {
+	for name, end := range map[string]func(e *lt.Env, id int64) error{
+		"delete-container": func(e *lt.Env, id int64) error { return e.Service.Delete(ctx, id, "alice") },
+		"give up":          func(e *lt.Env, id int64) error { return e.Service.GiveUpPlacement(ctx, id, "alice") },
+		"discard":          func(e *lt.Env, id int64) error { return e.Service.Discard(ctx, id, "over") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			w := startedOnNodes(t, e)
+			if err := end(e, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			ds := directories(t, e)
+			if len(ds) != 1 || ds[0].EndedAt == nil || ds[0].Node != lt.NodeLab || row(t, e, w.ID).Node != nil {
+				t.Fatalf("directories: %+v", ds)
+			}
+		})
+	}
+}
+
+func TestEndedDirectoriesAreDeletedAfterAWeek(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	e.Service.SweepDirectories(ctx)
+	if len(e.Nodes.CleanPuts()) != 0 {
+		t.Fatal("a directory in use was swept")
+	}
+	if err := e.Service.GiveUpPlacement(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	ended := directories(t, e)[0]
+	args := func(p lt.Put) []string {
+		i := slices.Index(p.Request.Command, "qits-workspace-clean")
+		return p.Request.Command[i+1:]
+	}
+	at := func(d time.Duration) {
+		lifecycle.SetClock(e.Service, func() time.Time { return ended.EndedAt.Add(d) })
+		e.Service.SweepDirectories(ctx)
+	}
+	// Its node is away first, then the container fails: nothing is forgotten.
+	e.Nodes.Unfit[lt.NodeLab] = true
+	at(time.Minute)
+	delete(e.Nodes.Unfit, lt.NodeLab)
+	e.Nodes.CleanExit = 1
+	at(2 * time.Minute)
+	if d := directories(t, e)[0]; d.MovedAt != nil {
+		t.Fatal("it counts as renamed")
+	}
+	e.Nodes.CleanExit = 0
+	at(3 * time.Minute)
+	puts := e.Nodes.CleanPuts()
+	if want := []string{"move", ended.Directory, *ended.EndedDirectory}; !slices.Equal(args(puts[len(puts)-1]), want) || directories(t, e)[0].MovedAt == nil {
+		t.Fatalf("the sweep ran %q", args(puts[len(puts)-1]))
+	}
+	n := len(puts)
+	at(7*24*time.Hour - time.Minute)
+	if len(e.Nodes.CleanPuts()) != n || len(directories(t, e)) != 1 {
+		t.Fatal("it was touched before the week was over")
+	}
+	at(7 * 24 * time.Hour)
+	puts = e.Nodes.CleanPuts()
+	if want := []string{"delete", *ended.EndedDirectory}; !slices.Equal(args(puts[len(puts)-1]), want) || len(directories(t, e)) != 0 {
+		t.Fatalf("after a week the sweep ran %q", args(puts[len(puts)-1]))
+	}
+}
+
+func TestTheCleaningCommand(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspaces")
+	live, ended := filepath.Join(root, "ws-7"), filepath.Join(root, "ws-7.ended-1")
+	write := func(dir, text string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "work"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(dir string) string {
+		raw, _ := os.ReadFile(filepath.Join(dir, "work"))
+		return string(raw)
+	}
+	run := func(ok bool, args ...string) string {
+		t.Helper()
+		argv := lifecycle.CleanCommand(root, args...)
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("%q: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	write(live, "old")
+	if out := run(true, "move", live, ended, "echo", "filled"); out != "filled\n" || read(ended) != "old" {
+		t.Fatalf("it said %q, and %s has %q", out, ended, read(ended))
+	}
+	// Again and late: what is at the old name now is the next workspace.
+	write(live, "new")
+	run(true, "move", live, ended)
+	if read(live) != "new" || read(ended) != "old" {
+		t.Fatalf("a second run took %q for %q", read(live), read(ended))
+	}
+	// The same when there was nothing to rename the first time.
+	never, later := filepath.Join(root, "ws-8"), filepath.Join(root, "ws-8.ended-1")
+	run(true, "move", never, later)
+	write(never, "new")
+	run(true, "move", never, later)
+	if read(never) != "new" {
+		t.Fatal("a second run took a directory that came later")
+	}
+	for _, dir := range []string{live, root, root + "/", ended + "/..", root + "/ws-7/x.ended-1", "/tmp/x.ended-1", ""} {
+		run(false, "delete", dir)
+	}
+	if read(live) != "new" || read(ended) != "old" {
+		t.Fatal("something was deleted that has not ended")
+	}
+	run(true, "delete", ended, "delete", later)
+	if _, err := os.Lstat(ended); !os.IsNotExist(err) || read(live) != "new" {
+		t.Fatalf("%s is still there: %v", ended, err)
+	}
+}

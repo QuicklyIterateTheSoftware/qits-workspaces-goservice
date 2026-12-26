@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 )
 
@@ -97,4 +98,24 @@ func TestAProjectsSlugByItsUUID(t *testing.T) {
 	want(gone, "", false, 0)
 	now = now.Add(time.Minute)
 	want(gone, "late", false, 1)
+}
+
+// What a new workspace is filled with: every project's wrapper by its id, and no project without one.
+func TestFillProjects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/projects/api/projects":
+			_, _ = w.Write([]byte(`{"entries":[{"project":{"id":"p-1","slug":"qits"}},{"project":{"id":"p-2","slug":"new"}}]}`))
+		case "/githost/api/projects/qits/repositories":
+			_, _ = w.Write([]byte(`{"entries":[{"repository":{"id":"r-1","name":"qits-ci-service"}},{"repository":{"id":"r-2","name":"qits-qits"}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"entries":[]}`))
+		}
+	}))
+	defer srv.Close()
+	got, err := (&agents.ProjectsClient{URL: srv.URL, GithostURL: srv.URL}).FillProjects(t.Context())
+	if err != nil || len(got) != 1 || got[0] != (workspacefill.Project{ID: "p-1", Slug: "qits", Wrapper: "qits-qits"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
 }

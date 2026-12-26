@@ -110,6 +110,19 @@ type Lifecycle struct {
 	// PrepareTimeout bounds the container that makes the shared volumes ready before a start
 	// (QITS_WORKSPACES_PREPARE_TIMEOUT, 2m).
 	PrepareTimeout time.Duration
+	// FillFromMirror gives a new placement a directory of its node, filled from the node's git mirror,
+	// instead of a volume its daemon clones into (QITS_WORKSPACES_FILL_FROM_MIRROR, default false,
+	// qits-5400). It needs the mirror at /srv/qits, a nodes-control and node agents that mount
+	// directories, and a workspace image whose daemon knows the layout. Off, workspaces that have a
+	// directory keep it.
+	FillFromMirror bool
+	// FillMemoryMb and FillTimeout bound the filling container (QITS_WORKSPACES_FILL_MEMORY_MB, 1024;
+	// QITS_WORKSPACES_FILL_TIMEOUT, 3m).
+	FillMemoryMb int
+	FillTimeout  time.Duration
+	// DirectorySweep is how often ended directories are renamed, and deleted once a week old
+	// (QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL, 10m).
+	DirectorySweep time.Duration
 }
 
 // NodeVolumes are the Docker names of the shared volumes of one node; "" keeps the default.
@@ -189,6 +202,7 @@ func loadLifecycle() (Lifecycle, error) {
 	}{
 		{"QITS_WORKSPACES_CONTAINER_MEMORY_MB", "6144", &l.ContainerMemoryMb},
 		{"QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "3072", &l.ProjectContainerMemoryMb},
+		{"QITS_WORKSPACES_FILL_MEMORY_MB", "1024", &l.FillMemoryMb},
 	} {
 		if *m.to, err = strconv.Atoi(get(m.name, m.byDefault)); err != nil || *m.to < 16 || *m.to > 1048576 {
 			return l, fmt.Errorf("%s: not a number of MiB from 16 to 1048576", m.name)
@@ -204,6 +218,9 @@ func loadLifecycle() (Lifecycle, error) {
 		return l, err
 	}
 	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
+		return l, err
+	}
+	if l.FillFromMirror, err = onOff("QITS_WORKSPACES_FILL_FROM_MIRROR", "false"); err != nil {
 		return l, err
 	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
@@ -236,6 +253,8 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
 		{&l.ContainerReconcile, "QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", 10 * time.Second},
 		{&l.PrepareTimeout, "QITS_WORKSPACES_PREPARE_TIMEOUT", 2 * time.Minute},
+		{&l.FillTimeout, "QITS_WORKSPACES_FILL_TIMEOUT", 3 * time.Minute},
+		{&l.DirectorySweep, "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL", 10 * time.Minute},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {
 			return l, err
