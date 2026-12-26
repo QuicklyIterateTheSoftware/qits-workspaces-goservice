@@ -330,6 +330,13 @@ is unchanged and stays the default.
   each container there that takes memory (pulling, starting, running, restarting, stopping, ending, or
   waiting while wanted running), its limit less what it uses, never below 0: nodes-control's own rule.
   A listed node away, without Docker or unknown grants 0 and says why.
+  `held` is the lease targets' held leases plus this service's workspace containers that take memory on
+  any node (a node that holds one and is no placement node is a row granting 0). Without placement nodes
+  it is qits-system's answer as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with
+  them nodes-control has to answer (else 503), and a qits-system that does not answer leaves a row
+  `qits-system` saying why. New workspaces go only to nodes while nodes are listed, so then only the
+  nodes count toward `grantable`: the lease targets stay rows with their own `held` (counted in `held`)
+  and `grantable`, their detail starting `not used for new workspaces while placement nodes are listed`.
 - **What a node keeps for qits-system** (`releaseReserveMb`). qits-system does not see nodes-control's
   containers, and nodes-control does not see the runner's: on a node that is also a qits-system target
   (ws-proof, ubuntu-16gb-fsn1-1 during the move) qits-system goes on granting release leases within the
@@ -344,17 +351,11 @@ is unchanged and stays the default.
   workspaces still running on ws-proof are seen by nodes-control only through their current use, which
   is why their limits are kept whole. This is what limits nodes on ws-proof during the move: with a
   20000 MiB budget, 2 GiB reserve and four lease workspaces, ws-proof has room for a node workspace only
-  once about 52 GiB are available (it has about 31 today), so in practice once the lease workspaces there
-  have ended. The capacity and every start use the same rule: a start passes over a node without the room before asking
-  nodes-control anything there (no-space, with the figures in the message), and a node is given no room
-  at all when qits-system cannot tell its targets (`GET /system/api/targets`), which the row says. `held` is the lease targets'
-  held leases plus this service's workspace containers that take memory on any node (a node that holds
-  one and is no placement node is a row granting 0). Without placement nodes it is qits-system's answer
-  as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with them nodes-control has to
-  answer (else 503), and a qits-system that does not answer leaves a row `qits-system` saying why.
-  New workspaces go only to nodes while nodes are listed, so then only the nodes count toward
-  `grantable`: the lease targets stay rows with their own `held` (counted in `held`) and `grantable`,
-  their detail starting `not used for new workspaces while placement nodes are listed`.
+  once about 52 GiB are available (it has about 31 today), so in practice once the lease workspaces
+  there have ended. The capacity and every start use the same rule: a start passes over a node without
+  the room before asking nodes-control anything there (no-space, with the figures in the message), and a
+  node is given no room at all when qits-system cannot tell its targets (`GET /system/api/targets`),
+  which the row says.
 - **Stop** stops the container; its volume stays, and the next start asks for it again with the same id
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the
