@@ -83,6 +83,9 @@ type Service struct {
 	Containers Containers
 	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
 	CredentialVolumes CredentialVolumes
+	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil
+	// leaves no room on a node, as qits-system's answer would when it fails.
+	TargetReserves TargetReserves
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
 	// desk's capacity (Capacity).
 	SlotCapacity SlotCapacity

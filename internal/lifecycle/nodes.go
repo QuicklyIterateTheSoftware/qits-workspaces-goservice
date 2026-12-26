@@ -586,9 +586,15 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		return unavailableNow(err)
 	}
 	var credentials map[string]string
+	var room measured
 	if len(cands) > 0 {
 		credentials = s.credentialVolumes(ctx)
+		// What each node keeps for qits-system's releases is no room for a workspace (qits-5341).
+		if room, err = s.measure(ctx, id.String()); err != nil {
+			return unavailableNow(err)
+		}
 	}
+	size := int64(s.Settings.ContainerMemoryMb) * mib
 	project := ""
 	if p := parseUUID(repo.ProjectID); p != nil {
 		project = p.String()
@@ -597,6 +603,13 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	var placed *nodescontrol.Container
 	for _, c := range cands {
 		node := c.node.Target
+		if p := noRoomOn(room, s, node, size); p != nil {
+			if process != nil {
+				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
+			}
+			refusals = append(refusals, p)
+			continue
+		}
 		v := volumesOn(s.Settings, c.node, credentials, project)
 		if process != nil {
 			process.AppendLine(segQueued, "Making the shared volumes ready on node "+node+".")

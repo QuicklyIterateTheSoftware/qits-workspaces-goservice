@@ -15,6 +15,9 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
+// targetsClient is the call site of the reads of qits-system's target list.
+const targetsClient = "internal/lifecycle.TargetVolumeClient.targets"
+
 // The client site of every call to nodes-control, as the call guard names it.
 const nodesClient = "internal/nodescontrol.Client.do"
 
@@ -307,20 +310,36 @@ func expect(err error, want string, ok func() error) error {
 	return nil
 }
 
-// credentialVolumesPact is the credential volume of each target, read from qits-system's target list
-// (qits-5341): its own client, since the leases library's targets carry no credentialVolume.
+// credentialVolumesPact is the credential volume of each target, and what it keeps for its releases and
+// its node, read from qits-system's target list (qits-5341): its own client, since the leases library's
+// targets carry neither.
 func credentialVolumesPact(t *testing.T) contracts.ConsumerPact {
 	system := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
-	return system.Pact(t, "qits-workspaces-goservice", nil, contracts.GoldenRow{
-		Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a declared target", OperationID: "listTargets",
-		Variant: "(the credential volumes)", Client: "internal/lifecycle.TargetVolumeClient.CredentialVolumes",
-		Consumes: []string{"$[*].id", "$[*].credentialVolume"},
-		Call: func(ctx context.Context, base string, op contracts.Operation) error {
-			got, err := (&lifecycle.TargetVolumeClient{URL: base, HTTP: http.DefaultClient}).CredentialVolumes(ctx)
-			if err == nil && got[op.Params["targetId"]] == "" {
-				err = fmt.Errorf("the credential volumes read %v", got)
-			}
-			return err
-		},
-	})
+	reserves := func(trigger contracts.Trigger) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: "a target with a release lease", OperationID: "listTargets",
+			Variant: "(the release budgets and node reserves)", Client: targetsClient,
+			Consumes: []string{"$[*].id", "$[*].name", "$[*].releaseMemory.total", "$[*].memory.nodeMemoryReserveBytes"},
+			// Not memory.memoryMaxBytes: qits-system records it null in every state, so no pact can bind
+			// it; without it the start and the capacity take the whole release budget off the free memory.
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := (&lifecycle.TargetVolumeClient{URL: base, HTTP: http.DefaultClient}).TargetReserves(ctx)
+				if err == nil && (len(got) == 0 || got[0].Name == "" || got[0].ReleaseMb <= 0 || got[0].NodeReserveBytes <= 0) {
+					err = fmt.Errorf("the reserves read %+v", got)
+				}
+				return err
+			}}
+	}
+	return system.Pact(t, "qits-workspaces-goservice", nil, reserves(contracts.OnOperation("ensureWorkspaceContainer")),
+		reserves(contracts.OnOperation("getWorkspaceCapacity")), contracts.GoldenRow{
+			Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a declared target", OperationID: "listTargets",
+			Variant: "(the credential volumes)", Client: targetsClient,
+			Consumes: []string{"$[*].id", "$[*].credentialVolume"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				got, err := (&lifecycle.TargetVolumeClient{URL: base, HTTP: http.DefaultClient}).CredentialVolumes(ctx)
+				if err == nil && got[op.Params["targetId"]] == "" {
+					err = fmt.Errorf("the credential volumes read %v", got)
+				}
+				return err
+			},
+		})
 }

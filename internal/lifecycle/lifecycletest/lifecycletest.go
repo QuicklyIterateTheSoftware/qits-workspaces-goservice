@@ -567,6 +567,8 @@ type Env struct {
 	Bus     *testkit.Bus
 	// Nodes is the fake nodes-control, once WithNodes gave the lifecycle one.
 	Nodes *NodesControl
+	// Reserves are qits-system's targets' reserves WithNodes gave the lifecycle: none at first.
+	Reserves *Reserves
 }
 
 // WithNodes gives the lifecycle a fake nodes-control, and qits-system's credential volumes: lab's an
@@ -576,6 +578,8 @@ func (e *Env) WithNodes(t testing.TB) *NodesControl {
 	e.Nodes = NewNodesControl(t)
 	e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
 	e.Service.CredentialVolumes = Volumes{NodeLabID: "qits_shared_dot_claude"}
+	e.Reserves = &Reserves{}
+	e.Service.TargetReserves = e.Reserves
 	return e.Nodes
 }
 

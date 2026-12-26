@@ -27,9 +27,40 @@ type TargetVolumeClient struct {
 	HTTP *http.Client
 }
 
-// CredentialVolumes are the targets' credential volumes by their ids; a target that names none is
-// left out.
-func (c *TargetVolumeClient) CredentialVolumes(ctx context.Context) (map[string]string, error) {
+// TargetReserve is what a qits-system target keeps of its node's memory for qits-system (qits-5341):
+// its release budget, which granted release leases may fill up to its total, and the node's own
+// reserve. A node a workspace container is placed on that is also a target keeps both free.
+type TargetReserve struct {
+	ID, Name string
+	// ReleaseMb is releaseMemory.total, 0 when the target has no release budget.
+	ReleaseMb int64
+	// NodeReserveBytes is memory.nodeMemoryReserveBytes, 0 when not told.
+	NodeReserveBytes int64
+	// MemoryMaxBytes is memory.memoryMaxBytes, what the node's containers may use together; 0 when not told.
+	MemoryMaxBytes int64
+}
+
+// TargetReserves tells each qits-system target's reserve. *TargetVolumeClient is one.
+type TargetReserves interface {
+	TargetReserves(ctx context.Context) ([]TargetReserve, error)
+}
+
+// target is a target of qits-system's list, the fields this service reads.
+type target struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	CredentialVolume string `json:"credentialVolume"`
+	ReleaseMemory    *struct {
+		Total int64 `json:"total"`
+	} `json:"releaseMemory"`
+	Memory *struct {
+		NodeMemoryReserveBytes int64 `json:"nodeMemoryReserveBytes"`
+		MemoryMaxBytes         int64 `json:"memoryMaxBytes"`
+	} `json:"memory"`
+}
+
+// targets reads qits-system's target list (GET /system/api/targets).
+func (c *TargetVolumeClient) targets(ctx context.Context) ([]target, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/system/api/targets", nil)
 	if err != nil {
 		return nil, err
@@ -47,21 +78,52 @@ func (c *TargetVolumeClient) CredentialVolumes(ctx context.Context) (map[string]
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("qits-system answered %d when asked for its targets", res.StatusCode)
 	}
-	var list []struct {
-		ID               string `json:"id"`
-		CredentialVolume string `json:"credentialVolume"`
-	}
+	var list []target
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxAnswer)).Decode(&list); err != nil {
 		return nil, fmt.Errorf("qits-system's targets are unreadable: %w", err)
 	}
 	if list == nil {
 		return nil, errors.New("qits-system answered no list of targets")
 	}
+	return list, nil
+}
+
+// CredentialVolumes are the targets' credential volumes by their ids; a target that names none is
+// left out.
+func (c *TargetVolumeClient) CredentialVolumes(ctx context.Context) (map[string]string, error) {
+	list, err := c.targets(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for _, t := range list {
 		if id := parseUUID(t.ID); id != nil && strings.TrimSpace(t.CredentialVolume) != "" {
 			out[id.String()] = strings.TrimSpace(t.CredentialVolume)
 		}
+	}
+	return out, nil
+}
+
+// TargetReserves are the targets' release budgets and node reserves, by their names and ids.
+func (c *TargetVolumeClient) TargetReserves(ctx context.Context) ([]TargetReserve, error) {
+	list, err := c.targets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TargetReserve, 0, len(list))
+	for _, t := range list {
+		r := TargetReserve{ID: t.ID, Name: t.Name}
+		if id := parseUUID(t.ID); id != nil {
+			r.ID = id.String()
+		}
+		if t.ReleaseMemory != nil {
+			r.ReleaseMb = max(t.ReleaseMemory.Total, 0)
+		}
+		if t.Memory != nil {
+			r.NodeReserveBytes = max(t.Memory.NodeMemoryReserveBytes, 0)
+			r.MemoryMaxBytes = max(t.Memory.MemoryMaxBytes, 0)
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

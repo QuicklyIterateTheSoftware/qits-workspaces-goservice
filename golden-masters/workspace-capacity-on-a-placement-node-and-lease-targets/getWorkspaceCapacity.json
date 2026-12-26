@@ -11,6 +11,8 @@
       "held": 1,
       "grantable": 2,
       "freeMb": null,
+      "releaseReserveMb": null,
+      "partitionMb": null,
       "detail": "not used for new workspaces while placement nodes are listed"
     },
     {
@@ -19,6 +21,8 @@
       "held": 1,
       "grantable": 0,
       "freeMb": null,
+      "releaseReserveMb": null,
+      "partitionMb": null,
       "detail": "not used for new workspaces while placement nodes are listed; target full has no free WORKSPACE slot"
     },
     {
@@ -27,7 +31,9 @@
       "held": 1,
       "grantable": 1,
       "freeMb": 11264,
-      "detail": ""
+      "releaseReserveMb": 1024,
+      "partitionMb": 9216,
+      "detail": "its partition is 9216 MiB: memoryMax 16384 MiB less the release budget of 1024 MiB, the node reserve of 0 MiB, 0 workspace lease(s) at 6144 MiB each and 6144 MiB of containers' limits; it has 11264 MiB free"
     }
   ]
 }
