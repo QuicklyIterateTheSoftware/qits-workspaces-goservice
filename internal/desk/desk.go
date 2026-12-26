@@ -5,8 +5,9 @@
 // qits:admin-agent and qits:system, is a bound desk: where a resource belongs
 // to a project, that project must be the one its token's project claim names.
 //
-// One desk is not bound: the platform's delivery desk, that of the project
-// PlatformProject, serves every project (IsPlatform, qits-5058).
+// One desk is not bound: the platform's delivery desk serves every project
+// (IsPlatform, qits-5058). Its token names the project PlatformProject, or no
+// project at all (qits-5426).
 package desk
 
 import (
@@ -31,6 +32,9 @@ var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
 
 // PlatformProject is the slug of the platform's own project.
 const PlatformProject = "qits"
+
+// KindDelivery is the context_kind of a delivery desk's token.
+const KindDelivery = "desk-delivery"
 
 type slugsKey struct{}
 
@@ -65,9 +69,31 @@ func ofSlug(ctx context.Context, slug string) bool {
 
 // IsPlatform tells the platform's delivery desk: qits:desk (qits:desk-admin
 // alone is none), bound (Bound), and a token that names the platform's own
-// project. While its project is unknown no desk is the platform's.
+// project, or a delivery token that names none (deliversForAll). While the
+// project a token names is unknown, its desk is not the platform's.
 func IsPlatform(ctx context.Context) bool {
-	return HasAnyRole(ctx, RoleDesk) && Bound(ctx) && ofSlug(ctx, PlatformProject)
+	return HasAnyRole(ctx, RoleDesk) && Bound(ctx) &&
+		(deliversForAll(auth.ClaimsFrom(ctx).Raw) || ofSlug(ctx, PlatformProject))
+}
+
+// deliversForAll tells the token of the platform's desk that names no project: it
+// has no project claim (absent, null or blank) and its context_kind is
+// KindDelivery. A claim of another type, an empty list too, is a claim.
+func deliversForAll(raw string) bool {
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(raw, claims); err != nil {
+		return false
+	}
+	switch project := claims["project"].(type) {
+	case nil:
+	case string:
+		if strings.TrimSpace(project) != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	return claims["context_kind"] == KindDelivery
 }
 
 // OwnProject is the refusal of a desk acting outside its project.

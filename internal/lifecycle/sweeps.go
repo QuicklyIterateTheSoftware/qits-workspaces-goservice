@@ -265,6 +265,11 @@ func (s *Service) Run(ctx context.Context) {
 	every(s.Settings.LeaseReconcile, s.ReconcileLeases)
 	if s.Containers != nil && s.Settings.ContainerReconcile > 0 {
 		every(s.Settings.ContainerReconcile, s.ReconcileContainers)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runWaiting(ctx)
+		}()
 	}
 	if s.Containers != nil && s.Settings.DirectorySweep > 0 {
 		every(s.Settings.DirectorySweep, s.SweepDirectories)

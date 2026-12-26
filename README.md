@@ -370,6 +370,14 @@ is unchanged and stays the default.
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the
   same.
+- **A start that waits** (qits-5432, `internal/lifecycle/waitingstarts.go`). A container that was given up
+  counts for its whole memory until its node has ended it. So a **recreate**, and a start right after a
+  delete, answers at once and waits until the old container has ended, or 2 minutes; then it is tried with
+  the memory counted as ever. While it waits the row is STOPPED with `queuedAt` set, and `runtimeError`
+  says for what. Refused for room, it goes on waiting and is tried again at most once a minute; any other
+  failure is that of an ordinary start. A stop, a delete or a discard ends the wait. It is on the row
+  alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
+  refused at once.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED, failed
   FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
@@ -528,10 +536,12 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   lists (filtered), the workspace and process streams, capture, the resolution and the sweep. The
   sweep takes a desk's repository names and main branches from the registry, and allows it a dry
   run only. **The platform's delivery desk** (`desk.IsPlatform`, qits-5058), a token with `qits:desk`
-  that names the project with the slug `qits`, is bound to no project, here and in every desk binding
+  that names the project with the slug `qits`, or that has no `project` claim and the `context_kind`
+  `desk-delivery` (qits-5426), is bound to no project, here and in every desk binding
   below: it serves every project. A binding compares slugs: the one of the token's project is read
   from qits-projects and kept, and while it cannot be read the caller is refused. Its own waits
-  (`/desks/{projectId}/waits`) stay its project's. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+  (`/desks/{projectId}/waits`) stay those of the project its token names; a token without a project has
+  none. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
 
@@ -551,7 +561,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Who reads sessions and transcripts** (qits-4739): admin, admin-agent and system those of every
   project; everybody else, an agent and the desk, only those of its token's `project`, else 403. An
   agent's project is the one its row names (`project_id`), else its repository's. A token without a
-  project, or a project that cannot be looked up, is 403 too. The history's routes check the
+  project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
   workspace's repository, then leave out an agent of another project. The platform's delivery desk
   reads those of every project (qits-5058).
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and

@@ -151,6 +151,41 @@ func TestABoundDeskAdminActsOnAnAgentOfItsProject(t *testing.T) {
 	want(t, s.do(t, http.MethodGet, "/workspaces/api/agents/"+uuid.NewString()+"/waits", desk, nil), 404)
 }
 
+// The delivery desk without a project claim acts on an agent of any project
+// (qits-5426), and holds no waits of its own.
+func TestTheDeskWithoutAProjectActsOnAnyAgent(t *testing.T) {
+	s := startAPI(t)
+	id := uuid.New()
+	s.agent(t, id, lifecycletest.RepoID, "tok-workspace-agent-x")
+	path := "/workspaces/api/agents/" + id.String() + "/waits"
+	delivery := map[string]any{"context_kind": "desk-delivery"}
+	full := []string{"qits:agent", "qits:desk", "qits:desk-admin"}
+	desk := s.bearer(t, "desk-delivery-x", delivery, full...)
+	created := s.do(t, http.MethodPost, path, desk, aWait())
+	want(t, created, 201)
+	want(t, s.do(t, http.MethodGet, path, desk, nil), 200)
+	want(t, s.do(t, http.MethodGet, anyWaits+"?agent="+id.String(), desk, nil), 200)
+	want(t, s.do(t, http.MethodDelete, path+"/"+created.json(t)["id"].(string), desk, nil), 200)
+	for name, bearer := range map[string]string{
+		"another project's": s.bearer(t, "d", map[string]any{"context_kind": "desk-delivery", "project": uuid.NewString()}, full...),
+		"an empty list's":   s.bearer(t, "d", map[string]any{"context_kind": "desk-delivery", "project": []string{}}, full...),
+		"another kind":      s.bearer(t, "d", map[string]any{"context_kind": "desk-session"}, full...),
+		"no kind":           s.bearer(t, "d", nil, full...),
+		"desk-admin alone":  s.bearer(t, "d", delivery, "qits:agent", "qits:desk-admin"),
+	} {
+		if r := s.do(t, http.MethodGet, path, bearer, nil); r.status != 403 {
+			t.Errorf("%s: %d %s", name, r.status, r.body)
+		}
+	}
+	// "*" names every project here, as before.
+	want(t, s.do(t, http.MethodGet, path, s.bearer(t, "d", map[string]any{"context_kind": "desk-delivery", "project": "*"}, full...), nil), 200)
+
+	project := uuid.NewString()
+	want(t, s.do(t, http.MethodPost, deskWaits(project), desk, deskWait()), 403)
+	want(t, s.do(t, http.MethodPost, anyWaits, desk, deskWait()), 400)
+	want(t, s.do(t, http.MethodGet, anyWaits+"?desk="+project, desk, nil), 403)
+}
+
 func TestAPersonAndThePlatformActOnAnyAgent(t *testing.T) {
 	a := agentFixture(t)
 	want(t, a.do(t, http.MethodPost, a.waits(), a.as(t, "alice", "qits:admin"), aWait()), 201)
