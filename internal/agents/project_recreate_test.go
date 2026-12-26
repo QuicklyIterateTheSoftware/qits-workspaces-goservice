@@ -229,3 +229,20 @@ func TestAKilledAgentLeavesTheRequestedRecreate(t *testing.T) {
 		t.Fatalf("%+v", w)
 	}
 }
+
+// Recording a kill writes the whole row back, so it keeps the container columns, the generation
+// whose out-of-memory was told already among them (qits-5341).
+func TestAKilledAgentKeepsTheContainerColumns(t *testing.T) {
+	e, slot, ids := askedOn(t, currentImage)
+	container := uuid.New()
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.Home, w.ContainerID, w.Node = ptr("nodes"), &container, ptr("nas")
+		w.ContainerGeneration, w.ContainerOomGeneration = ptr(int64(3)), ptr(int64(3))
+	})
+	e.notice(slot, ids[1], apigen.AgentActivityStateEnded.String(), ptr(daemonproto.EventOomKilled), nil)
+	w := e.workspace(slot)
+	if w.RuntimeError == nil || w.ContainerOomGeneration == nil || *w.ContainerOomGeneration != 3 || w.ContainerID == nil ||
+		*w.ContainerID != container || deref(w.Node) != "nas" || w.ContainerGeneration == nil || *w.ContainerGeneration != 3 {
+		t.Fatalf("%+v", w)
+	}
+}

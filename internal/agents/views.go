@@ -152,10 +152,16 @@ func slotOf(a store.AgentWorktree, w *store.Workspace) string {
 		return apigen.AgentSlotNone.String()
 	case w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String():
 		return apigen.AgentSlotQueued.String()
-	case w.LeaseID != nil && (w.TargetID != nil || w.Adhoc):
+	case w.LeaseID != nil && (w.TargetID != nil || w.Adhoc), placedOnNodes(w):
 		return apigen.AgentSlotHeld.String()
 	}
 	return apigen.AgentSlotNone.String()
+}
+
+// placedOnNodes: the workspace lives on nodes-control and has its container. It holds a
+// place with no lease and no target (qits-5341); one that gave its container up holds none.
+func placedOnNodes(w *store.Workspace) bool {
+	return w.Home != nil && *w.Home == apigen.WorkspaceHomeNodes.String() && w.ContainerID != nil
 }
 
 // waitingOn is Java AgentWaits.WaitingOn: an agent's open waits' labels and

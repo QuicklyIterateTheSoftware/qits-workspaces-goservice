@@ -683,18 +683,7 @@ func clearRecreate(row *store.Workspace) {
 	row.RecreateRequestedAt, row.RecreateRequestedBy = nil, nil
 }
 
-func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
-	return store.UpdateWorkspaceParams{
-		ID: w.ID, Status: w.Status, RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError,
-		Preamble: w.Preamble, Result: w.Result, ResolvedAt: w.ResolvedAt,
-		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
-		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID,
-		OomKills: w.OomKills, OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
-		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
-		ContainerGoneAt: w.ContainerGoneAt, ContainerOomGeneration: w.ContainerOomGeneration,
-	}
-}
+func updateOf(w store.Workspace) store.UpdateWorkspaceParams { return w.UpdateParams() }
 
 func deref(s *string) string {
 	if s == nil {

@@ -143,14 +143,7 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 			return nil
 		}
 		written = &w
-		_, err = q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status,
-			RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result,
-			ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
-			CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
-			OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-			RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
-			Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
-			ContainerGoneAt: w.ContainerGoneAt})
+		_, err = q.UpdateWorkspace(ctx, w.UpdateParams())
 		return err
 	})
 	if err != nil {

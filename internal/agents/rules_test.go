@@ -85,6 +85,14 @@ func TestSlots(t *testing.T) {
 		}
 		return a
 	}
+	onNodes := func(container bool) *store.Workspace {
+		w := ws(apigen.WorkspaceRuntimeStatusRunning.String(), false)
+		w.Home, w.Node = ptr(apigen.WorkspaceHomeNodes.String()), ptr("node-1")
+		if container {
+			w.ContainerID = ptr(uuid.New())
+		}
+		return w
+	}
 	cases := []struct {
 		name string
 		a    store.AgentWorktree
@@ -97,6 +105,8 @@ func TestSlots(t *testing.T) {
 		{"a target workspace holding its lease", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusRunning.String(), true), apigen.AgentSlotHeld.String()},
 		{"a failed workspace", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusFailed.String(), true), apigen.AgentSlotNone.String()},
 		{"stopped with no lease", agent(apigen.AgentRunStateRunning.String(), true), ws(apigen.WorkspaceRuntimeStatusStopped.String(), false), apigen.AgentSlotNone.String()},
+		{"on nodes with a container", agent(apigen.AgentRunStateRunning.String(), true), onNodes(true), apigen.AgentSlotHeld.String()},
+		{"on nodes, container given up", agent(apigen.AgentRunStateRunning.String(), true), onNodes(false), apigen.AgentSlotNone.String()},
 		{"gone", agent(apigen.AgentRunStateRunning.String(), true), nil, apigen.AgentSlotNone.String()},
 	}
 	for _, c := range cases {

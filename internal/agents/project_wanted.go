@@ -374,7 +374,7 @@ func (s *Service) removeProjectAgent(ctx context.Context, a store.AgentWorktree)
 // and its volume with it, for the next agent the project wants.
 func (s *Service) stopProjectSlot(ctx context.Context, repository store.Repository) {
 	w, err := s.q.FindProjectSlot(ctx, store.FindProjectSlotParams(repository))
-	if err != nil || w.LeaseID == nil {
+	if err != nil || (w.LeaseID == nil && !placedOnNodes(&w)) {
 		if err != nil && !isNoRows(err) {
 			s.warn("stop the project workspace", err)
 		}

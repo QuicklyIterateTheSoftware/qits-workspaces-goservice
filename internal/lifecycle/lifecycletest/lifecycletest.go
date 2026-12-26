@@ -702,14 +702,7 @@ func (e *Env) Row(t testing.TB, w store.Workspace) {
 	if _, err := e.Service.DB.Exec(ctx, "update workspace set workspace_id = $1 where id = $2", w.WorkspaceID, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.New(e.Service.DB).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status,
-		RuntimeStatus: w.RuntimeStatus, RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result,
-		ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
-		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
-		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
-		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
-		ContainerGoneAt: w.ContainerGoneAt}); err != nil {
+	if _, err := store.New(e.Service.DB).UpdateWorkspace(ctx, w.UpdateParams()); err != nil {
 		t.Fatal(err)
 	}
 }
