@@ -55,6 +55,9 @@ type NodesControl struct {
 	// PrepareExit is the exit code of every preparation container; PrepareLog its lines.
 	PrepareExit int
 	PrepareLog  []string
+	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
+	// fake's lock: a test holds starts there until they have all come.
+	BeforePrepare func()
 	// ended are the ids given up.
 	ended map[string]bool
 }
@@ -155,6 +158,9 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		problem(w, 400, nodescontrol.CodeInvalidRequest, err.Error())
 		return
+	}
+	if strings.HasSuffix(req.Reference, " preparation") && n.BeforePrepare != nil {
+		n.BeforePrepare()
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()

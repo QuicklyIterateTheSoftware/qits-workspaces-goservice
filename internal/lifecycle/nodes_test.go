@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -541,5 +543,70 @@ func TestAnOutOfMemoryIsToldOnceAcrossRestarts(t *testing.T) {
 	restarted.ReconcileContainers(ctx)
 	if got := row(t, e, w.ID); told() != 2 || *got.OomKills != 2 || *got.ContainerOomGeneration != gen.Generation+1 {
 		t.Fatalf("a new generation: told %d, oom kills %d, generation %v", told(), *got.OomKills, *got.ContainerOomGeneration)
+	}
+}
+
+// Two starts at once on a node with room for one workspace beside its partition (qits-5341): both
+// measured the room before preparing, so only the check under the node's lock keeps the second off.
+func TestTwoStartsAtOnceTakeTheLastPlaceOnce(t *testing.T) {
+	for name, nodes := range map[string][]string{"next node": {lt.NodeNas, lt.NodeLab}, "no other node": {lt.NodeNas}} {
+		t.Run(name, func(t *testing.T) {
+			e := onNodes(t, nodes...)
+			// memoryMax less the 20000 MiB budget and the 2 GiB reserve leaves 7144 MiB: one of 6144.
+			e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 20000, NodeReserveBytes: 2 * gib,
+				MemoryMaxBytes: (20000 + 2048 + 7144) << 20}}
+			// Both starts have measured, and both prepare, before either asks for its container.
+			var arrived sync.WaitGroup
+			arrived.Add(2)
+			var once [2]sync.Once
+			var turn atomic.Int32
+			e.Nodes.BeforePrepare = func() {
+				i := turn.Add(1)
+				if i > 2 {
+					return
+				}
+				once[i-1].Do(func() { arrived.Done() })
+				arrived.Wait()
+			}
+			a, b := slot(t, e), slot(t, e)
+			errs := make(chan error, 2)
+			for _, w := range []store.Workspace{a, b} {
+				go func() { _, err := e.Service.Start(ctx, w.ID); errs <- err }()
+			}
+			var refused int
+			for range 2 {
+				if err := <-errs; err != nil {
+					if !lifecycle.IsNoSpace(err) {
+						t.Fatal(err)
+					}
+					refused++
+				}
+			}
+			onNas := 0
+			for _, w := range []store.Workspace{a, b} {
+				if str(row(t, e, w.ID).Node) == lt.NodeNas {
+					onNas++
+				}
+			}
+			if onNas != 1 {
+				t.Fatalf("%d workspaces placed on nas", onNas)
+			}
+			wantRefused := 0
+			if len(nodes) == 1 {
+				wantRefused = 1
+			}
+			if refused != wantRefused {
+				t.Fatalf("%d starts refused, want %d", refused, wantRefused)
+			}
+			nasPuts := 0
+			for _, p := range e.Nodes.WorkspacePuts() {
+				if p.Request.Node == lt.NodeNas {
+					nasPuts++
+				}
+			}
+			if nasPuts != 1 {
+				t.Fatalf("%d containers requested on nas", nasPuts)
+			}
+		})
 	}
 }

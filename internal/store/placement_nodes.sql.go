@@ -73,3 +73,14 @@ func (q *Queries) ListPlacementNodes(ctx context.Context) ([]PlacementNode, erro
 	}
 	return items, nil
 }
+
+const lockNodePlacement = `-- name: LockNodePlacement :exec
+select pg_advisory_xact_lock(hashtextextended('qits-workspaces placement ' || $1::text, 0))
+`
+
+// Serialises the room check and the container request on one node, across processes (qits-5341): a
+// transaction-scoped advisory lock keyed on the node, released by the commit.
+func (q *Queries) LockNodePlacement(ctx context.Context, node string) error {
+	_, err := q.db.Exec(ctx, lockNodePlacement, node)
+	return err
+}
