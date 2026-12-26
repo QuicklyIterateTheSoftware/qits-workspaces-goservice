@@ -499,3 +499,16 @@ func TestOnlyItsHolderClaimsALease(t *testing.T) {
 		t.Fatalf("report: %d %s", code, raw)
 	}
 }
+
+// An ad-hoc agent may be created for an item of another project (qits-5428); its own project stays its own.
+func TestAnAdhocAgentIsCreatedForAnItemOfAnotherProject(t *testing.T) {
+	s := startAdhoc(t)
+	s.items.byID["ledger-7"] = agents.WorkItem{ID: "00000000-0000-4000-8000-0000000000d7", QualifiedID: "ledger-7", ProjectID: otherProjectID, Archetype: "TICKET"}
+	code, a, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"red-fox","workId":"ledger-7"}`)
+	if code != 200 || !strings.Contains(raw, `"ledger-7"`) || a.WrapperBranch != "external/red-fox" {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	if code, _, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"owl","workId":"ledger-8"}`); code != 404 {
+		t.Fatalf("an unknown item: %d %s", code, raw)
+	}
+}

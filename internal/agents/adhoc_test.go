@@ -206,9 +206,9 @@ func (p answeringProjects) WorkItem(ctx context.Context, ref string) (agents.Wor
 	return p.client.WorkItem(ctx, ref)
 }
 
-// An ad-hoc agent may have an item of its own project only: whichever id the project and the item are
-// named by, and whichever id of the project qits-projects answers (qits-4935).
-func TestAnAdhocAgentsItemIsOfItsProjectByEitherID(t *testing.T) {
+// An ad-hoc agent may have an item of any project (qits-5428), and stays in its own: whichever id the project
+// and the item are named by, and whichever id of the project qits-projects answers (qits-4935).
+func TestAnAdhocAgentsItemIsOfAnyProjectByEitherID(t *testing.T) {
 	const elsewhere = "00000000-0000-4000-8000-0000000000ef"
 	for name, project := range map[string]func(id, slug string) string{
 		"both":           func(id, slug string) string { return `"projectId":"` + id + `","projectSlug":"` + slug + `"` },
@@ -242,8 +242,12 @@ func TestAnAdhocAgentsItemIsOfItsProjectByEitherID(t *testing.T) {
 					}
 				}
 				for _, item := range []string{"other-101", elsewhere} {
-					_, err := e.svc.CreateAdhoc(t.Context(), agents.AdhocRequest{Leader: alice, By: "alice", ProjectID: of, Name: "owl", WorkID: item})
-					refusal(t, err, 400)
+					n++
+					a := e.adhoc(fmt.Sprintf("fox%d", n), func(r *agents.AdhocRequest) { r.ProjectID, r.WorkID = of, item })
+					if row := e.row(a.AgentID); deref(row.TicketID) != elsewhere || deref(row.EntityID) != "other-101" ||
+						deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" {
+						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), deref(row.ProjectID))
+					}
 				}
 			}
 		})
@@ -264,8 +268,6 @@ func TestACreateThatCannotBeDone(t *testing.T) {
 	refusal(t, create(func(r *agents.AdhocRequest) { r.WorkID = "qits-999" }), 404)
 	refusal(t, create(func(r *agents.AdhocRequest) { r.Workspace = "ws-999" }), 404)
 	refusal(t, create(func(r *agents.AdhocRequest) { r.Workspace = "mine" }), 404)
-	e.projects.items["qits-7"] = agents.WorkItem{ID: "x", QualifiedID: "other-7", ProjectID: "elsewhere"}
-	refusal(t, create(func(r *agents.AdhocRequest) { r.WorkID = "qits-7" }), 400)
 	e.projects.down = true
 	refusal(t, create(func(r *agents.AdhocRequest) { r.WorkID = "qits-101" }), 503)
 	e.projects.down = false

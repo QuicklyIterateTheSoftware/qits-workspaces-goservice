@@ -26,6 +26,13 @@ where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
        or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
 order by agent_name, created_at;
 
+-- name: ListActiveNamedAgentsByName :many
+-- The agents of that name in every project.
+select * from agent_worktree
+where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+  and lower(trim(agent_name)) = lower(@agent_name::text)
+order by created_at, id;
+
 -- name: FindActiveStandingAgentByProjectAndName :one
 select * from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
@@ -133,19 +140,6 @@ where id = @id;
 update standing_agent_claim set
   released_on = null
 where id = @id;
-
--- name: ListOpenStandingClaimsByEntityInProject :many
-select c.* from standing_agent_claim c
-join agent_worktree a on a.id = c.agent_id
-where c.released_at is null
-  and a.kind in ('STANDING', 'ADHOC')
-  and a.state = 'ACTIVE'
-  and (c.qualified_id = nullif(@qualified_id::text, '')
-       or (c.entity_id = @entity_id::text
-           and (@qualified_id::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
-  and (a.project_slug = nullif(@project_slug::text, '')
-       or (lower(a.project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(a.project_slug, '') = '')))
-order by c.claimed_at, c.id;
 
 -- --- event-turn deduplication -----------------------------------------------------------------
 

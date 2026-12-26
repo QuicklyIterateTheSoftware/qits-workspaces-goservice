@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Review-thread notices (qits-3639). qits-release-service publishes a
@@ -177,22 +178,16 @@ func (s *Service) OnThreadCommented(ctx context.Context, e ThreadCommented, occu
 			}
 		}
 	}
-	if project := projectRefOf(e.ProjectID, e.ProjectSlug); len(e.Mentions) > 0 && !project.isZero() {
-		roster, err := s.namedAgents(ctx, project)
-		if err != nil {
-			return err
-		}
-		for i, m := range e.Mentions {
-			if i == maxMentions {
-				break
-			}
-			mention := strings.ToLower(trimSpace(m))
-			for _, a := range roster {
-				if a.AgentName != nil && strings.ToLower(trimSpace(*a.AgentName)) == mention {
-					tell(a)
-				}
-			}
-		}
+	var items []workids.Ref
+	for _, b := range e.AnchorBranches {
+		items = append(items, workids.RefOf("", b.WorkQualifiedID))
+	}
+	mentioned, err := s.mentioned(ctx, projectRefOf(e.ProjectID, e.ProjectSlug), e.Mentions, items...)
+	if err != nil {
+		return err
+	}
+	for _, a := range mentioned {
+		tell(a)
 	}
 	text := ThreadTurnText(e)
 	for _, id := range order {

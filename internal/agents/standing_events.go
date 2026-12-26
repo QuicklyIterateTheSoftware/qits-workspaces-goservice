@@ -206,11 +206,24 @@ func standingMatchesAssignee(a store.AgentWorktree, h assignee) bool {
 	return false
 }
 
-func standingItemID(qualifiedID string, slug *string, number int64) string {
-	if strings.TrimSpace(qualifiedID) != "" {
+// standingItemID is the readable id of an event's item: the one the event says, the one it was looked up
+// by, or the slug of the item's own project with its number. "" when none of them is known: an agent's
+// project says nothing of the item's.
+func standingItemID(qualifiedID string, item workids.Ref, project projectRef, number int64) string {
+	switch {
+	case strings.TrimSpace(qualifiedID) != "":
 		return strings.TrimSpace(qualifiedID)
+	case item.QualifiedID != "":
+		return item.QualifiedID
+	case project.slug != "" && number > 0:
+		return fmt.Sprintf("%s-%d", project.slug, number)
 	}
-	return fmt.Sprintf("%s-%d", deref(slug), number)
+	return ""
+}
+
+// eventItemName is standingItemID for a text, which names an item without a readable id by its UUID.
+func eventItemName(qualifiedID string, item workids.Ref, project projectRef, number int64) string {
+	return cmp.Or(standingItemID(qualifiedID, item, project, number), item.WorkID, "a work item")
 }
 
 // standingActor is who did it, for an agent to read: the name, else the
@@ -382,14 +395,18 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	if err != nil {
 		return err
 	}
+	of := membersOf(roster)
+	if roster, err = s.withHolders(ctx, roster, e.previousHolder(), e.holder()); err != nil {
+		return err
+	}
 	// A failure is returned only after the Git refs of the moved agents are
 	// synced: the next delivery finds their claims settled and syncs nothing.
 	var failed []error
 	var moved []uuid.UUID
 	var losers []store.AgentWorktree
 	for _, agent := range roster {
-		was := standingMatchesAssignee(agent, e.previousHolder())
-		is := standingMatchesAssignee(agent, e.holder())
+		was := of.holds(agent, e.previousHolder())
+		is := of.holds(agent, e.holder())
 		changed := false
 		if isAdhoc(agent) && (was || is) {
 			s.sessionNameDue(agent.ID)
@@ -403,7 +420,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 			}
 		}
 		if is {
-			opened, notifyText, err := s.openStandingClaimForMove(ctx, agent, item, at, e)
+			opened, notifyText, err := s.openStandingClaimForMove(ctx, agent, item, project, at, e)
 			if err != nil {
 				failed = append(failed, err)
 			}
@@ -433,7 +450,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		losers = append(losers, agent)
 	}
 	for _, agent := range losers {
-		if err := s.tellTakenOver(ctx, eventID, agent, e); err != nil {
+		if err := s.tellTakenOver(ctx, eventID, agent, item, e); err != nil {
 			failed = append(failed, err)
 		}
 	}
@@ -455,15 +472,14 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 			continue
 		}
-		if standingMatchesAssignee(agent, e.holder()) || standingMatchesAssignee(agent, e.previousHolder()) {
+		if of.holds(agent, e.holder()) || of.holds(agent, e.previousHolder()) {
 			continue
 		}
 		what := "was unassigned"
 		if e.Assignee != nil && strings.TrimSpace(*e.Assignee) != "" {
 			what = "was assigned to " + strings.TrimSpace(*e.Assignee)
 		}
-		item := standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)
-		line := "(" + item + ", " + whichNeeds(held[agentID]) + ", " + what
+		line := "(" + eventItemName(e.QualifiedID, item, project, e.Number) + ", " + whichNeeds(held[agentID]) + ", " + what
 		if who != "" {
 			line += " by " + who
 		}
@@ -507,7 +523,7 @@ func (s *Service) releaseStandingClaimForMove(ctx context.Context, agent store.A
 	return true, nil
 }
 
-func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, item workids.Ref, at time.Time, e EntityAssignedEvent) (bool, string, error) {
+func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.AgentWorktree, item workids.Ref, project projectRef, at time.Time, e EntityAssignedEvent) (bool, string, error) {
 	count, err := s.q.CountExistingStandingClaim(ctx, store.CountExistingStandingClaimParams{
 		AgentID: agent.ID, QualifiedID: item.QualifiedID, EntityID: item.WorkID, ClaimedAt: at,
 	})
@@ -526,7 +542,11 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 		s.log().Warn("an event assigns a work item qits-projects does not know; no claim is made", "agent", agent.ID, "item", item)
 		return false, "", nil
 	}
-	qid := standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)
+	qid := standingItemID(e.QualifiedID, workids.Ref{QualifiedID: cmp.Or(item.QualifiedID, stored.QualifiedID)}, project, e.Number)
+	if qid == "" {
+		s.log().Warn("an event assigns a work item without its readable id; the reconcile makes the claim", "agent", agent.ID, "item", item)
+		return false, "", nil
+	}
 	arch := strings.TrimSpace(e.Archetype)
 	if arch == "" {
 		arch = "UNKNOWN"
@@ -666,7 +686,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
 				continue
 			}
-			line := "(" + standingItemID(ent.QualifiedID, agent.ProjectSlug, ent.Number) + ", " + whichNeeds(held[agentID]) + ", moved to " + ent.Status
+			line := "(" + eventItemName(ent.QualifiedID, item, projectRef{}, ent.Number) + ", " + whichNeeds(held[agentID]) + ", moved to " + ent.Status
 			if who != "" {
 				line += " by " + who
 			}
@@ -691,7 +711,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 }
 
 // OnStandingEntityCommented delivers COMMENTED turns, which name the commented
-// item, to open claim holders of rootEntityId, @<name> mentions in the project, and neededBy root holders.
+// item, to open claim holders of rootEntityId, @<name> mentions (mentioned), and neededBy root holders.
 func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string, e EntityCommentedEvent) error {
 	item, err := s.eventRef(ctx, e.EntityID, e.QualifiedID)
 	if err != nil {
@@ -734,7 +754,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 		if found {
 			on := c.QualifiedID
 			if !item.IsZero() && !item.Is(root) {
-				on = standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number) + ", of " + on
+				on = eventItemName(e.QualifiedID, item, project, e.Number) + ", of " + on
 			}
 			if err := tell(agent, on); err != nil {
 				return err
@@ -742,24 +762,13 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 		}
 	}
 
-	// @<name> mentions in the project.
-	if len(e.Mentions) > 0 && !project.isZero() {
-		roster, err := s.namedAgents(ctx, project)
-		if err != nil {
+	mentioned, err := s.mentioned(ctx, project, e.Mentions, item, root)
+	if err != nil {
+		return err
+	}
+	for _, agent := range mentioned {
+		if err := tell(agent, eventItemName(e.QualifiedID, item, project, e.Number)); err != nil {
 			return err
-		}
-		for i, m := range e.Mentions {
-			if i == maxMentions {
-				break
-			}
-			mention := strings.ToLower(strings.TrimSpace(m))
-			for _, agent := range roster {
-				if agent.AgentName != nil && strings.ToLower(strings.TrimSpace(*agent.AgentName)) == mention {
-					if err := tell(agent, standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)); err != nil {
-						return err
-					}
-				}
-			}
 		}
 	}
 
@@ -777,7 +786,7 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 			return err
 		}
 		if found {
-			if err := tell(agent, standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)+", "+whichNeeds(held[agentID])); err != nil {
+			if err := tell(agent, eventItemName(e.QualifiedID, item, project, e.Number)+", "+whichNeeds(held[agentID])); err != nil {
 				return err
 			}
 		}
@@ -815,7 +824,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 			return nil
 		}
-		item := standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)
+		item := eventItemName(e.QualifiedID, item, projectRefOf(e.ProjectID, e.ProjectSlug), e.Number)
 		who := standingActor(e.ChangedByName, e.ChangedBy)
 		verb := "blocked"
 		if !e.Blocked {
@@ -851,10 +860,8 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		filer, err := s.q.FindActiveAgentByTokenSubject(ctx, strings.TrimSpace(*e.CreatedBy))
 		if err == nil && isNamed(filer) && !holders[filer.ID] {
 			if _, inHeld := held[filer.ID]; !inHeld {
-				if p := projectRefOf(e.ProjectID, e.ProjectSlug); p.isZero() || p.has(deref(filer.ProjectID), deref(filer.ProjectSlug)) {
-					if err := tell(filer, "which you filed"); err != nil {
-						return err
-					}
+				if err := tell(filer, "which you filed"); err != nil {
+					return err
 				}
 			}
 		}

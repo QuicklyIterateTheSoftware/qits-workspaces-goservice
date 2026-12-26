@@ -555,7 +555,14 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
 - **An agent** has the branch `external/<name>`, and its name is unique in the project. Work items
   assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item
   is its by the agent's id (qits-5034): a user or a later agent of the same name does not hold it, and
-  a new token changes nothing. The name decides only for an assignee without an id.
+  a new token changes nothing. The name decides only for an assignee without an id, and only in the
+  item's own project.
+- **Items of other projects** (qits-5428). A standing or an ad-hoc agent may hold an item of any project.
+  Its claim, its Git refs (`ticket/<id>`, `epic/<id>`), its notices and its waits are those of an item of
+  its own project. The items come from `GET /projects/api/work?assigneeId=<agent id>`. An answer that fails,
+  is not whole or is too large (WARN) releases no claim. An `@name` reaches the agents of that name in the
+  item's project and those elsewhere that hold the item or its root; when the project has none, the one
+  agent that has the name in all projects. The agent's worktree and its token stay those of its project.
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a

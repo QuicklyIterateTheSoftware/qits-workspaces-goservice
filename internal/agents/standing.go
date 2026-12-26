@@ -431,15 +431,16 @@ func sameGitRefsJSON(stored *string, refs []string) bool {
 }
 
 func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, project, agentName string) (bool, error) {
+	// Read before the list: a claim that an event opens while qits-projects answers is not judged by it.
+	existingOpen, err := s.q.ListOpenStandingClaimsByAgent(ctx, agent.ID)
+	if err != nil {
+		return false, err
+	}
 	items, err := s.Projects.ListAssignedWork(ctx, project, agent.ID, agentName)
 	if err != nil {
 		return false, err
 	}
 	now := s.now().Truncate(time.Microsecond)
-	existingOpen, err := s.q.ListOpenStandingClaimsByAgent(ctx, agent.ID)
-	if err != nil {
-		return false, err
-	}
 	// openOn are the open claims on the item: the queries' rule, as a claim's qualified id may be none.
 	openOn := func(item workids.Ref) (on []store.StandingAgentClaim) {
 		for _, c := range existingOpen {

@@ -505,10 +505,10 @@ components:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
           type: string
-          description: "The work item the wait is for (qits-123, or its id), one of the holder's project. A project's
+          description: "The work item the wait is for (qits-123, or its id), of any project. A project's
             long-running agent holds every wait for one, an EPIC or a TICKET. Its default is `workItem`, or the <id>
             of a `branch` ticket/<id> or epic/<id>. Another agent may name one; its default is the work item the
-            wait is on, or the <id> of its branch, when that item can be read and is of the project. A desk's
+            wait is on, or the <id> of its branch, when that item can be read. A desk's
             wait takes none."
         project:
           type: string
@@ -962,7 +962,7 @@ components:
         work:
           type: string
           description: "The work item the wait is held for, by qualified id or uuid:\
-            \ an EPIC or a TICKET of the caller's project. The item reads `waiting\
+            \ an EPIC or a TICKET of any project. The item reads `waiting\
             \ on <label>` while the wait is open. Required, but for a `branch` wait\
             \ on ticket/<id> or epic/<id>, which is held for that item when it names\
             \ none."
@@ -1053,10 +1053,10 @@ components:
           - qits-ci-service-rr-12
         work:
           type: string
-          description: "The work item the wait is for, by qualified id or uuid: one of the agent's project.
+          description: "The work item the wait is for, by qualified id or uuid, of any project.
             Lists, answers and the turn of its close name it; the item's own state does not change. Default: the
-            work item the wait is on, or the <id> of a branch ticket/<id> or epic/<id>, when that item can be read
-            and is of the project. A desk's wait takes none: HTTP 400."
+            work item the wait is on, or the <id> of a branch ticket/<id> or epic/<id>, when that item can be read.
+            A desk's wait takes none: HTTP 400."
           examples:
           - qits-123
     DeliverTurnRequest:
@@ -2456,7 +2456,7 @@ paths:
         - qits:desk
     post:
       summary: Create an ad-hoc agent
-      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. While runtimeStatus is QUEUED the caller claims leaseId (POST /workspaces/api/adhoc/leases/{leaseId}/claim) and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. Its work item may be of any project; the agent works in the project it is created in. While runtimeStatus is QUEUED the caller claims leaseId (POST /workspaces/api/adhoc/leases/{leaseId}/claim) and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
       operationId: createAdhocAgent
       requestBody:
         content:
@@ -3555,7 +3555,7 @@ paths:
         "400":
           description: "Neither a selection nor a timeout, an invalid selection (the\
             \ matcher's reason), or a bad timeout: not positive, or longer than the\
-            \ 24-hour cap; or a `work` of another project."
+            \ 24-hour cap."
           content:
             application/json:
               schema:
@@ -6141,8 +6141,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectAgentWaitView"
         "400":
-          description: "No `work`; a work item of another project than the `project`\
-            \ claim names (without the claim it may be of any), or one that is\
+          description: "No `work`; a work item that is\
             \ not an EPIC or a TICKET; neither a selection nor a timeout; an invalid\
             \ selection; or a bad timeout."
           content:
@@ -6330,7 +6329,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/HeldWaits"
         "400":
-          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; no such state; or a `work` of another project, or for a desk."
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; no such state; or a `work` for a desk."
           content:
             application/json:
               schema:
@@ -6485,7 +6484,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeclaredWait"
         "400":
-          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; nothing to wait on, or two things; an invalid selection; a status the item's archetype does not have; a `work` of another project, or for a desk; or a bad timeout."
+          description: "No holder: neither `agent` nor `desk`, and the token is not that of an agent, a desk or a project's long-running agent; or both named; nothing to wait on, or two things; an invalid selection; a status the item's archetype does not have; a `work` for a desk; or a bad timeout."
           content:
             application/json:
               schema:
