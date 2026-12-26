@@ -322,6 +322,9 @@ func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
 }
 
 func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
+	if s.awaitsLateDaemon(slot) {
+		return
+	}
 	now := s.now()
 	s.mu.Lock()
 	asked, ok := s.slotStarts[slot.ID]

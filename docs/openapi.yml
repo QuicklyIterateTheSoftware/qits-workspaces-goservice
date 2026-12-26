@@ -4697,8 +4697,9 @@ paths:
           started and ended, its messages and its subagents."
         notes:
         - "`qits agents transcript <agent> <session>` reads one of them."
-        - "qits:admin, qits:admin-agent, qits:system and the platform's delivery desk read any
-          agent's; qits:agent and every other desk only those of their own project (else HTTP 403)."
+        - "qits:admin, qits:admin-agent, qits:system, the platform's delivery desk and an agent whose
+          token names no project read any agent's; every other agent and desk only those of their own
+          project (else HTTP 403)."
         examples:
         - qits agents sessions 00000000-0000-4000-8000-0000000000a1
         args:
@@ -4734,7 +4735,7 @@ paths:
         "403":
           description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
             only the sessions of its token's project, unless it is
-            the platform's delivery desk."
+            the platform's delivery desk or an agent whose token names no project."
           content:
             application/json:
               schema:
@@ -4792,7 +4793,7 @@ paths:
         "403":
           description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
             only the sessions of its token's project, unless it is
-            the platform's delivery desk."
+            the platform's delivery desk or an agent whose token names no project."
           content:
             application/json:
               schema:
@@ -5224,7 +5225,7 @@ paths:
                 $ref: "#/components/schemas/WaitList"
         "403":
           description: A `qits:desk-admin` caller whose token's `project` claim is
-            not this project.
+            not this project. A desk without the claim has the platform's own project, `qits`.
           content:
             application/json:
               schema:
@@ -5302,7 +5303,7 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: A `qits:desk-admin` caller whose token's `project` claim is
-            not this project.
+            not this project. A desk without the claim has the platform's own project, `qits`.
           content:
             application/json:
               schema:
@@ -5366,7 +5367,7 @@ paths:
                 $ref: "#/components/schemas/WaitView"
         "403":
           description: A `qits:desk-admin` caller whose token's `project` claim is
-            not this project.
+            not this project. A desk without the claim has the platform's own project, `qits`.
           content:
             application/json:
               schema:
@@ -5662,7 +5663,7 @@ paths:
         "403":
           description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
             sessions of its token's project, unless it is
-            the platform's delivery desk."
+            the platform's delivery desk or an agent whose token names no project."
           content:
             application/json:
               schema:
@@ -5710,7 +5711,7 @@ paths:
         "403":
           description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
             sessions of its token's project, unless it is
-            the platform's delivery desk."
+            the platform's delivery desk or an agent whose token names no project."
           content:
             application/json:
               schema:
@@ -6093,7 +6094,7 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
-            \ and a `project` claim."
+            \ and a `project` claim, or without the claim the credential of an active standing agent."
           content:
             application/json:
               schema:
@@ -6106,6 +6107,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Project Agent Wait Controller
       security:
@@ -6134,7 +6141,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectAgentWaitView"
         "400":
-          description: "No `work`; a work item of another project, or one that is\
+          description: "No `work`; a work item of another project than the `project`\
+            \ claim names (without the claim it may be of any), or one that is\
             \ not an EPIC or a TICKET; neither a selection nor a timeout; an invalid\
             \ selection; or a bad timeout."
           content:
@@ -6143,7 +6151,7 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
-            \ and a `project` claim."
+            \ and a `project` claim, or without the claim the credential of an active standing agent."
           content:
             application/json:
               schema:
@@ -6195,7 +6203,7 @@ paths:
             CANCELLED is announced.
         "403":
           description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
-            \ and a `project` claim."
+            \ and a `project` claim, or without the claim the credential of an active standing agent."
           content:
             application/json:
               schema:
@@ -6208,6 +6216,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Project Agent Wait Controller
       security:
@@ -8015,8 +8029,8 @@ x-qits-action-groups:
     notes:
     - "An agent is named by the work item it works on (qits-123), or by its own id, which `qits
       agents list` shows. A work item means its one ACTIVE agent; none is refused (exit 1)."
-    - "The reads are open to every credential, qits:agent included; but qits:agent and every desk
-      but the platform's delivery desk read sessions and transcripts only of their own project. prompt, interrupt, stop and
+    - "The reads are open to every credential, qits:agent included; but an agent whose token names
+      a project, and every desk but the platform's delivery desk, read sessions and transcripts only of their own project. prompt, interrupt, stop and
       restart need qits:admin, qits:admin-agent, qits:desk-admin, qits:desk (within its own
       project) or qits:system; discard and draft save|discard need qits:admin, qits:admin-agent,
       qits:desk-admin or qits:desk. A refused credential is HTTP 403 by design."

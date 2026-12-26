@@ -323,6 +323,7 @@ func (f *fakeLife) end(ctx context.Context, id int64, status string) error {
 		Preamble: w.Preamble, OomKills: w.OomKills})
 	return err
 }
+func (f *fakeLife) AwaitsLateDaemon(store.Workspace) bool                  { return false }
 func (f *fakeLife) Stop(context.Context, int64, string) error              { return nil }
 func (f *fakeLife) Discard(context.Context, int64, string) error           { return nil }
 func (f *fakeLife) AnnounceRemoved(context.Context, int64, string, string) {}

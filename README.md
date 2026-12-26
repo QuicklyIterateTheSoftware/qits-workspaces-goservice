@@ -119,6 +119,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_FROM_MIRROR` | `true` gives a new workspace on a node a directory that is filled from the node's git mirror, instead of a volume its daemon clones into (qits-5400). Default `false`. See "A workspace that is filled from the mirror" for what has to be live before. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that, and below 10 minutes, when the container watch gives the container up. |
+| `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -166,8 +167,11 @@ the service reaches the daemon's API through a reverse tunnel.
   `workId` in the events, `entityId` in the answers, and `projectSlug` beside `projectId`, which holds
   the slug in the events too. Tokens hold the UUIDs.
 - **An agent's id in its token** (qits-5274): every agent's token, also a standing agent's, a desk's or a
-  refinement session's, has the claim `agent_id`, the agent's UUID. It is for display and links; no
-  right depends on it. The claim `agent` is only a workspace agent's, and services decide by it. A
+  refinement session's, has the claim `agent_id`, the agent's UUID. It is for display and links. No
+  right here depends on it, but a token without the claim `project` whose `agent` and `agent_id` differ
+  gets none of the rights of an agent without a project (qits-5427). qits-projects decides by it for one
+  case: a `project-agent` token without the claim `project`, and only when it is the id of an active
+  standing agent here. The claim `agent` is only a workspace agent's, and services decide by it. A
   qits-idp that refuses `agent_id` is asked once more without it (a WARN). A token from before has the
   claim after its renewal (`qits agents renew-token`).
 - **An item without its UUID in qits-projects' answers** (qits-4935) is known by its qualified id; an
@@ -264,6 +268,11 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   `AGENT_CONFIGURATION_UNAVAILABLE`, and the scheduler starts it again. Every other workspace starts without
   it and says why in `agentConfigurationError`, as its agents do, until its next start. A standing agent's
   first turn is not said without it: the agent starts on a later pass.
+- **A daemon that connects late** (qits-5438), after `QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT`: the row is
+  FAILED with `no workspace-daemon dialed home within …`, but keeps its container. When the daemon does
+  connect, the row goes back to PROVISIONING and the start ends as any other. FAILED for another reason
+  stays so. For `QITS_WORKSPACES_LATE_DAEMON_GRACE` the agents stay there and do not start it again, unless
+  the container is seen ended; a person's start is served at once. An ad-hoc workspace is not taken over.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
   work, and while an agent is in a turn or has background work running (`AGENT_BUSY`; the message says
@@ -548,8 +557,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   `desk-delivery` (qits-5426), is bound to no project, here and in every desk binding
   below: it serves every project. A binding compares slugs: the one of the token's project is read
   from qits-projects and kept, and while it cannot be read the caller is refused. Its own waits
-  (`/desks/{projectId}/waits`) stay those of the project its token names; a token without a project has
-  none. Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
+  (`/desks/{projectId}/waits`) are those of the project its token names; without the claim they are those
+  of the project `qits` (`desk.HoldsPlatformWaits`, qits-5427), so they stay the same when its token loses
+  the claim. A `desk-session` token without the claim has them too, if it holds `qits:desk-admin`. The
+  project's UUID comes from the service's own rows, else from qits-projects; without either it is 503.
+  Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
 
@@ -567,8 +579,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   admin-agent and system writes only for an agent of its token's `project` (403). Every reader
   reads any agent's draft and images.
 - **Who reads sessions and transcripts** (qits-4739): admin, admin-agent and system those of every
-  project; everybody else, an agent and the desk, only those of its token's `project`, else 403. An
-  agent's project is the one its row names (`project_id`), else its repository's. A token without a
+  project, and so does an agent whose token names no project (`desk.AgentWithoutProject`, qits-5427):
+  `qits:agent`, no desk role, and a `context_kind` of `workspace`, `workspace-admin`, `project-agent`,
+  `named-agent`, `refinement` or `desk-session`. Everybody else, an agent and the desk, reads only those
+  of its token's `project`, else 403. An
+  agent's project is the one its row names (`project_id`), else its repository's. Any other token without a
   project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
   workspace's repository, then leave out an agent of another project. The platform's delivery desk
   reads those of every project (qits-5058).
@@ -633,20 +648,22 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
   changes nothing about the item: qits-projects does not show the item as waiting, and a dropped
   item ends no such wait.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
-  `project` claim), a person or the platform. At most 8 open waits per desk. `work` is refused (400).
+  `project` claim, or without the claim for the project `qits`), a person or the platform. At most 8 open waits per desk. `work` is refused (400).
 - `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
   `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
-  ticket of that project); at most 8 open waits per agent and item. Cancel answers 204.
+  ticket of that project). Without the claim `project` (qits-5427) the caller is the active standing agent
+  whose credential it is, its waits are stored for the project of its row, and the item may be of any
+  project, also in the agent's own API above. At most 8 open waits per agent and item. Cancel answers 204.
 
 `/workspaces/api/waits` (qits-4517) is these APIs as one, for the `qits wait` commands. The holder
 is `agent` or `desk` (in the body of the `POST`, a query parameter elsewhere), else the one the
-caller's token belongs to: its `agent` claim, a desk's `project` claim, or a project's long-running
+caller's token belongs to: its `agent` claim, a desk's `project` claim (without it the project `qits`), or a project's long-running
 agent. The rules of the holder's own API then decide (`internal/waits/holder.go`). Three things
 differ: `POST` also takes `workItem` with `statuses`, its answer has a `note` that says what to do
 now, and a wait that is BROKEN at once is HTTP 409 `WAIT_BROKEN` (the row stays). Cancel answers the
 wait for every holder.
 
-The token of a long-running agent names its project and no agent. In its container the CLI names the
+The token of a long-running agent has no claim `agent`. In its container the CLI names the
 agent, so those waits are the agent's; over the MCP server they are the project agent's. Both wake it.
 So without `agent` its list has both kinds and it may cancel both; a new wait is still the project
 agent's. The agent is found by the credential's subject.

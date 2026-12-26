@@ -39,6 +39,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -128,8 +129,11 @@ type Service struct {
 	Twins        Twins
 	Resolver     Resolver
 	Recent       RecentEvents
-	Settings     Settings
-	Log          *slog.Logger
+	// ProjectID is the UUID of the project with a slug, as qits-projects says it. It is asked for the
+	// platform's own project, and for an agent's whose row has the slug alone; nil cannot tell.
+	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
+	Settings  Settings
+	Log       *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -521,6 +525,11 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 	if !found {
 		return nil, notFound("Work item not found: " + ref)
 	}
+	id, err := item.uuid()
+	if err == nil && desk.StandingWithoutProject(ctx) {
+		// The caller is this agent (authorizedAgent), and may wait for an item of any project.
+		return &HeldFor{ID: id, QualifiedID: item.QualifiedID}, nil
+	}
 	projectID, slug := deref(agent.ProjectID), deref(agent.ProjectSlug)
 	if slug == "" && projectID == "" {
 		slug = s.projectOf(ctx, agent.Repository().Key())
@@ -535,7 +544,6 @@ func (s *Service) findWorkOfAgent(ctx context.Context, agentID uuid.UUID, work s
 	case !strings.EqualFold(projectID, item.ProjectID):
 		return nil, badRequest("Work item " + ref + " is not of the project of agent " + agentID.String() + ".")
 	}
-	id, err := item.uuid()
 	if err != nil {
 		return nil, err
 	}
@@ -597,6 +605,32 @@ func (s *Service) projectOfHolder(ctx context.Context, id uuid.UUID) (project, e
 		return project{}, err
 	}
 	return project{slug: slug, id: id}, nil
+}
+
+// projectIDOf is the UUID of the project with the slug, for a holder whose token names none: from this
+// service's own rows, else from qits-projects. While neither tells it, whose waits are asked for is not
+// known, and the answer is a 503, never a list without them.
+func (s *Service) projectIDOf(ctx context.Context, slug string) (uuid.UUID, error) {
+	raw, err := s.q.FindProjectIDBySlug(ctx, slug)
+	if err != nil && !isNoRows(err) {
+		return uuid.Nil, err
+	}
+	if id := uuidPtr(raw); err == nil && id != nil {
+		return *id, nil
+	}
+	if err = errors.New("nobody can be asked"); s.ProjectID != nil {
+		if raw, _, err = s.ProjectID(ctx, slug); err == nil {
+			if id := uuidPtr(raw); id != nil {
+				return *id, nil
+			}
+			err = errors.New("qits-projects names no such project")
+		}
+	}
+	if ctx.Err() != nil {
+		return uuid.Nil, ctx.Err()
+	}
+	s.log().Warn("the project of a holder of waits could not be looked up", "project", slug, "error", err)
+	return uuid.Nil, &Error{503, "", "The project " + slug + ", whose waits these are, cannot be looked up now. Try again shortly."}
 }
 
 // has tells whether the project a wait names is p, as the queries do.
@@ -718,9 +752,9 @@ func (s *Service) CancelForDesk(ctx context.Context, projectID, waitID uuid.UUID
 
 // --- a project agent's APIs (qits-2596) ----------------------------------------------------
 
-// RequireProjectAgentWork is the work item a project agent of projectID may
-// hold a wait for: an EPIC or a TICKET of that project.
-func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UUID, work string) (WorkItem, error) {
+// requireProjectAgentWork is the work item the project agent h may hold a wait
+// for: an EPIC or a TICKET, of its project or, for h.anyItem, of any.
+func (s *Service) requireProjectAgentWork(ctx context.Context, h holder, work string) (WorkItem, error) {
 	if javaBlank(work) {
 		return WorkItem{}, badRequest("a project agent's wait names its work item: work")
 	}
@@ -735,8 +769,8 @@ func (s *Service) RequireProjectAgentWork(ctx context.Context, projectID uuid.UU
 	if !found {
 		return WorkItem{}, notFound("Work item not found: " + ref)
 	}
-	if !strings.EqualFold(projectID.String(), item.ProjectID) {
-		return WorkItem{}, badRequest("Work item " + ref + " is not of this agent's project " + projectID.String() + ".")
+	if !h.anyItem && !strings.EqualFold(h.project.String(), item.ProjectID) {
+		return WorkItem{}, badRequest("Work item " + ref + " is not of this agent's project " + h.project.String() + ".")
 	}
 	if item.Archetype != "EPIC" && item.Archetype != "TICKET" {
 		return WorkItem{}, badRequest("Work item " + ref + " is a " + item.Archetype +
@@ -759,7 +793,8 @@ func (w WorkItem) uuid() (*uuid.UUID, error) {
 }
 
 // CreateForProjectAgent declares a wait for a project's long-running agent,
-// held for one work item. projectSlug may be "": then the one this service holds counts, or the
+// held for one work item. The project is the agent's, whatever the item's is.
+// projectSlug may be "": then the one this service holds counts, or the
 // background pass finds it. workID is nil when the item's UUID is not known.
 func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, projectID uuid.UUID, workID *uuid.UUID,
 	workQualifiedID, projectSlug string, d Declaration) (store.AgentWait, error) {

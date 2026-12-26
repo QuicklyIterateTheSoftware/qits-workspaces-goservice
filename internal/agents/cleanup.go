@@ -471,6 +471,9 @@ func (s *Service) skip(ctx context.Context, a store.AgentWorktree, reason, detai
 // daemon; the slot is started for the check, and after
 // FailedSlotCleanupAfter the agent is removed unchecked (qits-2735).
 func (s *Service) cleanUpOnFailedSlot(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	if s.awaitsLateDaemon(w) {
+		return
+	}
 	since := a.CreatedAt
 	if a.ObsoleteAt != nil {
 		since = *a.ObsoleteAt

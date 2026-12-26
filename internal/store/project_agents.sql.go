@@ -108,6 +108,30 @@ func (q *Queries) FindActiveProjectAgent(ctx context.Context, arg FindActiveProj
 	return i, err
 }
 
+const findProjectIDBySlug = `-- name: FindProjectIDBySlug :one
+select s.id::text as id from (
+  (select 1 as preferred, project_id as id from agent_worktree
+   where project_slug = $1::text
+     and project_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   order by created_at desc limit 1)
+  union all
+  (select 2, coalesce(desk_project_id, project_agent_project_id)::text from agent_wait
+   where project_slug = $1::text and coalesce(desk_project_id, project_agent_project_id) is not null
+   order by created_at desc limit 1)
+) s
+order by s.preferred
+limit 1
+`
+
+// The UUID this service holds of the project with the slug, from its named agents, else its waits: the
+// newest row's.
+func (q *Queries) FindProjectIDBySlug(ctx context.Context, projectSlug string) (string, error) {
+	row := q.db.QueryRow(ctx, findProjectIDBySlug, projectSlug)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const findProjectSlug = `-- name: FindProjectSlug :one
 
 select s.slug::text as slug from (

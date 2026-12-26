@@ -774,6 +774,39 @@ func TestSessionsAreReadOnlyWithinTheCallersProject(t *testing.T) {
 	s.reads(t, "a session nobody holds", s.of(t, otherProject, api.Agent), http.StatusForbidden, never[1], never[3])
 }
 
+// Conversations are readable across projects for an agent whose token names none (qits-5427),
+// whatever is known of the agent's project.
+func TestAnAgentWithoutAProjectReadsTheSessionsOfEvery(t *testing.T) {
+	s := start(t)
+	w := s.slot(t)
+	s.env.Agent(t, agentID, w.ID, entity, true)
+	s.ship(t, agentID, sessionID, "a secret line")
+	paths := sessionPaths(agentID, w.ID, sessionID)
+	as := func(kind any, project any, roles ...string) string {
+		return s.idp.MintWith(t, map[string]any{"context_kind": kind, "project": project}, roles...)
+	}
+	kinds := []string{"workspace", "workspace-admin", "project-agent", "named-agent", "refinement", "desk-session"}
+	for _, down := range []bool{false, true} {
+		s.env.Repos.Down = down
+		for _, kind := range kinds {
+			s.reads(t, kind, as(kind, nil, api.Agent), http.StatusOK, paths...)
+			s.reads(t, kind+" of a blank project", as(kind, " ", api.Agent), http.StatusOK, paths...)
+			for _, project := range []any{otherProject, "*", []string{}, 0} {
+				s.reads(t, fmt.Sprintf("%s of %v", kind, project), as(kind, project, api.Agent), http.StatusForbidden, paths...)
+			}
+		}
+		for _, kind := range []any{nil, "agent-container", "node-mirror", "ci-run", "bootstrap-publish", "repo-read", "target-runner", "desk-delivery"} {
+			s.reads(t, fmt.Sprint(kind), as(kind, nil, api.Agent), http.StatusForbidden, paths...)
+		}
+		s.reads(t, "a session with a desk role", as("desk-session", nil, api.Agent, api.DeskAdmin), http.StatusForbidden, paths...)
+	}
+	s.reads(t, "an unknown id", as("workspace", nil, api.Agent), http.StatusNotFound, sessionPaths(uuid.New(), 77, sessionID)...)
+	two := s.idp.MintWith(t, map[string]any{"context_kind": "workspace", "agent": uuid.NewString(), "agent_id": uuid.NewString()}, api.Agent)
+	s.reads(t, "one that names two agents", two, http.StatusForbidden, paths...)
+	one := s.idp.MintWith(t, map[string]any{"context_kind": "workspace", "agent": agentID.String(), "agent_id": strings.ToUpper(agentID.String())}, api.Agent)
+	s.reads(t, "one that names itself twice", one, http.StatusOK, paths...)
+}
+
 func TestSessionsOfAProjectThatCannotBeLookedUpAreRefused(t *testing.T) {
 	s := start(t)
 	w := s.slot(t)

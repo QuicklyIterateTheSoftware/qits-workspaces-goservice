@@ -61,7 +61,7 @@ func TestAProjectAgentsWaitsAreHeldWithoutTheItemsUUID(t *testing.T) {
 			eq(t, openOf(t, e, project, it), 2, "nothing is declared twice")
 			// Its waits are listed by either id, and the item hears of them by one it has.
 			for _, by := range []string{it.qid, it.id.String()} {
-				ref := must(e.s.itemOf(e.ctx(), paSubject, project, by))(t)
+				ref := must(e.s.itemOf(e.ctx(), holder{subject: paSubject, project: project}, by))(t)
 				eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, ref, nil))(t)), 2, by)
 			}
 			named := it.qid

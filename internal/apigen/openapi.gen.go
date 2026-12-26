@@ -4513,7 +4513,7 @@ func ListAgentSessions401() ListAgentSessionsAnswer {
 
 // ListAgentSessions403 answers 403. Not Allowed. A `qits:agent`, `qits:desk` or
 // `qits:desk-admin` caller reads only the sessions of its token's project, unless it is the
-// platform's delivery desk.
+// platform's delivery desk or an agent whose token names no project.
 func ListAgentSessions403(body APIError) ListAgentSessionsAnswer {
 	return ListAgentSessionsAnswer{apicall.JSON(403, body)}
 }
@@ -4867,7 +4867,7 @@ func ListDeskWaits200(body WaitList) ListDeskWaitsAnswer {
 }
 
 // ListDeskWaits403 answers 403. A `qits:desk-admin` caller whose token's `project` claim is
-// not this project.
+// not this project. A desk without the claim has the platform's own project, `qits`.
 func ListDeskWaits403(body APIError) ListDeskWaitsAnswer {
 	return ListDeskWaitsAnswer{apicall.JSON(403, body)}
 }
@@ -4939,7 +4939,7 @@ func CreateDeskWait400(body APIError) CreateDeskWaitAnswer {
 }
 
 // CreateDeskWait403 answers 403. A `qits:desk-admin` caller whose token's `project` claim is
-// not this project.
+// not this project. A desk without the claim has the platform's own project, `qits`.
 func CreateDeskWait403(body APIError) CreateDeskWaitAnswer {
 	return CreateDeskWaitAnswer{apicall.JSON(403, body)}
 }
@@ -4996,7 +4996,7 @@ func CancelDeskWait200(body WaitView) CancelDeskWaitAnswer {
 }
 
 // CancelDeskWait403 answers 403. A `qits:desk-admin` caller whose token's `project` claim is
-// not this project.
+// not this project. A desk without the claim has the platform's own project, `qits`.
 func CancelDeskWait403(body APIError) CancelDeskWaitAnswer {
 	return CancelDeskWaitAnswer{apicall.JSON(403, body)}
 }
@@ -5273,7 +5273,7 @@ func ListWorkspaceAgentSessions401() ListWorkspaceAgentSessionsAnswer {
 
 // ListWorkspaceAgentSessions403 answers 403. Not Allowed. A `qits:agent` or `qits:desk-admin`
 // caller reads only the sessions of its token's project, unless it is the platform's delivery
-// desk.
+// desk or an agent whose token names no project.
 func ListWorkspaceAgentSessions403(body APIError) ListWorkspaceAgentSessionsAnswer {
 	return ListWorkspaceAgentSessionsAnswer{apicall.JSON(403, body)}
 }
@@ -5619,7 +5619,8 @@ func ListProjectAgentWaits400(body APIError) ListProjectAgentWaitsAnswer {
 }
 
 // ListProjectAgentWaits403 answers 403. Not a project agent: `qits:agent` with `context_kind`
-// project-agent and a `project` claim.
+// project-agent and a `project` claim, or without the claim the credential of an active
+// standing agent.
 func ListProjectAgentWaits403(body APIError) ListProjectAgentWaitsAnswer {
 	return ListProjectAgentWaitsAnswer{apicall.JSON(403, body)}
 }
@@ -5632,6 +5633,11 @@ func ListProjectAgentWaits404(body APIError) ListProjectAgentWaitsAnswer {
 // ListProjectAgentWaits401 answers 401. Not Authorized
 func ListProjectAgentWaits401() ListProjectAgentWaitsAnswer {
 	return ListProjectAgentWaitsAnswer{apicall.Empty(401)}
+}
+
+// ListProjectAgentWaits503 answers 503. A service this one needs is not there
+func ListProjectAgentWaits503(body APIError) ListProjectAgentWaitsAnswer {
+	return ListProjectAgentWaitsAnswer{apicall.JSON(503, body)}
 }
 
 // OpCreateProjectAgentWait is the operation createProjectAgentWait.
@@ -5666,15 +5672,16 @@ func CreateProjectAgentWait201(body ProjectAgentWaitView) CreateProjectAgentWait
 	return CreateProjectAgentWaitAnswer{apicall.JSON(201, body)}
 }
 
-// CreateProjectAgentWait400 answers 400. No `work`; a work item of another project, or one
-// that is not an EPIC or a TICKET; neither a selection nor a timeout; an invalid selection;
-// or a bad timeout.
+// CreateProjectAgentWait400 answers 400. No `work`; a work item of another project than the
+// `project` claim names (without the claim it may be of any), or one that is not an EPIC or a
+// TICKET; neither a selection nor a timeout; an invalid selection; or a bad timeout.
 func CreateProjectAgentWait400(body APIError) CreateProjectAgentWaitAnswer {
 	return CreateProjectAgentWaitAnswer{apicall.JSON(400, body)}
 }
 
 // CreateProjectAgentWait403 answers 403. Not a project agent: `qits:agent` with
-// `context_kind` project-agent and a `project` claim.
+// `context_kind` project-agent and a `project` claim, or without the claim the credential of
+// an active standing agent.
 func CreateProjectAgentWait403(body APIError) CreateProjectAgentWaitAnswer {
 	return CreateProjectAgentWaitAnswer{apicall.JSON(403, body)}
 }
@@ -5731,7 +5738,8 @@ func CancelProjectAgentWait204() CancelProjectAgentWaitAnswer {
 }
 
 // CancelProjectAgentWait403 answers 403. Not a project agent: `qits:agent` with
-// `context_kind` project-agent and a `project` claim.
+// `context_kind` project-agent and a `project` claim, or without the claim the credential of
+// an active standing agent.
 func CancelProjectAgentWait403(body APIError) CancelProjectAgentWaitAnswer {
 	return CancelProjectAgentWaitAnswer{apicall.JSON(403, body)}
 }
@@ -5744,6 +5752,11 @@ func CancelProjectAgentWait404(body APIError) CancelProjectAgentWaitAnswer {
 // CancelProjectAgentWait401 answers 401. Not Authorized
 func CancelProjectAgentWait401() CancelProjectAgentWaitAnswer {
 	return CancelProjectAgentWaitAnswer{apicall.Empty(401)}
+}
+
+// CancelProjectAgentWait503 answers 503. A service this one needs is not there
+func CancelProjectAgentWait503(body APIError) CancelProjectAgentWaitAnswer {
+	return CancelProjectAgentWaitAnswer{apicall.JSON(503, body)}
 }
 
 // OpStreamTechnicalProcess is the operation streamTechnicalProcess.
