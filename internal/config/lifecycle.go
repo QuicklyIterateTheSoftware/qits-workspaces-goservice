@@ -78,14 +78,8 @@ type Lifecycle struct {
 	ProvisionConnectTimeout time.Duration // QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT, 30s
 	// AdhocConnectTimeout is the same wait for a workspace on a person's own machine (qits-4755).
 	AdhocConnectTimeout time.Duration // QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT, 5m
-	// AdhocReportGrace is how long a claimed ad-hoc lease kept here lives without a report of its CLI (qits-5350).
+	// AdhocReportGrace is how long a claimed ad-hoc lease lives without a report of its CLI (qits-5350).
 	AdhocReportGrace time.Duration // QITS_WORKSPACES_ADHOC_REPORT_GRACE, 10m
-	// AdhocLeasesHere: a new ad-hoc lease is kept here, not at qits-system
-	// (QITS_WORKSPACES_ADHOC_LEASES_HERE, default true). Those that are kept
-	// here already work with either value. false is the way back until
-	// qits-system has no ad-hoc leases any more. Never go back to a version from
-	// before 2026.1226.14952: it would take the leases kept here for ended.
-	AdhocLeasesHere  bool
 	ProvisionTimeout time.Duration // QITS_WORKSPACES_PROVISION_TIMEOUT, 15m
 	// AgentConfigurationPatience is how long a start waits out a qits-projects that does not answer
 	// the agent configuration (qits-5154).
@@ -134,9 +128,6 @@ func loadLifecycle() (Lifecycle, error) {
 		return l, err
 	}
 	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
-		return l, err
-	}
-	if l.AdhocLeasesHere, err = onOff("QITS_WORKSPACES_ADHOC_LEASES_HERE", "true"); err != nil {
 		return l, err
 	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {

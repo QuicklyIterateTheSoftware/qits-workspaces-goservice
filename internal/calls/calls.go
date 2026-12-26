@@ -212,9 +212,17 @@ func NoWorkspace(err error) error {
 
 type requestKey struct{}
 
-// WithRequest is r with itself in its context, for QueryText and PathText.
+// WithRequest is r with itself in its context, for Header, QueryText and PathText.
 func WithRequest(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), requestKey{}, r))
+}
+
+// Header is the request header name, "" when it was not sent.
+func Header(ctx context.Context, name string) string {
+	if r, _ := ctx.Value(requestKey{}).(*http.Request); r != nil {
+		return r.Header.Get(name)
+	}
+	return ""
 }
 
 // QueryText is the query parameter name as it was sent, "" when it was not:

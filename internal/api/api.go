@@ -102,8 +102,7 @@ var Routes = []Route{
 	op(apigen.OpStopAdhocAgent, people...),
 	op(apigen.OpReplaceAdhocAgent, people...),
 	op(apigen.OpRemoveAdhocAgent, people...),
-	// /adhoc/leases (qits-5350), with the roles of qits-system's: the handler
-	// admits only the lease's holder.
+	// /adhoc/leases (qits-5350): the handler admits only the lease's holder.
 	op(apigen.OpClaimAdhocLease, holders...),
 	op(apigen.OpReportAdhocLease, holders...),
 	// AgentDispatchController: /agent-dispatches. Class: peopleAndSystem.

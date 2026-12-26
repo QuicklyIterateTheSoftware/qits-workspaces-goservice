@@ -2,6 +2,7 @@ package agentapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -66,13 +67,15 @@ type server struct {
 	url    string
 	idp    *testkit.Idp
 	bearer string
-	svc    *agents.Service
-	db     *db.Pool
-	q      *store.Queries
-	daemon *fakeDaemon
-	repos  *lt.Repos
-	items  *fakeProjects
-	life   *lifecycle.Service // keeps the ad-hoc leases
+	// userAgent is the caller's; "" is a CLI that may start ad-hoc agents.
+	userAgent string
+	svc       *agents.Service
+	db        *db.Pool
+	q         *store.Queries
+	daemon    *fakeDaemon
+	repos     *lt.Repos
+	items     *fakeProjects
+	life      *lifecycle.Service // keeps the ad-hoc leases
 }
 
 func start(t *testing.T) *server {
@@ -101,7 +104,6 @@ func start(t *testing.T) *server {
 	}
 	s.life = lifecycle.New(&lifecycle.Service{Settings: lt.Settings(), DB: pool, Tokens: &lt.Tokens{}, Repositories: s.repos,
 		Registry: &lt.Daemons{}, AgentDaemons: &lt.Daemons{}, Agents: &lt.Agents{}, Bus: &testkit.Bus{}, Log: log})
-	s.life.Settings.AdhocLeasesHere = true
 	t.Cleanup(s.life.Wait)
 	served, gate := agentapi.API{Service: s.svc, Lifecycle: s.life}, apitest.Gate(s.idp.Validator())
 	apigen.RegisterAgentController(mux, struct {
@@ -138,6 +140,7 @@ func (s *server) do(method, path, bearer string, body []byte) (int, []byte) {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.Header.Set("User-Agent", cmp.Or(s.userAgent, "qits/2026.1226.21308"))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		s.t.Fatal(err)

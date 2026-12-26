@@ -9,9 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-eventstream-golib"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -48,25 +45,18 @@ func adhocSlot(t *testing.T, e *lt.Env) store.Workspace {
 	return w
 }
 
-// claimed is an ad-hoc workspace whose person claimed and started it: RUNNING.
-func claimed(t *testing.T, e *lt.Env) (store.Workspace, leases.Lease) {
+// leaseSpec is what the lease of an ad-hoc workspace tells its leader's CLI.
+func leaseSpec(t *testing.T, e *lt.Env, leaseID string) apigen.ClaimedLeaseSpec {
 	t.Helper()
-	w := adhocSlot(t, e)
-	if _, err := e.Service.StartAdhoc(ctx, w.ID); err != nil {
+	var spec apigen.ClaimedLeaseSpec
+	if err := json.Unmarshal(keptRow(t, e, leaseID).Spec, &spec); err != nil {
 		t.Fatal(err)
 	}
-	l := e.System.Last()
-	e.System.Set(l.ID, leases.StateRunning, func(l *leases.Lease) { l.Host = "laptop" })
-	e.Service.ReconcileLeases(ctx)
-	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
-	e.Service.Provisioned(w.ID, true, "")
-	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
-	return row(t, e, w.ID), e.System.Lease(l.ID)
+	return spec
 }
 
-// The lease is ADHOC for the leader, and its spec holds only what qits-system
-// admits and no secret of another workspace.
+// The lease is for the leader, and its spec holds only what their machine needs
+// and no secret of another workspace.
 func TestAnAdhocLeaseIsForItsLeader(t *testing.T) {
 	e := lt.New(t, "")
 	e.Service.AgentConfigurations = configs{raw: agentConfig}
@@ -81,14 +71,12 @@ func TestAnAdhocLeaseIsForItsLeader(t *testing.T) {
 	if got.LeaseID == nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.TargetID != nil {
 		t.Fatalf("started: %+v", got)
 	}
-	var req leases.CreateLease
-	e.System.Snapshot(func(s *lt.System) { req = s.Created[0] })
-	if req.SlotType != leases.SlotAdhoc || req.Holder != leader || req.WorkKey == "" || req.ProjectID != lt.ProjectID {
-		t.Fatalf("asked for: %+v", req)
+	l := keptRow(t, e, got.LeaseID.String())
+	if l.Holder != leader || l.WorkspaceID != w.ID {
+		t.Fatalf("for %s, workspace %d", l.Holder, l.WorkspaceID)
 	}
-	raw, _ := json.Marshal(req.Spec)
 	var keys map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &keys)
+	_ = json.Unmarshal(l.Spec, &keys)
 	if want := []string{"env", "image", "limits", "user"}; !slices.Equal(slices.Sorted(maps.Keys(keys)), want) {
 		t.Fatalf("spec keys: %v", slices.Sorted(maps.Keys(keys)))
 	}
@@ -101,10 +89,10 @@ func TestAnAdhocLeaseIsForItsLeader(t *testing.T) {
 		"QITS_WORKSPACE_DAEMON_AUTO_PUSH_ENABLED", "QITS_WORKSPACE_DAEMON_GIT_BASE_URL",
 		"QITS_WORKSPACE_DAEMON_PROJECT_ID", "QITS_WORKSPACE_DAEMON_REPOSITORY_ID", "QITS_WORKSPACE_DAEMON_REPO_NAME",
 		"QITS_WORKSPACE_DAEMON_URL", "QITS_WORKSPACE_DAEMON_WORKSPACE_ID", "TZ", "npm_config_store_dir"}
-	if env := slices.Sorted(maps.Keys(req.Spec.Env)); !slices.Equal(env, want) {
-		t.Fatalf("env: %v", env)
+	env := leaseSpec(t, e, l.ID.String()).Env
+	if names := slices.Sorted(maps.Keys(env)); !slices.Equal(names, want) {
+		t.Fatalf("env: %v", names)
 	}
-	env := req.Spec.Env
 	if env["QITS_WORKSPACE_DAEMON_API_BIND_ADDRESS"] != "0.0.0.0" || env["QITS_TOKEN"] != str(got.CommissionedToken) {
 		t.Fatalf("env: %v", env)
 	}
@@ -138,20 +126,15 @@ func TestAnUnreadableAgentConfigurationStaysHere(t *testing.T) {
 		`{"surfaces":[{"externalMcpServers":["secret"]}]}`} {
 		e := lt.New(t, "")
 		e.Service.AgentConfigurations = configs{raw: raw}
-		w := adhocSlot(t, e)
-		if _, err := e.Service.StartAdhoc(ctx, w.ID); err != nil {
-			t.Fatal(err)
-		}
+		w, id := waiting(t, e)
 		if got := str(row(t, e, w.ID).AgentConfigurationError); !strings.Contains(got, "not a readable document") || strings.Contains(got, "secret") {
 			t.Errorf("%s: the mark is %q", raw, got)
 		}
-		e.System.Snapshot(func(s *lt.System) {
-			for k, v := range s.Created[0].Spec.Env {
-				if strings.Contains(v, "secret") && k != "QITS_TOKEN" || strings.HasPrefix(k, "QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION") {
-					t.Errorf("%s: %s=%s", raw, k, v)
-				}
+		for k, v := range leaseSpec(t, e, id).Env {
+			if strings.Contains(v, "secret") && k != "QITS_TOKEN" || strings.HasPrefix(k, "QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION") {
+				t.Errorf("%s: %s=%s", raw, k, v)
 			}
-		})
+		}
 	}
 }
 
@@ -159,7 +142,7 @@ func TestAnUnreadableAgentConfigurationStaysHere(t *testing.T) {
 // its daemon is cut off; a start asks for a new lease with fresh secrets.
 func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 	e := lt.New(t, "")
-	w, l := claimed(t, e)
+	w, id := runningHere(t, e)
 	if str(w.Host) != "laptop" || w.TargetID != nil {
 		t.Fatalf("running: %+v", w)
 	}
@@ -171,8 +154,7 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 	if strings.Contains(string(raw), str(w.DaemonApiToken)) || strings.Contains(string(raw), str(w.CommissionedToken)) {
 		t.Fatalf("a view holds a secret: %s", raw)
 	}
-	e.System.Set(l.ID, leases.StateEnded)
-	e.Service.ReconcileLeases(ctx)
+	mustReport(t, e, id, "ENDED", "EXITED")
 	stopped := row(t, e, w.ID)
 	if stopped.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || stopped.LeaseID != nil || stopped.CommissionedToken != nil || stopped.Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("ended: %+v", stopped)
@@ -184,76 +166,26 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.LeaseID == nil || again.LeaseID.String() == l.ID || str(again.DaemonApiToken) == str(w.DaemonApiToken) ||
+	if again.LeaseID == nil || again.LeaseID.String() == id || str(again.DaemonApiToken) == str(w.DaemonApiToken) ||
 		str(again.CommissionedToken) == str(w.CommissionedToken) || again.Host != nil {
 		t.Fatalf("again: %+v", again)
 	}
 }
 
-// EXITED and FAILED leases are ended here: they would keep the owner ref.
-func TestAnAdhocLeaseThatStoppedIsEnded(t *testing.T) {
-	for state, want := range map[leases.LeaseState]string{
-		leases.StateExited: apigen.WorkspaceRuntimeStatusStopped.String(), leases.StateFailed: apigen.WorkspaceRuntimeStatusFailed.String()} {
-		e := lt.New(t, "")
-		w, l := claimed(t, e)
-		e.System.Set(l.ID, state)
-		e.Service.ReconcileLeases(ctx)
-		if got := row(t, e, w.ID); got.RuntimeStatus != want || got.CommissionedToken != nil {
-			t.Errorf("%s: %+v", state, got)
-		}
-		if len(e.System.EndsOf(l.ID)) == 0 {
-			t.Errorf("%s: the lease was not ended", state)
-		}
-	}
-}
-
-// A stop ends the lease and keeps everything; a start waits only a moment for
-// a machine that has not stopped yet, and says so.
-func TestAnAdhocStopThenStart(t *testing.T) {
-	e := lt.New(t, "")
-	w, l := claimed(t, e)
-	e.System.Snapshot(func(s *lt.System) { s.Ending = -1 })
-	if err := e.Service.StopAdhoc(ctx, w.ID, "me"); err != nil {
-		t.Fatal(err)
-	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID == nil {
-		t.Fatalf("stopping: %+v", got)
-	}
-	start := time.Now()
-	clock := start
-	lifecycle.SetPause(e.Service, time.Millisecond)
-	lifecycle.SetClock(e.Service, func() time.Time { clock = clock.Add(time.Second); return clock })
-	_, err := e.Service.StartAdhoc(ctx, w.ID)
-	r := refusal(t, err, 409, lifecycle.CodeStillStopping)
-	if !strings.Contains(r.Message, "laptop") {
-		t.Fatalf("message: %s", r.Message)
-	}
-	lifecycle.SetClock(e.Service, time.Now)
-	e.System.Set(l.ID, leases.StateEnded)
-	if got, err := e.Service.StartAdhoc(ctx, w.ID); err != nil || got.LeaseID == nil || got.LeaseID.String() == l.ID {
-		t.Fatalf("start: %+v %v", got, err)
-	}
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Purged) != 0 {
-			t.Fatalf("purged: %v", s.Purged)
-		}
-	})
-}
-
 // Discarding ends the lease and purges no volume: there is none on a node.
 func TestAnAdhocDiscard(t *testing.T) {
 	e := lt.New(t, "")
-	w, l := claimed(t, e)
+	w, id := runningHere(t, e)
 	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed"); err != nil {
 		t.Fatal(err)
 	}
-	e.Service.ReconcileLeases(ctx)
+	mustReport(t, e, id, "ENDED", "ENDED")
 	never := adhocSlot(t, e)
 	if err := e.Service.DiscardAdhoc(ctx, never.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.LeaseID != nil || len(e.System.EndsOf(l.ID)) == 0 || !slices.Contains(e.Daemons.Dropped, w.ID) {
+	if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.LeaseID != nil || !slices.Contains(e.Daemons.Dropped, w.ID) {
 		t.Fatalf("discarded: %+v", got)
 	}
 	e.System.Snapshot(func(s *lt.System) {
@@ -294,99 +226,29 @@ func TestTheVerbsKeepToTheirWorkspaces(t *testing.T) {
 
 // A start that got no lease is refused with the reason.
 func TestAnAdhocStartWithoutALease(t *testing.T) {
-	e := lt.New(t, "")
+	e := here(t)
 	w := adhocSlot(t, e)
-	e.System.Snapshot(func(s *lt.System) {
-		s.RefuseCreate = &lt.Refusal{Status: 400, Code: "BAD_SPEC", Message: "no such image"}
-	})
-	_, err := e.Service.StartAdhoc(ctx, w.ID)
-	if r := refusal(t, err, 409, "TARGET_UNAVAILABLE"); !strings.Contains(r.Message, "no such image") {
-		t.Fatalf("message: %s", r.Message)
-	}
-	down := lt.New(t, lt.DownURL(t))
-	w = adhocSlot(t, down)
-	_, err = down.Service.StartAdhoc(ctx, w.ID)
-	refusal(t, err, 409, "TARGET_UNAVAILABLE")
-	if _, err := down.Service.CreateAdhocSlot(ctx, "nowhere", leader, false); err == nil {
-		t.Fatal("a workspace of an unknown repository")
-	}
-}
-
-// The listener hears ADHOC leases; the resolver refresh leaves them alone.
-func TestTheSweepsKnowAdhocLeases(t *testing.T) {
-	e := lt.New(t, "")
-	w := adhocSlot(t, e)
-	if _, err := e.Service.StartAdhoc(ctx, w.ID); err != nil {
+	if _, err := e.Service.DB.Exec(ctx, "alter table adhoc_lease rename to away"); err != nil {
 		t.Fatal(err)
 	}
-	l := e.System.Last()
-	raw, _ := json.Marshal(map[string]any{"leaseId": l.ID, "ownerApp": lifecycle.OwnerApp, "ownerRef": "x",
-		"slotType": "ADHOC", "state": "GRANTED", "holder": leader, "host": strings.Repeat("h", 300)})
-	f := eventstream.Frame{ID: uuid.NewString(), Name: "TargetLeaseChanged", Payload: string(raw), OccurredAt: time.Now()}
-	for _, x := range e.Service.Listeners() {
-		if x.ConsumerID == lifecycle.LeaseListenerID {
-			if !x.Selects(f) {
-				t.Fatal("not selected")
-			}
-			if err := x.Handle(ctx, nil, f); err != nil {
-				t.Fatal(err)
-			}
-		}
+	_, err := e.Service.StartAdhoc(ctx, w.ID)
+	refusal(t, err, 409, "TARGET_UNAVAILABLE")
+	if _, err := e.Service.CreateAdhocSlot(ctx, "nowhere", leader, false); err == nil {
+		t.Fatal("a workspace of an unknown repository")
 	}
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || len(str(got.Host)) != 255 {
-		t.Fatalf("granted: %+v", got)
-	}
-	e2 := lt.New(t, "")
-	w2, l2 := claimed(t, e2)
-	e2.System.Set(l2.ID, leases.StateRunning, func(l *leases.Lease) { l.ResolversStale = true })
-	if p := e2.Service.RefreshStale(ctx); len(p.Refreshed)+len(p.Busy)+len(p.Refused) != 0 {
-		t.Fatalf("refresh: %+v", p)
-	}
-	// An OOM report names the machine.
-	agentOn(t, e2, w2.ID, true)
-	kills := int64(1)
-	e2.System.Set(l2.ID, leases.StateRunning, func(l *leases.Lease) { l.OOMKills = &kills })
-	e2.Service.ReconcileLeases(ctx)
-	e2.Agents.Read(func(a *lt.Agents) {
-		for _, texts := range a.Delivered {
-			if !strings.Contains(texts[0], "on laptop") {
-				t.Errorf("text: %s", texts[0])
-			}
-		}
-		if len(a.Delivered) != 1 {
-			t.Errorf("delivered: %v", a.Delivered)
-		}
-	})
 }
 
 // A person's daemon that claims the newest build makes nobody else outdated.
 func TestAnAdhocDaemonOutdatesNobody(t *testing.T) {
 	e := lt.New(t, "")
 	w, _ := started(t, e)
-	mine, _ := claimed(t, e)
+	mine, _ := runningHere(t, e)
 	old, far := time.Now().Add(-time.Hour), time.Now().Add(1000*time.Hour)
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: old, BuildTime: &old})
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: mine.ID, ConnectedAt: old, BuildTime: &far})
 	if got, err := e.Service.Get(ctx, w.ID); err != nil || got.DaemonOutdated != nil {
 		t.Fatalf("view: %+v %v", got, err)
 	}
-}
-
-// The daemon of a person's machine gets the longer wait, then the row fails.
-func TestAnAdhocDaemonThatNeverDials(t *testing.T) {
-	e := lt.New(t, "")
-	w := adhocSlot(t, e)
-	if _, err := e.Service.StartAdhoc(ctx, w.ID); err != nil {
-		t.Fatal(err)
-	}
-	e.System.Set(e.System.Last().ID, leases.StateRunning)
-	e.Service.ReconcileLeases(ctx)
-	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() })
-	if got := str(row(t, e, w.ID).RuntimeError); !strings.Contains(got, "3000ms") {
-		t.Fatalf("error: %s", got)
-	}
-	// Its machine is told to stop the container.
-	eventually(t, "the lease ended", func() bool { return len(e.System.EndsOf(e.System.Last().ID)) == 1 })
 }
 
 func TestAnAdhocWorkspaceIsMadeForAdminAgentsOrNot(t *testing.T) {

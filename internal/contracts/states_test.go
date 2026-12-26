@@ -167,13 +167,9 @@ var stateSetups = map[string]stateSetup{
 		// Its daemon is the image's own (qits-4990).
 		b.agents.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, DaemonVersion: imageVersion})
 	}),
-	"a-stopped-adhoc-agent": seed(func(t testing.TB, b *backend) {
-		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
-		b.change(t, agentActive, func(a *store.AgentWorktree) {
-			a.RunState, a.SessionID = apigen.AgentRunStateStopped.String(), ptr(sessionID)
-		})
-	}),
-	// Their leases that this service keeps (qits-5350).
+	"a-stopped-adhoc-agent":                seed(stoppedAdhocAgent),
+	"a-stopped-adhoc-agent-and-an-old-cli": seed(stoppedAdhocAgent),
+	// Their leases (qits-5350).
 	"an-adhoc-lease-waiting-for-its-claim": seed(func(t testing.TB, b *backend) {
 		b.keptLease(t, leases.StateQueued, "")
 	}),
@@ -869,8 +865,11 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	b.exec(t, `update workspace set workspace_id = 'ws-contract', runtime_status = $2 where id = $1`, w.ID, runtime)
 	if state != "" {
 		b.exec(t, `update workspace set lease_id = $2, queued_at = now(), daemon_api_token = 'contract' where id = $1`, w.ID, leaseID)
-		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotAdhoc, OwnerApp: lifecycle.OwnerApp, OwnerRef: fmt.Sprint(w.ID),
-			Holder: contractPerson, State: state, RequestedAt: time.Now()})
+		claimant := contractInstallation
+		if state == leases.StateQueued {
+			claimant = ""
+		}
+		b.insertLease(t, w.ID, state, claimant)
 	}
 	now := time.Now()
 	if _, err := b.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.MustParse(agentActive), WorkspaceID: &w.ID,
@@ -881,11 +880,30 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	return w.ID
 }
 
-// keptLease is the lease of contractPerson's ad-hoc workspace, kept by this service, in state and
-// claimed by claimant, or by nobody.
+func stoppedAdhocAgent(t testing.TB, b *backend) {
+	b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
+	b.change(t, agentActive, func(a *store.AgentWorktree) {
+		a.RunState, a.SessionID = apigen.AgentRunStateStopped.String(), ptr(sessionID)
+	})
+}
+
+// keptLease is contractPerson's ad-hoc workspace and its lease, in state and claimed by claimant, or
+// by nobody.
 func (b *backend) keptLease(t testing.TB, state leases.LeaseState, claimant string) {
 	t.Helper()
 	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
+	b.insertLease(t, slot, state, claimant)
+	if state == leases.StateEnded {
+		return
+	}
+	runtime := map[leases.LeaseState]string{leases.StateQueued: "QUEUED", leases.StateGranted: "PROVISIONING",
+		leases.StateRunning: "RUNNING", leases.StateEnding: "STOPPED"}[state]
+	b.exec(t, `update workspace set runtime_status = $2, lease_id = $3 where id = $1`, slot, runtime, leaseID)
+}
+
+// insertLease writes the lease of the ad-hoc workspace slot.
+func (b *backend) insertLease(t testing.TB, slot int64, state leases.LeaseState, claimant string) {
+	t.Helper()
 	b.exec(t, `insert into adhoc_lease (id, workspace_id, holder, state, spec, requested_at) values ($1, $2, $3, 'QUEUED', $4, now())`,
 		leaseID, slot, contractPerson, `{"image": "registry.qits.example.test/qits/workspace:2026.101.120000",
 			"env": {"QITS_TOKEN": "contract-token"}, "user": "1000:1000",
@@ -895,15 +913,9 @@ func (b *backend) keptLease(t testing.TB, state leases.LeaseState, claimant stri
 			where id = $1`, leaseID, claimant)
 	}
 	switch state {
-	case leases.StateQueued:
-		b.exec(t, `update workspace set runtime_status = 'QUEUED', lease_id = $2 where id = $1`, slot, leaseID)
-	case leases.StateGranted:
-		b.exec(t, `update workspace set runtime_status = 'PROVISIONING', lease_id = $2 where id = $1`, slot, leaseID)
 	case leases.StateRunning:
-		b.exec(t, `update workspace set runtime_status = 'RUNNING', lease_id = $2 where id = $1`, slot, leaseID)
 		b.exec(t, `update adhoc_lease set state = 'RUNNING', started_at = now() where id = $1`, leaseID)
 	case leases.StateEnding:
-		b.exec(t, `update workspace set lease_id = $2 where id = $1`, slot, leaseID)
 		b.exec(t, `update adhoc_lease set state = 'ENDING', detail = 'Stopped by its leader.', ending_since = now() where id = $1`, leaseID)
 	case leases.StateEnded:
 		b.exec(t, `update adhoc_lease set state = 'ENDED', detail = 'Stopped by its leader.', spec = null, ended_at = now() where id = $1`, leaseID)

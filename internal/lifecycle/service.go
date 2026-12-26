@@ -53,7 +53,7 @@ type Publisher interface {
 type Service struct {
 	Settings config.Lifecycle
 	DB       DB
-	// Leases is given as qits-system's; New puts the leases kept here in front of it (leaseHomes).
+	// Leases is qits-system's client. The ad-hoc leases are not there but here (homeOf).
 	Leases       Leases
 	Tokens       Tokens
 	Repositories Repositories
@@ -122,7 +122,6 @@ func New(s *Service) *Service {
 		s.pause = 500 * time.Millisecond
 	}
 	s.q = store.New(s.DB)
-	s.Leases = leaseHomes{Leases: s.Leases, s: s}
 	s.reportable = s.now()
 	s.base = context.Background()
 	s.starts = map[int64]*Process{}
@@ -516,9 +515,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: cmp.Or(deref(current.RepositoryID), repo.ID), Token: deref(current.CommissionedToken),
 		TokenSubject: deref(current.CommissionedTokenSubject), ProjectAgents: current.ProjectAgents}, repo, s.trustAnchors(), agentConfigJSON)
-	slotType := leases.SlotWorkspace
 	if row.Adhoc {
-		slotType = leases.SlotAdhoc
 		token, err := s.newDaemonAPIToken(ctx, row.ID)
 		if err != nil {
 			s.noteNoStart(ctx, row, tokenID, codeTargetUnavailable+": "+err.Error())
@@ -545,14 +542,15 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.mu.Unlock()
 	}
 	slot := s.expectProvision(row.ID)
-	req := leases.CreateLease{SlotType: slotType, OwnerRef: strconv.FormatInt(row.ID, 10),
-		WorkKey: workKey(row.ID), Spec: spec, Holder: deref(row.Leader),
-		// The project's own agents get a slot no other workspace may take (qits-4851).
-		Reserved: row.ProjectAgents}
-	if p := parseUUID(repo.ProjectID); p != nil {
-		req.ProjectID = p.String()
+	var l leases.Lease
+	if row.Adhoc {
+		l, err = s.keepLease(ctx, row, spec)
+	} else {
+		l, err = s.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotWorkspace, OwnerRef: strconv.FormatInt(row.ID, 10),
+			ProjectID: parseUUID(repo.ProjectID).String(), WorkKey: workKey(row.ID), Spec: spec,
+			// The project's own agents get a slot no other workspace may take (qits-4851).
+			Reserved: row.ProjectAgents})
 	}
-	l, err := s.Leases.CreateLease(ctx, req)
 	if err != nil {
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
@@ -584,7 +582,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.log().Info("a workspace moved while its lease was asked for; the lease is ended", "workspace", row.ID, "lease", l.ID, "error", err)
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
-		if _, _, err := s.Leases.EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
+		if _, _, err := s.homeOf(row).EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
 			s.log().Warn("could not end a lease nobody holds; the reconcile will", "lease", l.ID, "error", err)
 		}
 		if err != nil {
@@ -602,7 +600,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	s.log().Info("a workspace asked for a lease", "workspace", row.ID, "lease", l.ID, "state", l.State)
 	s.changedHint(row.Repository().Key(), row.ID)
 	s.observe(ctx, l, true)
-	if again, found, err := s.Leases.GetLease(ctx, l.ID); err == nil && found {
+	if again, found, err := s.homeOf(row).GetLease(ctx, l.ID); err == nil && found {
 		s.observe(ctx, again, true)
 	}
 	if process != nil {
@@ -835,7 +833,7 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 	if row.Adhoc {
 		deadline = s.now().Add(adhocEndingDeadline)
 	}
-	l, found, err := s.Leases.EndLease(ctx, id, why)
+	l, found, err := s.homeOf(row).EndLease(ctx, id, why)
 	for err == nil && found && l.State.Live() {
 		if s.now().After(deadline) {
 			return timeout(rowID, verb)
@@ -845,10 +843,10 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 			return ctx.Err()
 		case <-time.After(s.pause):
 		}
-		l, found, err = s.Leases.GetLease(ctx, id)
+		l, found, err = s.homeOf(row).GetLease(ctx, id)
 	}
 	if err == nil && !found {
-		err = s.confirmGone(ctx, id)
+		err = s.confirmGone(ctx, row, id)
 	}
 	if err != nil {
 		return unavailable(rowID, verb, refusalText(err))
@@ -860,8 +858,11 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 // confirmGone checks that a lease one call answered 404 for is not among the
 // live leases qits-system lists: the lease client reads every 404 as "no such
 // lease", a wrong path's too (qits-4382). An error says the lease is not known
-// to be gone.
-func (s *Service) confirmGone(ctx context.Context, id string) error {
+// to be gone. An ad-hoc lease that is not kept here is gone, with nobody to ask.
+func (s *Service) confirmGone(ctx context.Context, row store.Workspace, id string) error {
+	if row.Adhoc {
+		return nil
+	}
 	listed, err := s.Leases.ListLeases(ctx, leases.ListFilter{})
 	if err != nil {
 		return err
@@ -889,9 +890,9 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 	var was string
 	if row.LeaseID != nil {
 		leaseID := *row.LeaseID
-		l, found, err := s.Leases.EndLease(ctx, leaseID.String(), why)
+		l, found, err := s.homeOf(row).EndLease(ctx, leaseID.String(), why)
 		if err == nil && !found {
-			err = s.confirmGone(ctx, leaseID.String())
+			err = s.confirmGone(ctx, row, leaseID.String())
 		}
 		if err != nil {
 			return unavailable(row.ID, "stop", refusalText(err))
@@ -1148,9 +1149,9 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 	s.abandonStart(row.ID, "The workspace was resolved.", true)
 	if row.LeaseID != nil {
-		l, found, err := s.Leases.EndLease(ctx, row.LeaseID.String(), releasedReason)
+		l, found, err := s.homeOf(row).EndLease(ctx, row.LeaseID.String(), releasedReason)
 		if err == nil && !found {
-			err = s.confirmGone(ctx, row.LeaseID.String())
+			err = s.confirmGone(ctx, row, row.LeaseID.String())
 		}
 		switch {
 		case err != nil:

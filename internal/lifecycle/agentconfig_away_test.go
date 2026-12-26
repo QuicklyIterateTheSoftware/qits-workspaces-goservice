@@ -165,8 +165,13 @@ func TestARefusalIsTextWhateverItHolds(t *testing.T) {
 // run brings the row's lease up: RUNNING.
 func run(t *testing.T, e *lt.Env, id int64) {
 	t.Helper()
-	e.System.Set(e.System.Last().ID, leases.StateRunning)
-	e.Service.ReconcileLeases(ctx)
+	if w := row(t, e, id); w.Adhoc {
+		mustClaim(t, e, w.LeaseID.String())
+		mustReport(t, e, w.LeaseID.String(), "RUNNING", "RUNNING")
+	} else {
+		e.System.Set(w.LeaseID.String(), leases.StateRunning)
+		e.Service.ReconcileLeases(ctx)
+	}
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(id)
 	e.Service.Provisioned(id, true, "")
@@ -202,7 +207,13 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 			if got := row(t, e, w.ID); str(got.AgentConfigurationError) != away || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil {
 				t.Fatalf("started: %+v", got)
 			}
-			if _, ok := created(e)[0].Spec.Env[agentConfigEnv]; ok || hints.Load() == 0 {
+			env := func(start int) map[string]string {
+				if name == "adhoc" {
+					return leaseSpec(t, e, row(t, e, w.ID).LeaseID.String()).Env
+				}
+				return created(e)[start].Spec.Env
+			}
+			if _, ok := env(0)[agentConfigEnv]; ok || hints.Load() == 0 {
 				t.Fatalf("document %v, %d hints", ok, hints.Load())
 			}
 			run(t, e, w.ID)
@@ -224,6 +235,7 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "adhoc" {
+				mustReport(t, e, row(t, e, w.ID).LeaseID.String(), "ENDED", "ENDED")
 				_, err = e.Service.StartAdhoc(ctx, w.ID)
 			} else {
 				_, err = e.Service.Start(ctx, w.ID)
@@ -234,7 +246,7 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 			if got := row(t, e, w.ID); got.AgentConfigurationError != nil || got.LeaseID == nil {
 				t.Fatalf("started again: %+v", got)
 			}
-			if created(e)[1].Spec.Env[agentConfigEnv] == "" {
+			if env(1)[agentConfigEnv] == "" {
 				t.Fatal("no document in the second start")
 			}
 			view, err := e.Service.Get(ctx, w.ID)

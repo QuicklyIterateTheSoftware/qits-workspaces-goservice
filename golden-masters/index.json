@@ -4001,6 +4001,33 @@
       ]
     },
     {
+      "name": "a stopped adhoc agent and an old cli",
+      "slug": "a-stopped-adhoc-agent-and-an-old-cli",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/start",
+          "headers": {
+            "User-Agent": "qits/2026.1225.235959"
+          },
+          "status": 426,
+          "file": "a-stopped-adhoc-agent-and-an-old-cli/startAdhocAgent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "an adhoc lease waiting for its claim",
       "slug": "an-adhoc-lease-waiting-for-its-claim",
       "params": {

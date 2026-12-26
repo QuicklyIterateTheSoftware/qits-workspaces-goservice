@@ -242,7 +242,8 @@ type AdhocWorkspace struct {
 	ID int64 `json:"id"`
 	// The label, such as ws-18.
 	WorkspaceID string `json:"workspaceId"`
-	// The lease to claim at qits-system. Null while the workspace is stopped.
+	// The lease to claim (POST /workspaces/api/adhoc/leases/{leaseId}/claim). Null while the
+	// workspace is stopped.
 	LeaseID *string `json:"leaseId"`
 	// QUEUED: the lease waits to be claimed. PROVISIONING: claimed, its daemon is not ready.
 	// RUNNING: ready. STOPPED or FAILED: start an agent to get a new lease.
@@ -2468,6 +2469,12 @@ func CreateAdhocAgent409(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
+// CreateAdhocAgent426 answers 426. CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308
+// and cannot claim the lease. Nothing is changed; run qits update, then ask again.
+func CreateAdhocAgent426(body APIError) CreateAdhocAgentAnswer {
+	return CreateAdhocAgentAnswer{apicall.JSON(426, body)}
+}
+
 // CreateAdhocAgent503 answers 503. The lease could not be asked for, or another service did
 // not answer; try again.
 func CreateAdhocAgent503(body APIError) CreateAdhocAgentAnswer {
@@ -2614,6 +2621,12 @@ func StartAdhocAgent409(body APIError) StartAdhocAgentAnswer {
 	return StartAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
+// StartAdhocAgent426 answers 426. CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308 and
+// cannot claim the lease. Nothing is changed; run qits update, then ask again.
+func StartAdhocAgent426(body APIError) StartAdhocAgentAnswer {
+	return StartAdhocAgentAnswer{apicall.JSON(426, body)}
+}
+
 // StartAdhocAgent503 answers 503. The lease could not be asked for, or another service did
 // not answer; try again.
 func StartAdhocAgent503(body APIError) StartAdhocAgentAnswer {
@@ -2717,6 +2730,12 @@ func ReplaceAdhocAgent404(body APIError) ReplaceAdhocAgentAnswer {
 // moment, and the replace goes on.
 func ReplaceAdhocAgent409(body APIError) ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.JSON(409, body)}
+}
+
+// ReplaceAdhocAgent426 answers 426. CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308
+// and cannot claim the lease. Nothing is changed; run qits update, then ask again.
+func ReplaceAdhocAgent426(body APIError) ReplaceAdhocAgentAnswer {
+	return ReplaceAdhocAgentAnswer{apicall.JSON(426, body)}
 }
 
 // ReplaceAdhocAgent503 answers 503. The lease could not be ended or asked for, or another

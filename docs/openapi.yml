@@ -223,7 +223,7 @@ components:
           description: "The label, such as ws-18."
         leaseId:
           type: [string, "null"]
-          description: "The lease to claim at qits-system. Null while the workspace is stopped."
+          description: "The lease to claim (POST /workspaces/api/adhoc/leases/{leaseId}/claim). Null while the workspace is stopped."
         runtimeStatus:
           $ref: "#/components/schemas/WorkspaceRuntimeStatus"
           description: "QUEUED: the lease waits to be claimed. PROVISIONING: claimed, its daemon is not ready. RUNNING: ready. STOPPED or FAILED: start an agent to get a new lease."
@@ -2330,7 +2330,7 @@ paths:
         - qits:desk
     post:
       summary: Create an ad-hoc agent
-      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. While runtimeStatus is QUEUED the caller claims leaseId at qits-system and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. While runtimeStatus is QUEUED the caller claims leaseId (POST /workspaces/api/adhoc/leases/{leaseId}/claim) and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
       operationId: createAdhocAgent
       requestBody:
         content:
@@ -2359,6 +2359,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_ADMIN_APART: an admin agent for a workspace not made for admin agents, or another agent for one that is. ADHOC_STILL_STOPPING."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "426":
+          description: "CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308 and cannot claim the lease. Nothing is changed; run qits update, then ask again."
           content:
             application/json:
               schema:
@@ -2526,6 +2532,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "426":
+          description: "CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308 and cannot claim the lease. Nothing is changed; run qits update, then ask again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "503":
           description: "The lease could not be asked for, or another service did not answer; try again."
           content:
@@ -2633,6 +2645,12 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "ADHOC_DAEMON_CURRENT: the daemon is not outdated, or none is connected; there is nothing to replace. ADHOC_AGENT_BUSY: an agent of the workspace is mid-turn, or has not said that it is idle; ask again once it is, or send force=true to cut its turn off. ADHOC_STILL_STOPPING: the old container is still stopping; ask again in a moment, and the replace goes on."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "426":
+          description: "CLI_TOO_OLD: the qits CLI is older than 2026.1226.21308 and cannot claim the lease. Nothing is changed; run qits update, then ask again."
           content:
             application/json:
               schema:

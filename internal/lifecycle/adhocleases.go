@@ -20,12 +20,11 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// The leases of ad-hoc workspaces this service keeps itself (qits-5350), with
-// qits-system's rules for its ADHOC leases. Such a lease has no target. It
-// waits QUEUED until its holder claims it with their CLI, which gets the spec
-// and runs the container on their own machine. The CLI's reports take the
-// place of a runner's. Two processes of this service run during a deploy, so
-// every change is made under the lease's row lock.
+// The leases of ad-hoc workspaces, which this service keeps itself (qits-5350).
+// Such a lease has no target. It waits QUEUED until its holder claims it with
+// their CLI, which gets the spec and runs the container on their own machine.
+// The CLI's reports take the place of a runner's. Two processes of this service
+// run during a deploy, so every change is made under the lease's row lock.
 
 const (
 	leaseNameMax   = 255
@@ -34,7 +33,7 @@ const (
 	keptAfterEnd = 7 * 24 * time.Hour
 )
 
-// The codes of the refusals, as qits-system names them.
+// The codes of the refusals.
 const (
 	CodeNoSuchLease     = "NO_SUCH_LEASE"
 	CodeNotYourLease    = "NOT_YOUR_LEASE"
@@ -46,41 +45,34 @@ const (
 	codeLeaseExists     = "LEASE_EXISTS"
 )
 
-// leaseHomes is the Leases port over both homes of a lease: this service's
-// table, asked first, and qits-system, which never hears of a lease kept here.
-// ListLeases and what an ad-hoc lease has not (a refresh, a volume, a target)
-// are qits-system's alone.
-type leaseHomes struct {
-	Leases
-	s *Service
+// leaseHome is where a workspace's lease is: qits-system, or this service's
+// table for an ad-hoc one. A lease its home does not know is over.
+type leaseHome interface {
+	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
+	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
 }
 
-func (h leaseHomes) CreateLease(ctx context.Context, req leases.CreateLease) (leases.Lease, error) {
-	if req.SlotType == leases.SlotAdhoc && h.s.Settings.AdhocLeasesHere {
-		return h.s.keepLease(ctx, req)
+func (s *Service) homeOf(row store.Workspace) leaseHome {
+	if row.Adhoc {
+		return keptLeases{s}
 	}
-	return h.Leases.CreateLease(ctx, req)
+	return s.Leases
 }
 
-func (h leaseHomes) GetLease(ctx context.Context, id string) (leases.Lease, bool, error) {
-	if l, kept, err := h.s.keptLease(ctx, id); err != nil || kept {
-		return l, kept, err
-	}
-	return h.Leases.GetLease(ctx, id)
+type keptLeases struct{ s *Service }
+
+func (k keptLeases) GetLease(ctx context.Context, id string) (leases.Lease, bool, error) {
+	return k.s.keptLease(ctx, id)
 }
 
-func (h leaseHomes) EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error) {
-	if l, kept, err := h.s.endKept(ctx, id, reason); err != nil || kept {
-		return l, kept, err
-	}
-	return h.Leases.EndLease(ctx, id, reason)
+func (k keptLeases) EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error) {
+	return k.s.endKept(ctx, id, reason)
 }
 
 // asLease is a lease kept here as the lifecycle reads any.
 func asLease(l store.AdhocLease) leases.Lease {
-	out := leases.Lease{ID: l.ID.String(), SlotType: leases.SlotAdhoc, OwnerApp: OwnerApp,
-		OwnerRef: strconv.FormatInt(l.WorkspaceID, 10), State: leases.LeaseState(l.State), Detail: deref(l.Detail),
-		Holder: l.Holder, Host: deref(l.Host), RequestedAt: l.RequestedAt, GrantedAt: l.GrantedAt, StartedAt: l.StartedAt, EndedAt: l.EndedAt}
+	out := leases.Lease{ID: l.ID.String(), OwnerRef: strconv.FormatInt(l.WorkspaceID, 10),
+		State: leases.LeaseState(l.State), Detail: deref(l.Detail), RequestedAt: l.RequestedAt}
 	if l.ExitCode != nil {
 		code := int(*l.ExitCode)
 		out.ExitCode = &code
@@ -96,14 +88,10 @@ func leaseView(l store.AdhocLease) apigen.AdhocLease {
 }
 
 // keepLease writes a new lease, QUEUED. A workspace has one at a time.
-func (s *Service) keepLease(ctx context.Context, req leases.CreateLease) (leases.Lease, error) {
-	rowID, err := strconv.ParseInt(req.OwnerRef, 10, 64)
-	if err != nil {
-		return leases.Lease{}, errors.New("an ad-hoc lease names no workspace")
-	}
+func (s *Service) keepLease(ctx context.Context, row store.Workspace, from leases.LeaseSpec) (leases.Lease, error) {
 	// Field by field: nothing else of a spec goes to a person's machine.
-	spec := apigen.ClaimedLeaseSpec{Image: req.Spec.Image, Env: req.Spec.Env, User: req.Spec.User}
-	if l := req.Spec.Limits; l != nil {
+	spec := apigen.ClaimedLeaseSpec{Image: from.Image, Env: from.Env, User: from.User}
+	if l := from.Limits; l != nil {
 		spec.Limits = &apigen.ClaimedLeaseSpecLimits{Memory: l.Memory, MemorySwap: l.MemorySwap, PidsLimit: l.PidsLimit, Cpus: l.CPUs}
 		if l.OOMScoreAdj != nil {
 			adj := int32(*l.OOMScoreAdj)
@@ -114,12 +102,12 @@ func (s *Service) keepLease(ctx context.Context, req leases.CreateLease) (leases
 	if err != nil {
 		return leases.Lease{}, errors.New("the spec of an ad-hoc lease could not be written as JSON")
 	}
-	l, err := s.q.InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: rowID, Holder: req.Holder,
+	l, err := s.q.InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: row.ID, Holder: deref(row.Leader),
 		Spec: raw, RequestedAt: s.now().UTC()})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "uq_adhoc_lease_live" {
 		return leases.Lease{}, &leases.Refused{Op: "create a lease", Status: http.StatusConflict, Code: codeLeaseExists,
-			Message: OwnerApp + " holds a live lease for " + req.OwnerRef + " already"}
+			Message: fmt.Sprintf("Workspace %d has a live lease already", row.ID)}
 	}
 	if err != nil {
 		return leases.Lease{}, err
@@ -186,14 +174,11 @@ func leaseUpdate(l store.AdhocLease) store.UpdateAdhocLeaseParams {
 		LastReportAt: l.LastReportAt, EndingSince: l.EndingSince, EndedAt: l.EndedAt}
 }
 
-// endLease ends a lease for a caller that does not write its row. qits-system
-// tells of the end in an event; of one kept here nothing would.
-func (s *Service) endLease(ctx context.Context, id, reason string) error {
-	l, kept, err := s.endKept(ctx, id, reason)
-	if err == nil && !kept {
-		_, _, err = s.Leases.EndLease(ctx, id, reason)
-	}
-	if kept {
+// endLease ends row's lease for a caller that does not write the row.
+// qits-system tells of the end in an event; of one kept here nothing would.
+func (s *Service) endLease(ctx context.Context, row store.Workspace, id, reason string) error {
+	l, found, err := s.homeOf(row).EndLease(ctx, id, reason)
+	if row.Adhoc && found {
 		s.leaseMoved(ctx, l)
 	}
 	return err

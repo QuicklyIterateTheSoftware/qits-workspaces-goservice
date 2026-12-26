@@ -855,6 +855,7 @@ func TestTheLeaseListener(t *testing.T) {
 	for _, f := range []eventstream.Frame{
 		frame("qits-workspaces", "WORKSPACE", l.ID, "GRANTED"),
 		frame(lifecycle.OwnerApp, "CI", l.ID, "GRANTED"),
+		frame(lifecycle.OwnerApp, "ADHOC", l.ID, "GRANTED"),
 	} {
 		if lease.Selects(f) {
 			t.Fatalf("selected %s", f.Payload)

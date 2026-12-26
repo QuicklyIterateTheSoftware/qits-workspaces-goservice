@@ -10,8 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -401,6 +402,43 @@ func TestARestoredAgentIsWhatItWasMade(t *testing.T) {
 	}
 }
 
+// A CLI that would claim at qits-system starts nothing, and still sees, stops and removes what is there.
+func TestAnOldCLIStartsNothing(t *testing.T) {
+	s := startAdhoc(t)
+	alice := s.signedIn("alice")
+	const body = `{"projectId":"qits","name":"fox"}`
+	for _, current := range []string{"qits/2026.1226.21308", "qits/2026.1226.100000", "qits/2027.101.5", "qits/dev", "qits/unknown", "qits/2025.x.1", "qits/2026.1226"} {
+		s.userAgent = current
+		if code, _, raw := s.adhoc("POST", adhocPath+"/fox/start", alice, ""); code != 404 {
+			t.Errorf("%s: %d %s", current, code, raw)
+		}
+	}
+	s.userAgent = ""
+	if code, _, raw := s.adhoc("POST", adhocPath, alice, body); code != 200 {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	for _, old := range []string{"Go-http-client/1.1", "Go-http-client/2.0", "qits/2026.1226.21307", "qits/2026.1225.235959", "qits/2026.930.235959", "qits/2025.1231.235959"} {
+		s.userAgent = old
+		for _, path := range []string{"", "/fox/start", "/fox/replace"} {
+			if code, v, raw := s.adhoc("POST", adhocPath+path, alice, strings.Replace(body, "fox", "owl", 1)); code != 426 || v.Code != "CLI_TOO_OLD" || !strings.Contains(v.Message, "`qits update`") {
+				t.Errorf("%s %q: %d %s", old, path, code, raw)
+			}
+		}
+		// Who is no person hears that first.
+		if code, v, _ := s.adhoc("POST", adhocPath, s.bearer, body); code != 403 || v.Code != "ADHOC_PERSON_ONLY" {
+			t.Errorf("%s, no person: %d %s", old, code, v.Code)
+		}
+	}
+	if code, l, raw := s.adhoc("GET", adhocPath, alice, ""); code != 200 || len(l.Agents) != 1 {
+		t.Fatalf("list: %d %s", code, raw)
+	}
+	for _, c := range [][2]string{{"GET", "/fox"}, {"POST", "/fox/stop"}, {"DELETE", "/fox?force=true"}} {
+		if code, _, raw := s.adhoc(c[0], adhocPath+c[1], alice, ""); code != 200 {
+			t.Errorf("%s: %d %s", c, code, raw)
+		}
+	}
+}
+
 // Only the holder's own sign-in claims a lease and reports on it: a role alone does not.
 func TestOnlyItsHolderClaimsALease(t *testing.T) {
 	s := start(t)
@@ -409,12 +447,12 @@ func TestOnlyItsHolderClaimsALease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := s.life.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotAdhoc, OwnerRef: fmt.Sprint(w.ID), Holder: "alice",
-		Spec: leases.LeaseSpec{Image: "workspace:1", Env: map[string]string{"QITS_TOKEN": "t"}, User: "1000"}})
+	l, err := s.q.InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: w.ID, Holder: "alice",
+		Spec: []byte(`{"image":"workspace:1","env":{"QITS_TOKEN":"t"},"user":"1000"}`), RequestedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "/workspaces/api/adhoc/leases/" + l.ID
+	path := "/workspaces/api/adhoc/leases/" + l.ID.String()
 	const claim, report = `{"claimant":"cli-1","host":"laptop"}`, `{"claimant":"cli-1","state":"RUNNING"}`
 	for who, bearer := range map[string]string{
 		"another person":    s.signedIn("bob"),

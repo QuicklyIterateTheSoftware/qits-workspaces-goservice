@@ -17,8 +17,8 @@ import (
 )
 
 // Ad-hoc workspaces (qits-4755) run on their leader's own machine. The row
-// lives as every other one does; what differs is here: its lease is ADHOC and
-// names the leader as its holder, its container gets no secret another
+// lives as every other one does; what differs is here: this service keeps
+// its lease, for the leader (adhocleases.go), its container gets no secret another
 // workspace shares, and only the leader's own API starts, stops or removes it.
 
 // CodeAdhocWorkspace: a container verb or a scheduler asked for an ad-hoc workspace.
@@ -30,11 +30,6 @@ const CodeStillStopping = "ADHOC_STILL_STOPPING"
 // adhocEndingDeadline is how long a start waits for the last lease to end.
 // The leader's machine may be off, so the caller asks again instead.
 const adhocEndingDeadline = 5 * time.Second
-
-// ours tells whether a lease's slot type is one this service asks for.
-func ours(slotType string) bool {
-	return slotType == string(leases.SlotWorkspace) || slotType == string(leases.SlotAdhoc)
-}
 
 // requireOnNode is requireActive for the verbs an ad-hoc workspace refuses.
 func (s *Service) requireOnNode(ctx context.Context, id int64) (store.Workspace, error) {
@@ -121,14 +116,6 @@ func (s *Service) DiscardAdhoc(ctx context.Context, id int64, result string) err
 	return s.discard(ctx, row, result)
 }
 
-// cutHost keeps a machine's name, which its person chose, to a sane length.
-func cutHost(h string) string {
-	if r := []rune(h); len(r) > 255 {
-		return string(r[:255])
-	}
-	return h
-}
-
 func onHost(row store.Workspace) string {
 	if h := deref(row.Host); h != "" {
 		return " on " + h
@@ -154,12 +141,9 @@ func (s *Service) newDaemonAPIToken(ctx context.Context, rowID int64) (string, e
 // daemon gets the workspace's own secret, its API listens on every address of
 // the container so the CLI can publish it, and the agent configuration
 // carries no credential. The daemon sends no telemetry from there (qits-5124).
-// It names no project: the machine has no session files
-// of other projects, and qits-system refuses the key there (qits-4739).
 // readable is false when the agent configuration could not be read and was left out.
 func forPerson(spec leases.LeaseSpec, daemonAPIToken string) (_ leases.LeaseSpec, readable bool) {
 	readable = true
-	spec.Project = ""
 	delete(spec.Env, envDaemonTelemetry)
 	spec.Env["QITS_WORKSPACE_DAEMON_API_TOKEN"] = daemonAPIToken
 	spec.Env["QITS_WORKSPACE_DAEMON_API_BIND_ADDRESS"] = "0.0.0.0"

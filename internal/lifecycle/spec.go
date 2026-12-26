@@ -59,8 +59,8 @@ const envDaemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 // policy and never sent.
 //
 // Project gives the container the session files of its own project only
-// (qits-4739). The caller refuses a repository without one, and forPerson
-// takes it off an ad-hoc lease.
+// (qits-4739). The caller refuses a repository without one, and an ad-hoc
+// lease does without: its machine has no session files of other projects.
 //
 // anchors is the platform CA bundle held now (QITS_TRUST_ANCHORS), left out
 // when blank. The container's qits-trust-init installs it in every trust

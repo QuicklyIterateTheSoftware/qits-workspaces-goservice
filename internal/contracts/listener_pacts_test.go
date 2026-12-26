@@ -66,8 +66,7 @@ func deliver(ctx context.Context, l eventstream.Listener, name string, payload [
 // systemListenersPact is what the lifecycle's listeners read of qits-system's
 // TargetLeaseChanged (targetevents.LeaseChanged, then onLeaseChanged's lease)
 // and TargetLoginChanged (onLoginChanged). The lease listener selects this
-// service's WORKSPACE and ADHOC leases, so ownerApp and slotType are bound
-// exactly; the WORKSPACE one is an exited lease's, the ADHOC one names its host.
+// service's WORKSPACE leases, so ownerApp and slotType are bound exactly.
 func systemListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	lease := func(ctx context.Context, payload []byte) error {
@@ -77,13 +76,6 @@ func systemListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPa
 		contracts.GoldenEvent{
 			Event: targetevents.NameTargetLeaseChanged, Scenario: "lease-exited", Listener: lifecycle.LeaseListenerID,
 			Consumes: []string{"leaseId", "ownerApp", "ownerRef", "slotType", "targetId", "state", "exitCode", "detail", "oomKills", "oomScope"},
-			Exact:    []string{"ownerApp", "slotType"},
-			Handle:   lease,
-		},
-		contracts.GoldenEvent{
-			Event: targetevents.NameTargetLeaseChanged, State: "a claimed adhoc lease of the caller", OperationID: "reportLease",
-			Listener: lifecycle.LeaseListenerID,
-			Consumes: []string{"leaseId", "ownerApp", "ownerRef", "slotType", "state", "host"},
 			Exact:    []string{"ownerApp", "slotType"},
 			Handle:   lease,
 		},

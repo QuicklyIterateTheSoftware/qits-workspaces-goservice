@@ -111,7 +111,7 @@ func (a API) ListAdhocAgents(ctx context.Context, call apigen.ListAdhocAgentsCal
 
 // CreateAdhocAgent answers POST /workspaces/api/adhoc/agents.
 func (a API) CreateAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentCall) (apigen.CreateAdhocAgentAnswer, error) {
-	return calls.Refusals[apigen.CreateAdhocAgentAnswer]{400: apigen.CreateAdhocAgent400, 403: apigen.CreateAdhocAgent403, 404: apigen.CreateAdhocAgent404, 409: apigen.CreateAdhocAgent409, 413: apigen.CreateAdhocAgent413, 503: apigen.CreateAdhocAgent503}.Of(a.createAdhocAgent(ctx, call))
+	return calls.Refusals[apigen.CreateAdhocAgentAnswer]{400: apigen.CreateAdhocAgent400, 403: apigen.CreateAdhocAgent403, 404: apigen.CreateAdhocAgent404, 409: apigen.CreateAdhocAgent409, 413: apigen.CreateAdhocAgent413, 426: apigen.CreateAdhocAgent426, 503: apigen.CreateAdhocAgent503}.Of(a.createAdhocAgent(ctx, call))
 }
 
 // RemoveAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}.
@@ -126,12 +126,12 @@ func (a API) GetAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (
 
 // ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 func (a API) ReplaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (apigen.ReplaceAdhocAgentAnswer, error) {
-	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{400: apigen.ReplaceAdhocAgent400, 403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))
+	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{400: apigen.ReplaceAdhocAgent400, 403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 426: apigen.ReplaceAdhocAgent426, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))
 }
 
 // StartAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/start.
 func (a API) StartAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCall) (apigen.StartAdhocAgentAnswer, error) {
-	return calls.Refusals[apigen.StartAdhocAgentAnswer]{403: apigen.StartAdhocAgent403, 404: apigen.StartAdhocAgent404, 409: apigen.StartAdhocAgent409, 503: apigen.StartAdhocAgent503}.Of(a.startAdhocAgent(ctx, call))
+	return calls.Refusals[apigen.StartAdhocAgentAnswer]{403: apigen.StartAdhocAgent403, 404: apigen.StartAdhocAgent404, 409: apigen.StartAdhocAgent409, 426: apigen.StartAdhocAgent426, 503: apigen.StartAdhocAgent503}.Of(a.startAdhocAgent(ctx, call))
 }
 
 // StopAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/stop.

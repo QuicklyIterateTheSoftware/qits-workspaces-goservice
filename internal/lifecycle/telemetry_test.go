@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -154,12 +153,9 @@ func TestTheTelemetrySwitch(t *testing.T) {
 		if got, sent := e.System.Last().Spec.Env[daemonTelemetry]; sent != on || on && got != "true" {
 			t.Errorf("switch %v: sent %v %q", on, sent, got)
 		}
-		if _, err := e.Service.StartAdhoc(ctx, adhocSlot(t, e).ID); err != nil {
-			t.Fatal(err)
-		}
-		l := e.System.Last()
-		if _, sent := l.Spec.Env[daemonTelemetry]; sent || l.SlotType != leases.SlotAdhoc {
-			t.Errorf("switch %v: a person's machine (%s) is told: %v", on, l.SlotType, sent)
+		_, id := waiting(t, e)
+		if _, sent := leaseSpec(t, e, id).Env[daemonTelemetry]; sent {
+			t.Errorf("switch %v: a person's machine is told", on)
 		}
 	}
 }

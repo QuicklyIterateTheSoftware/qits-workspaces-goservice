@@ -2,15 +2,12 @@ package lifecycle_test
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -19,12 +16,11 @@ import (
 
 const cli = "installation-1"
 
-// here is a lifecycle that keeps new ad-hoc leases itself. Its qits-system is
-// down, so a call about such a lease shows.
+// here is a lifecycle whose qits-system is down, so a call there about an
+// ad-hoc lease shows.
 func here(t *testing.T) *lt.Env {
 	t.Helper()
 	e := lt.New(t, lt.DownURL(t))
-	e.Service.Settings.AdhocLeasesHere = true
 	lifecycle.SetPause(e.Service, time.Millisecond)
 	return e
 }
@@ -133,7 +129,9 @@ func TestAnAdhocWorkspaceWithItsLeaseHere(t *testing.T) {
 	clock := time.Now()
 	lifecycle.SetClock(e.Service, func() time.Time { clock = clock.Add(time.Second); return clock })
 	_, err = e.Service.StartAdhoc(ctx, w.ID)
-	refusal(t, err, 409, lifecycle.CodeStillStopping)
+	if r := refusal(t, err, 409, lifecycle.CodeStillStopping); !strings.Contains(r.Message, "on laptop") {
+		t.Fatalf("message: %s", r.Message)
+	}
 	lifecycle.SetClock(e.Service, time.Now)
 	mustReport(t, e, id, "ENDED", "ENDED")
 	if got := row(t, e, w.ID); got.LeaseID != nil {
@@ -181,46 +179,39 @@ func TestAnUnclaimedLeaseHereEndsAtOnce(t *testing.T) {
 	}
 }
 
-// Off, the switch leaves new leases at qits-system. On, those that are there
-// are still followed, reported and ended there.
-func TestTheSwitchIsForNewLeasesOnly(t *testing.T) {
-	e := lt.New(t, "")
-	w, l := claimed(t, e)
-	if kept, err := q(e).ListAdhocLeases(ctx); err != nil || len(kept) != 0 {
-		t.Fatalf("kept with the switch off: %d %v", len(kept), err)
+// A row may name a lease that is not kept here, one that qits-system had: it
+// is over, and nobody is asked.
+func TestALeaseThatIsNotHereIsOver(t *testing.T) {
+	for name, let := range map[string]func(e *lt.Env, id int64) error{
+		"reconcile": func(e *lt.Env, _ int64) error { e.Service.ReconcileLeases(ctx); return nil },
+		"stop":      func(e *lt.Env, id int64) error { return e.Service.StopAdhoc(ctx, id, "me") },
+		"remove":    func(e *lt.Env, id int64) error { return e.Service.DiscardAdhoc(ctx, id, "") },
+	} {
+		e := here(t)
+		w, _ := runningHere(t, e)
+		if _, err := e.Service.DB.Exec(ctx, "delete from adhoc_lease"); err != nil {
+			t.Fatal(err)
+		}
+		if err := let(e, w.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := row(t, e, w.ID); got.LeaseID != nil || got.CommissionedToken != nil ||
+			name != "remove" && got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
-	e.Service.Settings.AdhocLeasesHere = true
-	e.Service.ReconcileLeases(ctx)
-	isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-	_, err := claim(e, l.ID, leader, cli)
-	refusal(t, err, 404, lifecycle.CodeNoSuchLease)
+	// A stop that waited for its end when the lease went.
+	e := here(t)
+	w, id := runningHere(t, e)
 	if err := e.Service.StopAdhoc(ctx, w.ID, "me"); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.System.EndsOf(l.ID)) == 0 {
-		t.Fatal("the lease at qits-system was not ended")
-	}
-	e.System.Set(l.ID, leases.StateEnded)
-	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.LeaseID != nil {
-		t.Fatal("the end at qits-system was not followed")
-	}
-	again, err := e.Service.StartAdhoc(ctx, w.ID)
-	if err != nil {
+	if _, err := e.Service.DB.Exec(ctx, "delete from adhoc_lease"); err != nil {
 		t.Fatal(err)
 	}
-	keptRow(t, e, again.LeaseID.String())
-	e.Service.ReconcileLeases(ctx)
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Created) != 1 {
-			t.Errorf("created at qits-system: %d", len(s.Created))
-		}
-	})
-	if len(e.System.EndsOf(again.LeaseID.String())) != 0 {
-		t.Error("qits-system was asked to end a lease kept here")
+	if again, err := e.Service.StartAdhoc(ctx, w.ID); err != nil || again.LeaseID == nil || again.LeaseID.String() == id {
+		t.Fatalf("start: %+v %v", again, err)
 	}
-	// Other workspaces' leases go to qits-system as ever.
-	started(t, e)
 }
 
 func TestWhoMayClaimAndReport(t *testing.T) {
@@ -392,28 +383,27 @@ func TestTheReconcileOfTheLeasesHere(t *testing.T) {
 	isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
 
 	other := adhocSlot(t, e)
-	orphan, err := e.Service.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotAdhoc,
-		OwnerRef: fmt.Sprint(other.ID), Holder: leader, Spec: leases.LeaseSpec{Image: "i"}})
+	orphan, err := q(e).InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: other.ID,
+		Holder: leader, Spec: []byte(`{"image":"i"}`), RequestedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.Service.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotAdhoc, OwnerRef: fmt.Sprint(other.ID), Holder: leader})
-	var refused *leases.Refused
-	if !errors.As(err, &refused) || refused.Status != 409 || refused.Code != "LEASE_EXISTS" {
-		t.Fatalf("a second lease: %v", err)
+	_, err = e.Service.StartAdhoc(ctx, other.ID)
+	if r := refusal(t, err, 409, "TARGET_UNAVAILABLE"); !strings.Contains(r.Message, "has a live lease already") {
+		t.Fatalf("a second lease: %s", r.Message)
 	}
 	e.Service.ReconcileLeases(ctx)
-	if keptRow(t, e, orphan.ID).State != "QUEUED" {
+	if keptRow(t, e, orphan.ID.String()).State != "QUEUED" {
 		t.Fatal("a new lease was taken for an orphan")
 	}
 	exec(`update adhoc_lease set requested_at = now() - interval '3 minutes' where id = $1`, orphan.ID)
 	e.Service.ReconcileLeases(ctx)
-	if keptRow(t, e, orphan.ID).State != "ENDED" {
+	if keptRow(t, e, orphan.ID.String()).State != "ENDED" {
 		t.Fatal("the orphan was not ended")
 	}
 	exec(`update adhoc_lease set ended_at = now() - interval '8 days' where id = $1`, orphan.ID)
 	e.Service.ReconcileLeases(ctx)
-	if _, err := q(e).GetAdhocLease(ctx, uuid.MustParse(orphan.ID)); err == nil {
+	if _, err := q(e).GetAdhocLease(ctx, orphan.ID); err == nil {
 		t.Fatal("an old lease was not deleted")
 	}
 }
@@ -425,9 +415,7 @@ func TestAFailedReadIsNoEnd(t *testing.T) {
 	if _, err := e.Service.DB.Exec(ctx, "alter table adhoc_lease rename to away"); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := e.Service.Leases.GetLease(ctx, id); err == nil || found {
-		t.Fatalf("get: %v %v", found, err)
-	}
+	refusal(t, e.Service.StopAdhoc(ctx, w.ID, "me"), 409, "TARGET_UNAVAILABLE")
 	e.Service.ReconcileLeases(ctx)
 	if got := isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning); got.LeaseID == nil {
 		t.Fatal("the row let go of its lease")
@@ -447,8 +435,9 @@ func TestADaemonThatNeverDialsEndsTheLeaseHere(t *testing.T) {
 	eventually(t, "ENDING", func() bool { return keptRow(t, e, id).State == "ENDING" })
 	isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
 	mustReport(t, e, id, "ENDED", "ENDED")
-	if got := isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed); got.LeaseID != nil {
-		t.Fatal("the row names an ended lease")
+	// A person's machine gets the longer wait.
+	if got := isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed); got.LeaseID != nil || !strings.Contains(str(got.RuntimeError), "3000ms") {
+		t.Fatalf("the row: %+v", got)
 	}
 }
 

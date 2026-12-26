@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,11 +26,20 @@ const (
 	// CodeAdhocPersonOnly refuses a caller that is not a person's own sign-in.
 	CodeAdhocPersonOnly = "ADHOC_PERSON_ONLY"
 	adhocPersonOnly     = "Only a person signed in with the qits CLI may lead ad-hoc agents."
+
+	// CodeCLITooOld refuses a start by a CLI that looks for the lease at qits-system.
+	CodeCLITooOld = "CLI_TOO_OLD"
+	cliTooOld     = "This qits is too old for ad-hoc workspaces. Run `qits update`, then start the agent again. " +
+		"Its files and conversations are still there."
 )
+
+// firstCLI is 2026.1226.21308, the first CLI that claims a lease here and the
+// first that says its version.
+var firstCLI = []uint64{2026, 1226, 21308}
 
 // person is the caller's subject when the token is a person's own CLI
 // sign-in, else "": no agent, desk, service, browser session or delegated
-// token, as qits-system asks of whoever claims an ad-hoc lease.
+// token.
 func person(ctx context.Context) string {
 	c := auth.ClaimsFrom(ctx)
 	if c == nil || c.CredentialType != credentialCLI || c.ContextKind != "" || len(c.Act) > 0 || c.HasRole(auth.RoleSystem) {
@@ -47,11 +57,40 @@ func leader(ctx context.Context) (string, error) {
 	return p, nil
 }
 
-// adminLeader is leader for an operation that starts the agent: a leader
+// startingLeader is leader for an operation that asks for a lease: it refuses
+// a CLI that could not claim it. An old one may still list, stop and remove.
+func startingLeader(ctx context.Context) (string, error) {
+	p, err := leader(ctx)
+	if err == nil && tooOld(calls.Header(ctx, "User-Agent")) {
+		return "", &lifecycle.Refusal{Status: http.StatusUpgradeRequired, Code: CodeCLITooOld, Message: cliTooOld}
+	}
+	return p, err
+}
+
+// tooOld tells whether a User-Agent is an older CLI's than firstCLI. A version
+// that is no release's (qits/dev) is a build from source, so a new one.
+func tooOld(userAgent string) bool {
+	version, says := strings.CutPrefix(userAgent, "qits/")
+	if !says {
+		return true
+	}
+	version, _, _ = strings.Cut(version, " ")
+	var parts []uint64
+	for _, p := range strings.Split(version, ".") {
+		n, err := strconv.ParseUint(p, 10, 64)
+		if err != nil {
+			return false
+		}
+		parts = append(parts, n)
+	}
+	return len(parts) == len(firstCLI) && slices.Compare(parts, firstCLI) < 0
+}
+
+// adminLeader is startingLeader for an operation that starts the agent: a leader
 // starts an admin agent only while they hold qits:admin. An agent's sort never
 // changes, so it may be read ahead of the call.
 func (a API) adminLeader(ctx context.Context, id string) (string, error) {
-	p, err := leader(ctx)
+	p, err := startingLeader(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +111,7 @@ func (a API) listAdhocAgents(ctx context.Context, _ apigen.ListAdhocAgentsCall) 
 }
 
 func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentCall) (none apigen.CreateAdhocAgentAnswer, _ error) {
-	p, err := leader(ctx)
+	p, err := startingLeader(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -172,7 +211,7 @@ func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentC
 	return apigen.RemoveAdhocAgent200(v), err
 }
 
-// claimAdhocLease and reportAdhocLease are the CLI's side of a lease kept here
+// claimAdhocLease and reportAdhocLease are the CLI's side of a lease
 // (qits-5350). Who is no person is no holder either, and is refused as such.
 func (a API) claimAdhocLease(ctx context.Context, call apigen.ClaimAdhocLeaseCall) (none apigen.ClaimAdhocLeaseAnswer, _ error) {
 	b, err := calls.Body(bodies, call.Body)

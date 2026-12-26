@@ -1,0 +1,4 @@
+{
+  "message": "This qits is too old for ad-hoc workspaces. Run `qits update`, then start the agent again. Its files and conversations are still there.",
+  "code": "CLI_TOO_OLD"
+}

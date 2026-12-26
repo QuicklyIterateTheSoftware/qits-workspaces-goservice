@@ -36,7 +36,7 @@ var reapedKinds = func() map[string]bool {
 }()
 
 // Listeners are the lifecycle's durable listeners, for eventstream.Options:
-// qits-system's TargetLeaseChanged of this service's WORKSPACE and ADHOC leases and
+// qits-system's TargetLeaseChanged of this service's WORKSPACE leases and
 // every TargetLoginChanged. A handler never fails the claim: what it could
 // not apply, the reconcile applies.
 func (s *Service) Listeners() []eventstream.Listener {
@@ -46,7 +46,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 			Names:      []string{targetevents.NameTargetLeaseChanged},
 			Selects: func(f eventstream.Frame) bool {
 				e, err := targetevents.LeaseChanged(f)
-				return err == nil && e.OwnerApp == OwnerApp && ours(e.SlotType)
+				return err == nil && e.OwnerApp == OwnerApp && e.SlotType == string(leases.SlotWorkspace)
 			},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				s.onLeaseChanged(ctx, f)
@@ -68,7 +68,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 // observed as qits-system reports it.
 func (s *Service) onLeaseChanged(ctx context.Context, f eventstream.Frame) {
 	e, err := targetevents.LeaseChanged(f)
-	if err != nil || e.OwnerApp != OwnerApp || !ours(e.SlotType) {
+	if err != nil || e.OwnerApp != OwnerApp || e.SlotType != string(leases.SlotWorkspace) {
 		return
 	}
 	id := parseUUID(e.LeaseID)
@@ -77,7 +77,7 @@ func (s *Service) onLeaseChanged(ctx context.Context, f eventstream.Frame) {
 		return
 	}
 	l := leases.Lease{ID: id.String(), OwnerRef: e.OwnerRef, State: leases.LeaseState(e.State), TargetID: e.TargetID,
-		ExitCode: e.ExitCode, Detail: e.Detail, OOMKills: e.OOMKills, OOMScope: e.OOMScope, Host: e.Host}
+		ExitCode: e.ExitCode, Detail: e.Detail, OOMKills: e.OOMKills, OOMScope: e.OOMScope}
 	if s.observe(ctx, l, true) == changed {
 		s.Agents.Kick()
 	}
@@ -364,7 +364,7 @@ func (s *Service) RefreshStale(ctx context.Context) Pass {
 	s.mu.Unlock()
 	for _, l := range listed {
 		leaseID := parseUUID(l.ID)
-		if leaseID == nil || l.SlotType == leases.SlotAdhoc || l.State != leases.StateRunning || !l.ResolversStale {
+		if leaseID == nil || l.State != leases.StateRunning || !l.ResolversStale {
 			continue
 		}
 		s.mu.Lock()

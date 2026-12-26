@@ -144,11 +144,8 @@ func (s *System) create(w http.ResponseWriter, r *http.Request) {
 	}
 	spec := req.Spec
 	l := &leases.Lease{ID: uuid.NewString(), SlotType: req.SlotType, OwnerApp: lifecycle.OwnerApp, OwnerRef: req.OwnerRef,
-		ProjectID: req.ProjectID, WorkKey: req.WorkKey, Holder: req.Holder, State: leases.StateQueued, Spec: &spec,
+		ProjectID: req.ProjectID, WorkKey: req.WorkKey, State: leases.StateQueued, Spec: &spec,
 		Detail: QueuedDetail, RequestedAt: time.Now().UTC(), Generation: 1}
-	if req.SlotType == leases.SlotAdhoc {
-		l.Detail = "" // it waits for its holder, not for a target
-	}
 	s.Leases = append(s.Leases, l)
 	answer(w, 201, l)
 }

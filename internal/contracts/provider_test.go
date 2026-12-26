@@ -49,6 +49,10 @@ import (
 // adhocAPI is the ad-hoc agents' API, which only a person's own sign-in calls.
 const adhocAPI = "/workspaces/api/adhoc/"
 
+// currentCLI is the User-Agent of a CLI that may start ad-hoc agents. The CLI's published pacts state
+// none, and the start refuses a call without it as an old CLI's (CLI_TOO_OLD).
+const currentCLI = "qits/2026.1226.21308"
+
 // front is the provider's address: the address the consumers' requests go to.
 type front struct {
 	t       *testing.T
@@ -107,6 +111,9 @@ func (p *front) prepare(r *http.Request) {
 		bearer = p.projectAgent
 	case strings.HasPrefix(path, adhocAPI):
 		bearer = p.person
+		if !strings.HasPrefix(r.Header.Get("User-Agent"), "qits/") { // a pact on the refusal would state its own
+			r.Header.Set("User-Agent", currentCLI)
+		}
 	case strings.HasPrefix(path, "/workspaces/api/agents/") && strings.Contains(path, "/waits"):
 		bearer = p.agent
 	}
