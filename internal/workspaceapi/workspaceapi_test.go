@@ -300,3 +300,19 @@ func TestTheWorkspaceCapacity(t *testing.T) {
 		t.Fatalf("qits-system away: %d %s", code, body)
 	}
 }
+
+// A start no node has the space for (qits-5341) is 409 NO_SPACE_AVAILABLE over HTTP, whose message
+// begins "no space available"; nothing is queued.
+func TestAStartRefusedForSpaceIs409(t *testing.T) {
+	s := start(t, "")
+	nodes := s.env.WithNodes(t)
+	s.env.PlaceOn(t, lt.NodeNas)
+	nodes.NoSpace[lt.NodeNas] = 512
+	s.slot(t, apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil)
+	code, body := s.do(t, http.MethodPost, "/workspaces/api/workspaces/1/ensure-container", s.bearer, nil)
+	var got struct{ Code, Message string }
+	if err := json.Unmarshal(body, &got); err != nil || code != http.StatusConflict || got.Code != "NO_SPACE_AVAILABLE" ||
+		!strings.HasPrefix(got.Message, "no space available") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
