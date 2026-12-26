@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -90,6 +91,61 @@ type Lifecycle struct {
 	// AgentConfigurationPatience is how long a start waits out a qits-projects that does not answer
 	// the agent configuration (qits-5154).
 	AgentConfigurationPatience time.Duration // QITS_WORKSPACES_AGENT_CONFIGURATION_PATIENCE, 15s
+
+	// The containers nodes-control places (qits-5341). Which nodes a new placement goes to is no
+	// setting: it is the table placement_node, which the desk changes through the API.
+	//
+	// NodesURL is nodes-control's origin (QITS_WORKSPACES_NODES_URL, else https://nodes.$QITS_DOMAIN:
+	// nodes-control serves the landing host of the project nodes).
+	NodesURL string
+	// ContainerMemoryMb is the most memory a workspace container may use there, swap included
+	// (QITS_WORKSPACES_CONTAINER_MEMORY_MB, default 6144). A lease's container has MemoryLimit and
+	// MemorySwapLimit instead.
+	ContainerMemoryMb int
+	// NodeVolumes are the shared volumes a node names otherwise than the runner's defaults
+	// (QITS_WORKSPACES_NODE_VOLUMES, JSON by node name, e.g. {"buildbox": {"m2": "shared_m2"}}): where
+	// an operator set QITS_SYSTEM_RUNNER_M2_VOLUME or _PNPM_VOLUME on that node's runner. The credential
+	// volume is read from qits-system's target, and a name here wins over that too.
+	NodeVolumes map[string]NodeVolumes
+	// ContainerReconcile is how often the container watch compares the rows with nodes-control
+	// (QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL, 10s): nodes-control sends no events of containers.
+	ContainerReconcile time.Duration
+	// PrepareTimeout bounds the container that makes the shared volumes ready before a start
+	// (QITS_WORKSPACES_PREPARE_TIMEOUT, 2m).
+	PrepareTimeout time.Duration
+}
+
+// NodeVolumes are the Docker names of the shared volumes of one node; "" keeps the default.
+type NodeVolumes struct {
+	Credential string `json:"credential"`
+	M2         string `json:"m2"`
+	Pnpm       string `json:"pnpm"`
+}
+
+// dockerVolume is a Docker volume name nodes-control takes as a shared one: none of its own (nodes-).
+var dockerVolume = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`)
+
+// nodeVolumes reads QITS_WORKSPACES_NODE_VOLUMES.
+func nodeVolumes() (map[string]NodeVolumes, error) {
+	const name = "QITS_WORKSPACES_NODE_VOLUMES"
+	raw := get(name, "")
+	if raw == "" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var out map[string]NodeVolumes
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("%s: not a JSON object of nodes, each with credential, m2 or pnpm: %v", name, err)
+	}
+	for node, v := range out {
+		for _, vol := range []string{v.Credential, v.M2, v.Pnpm} {
+			if vol != "" && (!dockerVolume.MatchString(vol) || strings.HasPrefix(vol, "nodes-")) {
+				return nil, fmt.Errorf("%s: %q of the node %q is no shared Docker volume name", name, vol, node)
+			}
+		}
+	}
+	return out, nil
 }
 
 // goPrefixRule is a prefix QITS_GO_MODULE_PREFIX takes, the rule of
@@ -125,6 +181,15 @@ func loadLifecycle() (Lifecycle, error) {
 		return l, err
 	}
 	if l.ReleaseURL, err = origin("QITS_WORKSPACES_RELEASE_URL", "release", l.Domain); err != nil {
+		return l, err
+	}
+	if l.NodesURL, err = nodesOrigin(l.Domain); err != nil {
+		return l, err
+	}
+	if l.ContainerMemoryMb, err = strconv.Atoi(get("QITS_WORKSPACES_CONTAINER_MEMORY_MB", "6144")); err != nil || l.ContainerMemoryMb < 16 || l.ContainerMemoryMb > 1048576 {
+		return l, fmt.Errorf("QITS_WORKSPACES_CONTAINER_MEMORY_MB: not a number of MiB from 16 to 1048576")
+	}
+	if l.NodeVolumes, err = nodeVolumes(); err != nil {
 		return l, err
 	}
 	if !hostLabel(l.DaemonHost) {
@@ -167,6 +232,8 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.AdhocConnectTimeout, "QITS_WORKSPACES_ADHOC_CONNECT_TIMEOUT", 5 * time.Minute},
 		{&l.AdhocReportGrace, "QITS_WORKSPACES_ADHOC_REPORT_GRACE", 10 * time.Minute},
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
+		{&l.ContainerReconcile, "QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", 10 * time.Second},
+		{&l.PrepareTimeout, "QITS_WORKSPACES_PREPARE_TIMEOUT", 2 * time.Minute},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {
 			return l, err
@@ -219,6 +286,21 @@ func origin(name, app, domain string) (string, error) {
 		return "", fmt.Errorf("%s: no address, and no QITS_DOMAIN to derive one from", name)
 	}
 	return "https://" + app + ".qits." + domain, nil
+}
+
+// nodesOrigin is nodes-control's origin: QITS_WORKSPACES_NODES_URL, else
+// https://nodes.<domain>, the landing host of the project nodes, not one below qits; "" (no
+// nodes-control, every workspace on leases) with neither.
+func nodesOrigin(domain string) (string, error) {
+	const name = "QITS_WORKSPACES_NODES_URL"
+	if get(name, "") != "" {
+		return origin(name, "", domain)
+	}
+	if domain == "" {
+		// No nodes-control: every workspace is placed through a lease.
+		return "", nil
+	}
+	return "https://nodes." + domain, nil
 }
 
 func hostLabel(s string) bool {

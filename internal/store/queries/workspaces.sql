@@ -97,7 +97,12 @@ update workspace set
   oom_scope = @oom_scope,
   queued_at = @queued_at,
   recreate_requested_at = @recreate_requested_at,
-  recreate_requested_by = @recreate_requested_by
+  recreate_requested_by = @recreate_requested_by,
+  home = @home,
+  container_id = @container_id,
+  node = @node,
+  container_generation = @container_generation,
+  container_gone_at = @container_gone_at
 where id = @id;
 
 -- name: ListWorkspacesByIDs :many
@@ -164,9 +169,10 @@ select * from workspace where lease_id = @lease_id::uuid order by id limit 1 for
 select * from workspace where lease_id is not null order by id;
 
 -- name: ListLeaselessLive :many
--- ACTIVE rows that read RUNNING or PROVISIONING and name no lease (qits-1592).
+-- ACTIVE rows that read RUNNING or PROVISIONING and name no lease (qits-1592), nor a container on
+-- nodes-control, which the container watch follows (qits-5341).
 select * from workspace
-where status = 'ACTIVE' and lease_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
+where status = 'ACTIVE' and lease_id is null and container_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
 order by id;
 
 -- name: StopLeaseless :execrows
@@ -174,7 +180,7 @@ order by id;
 -- recorded a lease in between changes nothing. Answers 0 or 1.
 update workspace set runtime_status = 'STOPPED', runtime_error = @detail, queued_at = null,
   recreate_requested_at = null, recreate_requested_by = null
-where id = @id and status = 'ACTIVE' and lease_id is null
+where id = @id and status = 'ACTIVE' and lease_id is null and container_id is null
   and runtime_status in ('RUNNING', 'PROVISIONING');
 
 -- name: RecordLease :execrows
@@ -182,7 +188,7 @@ where id = @id and status = 'ACTIVE' and lease_id is null
 -- waits QUEUED. The OOM reading starts again. Only on an ACTIVE row with no lease that still holds
 -- the token the lease was asked with (qits-2979). It also says why the container has no agent
 -- configuration, null when it has one (qits-5154). A request to recreate the container (qits-5215)
--- meant the last one, so it goes. Answers 0 or 1.
+-- meant the last one, so it goes. The row is placed on leases from now on (qits-5341). Answers 0 or 1.
 update workspace set
   lease_id = @lease_id::uuid,
   target_id = @target_id,
@@ -193,10 +199,49 @@ update workspace set
   oom_scope = null,
   agent_configuration_error = @agent_configuration_error,
   recreate_requested_at = null,
-  recreate_requested_by = null
-where id = @id and status = 'ACTIVE' and lease_id is null
+  recreate_requested_by = null,
+  home = 'lease'
+where id = @id and status = 'ACTIVE' and lease_id is null and container_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
   and commissioned_token_id = @token_id::varchar;
 
 -- name: ListActiveAdhocWorkspaceIDs :many
 select id from workspace where status = 'ACTIVE' and adhoc order by id;
+
+-- name: ClaimContainerID :execrows
+-- The id a start chose for the row's container at nodes-control (qits-5341), written before the request,
+-- so a lost answer is asked again with the same id. Only on an ACTIVE row with no lease and no container
+-- id yet. Answers 0 or 1.
+update workspace set container_id = @container_id::uuid
+where id = @id and status = 'ACTIVE' and lease_id is null and container_id is null;
+
+-- name: RecordContainer :execrows
+-- A start's write once nodes-control took the request of the row's container (qits-5341): the row is
+-- placed on nodes, names the node and the generation, and is PROVISIONING until the container runs and
+-- its daemon dials home. The OOM reading starts again, as on a new lease, and so do RecordLease's other
+-- columns. Only on an ACTIVE row with no lease, that names this container and still holds the token it
+-- was requested with. Answers 0 or 1.
+update workspace set
+  home = 'nodes',
+  node = @node::text,
+  container_generation = @generation::bigint,
+  container_gone_at = null,
+  runtime_status = 'PROVISIONING',
+  runtime_error = null,
+  queued_at = null,
+  oom_kills = null,
+  oom_scope = null,
+  agent_configuration_error = @agent_configuration_error,
+  recreate_requested_at = null,
+  recreate_requested_by = null
+where id = @id and status = 'ACTIVE' and lease_id is null and container_id = @container_id::uuid
+  and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
+  and commissioned_token_id = @token_id::varchar;
+
+-- name: ListWorkspacesWithContainer :many
+-- Every row that names a container at nodes-control, whatever its status: what the container watch
+-- compares (qits-5341).
+select * from workspace where container_id is not null order by id;
+
+-- name: LockWorkspaceByContainer :one
+select * from workspace where container_id = @container_id::uuid for update;

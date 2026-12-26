@@ -204,7 +204,13 @@ func (s *Service) placeQueued(ctx context.Context) {
 				slot = s.stoppedSlotFor(ctx, agent)
 			}
 			if slot == nil {
-				waiting, err = s.q.CountWaitingForTarget(ctx)
+				// A workspace placed through nodes-control never waits QUEUED for a slot: it starts, or stays
+				// STOPPED with "no space available" and is tried again on a later pass (qits-5341).
+				if s.placesOnNodes(ctx) {
+					waiting, err = 0, nil
+				} else {
+					waiting, err = s.q.CountWaitingForTarget(ctx)
+				}
 				if err == nil && waiting == 0 {
 					w, err := s.Lifecycle.CreateSlot(ctx, agent.Repository().Key())
 					if err != nil {
@@ -645,4 +651,10 @@ func (s *Service) activitySweep(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// placesOnNodes tells whether a new workspace is placed through nodes-control now (qits-5341).
+func (s *Service) placesOnNodes(ctx context.Context) bool {
+	n, ok := s.Lifecycle.(interface{ PlacesOnNodes(context.Context) bool })
+	return ok && n.PlacesOnNodes(ctx)
 }

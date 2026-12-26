@@ -48,3 +48,13 @@ func (a API) RecreateWorkspaceContainer(ctx context.Context, call apigen.Recreat
 func (a API) StopWorkspaceContainer(ctx context.Context, call apigen.StopWorkspaceContainerCall) (apigen.StopWorkspaceContainerAnswer, error) {
 	return calls.Refusals[apigen.StopWorkspaceContainerAnswer]{403: apigen.StopWorkspaceContainer403, 404: apigen.StopWorkspaceContainer404, 409: apigen.StopWorkspaceContainer409, 504: apigen.StopWorkspaceContainer504}.Of(a.stopWorkspaceContainer(ctx, call))
 }
+
+// ListPlacementNodes answers GET /workspaces/api/placement-nodes.
+func (a API) ListPlacementNodes(ctx context.Context, call apigen.ListPlacementNodesCall) (apigen.ListPlacementNodesAnswer, error) {
+	return calls.Refusals[apigen.ListPlacementNodesAnswer]{}.Of(a.listPlacementNodes(ctx, call))
+}
+
+// PutPlacementNodes answers PUT /workspaces/api/placement-nodes.
+func (a API) PutPlacementNodes(ctx context.Context, call apigen.PutPlacementNodesCall) (apigen.PutPlacementNodesAnswer, error) {
+	return calls.Refusals[apigen.PutPlacementNodesAnswer]{400: apigen.PutPlacementNodes400, 403: apigen.PutPlacementNodes403, 409: apigen.PutPlacementNodes409, 413: apigen.PutPlacementNodes413}.Of(a.putPlacementNodes(ctx, call))
+}

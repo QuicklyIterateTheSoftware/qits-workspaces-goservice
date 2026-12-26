@@ -1,0 +1,301 @@
+package contracts_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
+	nodescontrolgm "qits.wohlben.eu/qits-workspaces-goservice/internal/contracts/foreign/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+)
+
+// The client site of every call to nodes-control, as the call guard names it.
+const nodesClient = "internal/nodescontrol.Client.do"
+
+// stateBearer is a provider state's Authorization value as the client's token source.
+type stateBearer string
+
+func (b stateBearer) Token(context.Context) (string, error) {
+	return strings.TrimPrefix(string(b), "Bearer "), nil
+}
+
+func nodesOf(base string, op contracts.Operation) *nodescontrol.Client {
+	return nodescontrol.New(base, stateBearer(op.Params["authorization"]))
+}
+
+// workspaceRequest is a workspace container's request as the lifecycle makes it (containerRequest in
+// internal/lifecycle/nodes.go), pinned to node unless it is "": the provider's states answer by the
+// container, and only the shape is this service's promise. 2048 MiB, as the states record, so a node
+// with Docker has the room.
+func workspaceRequest(node string) nodescontrol.Request {
+	return nodescontrol.Request{
+		Consumer: lifecycle.Consumer, Reference: "ws-1", MemoryMb: 2048, Node: node,
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", User: "1000",
+		Environment: map[string]string{"CLAUDE_CONFIG_DIR": "/claude-home/.claude", "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"},
+		Secrets:     map[string]string{"QITS_TOKEN": "qits_tok_contract"},
+		Restart:     &nodescontrol.Restart{Policy: "no"}, Init: true, SharedMemoryMb: 1024,
+		Volumes: []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
+		SharedVolumes: []nodescontrol.Mount{
+			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
+			{Name: "qits-system-runner-m2-00000000", Path: "/caches/m2"},
+			{Name: "qits-system-runner-pnpm-00000000", Path: "/caches/pnpm"},
+			{Name: "qits-system-runner-node-git-00000000", Path: "/run/qits-node", ReadOnly: true},
+			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/claude-home/.claude/projects", Subpath: ".claude/projects"},
+		},
+	}
+}
+
+// prepareRequest is the preparation container before a start (prepareRequest in nodes.go).
+func prepareRequest(node string) nodescontrol.Request {
+	return nodescontrol.Request{
+		Consumer: lifecycle.Consumer, Reference: "ws-1 preparation", MemoryMb: 512, Node: node,
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", Entrypoint: []string{"bash"},
+		Command: []string{"-c", "set -u", "qits-prepare", ".claude/projects"}, User: "1000",
+		Environment: map[string]string{"HOME": "/claude-home", "CLAUDE_CONFIG_DIR": "/claude-home/.claude"},
+		Restart:     &nodescontrol.Restart{Policy: "no"},
+		SharedVolumes: []nodescontrol.Mount{
+			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
+			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/workspace"},
+		},
+	}
+}
+
+// What the lifecycle reads of a container, and of a refusal.
+var (
+	containerReads = []string{"id", "node.target", "generation", "wanted", "state", "exitCode", "outOfMemory", "problem", "stateSince", "requestedAt"}
+	problemReads   = []string{"code", "message"}
+)
+
+// nodesControlPact is the lifecycle's calls to nodes-control (qits-5341), from the copy of its golden
+// masters (foreign/nodescontrol): the workspace containers, the nodes they may go to and their memory.
+func nodesControlPact(t *testing.T) contracts.ConsumerPact {
+	var (
+		start     = contracts.OnOperation("ensureWorkspaceContainer")
+		stop      = contracts.OnOperation("stopWorkspaceContainer")
+		giveUp    = contracts.OnOperation("deleteWorkspaceContainer")
+		setNodes  = contracts.OnOperation("putPlacementNodes")
+		watch     = contracts.OnSchedule("Lifecycle.ReconcileContainers")
+		auth      = map[string]string{"Authorization": "{authorization}"}
+		marshaled = func(r nodescontrol.Request) []byte {
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+	)
+	// put asks for a container with request: the path names the container id param, and wantErr the
+	// refusal's code ("" for a success).
+	put := func(state, variant, param string, request nodescontrol.Request, wantErr string) contracts.GoldenRow {
+		reads, exact := containerReads, []string{"state"}
+		if wantErr != "" {
+			reads, exact = problemReads, []string{"code"}
+		}
+		return contracts.GoldenRow{Trigger: start, State: state, OperationID: "putContainer", Variant: variant, Client: nodesClient,
+			RequestHeaders: auth, Body: marshaled(request), BodyType: "application/json", Consumes: reads, Exact: exact,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, _, err := nodesOf(base, op).PutContainer(ctx, op.Params[param], request)
+				return expect(err, wantErr, func() error {
+					if c.ID != op.Params[param] || c.Node.Target == "" || c.Generation < 1 {
+						return fmt.Errorf("the container reads %+v", c)
+					}
+					return nil
+				})
+			}}
+	}
+	// get reads one container in a state, whose state it must read as want.
+	get := func(trigger contracts.Trigger, state, variant, want string) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "getContainer", Variant: variant, Client: nodesClient,
+			RequestHeaders: auth, Consumes: containerReads, Exact: []string{"state"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, found, err := nodesOf(base, op).GetContainer(ctx, op.Params["container"])
+				if err == nil && (!found || c.State != want) {
+					err = fmt.Errorf("the container reads %v %+v, want the state %s", found, c, want)
+				}
+				return err
+			}}
+	}
+	// verb is a POST start or stop, or the DELETE, refused with wantErr unless it is "".
+	verb := func(trigger contracts.Trigger, state, variant, operation, wantErr string) contracts.GoldenRow {
+		var reads, exact []string
+		switch {
+		case wantErr != "", strings.HasPrefix(state, "no such"):
+			// An unknown container is told by its code, which a give-up reads as done.
+			reads, exact = problemReads, []string{"code"}
+		case operation != "giveUpContainer":
+			reads, exact = containerReads, []string{"state"}
+		}
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: operation, Variant: variant, Client: nodesClient,
+			RequestHeaders: auth, Consumes: reads, Exact: exact,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, id := nodesOf(base, op), op.Params["container"]
+				var err error
+				switch operation {
+				case "startContainer":
+					_, err = c.StartContainer(ctx, id)
+				case "stopContainer":
+					_, err = c.StopContainer(ctx, id)
+				default:
+					var found bool
+					found, err = c.GiveUpContainer(ctx, id)
+					if err == nil && !found && wantErr == "" && !strings.HasPrefix(state, "no such") {
+						err = fmt.Errorf("the give-up of %s was answered as unknown", id)
+					}
+					if err == nil && found && strings.HasPrefix(state, "no such") {
+						err = fmt.Errorf("the give-up of an unknown container was answered as found")
+					}
+				}
+				return expect(err, wantErr, func() error { return nil })
+			}}
+	}
+	const (
+		running      = "a running container, asked by an admin"
+		stopped      = "a stopped container, asked by an admin"
+		ended        = "a container that ended by itself, asked by an admin"
+		failed       = "a container that failed, asked by an admin"
+		unheard      = "a container that its node has not heard of, asked by an admin"
+		givenUp      = "a container that was given up, asked by an admin"
+		awayRunning  = "a running container on a node that is away, asked by an admin"
+		awayStopped  = "a stopped container on a node that is away, asked by an admin"
+		fullRunning  = "a running container on a node without free memory, asked by an admin"
+		fullStopped  = "a stopped container on a node without free memory, asked by an admin"
+		noSuch       = "no such container, asked by an admin"
+		withDocker   = "a node with Docker, asked by an admin"
+		someNodes    = "nodes, asked by an admin"
+		noNodes      = "no nodes, asked by an admin"
+		theResources = "the resources of nodes, asked by an agent of the platform"
+		logs         = "a running container whose node answers for its logs, asked by an admin"
+	)
+	listNodes := func(trigger contracts.Trigger, state, variant string, want int) contracts.GoldenRow {
+		reads := []string{"$[*].id", "$[*].target", "$[*].capabilities.docker"}
+		if want == 0 {
+			reads = []string{"$"}
+		}
+		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "listNodes", Variant: variant, Client: nodesClient,
+			RequestHeaders: auth, Consumes: reads,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				nodes, err := nodesOf(base, op).ListNodes(ctx)
+				if err == nil && (len(nodes) != want || want > 0 && (nodes[0].ID == "" || nodes[0].Target == "")) {
+					err = fmt.Errorf("the nodes read %+v, want %d", nodes, want)
+				}
+				return err
+			}}
+	}
+	return nodesControl(t).Pact(t, "qits-workspaces-goservice", nil,
+		// A start: the preparation container and the workspace's, on a node or refused by it.
+		put(withDocker, "(the preparation container)", "container", prepareRequest("laptop"), ""),
+		put(withDocker, "(a new workspace container, pinned)", "container", workspaceRequest("laptop"), ""),
+		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
+		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
+		put(awayStopped, "(its node is away)", "container", workspaceRequest(""), nodescontrol.CodeNodeUnfit),
+		put(givenUp, "(given up behind the workspace's back)", "container", workspaceRequest(""), nodescontrol.CodeEnded),
+		get(start, unheard, "(the preparation container, waiting)", nodescontrol.StateWaiting),
+		get(start, ended, "(the preparation container, ended)", nodescontrol.StateExited),
+		get(start, failed, "(the preparation container, failed)", nodescontrol.StateFailed),
+		contracts.GoldenRow{Trigger: start, State: logs, OperationID: "getContainerLogs", Variant: "(the preparation container's last lines)", Client: nodesClient,
+			RequestHeaders: auth, Query: map[string]string{"limit": "1000"}, Consumes: []string{"lines[].text"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				page, err := nodesOf(base, op).Logs(ctx, op.Params["container"], 1000)
+				if err == nil && (len(page.Lines) == 0 || page.Lines[0].Text == "") {
+					err = fmt.Errorf("the logs read %+v", page)
+				}
+				return err
+			}},
+		verb(start, noSuch, "(the preparation container, already gone)", "giveUpContainer", ""),
+		listNodes(start, someNodes, "(the candidates)", 3),
+		listNodes(setNodes, someNodes, "(the names the list may hold)", 3),
+		listNodes(setNodes, noNodes, "(no node to list)", 0),
+		contracts.GoldenRow{Trigger: start, State: theResources, OperationID: "listNodeResources", Variant: "(every node: the freest first)", Client: nodesClient,
+			RequestHeaders: auth, Consumes: []string{"$[*].nodeId", "$[*].target", "$[*].memory.availableBytes"},
+			// A node whose report is out of date has no memory to tell: each element as it is.
+			KeepsElements: []string{"$"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				res, err := nodesOf(base, op).ListResources(ctx)
+				if err == nil && (len(res) == 0 || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0) {
+					err = fmt.Errorf("the resources read %+v", res)
+				}
+				return err
+			}},
+		// Stop and give up.
+		verb(stop, running, "(a running container)", "stopContainer", ""),
+		verb(stop, awayRunning, "(on a node that is away)", "stopContainer", ""),
+		verb(stop, noSuch, "(nodes-control does not know it)", "stopContainer", nodescontrol.CodeUnknownContainer),
+		verb(stop, givenUp, "(given up already)", "stopContainer", nodescontrol.CodeEnded),
+		verb(giveUp, running, "(a running container)", "giveUpContainer", ""),
+		verb(giveUp, unheard, "(one its node never heard of)", "giveUpContainer", ""),
+		verb(giveUp, awayRunning, "(on a node that is away)", "giveUpContainer", ""),
+		verb(giveUp, noSuch, "(nodes-control does not know it)", "giveUpContainer", ""),
+		// The watch: the list, a container confirmed missing, and a start of one that went.
+		contracts.GoldenRow{Trigger: watch, State: running, OperationID: "listContainers", Variant: "(this service's containers)", Client: nodesClient,
+			RequestHeaders: auth, Query: map[string]string{"consumer": lifecycle.Consumer},
+			Consumes: []string{"$[*].id", "$[*].consumer", "$[*].node.target", "$[*].generation", "$[*].wanted", "$[*].state",
+				"$[*].exitCode", "$[*].outOfMemory", "$[*].problem", "$[*].requestedAt"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				list, err := nodesOf(base, op).ListContainers(ctx, lifecycle.Consumer)
+				if err == nil && (len(list) != 1 || list[0].ID != op.Params["container"] || list[0].State != nodescontrol.StateRunning) {
+					err = fmt.Errorf("the containers read %+v", list)
+				}
+				return err
+			}},
+		get(watch, running, "(running)", nodescontrol.StateRunning),
+		get(watch, stopped, "(stopped)", nodescontrol.StateStopped),
+		get(watch, awayRunning, "(its node is away)", nodescontrol.StateNodeAway),
+		contracts.GoldenRow{Trigger: watch, State: noSuch, OperationID: "getContainer", Variant: "(missing)", Client: nodesClient,
+			RequestHeaders: auth, Consumes: problemReads, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, found, err := nodesOf(base, op).GetContainer(ctx, op.Params["container"])
+				if err == nil && found {
+					err = fmt.Errorf("an unknown container was found")
+				}
+				return err
+			}},
+		verb(watch, ended, "(gone: started once more)", "startContainer", ""),
+		verb(watch, stopped, "(gone: started once more, stopped)", "startContainer", ""),
+		verb(watch, fullStopped, "(gone: no node has the memory now)", "startContainer", nodescontrol.CodeNoSpace),
+		verb(watch, noSuch, "(gone: nodes-control does not know it)", "startContainer", nodescontrol.CodeUnknownContainer),
+	)
+}
+
+// nodesControl are nodes-control's golden masters, the committed copy.
+func nodesControl(t *testing.T) *contracts.GoldenMasters {
+	return contracts.MustReadGoldenMasters(t, nodescontrolgm.FS, "nodes-control-goservice")
+}
+
+// expect is nil when err is the refusal with code want, or when want is "" and err is nil and ok is.
+func expect(err error, want string, ok func() error) error {
+	switch {
+	case want == "" && err != nil:
+		return err
+	case want == "":
+		return ok()
+	case err == nil:
+		return fmt.Errorf("the call succeeded, want the refusal %s", want)
+	case !nodescontrol.Is(err, want):
+		return fmt.Errorf("the call failed with %v, want the refusal %s", err, want)
+	}
+	return nil
+}
+
+// credentialVolumesPact is the credential volume of each target, read from qits-system's target list
+// (qits-5341): its own client, since the leases library's targets carry no credentialVolume.
+func credentialVolumesPact(t *testing.T) contracts.ConsumerPact {
+	system := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
+	return system.Pact(t, "qits-workspaces-goservice", nil, contracts.GoldenRow{
+		Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a declared target", OperationID: "listTargets",
+		Variant: "(the credential volumes)", Client: "internal/lifecycle.TargetVolumeClient.CredentialVolumes",
+		Consumes: []string{"$[*].id", "$[*].credentialVolume"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			got, err := (&lifecycle.TargetVolumeClient{URL: base, HTTP: http.DefaultClient}).CredentialVolumes(ctx)
+			if err == nil && got[op.Params["targetId"]] == "" {
+				err = fmt.Errorf("the credential volumes read %v", got)
+			}
+			return err
+		},
+	})
+}

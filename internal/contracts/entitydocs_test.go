@@ -63,6 +63,8 @@ var entityDocs = entitydocs.Options{
 			"listWorkspaceAgents", "renewAgentToken", "restartAgent", "stopAgent").Through(agents.Agent{}, agents.Attention{}, agents.WaitView{}, waits.View{},
 			waits.ProjectAgentView{}),
 		"agent_prompt_draft": entitydocs.Domain("getAgentPromptDraft", "saveAgentPromptDraft").Through(sessionapi.DraftView{}),
+		// The nodes new workspaces are placed on through nodes-control (qits-5341).
+		"placement_node": entitydocs.Domain("listPlacementNodes", "putPlacementNodes").Through(apigen.PlacementNodes{}),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
 		"transcript_usage_message": entitydocs.Technical("The assistant messages already counted " +
