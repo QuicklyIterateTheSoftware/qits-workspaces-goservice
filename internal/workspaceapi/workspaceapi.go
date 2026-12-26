@@ -224,7 +224,8 @@ func (a API) listPlacementNodes(ctx context.Context, _ apigen.ListPlacementNodes
 	return apigen.ListPlacementNodes200(placementNodes(list)), nil
 }
 
-var placementBodies = calls.Bodies{None: "The request body is missing: it names the placement nodes.", Invalid: func(err error) string {
+// placementBodies: a body without nodes, or none, empties the list (workspaces placement-nodes clear).
+var placementBodies = calls.Bodies{Invalid: func(err error) string {
 	return "The request body is no list of placement nodes: " + calls.Cut(err.Error(), 200)
 }}
 

@@ -189,8 +189,13 @@ var stateSetups = map[string]stateSetup{
 	"an-adhoc-lease-claimed-by-another-installation": seed(func(t testing.TB, b *backend) {
 		b.keptLease(t, leases.StateGranted, "another-installation")
 	}),
-	"no-adhoc-lease-with-that-id":        seed(func(testing.TB, *backend) {}),
-	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
+	"no-adhoc-lease-with-that-id":  seed(func(testing.TB, *backend) {}),
+	"a-configured-workspace-image": seed(func(testing.TB, *backend) {}),
+	// Where new workspaces are placed (qits-5341): nodes-control has lab and nas, and both are listed.
+	"two-placement-nodes": seed(func(t testing.TB, b *backend) {
+		b.life.WithNodes(t)
+		b.life.PlaceOn(t, lt.NodeLab, lt.NodeNas)
+	}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),

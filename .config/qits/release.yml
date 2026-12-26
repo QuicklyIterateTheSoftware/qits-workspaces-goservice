@@ -44,3 +44,5 @@ contracts:
     qits-githost-goservice: { packages: [maven] }
     qits-workspace-daemon: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
+    # The workspace containers on nodes (qits-5341): project nodes, verified in its own release.
+    nodes-control-goservice: { packages: [maven] }

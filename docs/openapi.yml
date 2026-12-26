@@ -1275,13 +1275,12 @@ components:
             $ref: "#/components/schemas/PlacementNode"
     PlacementNodesRequest:
       type: object
-      required: [nodes]
       properties:
         nodes:
           type: array
           maxItems: 64
           description: "The nodes new workspace placements go to, by their targets' names, in the order they are tried; or *
-            alone for every node. Empty sends every new placement back to leases."
+            alone for every node. Empty or left out sends every new placement back to leases."
           items:
             type: string
             maxLength: 255
@@ -5709,21 +5708,32 @@ paths:
         on a node before stay there until their placement is given up or they end."
       operationId: putPlacementNodes
       x-qits-action:
-        version: 2
+      - version: 1
         command: workspaces placement-nodes set
         summary: "Set the nodes new workspace containers are placed on through nodes-control, in the order they are
-          tried, or * for every node. An empty list sends every new workspace back to leases."
+          tried, or * for every node."
         notes:
         - "The names are those of `qits nodes list`. A name nodes-control does not know is refused (HTTP 400)."
-        - "`qits workspaces placement-nodes set ''` empties the list: the way back to leases."
+        - "`qits workspaces placement-nodes clear` empties the list: the way back to leases."
         - It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk). qits:agent alone is
           refused (HTTP 403) by design.
         examples:
         - qits workspaces placement-nodes set ws-proof
         - qits workspaces placement-nodes set ws-proof,ubuntu-16gb-fsn1-1
-        - qits workspaces placement-nodes set ''
+        - "qits workspaces placement-nodes set '*'"
         args:
-          body.nodes: { position: 1, label: nodes, required: true, blank: true, completes: nodes list }
+          body.nodes: { position: 1, label: nodes, required: true, completes: nodes list }
+        output:
+          rows: nodes
+          columns: [position, name, addedAt, addedBy]
+      - version: 1
+        command: workspaces placement-nodes clear
+        summary: "Empty the list of placement nodes: every new workspace gets a lease of qits-system again. Workspaces
+          placed on a node stay there until their placement is given up or they end."
+        notes:
+        - It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk).
+        examples:
+        - qits workspaces placement-nodes clear
         output:
           rows: nodes
           columns: [position, name, addedAt, addedBy]

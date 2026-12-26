@@ -1439,8 +1439,9 @@ type PlacementNodes struct {
 // PlacementNodesRequest is the document's schema.
 type PlacementNodesRequest struct {
 	// The nodes new workspace placements go to, by their targets' names, in the order they are
-	// tried; or * alone for every node. Empty sends every new placement back to leases.
-	Nodes []string `json:"nodes"`
+	// tried; or * alone for every node. Empty or left out sends every new placement back to
+	// leases.
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 // LaunchPins is the document's schema.
