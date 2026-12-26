@@ -368,6 +368,14 @@ is unchanged and stays the default.
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the
   same.
+- **A start that waits** (qits-5432, `internal/lifecycle/waitingstarts.go`). A container that was given up
+  counts for its whole memory until its node has ended it. So a **recreate**, and a start right after a
+  delete, answers at once and waits until the old container has ended, or 2 minutes; then it is tried with
+  the memory counted as ever. While it waits the row is STOPPED with `queuedAt` set, and `runtimeError`
+  says for what. Refused for room, it goes on waiting and is tried again at most once a minute; any other
+  failure is that of an ordinary start. A stop, a delete or a discard ends the wait. It is on the row
+  alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
+  refused at once.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED, failed
   FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container

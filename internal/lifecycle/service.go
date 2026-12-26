@@ -115,6 +115,11 @@ type Service struct {
 	logins         *Logins
 	// expectedContainers are the containers a start of this process requested, whose daemon it waits for.
 	expectedContainers map[string]bool
+	// waiting are the processes that narrate a start that waits (waitingstarts.go), by row; retryWaiting is
+	// when such a start is tried again, saidWaiting when its row says anew why it waits. wake runs the pass.
+	waiting                   map[int64]*Process
+	retryWaiting, saidWaiting map[int64]time.Time
+	wake                      chan struct{}
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -151,6 +156,9 @@ func New(s *Service) *Service {
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
 	s.expectedContainers = map[string]bool{}
+	s.waiting = map[int64]*Process{}
+	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
+	s.wake = make(chan struct{}, 1)
 	return s
 }
 
@@ -447,11 +455,15 @@ func (s *Service) createSlot(ctx context.Context, repositoryID, kind string, ins
 }
 
 // Start starts the row's container (ensure-container) and answers the id of
-// the technical process narrating it, or of the start it joined.
+// the technical process narrating it, or of the start it joined. While the
+// row's old container is still ending on its node the start waits (qits-5432).
 func (s *Service) Start(ctx context.Context, id int64) (string, error) {
 	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return "", err
+	}
+	if p, waits, err := s.waitForOld(ctx, row); waits || err != nil {
+		return p, err
 	}
 	return s.beginStart(ctx, row, true)
 }
@@ -493,8 +505,11 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		return "", err
 	}
 	// A token still there with no lease is a dead start's, or one of a start this one overtakes.
-	if err := s.decommission(ctx, row.ID); err != nil {
-		return "", err
+	// A waiting start overtakes none: of two that try it at once, the first to store its token goes on.
+	if !waitsToStart(row) {
+		if err := s.decommission(ctx, row.ID); err != nil {
+			return "", err
+		}
 	}
 	tokenID, found, err := s.mintLeaseToken(ctx, row)
 	if err != nil {
@@ -560,7 +575,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	var process *Process
 	if narrate {
-		process = s.Processes.Begin(row.ID)
+		process = s.beginProcess(row.ID)
 		process.OpenSegment(segQueued)
 		process.AppendLine(segQueued, "Asking for a workspace slot.")
 		if unconfigured != "" {
@@ -680,7 +695,7 @@ func (s *Service) leaveAlone(row store.Workspace, found startFound, why string, 
 		if theirs != nil {
 			return theirs.ID, nil
 		}
-		process = s.Processes.Begin(row.ID)
+		process = s.beginProcess(row.ID)
 	}
 	process.CompleteNoOp(segQueued, "The workspace was started or stopped meanwhile — nothing to start.")
 	return process.ID, nil
@@ -703,7 +718,7 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, toke
 		if !narrate {
 			return "", nil
 		}
-		process = s.Processes.Begin(row.ID)
+		process = s.beginProcess(row.ID)
 	}
 	process.OpenSegment(segContainer)
 	process.AppendLine(segContainer, why)
@@ -734,7 +749,8 @@ func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string
 }
 
 // endStartTo is endStart that writes the row's runtime status to, FAILED or STOPPED, or keeps it
-// with "". A row written STOPPED takes why as its runtime error whatever it read before.
+// with "". A row written STOPPED takes why as its runtime error whatever it read before, and a start
+// that waited goes on waiting (qits-5432).
 func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to string) (startFound, error) {
 	if ctx.Err() != nil {
 		to = ""
@@ -765,7 +781,10 @@ func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to 
 			clearToken(&w)
 		}
 		if to != "" {
-			w.RuntimeStatus, w.QueuedAt = to, nil
+			if fail || !waitsToStart(w) {
+				w.QueuedAt = nil
+			}
+			w.RuntimeStatus = to
 		}
 		// A row FAILED before keeps its own reason: the agents read it.
 		if to != "" || was != apigen.WorkspaceRuntimeStatusFailed.String() {
@@ -815,7 +834,8 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) (stri
 		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		if w.LeaseID != nil || w.CommissionedTokenID != nil {
+		// A waiting start whose row does not wait any more was stopped, or deleted, meanwhile.
+		if w.LeaseID != nil || w.CommissionedTokenID != nil || waitsToStart(row) && !waitsToStart(w) {
 			found = startOvertaken
 			return nil
 		}
@@ -986,6 +1006,9 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 				return nil
 			}
 			was = w.RuntimeStatus
+			if waitsToStart(w) {
+				w.RuntimeError = nil // it said why its start waits
+			}
 			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 			clearRecreate(&w)
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
@@ -1012,15 +1035,17 @@ func (s *Service) Delete(ctx context.Context, id int64, by string) error {
 	if err != nil {
 		return err
 	}
-	return s.deleteOnTarget(ctx, row, reason("delete-container", by))
+	return s.deleteOnTarget(ctx, row, reason("delete-container", by), false)
 }
 
-func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string) error {
+// deleteOnTarget is Delete of the row. With restart, a next start on a node waits from the same write on
+// (qits-5432), so that a restart of this service between the two does not lose it.
+func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string, restart bool) error {
 	const verb = "delete its container"
 	s.beforeEnd(ctx, row)
 	if row.LeaseID == nil && row.ContainerID != nil {
 		// On nodes, deleting the container is giving its placement up (qits-5341).
-		return s.giveUp(ctx, row, why)
+		return s.giveUp(ctx, row, why, restart)
 	}
 	if err := s.retirePreviousLease(ctx, row.ID, verb, why); err != nil {
 		return err
@@ -1031,6 +1056,8 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		}
 		return unavailable(row.ID, verb, refusalText(err))
 	}
+	restart = restart && s.PlacesOnNodes(ctx)
+	var token string
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1046,6 +1073,11 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		// Its volume is gone, so nothing holds it on leases: its next start chooses its home (qits-5341).
 		w.Home = nil
 		clearRecreate(&w)
+		if restart {
+			// Here, since the waiting start may store its own token right after.
+			token = clearToken(&w)
+			s.setWaiting(&w, nil, waitingFor(""))
+		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})
@@ -1053,7 +1085,11 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		return err
 	}
 	s.abandonStart(row.ID, "The container was deleted.", true)
-	_ = s.decommission(ctx, row.ID)
+	if restart {
+		s.Tokens.Delete(ctx, token)
+	} else {
+		_ = s.decommission(ctx, row.ID)
+	}
 	s.changedHint(row.Repository().Key(), row.ID)
 	return nil
 }
@@ -1068,7 +1104,10 @@ type Recreation struct {
 
 // Recreate recreates the row's container (recreate-container): refused with
 // 400 while an agent on it could lose work, then deleted and started afresh
-// with a new lease on any target.
+// with a new lease on any target. On nodes-control the start waits until the
+// old container has ended (qits-5432): the answer does not, and the row is
+// STOPPED and says so. While a start waits there is no container to replace, so
+// another recreate joins it.
 //
 // A project agent that asks for its own workspace is always in a turn, so for
 // it the request is only recorded (qits-5215), and the agent scheduler
@@ -1079,6 +1118,9 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 	row, err := s.requireOnNode(ctx, id)
 	if err != nil {
 		return Recreation{}, err
+	}
+	if waitsToStart(row) {
+		return Recreation{ProcessID: s.joinWaiting(row)}, nil
 	}
 	later, err := s.isProjectAgentOf(ctx, subject, id)
 	if err != nil {
@@ -1091,12 +1133,15 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 		at, err := s.requestRecreate(ctx, id, by)
 		return Recreation{RequestedAt: at}, err
 	}
-	if err := s.deleteOnTarget(ctx, row, reason("recreate", by)); err != nil {
+	if err := s.deleteOnTarget(ctx, row, reason("recreate", by), true); err != nil {
 		return Recreation{}, err
 	}
 	fresh, err := s.requireActive(ctx, id)
 	if err != nil {
 		return Recreation{}, err
+	}
+	if waitsToStart(fresh) {
+		return Recreation{ProcessID: s.joinWaiting(fresh)}, nil
 	}
 	p, err := s.beginStart(ctx, fresh, true)
 	return Recreation{ProcessID: p}, err
@@ -1265,9 +1310,13 @@ func (s *Service) abandonStart(rowID int64, message string, forgetProvision bool
 	s.mu.Lock()
 	p := s.starts[rowID]
 	delete(s.starts, rowID)
+	waiting := s.waiting[rowID]
+	delete(s.waiting, rowID)
 	s.mu.Unlock()
-	if p != nil {
-		p.FailProvision(message)
+	for _, p := range []*Process{p, waiting} {
+		if p != nil {
+			p.FailProvision(message)
+		}
 	}
 	s.Agents.Unqueued(rowID, message)
 }

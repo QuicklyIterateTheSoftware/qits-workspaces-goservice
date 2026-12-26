@@ -265,6 +265,11 @@ func (s *Service) Run(ctx context.Context) {
 	every(s.Settings.LeaseReconcile, s.ReconcileLeases)
 	if s.Containers != nil && s.Settings.ContainerReconcile > 0 {
 		every(s.Settings.ContainerReconcile, s.ReconcileContainers)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runWaiting(ctx)
+		}()
 	}
 	every(s.Settings.LoginReconcile, s.ReconcileLogins)
 	every(s.Settings.ResolverRefresh, func(ctx context.Context) { s.RefreshStale(ctx) })

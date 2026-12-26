@@ -162,7 +162,10 @@ func TestPhases(t *testing.T) {
 
 	is("slot gone", phaseOf(running(), nil, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, nil)
 	is("daemon not connected", phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusRunning.String(), nil), false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, nil)
-	if r := phaseOf(running(), slot(apigen.WorkspaceRuntimeStatusStopped.String(), nil), false, false, nil); r.phase != nil {
+	stopped := slot(apigen.WorkspaceRuntimeStatusStopped.String(), ptr("no space available"))
+	is("a start of its stopped workspace waits", phaseOf(running(), stopped, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, ptr("no space available"))
+	stopped.QueuedAt = nil
+	if r := phaseOf(running(), stopped, false, false, nil); r.phase != nil {
 		t.Errorf("an agent whose workspace stopped under it has a phase: %v", deref(r.phase))
 	}
 	turn := running()
