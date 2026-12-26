@@ -32,7 +32,7 @@ func TestEveryPublishedNameDeclaresAKeep(t *testing.T) {
 			switch n := n.(type) {
 			case *ast.ValueSpec:
 				for i, id := range n.Names {
-					if i < len(n.Values) {
+					if i < len(n.Values) && id.IsExported() { // as every event name is
 						if lit, ok := n.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 							consts[id.Name], _ = strconv.Unquote(lit.Value)
 						}
