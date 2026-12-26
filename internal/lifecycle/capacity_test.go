@@ -87,11 +87,11 @@ func TestCapacityCountsAPlacementNodeInsteadOfItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 1+1 8704 " {
+	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 4+1 8704 " {
 		t.Fatal(got)
 	}
 	// While nodes are listed a new workspace goes only to a node: the lease target's room is no part of the sum.
-	if c.Held != 2 || c.Grantable != 1 || c.Queued != 1 {
+	if c.Held != 5 || c.Grantable != 1 || c.Queued != 1 {
 		t.Fatalf("%+v", c)
 	}
 
@@ -101,7 +101,7 @@ func TestCapacityCountsAPlacementNodeInsteadOfItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 1+0 4608 node nas has 4608 MiB free, and a workspace takes 6144 MiB" || c.Grantable != 0 {
+	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 4+0 4608 node nas has 4608 MiB free, and a workspace takes 6144 MiB" || c.Grantable != 0 {
 		t.Fatal(got, c.Grantable)
 	}
 
@@ -113,6 +113,34 @@ func TestCapacityCountsAPlacementNodeInsteadOfItsTarget(t *testing.T) {
 	}
 	if c.Held != 1 || c.Grantable != 0 || !strings.HasPrefix(targets(c), "qits-system/lease 0+0 - qits-system's WORKSPACE capacity could not be read: ") {
 		t.Fatalf("%+v\n%s", c, targets(c))
+	}
+}
+
+// A listed node's row is held by every workspace of this service running there: its node containers
+// and the leases of the target it replaces (qits-system's held, else this service's own live lease rows).
+func TestCapacityHeldOfAListedNodeCountsItsLeaseWorkspaces(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas}}
+	e.System.Capacity = leases.Capacity{Held: 2, Grantable: 1, Targets: []leases.TargetCapacity{{Name: lt.NodeNas, Held: 2, Grantable: 1}}}
+	leaseOn(t, e, lt.NodeNasID)
+	leaseOn(t, e, lt.NodeNasID)
+	e.Nodes.Add(nodescontrol.Container{ID: "c1", Consumer: lifecycle.Consumer, Reference: ref("ws-1"), Node: nodescontrol.NodeRef{Target: lt.NodeNas},
+		MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning})
+	row := func() (lifecycle.Capacity, lifecycle.TargetCapacity) {
+		t.Helper()
+		c, err := e.Service.Capacity(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, c.Targets[len(c.Targets)-1]
+	}
+	if c, r := row(); r.Name != lt.NodeNas || r.Held != 3 || c.Held != 3 {
+		t.Fatalf("%+v %s", c, targets(c))
+	}
+	// qits-system away: this service's own two live lease rows stand in for its held.
+	e.System.RefuseCapacity = true
+	if c, r := row(); r.Name != lt.NodeNas || r.Held != 3 || c.Held != 3 {
+		t.Fatalf("%+v %s", c, targets(c))
 	}
 }
 
@@ -132,10 +160,10 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 0+0 - node lab is away: its resources are out-of-date\nnas/node 0+2 16384 " {
+	if got := targets(c); got != "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 1+0 - node lab is away: its resources are out-of-date\nnas/node 0+2 16384 " {
 		t.Fatal(got)
 	}
-	if c.Held != 1 || c.Grantable != 2 {
+	if c.Held != 2 || c.Grantable != 2 {
 		t.Fatalf("%+v", c)
 	}
 
@@ -152,7 +180,7 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 0+0 - nodes-control has no node lab\npi/node 0+0 - node pi has no Docker that answers\n" +
+	want := "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 1+0 - nodes-control has no node lab\npi/node 0+0 - node pi has no Docker that answers\n" +
 		"nas/node 1+0 - node nas is no placement node: new workspaces go elsewhere"
 	if got := targets(c); got != want {
 		t.Fatal(got)
@@ -164,7 +192,7 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil || !strings.Contains(targets(c), "pi/node 0+0 - node pi has not told its memory") {
 		t.Fatal(targets(c), err)
 	}
-	if c.Held != 2 || c.Grantable != 0 {
+	if c.Held != 3 || c.Grantable != 0 {
 		t.Fatalf("%+v", c)
 	}
 }

@@ -331,7 +331,9 @@ is unchanged and stays the default.
   waiting while wanted running), its limit less what it uses, never below 0: nodes-control's own rule.
   A listed node away, without Docker or unknown grants 0 and says why.
   `held` is the lease targets' held leases plus this service's workspace containers that take memory on
-  any node (a node that holds one and is no placement node is a row granting 0). Without placement nodes
+  any node (a node that holds one and is no placement node is a row granting 0). A listed node's row
+  `held` also counts the held WORKSPACE leases of the qits-system target it replaces (this service's own
+  live lease rows on it when qits-system does not answer), so it is the number of workspaces running there. Without placement nodes
   it is qits-system's answer as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with
   them nodes-control has to answer (else 503), and a qits-system that does not answer leaves a row
   `qits-system` saying why. New workspaces go only to nodes while nodes are listed, so then only the

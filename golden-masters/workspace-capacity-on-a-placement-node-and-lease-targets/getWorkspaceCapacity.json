@@ -2,7 +2,7 @@
   "slotType": "WORKSPACE",
   "memoryMb": 6144,
   "grantable": 1,
-  "held": 3,
+  "held": 4,
   "queued": 0,
   "targets": [
     {
@@ -28,7 +28,7 @@
     {
       "name": "nas",
       "home": "node",
-      "held": 1,
+      "held": 2,
       "grantable": 1,
       "freeMb": 11264,
       "releaseReserveMb": 1024,

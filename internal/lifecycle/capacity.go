@@ -49,7 +49,7 @@ type Capacity struct {
 	// MemoryMb is what one workspace container takes on a node.
 	MemoryMb int
 	// Grantable is the targets' sum; Held the lease targets' held leases and this service's workspace
-	// containers that take memory on any node; Queued qits-system's queued leases.
+	// containers that take memory on any node (a listed node's row includes its replaced target's leases); Queued qits-system's queued leases.
 	Grantable, Held, Queued int
 	Targets                 []TargetCapacity
 }
@@ -89,9 +89,10 @@ func (s *Service) Capacity(ctx context.Context) (Capacity, error) {
 	}
 	var nodes []TargetCapacity
 	moved := map[string]bool{}
+	ownLeases := map[string]int{}
 	if len(names) > 0 {
 		var err error
-		nodes, moved, err = s.nodeCapacity(ctx, names)
+		nodes, moved, ownLeases, err = s.nodeCapacity(ctx, names)
 		if err != nil {
 			return out, &Refusal{Status: http.StatusServiceUnavailable, Code: codeCapacityUnknown,
 				Message: "The workspace capacity is unknown: nodes-control could not be asked (" + err.Error() + ")"}
@@ -103,6 +104,10 @@ func (s *Service) Capacity(ctx context.Context) (Capacity, error) {
 		return out, &Refusal{Status: http.StatusServiceUnavailable, Code: codeCapacityUnknown,
 			Message: "The workspace capacity is unknown: qits-system could not be asked (" + err.Error() + ")"}
 	case err != nil:
+		// qits-system did not answer: a listed node's replaced target holds this service's own live lease rows.
+		for i := range nodes {
+			nodes[i].Held += ownLeases[nodes[i].Name]
+		}
 		out.Targets = append(out.Targets, TargetCapacity{Name: systemTarget, Home: CapacityLease,
 			Detail: "qits-system's WORKSPACE capacity could not be read: " + err.Error()})
 	default:
@@ -112,6 +117,12 @@ func (s *Service) Capacity(ctx context.Context) (Capacity, error) {
 		for _, t := range leased.Targets {
 			if moved[t.Name] {
 				dropped = true
+				// The node row replaces the target, and its leases' workspaces run on the node: they are held there.
+				for i := range nodes {
+					if nodes[i].Name == t.Name {
+						nodes[i].Held += max(0, t.Held)
+					}
+				}
 				continue
 			}
 			held += max(0, t.Held)
@@ -155,11 +166,13 @@ func (s *Service) leaseCapacity(ctx context.Context) (leases.Capacity, error) {
 // the nodes with Docker are rows; a listed node is a row whatever it is, and says why it can take none.
 // Held counts this service's workspace containers that take memory on every node, listed or not: a
 // row placed on a node stays there when the list changes, so a node that holds one and is not listed
-// is a row too, granting none.
-func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCapacity, map[string]bool, error) {
+// is a row too, granting none. A listed node's row is also given the leases of the target it replaces by
+// the caller, so its held is every workspace of this service that runs there. The third result is this
+// service's own live lease rows by target name, for when qits-system does not answer.
+func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCapacity, map[string]bool, map[string]int, error) {
 	m, err := s.measure(ctx, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	moved := map[string]bool{}
 	every := len(names) == 1 && names[0] == AllNodes
@@ -214,7 +227,14 @@ func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCap
 		out = append(out, TargetCapacity{Name: name, Home: CapacityNode, Held: m.held[name],
 			Detail: "node " + name + " is no placement node: new workspaces go elsewhere"})
 	}
-	return out, moved, nil
+	// This service's own live lease rows by the name of their target: what qits-system's held says, when it is not asked.
+	ownLeases := map[string]int{}
+	for _, t := range m.targets {
+		if n := m.leased[t.ID]; n > 0 {
+			ownLeases[t.Name] += n
+		}
+	}
+	return out, moved, ownLeases, nil
 }
 
 // measured is what nodes-control and qits-system tell of the nodes now.
