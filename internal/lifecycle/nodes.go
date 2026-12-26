@@ -193,7 +193,7 @@ func (s *Service) onNodes(ctx context.Context, row store.Workspace) (bool, error
 		return true, nil
 	}
 	if row.ContainerID != nil {
-		if err := s.giveUp(ctx, row, "the start goes to a lease"); err != nil {
+		if err := s.giveUp(ctx, row, "the start goes to a lease", waitsToStart(row)); err != nil {
 			return false, err
 		}
 	}
@@ -561,7 +561,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	tokenID, unconfigured string, narrate bool) (string, error) {
 	var process *Process
 	if narrate {
-		process = s.Processes.Begin(row.ID)
+		process = s.beginProcess(row.ID)
 		process.OpenSegment(segQueued)
 		process.AppendLine(segQueued, "Asking nodes-control for a container.")
 		if unconfigured != "" {
@@ -663,6 +663,9 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	if placed == nil {
 		giveUp()
 		why := noSpaceText(refusals, unknown)
+		if waitsToStart(row) {
+			why += startsByItself
+		}
 		if _, err := s.endStartTo(ctx, row.ID, tokenID, why, apigen.WorkspaceRuntimeStatusStopped.String()); err != nil {
 			s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "error", err)
 		}
@@ -823,11 +826,13 @@ func (s *Service) GiveUpPlacement(ctx context.Context, rowID int64, by string) e
 	if row.ContainerID == nil {
 		return nil
 	}
-	return s.giveUp(ctx, row, reason("give-up-placement", by))
+	return s.giveUp(ctx, row, reason("give-up-placement", by), false)
 }
 
 // giveUp gives the row's container up and takes it off the row, which an ACTIVE row survives STOPPED.
-func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string) error {
+// With restart its next start waits (qits-5432), from the same write on. A caller that went away once
+// nodes-control took the giving-up does not stop the rest.
+func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, restart bool) error {
 	if s.Containers == nil {
 		return nodesUnavailable(row.ID, "give its placement up", errors.New("this service has no nodes-control"))
 	}
@@ -835,6 +840,7 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string) e
 	if _, err := s.Containers.GiveUpContainer(ctx, id.String()); err != nil {
 		return nodesUnavailable(row.ID, "give its placement up", err)
 	}
+	ctx = context.WithoutCancel(ctx)
 	var was, token string
 	active := false
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -851,8 +857,12 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string) e
 		was, token = w.RuntimeStatus, clearToken(&w)
 		clearContainer(&w)
 		if active = w.Status == apigen.WorkspaceStatusActive.String(); active {
+			since := w.QueuedAt
 			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			clearRecreate(&w)
+			if restart {
+				s.setWaiting(&w, since, waitingFor(deref(row.Node)))
+			}
 		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
@@ -876,7 +886,7 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string) e
 // releaseContainer gives a resolved row's container up without standing in the way of the
 // resolution: what fails, the container watch asks again.
 func (s *Service) releaseContainer(ctx context.Context, row store.Workspace) {
-	if err := s.giveUp(ctx, row, releasedReason); err != nil {
+	if err := s.giveUp(ctx, row, releasedReason, false); err != nil {
 		s.log().Warn("could not give a resolved workspace's container up; the container watch will", "workspace", row.ID, "error", err)
 	}
 }

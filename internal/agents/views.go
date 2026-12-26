@@ -109,8 +109,9 @@ func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, star
 		return phaseReading{phase: ptr(apigen.AgentPhaseQueued.String()), since: since, detail: slotDetail(slot)}
 	}
 	if slot != nil && slot.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && slot.LeaseID == nil && !daemonConnected &&
-		a.PendingText == nil && !alwaysPlaced(a) {
-		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237).
+		a.PendingText == nil && !alwaysPlaced(a) && slot.QueuedAt == nil {
+		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237). With
+		// queued_at a start of it waits (qits-5432).
 		return phaseReading{}
 	}
 	if slot == nil || slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !daemonConnected {

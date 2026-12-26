@@ -39,7 +39,9 @@ func TestThePlatformsDeskServesEveryProject(t *testing.T) {
 	}
 	f.owners.extra = map[string]agents.ProjectDecl{platform: {Slug: "qits", Name: "Qits"}}
 	refused(token(lt.ProjectID, "desk-delivery", deskRoles...))
-	refused(token("", "desk-delivery", deskRoles...))
+	refused(token("*", "desk-delivery", deskRoles...))
+	refused(token("", "desk-session", deskRoles...))
+	refused(token("", "desk-delivery", api.DeskAdmin))
 	refused(token("qits", "desk-delivery", deskRoles...))
 	refused(token(platform, "desk-session", api.DeskAdmin))
 	agent := token(platform, "workspace", api.Agent)
@@ -61,6 +63,40 @@ func TestThePlatformsDeskServesEveryProject(t *testing.T) {
 	f.want(desk, "GET", ws+"/desks/"+platform+"/waits", "", 200, `"waits":[]`)
 }
 
+// The delivery desk whose token has no project claim is the platform's, also
+// while the projects cannot be read (qits-5426).
+func TestTheDeliveryDeskWithoutAProjectServesEveryProject(t *testing.T) {
+	f := startIDs(t)
+	deskRoles := []string{api.Agent, api.Desk, api.DeskAdmin}
+	token := func(claims map[string]any, roles ...string) string {
+		claims["sub"] = "tok-desk"
+		return f.idp.MintWith(t, claims, roles...)
+	}
+	const only = "only within its own project"
+	theirs := ws + "/agents/" + f.theirs.ID.String()
+	for name, bearer := range map[string]string{
+		"another project's": token(map[string]any{"context_kind": "desk-delivery", "project": lt.ProjectID}, deskRoles...),
+		"every project's":   token(map[string]any{"context_kind": "desk-delivery", "project": "*"}, deskRoles...),
+		"an empty list's":   token(map[string]any{"context_kind": "desk-delivery", "project": []string{}}, deskRoles...),
+		"another kind":      token(map[string]any{"context_kind": "desk-session"}, deskRoles...),
+		"no kind":           token(map[string]any{}, deskRoles...),
+		"desk-admin alone":  token(map[string]any{"context_kind": "desk-delivery"}, api.Agent, api.DeskAdmin),
+	} {
+		if code, body := f.do(bearer, "POST", theirs+"/stop", ""); code != 403 || !strings.Contains(body, only) {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+	desk := token(map[string]any{"context_kind": "desk-delivery"}, deskRoles...)
+	f.owners.down = true
+	f.want(desk, "PUT", theirs+"/prompt-draft", `{"text":"x"}`, 200, `"serializedPrompt":"x"`)
+	f.want(desk, "GET", theirs+"/sessions", "", 200, `"sessions":[]`)
+	f.want(desk, "GET", theirs+"/waits", "", 200, `"waits":[]`)
+	f.want(desk, "POST", theirs+"/stop", "", 200, `"runState":"STOPPED"`)
+	// Its own waits are stored by the project, which this token does not name.
+	f.want(desk, "GET", ws+"/desks/"+otherProject+"/waits", "", 403, "only its own project's waits")
+	f.want(desk, "GET", ws+"/waits", "", 400, "No holder")
+}
+
 // A caller whose project cannot be looked up reaches nothing that is compared by the slug; its own desk,
 // named by the UUID as in its token, stays open to it (qits-4964).
 func TestADeskWhoseProjectCannotBeLookedUpIsRefused(t *testing.T) {
@@ -79,7 +115,7 @@ func TestADeskWhoseProjectCannotBeLookedUpIsRefused(t *testing.T) {
 	f.want(desk(otherProject, api.DeskAdmin), "GET", ws+"/desks/"+otherProject+"/waits", "", 200, `"waits":[]`)
 	f.owners.down = false
 	// Only the UUID as qits-projects writes it names a project in a token.
-	for _, project := range []string{lt.ProjectID, uuid.NewString(), "ledger", "Twice", strings.ToUpper(otherProject), "*", " "} {
+	for _, project := range []string{lt.ProjectID, uuid.NewString(), "ledger", "Twice", strings.ToUpper(otherProject), "*"} {
 		f.want(desk(project), "POST", stop, "", 403, only)
 	}
 	f.want(desk(otherProject), "POST", stop, "", 200, `"runState":"STOPPED"`)
