@@ -337,25 +337,30 @@ is unchanged and stays the default.
   `qits-system` saying why. New workspaces go only to nodes while nodes are listed, so then only the
   nodes count toward `grantable`: the lease targets stay rows with their own `held` (counted in `held`)
   and `grantable`, their detail starting `not used for new workspaces while placement nodes are listed`.
-- **What a node keeps for qits-system** (`releaseReserveMb`). qits-system does not see nodes-control's
-  containers, and nodes-control does not see the runner's: on a node that is also a qits-system target
-  (ws-proof, ubuntu-16gb-fsn1-1 during the move) qits-system goes on granting release leases within the
-  target's release budget, and the workspace leases still running there finish under the runner. So a
-  workspace's room on such a node is its free memory as above less: the target's **whole** release
-  budget (`releaseMemory.total`, read as MiB), its node reserve (`memory.nodeMemoryReserveBytes`;
-  nodes-control keeps none of its own), and each live workspace lease of this service there at its
-  **whole** limit (`QITS_WORKSPACES_MEMORY_LIMIT`, 6g). Whole, because no qits-system API this service
-  may call tells the current use of a lease (a lease has `memoryPeakBytes` and `memoryLimitBytes`, a
-  target's usage is the node's): the memory a running release or lease workspace uses now is already
-  missing from the available memory, so it is counted twice, which is the safe side. The lease
-  workspaces still running on ws-proof are seen by nodes-control only through their current use, which
-  is why their limits are kept whole. This is what limits nodes on ws-proof during the move: with a
-  20000 MiB budget, 2 GiB reserve and four lease workspaces, ws-proof has room for a node workspace only
-  once about 52 GiB are available (it has about 31 today), so in practice once the lease workspaces
-  there have ended. The capacity and every start use the same rule: a start passes over a node without
-  the room before asking nodes-control anything there (no-space, with the figures in the message), and a
-  node is given no room at all when qits-system cannot tell its targets (`GET /system/api/targets`),
-  which the row says.
+- **What a node keeps for qits-system** (`releaseReserveMb`, `partitionMb`). qits-system does not see
+  nodes-control's containers, and nodes-control does not see the runner's: on a node that is also a
+  qits-system target (ws-proof, ubuntu-16gb-fsn1-1 during the move) qits-system goes on granting release
+  leases within the target's release budget, and the workspace leases still running there finish under
+  the runner. So such a node is split statically, as the runner sizes its slots: its
+  `memory.memoryMaxBytes` less the release budget (`releaseMemory.total`, read as MiB) and the node
+  reserve (`memory.nodeMemoryReserveBytes`; together `releaseReserveMb`), less each live workspace lease
+  of this service there at its limit (`QITS_WORKSPACES_MEMORY_LIMIT`, 6g), less each container of
+  nodes-control there that takes memory at its `memoryMb` (every consumer's, preparation containers
+  too), is `partitionMb`. A workspace's room there is the smaller of `partitionMb` and the measured free
+  memory above, and it grants `floor(room / memoryMb)`. Every one of those containers has a hard memory
+  limit and releases stay inside their budget, so the partition is safe without knowing anybody's
+  current use, which no qits-system API this service may call tells (a lease has `memoryPeakBytes` and
+  `memoryLimitBytes`, a target's usage is the node's); nothing is counted twice. The measured free
+  memory still guards against what runs outside both, such as the runner, the platform services or a
+  container over its share of the page cache. The lease workspaces still running on ws-proof are seen by
+  nodes-control only through their current use; here they count at their whole limit, and they are what
+  limits ws-proof during the move: memoryMax 42 GiB less 20000 MiB of release budget and 2 GiB of
+  reserve leaves 20960 MiB, three workspaces of 6 GiB, and three lease workspaces still there leave
+  none. Without `memoryMaxBytes` the whole release budget, the reserve and the leases' limits come off
+  the measured free memory instead. A node is given no room at all when qits-system cannot tell its
+  targets (`GET /system/api/targets`), which the row says. The capacity and every start use the same
+  rule: a start passes over a node without the room before asking nodes-control anything there
+  (no-space, with the figures in the message).
 - **Stop** stops the container; its volume stays, and the next start asks for it again with the same id
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the

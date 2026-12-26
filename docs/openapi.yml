@@ -1308,7 +1308,7 @@ components:
             $ref: "#/components/schemas/WorkspaceCapacityTarget"
     WorkspaceCapacityTarget:
       type: object
-      required: [name, home, held, grantable, freeMb, releaseReserveMb, detail]
+      required: [name, home, held, grantable, freeMb, releaseReserveMb, partitionMb, detail]
       properties:
         name:
           type: string
@@ -1323,8 +1323,8 @@ components:
         grantable:
           type: integer
           format: int32
-          description: "A node: freeMb less releaseReserveMb, divided by memoryMb, rounded down; 0 when it cannot take a
-            container now."
+          description: "A node: its room divided by memoryMb, rounded down: freeMb, or on a qits-system target the
+            smaller of freeMb and partitionMb; 0 when it cannot take a container now."
         freeMb:
           type: [integer, "null"]
           format: int64
@@ -1333,11 +1333,19 @@ components:
         releaseReserveMb:
           type: [integer, "null"]
           format: int64
-          description: "A node that is also a qits-system target: what of freeMb stays free for qits-system, which does
-            not see the containers of nodes-control. Its whole release budget (releaseMemory.total: no release lease's
-            current use is told), its node reserve (memory.nodeMemoryReserveBytes), and each live workspace lease of this
-            service there at its whole memory limit. 0 for a node that is no target. Null for a lease target, and for a
-            node whose memory, or whose reserve, is not known now: such a node grants none."
+          description: "A node that is also a qits-system target: what it keeps for qits-system, which does not see the
+            containers of nodes-control: its release budget (releaseMemory.total, read as MiB) and its node reserve
+            (memory.nodeMemoryReserveBytes). Null for a lease target, a node that is no target, and a node whose memory
+            or reserve is not known now."
+        partitionMb:
+          type: [integer, "null"]
+          format: int64
+          description: "A node that is also a qits-system target: what of its memory.memoryMaxBytes is left for workspace
+            containers, a static partition as the runner sizes its slots: less releaseReserveMb, each live workspace
+            lease of this service there at its memory limit, and each container of nodes-control there that takes
+            memory at its memoryMb. The node grants min(freeMb, partitionMb) divided by memoryMb. Null where
+            releaseReserveMb is, and when qits-system tells no memoryMaxBytes: then freeMb less releaseReserveMb and
+            the leases' limits counts."
         detail:
           type: string
           description: "Why it grants no more; empty when it does."
@@ -5754,7 +5762,7 @@ paths:
         - qits workspaces capacity
         output:
           rows: targets
-          columns: [name, home, held, grantable, freeMb, releaseReserveMb, detail]
+          columns: [name, home, held, grantable, freeMb, partitionMb, releaseReserveMb, detail]
       responses:
         "200":
           description: The capacity.

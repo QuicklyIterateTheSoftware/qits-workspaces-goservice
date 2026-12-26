@@ -319,6 +319,8 @@ func credentialVolumesPact(t *testing.T) contracts.ConsumerPact {
 		return contracts.GoldenRow{Trigger: trigger, State: "a target with a release lease", OperationID: "listTargets",
 			Variant: "(the release budgets and node reserves)", Client: targetsClient,
 			Consumes: []string{"$[*].id", "$[*].name", "$[*].releaseMemory.total", "$[*].memory.nodeMemoryReserveBytes"},
+			// Not memory.memoryMaxBytes: qits-system records it null in every state, so no pact can bind
+			// it; without it the start and the capacity take the whole release budget off the free memory.
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				got, err := (&lifecycle.TargetVolumeClient{URL: base, HTTP: http.DefaultClient}).TargetReserves(ctx)
 				if err == nil && (len(got) == 0 || got[0].Name == "" || got[0].ReleaseMb <= 0 || got[0].NodeReserveBytes <= 0) {

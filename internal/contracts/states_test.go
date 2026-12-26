@@ -203,7 +203,7 @@ var stateSetups = map[string]stateSetup{
 		b.life.WithNodes(t)
 		b.life.PlaceOn(t, lt.NodeNas)
 		// nas is a qits-system target too, with a release budget it keeps free.
-		b.life.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1024}}
+		b.life.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1024, MemoryMaxBytes: 16 << 30}}
 		b.system.Capacity = leases.Capacity{Held: 3, Grantable: 3, Targets: []leases.TargetCapacity{
 			{Name: lt.NodeLab, Held: 1, Grantable: 2}, {Name: "full", Held: 1, Detail: "target full has no free WORKSPACE slot"},
 			{Name: lt.NodeNas, Held: 1, Grantable: 1}}}

@@ -36,6 +36,8 @@ type TargetReserve struct {
 	ReleaseMb int64
 	// NodeReserveBytes is memory.nodeMemoryReserveBytes, 0 when not told.
 	NodeReserveBytes int64
+	// MemoryMaxBytes is memory.memoryMaxBytes, what the node's containers may use together; 0 when not told.
+	MemoryMaxBytes int64
 }
 
 // TargetReserves tells each qits-system target's reserve. *TargetVolumeClient is one.
@@ -53,6 +55,7 @@ type target struct {
 	} `json:"releaseMemory"`
 	Memory *struct {
 		NodeMemoryReserveBytes int64 `json:"nodeMemoryReserveBytes"`
+		MemoryMaxBytes         int64 `json:"memoryMaxBytes"`
 	} `json:"memory"`
 }
 
@@ -118,6 +121,7 @@ func (c *TargetVolumeClient) TargetReserves(ctx context.Context) ([]TargetReserv
 		}
 		if t.Memory != nil {
 			r.NodeReserveBytes = max(t.Memory.NodeMemoryReserveBytes, 0)
+			r.MemoryMaxBytes = max(t.Memory.MemoryMaxBytes, 0)
 		}
 		out = append(out, r)
 	}
