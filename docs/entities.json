@@ -995,6 +995,40 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.PlacementNode",
+      "table": "placement_node",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.PlacementNodes",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "listPlacementNodes",
+          "method": "GET",
+          "path": "/workspaces/api/placement-nodes",
+          "dto": "PlacementNodes",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/workspaces/api/placement-nodes",
+          "dto": "PlacementNodes",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentClaim",
       "table": "standing_agent_claim",
       "marking": "domain",

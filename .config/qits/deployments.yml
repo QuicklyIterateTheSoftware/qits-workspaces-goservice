@@ -50,7 +50,8 @@ memory: 384m
 
 # The service's own database (schema: migrations/), the eventstream outbox's database, and its own
 # idp service client. No Docker socket and no qits-containers client: every workspace is placed
-# through a qits-system lease (owner ruling 2026-12-07).
+# through a qits-system lease (owner ruling 2026-12-07), or, while the table placement_node lists
+# nodes, through nodes-control with the same client (qits-5341).
 resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_eventstream, idp:client
 
 # THIS SERVICE'S OWN VOLUME (qits-3345), as the Java service declares it: the deployer names it

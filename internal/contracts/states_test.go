@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
@@ -185,8 +186,27 @@ var stateSetups = map[string]stateSetup{
 	"an-adhoc-lease-claimed-by-another-installation": seed(func(t testing.TB, b *backend) {
 		b.keptLease(t, leases.StateGranted, "another-installation")
 	}),
-	"no-adhoc-lease-with-that-id":        seed(func(testing.TB, *backend) {}),
-	"a-configured-workspace-image":       seed(func(testing.TB, *backend) {}),
+	"no-adhoc-lease-with-that-id":  seed(func(testing.TB, *backend) {}),
+	"a-configured-workspace-image": seed(func(testing.TB, *backend) {}),
+	// Where new workspaces are placed (qits-5341): nodes-control has lab and nas, and both are listed.
+	"two-placement-nodes": seed(func(t testing.TB, b *backend) {
+		b.life.WithNodes(t)
+		b.life.PlaceOn(t, lt.NodeLab, lt.NodeNas)
+	}),
+	// The desk's capacity (qits-5341): nas is the placement node, with a workspace of this service
+	// running there; qits-system's targets are lab, full and nas, whose share nas's memory replaces.
+	"workspace-capacity-on-a-placement-node-and-lease-targets": seed(func(t testing.TB, b *backend) {
+		b.life.WithNodes(t)
+		b.life.PlaceOn(t, lt.NodeNas)
+		// nas is a qits-system target too, with a release budget it keeps free.
+		b.life.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1024, MemoryMaxBytes: 16 << 30}}
+		b.system.Capacity = leases.Capacity{Held: 3, Grantable: 3, Targets: []leases.TargetCapacity{
+			{Name: lt.NodeLab, Held: 1, Grantable: 2}, {Name: "full", Held: 1, Detail: "target full has no free WORKSPACE slot"},
+			{Name: lt.NodeNas, Held: 1, Grantable: 1}}}
+		used, ref := int64(1)<<30, "ws-1"
+		b.life.Nodes.Add(nodescontrol.Container{ID: "00000000-0000-4000-8000-0000000000c9", Consumer: lifecycle.Consumer, Reference: &ref,
+			Node: nodescontrol.NodeRef{Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning, MemoryUsedBytes: &used})
+	}),
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),

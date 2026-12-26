@@ -1,0 +1,332 @@
+package lifecycletest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+)
+
+// The nodes of the fake nodes-control: their target names and ids.
+const (
+	NodeLab   = "lab"
+	NodeNas   = "nas"
+	NodeLabID = "983a0438-6e55-468f-b6ce-9b19e26a93d0"
+	NodeNasID = "d2616b57-0000-4000-8000-000000000002"
+)
+
+// Put is one PUT /nodes/api/containers/{id} the fake was asked.
+type Put struct {
+	ID      string
+	Request nodescontrol.Request
+}
+
+// NodesControl is a fake nodes-control: the container API, the nodes and their resources. A
+// preparation container (its reference ends in " preparation") exits at once with PrepareExit; any
+// other container runs at once.
+type NodesControl struct {
+	URL string
+
+	mu         sync.Mutex
+	Nodes      []nodescontrol.Node
+	Resources  []nodescontrol.Resources
+	containers map[string]*fakeContainer
+	order      []string
+	// Puts are every request, in order; Starts, Stops and GiveUps the ids those calls named.
+	Puts    []Put
+	Starts  []string
+	Stops   []string
+	GiveUps []string
+	// NoSpace answers no-space to a request pinned to one of these nodes, with the MiB it has free.
+	NoSpace map[string]int
+	// Unfit answers node-unfit to a request pinned to one of these nodes.
+	Unfit map[string]bool
+	// StartNoSpace answers no-space to every start.
+	StartNoSpace bool
+	// PrepareExit is the exit code of every preparation container; PrepareLog its lines.
+	PrepareExit int
+	PrepareLog  []string
+	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
+	// fake's lock: a test holds starts there until they have all come.
+	BeforePrepare func()
+	// ended are the ids given up.
+	ended map[string]bool
+}
+
+type fakeContainer struct {
+	c   nodescontrol.Container
+	req nodescontrol.Request
+}
+
+// NewNodesControl starts a fake nodes-control with the nodes lab and nas, both with Docker, nas with
+// the more memory.
+func NewNodesControl(t testing.TB) *NodesControl {
+	n := &NodesControl{containers: map[string]*fakeContainer{}, ended: map[string]bool{}, NoSpace: map[string]int{}, Unfit: map[string]bool{},
+		Nodes: []nodescontrol.Node{
+			{ID: NodeLabID, Target: NodeLab, Capabilities: nodescontrol.Capabilities{Docker: true}},
+			{ID: NodeNasID, Target: NodeNas, Capabilities: nodescontrol.Capabilities{Docker: true}},
+		},
+		Resources: []nodescontrol.Resources{
+			{NodeID: NodeLabID, Target: NodeLab, State: "current", Memory: &nodescontrol.Memory{AvailableBytes: 8 << 30}},
+			{NodeID: NodeNasID, Target: NodeNas, State: "current", Memory: &nodescontrol.Memory{AvailableBytes: 16 << 30}},
+		}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /nodes/api/nodes", func(w http.ResponseWriter, _ *http.Request) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		answer(w, 200, append([]nodescontrol.Node{}, n.Nodes...))
+	})
+	mux.HandleFunc("GET /nodes/api/resources", func(w http.ResponseWriter, _ *http.Request) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		answer(w, 200, append([]nodescontrol.Resources{}, n.Resources...))
+	})
+	mux.HandleFunc("PUT /nodes/api/containers/{id}", n.put)
+	mux.HandleFunc("GET /nodes/api/containers", n.list)
+	mux.HandleFunc("GET /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		n.with(w, r, func(c *fakeContainer) { answer(w, 200, c.c) })
+	})
+	mux.HandleFunc("POST /nodes/api/containers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
+		n.with(w, r, func(c *fakeContainer) {
+			n.Starts = append(n.Starts, c.c.ID)
+			if n.StartNoSpace {
+				problem(w, 409, nodescontrol.CodeNoSpace, "no space available: 6144 MiB were asked for, and the most that a fitting node has free is 512 MiB")
+				return
+			}
+			c.c.Generation++
+			c.c.Wanted, c.c.State = "running", nodescontrol.StateRunning
+			answer(w, 200, c.c)
+		})
+	})
+	mux.HandleFunc("POST /nodes/api/containers/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		n.with(w, r, func(c *fakeContainer) {
+			n.Stops = append(n.Stops, c.c.ID)
+			c.c.Wanted, c.c.State = "stopped", nodescontrol.StateStopped
+			answer(w, 200, c.c)
+		})
+	})
+	mux.HandleFunc("DELETE /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		n.with(w, r, func(c *fakeContainer) {
+			n.GiveUps = append(n.GiveUps, c.c.ID)
+			delete(n.containers, c.c.ID)
+			n.ended[c.c.ID] = true
+			w.WriteHeader(http.StatusAccepted)
+		})
+	})
+	mux.HandleFunc("GET /nodes/api/containers/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+		n.with(w, r, func(c *fakeContainer) {
+			lines := []nodescontrol.LogLine{}
+			for _, l := range n.PrepareLog {
+				lines = append(lines, nodescontrol.LogLine{At: time.Now().UTC(), Stream: "stderr", Text: l})
+			}
+			answer(w, 200, nodescontrol.Logs{Lines: lines})
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	n.URL = srv.URL
+	return n
+}
+
+func problem(w http.ResponseWriter, status int, code, message string) {
+	answer(w, status, map[string]string{"code": code, "message": message})
+}
+
+// with runs fn on the container the path names under the lock, or answers 404.
+func (n *NodesControl) with(w http.ResponseWriter, r *http.Request, fn func(*fakeContainer)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c, ok := n.containers[r.PathValue("id")]
+	if !ok {
+		problem(w, 404, nodescontrol.CodeUnknownContainer, "no container "+r.PathValue("id"))
+		return
+	}
+	fn(c)
+}
+
+func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
+	var req nodescontrol.Request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		problem(w, 400, nodescontrol.CodeInvalidRequest, err.Error())
+		return
+	}
+	if strings.HasSuffix(req.Reference, " preparation") && n.BeforePrepare != nil {
+		n.BeforePrepare()
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	id := r.PathValue("id")
+	n.Puts = append(n.Puts, Put{ID: id, Request: req})
+	if n.ended[id] {
+		problem(w, 409, nodescontrol.CodeEnded, "the container "+id+" was given up")
+		return
+	}
+	node := req.Node
+	if free, ok := n.NoSpace[node]; ok {
+		problem(w, 409, nodescontrol.CodeNoSpace, fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", req.MemoryMb, free))
+		return
+	}
+	if n.Unfit[node] {
+		problem(w, 409, nodescontrol.CodeNodeUnfit, "the node "+node+" cannot take it: it is away: its agent has not called for a minute")
+		return
+	}
+	nodeID := ""
+	for _, nd := range n.Nodes {
+		if nd.Target == node {
+			nodeID = nd.ID
+		}
+	}
+	if nodeID == "" {
+		problem(w, 404, nodescontrol.CodeUnknownNode, "no node "+node)
+		return
+	}
+	state, exit := nodescontrol.StateRunning, (*int)(nil)
+	if strings.HasSuffix(req.Reference, " preparation") {
+		code := n.PrepareExit
+		state, exit = nodescontrol.StateExited, &code
+	}
+	now := time.Now().UTC()
+	if c, ok := n.containers[id]; ok {
+		same, _ := json.Marshal(req)
+		before, _ := json.Marshal(c.req)
+		if string(same) != string(before) || c.c.Wanted != "running" {
+			c.c.Generation++
+		}
+		c.req = req
+		c.c.Wanted, c.c.State, c.c.ExitCode = "running", state, exit
+		answer(w, 200, c.c)
+		return
+	}
+	ref := req.Reference
+	c := &fakeContainer{req: req, c: nodescontrol.Container{ID: id, Consumer: req.Consumer, Reference: &ref,
+		Node: nodescontrol.NodeRef{ID: nodeID, Target: node}, MemoryMb: req.MemoryMb, Generation: 1, Wanted: "running",
+		State: state, ExitCode: exit, StateSince: now, RequestedAt: now}}
+	n.containers[id] = c
+	n.order = append(n.order, id)
+	answer(w, 201, c.c)
+}
+
+func (n *NodesControl) list(w http.ResponseWriter, r *http.Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := []nodescontrol.Container{}
+	for _, id := range n.order {
+		c, ok := n.containers[id]
+		if !ok {
+			continue
+		}
+		if consumer := r.URL.Query().Get("consumer"); consumer != "" && c.c.Consumer != consumer {
+			continue
+		}
+		out = append(out, c.c)
+	}
+	answer(w, 200, out)
+}
+
+// Set changes container id as change says; false when the fake has no such container.
+func (n *NodesControl) Set(id string, change func(c *nodescontrol.Container)) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c, ok := n.containers[id]
+	if ok {
+		change(&c.c)
+	}
+	return ok
+}
+
+// Add puts a container nodes-control holds without this service having asked for it: another
+// consumer's, or one of a row's that the fake should show as it is.
+func (n *NodesControl) Add(c nodescontrol.Container) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if c.Node.ID == "" {
+		for _, nd := range n.Nodes {
+			if nd.Target == c.Node.Target {
+				c.Node.ID = nd.ID
+			}
+		}
+	}
+	n.containers[c.ID] = &fakeContainer{c: c}
+	n.order = append(n.order, c.ID)
+}
+
+// Forget removes container id as if nodes-control had never heard of it.
+func (n *NodesControl) Forget(id string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.containers, id)
+}
+
+// Container is container id as the fake holds it, with its request.
+func (n *NodesControl) Container(id string) (nodescontrol.Container, nodescontrol.Request, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c, ok := n.containers[id]
+	if !ok {
+		return nodescontrol.Container{}, nodescontrol.Request{}, false
+	}
+	return c.c, c.req, true
+}
+
+// Snapshot runs fn under the fake's lock.
+func (n *NodesControl) Snapshot(fn func(n *NodesControl)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	fn(n)
+}
+
+// WorkspacePuts are the requests of workspace containers, without the preparation ones.
+func (n *NodesControl) WorkspacePuts() []Put {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []Put
+	for _, p := range n.Puts {
+		if !strings.HasSuffix(p.Request.Reference, " preparation") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// PreparePuts are the requests of preparation containers.
+func (n *NodesControl) PreparePuts() []Put {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []Put
+	for _, p := range n.Puts {
+		if strings.HasSuffix(p.Request.Reference, " preparation") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Volumes is a fake of qits-system's credential volumes, by target id.
+type Volumes map[string]string
+
+// CredentialVolumes answers the map.
+func (v Volumes) CredentialVolumes(context.Context) (map[string]string, error) { return v, nil }
+
+// Reserves is a fake of qits-system's targets' reserves: none of the fake's nodes is a target unless
+// a test puts it in List; Err answers every read with an error.
+type Reserves struct {
+	List []lifecycle.TargetReserve
+	Err  error
+}
+
+// TargetReserves answers the list, or Err.
+func (r *Reserves) TargetReserves(context.Context) ([]lifecycle.TargetReserve, error) {
+	return r.List, r.Err
+}
+
+// Itoa is strconv.Itoa, for the tests' references.
+func Itoa(id int64) string { return strconv.FormatInt(id, 10) }

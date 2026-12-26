@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // Lifecycle is what the handlers ask of the lifecycle. *lifecycle.Service is one.
@@ -32,6 +33,9 @@ type Lifecycle interface {
 	Delete(ctx context.Context, id int64, by string) error
 	Recreate(ctx context.Context, id int64, subject, by string) (lifecycle.Recreation, error)
 	Discard(ctx context.Context, id int64, result string) error
+	PlacementNodes(ctx context.Context) ([]store.PlacementNode, error)
+	SetPlacementNodes(ctx context.Context, names []string, by string) ([]store.PlacementNode, error)
+	Capacity(ctx context.Context) (lifecycle.Capacity, error)
 }
 
 // API is the operations of the workspaces.
@@ -202,6 +206,74 @@ func (a API) discardWorkspace(ctx context.Context, call apigen.DiscardWorkspaceC
 		return none, err
 	}
 	return apigen.DiscardWorkspace200(apigen.Response11{Success: true}), a.Lifecycle.Discard(ctx, id, b.Result)
+}
+
+// placementNodes is the list as the API answers it.
+func placementNodes(list []store.PlacementNode) apigen.PlacementNodes {
+	out := apigen.PlacementNodes{Nodes: make([]apigen.PlacementNode, len(list))}
+	for i, n := range list {
+		out.Nodes[i] = apigen.PlacementNode{Name: n.Name, Position: n.Position, AddedAt: n.AddedAt.UTC(), AddedBy: n.AddedBy}
+	}
+	return out
+}
+
+func (a API) listPlacementNodes(ctx context.Context, _ apigen.ListPlacementNodesCall) (none apigen.ListPlacementNodesAnswer, _ error) {
+	list, err := a.Lifecycle.PlacementNodes(ctx)
+	if err != nil {
+		return none, err
+	}
+	return apigen.ListPlacementNodes200(placementNodes(list)), nil
+}
+
+// getWorkspaceCapacity is how many more workspaces can start now (qits-5341): the desk's capacity.
+func (a API) getWorkspaceCapacity(ctx context.Context, _ apigen.GetWorkspaceCapacityCall) (none apigen.GetWorkspaceCapacityAnswer, _ error) {
+	c, err := a.Lifecycle.Capacity(ctx)
+	if err != nil {
+		return none, err
+	}
+	out := apigen.WorkspaceCapacity{SlotType: "WORKSPACE", MemoryMb: int32(c.MemoryMb), Grantable: int32(c.Grantable),
+		Held: int32(c.Held), Queued: int32(c.Queued), Targets: make([]apigen.WorkspaceCapacityTarget, len(c.Targets))}
+	for i, t := range c.Targets {
+		home := apigen.WorkspaceCapacityTargetHomeLease
+		if t.Home == lifecycle.CapacityNode {
+			home = apigen.WorkspaceCapacityTargetHomeNode
+		}
+		out.Targets[i] = apigen.WorkspaceCapacityTarget{Name: t.Name, Home: home, Held: int32(t.Held), Grantable: int32(t.Grantable),
+			FreeMb: t.FreeMb, ReleaseReserveMb: t.ReleaseReserveMb, PartitionMb: t.PartitionMb, Detail: t.Detail}
+	}
+	return apigen.GetWorkspaceCapacity200(out), nil
+}
+
+// placementBodies: a body without nodes, or none, empties the list (workspaces placement-nodes clear).
+var placementBodies = calls.Bodies{Invalid: func(err error) string {
+	return "The request body is no list of placement nodes: " + calls.Cut(err.Error(), 200)
+}}
+
+// putPlacementNodes replaces the list. It is the whole platform's, so a desk bound to its project may
+// not change it; the platform's delivery desk may.
+func (a API) putPlacementNodes(ctx context.Context, call apigen.PutPlacementNodesCall) (none apigen.PutPlacementNodesAnswer, _ error) {
+	if desk.Bound(ctx) && !desk.IsPlatform(ctx) {
+		return none, calls.Refuse(http.StatusForbidden, "Only the platform's delivery desk may change where workspaces are placed")
+	}
+	b, err := calls.Body(placementBodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	by := principal(ctx)
+	list, err := a.Lifecycle.SetPlacementNodes(ctx, b.Nodes, by)
+	if err != nil {
+		return none, err
+	}
+	names := make([]string, len(list))
+	for i, n := range list {
+		names[i] = n.Name
+	}
+	log := a.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("The placement nodes are ["+strings.Join(names, ", ")+"] by "+by, "nodes", names, "by", by)
+	return apigen.PutPlacementNodes200(placementNodes(list)), nil
 }
 
 // audit is the one line each container verb writes.

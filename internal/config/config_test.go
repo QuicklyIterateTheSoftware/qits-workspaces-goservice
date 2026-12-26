@@ -34,6 +34,9 @@ var lifecycleSettings = []string{
 	// The git host and the mirrors (qits-3347).
 	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
 	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
+	// nodes-control (qits-5341).
+	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_NODE_VOLUMES",
+	"QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", "QITS_WORKSPACES_PREPARE_TIMEOUT",
 }
 
 // The git settings' defaults are the Java service's; the git host's address
@@ -141,6 +144,44 @@ func TestLifecycleDefaults(t *testing.T) {
 	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry ||
 		c.Lifecycle.AdhocReportGrace != 90*time.Second {
 		t.Fatalf("settings: %+v", c.Lifecycle)
+	}
+}
+
+// nodes-control's settings (qits-5341): its address from QITS_DOMAIN, none without one, 6 GiB per
+// container, and an operator's volume names by node.
+func TestNodesControlSettings(t *testing.T) {
+	set(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Lifecycle
+	if l.NodesURL != "https://nodes.example.test" || l.ContainerMemoryMb != 6144 || len(l.NodeVolumes) != 0 ||
+		l.ContainerReconcile != 10*time.Second || l.PrepareTimeout != 2*time.Minute {
+		t.Fatalf("defaults: %+v", l)
+	}
+	t.Setenv("QITS_WORKSPACES_NODES_URL", "http://nodes.internal:8080/")
+	t.Setenv("QITS_WORKSPACES_CONTAINER_MEMORY_MB", "8192")
+	t.Setenv("QITS_WORKSPACES_NODE_VOLUMES", `{"ws-proof":{"m2":"maven_cache","pnpm":"pnpm_cache"}}`)
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	v := c.Lifecycle.NodeVolumes["ws-proof"]
+	if c.Lifecycle.NodesURL != "http://nodes.internal:8080" || c.Lifecycle.ContainerMemoryMb != 8192 || v.M2 != "maven_cache" || v.Pnpm != "pnpm_cache" || v.Credential != "" {
+		t.Fatalf("settings: %+v", c.Lifecycle)
+	}
+	for name, value := range map[string]string{
+		"QITS_WORKSPACES_CONTAINER_MEMORY_MB": "8",
+		"QITS_WORKSPACES_NODE_VOLUMES":        `{"ws-proof":{"cache":"x"}}`,
+		"QITS_WORKSPACES_NODES_URL":           "ftp://nodes",
+	} {
+		t.Run(name, func(t *testing.T) {
+			set(t)
+			t.Setenv(name, value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("%s=%s: %v", name, value, err)
+			}
+		})
 	}
 }
 

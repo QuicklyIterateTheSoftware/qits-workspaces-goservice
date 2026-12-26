@@ -324,10 +324,6 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 }
 
 func (s *Service) tellOOMRise(ctx context.Context, row store.Workspace, l leases.Lease, rise int64) {
-	placed, err := s.q.ListLiveAgentsByWorkspace(ctx, row.ID)
-	if err != nil || len(placed) == 0 {
-		return
-	}
 	target := l.TargetID
 	if row.TargetID != nil {
 		target = row.TargetID.String()
@@ -335,11 +331,20 @@ func (s *Service) tellOOMRise(ctx context.Context, row store.Workspace, l leases
 	if target == "" {
 		target = "an unknown target"
 	}
+	s.tellOOM(ctx, row, target, rise)
+}
+
+// tellOOM tells the agents of the row that the OOM killer took rise processes in it, on where.
+func (s *Service) tellOOM(ctx context.Context, row store.Workspace, where string, rise int64) {
+	placed, err := s.q.ListLiveAgentsByWorkspace(ctx, row.ID)
+	if err != nil || len(placed) == 0 {
+		return
+	}
 	scope := "UNKNOWN"
 	if row.OomScope != nil {
 		scope = *row.OomScope
 	}
-	text := fmt.Sprintf(oomTurn, rise, target, scope)
+	text := fmt.Sprintf(oomTurn, rise, where, scope)
 	for _, agent := range placed {
 		s.Agents.Deliver(ctx, agent.ID.String(), text)
 	}
@@ -349,6 +354,18 @@ func (s *Service) tellOOMRise(ctx context.Context, row store.Workspace, l leases
 // home and provision itself, then writes the row RUNNING or FAILED, only if
 // it is still PROVISIONING under that lease.
 func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) {
+	id, err := uuid.Parse(leaseID)
+	if err != nil {
+		return
+	}
+	s.awaitDaemonOf(ctx, rowID, func(ctx context.Context, q *store.Queries) (store.Workspace, error) {
+		return q.LockWorkspaceByLease(ctx, id)
+	}, leaseID)
+}
+
+// awaitDaemonOf is awaitDaemon for the row lock finds, under a lease or a container. adhocLease is the
+// lease ended when an ad-hoc workspace did not come up.
+func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(context.Context, *store.Queries) (store.Workspace, error), adhocLease string) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.awaiting, rowID)
@@ -363,13 +380,9 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 		to = apigen.WorkspaceRuntimeStatusFailed.String()
 		s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	}
-	id, err := uuid.Parse(leaseID)
-	if err != nil {
-		return
-	}
 	var written *store.Workspace
-	err = s.tx(ctx, func(q *store.Queries) error {
-		row, err := q.LockWorkspaceByLease(ctx, id)
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := lock(ctx, q)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -407,9 +420,9 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 	}
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
-	if written.Adhoc {
+	if written.Adhoc && adhocLease != "" {
 		// Nothing else tells the leader's machine to stop the container.
-		if err := s.endLease(ctx, *written, leaseID, "The workspace did not come up."); err != nil {
+		if err := s.endLease(ctx, *written, adhocLease, "The workspace did not come up."); err != nil {
 			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
 		}
 	}
@@ -483,8 +496,8 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 	return moved
 }
 
-// endOrphans ends the leases of byID, all of home, that no row names.
-func (s *Service) endOrphans(ctx context.Context, home leaseHome, byID map[string]leases.Lease, now time.Time) {
+// endOrphans ends the leases of byID, which keeper keeps, that no row names.
+func (s *Service) endOrphans(ctx context.Context, keeper leaseKeeper, byID map[string]leases.Lease, now time.Time) {
 	rows, err := s.q.ListWorkspacesWithLease(ctx)
 	if err != nil {
 		return
@@ -499,7 +512,7 @@ func (s *Service) endOrphans(ctx context.Context, home leaseHome, byID map[strin
 			continue
 		}
 		s.log().Info("ending a lease no workspace row names", "lease", l.ID, "ownerRef", l.OwnerRef)
-		if _, _, err := home.EndLease(ctx, l.ID, orphanReason); err != nil {
+		if _, _, err := keeper.EndLease(ctx, l.ID, orphanReason); err != nil {
 			s.log().Warn("could not end an orphaned lease", "lease", l.ID, "error", err)
 		}
 	}
@@ -678,6 +691,8 @@ func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID,
 		OomKills: w.OomKills, OomScope: w.OomScope, QueuedAt: w.QueuedAt,
 		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
+		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
+		ContainerGoneAt: w.ContainerGoneAt, ContainerOomGeneration: w.ContainerOomGeneration,
 	}
 }
 

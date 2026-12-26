@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -54,6 +55,10 @@ type System struct {
 	Purged  []string
 	Refresh []string
 	Targets []leases.Target
+	// Capacity is what GET /system/api/targets/capacity answers: none of any target by default.
+	Capacity leases.Capacity
+	// RefuseCapacity answers 503 to a read of the capacity.
+	RefuseCapacity bool
 	// RefuseCreate answers the next creates; nil creates.
 	RefuseCreate *Refusal
 	// PurgeConflict answers 409 to a purge.
@@ -91,6 +96,20 @@ func NewSystem(t testing.TB) *System {
 	mux.HandleFunc("DELETE /system/api/leases/{id}", s.end)
 	mux.HandleFunc("POST /system/api/leases/{id}/refresh", s.refresh)
 	mux.HandleFunc("DELETE /system/api/work-volumes/{key}", s.purge)
+	mux.HandleFunc("GET /system/api/targets/capacity", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.RefuseCapacity {
+			answer(w, 503, map[string]string{"code": "DOWN", "message": "no database"})
+			return
+		}
+		c := s.Capacity
+		c.SlotType = leases.SlotType(r.URL.Query().Get("slotType"))
+		if c.Targets == nil {
+			c.Targets = []leases.TargetCapacity{}
+		}
+		answer(w, 200, c)
+	})
 	mux.HandleFunc("GET /system/api/targets", func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -411,6 +430,8 @@ func SlugOf(projectID string) string {
 		return ""
 	case ProjectID:
 		return "billing"
+	case PlatformProjectID:
+		return "qits"
 	}
 	return "p-" + projectID[max(0, len(projectID)-12):]
 }
@@ -527,7 +548,9 @@ func (a *Agents) Read(fn func(a *Agents)) {
 const (
 	RepoID    = "00000000-0000-4000-8000-000000000013"
 	ProjectID = "00000000-0000-4000-8000-00000000000e"
-	Domain    = "example.test"
+	// PlatformProjectID is the platform's own project, qits, whose desk is the platform's.
+	PlatformProjectID = "00000000-0000-4000-8000-0000000000a1"
+	Domain            = "example.test"
 )
 
 // Env is a lifecycle over the fakes and a fresh database.
@@ -539,6 +562,30 @@ type Env struct {
 	Daemons *Daemons
 	Agents  *Agents
 	Bus     *testkit.Bus
+	// Nodes is the fake nodes-control, once WithNodes gave the lifecycle one.
+	Nodes *NodesControl
+	// Reserves are qits-system's targets' reserves WithNodes gave the lifecycle: none at first.
+	Reserves *Reserves
+}
+
+// WithNodes gives the lifecycle a fake nodes-control, and qits-system's credential volumes: lab's an
+// operator's own, nas's left to the default. Without placement nodes, every row still goes to leases.
+func (e *Env) WithNodes(t testing.TB) *NodesControl {
+	t.Helper()
+	e.Nodes = NewNodesControl(t)
+	e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	e.Service.CredentialVolumes = Volumes{NodeLabID: "qits_shared_dot_claude"}
+	e.Reserves = &Reserves{}
+	e.Service.TargetReserves = e.Reserves
+	return e.Nodes
+}
+
+// PlaceOn sets the placement nodes.
+func (e *Env) PlaceOn(t testing.TB, nodes ...string) {
+	t.Helper()
+	if _, err := e.Service.SetPlacementNodes(context.Background(), nodes, "test"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Settings are the Java defaults, with short waits for tests.
@@ -550,6 +597,7 @@ func Settings() config.Lifecycle {
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
+		ContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 	}
 }
 
@@ -582,7 +630,7 @@ func New(t testing.TB, systemURL string) *Env {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	e.Service = lifecycle.New(&lifecycle.Service{
-		Settings: Settings(), DB: testkit.Database(t), Leases: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client, Tokens: e.Tokens, Repositories: e.Repos,
 		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: log,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -659,7 +707,9 @@ func (e *Env) Row(t testing.TB, w store.Workspace) {
 		ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
 		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy}); err != nil {
+		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
+		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
+		ContainerGoneAt: w.ContainerGoneAt}); err != nil {
 		t.Fatal(err)
 	}
 }

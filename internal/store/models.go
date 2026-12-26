@@ -183,6 +183,13 @@ type BranchDeliveryNotice struct {
 	NoticedAt time.Time
 }
 
+type PlacementNode struct {
+	Name     string
+	Position int32
+	AddedAt  time.Time
+	AddedBy  *string
+}
+
 type StandingAgentClaim struct {
 	ID          uuid.UUID
 	AgentID     uuid.UUID
@@ -264,6 +271,12 @@ type Workspace struct {
 	AgentConfigurationError  *string
 	RecreateRequestedAt      *time.Time
 	RecreateRequestedBy      *string
+	Home                     *string
+	ContainerID              *uuid.UUID
+	Node                     *string
+	ContainerGeneration      *int64
+	ContainerGoneAt          *time.Time
+	ContainerOomGeneration   *int64
 }
 
 type WorkspaceEvent struct {

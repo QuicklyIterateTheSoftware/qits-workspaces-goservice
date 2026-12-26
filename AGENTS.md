@@ -19,7 +19,8 @@ No test skips: a test runs or fails. The Postgres tests start an embedded Postgr
 - **No open mode.** A missing setting stops the start (owner ruling): no bypass flag, not for dev
   and not for tests. Tests sign tokens with the fake idp in `internal/testkit`.
 - **No Docker socket, no qits-containers client, no admin workspaces** (owner rulings 2026-12-07).
-  A workspace container is started by a runner through a qits-system lease. `admin: true` is
+  A workspace container is started by a runner through a qits-system lease, or placed on a node
+  through nodes-control while the table `placement_node` lists nodes (qits-5341). `admin: true` is
   refused, but for a person's ad-hoc agent, where it is a role and no Docker (qits-5065).
 - **Contracts are the library's.** Declare them in `.config/qits/release.yml` and call
   qits-integrations-golib `contracts` from `internal/contracts`; keep no contract logic here. One

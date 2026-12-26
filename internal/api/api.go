@@ -76,6 +76,11 @@ var Routes = []Route{
 	op(apigen.OpDeleteWorkspaceContainer, people...),
 	op(apigen.OpRecreateWorkspaceContainer, people...),
 	op(apigen.OpDiscardWorkspace, people...),
+	// Where new workspaces are placed (qits-5341): a setting of this service, no Java controller's.
+	op(apigen.OpListPlacementNodes, everyone...),
+	op(apigen.OpPutPlacementNodes, Admin, AdminAgent, DeskAdmin, System),
+	// How many more workspaces can start now (qits-5341): qits-projects' desk reads it with qits:system.
+	op(apigen.OpGetWorkspaceCapacity, everyone...),
 	// WorkspaceEventsController: the server-sent events of one workspace.
 	op(apigen.OpStreamWorkspaceEvents, readers...),
 	// AgentController: /agents.

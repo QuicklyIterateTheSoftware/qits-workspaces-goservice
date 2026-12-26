@@ -45,14 +45,14 @@ const (
 	codeLeaseExists     = "LEASE_EXISTS"
 )
 
-// leaseHome is where a workspace's lease is: qits-system, or this service's
-// table for an ad-hoc one. A lease its home does not know is over.
-type leaseHome interface {
+// leaseKeeper keeps a workspace's lease: qits-system, or this service's table
+// for an ad-hoc one. A lease its keeper does not know is over.
+type leaseKeeper interface {
 	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
 	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
 }
 
-func (s *Service) homeOf(row store.Workspace) leaseHome {
+func (s *Service) leasesOf(row store.Workspace) leaseKeeper {
 	if row.Adhoc {
 		return keptLeases{s}
 	}
@@ -177,7 +177,7 @@ func leaseUpdate(l store.AdhocLease) store.UpdateAdhocLeaseParams {
 // endLease ends row's lease for a caller that does not write the row.
 // qits-system tells of the end in an event; of one kept here nothing would.
 func (s *Service) endLease(ctx context.Context, row store.Workspace, id, reason string) error {
-	l, found, err := s.homeOf(row).EndLease(ctx, id, reason)
+	l, found, err := s.leasesOf(row).EndLease(ctx, id, reason)
 	if row.Adhoc && found {
 		s.leaseMoved(ctx, l)
 	}

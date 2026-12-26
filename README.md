@@ -1,7 +1,8 @@
 # qits-workspaces-goservice
 
 qits-workspaces, rewritten in Go (epic qits-3328): the Java service's (`qits-workspaces-service`)
-API, with every workspace container started by a runner through a qits-system lease. It has no
+API, with every workspace container started by a runner through a qits-system lease, or placed on a
+node through nodes-control (qits-5341, "Placement through nodes-control"). It has no
 Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07); a
 person's admin agent (qits-5065) has a role and no Docker, see "Ad-hoc agents".
 
@@ -111,6 +112,10 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_GIT_NETWORK_TIMEOUT`, `_GIT_MIRROR_FRESHNESS` | One call to the git host, and how long a fetched mirror counts as fresh. Default `120s`, `5s`. |
 | `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_AGENT_CONFIGURATION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `15s` (new, see "Workspace lifecycle"), `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
 
+| `QITS_WORKSPACES_NODES_URL` | nodes-control's origin (qits-5341). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither, there is no nodes-control and every workspace gets a lease. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
+| `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
+| `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
+| `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -282,6 +287,93 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   frames and its disconnect (`lifecycle.DaemonWire`). The agent machinery (qits-3344) is not wired
   yet.
 
+## Placement through nodes-control (qits-5341)
+
+A workspace's container has one of two homes, the row's `home`: a qits-system lease, as above, or a
+container that nodes-control (project nodes, its contract's section 14) places on a node. The lease path
+is unchanged and stays the default.
+
+- **Which home.** The table `placement_node` lists the nodes, by their targets' names, in the order they
+  are tried, or `*` alone for every node with Docker (the most free memory first). Empty, the default:
+  every new placement is a lease, exactly as before. `GET /workspaces/api/placement-nodes` reads it (any
+  role, `qits workspaces placement-nodes show`); `PUT` replaces it (`qits:admin`, `qits:admin-agent`,
+  `qits:desk-admin` of the platform's desk, `qits:system`; `… set ws-proof,other` and `… clear`). A
+  name nodes-control does not have is 400 `INVALID_PLACEMENT_NODES`. Each new placement reads the list.
+  A row placed on leases (every row from before V0031) stays there until it ends or its container is
+  deleted; a row placed on a node stays there whatever the list says, until its placement is given up.
+  An ad-hoc workspace is never placed on a node, and its lease is kept here ("Ad-hoc agents").
+- **Start.** Before each start a preparation container runs on the node (the workspace image, uid 1000,
+  `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT`): it makes the session files and directories
+  in the project's session volume and the first-run keys of the credential volume, as the runner's
+  helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
+  container is requested, pinned to the node: the same image, user and environment as a lease's spec,
+  `CLAUDE_CONFIG_DIR=/claude-home/.claude`, the tokens, trust anchors and agent configuration as
+  `secrets`, `--init`, 1 GiB `/dev/shm`, `QITS_WORKSPACES_CONTAINER_MEMORY_MB`, its own volume
+  `workspace` at `/workspace`, and the runner's shared volumes on that node by their Docker names:
+  the credential volume qits-system reports for the target (else `qits-system-runner-dot-claude-<id8>`)
+  at `/claude-home`, `…-m2-<id8>`, `…-pnpm-<id8>`, `…-node-git-<id8>` (read-only at `/run/qits-node`),
+  and for a project's workspace one `subpath` mount per session file of
+  `qits-system-runner-sessions-<project>-<id8>`. `<id8>` is the node's id, cut to 8. The row is
+  PROVISIONING, then RUNNING once the daemon provisioned, as on a lease.
+- **No space.** A node without the memory (`no-space`) or unfit (`node-unfit`) passes the start to the
+  next. When none takes it the row stays STOPPED with `no space available: …` and the best free MiB, the
+  start is 409 `NO_SPACE_AVAILABLE`, and nothing is queued: the agent scheduler does not hold workspaces
+  back for qits-system's slots while nodes are listed, and asks again on a later pass.
+- **The desk's capacity.** `GET /workspaces/api/capacity` (any role, `qits workspaces capacity`) says
+  how many more workspaces can start now, in the shape of qits-system's
+  `GET /system/api/targets/capacity?slotType=WORKSPACE`, which qits-projects read before and reads
+  here now (`grantable`, `held`, `queued`, `targets[]` with `name`, `held`, `grantable`, `detail`, plus
+  `home` and `freeMb`, and `memoryMb` at the top). qits-system's capacity is per target, so a target a
+  placement node names (with `*`, every node nodes-control has) leaves its part, and the node counts
+  instead: no machine is counted twice. A placement node with Docker and current resources grants
+  `floor(free / QITS_WORKSPACES_CONTAINER_MEMORY_MB)`, where free is its available memory less, for
+  each container there that takes memory (pulling, starting, running, restarting, stopping, ending, or
+  waiting while wanted running), its limit less what it uses, never below 0: nodes-control's own rule.
+  A listed node away, without Docker or unknown grants 0 and says why.
+  `held` is the lease targets' held leases plus this service's workspace containers that take memory on
+  any node (a node that holds one and is no placement node is a row granting 0). A listed node's row
+  `held` also counts the held WORKSPACE leases of the qits-system target it replaces (this service's own
+  live lease rows on it when qits-system does not answer), so it is the number of workspaces running there. Without placement nodes
+  it is qits-system's answer as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with
+  them nodes-control has to answer (else 503), and a qits-system that does not answer leaves a row
+  `qits-system` saying why. New workspaces go only to nodes while nodes are listed, so then only the
+  nodes count toward `grantable`: the lease targets stay rows with their own `held` (counted in `held`)
+  and `grantable`, their detail starting `not used for new workspaces while placement nodes are listed`.
+- **What a node keeps for qits-system** (`releaseReserveMb`, `partitionMb`). qits-system does not see
+  nodes-control's containers, and nodes-control does not see the runner's: on a node that is also a
+  qits-system target (ws-proof, ubuntu-16gb-fsn1-1 during the move) qits-system goes on granting release
+  leases within the target's release budget, and the workspace leases still running there finish under
+  the runner. So such a node is split statically, as the runner sizes its slots: its
+  `memory.memoryMaxBytes` less the release budget (`releaseMemory.total`, read as MiB) and the node
+  reserve (`memory.nodeMemoryReserveBytes`; together `releaseReserveMb`), less each live workspace lease
+  of this service there at its limit (`QITS_WORKSPACES_MEMORY_LIMIT`, 6g), less each container of
+  nodes-control there that takes memory at its `memoryMb` (every consumer's, preparation containers
+  too), is `partitionMb`. A workspace's room there is the smaller of `partitionMb` and the measured free
+  memory above, and it grants `floor(room / memoryMb)`. Every one of those containers has a hard memory
+  limit and releases stay inside their budget, so the partition is safe without knowing anybody's
+  current use, which no qits-system API this service may call tells (a lease has `memoryPeakBytes` and
+  `memoryLimitBytes`, a target's usage is the node's); nothing is counted twice. The measured free
+  memory still guards against what runs outside both, such as the runner, the platform services or a
+  container over its share of the page cache. The lease workspaces still running on ws-proof are seen by
+  nodes-control only through their current use; here they count at their whole limit, and they are what
+  limits ws-proof during the move: memoryMax 42 GiB less 20000 MiB of release budget and 2 GiB of
+  reserve leaves 20960 MiB, three workspaces of 6 GiB, and three lease workspaces still there leave
+  none. Without `memoryMaxBytes` the whole release budget, the reserve and the leases' limits come off
+  the measured free memory instead. A node is given no room at all when qits-system cannot tell its
+  targets (`GET /system/api/targets`), which the row says. The capacity and every start use the same
+  rule: a start passes over a node without the room before asking nodes-control anything there
+  (no-space, with the figures in the message).
+- **Stop** stops the container; its volume stays, and the next start asks for it again with the same id
+  on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
+  ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the
+  same.
+- **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
+  running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED, failed
+  FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
+  that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
+  alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
+  STOPPED without it. The answer shows `home` and `node`.
+
 ## What an agent is told (qits-4749)
 
 `internal/agents/message.go`. `agent_worktree.pending_text` is everything an agent has not heard yet
@@ -333,9 +425,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
   so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask, and
   its leader needs the role again at each start, replace and prompt (403 `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
-  token of the agent follows it. Agents of one workspace could read each other's token, so a workspace
-  is made for admin agents or for the others, and nobody joins the other sort (409
-  `ADHOC_ADMIN_APART`). It has nothing to do with Docker, which only the CLI gives and knows of.
+  token of the agent follows it. It shares a workspace with normal agents (qits-5390), and agents of one
+  workspace can read each other's token: whoever runs beside an admin agent can use its role.
+  `workspace.admin_agents` only says that the first agent was an admin agent. It has nothing to do with Docker, which only the CLI gives and knows of.
 - **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
   one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.
@@ -453,6 +545,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   the listing and the transcript read its steps as the Claude envelopes a live session shows (qits-5300).
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
+
+## How long the events are kept (qits-5391)
+
+Each published event declares it (`internal/eventkeep`, which every publisher goes through):
+`AgentUsageRecorded` 10 days, every other one 30 days.
 
 ## Waits (qits-3346)
 

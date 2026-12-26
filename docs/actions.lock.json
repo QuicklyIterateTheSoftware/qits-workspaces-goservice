@@ -493,6 +493,7 @@
         }
       ]
     },
+    "workspaces capacity": {},
     "workspaces history": {
       "args": [
         {
@@ -522,6 +523,19 @@
         }
       ]
     },
+    "workspaces placement-nodes clear": {},
+    "workspaces placement-nodes set": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "array",
+          "required": true
+        }
+      ]
+    },
+    "workspaces placement-nodes show": {},
     "workspaces recreate": {
       "args": [
         {

@@ -46,6 +46,14 @@ type removedPayload struct {
 // went.
 const RemovedNoAgentLeft = "NO_AGENT_LEFT"
 
+// The names of the lifecycle events.
+const (
+	EventWorkspaceStarted = "WorkspaceStarted"
+	EventWorkspaceStopped = "WorkspaceStopped"
+	EventWorkspaceFailed  = "WorkspaceFailed"
+	EventWorkspaceRemoved = "WorkspaceRemoved"
+)
+
 func (s *Service) announce(ctx context.Context, name string, payload any) {
 	if s.Bus == nil {
 		return
@@ -56,12 +64,12 @@ func (s *Service) announce(ctx context.Context, name string, payload any) {
 }
 
 func (s *Service) announceStarted(ctx context.Context, row store.Workspace) {
-	s.announce(ctx, "WorkspaceStarted", startedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
+	s.announce(ctx, EventWorkspaceStarted, startedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
 		RepositoryID: deref(row.RepositoryID), RepoName: s.repoName(ctx, row.Repository().Key())})
 }
 
 func (s *Service) announceFailed(ctx context.Context, row store.Workspace) {
-	s.announce(ctx, "WorkspaceFailed", failedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
+	s.announce(ctx, EventWorkspaceFailed, failedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
 		RepositoryID: deref(row.RepositoryID), RuntimeError: deref(row.RuntimeError), RepoName: s.repoName(ctx, row.Repository().Key())})
 }
 
@@ -69,7 +77,7 @@ func (s *Service) announceFailed(ctx context.Context, row store.Workspace) {
 // (qits-3344) calls it once it removed an empty slot. repositoryID is the repository's
 // store.Repository.Key.
 func (s *Service) AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string) {
-	s.announce(ctx, "WorkspaceRemoved", removedPayload{WorkspaceID: strconv.FormatInt(rowID, 10),
+	s.announce(ctx, EventWorkspaceRemoved, removedPayload{WorkspaceID: strconv.FormatInt(rowID, 10),
 		RepositoryID: store.RepositoryID(repositoryID), Reason: why, RepoName: s.repoName(ctx, repositoryID)})
 }
 

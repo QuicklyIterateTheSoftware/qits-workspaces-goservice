@@ -50,8 +50,8 @@ func (s *Service) requireAdhoc(ctx context.Context, id int64) (store.Workspace, 
 }
 
 // CreateAdhocSlot opens a workspace led by leader, a person's qits-idp
-// subject, for admin agents or for all others. It does not start: StartAdhoc
-// asks for its lease.
+// subject. admin says that its first agent is an admin agent; agents of either
+// kind may join (qits-5390). It does not start: StartAdhoc asks for its lease.
 func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
 	var row store.Workspace
 	repo, err := s.requireRepository(ctx, repositoryID)

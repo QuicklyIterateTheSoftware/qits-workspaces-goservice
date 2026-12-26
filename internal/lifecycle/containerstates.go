@@ -1,0 +1,426 @@
+package lifecycle
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The container watch (qits-5341): nodes-control sends no events of containers, so every
+// ContainerReconcile the rows that name a container are compared with what nodes-control lists, as
+// ReconcileLeases compares the rows with their leases. A state moves its row as a lease's would:
+//
+//	running    the row runs (after its daemon dialed home, for a start of this process)
+//	exited     STOPPED, as a lease's EXITED; stopped too
+//	failed     FAILED, with nodes-control's problem
+//	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED
+//	node-away  left alone, the row says "node away"
+//
+// An outOfMemory is told to the row's agents as a lease's OOM kill is.
+
+// containerApplied is what a container's state did to its row, and what has to happen once that is
+// written.
+type containerApplied struct {
+	row     store.Workspace
+	changed bool
+	token   string
+	follow  follow
+	oomRise int64
+	// restart: the container is gone, and is started again.
+	restart bool
+	// release: the row is resolved, so its container is given up.
+	release bool
+	// stray: the row does not run, holds no token and so no start, and its container is wanted running.
+	stray bool
+}
+
+// applyContainer applies a container's state to the row that names it.
+func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) outcome {
+	id := parseUUID(c.ID)
+	if id == nil {
+		return noRow
+	}
+	var a *containerApplied
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := q.LockWorkspaceByContainer(ctx, *id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.Status != apigen.WorkspaceStatusActive.String() {
+			a = &containerApplied{row: row, release: c.Wanted != "ended"}
+			return nil
+		}
+		a = s.containerToActive(row, c)
+		if !a.changed {
+			return nil
+		}
+		_, err = q.UpdateWorkspace(ctx, updateOf(a.row))
+		return err
+	})
+	if err != nil {
+		s.log().Warn("could not apply a container to its workspace; the watch will", "container", c.ID, "state", c.State, "error", err)
+		return noRow
+	}
+	if a == nil {
+		return noRow
+	}
+	s.afterContainer(ctx, a, c)
+	if a.changed {
+		return changed
+	}
+	return unchanged
+}
+
+// containerToActive is what a container's state makes of its ACTIVE row.
+func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Container) *containerApplied {
+	before := row
+	was := row.RuntimeStatus
+	isLive := live(was)
+	a := &containerApplied{}
+	if row.ContainerGeneration == nil || c.Generation > *row.ContainerGeneration {
+		g := c.Generation
+		row.ContainerGeneration = &g
+	}
+	if c.Node.Target != "" && deref(row.Node) != c.Node.Target {
+		node := c.Node.Target
+		row.Node = &node
+	}
+	// An outOfMemory is told once per generation, which the row keeps, so a restart of this service
+	// does not tell it again.
+	if c.OutOfMemory && (row.ContainerOomGeneration == nil || c.Generation > *row.ContainerOomGeneration) {
+		g := c.Generation
+		row.ContainerOomGeneration = &g
+		kills := int64(1)
+		if row.OomKills != nil {
+			kills += *row.OomKills
+		}
+		// outOfMemory is its own memoryMb, what a lease calls LEASE.
+		row.OomKills, row.OomScope = &kills, nullable("LEASE")
+		if isLive || c.State == nodescontrol.StateExited {
+			a.oomRise = 1
+		}
+	}
+	away := len(deref(row.RuntimeError)) >= len(nodeAwayNote) && deref(row.RuntimeError)[:len(nodeAwayNote)] == nodeAwayNote
+	if away && c.State != nodescontrol.StateNodeAway {
+		row.RuntimeError = nil
+	}
+	s.mu.Lock()
+	awaiting := s.awaiting[row.ID]
+	s.mu.Unlock()
+	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
+	switch c.State {
+	case nodescontrol.StateRunning:
+		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
+			row.QueuedAt, row.RuntimeError = nil, nil
+			s.mu.Lock()
+			expected := s.expectedContainers[c.ID]
+			delete(s.expectedContainers, c.ID)
+			if expected {
+				s.awaiting[row.ID] = true
+			}
+			s.mu.Unlock()
+			if expected {
+				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
+				a.follow = followAwaitDaemon
+			} else {
+				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
+				a.follow = followStarted
+			}
+		}
+		a.stray = wantedRunning
+	case nodescontrol.StateWaiting, nodescontrol.StatePulling, nodescontrol.StateStarting, nodescontrol.StateRestarting:
+		a.stray = wantedRunning
+	case nodescontrol.StateExited, nodescontrol.StateStopped:
+		if isLive {
+			a.token = clearToken(&row)
+			clearRecreate(&row)
+			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+			a.follow = followStopped
+		}
+	case nodescontrol.StateFailed:
+		if isLive {
+			a.token = clearToken(&row)
+			clearRecreate(&row)
+			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
+			row.RuntimeError = truncated(cmp.Or(deref(c.Problem), "nodes-control could not start the container"))
+			a.follow = followFailed
+		}
+	case nodescontrol.StateGone:
+		if !isLive {
+			break
+		}
+		recent := row.ContainerGoneAt != nil && s.now().Sub(*row.ContainerGoneAt) < goneAgainWithin
+		switch {
+		case recent && (before.ContainerGeneration == nil || c.Generation >= *before.ContainerGeneration):
+			a.token = clearToken(&row)
+			clearRecreate(&row)
+			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
+			row.RuntimeError = truncated(fmt.Sprintf("the container on node %s is gone again: it was started again %s ago, and somebody removed it with Docker since",
+				deref(row.Node), javaDuration(s.now().Sub(*row.ContainerGoneAt).Truncate(time.Second))))
+			a.follow = followFailed
+		case !recent:
+			now := s.now().UTC()
+			row.ContainerGoneAt = &now
+			a.restart = true
+		}
+	case nodescontrol.StateNodeAway:
+		if isLive && !away {
+			row.RuntimeError = truncated(fmt.Sprintf("%s: nodes-control has heard nothing of node %s since %s; the container most probably runs on",
+				nodeAwayNote, deref(row.Node), c.StateSince.UTC().Format(time.RFC3339)))
+		}
+	}
+	a.changed = row.RuntimeStatus != before.RuntimeStatus || deref(row.RuntimeError) != deref(before.RuntimeError) ||
+		!sameInt(row.ContainerGeneration, before.ContainerGeneration) || !sameInt(row.OomKills, before.OomKills) ||
+		!sameInt(row.ContainerOomGeneration, before.ContainerOomGeneration) ||
+		deref(row.Node) != deref(before.Node) || a.token != "" || !sameTime(row.ContainerGoneAt, before.ContainerGoneAt)
+	a.row = row
+	return a
+}
+
+// afterContainer does what a written container state asks for, as after does for a lease.
+func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nodescontrol.Container) {
+	row := a.row
+	if a.release {
+		s.releaseContainer(ctx, row)
+		return
+	}
+	if a.changed {
+		s.changedHint(row.Repository().Key(), row.ID)
+	}
+	if a.token != "" {
+		s.Tokens.Delete(ctx, a.token)
+	}
+	if a.oomRise > 0 {
+		s.tellOOM(ctx, row, "node "+cmp.Or(deref(row.Node), c.Node.Target), a.oomRise)
+	}
+	s.mu.Lock()
+	process := s.starts[row.ID]
+	s.mu.Unlock()
+	switch a.follow {
+	case followAwaitDaemon:
+		if process != nil {
+			process.SettleSegment(segQueued, true)
+			process.AppendLine(segContainer, "nodes-control reports the container running on node "+c.Node.Target+".")
+			process.SettleSegment(segContainer, true)
+			process.OpenSegment(segClone)
+		}
+		id := c.ID
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.awaitDaemonOf(s.background(), row.ID, func(ctx context.Context, q *store.Queries) (store.Workspace, error) {
+				return q.LockWorkspaceByContainer(ctx, uuid.MustParse(id))
+			}, "")
+		}()
+	case followStarted:
+		s.forgetProvision(row.ID)
+		s.announceStarted(ctx, row)
+		s.mu.Lock()
+		done := s.starts[row.ID]
+		delete(s.starts, row.ID)
+		s.mu.Unlock()
+		if done != nil {
+			done.SettleSegment(segQueued, true)
+			done.SettleSegment(segContainer, true)
+			done.FinishProvision(true)
+		}
+	case followStopped:
+		why := "the container stopped"
+		if c.State == nodescontrol.StateExited {
+			why = "the container exited"
+			if c.ExitCode != nil {
+				why = fmt.Sprintf("the container exited with code %d", *c.ExitCode)
+			}
+		}
+		s.abandonStart(row.ID, upperFirst(why)+".", true)
+		s.containerStopped(ctx, row.ID, row.Repository().Key(), "", why)
+	case followFailed:
+		s.announceFailed(ctx, row)
+		s.abandonStart(row.ID, deref(row.RuntimeError), true)
+	}
+	if a.restart {
+		s.restartGone(ctx, row, c)
+	}
+	if a.stray {
+		s.log().Info("stopping a container whose workspace does not run", "workspace", row.ID, "container", c.ID, "state", c.State)
+		if _, err := s.Containers.StopContainer(ctx, c.ID); err != nil {
+			s.log().Warn("could not stop a container whose workspace does not run; the watch asks again", "container", c.ID, "error", err)
+		}
+	}
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return string(s[0]-'a'+'A') + s[1:]
+}
+
+// restartGone starts a gone container again, once: a new generation with the same volumes. When no node
+// has the memory now, the row is STOPPED with "no space available", as a start would leave it; any other
+// failure is asked again on the watch's next pass.
+func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
+	got, err := s.Containers.StartContainer(ctx, c.ID)
+	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
+	var was, token string
+	txErr := s.tx(ctx, func(q *store.Queries) error {
+		w, err2 := q.LockWorkspace(ctx, row.ID)
+		if err2 != nil || w.ContainerID == nil || w.ContainerID.String() != c.ID || w.Status != apigen.WorkspaceStatusActive.String() {
+			return err2
+		}
+		switch {
+		case err == nil:
+			g := got.Generation
+			w.ContainerGeneration = &g
+		case noSpace:
+			p, _ := nodescontrol.AsProblem(err)
+			was, token = w.RuntimeStatus, clearToken(&w)
+			clearRecreate(&w)
+			w.RuntimeStatus, w.QueuedAt, w.ContainerGoneAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+			w.RuntimeError = truncated(noSpaceText([]*nodescontrol.Problem{p}, nil))
+		default:
+			w.ContainerGoneAt = nil
+		}
+		_, err2 = q.UpdateWorkspace(ctx, updateOf(w))
+		return err2
+	})
+	if txErr != nil && !errors.Is(txErr, pgx.ErrNoRows) {
+		s.log().Warn("could not write the restart of a gone container", "workspace", row.ID, "error", txErr)
+	}
+	switch {
+	case err == nil:
+		s.log().Info("a workspace's container was gone; it was started again with the same volumes", "workspace", row.ID,
+			"container", c.ID, "generation", got.Generation)
+	case noSpace:
+		s.log().Info("a workspace's container was gone, and no node has the memory to start it again", "workspace", row.ID, "error", err)
+		s.Tokens.Delete(ctx, token)
+		s.changedHint(row.Repository().Key(), row.ID)
+		if live(was) {
+			s.abandonStart(row.ID, "The container is gone.", true)
+			s.containerStopped(ctx, row.ID, row.Repository().Key(), "", "the container is gone, and no node has the memory to start it again")
+		}
+	default:
+		s.log().Warn("could not start a gone container again; the watch asks again", "workspace", row.ID, "container", c.ID, "error", err)
+	}
+}
+
+// containerMissing is a row whose container nodes-control does not list: when nodes-control does not
+// know it either, the row is STOPPED without it, and its next start gets a new placement. It answers
+// whether the row moved.
+func (s *Service) containerMissing(ctx context.Context, row store.Workspace) bool {
+	id := *row.ContainerID
+	c, found, err := s.Containers.GetContainer(ctx, id.String())
+	if err != nil {
+		return false
+	}
+	if found {
+		return s.applyContainer(ctx, c) == changed
+	}
+	var was, token string
+	moved := false
+	err = s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, row.ID)
+		if err != nil || w.ContainerID == nil || *w.ContainerID != id {
+			return err
+		}
+		was, token = w.RuntimeStatus, clearToken(&w)
+		clearContainer(&w)
+		if w.Status == apigen.WorkspaceStatusActive.String() {
+			if live(was) {
+				w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+				w.RuntimeError = truncated("nodes-control does not know the container any more; the next start places a new one, with an empty /workspace")
+			}
+			clearRecreate(&w)
+		}
+		moved = true
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil || !moved {
+		return false
+	}
+	s.log().Info("nodes-control does not know a workspace's container any more", "workspace", row.ID, "container", id, "was", was)
+	s.Tokens.Delete(ctx, token)
+	s.changedHint(row.Repository().Key(), row.ID)
+	if row.Status == apigen.WorkspaceStatusActive.String() && live(was) {
+		s.abandonStart(row.ID, "The container is gone.", true)
+		s.containerStopped(ctx, row.ID, row.Repository().Key(), "", "nodes-control does not know the container any more")
+	}
+	return true
+}
+
+// ReconcileContainers is the container watch's pass: every row that names a container is compared with
+// what nodes-control lists of this service, a resolved row's container is given up, and a container of
+// this service that no row names is given up once it is older than containerOrphanAfter.
+func (s *Service) ReconcileContainers(ctx context.Context) {
+	if s.Containers == nil || ctx.Err() != nil {
+		return
+	}
+	rows, err := s.q.ListWorkspacesWithContainer(ctx)
+	if err != nil {
+		s.log().Warn("could not read the workspaces with a container", "error", err)
+		return
+	}
+	if len(rows) == 0 {
+		if listed, err := s.q.ListPlacementNodes(ctx); err != nil || len(listed) == 0 {
+			return
+		}
+	}
+	listed, err := s.Containers.ListContainers(ctx, Consumer)
+	if err != nil {
+		s.log().Debug("could not list this service's containers; the next pass asks again", "error", err)
+		return
+	}
+	byID := map[string]nodescontrol.Container{}
+	for _, c := range listed {
+		if id := parseUUID(c.ID); id != nil {
+			byID[id.String()] = c
+		}
+	}
+	named := map[string]bool{}
+	moved := false
+	for _, row := range rows {
+		id := row.ContainerID.String()
+		named[id] = true
+		c, ok := byID[id]
+		switch {
+		case ok:
+			moved = s.applyContainer(ctx, c) == changed || moved
+		case row.Status != apigen.WorkspaceStatusActive.String():
+			s.releaseContainer(ctx, row)
+		case row.Node != nil:
+			moved = s.containerMissing(ctx, row) || moved
+		}
+	}
+	cutoff := s.now().Add(-containerOrphanAfter)
+	for id, c := range byID {
+		if named[id] || c.Wanted == "ended" || c.Consumer != Consumer || c.RequestedAt.IsZero() || c.RequestedAt.After(cutoff) {
+			continue
+		}
+		s.log().Info("giving up a container no workspace names", "container", id, "reference", deref(c.Reference), "node", c.Node.Target)
+		if _, err := s.Containers.GiveUpContainer(ctx, id); err != nil {
+			s.log().Warn("could not give up a container no workspace names", "container", id, "error", err)
+		}
+	}
+	if moved {
+		s.Agents.Kick()
+	}
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}

@@ -53,7 +53,7 @@ type Publisher interface {
 type Service struct {
 	Settings config.Lifecycle
 	DB       DB
-	// Leases is qits-system's client. The ad-hoc leases are not there but here (homeOf).
+	// Leases is qits-system's client. The ad-hoc leases are not there but here (leasesOf).
 	Leases       Leases
 	Tokens       Tokens
 	Repositories Repositories
@@ -78,6 +78,17 @@ type Service struct {
 	// AgentConfigurations, when set, fetches GET /projects/api/agent-configuration/document
 	// to inject into new workspace containers (qits-4213).
 	AgentConfigurations AgentConfigurations
+	// Containers is nodes-control (qits-5341), the second home of a workspace's container; nil keeps
+	// every workspace on leases.
+	Containers Containers
+	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
+	CredentialVolumes CredentialVolumes
+	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil
+	// leaves no room on a node, as qits-system's answer would when it fails.
+	TargetReserves TargetReserves
+	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
+	// desk's capacity (Capacity).
+	SlotCapacity SlotCapacity
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
@@ -98,6 +109,8 @@ type Service struct {
 	refreshedTo    map[string]refreshed
 	names          map[string]heldName
 	logins         *Logins
+	// expectedContainers are the containers a start of this process requested, whose daemon it waits for.
+	expectedContainers map[string]bool
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -133,6 +146,7 @@ func New(s *Service) *Service {
 	s.refreshedTo = map[string]refreshed{}
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
+	s.expectedContainers = map[string]bool{}
 	return s
 }
 
@@ -262,6 +276,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID),
 		TargetName: s.logins.targetName(row.TargetID), AgentConfigurationError: enum.Or(row.AgentConfigurationError),
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt, RecreateRequestedAt: row.RecreateRequestedAt,
+		Node: enum.Or(row.Node), Home: enum.Of(apigen.ParseWorkspaceHome, deref(row.Home)),
 		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
 		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}
@@ -438,7 +453,7 @@ func (s *Service) Start(ctx context.Context, id int64) (string, error) {
 }
 
 func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate bool) (string, error) {
-	if row.LeaseID != nil && live(row.RuntimeStatus) {
+	if (row.LeaseID != nil || placedOnNodes(row)) && live(row.RuntimeStatus) {
 		s.mu.Lock()
 		open := s.starts[row.ID]
 		s.mu.Unlock()
@@ -465,6 +480,10 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 			return "", err
 		}
 		return s.failUnplaceable(ctx, row, "", err.Error(), nil, narrate)
+	}
+	nodes, err := s.onNodes(ctx, row)
+	if err != nil {
+		return "", err
 	}
 	if err := s.retirePreviousLease(ctx, row.ID, "start", "retired by a new start"); err != nil {
 		return "", err
@@ -515,6 +534,12 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: cmp.Or(deref(current.RepositoryID), repo.ID), Token: deref(current.CommissionedToken),
 		TokenSubject: deref(current.CommissionedTokenSubject), ProjectAgents: current.ProjectAgents}, repo, s.trustAnchors(), agentConfigJSON)
+	if nodes {
+		if unconfigured != "" {
+			s.log().Warn("a workspace starts without its agent configuration", "workspace", row.ID, "reason", unconfigured)
+		}
+		return s.startOnNodes(ctx, row, current, repo, spec, tokenID, unconfigured, narrate)
+	}
 	if row.Adhoc {
 		token, err := s.newDaemonAPIToken(ctx, row.ID)
 		if err != nil {
@@ -582,7 +607,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.log().Info("a workspace moved while its lease was asked for; the lease is ended", "workspace", row.ID, "lease", l.ID, "error", err)
 		s.forgetStart(row.ID, process)
 		s.forgetProvisionSlot(row.ID, slot)
-		if _, _, err := s.homeOf(row).EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
+		if _, _, err := s.leasesOf(row).EndLease(ctx, l.ID, "start lost the lease race"); err != nil {
 			s.log().Warn("could not end a lease nobody holds; the reconcile will", "lease", l.ID, "error", err)
 		}
 		if err != nil {
@@ -600,7 +625,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	s.log().Info("a workspace asked for a lease", "workspace", row.ID, "lease", l.ID, "state", l.State)
 	s.changedHint(row.Repository().Key(), row.ID)
 	s.observe(ctx, l, true)
-	if again, found, err := s.homeOf(row).GetLease(ctx, l.ID); err == nil && found {
+	if again, found, err := s.leasesOf(row).GetLease(ctx, l.ID); err == nil && found {
 		s.observe(ctx, again, true)
 	}
 	if process != nil {
@@ -697,7 +722,20 @@ func (s *Service) noteNoStart(ctx context.Context, row store.Workspace, tokenID,
 // that start's. A caller that went away does not stop it; a start cut short
 // that way is no failure of the workspace, so it is not written FAILED.
 func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string, fail bool) (startFound, error) {
-	fail = fail && ctx.Err() == nil
+	to := ""
+	if fail {
+		to = apigen.WorkspaceRuntimeStatusFailed.String()
+	}
+	return s.endStartTo(ctx, rowID, tokenID, why, to)
+}
+
+// endStartTo is endStart that writes the row's runtime status to, FAILED or STOPPED, or keeps it
+// with "". A row written STOPPED takes why as its runtime error whatever it read before.
+func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to string) (startFound, error) {
+	if ctx.Err() != nil {
+		to = ""
+	}
+	fail := to == apigen.WorkspaceRuntimeStatusFailed.String()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
 	defer cancel()
 	found := startClosed
@@ -722,11 +760,11 @@ func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string
 		if tokenID != "" {
 			clearToken(&w)
 		}
-		if fail {
-			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
+		if to != "" {
+			w.RuntimeStatus, w.QueuedAt = to, nil
 		}
 		// A row FAILED before keeps its own reason: the agents read it.
-		if fail || was != apigen.WorkspaceRuntimeStatusFailed.String() {
+		if to != "" || was != apigen.WorkspaceRuntimeStatusFailed.String() {
 			w.RuntimeError = truncated(why)
 		}
 		row = w
@@ -833,7 +871,7 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 	if row.Adhoc {
 		deadline = s.now().Add(adhocEndingDeadline)
 	}
-	l, found, err := s.homeOf(row).EndLease(ctx, id, why)
+	l, found, err := s.leasesOf(row).EndLease(ctx, id, why)
 	for err == nil && found && l.State.Live() {
 		if s.now().After(deadline) {
 			return timeout(rowID, verb)
@@ -843,7 +881,7 @@ func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, wh
 			return ctx.Err()
 		case <-time.After(s.pause):
 		}
-		l, found, err = s.homeOf(row).GetLease(ctx, id)
+		l, found, err = s.leasesOf(row).GetLease(ctx, id)
 	}
 	if err == nil && !found {
 		err = s.confirmGone(ctx, row, id)
@@ -886,11 +924,14 @@ func (s *Service) Stop(ctx context.Context, id int64, by string) error {
 }
 
 func (s *Service) stop(ctx context.Context, row store.Workspace, by string) error {
+	if row.LeaseID == nil && placedOnNodes(row) && s.Containers != nil {
+		return s.stopOnNodes(ctx, row, by)
+	}
 	why := reason("stop-container", by)
 	var was string
 	if row.LeaseID != nil {
 		leaseID := *row.LeaseID
-		l, found, err := s.homeOf(row).EndLease(ctx, leaseID.String(), why)
+		l, found, err := s.leasesOf(row).EndLease(ctx, leaseID.String(), why)
 		if err == nil && !found {
 			err = s.confirmGone(ctx, row, leaseID.String())
 		}
@@ -964,6 +1005,10 @@ func (s *Service) Delete(ctx context.Context, id int64, by string) error {
 
 func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string) error {
 	const verb = "delete its container"
+	if row.LeaseID == nil && row.ContainerID != nil {
+		// On nodes, deleting the container is giving its placement up (qits-5341).
+		return s.giveUp(ctx, row, why)
+	}
 	if err := s.retirePreviousLease(ctx, row.ID, verb, why); err != nil {
 		return err
 	}
@@ -985,6 +1030,8 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 			return nil
 		}
 		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil, nil
+		// Its volume is gone, so nothing holds it on leases: its next start chooses its home (qits-5341).
+		w.Home = nil
 		clearRecreate(&w)
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
@@ -1148,8 +1195,13 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 // volume purged at once. It never stands in the way of the resolution.
 func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 	s.abandonStart(row.ID, "The workspace was resolved.", true)
+	if row.LeaseID == nil && row.ContainerID != nil {
+		// nodes-control's orphan timer removes its volume: there is nothing to purge (qits-5341).
+		s.releaseContainer(ctx, row)
+		return
+	}
 	if row.LeaseID != nil {
-		l, found, err := s.homeOf(row).EndLease(ctx, row.LeaseID.String(), releasedReason)
+		l, found, err := s.leasesOf(row).EndLease(ctx, row.LeaseID.String(), releasedReason)
 		if err == nil && !found {
 			err = s.confirmGone(ctx, row, row.LeaseID.String())
 		}
@@ -1215,7 +1267,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 	if err != nil {
 		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
 	}
-	s.announce(ctx, "WorkspaceStopped", stoppedPayload{
+	s.announce(ctx, EventWorkspaceStopped, stoppedPayload{
 		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: store.RepositoryID(repositoryID), StoppedBy: by,
 		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
 }

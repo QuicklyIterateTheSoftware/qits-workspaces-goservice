@@ -907,21 +907,21 @@ func TestEveryTokenOfAnAdminAgentHasTheRole(t *testing.T) {
 	}
 }
 
-func TestAdminAgentsShareNoWorkspaceWithOthers(t *testing.T) {
+// The role stays with the agent it was asked for, whoever made the workspace (qits-5390).
+func TestAdminAgentsShareAWorkspaceWithOthers(t *testing.T) {
 	e := newAdhocEnv(t)
-	admins, others := e.adhoc("fox", asAdmin).Workspace, e.adhoc("owl").Workspace
-	for ref, admin := range map[string]bool{admins.WorkspaceID: false, others.WorkspaceID: true} {
-		_, err := e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Leader: alice, ProjectID: "qits", Workspace: ref, Admin: admin})
-		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != http.StatusConflict || r.Code != agents.CodeAdhocAdminApart {
-			t.Errorf("admin %v into %s: %v", admin, ref, err)
+	first, second := e.adhoc("fox", asAdmin).Workspace, e.adhoc("owl").Workspace
+	joins := func(name string, admin bool, to agents.AdhocWorkspace) {
+		t.Helper()
+		a := e.adhoc(name, func(r *agents.AdhocRequest) { r.Admin = admin }, inWorkspace(to.WorkspaceID))
+		if a.Admin != admin || a.Workspace.ID != to.ID || e.mintedAdmin(a.AgentID) != admin {
+			t.Errorf("%s, admin %v: %+v", name, admin, a)
 		}
 	}
-	if a := e.adhoc("crow", asAdmin, inWorkspace(admins.WorkspaceID)); !a.Admin || a.Workspace.ID != admins.ID {
-		t.Errorf("a second admin agent: %+v", a)
-	}
-	if a := e.adhoc("hen", inWorkspace(others.WorkspaceID)); a.Admin || a.Workspace.ID != others.ID {
-		t.Errorf("a second agent: %+v", a)
-	}
+	joins("crow", false, first)
+	joins("hen", true, second)
+	joins("jay", true, first)
+	joins("kite", false, second)
 }
 
 // A project is named by its UUID or its slug, and the agent's row holds both (qits-4964).
