@@ -458,7 +458,7 @@ func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.Agent
 func liveRuntime(w store.Workspace) bool {
 	switch w.RuntimeStatus {
 	case apigen.WorkspaceRuntimeStatusQueued.String(), apigen.WorkspaceRuntimeStatusProvisioning.String(), apigen.WorkspaceRuntimeStatusRunning.String():
-		return w.LeaseID != nil
+		return w.LeaseID != nil || w.ContainerID != nil // a lease, or a container on nodes-control
 	}
 	return false
 }
