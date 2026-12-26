@@ -4881,6 +4881,85 @@
           }
         }
       ]
+    },
+    {
+      "name": "two placement nodes",
+      "slug": "two-placement-nodes",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPlacementNodes",
+          "method": "GET",
+          "path": "/workspaces/api/placement-nodes",
+          "status": 200,
+          "file": "two-placement-nodes/listPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.nodes[*].addedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/workspaces/api/placement-nodes",
+          "body": {
+            "nodes": [
+              "nas"
+            ]
+          },
+          "status": 200,
+          "file": "two-placement-nodes/putPlacementNodes.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.nodes[*].addedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/workspaces/api/placement-nodes",
+          "body": {
+            "nodes": [
+              "moon"
+            ]
+          },
+          "status": 400,
+          "file": "two-placement-nodes/putPlacementNodes-unknown.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "putPlacementNodes",
+          "method": "PUT",
+          "path": "/workspaces/api/placement-nodes",
+          "body": {},
+          "status": 200,
+          "file": "two-placement-nodes/putPlacementNodes-clear.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [

@@ -148,7 +148,9 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 			ResolvedAt: w.ResolvedAt, CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
 			CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
 			OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-			RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy})
+			RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
+			Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
+			ContainerGoneAt: w.ContainerGoneAt})
 		return err
 	})
 	if err != nil {

@@ -1,0 +1,16 @@
+{
+  "nodes": [
+    {
+      "name": "lab",
+      "position": 1,
+      "addedAt": "2026-01-01T00:00:00Z",
+      "addedBy": "test"
+    },
+    {
+      "name": "nas",
+      "position": 2,
+      "addedAt": "2026-01-01T00:00:00Z",
+      "addedBy": "test"
+    }
+  ]
+}

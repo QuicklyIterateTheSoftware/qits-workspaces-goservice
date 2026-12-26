@@ -421,3 +421,21 @@ func TestRestartingAnAgentWhoseWorkspaceStoppedStartsTheWorkspace(t *testing.T) 
 		t.Fatal("the restart did not start the workspace")
 	}
 }
+
+// nodesLife is a lifecycle that places new workspaces through nodes-control (qits-5341).
+type nodesLife struct{ *fakeLife }
+
+func (nodesLife) PlacesOnNodes(context.Context) bool { return true }
+
+// A workspace placed through nodes-control never waits QUEUED for a slot of qits-system, so a lease
+// waiting there does not hold a queued agent back from a new workspace (qits-5341).
+func TestALeaseWaitingDoesNotHoldBackAWorkspaceOnNodes(t *testing.T) {
+	e := newEnvWith(t, func(s *agents.Service) { s.Lifecycle = nodesLife{s.Lifecycle.(*fakeLife)} })
+	e.placed("w-first", "go")
+	e.leaseWaits()
+	d := e.dispatch("w-second", "go")
+	e.pass()
+	if r := e.row(d.Agent.AgentID); r.RunState != apigen.AgentRunStateRunning.String() || r.WorkspaceID == nil {
+		t.Fatalf("the agent waits for a slot: %+v", r)
+	}
+}

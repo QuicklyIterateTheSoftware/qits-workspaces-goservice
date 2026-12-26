@@ -12,10 +12,11 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
 // lifecycleService builds the workspace lifecycle (qits-3341) over
-// qits-system, qits-idp and the githost's repository rows. run wires the daemons in
+// qits-system, nodes-control, qits-idp and the githost's repository rows. run wires the daemons in
 // (UseDaemons); agentService plugs the agent machinery (qits-3344) in.
 func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, anchors func() string, log *slog.Logger) (*lifecycle.Service, error) {
 	l, err := leases.New(leases.Options{URL: cfg.Lifecycle.SystemURL, Tokens: tokens})
@@ -23,7 +24,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		return nil, err
 	}
 	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens)}
-	return lifecycle.New(&lifecycle.Service{
+	svc := &lifecycle.Service{
 		Settings: cfg.Lifecycle,
 		DB:       pool,
 		Leases:   l,
@@ -33,7 +34,13 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		AgentConfigurations: &lifecycle.AgentConfigurationClient{URL: cfg.Lifecycle.ProjectsURL, HTTP: httpx.NewClient(tokens), Patience: cfg.Lifecycle.AgentConfigurationPatience},
 		TrustAnchors:        anchors,
 		Log:                 log,
-	}), nil
+	}
+	if cfg.Lifecycle.NodesURL != "" {
+		// The second home of a workspace's container (qits-5341).
+		svc.Containers = nodescontrol.New(cfg.Lifecycle.NodesURL, tokens)
+		svc.CredentialVolumes = &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
+	}
+	return lifecycle.New(svc), nil
 }
 
 // trustAnchors polls the platform CA bundle from qits-certificates until ctx
