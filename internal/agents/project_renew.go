@@ -74,7 +74,7 @@ func (s *Service) renewProjects(ctx context.Context) {
 				continue
 			}
 		}
-		s.markReplace(id, deref(version), lease, w.ContainerGeneration, nil)
+		s.markReplace(id, deref(version), lease, w.ContainerID, w.ContainerGeneration, nil)
 		// The stop clears a request with the row it writes; one that fails leaves it for the next pass.
 		if err := s.Lifecycle.Stop(ctx, id, by); err != nil {
 			s.unmarkReplace(id)

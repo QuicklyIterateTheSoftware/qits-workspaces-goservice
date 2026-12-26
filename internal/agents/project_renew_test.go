@@ -173,7 +173,12 @@ func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
 	for name, c := range map[string]struct {
 		before string
 		asked  bool
-	}{"renewed to a new image": {olderDaemon, false}, "recreated on the same version": {currentImage, true}} {
+		lost   bool // nodes-control has the container no longer, and makes another one
+	}{
+		"renewed to a new image":        {before: olderDaemon},
+		"recreated on the same version": {before: currentImage, asked: true},
+		"recreated after it was lost":   {before: currentImage, asked: true, lost: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			e, slot, ids := deskOn(t, c.before, time.Hour)
 			container := uuid.New()
@@ -200,8 +205,12 @@ func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
 				w.RuntimeStatus, w.RecreateRequestedAt, w.RecreateRequestedBy = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			})
 			e.pass()
+			next, generation := container, int64(2)
+			if c.lost {
+				next, generation = uuid.New(), 1
+			}
 			e.setWorkspace(slot, func(w *store.Workspace) {
-				w.RuntimeStatus, w.LeaseID, w.ContainerID, w.ContainerGeneration = apigen.WorkspaceRuntimeStatusRunning.String(), nil, &container, ptr(int64(2))
+				w.RuntimeStatus, w.LeaseID, w.ContainerID, w.ContainerGeneration = apigen.WorkspaceRuntimeStatusRunning.String(), nil, &next, &generation
 			})
 			e.hello(slot, currentImage)
 			e.pass()

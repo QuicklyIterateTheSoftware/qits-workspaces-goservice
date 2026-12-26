@@ -454,7 +454,7 @@ func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.Agent
 	return a, *w, nil
 }
 
-// liveRuntime: the workspace has a lease that is to be claimed or runs.
+// liveRuntime: the workspace has a lease, or a container on nodes-control, that is to be claimed or runs.
 func liveRuntime(w store.Workspace) bool {
 	switch w.RuntimeStatus {
 	case apigen.WorkspaceRuntimeStatusQueued.String(), apigen.WorkspaceRuntimeStatusProvisioning.String(), apigen.WorkspaceRuntimeStatusRunning.String():

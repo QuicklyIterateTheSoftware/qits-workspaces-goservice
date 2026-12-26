@@ -74,7 +74,7 @@ func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref string, force bo
 		// The lease ends first: one that does not end leaves the agents to the
 		// daemon that still runs them. No pass runs between the stop and the
 		// restart, passLock is held.
-		s.markReplace(w.ID, *version, nil, nil, cutOff)
+		s.markReplace(w.ID, *version, nil, nil, nil, cutOff)
 		if err := s.Lifecycle.StopAdhoc(ctx, w.ID, by); err != nil {
 			s.unmarkReplace(w.ID)
 			s.Kick()
@@ -193,7 +193,8 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 type replacement struct {
 	since time.Time
 	lease *uuid.UUID
-	// generation is that of the container it ended on nodes-control, nil without one.
+	// container and generation are those of the container it ended on nodes-control, nil without one.
+	container  *uuid.UUID
 	generation *int64
 	old        string
 	cutOff     map[uuid.UUID]bool
@@ -211,11 +212,11 @@ func (s *Service) toldOfCutOff(rowID int64, id uuid.UUID) {
 	delete(s.replacing[rowID].cutOff, id)
 }
 
-func (s *Service) markReplace(rowID int64, oldVersion string, lease *uuid.UUID, generation *int64, cutOff map[uuid.UUID]bool) {
+func (s *Service) markReplace(rowID int64, oldVersion string, lease, container *uuid.UUID, generation *int64, cutOff map[uuid.UUID]bool) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replacing[rowID] = replacement{since: now, lease: lease, generation: generation, old: strings.TrimSpace(oldVersion), cutOff: cutOff}
+	s.replacing[rowID] = replacement{since: now, lease: lease, container: container, generation: generation, old: strings.TrimSpace(oldVersion), cutOff: cutOff}
 }
 
 func (s *Service) unmarkReplace(rowID int64) {
@@ -266,7 +267,8 @@ func (s *Service) heldForReplace(w *store.Workspace) bool {
 // whatever version it says. A new lease is asked for only
 // once the old one ended, and the row is RUNNING only once the new container's
 // daemon was there; before that, a daemon may be the old one.
-// On nodes-control the container keeps its id, and each start is a new generation of it (qits-5416).
+// On nodes-control the container keeps its id, and each start is a new generation of it (qits-5416). One
+// that nodes-control no longer has is replaced by another container, which counts from 1 again.
 func runsAnew(w store.Workspace, r replacement) bool {
 	if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || r.lease == nil {
 		return false
@@ -274,5 +276,8 @@ func runsAnew(w store.Workspace, r replacement) bool {
 	if w.LeaseID != nil {
 		return *w.LeaseID != *r.lease
 	}
-	return w.ContainerID != nil && w.ContainerGeneration != nil && (r.generation == nil || *w.ContainerGeneration != *r.generation)
+	if w.ContainerID == nil || w.ContainerGeneration == nil {
+		return false
+	}
+	return r.container == nil || *w.ContainerID != *r.container || r.generation == nil || *w.ContainerGeneration != *r.generation
 }
