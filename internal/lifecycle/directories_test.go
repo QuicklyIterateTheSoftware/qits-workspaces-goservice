@@ -136,6 +136,7 @@ func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
 
 func TestTheNextNodeWhenTheMirrorLacksAWrapper(t *testing.T) {
 	for name, broken := range map[string]func(n *lt.NodesControl){
+		"busy":         func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = 4 },
 		"exit 3":       func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = workspacefill.NotInMirror },
 		"no /srv/qits": func(n *lt.NodesControl) { n.Unfillable[lt.NodeLab] = true },
 	} {
@@ -234,11 +235,13 @@ func TestALostContainerKeepsItsDirectory(t *testing.T) {
 
 func TestARecreateEndsTheDirectoryAndFillsANewOne(t *testing.T) {
 	e := filled(t, lt.NodeLab)
-	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30 // the old container ends meanwhile
 	w := startedOnNodes(t, e)
-	if _, err := e.Service.Recreate(ctx, w.ID, "", "alice"); err != nil {
-		t.Fatal(err)
+	recreate(t, e, w.ID)
+	if ds := directories(t, e); len(ds) != 1 || ds[0].EndedAt == nil || !e.Service.StartWaiting(ctx) || len(e.Nodes.FillPuts()) != 1 {
+		t.Fatalf("while the old container ends: %+v", ds)
 	}
+	e.Nodes.Forget(w.ContainerID.String())
+	startsNow(t, e, w)
 	ds := directories(t, e)
 	if len(ds) != 2 || ds[0].EndedAt == nil || ds[0].MovedAt == nil || ds[1].EndedAt != nil || ds[1].UsedAt == nil {
 		t.Fatalf("directories: %+v", ds)
@@ -258,6 +261,36 @@ func TestARecreateEndsTheDirectoryAndFillsANewOne(t *testing.T) {
 	if slices.Contains(fills[0].Request.Command, "move") || slices.Contains(command, "delete") {
 		t.Fatal("something was renamed or deleted that must not be")
 	}
+}
+
+// A waiting start whose node cannot fill: not a filling container a minute, and no word of room.
+func TestAWaitingStartDoesNotFillEveryMinute(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	pass := clock(e)
+	w := startedOnNodes(t, e)
+	recreate(t, e, w.ID)
+	e.Nodes.Forget(w.ContainerID.String())
+	e.Nodes.FillExit[lt.NodeLab] = workspacefill.NotInMirror
+	for range 4 {
+		e.Service.StartWaiting(ctx)
+		got := waits(t, e, w.ID, "node lab has not every project in its mirror yet")
+		if why := str(got.RuntimeError); !strings.HasSuffix(why, "; it is tried again by itself") || strings.Contains(why, "room") {
+			t.Fatalf("it says %q", why)
+		}
+		pass(time.Minute + time.Second)
+	}
+	if n := len(e.Nodes.FillPuts()); n != 2 {
+		t.Fatalf("%d fillings in 4 minutes, the first of the old container", n)
+	}
+	// The same for another start, and then the node is asked again.
+	other := slot(t, e)
+	_, err := e.Service.Start(ctx, other.ID)
+	if refusal(t, err, 409, lifecycle.CodeNoSpace); len(e.Nodes.FillPuts()) != 2 {
+		t.Fatal("another start asked the node again")
+	}
+	delete(e.Nodes.FillExit, lt.NodeLab)
+	pass(time.Minute)
+	startsNow(t, e, w)
 }
 
 func TestEveryEndOfAPlacementEndsItsDirectory(t *testing.T) {
@@ -323,6 +356,32 @@ func TestEndedDirectoriesAreDeletedAfterAWeek(t *testing.T) {
 	puts = e.Nodes.CleanPuts()
 	if want := []string{"delete", *ended.EndedDirectory}; !slices.Equal(args(puts[len(puts)-1]), want) || len(directories(t, e)) != 0 {
 		t.Fatalf("after a week the sweep ran %q", args(puts[len(puts)-1]))
+	}
+}
+
+// A node that was away for a week: renamed in one pass and deleted in the next. One command with both, run
+// twice, would delete the workspace's next directory.
+func TestADirectoryIsNeverRenamedAndDeletedInOnePass(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	if err := e.Service.GiveUpPlacement(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	ended := directories(t, e)[0]
+	lifecycle.SetClock(e.Service, func() time.Time { return ended.EndedAt.Add(8 * 24 * time.Hour) })
+	for i, want := range []string{"move", "delete"} {
+		e.Service.SweepDirectories(ctx)
+		puts := e.Nodes.CleanPuts()
+		if len(puts) != i+1 {
+			t.Fatalf("%d passes ran %d containers", i+1, len(puts))
+		}
+		command := puts[i].Request.Command
+		if got := slices.DeleteFunc(slices.Clone(command), func(a string) bool { return a != "move" && a != "delete" }); !slices.Equal(got, []string{want}) {
+			t.Fatalf("pass %d runs %q", i+1, got)
+		}
+	}
+	if len(directories(t, e)) != 0 {
+		t.Fatal("it is not deleted")
 	}
 }
 

@@ -123,6 +123,8 @@ type Service struct {
 	// when such a start is tried again, saidWaiting when its row says anew why it waits. wake runs the pass.
 	waiting                   map[int64]*Process
 	retryWaiting, saidWaiting map[int64]time.Time
+	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
+	unfilled map[string]unfilledNode
 	wake                      chan struct{}
 }
 
@@ -162,6 +164,7 @@ func New(s *Service) *Service {
 	s.expectedContainers = map[string]bool{}
 	s.waiting = map[int64]*Process{}
 	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
+	s.unfilled = map[string]unfilledNode{}
 	s.wake = make(chan struct{}, 1)
 	return s
 }

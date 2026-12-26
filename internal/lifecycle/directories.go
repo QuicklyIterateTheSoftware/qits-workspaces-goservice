@@ -40,6 +40,12 @@ const (
 	// codeCannotFill marks the refusal of a node that has nothing to fill a workspace from. It is this
 	// service's own beside those of nodes-control.
 	codeCannotFill = "cannot-fill"
+	// cannotFillPause is how long a node that could not fill a workspace is not asked again: a filling
+	// container for each try would be one a minute for every start that waits.
+	cannotFillPause = 5 * time.Minute
+	// fillBusy is the filling command's exit code when others held its lock for too long. It is
+	// workspacefill's; the version this is built with has no name for it yet.
+	fillBusy = 4
 	// codeFillFailed starts a runtime error: the filling container failed.
 	codeFillFailed = "WORKSPACE_FILLING_FAILED"
 
@@ -94,6 +100,58 @@ func cannotFill(node, why string) *nodescontrol.Problem {
 	return &nodescontrol.Problem{Status: http.StatusConflict, Code: codeCannotFill, Message: "node " + node + " " + why}
 }
 
+// unfilledNode is a node that could not fill a workspace, and until when no start asks it again.
+type unfilledNode struct {
+	problem *nodescontrol.Problem
+	until   time.Time
+}
+
+// couldNotFill is cannotFill of a node that was asked, which no start asks again for the pause.
+func (s *Service) couldNotFill(node, why string, pause time.Duration) *nodescontrol.Problem {
+	until := s.now().Add(pause)
+	p := cannotFill(node, why+", asked again after "+until.UTC().Format("15:04")+" UTC")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unfilled[node] = unfilledNode{p, until}
+	return p
+}
+
+// whyNotFilled is why no workspace can be filled on node now, as far as that is known without asking it.
+func (s *Service) whyNotFilled(room measured, node nodescontrol.Node) *nodescontrol.Problem {
+	if !room.mirrored(node) {
+		return cannotFill(node.Target, "has no git mirror")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u, ok := s.unfilled[node.Target]; ok && s.now().Before(u.until) {
+		return u.problem
+	}
+	delete(s.unfilled, node.Target)
+	return nil
+}
+
+// isFilled tells whether the row's next start fills a directory. What cannot be read counts as no: the
+// start finds out itself, and says so.
+func (s *Service) isFilled(ctx context.Context, row store.Workspace) bool {
+	if !s.Settings.FillFromMirror {
+		return false
+	}
+	repo, err := s.requireRepositoryWithProject(ctx, row.Repository().Key())
+	if err != nil {
+		return false
+	}
+	dir, err := s.directoryFor(ctx, &row, repo)
+	return err == nil && dir != nil && dir.fill != nil
+}
+
+// waitsOn ends the reason of a waiting start that was refused.
+func waitsOn(refusals []*nodescontrol.Problem) string {
+	if slices.ContainsFunc(refusals, func(p *nodescontrol.Problem) bool { return p.Code == codeCannotFill }) {
+		return triedByItself
+	}
+	return startsByItself
+}
+
 // whyNoNode is noSpaceText with the nodes that could not fill the workspace beside it.
 func whyNoNode(refusals []*nodescontrol.Problem, unknown []string) string {
 	var filling []string
@@ -143,9 +201,11 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 		return "", fmt.Errorf("%s: the filling container on node %s could not be run: %w", codeFillFailed, node, err)
 	case exit == nil:
 		// It never ran: /srv/qits is not there yet, for example.
-		return "", cannotFill(node, "could not run the filling container ("+said+")")
+		return "", s.couldNotFill(node, "could not run the filling container ("+said+")", cannotFillPause)
 	case *exit == workspacefill.NotInMirror:
-		return "", cannotFill(node, "has not every project in its mirror yet ("+said+")")
+		return "", s.couldNotFill(node, "has not every project in its mirror yet ("+said+")", cannotFillPause)
+	case *exit == fillBusy:
+		return "", s.couldNotFill(node, "is still filling other workspaces", waitingRetry)
 	case *exit != 0:
 		return "", fmt.Errorf("%s: the workspace could not be filled on node %s (exit %d): %s", codeFillFailed, node, *exit, said)
 	}
@@ -269,7 +329,8 @@ done
 `
 
 // cleanArguments is cleanScript with a "move" for each row not renamed yet and a "delete" for each that
-// ended at before or earlier, and the ids of both.
+// ended at before or earlier, and the ids of both. Never both for one row: run twice, the second "move"
+// would take the workspace's next directory, as the ended name is free again, and "delete" would delete it.
 func cleanArguments(rows []store.WorkspaceDirectory, before time.Time) (argv []string, moved, deleted []uuid.UUID) {
 	argv = []string{"bash", "-c", cleanScript, "qits-workspace-clean"}
 	for _, d := range rows {
@@ -278,7 +339,7 @@ func cleanArguments(rows []store.WorkspaceDirectory, before time.Time) (argv []s
 		}
 	}
 	for _, d := range rows {
-		if d.EndedAt != nil && !d.EndedAt.After(before) {
+		if d.MovedAt != nil && d.EndedAt != nil && !d.EndedAt.After(before) {
 			argv, deleted = append(argv, "delete", deref(d.EndedDirectory)), append(deleted, d.ID)
 		}
 	}

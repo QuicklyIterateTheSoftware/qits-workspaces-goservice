@@ -34,6 +34,8 @@ const (
 	waitingRetry = time.Minute
 	// startsByItself ends the reason of a waiting start that was refused.
 	startsByItself = "; it starts by itself once a node has room"
+	// triedByItself ends it when a node with room could not fill the workspace (directories.go).
+	triedByItself = "; it is tried again by itself"
 )
 
 // waitsToStart tells whether a start of the row waits.
@@ -240,7 +242,7 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 	if early {
 		return false
 	}
-	why, err := s.noRoomFor(ctx, row)
+	why, suffix, err := s.noRoomFor(ctx, row)
 	if err != nil {
 		s.log().Debug("could not tell whether a node has room for a waiting start; the next pass asks again", "workspace", row.ID, "error", err)
 		return false
@@ -249,8 +251,7 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 		if old != nil {
 			why += "; its old container on node " + old.Node.Target + " has not ended yet"
 		}
-		why += startsByItself
-		s.sayRefused(ctx, row, why, now)
+		s.sayRefused(ctx, row, why+suffix, now)
 		return false
 	}
 	s.mu.Lock()
@@ -262,16 +263,16 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 	return false
 }
 
-// noRoomFor says why no node has the room for the row's container now, "" when one may take it, or when
-// the start goes to a lease.
-func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (string, error) {
+// noRoomFor says why no node can take the row's container now and what the start waits on, "" when one
+// may take it, or when the start goes to a lease.
+func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suffix string, err error) {
 	nodes, err := s.onNodes(ctx, row)
 	if err != nil || !nodes {
-		return "", err
+		return "", "", err
 	}
 	cands, unknown, err := s.candidates(ctx, row)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	without := ""
 	if row.ContainerID != nil {
@@ -279,17 +280,22 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (string, e
 	}
 	room, err := s.measure(ctx, without)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var refusals []*nodescontrol.Problem
 	for _, c := range cands {
 		p := noRoomOn(room, s, c.node.Target, int64(containerMemoryMb(s.Settings, row))*mib)
 		if p == nil {
-			return "", nil
+			if p = s.whyNotFilled(room, c.node); p != nil && !s.isFilled(ctx, row) {
+				p = nil
+			}
+		}
+		if p == nil {
+			return "", "", nil
 		}
 		refusals = append(refusals, p)
 	}
-	return noSpaceText(refusals, unknown), nil
+	return whyNoNode(refusals, unknown), waitsOn(refusals), nil
 }
 
 // sayRefused writes why a waiting start finds no room, at most once per waitingRetry since the figures in it
@@ -298,7 +304,7 @@ func (s *Service) sayRefused(ctx context.Context, row store.Workspace, why strin
 	s.mu.Lock()
 	early := now.Before(s.saidWaiting[row.ID])
 	s.mu.Unlock()
-	if !early || !strings.HasSuffix(deref(row.RuntimeError), startsByItself) {
+	if said := deref(row.RuntimeError); !early || !strings.HasSuffix(said, startsByItself) && !strings.HasSuffix(said, triedByItself) {
 		if !s.sayWaiting(ctx, row, why) {
 			return
 		}

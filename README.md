@@ -395,12 +395,20 @@ The daemon then only fetches.
 - **Turn it on only when** the nodes' mirrors are at `/srv/qits/mirror/githost`, nodes-control and its agents
   mount directories (nodes-32), and the pinned workspace image has a daemon that knows the layout. Until then
   every start is as before. Off again, new placements get a volume, and those with a directory keep it.
+- **Rolling back.** Never roll this service back below the version with migration `V0035` while
+  `workspace_directory` has a row with `ended_at is null`. An older one does not know the table: at the next start
+  it mounts an empty volume in place of the directory. After rolling forward the directory is mounted again and
+  hides the work made in that volume, which nodes-control deletes a week after it lost its container. So turn the
+  setting on only when the version one would roll back to knows the table too. If it has to be: turn the setting
+  off, and recreate or end every workspace with a directory first, once its work is pushed.
 - **Filling.** Beside the preparation container a second one runs on the node, as root, with `/srv/qits` as its
   one mount. Its command is `workspacefill` of qits-integrations-golib, told every project of qits-projects that
   has a wrapper. What it says, such as a submodule the mirror lacks, is in the start's narration.
 - **Which node.** Only one whose target has `gitMirror` on. Where the mirror lacks a wrapper, or the container
   cannot run, the next listed node is tried. When none is left the start is refused with 409
-  `NO_SPACE_AVAILABLE` and says why. Any other failure of the filling fails the start with git's message.
+  `NO_SPACE_AVAILABLE` and says why. A node that could not fill is not asked again for 5 minutes, by any start,
+  and one that was busy filling others for a minute. A start that waits is tried again by itself after that.
+  Any other failure of the filling fails the start with git's message.
 - **Which workspace.** One whose repository is its project's wrapper; any other keeps the volume. So does a row
   that was placed with one, until its placement ends.
 - **Stop and start** keep the directory and need neither the mirror nor the setting. When nodes-control has lost
@@ -409,7 +417,7 @@ The daemon then only fetches.
   directory, in the transaction that takes the node off the row. The table `workspace_directory` keeps where it
   is. It is renamed to `ws-<id>.ended-<time>` before the next filling there, or by the sweep, and **deleted a
   week after its end**. The sweep uses one container per node, and asks a node that is away again on the next
-  pass. The container deletes nothing that has no `.ended-` in its name. Until then somebody can save work from it.
+  pass. A directory is renamed in one pass and deleted in a later one. The container deletes nothing that has no `.ended-` in its name. Until then somebody can save work from it.
 
 ## What an agent is told (qits-4749)
 

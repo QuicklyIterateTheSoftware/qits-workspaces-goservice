@@ -632,8 +632,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			continue
 		}
 		filling := dir != nil && dir.fill != nil
-		if filling && !room.mirrored(c.node) {
-			p := cannotFill(node, "has no git mirror")
+		if p := s.whyNotFilled(room, c.node); filling && p != nil {
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -704,7 +703,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		giveUp()
 		why := whyNoNode(refusals, unknown)
 		if waitsToStart(row) {
-			why += startsByItself
+			why += waitsOn(refusals)
 		}
 		if _, err := s.endStartTo(ctx, row.ID, tokenID, why, apigen.WorkspaceRuntimeStatusStopped.String()); err != nil {
 			s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "error", err)
