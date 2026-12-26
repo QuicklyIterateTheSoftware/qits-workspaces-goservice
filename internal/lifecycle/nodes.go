@@ -270,10 +270,19 @@ func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[strin
 	return v
 }
 
+// containerMemoryMb is what the row's container may use on a node: a project workspace, the desk's, needs
+// less than one that builds (qits-5402).
+func containerMemoryMb(s config.Lifecycle, row store.Workspace) int {
+	if row.ProjectAgents {
+		return s.ProjectContainerMemoryMb
+	}
+	return s.ContainerMemoryMb
+}
+
 // containerRequest is the request of a workspace's container on node, from the spec a lease would
 // carry: the same image, user and environment, the runner's CLAUDE_CONFIG_DIR, --init and /dev/shm,
 // the secrets sealed, its own volume at /workspace and the node's shared volumes.
-func containerRequest(s config.Lifecycle, rowID int64, spec leases.LeaseSpec, node string, v nodeVolumes) nodescontrol.Request {
+func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node string, v nodeVolumes) nodescontrol.Request {
 	env, secrets := map[string]string{}, map[string]string{}
 	for k, val := range spec.Env {
 		if secretEnv[k] {
@@ -284,7 +293,7 @@ func containerRequest(s config.Lifecycle, rowID int64, spec leases.LeaseSpec, no
 	}
 	env["CLAUDE_CONFIG_DIR"] = claudeConfigDir
 	req := nodescontrol.Request{
-		Consumer: Consumer, Reference: workKey(rowID), MemoryMb: s.ContainerMemoryMb, Node: node,
+		Consumer: Consumer, Reference: workKey(rowID), MemoryMb: memoryMb, Node: node,
 		Image: spec.Image, User: spec.User, Environment: env, Restart: &nodescontrol.Restart{Policy: "no"},
 		Init: true, SharedMemoryMb: sharedMemoryMb,
 		Volumes: []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
@@ -594,7 +603,8 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			return unavailableNow(err)
 		}
 	}
-	size := int64(s.Settings.ContainerMemoryMb) * mib
+	memoryMb := containerMemoryMb(s.Settings, row)
+	size := int64(memoryMb) * mib
 	project := ""
 	if p := parseUUID(repo.ProjectID); p != nil {
 		project = p.String()
@@ -622,7 +632,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, err.Error(), process, narrate)
 		}
-		got, p, err := s.placeOn(ctx, id.String(), node, size, containerRequest(s.Settings, row.ID, spec, node, v))
+		got, p, err := s.placeOn(ctx, id.String(), node, size, containerRequest(memoryMb, row.ID, spec, node, v))
 		if err == nil && p == nil {
 			placed = &got
 			break

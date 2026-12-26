@@ -597,7 +597,7 @@ func Settings() config.Lifecycle {
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
-		ContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
+		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 	}
 }
 

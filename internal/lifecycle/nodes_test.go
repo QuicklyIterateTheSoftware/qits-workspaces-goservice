@@ -2,6 +2,7 @@ package lifecycle_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -639,4 +640,51 @@ func TestTwoStartsAtOnceTakeTheLastPlaceOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A project workspace, the desk's, asks for its own smaller memory at every start, and a node with room
+// for that alone takes it; the standing developer's and a work item's keep the full size (qits-5402).
+func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	// 16 GiB available less 12000 MiB for releases: 4384 MiB, room for 3072 and not for 6144.
+	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 12000}}
+	work := slot(t, e)
+	_, err := e.Service.Start(ctx, work.ID)
+	if r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace); !strings.Contains(r.Message, "6144 MiB") {
+		t.Fatalf("a work item's workspace: %v", r)
+	}
+	desk, err := e.Service.CreateProjectSlot(ctx, *work.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory := func(id int64) (out []int) {
+		for _, p := range e.Nodes.WorkspacePuts() {
+			if p.Request.Reference == fmt.Sprintf("ws-%d", id) {
+				out = append(out, p.Request.MemoryMb)
+			}
+		}
+		return out
+	}
+	eventually(t, "the desk's request", func() bool { return slices.Equal(memory(desk.ID), []int{3072}) })
+	eventually(t, "PROVISIONING", func() bool { return status(t, e, desk.ID) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
+	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: desk.ID, ConnectedAt: time.Now()})
+	e.Service.DaemonConnected(desk.ID)
+	e.Service.Provisioned(desk.ID, true, "")
+	eventually(t, "RUNNING", func() bool { return status(t, e, desk.ID) == apigen.WorkspaceRuntimeStatusRunning.String() })
+
+	// Stopped and started again, it asks for the same.
+	if err := e.Service.Stop(ctx, desk.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	startedOnNodes2(t, e, desk.ID)
+	if got := memory(desk.ID); !slices.Equal(got, []int{3072, 3072}) {
+		t.Fatalf("the desk asked for %v MiB", got)
+	}
+
+	e.Reserves.List = nil
+	standing, err := e.Service.CreateStandingSlot(ctx, *work.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the standing developer's request", func() bool { return slices.Equal(memory(standing.ID), []int{6144}) })
 }

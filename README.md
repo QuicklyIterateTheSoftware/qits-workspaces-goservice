@@ -114,6 +114,7 @@ and takes each caller's credential form through the gate on both ports.
 
 | `QITS_WORKSPACES_NODES_URL` | nodes-control's origin (qits-5341). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither, there is no nodes-control and every workspace gets a lease. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
+| `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
@@ -308,7 +309,7 @@ is unchanged and stays the default.
   helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
   container is requested, pinned to the node: the same image, user and environment as a lease's spec,
   `CLAUDE_CONFIG_DIR=/claude-home/.claude`, the tokens, trust anchors and agent configuration as
-  `secrets`, `--init`, 1 GiB `/dev/shm`, `QITS_WORKSPACES_CONTAINER_MEMORY_MB`, its own volume
+  `secrets`, `--init`, 1 GiB `/dev/shm`, `QITS_WORKSPACES_CONTAINER_MEMORY_MB` (`…_PROJECT_CONTAINER_MEMORY_MB` for a project workspace), its own volume
   `workspace` at `/workspace`, and the runner's shared volumes on that node by their Docker names:
   the credential volume qits-system reports for the target (else `qits-system-runner-dot-claude-<id8>`)
   at `/claude-home`, `…-m2-<id8>`, `…-pnpm-<id8>`, `…-node-git-<id8>` (read-only at `/run/qits-node`),
