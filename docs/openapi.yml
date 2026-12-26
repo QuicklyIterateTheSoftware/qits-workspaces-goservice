@@ -1276,9 +1276,10 @@ components:
     WorkspaceCapacity:
       type: object
       required: [slotType, memoryMb, grantable, held, queued, targets]
-      description: "How many more workspaces can start now (qits-5341), in the shape of qits-system's WORKSPACE capacity:
-        the leases of qits-system on the targets no placement node names, and on each placement node as many containers
-        of memoryMb as its free memory holds."
+      description: "How many more workspaces can start now (qits-5341), in the shape of qits-system's WORKSPACE capacity.
+        Without placement nodes it is qits-system's. With them a new workspace goes only to a node: each placement node
+        holds as many containers of memoryMb as its free memory, and the lease targets no placement node names stay rows
+        for information, whose grantable is no part of the sum."
       properties:
         slotType:
           type: string
@@ -1290,7 +1291,7 @@ components:
         grantable:
           type: integer
           format: int32
-          description: "The sum of the targets' grantable."
+          description: "Without placement nodes qits-system's grantable; with them the placement nodes' sum alone."
         held:
           type: integer
           format: int32
@@ -5722,16 +5723,18 @@ paths:
     get:
       summary: How many more workspaces can start now
       description: "The desk's capacity (qits-5341), in the shape of qits-system's GET /system/api/targets/capacity?slotType=WORKSPACE.
-        qits-system's WORKSPACE capacity counts for the targets no placement node names; a target a placement node names
-        (every node nodes-control has, with *) counts as that node instead. A placement node counts when it has Docker
+        Without placement nodes it is qits-system's WORKSPACE capacity. With them a new workspace goes only to a node, so
+        only the nodes grant: the lease targets no placement node names stay rows with their own numbers and held,
+        marked as not used for new workspaces, and a target a placement node names (every node nodes-control has, with *)
+        is that node's row instead. A placement node counts when it has Docker
         and its resources are current: its available memory less, for each container on it that takes memory, what the
         container may still take up to its limit (nodes-control's own rule), divided by memoryMb."
       operationId: getWorkspaceCapacity
       x-qits-action:
         version: 1
         command: workspaces capacity
-        summary: "How many more workspaces can start now: qits-system's WORKSPACE leases on the targets that are no
-          placement node, and on each placement node as many containers as its free memory holds."
+        summary: "How many more workspaces can start now: qits-system's WORKSPACE leases without placement nodes, else
+          on each placement node as many containers as its free memory holds."
         notes:
         - "A node's free memory is its available memory less what the containers there may still take up to their
           limits. A node away, without Docker or not known to nodes-control can take none, and says why."

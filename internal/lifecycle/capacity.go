@@ -33,6 +33,9 @@ const (
 // codeCapacityUnknown: the capacity could not be read now.
 const codeCapacityUnknown = "CAPACITY_UNKNOWN"
 
+// notForNew starts the detail of a lease target while placement nodes are listed.
+const notForNew = "not used for new workspaces while placement nodes are listed"
+
 // systemTarget is the name of the target row that says qits-system could not be asked.
 const systemTarget = "qits-system"
 
@@ -62,9 +65,10 @@ type TargetCapacity struct {
 }
 
 // Capacity reads how many more workspaces can start now. Without placement nodes it is qits-system's
-// WORKSPACE capacity, and an error when that cannot be read. With them, nodes-control has to answer;
-// qits-system's part then counts none when it cannot be read, and a target row named qits-system
-// says why, since a new workspace goes to a node anyway.
+// WORKSPACE capacity, and an error when that cannot be read. With them, a new workspace goes only to a
+// node, so only the nodes grant: the lease targets stay rows with their own numbers and held, marked
+// notForNew, and their grantable is no part of the sum. nodes-control then has to answer; a qits-system
+// that cannot be read leaves a target row named qits-system that says why.
 func (s *Service) Capacity(ctx context.Context) (Capacity, error) {
 	out := Capacity{MemoryMb: s.Settings.ContainerMemoryMb, Targets: []TargetCapacity{}}
 	var names []string
@@ -106,15 +110,23 @@ func (s *Service) Capacity(ctx context.Context) (Capacity, error) {
 			}
 			held += max(0, t.Held)
 			grantable += max(0, t.Grantable)
+			detail := strings.TrimSpace(t.Detail)
+			if len(names) > 0 {
+				detail = strings.TrimSuffix(notForNew+"; "+detail, "; ")
+			}
 			out.Targets = append(out.Targets, TargetCapacity{Name: t.Name, Home: CapacityLease, Held: max(0, t.Held),
-				Grantable: max(0, t.Grantable), Detail: strings.TrimSpace(t.Detail)})
+				Grantable: max(0, t.Grantable), Detail: detail})
 		}
 		if !dropped {
 			// qits-system's own sums, as it answered them: its held counts a lease of no target too.
 			held, grantable = max(0, leased.Held), max(0, leased.Grantable)
 		}
 		out.Held += held
-		out.Grantable += grantable
+		// While placement nodes are listed a new workspace goes only to a node: the leases' room is for
+		// the rows that stay on leases, so it shows on their targets and is no part of the sum.
+		if len(names) == 0 {
+			out.Grantable += grantable
+		}
 	}
 	for _, n := range nodes {
 		out.Held += n.Held

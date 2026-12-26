@@ -84,10 +84,11 @@ func TestCapacityCountsAPlacementNodeInsteadOfItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "lab/lease 1+2 - \nnas/node 1+1 8704 " {
+	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 1+1 8704 " {
 		t.Fatal(got)
 	}
-	if c.Held != 2 || c.Grantable != 3 || c.Queued != 1 {
+	// While nodes are listed a new workspace goes only to a node: the lease target's room is no part of the sum.
+	if c.Held != 2 || c.Grantable != 1 || c.Queued != 1 {
 		t.Fatalf("%+v", c)
 	}
 
@@ -97,8 +98,8 @@ func TestCapacityCountsAPlacementNodeInsteadOfItsTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "lab/lease 1+2 - \nnas/node 1+0 4608 node nas has 4608 MiB free, and a workspace takes 6144 MiB" {
-		t.Fatal(got)
+	if got := targets(c); got != "lab/lease 1+2 - not used for new workspaces while placement nodes are listed\nnas/node 1+0 4608 node nas has 4608 MiB free, and a workspace takes 6144 MiB" || c.Grantable != 0 {
+		t.Fatal(got, c.Grantable)
 	}
 
 	// qits-system away: its targets count none, and a row says why; the node still counts.
@@ -128,10 +129,10 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := targets(c); got != "old/lease 1+1 - \nlab/node 0+0 - node lab is away: its resources are out-of-date\nnas/node 0+2 16384 " {
+	if got := targets(c); got != "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 0+0 - node lab is away: its resources are out-of-date\nnas/node 0+2 16384 " {
 		t.Fatal(got)
 	}
-	if c.Held != 1 || c.Grantable != 3 {
+	if c.Held != 1 || c.Grantable != 2 {
 		t.Fatalf("%+v", c)
 	}
 
@@ -148,7 +149,7 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "old/lease 1+1 - \nlab/node 0+0 - nodes-control has no node lab\npi/node 0+0 - node pi has no Docker that answers\n" +
+	want := "old/lease 1+1 - not used for new workspaces while placement nodes are listed\nlab/node 0+0 - nodes-control has no node lab\npi/node 0+0 - node pi has no Docker that answers\n" +
 		"nas/node 1+0 - node nas is no placement node: new workspaces go elsewhere"
 	if got := targets(c); got != want {
 		t.Fatal(got)
@@ -160,7 +161,7 @@ func TestCapacityOfEveryNode(t *testing.T) {
 	if err != nil || !strings.Contains(targets(c), "pi/node 0+0 - node pi has not told its memory") {
 		t.Fatal(targets(c), err)
 	}
-	if c.Held != 2 || c.Grantable != 1 {
+	if c.Held != 2 || c.Grantable != 0 {
 		t.Fatalf("%+v", c)
 	}
 }

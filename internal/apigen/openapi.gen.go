@@ -1437,16 +1437,17 @@ type PlacementNodes struct {
 }
 
 // WorkspaceCapacity: How many more workspaces can start now (qits-5341), in the shape of
-// qits-system's WORKSPACE capacity: the leases of qits-system on the targets no placement
-// node names, and on each placement node as many containers of memoryMb as its free memory
-// holds.
+// qits-system's WORKSPACE capacity. Without placement nodes it is qits-system's. With them a
+// new workspace goes only to a node: each placement node holds as many containers of memoryMb
+// as its free memory, and the lease targets no placement node names stay rows for
+// information, whose grantable is no part of the sum.
 type WorkspaceCapacity struct {
 	// WORKSPACE.
 	SlotType string `json:"slotType"`
 	// What one workspace container takes on a node, swap included
 	// (QITS_WORKSPACES_CONTAINER_MEMORY_MB).
 	MemoryMb int32 `json:"memoryMb"`
-	// The sum of the targets' grantable.
+	// Without placement nodes qits-system's grantable; with them the placement nodes' sum alone.
 	Grantable int32 `json:"grantable"`
 	// The WORKSPACE leases the lease targets hold (GRANTED, RUNNING, ENDING), and this service's
 	// workspace containers that take memory on a node, on a listed node or not.

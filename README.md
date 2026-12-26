@@ -333,9 +333,10 @@ is unchanged and stays the default.
   held leases plus this service's workspace containers that take memory on any node (a node that holds
   one and is no placement node is a row granting 0). Without placement nodes it is qits-system's answer
   as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with them nodes-control has to
-  answer (else 503), and a qits-system that does not answer counts 0 with a row `qits-system` saying why.
-  New workspaces go only to nodes while nodes are listed, so the lease targets' part is then room for
-  the rows that stay on leases, not for new ones.
+  answer (else 503), and a qits-system that does not answer leaves a row `qits-system` saying why.
+  New workspaces go only to nodes while nodes are listed, so then only the nodes count toward
+  `grantable`: the lease targets stay rows with their own `held` (counted in `held`) and `grantable`,
+  their detail starting `not used for new workspaces while placement nodes are listed`.
 - **Stop** stops the container; its volume stays, and the next start asks for it again with the same id
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the
