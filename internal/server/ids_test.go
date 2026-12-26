@@ -161,7 +161,7 @@ func startIDs(t *testing.T) *idsFixture {
 		Repositories: env.Repos, Projects: f.owners, Bus: env.Bus, Log: log})
 	d.Agents.Daemon = agents.DaemonHost{Host: d.Daemons}
 	t.Cleanup(d.Agents.Wait)
-	d.Waits = waits.New(&waits.Service{DB: pool, Bus: env.Bus, Repositories: env.Repos, Agents: d.Agents,
+	d.Waits = waits.New(&waits.Service{DB: pool, Bus: env.Bus, Repositories: env.Repos, Agents: d.Agents, ProjectID: f.owners.ProjectID,
 		Settings: waits.DefaultSettings, Log: log})
 	d.Reads = &readapi.Reads{DB: pool, Repositories: env.Repos, Log: log}
 	srv := httptest.NewServer(server.New(d, &health.Registry{}))

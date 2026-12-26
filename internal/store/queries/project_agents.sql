@@ -14,6 +14,22 @@ select s.slug::text as slug from (
 ) s
 limit 1;
 
+-- name: FindProjectIDBySlug :one
+-- The UUID this service holds of the project with the slug, from its named agents, else its waits: the
+-- newest row's.
+select s.id::text as id from (
+  (select 1 as preferred, project_id as id from agent_worktree
+   where project_slug = @project_slug::text
+     and project_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   order by created_at desc limit 1)
+  union all
+  (select 2, coalesce(desk_project_id, project_agent_project_id)::text from agent_wait
+   where project_slug = @project_slug::text and coalesce(desk_project_id, project_agent_project_id) is not null
+   order by created_at desc limit 1)
+) s
+order by s.preferred
+limit 1;
+
 -- name: InsertProjectAgent :one
 insert into agent_worktree (
   id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,

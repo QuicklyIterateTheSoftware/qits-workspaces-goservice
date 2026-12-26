@@ -442,11 +442,31 @@ func (a API) cancelAgentWait(ctx context.Context, call apigen.CancelAgentWaitCal
 
 // --- a desk's waits -------------------------------------------------------------------------
 
+// holdsPlatformWaits is desk.HoldsPlatformWaits, for where a parameter is named desk.
+func holdsPlatformWaits(ctx context.Context) bool { return desk.HoldsPlatformWaits(ctx) }
+
+// platformProject is the UUID of the platform's own project, whose desk's waits
+// are those of a desk that names no project.
+func (s *Service) platformProject(ctx context.Context) (uuid.UUID, error) {
+	return s.projectIDOf(ctx, desk.PlatformProject)
+}
+
 // authorizedDesk is Java DeskWaitController.authorized: admin and system act
-// on any project; a desk-admin on the one its token's project claim names.
-func authorizedDesk(ctx context.Context, raw string) (uuid.UUID, error) {
-	if !hasRole(ctx, roleAdmin, roleSystem) && (javaBlank(raw) || !claimMatches(ctx, "project", raw)) {
-		return uuid.Nil, forbidden(ownDeskOnly + bounded(raw, maxEcho) + ".")
+// on any project; a desk-admin on the one its token's project claim names, and
+// one of desk.HoldsPlatformWaits on the platform's own.
+func (s *Service) authorizedDesk(ctx context.Context, raw string) (uuid.UUID, error) {
+	if !hasRole(ctx, roleAdmin, roleSystem) {
+		own := !javaBlank(raw) && claimMatches(ctx, "project", raw)
+		if _, ok := uuidOf(raw); ok && holdsPlatformWaits(ctx) {
+			id, err := s.platformProject(ctx)
+			if err != nil {
+				return uuid.Nil, err
+			}
+			own = raw == id.String()
+		}
+		if !own {
+			return uuid.Nil, forbidden(ownDeskOnly + bounded(raw, maxEcho) + ".")
+		}
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil {
@@ -456,7 +476,7 @@ func authorizedDesk(ctx context.Context, raw string) (uuid.UUID, error) {
 }
 
 func (a API) createDeskWait(ctx context.Context, call apigen.CreateDeskWaitCall) (none apigen.CreateDeskWaitAnswer, _ error) {
-	project, err := authorizedDesk(ctx, call.ProjectID())
+	project, err := a.Service.authorizedDesk(ctx, call.ProjectID())
 	if err != nil {
 		return none, err
 	}
@@ -469,7 +489,7 @@ func (a API) createDeskWait(ctx context.Context, call apigen.CreateDeskWaitCall)
 }
 
 func (a API) listDeskWaits(ctx context.Context, call apigen.ListDeskWaitsCall) (none apigen.ListDeskWaitsAnswer, _ error) {
-	project, err := authorizedDesk(ctx, call.ProjectID())
+	project, err := a.Service.authorizedDesk(ctx, call.ProjectID())
 	if err != nil {
 		return none, err
 	}
@@ -482,7 +502,7 @@ func (a API) listDeskWaits(ctx context.Context, call apigen.ListDeskWaitsCall) (
 }
 
 func (a API) cancelDeskWait(ctx context.Context, call apigen.CancelDeskWaitCall) (none apigen.CancelDeskWaitAnswer, _ error) {
-	project, err := authorizedDesk(ctx, call.ProjectID())
+	project, err := a.Service.authorizedDesk(ctx, call.ProjectID())
 	if err != nil {
 		return none, err
 	}
@@ -497,32 +517,51 @@ func (a API) cancelDeskWait(ctx context.Context, call apigen.CancelDeskWaitCall)
 // --- a project agent's waits ----------------------------------------------------------------
 
 // projectAgent is Java ProjectAgentCaller: qits:agent, a principal,
-// context_kind project-agent and a project claim that is a uuid.
-func projectAgent(ctx context.Context) (string, uuid.UUID, bool) {
-	if !hasRole(ctx, roleAgent) {
-		return "", uuid.Nil, false
-	}
+// context_kind project-agent and a project claim that is a uuid. Without the
+// claim (desk.StandingWithoutProject) it is the ACTIVE standing agent whose
+// credential it is, with the project of its row: so its waits stay the same ones.
+// ok is false for anybody else.
+func (s *Service) projectAgent(ctx context.Context) (h holder, ok bool, _ error) {
 	subject := principal(ctx)
-	if javaBlank(subject) || claim(ctx, "context_kind") != "project-agent" {
-		return "", uuid.Nil, false
+	if !hasRole(ctx, roleAgent) || javaBlank(subject) || claim(ctx, "context_kind") != desk.KindStanding {
+		return h, false, nil
 	}
-	project, err := uuid.Parse(strings.TrimSpace(claim(ctx, "project")))
+	if !desk.StandingWithoutProject(ctx) {
+		project, err := uuid.Parse(strings.TrimSpace(claim(ctx, "project")))
+		if err != nil {
+			return h, false, nil
+		}
+		return holder{subject: subject, project: project}, true, nil
+	}
+	a, err := s.q.FindActiveAgentByTokenSubject(ctx, subject)
+	if isNoRows(err) || err == nil && a.Kind != apigen.AgentKindStanding.String() {
+		return h, false, nil
+	}
 	if err != nil {
-		return "", uuid.Nil, false
+		return h, false, err
 	}
-	return subject, project, true
+	h = holder{subject: subject, slug: deref(a.ProjectSlug), anyItem: true}
+	if id := uuidPtr(deref(a.ProjectID)); id != nil {
+		h.project = *id
+		return h, true, nil
+	}
+	if h.slug == "" {
+		return holder{}, false, nil
+	}
+	h.project, err = s.projectIDOf(ctx, h.slug)
+	return h, err == nil, err
 }
 
-func requireProjectAgent(ctx context.Context) (string, uuid.UUID, error) {
-	subject, project, ok := projectAgent(ctx)
-	if !ok {
-		return "", uuid.Nil, forbidden(onlyProjectAgents)
+func (s *Service) requireProjectAgent(ctx context.Context) (holder, error) {
+	h, ok, err := s.projectAgent(ctx)
+	if err == nil && !ok {
+		err = forbidden(onlyProjectAgents)
 	}
-	return subject, project, nil
+	return h, err
 }
 
 func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProjectAgentWaitCall) (none apigen.CreateProjectAgentWaitAnswer, _ error) {
-	subject, project, err := requireProjectAgent(ctx)
+	h, err := a.Service.requireProjectAgent(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -542,11 +581,11 @@ func (a API) createProjectAgentWait(ctx context.Context, call apigen.CreateProje
 	if err != nil {
 		return none, err
 	}
-	item, workID, err := a.Service.workOfProjectAgent(ctx, project, work)
+	item, workID, err := a.Service.workOfProjectAgent(ctx, h, work)
 	if err != nil {
 		return none, err
 	}
-	created, err := a.Service.CreateForProjectAgent(ctx, subject, project, workID, item.QualifiedID, item.ProjectSlug, d)
+	created, err := a.Service.CreateForProjectAgent(ctx, h.subject, h.project, workID, item.QualifiedID, h.slugFor(item), d)
 	return apigen.CreateProjectAgentWait201(projectAgentViewOf(created)), err
 }
 
@@ -565,7 +604,7 @@ func projectAgentState(raw string) (*string, error) {
 }
 
 func (a API) listProjectAgentWaits(ctx context.Context, call apigen.ListProjectAgentWaitsCall) (none apigen.ListProjectAgentWaitsAnswer, _ error) {
-	subject, project, err := requireProjectAgent(ctx)
+	h, err := a.Service.requireProjectAgent(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -573,11 +612,11 @@ func (a API) listProjectAgentWaits(ctx context.Context, call apigen.ListProjectA
 	if err != nil {
 		return none, err
 	}
-	item, err := a.Service.itemOf(ctx, subject, project, call.Work())
+	item, err := a.Service.itemOf(ctx, h, call.Work())
 	if err != nil {
 		return none, err
 	}
-	rows, err := a.Service.ListForProjectAgent(ctx, subject, project, item, state)
+	rows, err := a.Service.ListForProjectAgent(ctx, h.subject, h.project, item, state)
 	out := apigen.ProjectAgentWaitList{Waits: make([]ProjectAgentView, 0, len(rows))}
 	for _, row := range rows {
 		out.Waits = append(out.Waits, projectAgentViewOf(row))
@@ -587,7 +626,7 @@ func (a API) listProjectAgentWaits(ctx context.Context, call apigen.ListProjectA
 
 // itemOf is the work item a project agent's waits are narrowed to, nil for none. An item none of them is
 // held for is looked up, to say when it is not there or not one a wait is held for.
-func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID, work string) (*workids.Ref, error) {
+func (s *Service) itemOf(ctx context.Context, h holder, work string) (*workids.Ref, error) {
 	if javaBlank(work) {
 		return nil, nil
 	}
@@ -596,11 +635,11 @@ func (s *Service) itemOf(ctx context.Context, subject string, project uuid.UUID,
 		return s.namedByUUID(ctx, ref)
 	}
 	if ref.QualifiedID != "" {
-		if held, err := s.ListForProjectAgent(ctx, subject, project, &ref, nil); err != nil || len(held) > 0 {
+		if held, err := s.ListForProjectAgent(ctx, h.subject, h.project, &ref, nil); err != nil || len(held) > 0 {
 			return &ref, err
 		}
 	}
-	item, _, err := s.workOfProjectAgent(ctx, project, work)
+	item, _, err := s.workOfProjectAgent(ctx, h, work)
 	return &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, err
 }
 
@@ -636,7 +675,7 @@ func (s *Service) itemOfAgent(ctx context.Context, agent uuid.UUID, work string)
 }
 
 func (a API) cancelProjectAgentWait(ctx context.Context, call apigen.CancelProjectAgentWaitCall) (none apigen.CancelProjectAgentWaitAnswer, _ error) {
-	subject, project, err := requireProjectAgent(ctx)
+	h, err := a.Service.requireProjectAgent(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -644,6 +683,6 @@ func (a API) cancelProjectAgentWait(ctx context.Context, call apigen.CancelProje
 	if err != nil {
 		return none, err
 	}
-	_, err = a.Service.CancelForProjectAgent(ctx, subject, project, wait)
+	_, err = a.Service.CancelForProjectAgent(ctx, h.subject, h.project, wait)
 	return apigen.CancelProjectAgentWait204(), err
 }

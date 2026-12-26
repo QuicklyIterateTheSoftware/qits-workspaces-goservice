@@ -152,7 +152,7 @@ func TestABoundDeskAdminActsOnAnAgentOfItsProject(t *testing.T) {
 }
 
 // The delivery desk without a project claim acts on an agent of any project
-// (qits-5426), and holds no waits of its own.
+// (qits-5426). Its own waits are the platform's project's (qits-5427).
 func TestTheDeskWithoutAProjectActsOnAnyAgent(t *testing.T) {
 	s := startAPI(t)
 	id := uuid.New()
@@ -182,7 +182,7 @@ func TestTheDeskWithoutAProjectActsOnAnyAgent(t *testing.T) {
 
 	project := uuid.NewString()
 	want(t, s.do(t, http.MethodPost, deskWaits(project), desk, deskWait()), 403)
-	want(t, s.do(t, http.MethodPost, anyWaits, desk, deskWait()), 400)
+	want(t, s.do(t, http.MethodPost, anyWaits, desk, deskWait()), 201)
 	want(t, s.do(t, http.MethodGet, anyWaits+"?desk="+project, desk, nil), 403)
 }
 
@@ -547,7 +547,7 @@ const (
 
 func item(s *apiServer, project, archetype string) waits.WorkItem {
 	i := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "pa-" + uuid.NewString()[:8], Archetype: archetype, ProjectID: project, ProjectSlug: "other"}
-	if project == lifecycletest.ProjectID {
+	if project == lifecycletest.ProjectID || project == lifecycletest.PlatformProjectID {
 		i.ProjectSlug = lifecycletest.SlugOf(project)
 	}
 	s.items.add(i)

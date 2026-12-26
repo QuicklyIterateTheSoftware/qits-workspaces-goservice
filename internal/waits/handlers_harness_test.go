@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +62,8 @@ type apiServer struct {
 	q     *store.Queries
 	items *fakeItems
 	repos *lifecycletest.Repos
+	// projectsDown: qits-projects cannot tell the UUID of the platform's project.
+	projectsDown atomic.Bool
 }
 
 func startAPI(t *testing.T) *apiServer {
@@ -68,7 +72,8 @@ func startAPI(t *testing.T) *apiServer {
 	repos := &lifecycletest.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, MainBranch: "master"}}}
 	items := &fakeItems{}
-	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items,
+	s := &apiServer{items: items, repos: repos, q: store.New(pool)}
+	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items, ProjectID: s.projectID,
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
@@ -79,7 +84,18 @@ func startAPI(t *testing.T) *apiServer {
 	apigen.RegisterProjectAgentWaitController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &apiServer{url: srv.URL, idp: idp, svc: svc, q: store.New(pool), items: items, repos: repos}
+	s.url, s.idp, s.svc = srv.URL, idp, svc
+	return s
+}
+
+func (s *apiServer) projectID(_ context.Context, slug string) (string, bool, error) {
+	if s.projectsDown.Load() {
+		return "", false, errors.New("connection refused")
+	}
+	if slug != "qits" {
+		return "", false, nil
+	}
+	return lifecycletest.PlatformProjectID, true, nil
 }
 
 // bearer is a token for subject (its preferred_username) with roles and more

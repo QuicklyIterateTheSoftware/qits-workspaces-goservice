@@ -37,6 +37,10 @@ type holder struct {
 	desk    uuid.UUID // of a project's desk
 	subject string    // of a project's long-running agent, with its project
 	project uuid.UUID
+	// Of a long-running agent whose token names no project: the slug of its project, "" when its row
+	// has none, and that its waits may be for an item of any project.
+	slug    string
+	anyItem bool
 }
 
 // holderOf is the named agent or desk, else the one of the caller's token,
@@ -47,7 +51,13 @@ func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool)
 		return holder{}, badRequest(bothHolders)
 	}
 	if agent == "" && desk == "" {
-		agent, desk = holderOfToken(ctx)
+		if agent, desk = holderOfToken(ctx); agent == "" && desk == "" && holdsPlatformWaits(ctx) {
+			if !hasRole(ctx, roleDeskAdmin) {
+				return holder{}, forbidden(desksOnly)
+			}
+			id, err := s.platformProject(ctx)
+			return holder{desk: id}, err
+		}
 	}
 	switch {
 	case agent != "":
@@ -58,18 +68,19 @@ func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool)
 		if !hasRole(ctx, roleAdmin, roleSystem, roleDeskAdmin) {
 			return holder{}, forbidden(desksOnly)
 		}
-		id, err := authorizedDesk(ctx, desk)
+		id, err := s.authorizedDesk(ctx, desk)
 		return holder{desk: id}, err
 	}
-	subject, project, ok := projectAgent(ctx)
-	if !ok {
-		return holder{}, badRequest(noHolder)
+	h, ok, err := s.projectAgent(ctx)
+	if err == nil && !ok {
+		err = badRequest(noHolder)
 	}
-	return holder{subject: subject, project: project}, nil
+	return h, err
 }
 
 // holderOfToken is the agent or the desk's project that the caller's token is
-// of; neither for any other caller.
+// of; neither for any other caller, a desk whose token names no project
+// (holdsPlatformWaits) among them.
 func holderOfToken(ctx context.Context) (agent, desk string) {
 	if id, ok := uuidOf(strings.TrimSpace(claim(ctx, "agent"))); ok {
 		return id.String(), ""
@@ -171,11 +182,11 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 	}
 	switch {
 	case h.subject != "":
-		work, workID, err := s.workOfProjectAgent(ctx, h.project, workOf(b))
+		work, workID, err := s.workOfProjectAgent(ctx, h, workOf(b))
 		if err != nil {
 			return store.AgentWait{}, err
 		}
-		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, work.ProjectSlug, d)
+		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, h.slugFor(work), d)
 	case h.desk != uuid.Nil:
 		return s.CreateForDesk(ctx, h.desk, d, waiter)
 	}
@@ -202,8 +213,17 @@ func workOf(b createBody) string {
 	return ""
 }
 
-func (s *Service) workOfProjectAgent(ctx context.Context, project uuid.UUID, ref string) (WorkItem, *uuid.UUID, error) {
-	item, err := s.RequireProjectAgentWork(ctx, project, ref)
+// slugFor is the slug of the project agent's project, "" when it is not known here. An item of the
+// project its token names says it.
+func (h holder) slugFor(item WorkItem) string {
+	if h.anyItem {
+		return h.slug
+	}
+	return item.ProjectSlug
+}
+
+func (s *Service) workOfProjectAgent(ctx context.Context, h holder, ref string) (WorkItem, *uuid.UUID, error) {
+	item, err := s.requireProjectAgentWork(ctx, h, ref)
 	if err != nil {
 		return item, nil, err
 	}
@@ -345,7 +365,7 @@ func (a API) listWaits(ctx context.Context, call apigen.ListWaitsCall) (none api
 }
 
 // ownAgentOf is the agent that a project's long-running agent is in this
-// service, nil for none. Its token names its project and no agent, so the
+// service, nil for none. Its token names no agent in its claim agent, so the
 // credential's subject finds it, as RequireOwnAgent checks it.
 func (s *Service) ownAgentOf(ctx context.Context, h holder) (*uuid.UUID, error) {
 	if h.subject == "" {
@@ -373,7 +393,7 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 		if err != nil {
 			return nil, err
 		}
-		item, err := s.itemOf(ctx, h.subject, h.project, work)
+		item, err := s.itemOf(ctx, h, work)
 		if err != nil && own != nil {
 			item, err = s.itemOfAgent(ctx, *own, work) // which may be of any archetype
 		}

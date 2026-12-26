@@ -23,7 +23,7 @@ func TestACallerMayDoOnWaitsOnlyWhatTheHoldersOwnAPIAllows(t *testing.T) {
 	const mine = "tok-workspace-agent-mine"
 	s.agent(t, agent, lifecycletest.RepoID, mine)
 	s.agent(t, foreign, "another-repository", "tok-workspace-agent-foreign")
-	project, other := lifecycletest.ProjectID, uuid.NewString()
+	project, other, qits := lifecycletest.ProjectID, uuid.NewString(), lifecycletest.PlatformProjectID
 	in := func(project string, more ...string) map[string]any {
 		claims := map[string]any{"project": project}
 		for i := 0; i < len(more); i += 2 {
@@ -52,6 +52,9 @@ func TestACallerMayDoOnWaitsOnlyWhatTheHoldersOwnAPIAllows(t *testing.T) {
 		"a project agent without the role":     s.bearer(t, developer, in(project, "context_kind", "project-agent"), "qits:admin-agent"),
 		"another project's long-running agent": s.bearer(t, developer, in(other, "context_kind", "project-agent"), "qits:agent"),
 		"a caller with no role":                s.bearer(t, "x", in(project)),
+		"the platform's desk without a claim":  asPlatformDesk(t, s, nil),
+		"a desk session without a claim":       s.bearer(t, "desk", map[string]any{"context_kind": "desk-session"}, "qits:desk-admin", "qits:agent"),
+		"a standing agent without a claim":     s.bearer(t, developer, map[string]any{"context_kind": "project-agent"}, "qits:agent"),
 	}
 	allowed := 0
 	for holder, h := range map[string]struct{ own, key, id string }{
@@ -63,6 +66,7 @@ func TestACallerMayDoOnWaitsOnlyWhatTheHoldersOwnAPIAllows(t *testing.T) {
 		"the desk":          {deskWaits(project), "desk", project},
 		"no project's id":   {deskWaits("nothing"), "desk", "nothing"},
 		"another project's": {deskWaits(other), "desk", other},
+		"the platform's":    {deskWaits(qits), "desk", qits},
 	} {
 		for caller, bearer := range callers {
 			t.Run(caller+" for "+holder, func(t *testing.T) {
@@ -82,7 +86,7 @@ func TestACallerMayDoOnWaitsOnlyWhatTheHoldersOwnAPIAllows(t *testing.T) {
 				same("declare", declared, s.do(t, http.MethodPost, anyWaits, bearer, body))
 				same("list", s.do(t, http.MethodGet, h.own, bearer, nil), s.do(t, http.MethodGet, anyWaits+named, bearer, nil))
 				wait := "/" + uuid.NewString()
-				if h.id == project || h.id == other || h.id == agent.String() || h.id == foreign.String() || h.id == adhoc.String() {
+				if h.id == project || h.id == other || h.id == qits || h.id == agent.String() || h.id == foreign.String() || h.id == adhoc.String() {
 					made := s.do(t, http.MethodPost, h.own, callers["the platform"], aWait())
 					want(t, made, 201)
 					wait = "/" + made.json(t)["id"].(string)

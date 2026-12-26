@@ -6,8 +6,9 @@
 //
 // Who may do what, beyond the roles: a delivery desk writes a draft or an image only of an agent
 // of its own project, and every reader reads any agent's draft and images, as in Java. Sessions and
-// transcripts are read by admin, admin-agent and system of every project, and by everybody else,
-// an agent and the desk, only of the project their token names (qits-4739).
+// transcripts are read by admin, admin-agent, system and an agent whose token names no project
+// (desk.ReadsConversations, qits-5427) of every project, and by everybody else, an agent and the
+// desk, only of the project their token names (qits-4739).
 package sessionapi
 
 import (
@@ -471,12 +472,12 @@ func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
 	return ofRepository(a.Repository().Key())
 }
 
-// readableAgent is the id of an agent whose sessions the caller may read: any agent for admin,
-// admin-agent and system, else one of the project its token names. Nothing of the archive is
+// readableAgent is the id of an agent whose sessions the caller may read: any agent for who
+// reads every project's (desk.ReadsConversations), else one of the project its token names. Nothing of the archive is
 // touched before this.
 func (a API) readableAgent(ctx context.Context, raw string) (uuid.UUID, error) {
 	id, err := agentID(raw)
-	if err != nil || desk.Unbound(ctx) {
+	if err != nil || desk.ReadsConversations(ctx) {
 		return id, err
 	}
 	row, err := a.q().GetAgent(ctx, id)
@@ -494,7 +495,7 @@ func (a API) readableAgent(ctx context.Context, raw string) (uuid.UUID, error) {
 // project, and an agent that names its own project stays with the old one.
 func (a API) readableAgents(ctx context.Context, id int64) ([]store.AgentWorktree, error) {
 	row, agents, err := a.reads().WorkspaceAgents(ctx, id)
-	if err != nil || desk.Unbound(ctx) {
+	if err != nil || desk.ReadsConversations(ctx) {
 		return agents, known(err, strconv.FormatInt(id, 10), "")
 	}
 	asked := map[string]string{} // each repository is looked up once

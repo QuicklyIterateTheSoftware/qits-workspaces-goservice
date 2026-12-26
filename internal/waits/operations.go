@@ -41,17 +41,17 @@ func (a API) CancelDeskWait(ctx context.Context, call apigen.CancelDeskWaitCall)
 
 // ListProjectAgentWaits answers GET /workspaces/api/project-agent/waits.
 func (a API) ListProjectAgentWaits(ctx context.Context, call apigen.ListProjectAgentWaitsCall) (apigen.ListProjectAgentWaitsAnswer, error) {
-	return calls.Refusals[apigen.ListProjectAgentWaitsAnswer]{400: apigen.ListProjectAgentWaits400, 403: apigen.ListProjectAgentWaits403, 404: apigen.ListProjectAgentWaits404}.Of(a.listProjectAgentWaits(ctx, call))
+	return calls.Refusals[apigen.ListProjectAgentWaitsAnswer]{400: apigen.ListProjectAgentWaits400, 403: apigen.ListProjectAgentWaits403, 404: apigen.ListProjectAgentWaits404, 503: apigen.ListProjectAgentWaits503}.Of(a.listProjectAgentWaits(ctx, call))
 }
 
 // CreateProjectAgentWait answers POST /workspaces/api/project-agent/waits.
 func (a API) CreateProjectAgentWait(ctx context.Context, call apigen.CreateProjectAgentWaitCall) (apigen.CreateProjectAgentWaitAnswer, error) {
-	return calls.Refusals[apigen.CreateProjectAgentWaitAnswer]{400: apigen.CreateProjectAgentWait400, 403: apigen.CreateProjectAgentWait403, 404: apigen.CreateProjectAgentWait404, 409: apigen.CreateProjectAgentWait409, 413: apigen.CreateProjectAgentWait413}.Of(a.createProjectAgentWait(ctx, call))
+	return calls.Refusals[apigen.CreateProjectAgentWaitAnswer]{400: apigen.CreateProjectAgentWait400, 403: apigen.CreateProjectAgentWait403, 404: apigen.CreateProjectAgentWait404, 409: apigen.CreateProjectAgentWait409, 413: apigen.CreateProjectAgentWait413, 503: apigen.CreateProjectAgentWait503}.Of(a.createProjectAgentWait(ctx, call))
 }
 
 // CancelProjectAgentWait answers DELETE /workspaces/api/project-agent/waits/{waitId}.
 func (a API) CancelProjectAgentWait(ctx context.Context, call apigen.CancelProjectAgentWaitCall) (apigen.CancelProjectAgentWaitAnswer, error) {
-	return calls.Refusals[apigen.CancelProjectAgentWaitAnswer]{403: apigen.CancelProjectAgentWait403, 404: apigen.CancelProjectAgentWait404}.Of(a.cancelProjectAgentWait(ctx, call))
+	return calls.Refusals[apigen.CancelProjectAgentWaitAnswer]{403: apigen.CancelProjectAgentWait403, 404: apigen.CancelProjectAgentWait404, 503: apigen.CancelProjectAgentWait503}.Of(a.cancelProjectAgentWait(ctx, call))
 }
 
 // ListWaits answers GET /workspaces/api/waits.

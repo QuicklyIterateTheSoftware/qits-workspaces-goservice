@@ -92,9 +92,47 @@ func TestTheDeliveryDeskWithoutAProjectServesEveryProject(t *testing.T) {
 	f.want(desk, "GET", theirs+"/sessions", "", 200, `"sessions":[]`)
 	f.want(desk, "GET", theirs+"/waits", "", 200, `"waits":[]`)
 	f.want(desk, "POST", theirs+"/stop", "", 200, `"runState":"STOPPED"`)
-	// Its own waits are stored by the project, which this token does not name.
-	f.want(desk, "GET", ws+"/desks/"+otherProject+"/waits", "", 403, "only its own project's waits")
-	f.want(desk, "GET", ws+"/waits", "", 400, "No holder")
+	// Whose waits are its own is not known now: it is not told that it has none.
+	for _, path := range []string{"/waits", "/desks/" + otherProject + "/waits", "/waits?desk=" + otherProject} {
+		f.want(desk, "GET", ws+path, "", 503, "The project qits, whose waits these are, cannot be looked up now")
+	}
+	// They are those of the project qits, however it names it (qits-5427).
+	platform := uuid.NewString()
+	f.owners.extra = map[string]agents.ProjectDecl{platform: {Slug: "qits", Name: "Qits"}}
+	f.owners.down = false
+	named := token(map[string]any{"context_kind": "desk-delivery", "project": platform}, deskRoles...)
+	f.want(named, "POST", ws+"/desks/qits/waits", `{"label":"by the claim","timeout":"PT1H"}`, 201, "by the claim")
+	f.want(desk, "POST", ws+"/waits", `{"label":"without it","timeout":"PT1H"}`, 201, "without it")
+	for _, bearer := range []string{named, desk} {
+		for _, path := range []string{"/waits", "/waits?desk=qits", "/waits?desk=" + platform, "/desks/qits/waits", "/desks/" + platform + "/waits"} {
+			f.want(bearer, "GET", ws+path, "", 200, "by the claim")
+			f.want(bearer, "GET", ws+path, "", 200, "without it")
+		}
+		f.want(bearer, "GET", ws+"/desks/ledger/waits", "", 403, "only its own project's waits")
+		f.want(bearer, "GET", ws+"/waits?desk=ledger", "", 403, "only its own project's waits")
+	}
+}
+
+// An agent whose token names no project reads the conversations of every
+// project, also while the projects cannot be read, and writes no more than
+// before (qits-5427).
+func TestAnAgentWithoutAProjectReadsEveryConversation(t *testing.T) {
+	f := startIDs(t)
+	token := func(kind string, project any) string {
+		return f.idp.MintWith(t, map[string]any{"sub": "tok-reader", "context_kind": kind, "project": project}, api.Agent)
+	}
+	theirs := ws + "/agents/" + f.theirs.ID.String()
+	f.owners.down = true
+	agent := token("workspace", nil)
+	f.want(agent, "GET", theirs+"/sessions", "", 200, `"sessions":[]`)
+	f.want(token("workspace", lt.ProjectID), "GET", theirs+"/sessions", "", 403, "only within the caller's own project")
+	f.want(token("agent-container", nil), "GET", theirs+"/sessions", "", 403, "only within the caller's own project")
+	for _, w := range [][2]string{{"POST", "/stop"}, {"PUT", "/prompt-draft"}, {"POST", "/prompt"}} {
+		if code, body := f.do(agent, w[0], theirs+w[1], `{"text":"x"}`); code != 403 {
+			t.Errorf("%v: %d %s", w, code, body)
+		}
+	}
+	f.want(agent, "GET", theirs+"/waits", "", 403, "only its own waits")
 }
 
 // A caller whose project cannot be looked up reaches nothing that is compared by the slug; its own desk,
