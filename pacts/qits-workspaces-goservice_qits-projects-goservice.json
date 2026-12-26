@@ -1951,7 +1951,8 @@
                 "qualifiedId": "contract-00000001-6",
                 "status": "IMPLEMENTING",
                 "tags": [],
-                "title": "Totals round the wrong way"
+                "title": "Totals round the wrong way",
+                "updatedAt": "2026-01-01T00:00:00Z"
               }
             ]
           },
@@ -2035,6 +2036,15 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            },
+            "$.entities[*].updatedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
                 }
               ]
             }

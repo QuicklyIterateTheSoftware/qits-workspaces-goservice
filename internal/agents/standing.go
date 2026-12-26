@@ -505,6 +505,9 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 				return changed, err
 			}
 			changed = true
+			if err := s.goalDue(ctx, agent, workids.Ref{QualifiedID: qid}, now); err != nil { // its event was missed
+				return changed, err
+			}
 		}
 	}
 

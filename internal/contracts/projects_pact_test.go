@@ -185,7 +185,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "listProjectWork", Client: agentsProjects, Query: map[string]string{"assignee": "developer"},
 			Consumes: []string{"entities[].qualifiedId", "entities[].status", "entities[].archetype", "entities[].title",
 				"entities[].assignee", "entities[].assigneeType", "entities[].assigneeId",
-				"entities[].tags", "entities[].needs", "entities[].blocked"},
+				"entities[].tags", "entities[].needs", "entities[].blocked", "entities[].updatedAt"},
 			AnyLength: []string{"entities"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				held, err := (&agents.ProjectsClient{URL: onlyByName(t, base)}).ListAssignedWork(ctx, op.Params["projectId"], developerID(t), "developer")

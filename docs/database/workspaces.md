@@ -40,6 +40,7 @@ erDiagram
     uuid agent_id PK, FK "not null"
     timestamptz due_at
     uuid said_id
+    text said_told
     text told "not null"
   }
   %% agent_prompt_attachment: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment (service)

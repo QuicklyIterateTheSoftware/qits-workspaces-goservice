@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -18,12 +19,18 @@ import (
 // built only when it can be typed at once: the agent is idle and has heard everything else, since a harness
 // knows a command only at the start of a message, and Antigravity joins what waits for the end of a turn.
 //
-// agent_goal.told keeps the state the agent was told of for each item. A goal goes out only when an item is
-// in a state it was not told of, so neither a restart nor a burst or a redelivery of events says one twice.
+// agent_goal.told keeps the state the agent was told of for each item, once its session took the goal. A
+// goal goes out only when an item is in a state it was not told of, so neither a restart of this service
+// nor a burst or a redelivery of events says one twice. A harness that is launched anew has lost its
+// subagents, so there everything counts as untold.
 
 const (
 	// goalRetry is how long a goal waits after the items could not be read.
 	goalRetry = 30 * time.Second
+	// goalHeldRetry is how long after a goal was held, such as for a person's draft, the next is built.
+	goalHeldRetry = time.Minute
+	// goalSlack is how much earlier than a reading of the items an event may be dated that it lacks.
+	goalSlack = 5 * time.Second
 	// maxGoal keeps the text below the 4,000 characters that Claude Code takes.
 	maxGoal = 3500
 
@@ -40,10 +47,14 @@ var goalPhases = map[string]string{
 	"IMPLEMENTED":   "verify, by a subagent that did not implement it",
 }
 
-// goalTold is the state of an item that the agent was told of, and when.
+// goalTold is the state of an item that the agent was told of, as it was read at At, when the item had last
+// changed at Updated. Moved: an event that may be newer came. An event is dated a little after the change it
+// tells of, so its time alone does not say whether the reading had that change already; Updated does.
 type goalTold struct {
-	State string    `json:"state"`
-	At    time.Time `json:"at"`
+	State   string    `json:"state"`
+	At      time.Time `json:"at"`
+	Updated string    `json:"updated,omitempty"`
+	Moved   bool      `json:"moved,omitempty"`
 }
 
 func toldOf(raw string) map[string]goalTold {
@@ -58,25 +69,53 @@ func getsGoals(a store.AgentWorktree) bool {
 	return isNamed(a) && a.State == apigen.AgentStateActive.String()
 }
 
-// goalDue has the agent's goal built soon. item, when it is one, moved at at: what the agent was told of it
-// before counts no more.
+// goalDue has the agent's goal built soon. item, when it is one, moved at at.
 func (s *Service) goalDue(ctx context.Context, a store.AgentWorktree, item workids.Ref, at time.Time) error {
 	if !s.Settings.Goals || !getsGoals(a) {
 		return nil
 	}
+	return s.goalDueWith(ctx, a.ID, func(g *store.AgentGoal) bool {
+		moved := false
+		g.Told = toldMoved(g.Told, item.QualifiedID, at, &moved)
+		if g.SaidTold != nil {
+			g.SaidTold = ptr(toldMoved(*g.SaidTold, item.QualifiedID, at, &moved))
+		}
+		return moved
+	})
+}
+
+// goalAnew: the agent's harness was launched anew, and what it had started is gone. A goal that is on its
+// way goes to the new one.
+func (s *Service) goalAnew(ctx context.Context, a store.AgentWorktree) {
+	if s.Settings.Goals && getsGoals(a) {
+		s.warn("goals", s.goalDueWith(ctx, a.ID, func(g *store.AgentGoal) bool {
+			g.Told = "{}"
+			return true
+		}))
+	}
+}
+
+func (s *Service) goalDueWith(ctx context.Context, id uuid.UUID, change func(g *store.AgentGoal) bool) error {
 	due := s.now().Add(s.Settings.GoalSettle).Truncate(time.Microsecond)
 	return s.tx(ctx, func(q *store.Queries) error {
-		raw, err := q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: &due})
-		if err != nil {
+		g, err := q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: id, DueAt: &due})
+		if err != nil || !change(&g) {
 			return err
 		}
-		told := toldOf(raw)
-		if was, ok := told[item.QualifiedID]; !ok || !was.At.Before(at) {
-			return nil
-		}
-		delete(told, item.QualifiedID)
-		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: a.ID, Told: toldText(told)})
+		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold})
 	})
+}
+
+// toldMoved notes in told that the item moved at at, unless that was well before it was read.
+func toldMoved(raw, item string, at time.Time, moved *bool) string {
+	told := toldOf(raw)
+	was, ok := told[item]
+	if !ok || was.Moved || !at.After(was.At.Add(-goalSlack)) {
+		return raw
+	}
+	was.Moved, *moved = true, true
+	told[item] = was
+	return toldText(told)
 }
 
 // goalsDueOn is goalDue for whoever holds the item. at is zero when it did not move.
@@ -141,21 +180,30 @@ func (s *Service) takesGoal(a store.AgentWorktree) bool {
 
 func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.AgentGoal, now time.Time) error {
 	var text string
+	var next *time.Time
 	told := map[string]goalTold{}
 	if getsGoals(a) {
+		read := s.now().Truncate(time.Microsecond)
+		waits, err := s.q.ListItemsAgentWaitsOn(ctx, store.ListItemsAgentWaitsOnParams{AgentID: a.ID, Subject: a.CommissionedTokenSubject})
+		if err != nil {
+			return err
+		}
 		held, err := s.Projects.ListAssignedWork(ctx, a.Project(), a.ID, deref(a.AgentName))
 		if err != nil {
 			later := now.Add(goalRetry)
 			s.warn("goals", s.q.PutOffAgentGoal(ctx, store.PutOffAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Later: &later}))
 			return err
 		}
-		text, told = goalText(held, toldOf(g.Told), now)
+		held = slices.DeleteFunc(slices.Clone(held), func(w WorkItem) bool { return slices.Contains(waits, w.QualifiedID) })
+		var rest bool
+		if text, told, rest = goalText(held, toldOf(g.Told), read); rest {
+			next = ptr(now.Add(goalRetry))
+		}
 	}
 	sent := false
 	err := s.tx(ctx, func(q *store.Queries) error {
-		settled := store.SettleAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Told: toldText(told)}
 		if text == "" {
-			_, err := q.SettleAgentGoal(ctx, settled)
+			_, err := q.SettleAgentGoal(ctx, store.SettleAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Told: toldText(told)})
 			return err
 		}
 		row, found, err := lockAgent(ctx, q, g.AgentID)
@@ -165,8 +213,8 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		// Its message begins here, so a notice that comes before it is typed goes out after it.
 		row.PendingText = &text
 		beginMessage(&row, now)
-		settled.SaidID = row.SaidID
-		if n, err := q.SettleAgentGoal(ctx, settled); err != nil || n == 0 {
+		if n, err := q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Next: next, SaidID: row.SaidID,
+			SaidTold: ptr(toldText(told))}); err != nil || n == 0 {
 			return err // an event came meanwhile
 		}
 		sent = true
@@ -178,16 +226,45 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 	return err
 }
 
-// goalText is the goal for an agent that holds held and was told of told, "" when it has heard of
-// everything that waits. next is what it has been told of then.
-func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text string, next map[string]goalTold) {
-	held = slices.Clone(held)
-	slices.SortFunc(held, func(x, y WorkItem) int {
-		return cmp.Or(cmp.Compare(len(x.QualifiedID), len(y.QualifiedID)), strings.Compare(x.QualifiedID, y.QualifiedID))
+// goalDropped takes the goal id back that the daemon could not type and did not keep: until it can be
+// typed it may be outdated, so another is built then.
+func (s *Service) goalDropped(ctx context.Context, agentID, id uuid.UUID) {
+	later := s.now().Add(goalHeldRetry).Truncate(time.Microsecond)
+	more := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, agentID)
+		if err != nil || !found || !sameUUID(row.SaidID, &id) {
+			return err
+		}
+		if n, err := q.DropAgentGoal(ctx, store.DropAgentGoalParams{AgentID: agentID, SaidID: &id, Later: later}); err != nil || n == 0 {
+			return err
+		}
+		cutSaid(&row)
+		more = row.PendingText != nil
+		return update(ctx, q, row)
 	})
+	if err != nil {
+		s.warn("goals", err)
+		return
+	}
+	s.mu.Lock()
+	delete(s.pendingSince, agentID)
+	s.mu.Unlock()
+	if more {
+		s.Kick()
+	}
+}
+
+// goalText is the goal for an agent that holds held and was told of told, "" when it has heard of
+// everything that waits. next is what it has been told of then, and rest whether something new did not fit.
+func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text string, next map[string]goalTold, rest bool) {
+	type named struct {
+		id, line string
+		needs    bool
+		told     goalTold
+	}
+	var news, known []named
 	next = map[string]goalTold{}
-	var phases, needing []string
-	size, news, more := 0, false, false
 	for _, w := range held {
 		status := strings.ToUpper(strings.TrimSpace(w.Status))
 		phase := goalPhases[status]
@@ -196,38 +273,48 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 			(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting) {
 			continue
 		}
-		state, line, list := status, w.QualifiedID+" ("+phase+")", &phases
+		n := named{id: w.QualifiedID, line: w.QualifiedID + " (" + phase + ")", told: goalTold{State: status, At: now, Updated: w.UpdatedAt}}
 		once := status == "REPORTED" // nothing shows that somebody refines it
 		if unmet := unmetNeeds(w.Needs); unmet != "" {
-			state, line, list, once = status+" NEEDS", w.QualifiedID+" (needs "+unmet+")", &needing, true
+			n.line, n.needs, once = w.QualifiedID+" (needs "+unmet+")", true, true
+			n.told.State += " NEEDS"
 		}
-		was, known := told[w.QualifiedID]
-		known = known && was.State == state
-		if known && once {
-			next[w.QualifiedID] = was
+		was, ok := told[w.QualifiedID]
+		switch {
+		case !ok || was.State != n.told.State || (was.Moved && (w.UpdatedAt == "" || w.UpdatedAt != was.Updated)):
+			news = append(news, n)
 			continue
+		case !once:
+			known = append(known, n)
 		}
-		if size += len(line) + 2; size > maxGoal-1200 {
-			more = true // not told of, so a later goal names it
-			if known {
-				next[w.QualifiedID] = was
-			}
-			continue
-		}
-		news = news || !known
-		if !known {
-			was = goalTold{State: state, At: now}
-		}
-		next[w.QualifiedID] = was
-		*list = append(*list, line)
+		next[w.QualifiedID] = n.told
 	}
-	if !news {
-		return "", next
+	if len(news) == 0 {
+		return "", next, false
+	}
+	for _, l := range [][]named{news, known} {
+		slices.SortFunc(l, func(x, y named) int {
+			return cmp.Or(cmp.Compare(len(x.id), len(y.id)), strings.Compare(x.id, y.id))
+		})
+	}
+	var phases, needing []string
+	size, more := 0, false
+	for i, n := range append(news, known...) {
+		if size += len(n.line) + 2; size > maxGoal-1300 {
+			more, rest = true, rest || i < len(news)
+			continue
+		}
+		next[n.id] = n.told
+		if n.needs {
+			needing = append(needing, n.line)
+		} else {
+			phases = append(phases, n.line)
+		}
 	}
 	var b strings.Builder
 	if len(phases) > 0 {
 		b.WriteString("Each of these work items has a fresh subagent of its own, which you started for its next phase: " +
-			strings.Join(phases, ", ") + ". Start the ones that are missing. Started is enough: do not wait for one to finish, " +
+			strings.Join(phases, ", ") + ". If you know of none, start one. Started is enough: do not wait for one to finish, " +
 			"and start no second one for a phase that has one. ")
 	}
 	if len(needing) > 0 {
@@ -238,8 +325,9 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 		b.WriteString("You hold more items than are named here: see `qits work list --assigned-to-me`. ")
 	}
 	b.WriteString("An item is also dealt with when you gave it back, when you set a need on it, or when you said in one line " +
-		"what it waits for. End with one line for each item named here: its subagent, or what you did instead.")
-	return b.String(), next
+		"what it waits for. Your own word for that is enough. End with one line for each item named here: its subagent, or " +
+		"what you did instead.")
+	return b.String(), next, rest
 }
 
 // unmetNeeds names what an item still waits for, "" when that is nothing.

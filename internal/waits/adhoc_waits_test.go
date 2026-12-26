@@ -39,8 +39,22 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 		Declaration{Label: ptr("by subject"), Timeout: &timeout}); err != nil {
 		t.Fatal(err)
 	}
+	work := HeldFor{QualifiedID: "qits-78"}
+	if _, err := e.s.Create(ctx, a.ID, Declaration{Label: ptr("for an item"), Timeout: &timeout, Work: &work}); err != nil {
+		t.Fatal(err)
+	}
+	// What the agent was told of the items it waited for counts no more once the waits end (qits-5415).
+	if _, err := e.q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: a.ID, Told: `{"qits-77":1,"qits-78":2,"qits-79":3}`}); err != nil {
+		t.Fatal(err)
+	}
 	now = now.Add(time.Minute)
 	e.s.Sweep(ctx)
+	if due, err := e.q.ListDueAgentGoals(ctx, now); err != nil || len(due) != 1 || due[0].Told != `{"qits-79": 3}` || !due[0].DueAt.Equal(now) {
+		t.Errorf("goals %+v %v", due, err)
+	}
 	got, err := e.q.GetAgent(ctx, a.ID)
 	if err != nil {
 		t.Fatal(err)

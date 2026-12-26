@@ -41,10 +41,11 @@ type AgentBranch struct {
 }
 
 type AgentGoal struct {
-	AgentID uuid.UUID
-	DueAt   *time.Time
-	Told    string
-	SaidID  *uuid.UUID
+	AgentID  uuid.UUID
+	DueAt    *time.Time
+	Told     string
+	SaidID   *uuid.UUID
+	SaidTold *string
 }
 
 type AgentPromptAttachment struct {

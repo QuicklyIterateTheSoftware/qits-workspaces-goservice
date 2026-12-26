@@ -41,6 +41,8 @@ type WorkItem struct {
 	// RESERVED_FOR_HUMAN or CONDITION, and what the item waits for.
 	Tags  []string `json:"tags,omitempty"`
 	Needs []Need   `json:"needs,omitempty"`
+	// When it last changed in any way, as qits-projects writes it.
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // Need is one thing a work item waits for: an item or a release request, which has a qualified id, or a

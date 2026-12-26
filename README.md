@@ -752,10 +752,16 @@ agent of one item gets no goal: its dispatch tells it the phases.
 
 `internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
 goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such
-event. It is sent when the agent is idle and has heard every other message, never to a stopped one, and only
-if an item is in a state the agent was not told of (`agent_goal.told`). So a restart, a redelivered event or a
-burst repeats nothing, and what was so before the first event is not announced. The turn carries `goal: true`,
-and the workspace's daemon types it as `/goal` where the harness has that; an older daemon types the text.
+event. So do the end of a wait on an item, and a harness that is launched anew: what the agent had started is
+gone with the old one. An item with an open wait of the agent is not named. The goal is sent when the agent is
+idle and has heard every other message, never to a stopped one, and only if an item is in a state the agent was
+not told of (`agent_goal.told`, written once the session took the goal). So a restart of this service, a
+redelivered event or a burst repeats nothing.
+
+The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
+older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not
+keep (`dropped`): the service takes it back, and builds a new one a minute later at the earliest. An older
+daemon keeps it like any message.
 `QITS_WORKSPACES_AGENT_GOALS=false` turns goals off; it is a deployment setting, so that needs no release.
 
 The agent scheduler (qits-3344) runs the sweep and the subject lookups on every pass, and its kick
