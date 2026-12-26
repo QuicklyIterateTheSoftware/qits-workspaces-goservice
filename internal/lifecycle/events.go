@@ -126,6 +126,8 @@ type provisionSlot struct {
 	once      sync.Once
 	connected chan struct{}
 	result    chan provisionResult
+	// gone is closed once the slot is not the row's any more: nothing is said to it from then on.
+	gone chan struct{}
 }
 
 type provisionResult struct {
@@ -134,35 +136,47 @@ type provisionResult struct {
 }
 
 func newProvisionSlot() *provisionSlot {
-	return &provisionSlot{connected: make(chan struct{}), result: make(chan provisionResult, 1)}
+	return &provisionSlot{connected: make(chan struct{}), result: make(chan provisionResult, 1), gone: make(chan struct{})}
 }
 
 func (s *Service) expectProvision(rowID int64) *provisionSlot {
 	slot := newProvisionSlot()
 	s.mu.Lock()
+	s.dropSlot(rowID, s.provisions[rowID])
 	s.provisions[rowID] = slot
 	s.mu.Unlock()
 	return slot
 }
 
+// dropSlot takes slot off the row, if it is the row's, and ends a wait on it (qits-5438): a stop would
+// else leave the wait, and with it the next start, for as long as a provision may take. s.mu is held.
+func (s *Service) dropSlot(rowID int64, slot *provisionSlot) {
+	if slot != nil && s.provisions[rowID] == slot {
+		delete(s.provisions, rowID)
+		close(slot.gone)
+	}
+}
+
 func (s *Service) forgetProvisionSlot(rowID int64, slot *provisionSlot) {
 	s.mu.Lock()
-	if s.provisions[rowID] == slot {
-		delete(s.provisions, rowID)
-	}
+	s.dropSlot(rowID, slot)
 	s.mu.Unlock()
 }
 
 func (s *Service) forgetProvision(rowID int64) {
 	s.mu.Lock()
-	delete(s.provisions, rowID)
+	s.dropSlot(rowID, s.provisions[rowID])
 	s.mu.Unlock()
 }
 
+// slotForgotten is awaitProvision's answer when the row's slot went while it waited.
+const slotForgotten = "the provision is not waited for any more"
+
 // awaitProvision waits for row rowID's daemon to connect within the connect
 // timeout and report its self-provision within the provision timeout. It
-// answers "" on success, else the runtime error.
-func (s *Service) awaitProvision(ctx context.Context, rowID int64) string {
+// answers "" on success, else the runtime error, and the slot, which stays the
+// row's until endWait: a daemon may connect before the error is written.
+func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSlot, string) {
 	s.mu.Lock()
 	slot := s.provisions[rowID]
 	if slot == nil {
@@ -170,7 +184,6 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) string {
 		s.provisions[rowID] = slot
 	}
 	s.mu.Unlock()
-	defer s.forgetProvisionSlot(rowID, slot)
 	connect, total := s.Settings.ProvisionConnectTimeout, s.Settings.ProvisionTimeout
 	if row, err := s.q.GetWorkspace(ctx, rowID); err == nil && row.Adhoc && s.Settings.AdhocConnectTimeout > 0 {
 		connect = s.Settings.AdhocConnectTimeout
@@ -180,20 +193,24 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) string {
 	}
 	select {
 	case <-ctx.Done():
-		return "the service stopped"
+		return slot, "the service stopped"
+	case <-slot.gone:
+		return slot, slotForgotten
 	case <-slot.connected:
 	case r := <-slot.result:
-		return provisionError(r)
+		return slot, provisionError(r)
 	case <-time.After(connect):
-		return fmt.Sprintf("no workspace-daemon dialed home within %dms", connect.Milliseconds())
+		return slot, noDaemonWithin(connect)
 	}
 	select {
 	case <-ctx.Done():
-		return "the service stopped"
+		return slot, "the service stopped"
+	case <-slot.gone:
+		return slot, slotForgotten
 	case r := <-slot.result:
-		return provisionError(r)
+		return slot, provisionError(r)
 	case <-time.After(total):
-		return fmt.Sprintf("workspace-daemon self-provision failed: no result within %dms", total.Milliseconds())
+		return slot, fmt.Sprintf("workspace-daemon self-provision failed: no result within %dms", total.Milliseconds())
 	}
 }
 
@@ -204,14 +221,27 @@ func provisionError(r provisionResult) string {
 	return "workspace-daemon self-provision failed: " + r.message
 }
 
-// DaemonConnected says row rowID's daemon dialed home.
+// DaemonConnected says row rowID's daemon dialed home. When no start waits for
+// it, its start may have given up (qits-5438): the slot is there at once, for
+// the result that may follow, and takeOver, off the socket's goroutine, keeps
+// it or drops it.
 func (s *Service) DaemonConnected(rowID int64) {
 	s.mu.Lock()
 	slot := s.provisions[rowID]
+	unexpected := slot == nil
+	if unexpected {
+		slot = newProvisionSlot()
+		s.provisions[rowID] = slot
+	}
+	slot.once.Do(func() { close(slot.connected) }) // under the lock: endWait reads it
 	delete(s.leaselessSince, rowID)
 	s.mu.Unlock()
-	if slot != nil {
-		slot.once.Do(func() { close(slot.connected) })
+	if unexpected {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.takeOver(s.background(), rowID, slot, false)
+		}()
 	}
 }
 

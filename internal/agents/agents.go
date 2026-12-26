@@ -51,6 +51,9 @@ type Lifecycle interface {
 	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	Start(ctx context.Context, id int64) (string, error)
+	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
+	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
+	AwaitsLateDaemon(w store.Workspace) bool
 	// The ad-hoc workspaces' own verbs (qits-4755): the ones beside refuse them.
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
@@ -347,6 +350,11 @@ func (s *Service) changed(repositoryID string, rowID *int64, topic string) {
 // daemonLive tells whether row rowID's daemon holds a live socket.
 func (s *Service) daemonLive(rowID int64) bool {
 	return s.Daemon != nil && s.Daemon.Live(rowID)
+}
+
+// awaitsLateDaemon is Lifecycle.AwaitsLateDaemon.
+func (s *Service) awaitsLateDaemon(w store.Workspace) bool {
+	return s.Lifecycle != nil && s.Lifecycle.AwaitsLateDaemon(w)
 }
 
 func (s *Service) isStarted(id uuid.UUID) bool {

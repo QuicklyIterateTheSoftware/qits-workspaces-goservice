@@ -28,3 +28,11 @@ func Plane(domain string) plane { return plane{domain: domain} }
 
 // CleanupAnswerOf is cleanupAnswerOf.
 var CleanupAnswerOf = cleanupAnswerOf
+
+// Kept counts what is kept in memory of the rows' daemons: the slots a provision is waited for in, the
+// waits, and the rows whose daemon is late.
+func Kept(s *Service) (slots, waits, late int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.provisions), len(s.awaiting), len(s.late)
+}

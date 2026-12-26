@@ -117,6 +117,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
+| `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -265,6 +266,11 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   `AGENT_CONFIGURATION_UNAVAILABLE`, and the scheduler starts it again. Every other workspace starts without
   it and says why in `agentConfigurationError`, as its agents do, until its next start. A standing agent's
   first turn is not said without it: the agent starts on a later pass.
+- **A daemon that connects late** (qits-5438), after `QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT`: the row is
+  FAILED with `no workspace-daemon dialed home within …`, but keeps its container. When the daemon does
+  connect, the row goes back to PROVISIONING and the start ends as any other. FAILED for another reason
+  stays so. For `QITS_WORKSPACES_LATE_DAEMON_GRACE` the agents stay there and do not start it again, unless
+  the container is seen ended; a person's start is served at once. An ad-hoc workspace is not taken over.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
   work, and while an agent is in a turn or has background work running (`AGENT_BUSY`; the message says

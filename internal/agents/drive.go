@@ -46,6 +46,9 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
+		if s.awaitsLateDaemon(*w) {
+			return
+		}
 		if !mayHoldWorktree(a, w.ID) {
 			s.requeueFromFailed(ctx, a, *w)
 			return
@@ -62,6 +65,9 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	if !s.isStarted(a.ID) {
+		if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String() {
+			return // the daemon would refuse it; RUNNING brings the next pass (qits-5438)
+		}
 		s.start(ctx, a, *w, true)
 		return
 	}
@@ -501,7 +507,7 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
-	if err != nil || w == nil || s.daemonLive(w.ID) {
+	if err != nil || w == nil || s.daemonLive(w.ID) || s.awaitsLateDaemon(*w) {
 		return
 	}
 	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
@@ -530,7 +536,7 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // their slot regardless.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
-	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
+	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.awaitsLateDaemon(w) {
 		return
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)

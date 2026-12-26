@@ -30,7 +30,7 @@ var lifecycleSettings = []string{
 	"QITS_WORKSPACES_TELEMETRY_ENABLED",
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
 	"QITS_WORKSPACES_PIDS_LIMIT", "QITS_WORKSPACES_OOM_SCORE_ADJ", "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL",
-	"QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", "QITS_WORKSPACES_ADHOC_REPORT_GRACE",
+	"QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", "QITS_WORKSPACES_ADHOC_REPORT_GRACE", "QITS_WORKSPACES_LATE_DAEMON_GRACE",
 	// The git host and the mirrors (qits-3347).
 	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
 	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
@@ -130,7 +130,7 @@ func TestLifecycleDefaults(t *testing.T) {
 		!l.AutoPush || !l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute ||
-		l.AdhocReportGrace != 10*time.Minute {
+		l.AdhocReportGrace != 10*time.Minute || l.LateDaemonGrace != 5*time.Minute {
 		t.Fatalf("defaults: %+v", l)
 	}
 	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")
@@ -138,11 +138,12 @@ func TestLifecycleDefaults(t *testing.T) {
 	t.Setenv("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "FALSE")
 	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "false")
 	t.Setenv("QITS_WORKSPACES_ADHOC_REPORT_GRACE", "90s")
+	t.Setenv("QITS_WORKSPACES_LATE_DAEMON_GRACE", "0")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
 	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry ||
-		c.Lifecycle.AdhocReportGrace != 90*time.Second {
+		c.Lifecycle.AdhocReportGrace != 90*time.Second || c.Lifecycle.LateDaemonGrace != 0 {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 }
@@ -196,6 +197,7 @@ func TestLifecycleRefusesBadSettings(t *testing.T) {
 		"QITS_WORKSPACES_PIDS_LIMIT":               "-1",
 		"QITS_WORKSPACES_OOM_SCORE_ADJ":            "5000",
 		"QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL": "soon",
+		"QITS_WORKSPACES_LATE_DAEMON_GRACE":        "-1m",
 		"QITS_SYSTEM_URL":                          "ftp://system",
 	} {
 		t.Run(name, func(t *testing.T) {

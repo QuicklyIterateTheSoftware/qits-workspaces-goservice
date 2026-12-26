@@ -311,6 +311,7 @@ type fakeLife struct {
 	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers, stopErr StopAdhoc and Stop.
 	adhocStarts, adhocStops, adhocDiscards []int64
 	startErr, stopErr                      error
+	late                                   bool // what AwaitsLateDaemon answers of a FAILED row
 }
 
 // columnsOf are the columns of a repository's store.Repository.Key, as the lifecycle writes them.
@@ -377,6 +378,12 @@ func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 	defer f.mu.Unlock()
 	f.starts = append(f.starts, id)
 	return "", nil
+}
+
+func (f *fakeLife) AwaitsLateDaemon(w store.Workspace) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.late && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 }
 
 func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {
