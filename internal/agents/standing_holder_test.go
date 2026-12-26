@@ -279,24 +279,24 @@ func TestTheAssignedWorkIsReadByIDAndByNamesAlone(t *testing.T) {
 	}
 
 	// The qits-projects from before the ids tells names only, and everybody's items for an id.
-	c, asked := workServer(t, true, &items)
+	c, _ = workServer(t, true, &items)
 	if got := listed(t, c, agent); !slices.Equal(got, []string{"by-id", "name-alone", "user", "predecessor"}) {
 		t.Errorf("listed %v by the old one", got)
 	}
-	for _, q := range *asked {
-		if strings.Contains(q, "assigneeId") && !strings.Contains(q, "limit=200") {
-			t.Errorf("the old one was asked for everybody's items: %s", q)
-		}
-	}
 
-	// More items than one limited answer holds are all read.
+	// The lists are read without a limit, so more items than a limited answer holds are all read.
 	items = nil
 	for i := range 201 {
 		items = append(items, heldItem{fmt.Sprintf("item-%d", i), who{"dev", "AGENT", agent.String()}})
 	}
-	c, _ = workServer(t, false, &items)
+	c, asked := workServer(t, false, &items)
 	if got := listed(t, c, agent); len(got) != 201 {
 		t.Errorf("listed %d of 201", len(got))
+	}
+	for _, q := range *asked {
+		if strings.Contains(q, "limit") {
+			t.Errorf("a list was asked for with a limit: %s", q)
+		}
 	}
 }
 

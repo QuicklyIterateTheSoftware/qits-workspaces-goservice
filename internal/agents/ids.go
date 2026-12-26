@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -204,6 +206,97 @@ func (s *Service) projectNamed(ctx context.Context, id, slug string) (projectRef
 		p.slug = workids.Slug(slug)
 	}
 	return p, err
+}
+
+// members are the agents of an item's project: only for them a name alone says who holds the item.
+type members map[uuid.UUID]bool
+
+func membersOf(roster []store.AgentWorktree) members {
+	m := members{}
+	for _, a := range roster {
+		m[a.ID] = true
+	}
+	return m
+}
+
+// holds tells whether a is the holder h of an item of the project m are of: by its id in every project, by
+// a name alone only in that one.
+func (m members) holds(a store.AgentWorktree, h assignee) bool {
+	return (!h.nameAlone() || m[a.ID]) && standingMatchesAssignee(a, h)
+}
+
+// withHolders is roster with the ACTIVE named agents of other projects that one of holders names by its id.
+func (s *Service) withHolders(ctx context.Context, roster []store.AgentWorktree, holders ...assignee) ([]store.AgentWorktree, error) {
+	in := membersOf(roster)
+	for _, h := range holders {
+		id, err := uuid.Parse(trimSpace(deref(h.id)))
+		if err != nil || in[id] || !h.isAgent(id) {
+			continue
+		}
+		a, found, err := s.getAgent(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if found && isNamed(a) && a.State == apigen.AgentStateActive.String() {
+			in[id] = true
+			roster = append(roster, a)
+		}
+	}
+	return roster, nil
+}
+
+// mentioned are the ACTIVE named agents an `@name` on an item, or on a review thread of one, is for: those
+// of the project; those of other projects that hold one of items; and, when the project has no agent of the
+// name, the one agent that has it in all projects.
+func (s *Service) mentioned(ctx context.Context, project projectRef, mentions []string, items ...workids.Ref) ([]store.AgentWorktree, error) {
+	if len(mentions) == 0 || project.isZero() {
+		return nil, nil
+	}
+	roster, err := s.namedAgents(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	own := membersOf(roster)
+	holders := map[uuid.UUID]bool{}
+	for _, item := range items {
+		if item.IsZero() {
+			continue
+		}
+		claims, err := s.openClaimsOn(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range claims {
+			holders[c.AgentID] = true
+		}
+	}
+	var out []store.AgentWorktree
+	for i, m := range mentions {
+		if i == maxMentions {
+			break
+		}
+		name := strings.ToLower(trimSpace(m))
+		if name == "" {
+			continue
+		}
+		here := false
+		for _, a := range roster {
+			if strings.ToLower(trimSpace(deref(a.AgentName))) == name {
+				here = true
+				out = append(out, a)
+			}
+		}
+		everywhere, err := s.q.ListActiveNamedAgentsByName(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range everywhere {
+			if !own[a.ID] && (holders[a.ID] || !here && len(everywhere) == 1) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out, nil
 }
 
 // namedAgents are the ACTIVE agents of the project that a work item's assignee may name.

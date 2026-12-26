@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,10 +111,11 @@ type Projects interface {
 	// ListProjects lists every project with its declared standing agents. A
 	// list that is not whole is an error: what it leaves out is retired.
 	ListProjects(ctx context.Context) ([]ProjectDecl, error)
-	// ListAssignedWork lists the work items in project (id or slug) that the
-	// agent with this id holds. An item whose assignee is a name without an
-	// id (qits-5034) is the agent's when it is its name. A list that is not whole is an error: the claims on what
-	// it leaves out are released.
+	// ListAssignedWork lists the work items of every project that the agent
+	// with this id holds. An item whose assignee is a name without an id
+	// (qits-5034) is the agent's when it is its name and the item is of project
+	// (id or slug), the agent's own. A list that is not whole is an error: the
+	// claims on what it leaves out are released.
 	ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error)
 }
 
@@ -186,7 +186,7 @@ func (c *ProjectsClient) do(ctx context.Context, method, path string, body, out 
 		return fmt.Errorf("qits-projects could not be asked: %w", err)
 	}
 	defer res.Body.Close()
-	raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		refused := &statusError{status: res.StatusCode, body: firstLine(raw)}
 		var said struct {
@@ -203,6 +203,9 @@ func (c *ProjectsClient) do(ctx context.Context, method, path string, body, out 
 	}
 	if readErr != nil {
 		return fmt.Errorf("qits-projects' answer could not be read: %w", readErr)
+	}
+	if len(raw) > maxAnswer {
+		return fmt.Errorf("qits-projects' answer to %s is refused for its size: it is larger than %d bytes", req.URL.Path, maxAnswer)
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -405,30 +408,22 @@ func listProjects[P any](ctx context.Context, c *ProjectsClient) ([]P, error) {
 // assigneeAgent is the assigneeType of an agent.
 const assigneeAgent = "AGENT"
 
-// assignedPage is the most items qits-projects lists when asked for a limit.
-const assignedPage = 200
-
-// ListAssignedWork reads the items by the agent's id, and those by its name
-// for the ones that have a name alone (GET
-// /projects/api/projects/{project}/work?assigneeId={id} and ?assignee={name}).
-// A qits-projects from before the ids ignores assigneeId and lists everybody's
-// items: they carry no id, so none is taken, and the limit keeps that answer
-// small.
+// ListAssignedWork reads the items of every project by the agent's id (GET
+// /projects/api/work?assigneeId={id}), and those of its own project that have
+// its name alone (GET /projects/api/projects/{project}/work?assignee={name}).
+// Neither names a limit, so neither answer is cut. A qits-projects without the
+// first read answers 404 or 405, which is an error like any other: it never
+// means that the agent holds nothing.
 func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error) {
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" {
-		return nil, nil
+		return nil, errors.New("the assigned work of agent " + agentID.String() + " cannot be read without its project and its name")
 	}
 	mine := func(w WorkItem) bool { return w.holder().isAgent(agentID) }
-	byID := url.Values{"assigneeId": {agentID.String()}}
-	limited := url.Values{"assigneeId": byID["assigneeId"], "limit": {strconv.Itoa(assignedPage)}}
-	held, err := c.assignedWork(ctx, project, limited, mine)
-	if err == nil && len(held) >= assignedPage {
-		held, err = c.assignedWork(ctx, project, byID, mine) // there may be more
-	}
+	held, err := c.assignedWork(ctx, "/projects/api/work", url.Values{"assigneeId": {agentID.String()}}, mine)
 	if err != nil {
 		return nil, err
 	}
-	named, err := c.assignedWork(ctx, project, url.Values{"assignee": {name}}, func(w WorkItem) bool {
+	named, err := c.assignedWork(ctx, "/projects/api/projects/"+url.PathEscape(project)+"/work", url.Values{"assignee": {name}}, func(w WorkItem) bool {
 		return w.holder().nameAlone() || mine(w)
 	})
 	if err != nil {
@@ -446,13 +441,13 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, a
 	return held, nil
 }
 
-// assignedWork lists the project's work items that query asks for and keep
+// assignedWork lists the work items at path that query asks for and keep
 // takes. A list that is not whole is an error.
-func (c *ProjectsClient) assignedWork(ctx context.Context, project string, query url.Values, keep func(WorkItem) bool) ([]WorkItem, error) {
+func (c *ProjectsClient) assignedWork(ctx context.Context, path string, query url.Values, keep func(WorkItem) bool) ([]WorkItem, error) {
 	var answer struct {
 		Entities []WorkItem `json:"entities"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/projects/api/projects/"+url.PathEscape(project)+"/work?"+query.Encode(), nil, &answer); err != nil {
+	if err := c.do(ctx, http.MethodGet, path+"?"+query.Encode(), nil, &answer); err != nil {
 		return nil, err
 	}
 	if answer.Entities == nil {

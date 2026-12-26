@@ -195,8 +195,9 @@ func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	// An item without a wait: found for any project, and still an epic or a ticket.
 	idle, task := item(s, uuid.NewString(), "TICKET"), item(s, uuid.NewString(), "TASK")
 	want(t, s.do(t, http.MethodGet, projectAgentWaits+"?work="+idle.QualifiedID, bare, nil), 200)
-	want(t, s.do(t, http.MethodGet, projectAgentWaits+"?work="+idle.QualifiedID, named, nil), 400)
-	want(t, s.do(t, http.MethodPost, projectAgentWaits, named, paWait(idle.QualifiedID)), 400)
+	want(t, s.do(t, http.MethodGet, projectAgentWaits+"?work="+idle.QualifiedID, named, nil), 200)
+	want(t, s.do(t, http.MethodPost, projectAgentWaits, named, paWait(idle.QualifiedID)), 201)
+	want(t, s.do(t, http.MethodPost, projectAgentWaits, named, paWait(task.QualifiedID)), 400)
 	want(t, s.do(t, http.MethodPost, projectAgentWaits, bare, paWait(task.QualifiedID)), 400)
 	want(t, s.do(t, http.MethodPost, projectAgentWaits, bare, paWait("qits-nowhere-1")), 404)
 
@@ -207,7 +208,7 @@ func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	if r.json(t)["work"] != idle.QualifiedID {
 		t.Errorf("%s", r.body)
 	}
-	want(t, s.do(t, http.MethodPost, own, named, paWait(idle.QualifiedID)), 400)
+	want(t, s.do(t, http.MethodPost, own, named, paWait(idle.QualifiedID)), 201)
 }
 
 // A wait for an item of another project wakes the agent, and its event names the agent's project.
@@ -303,7 +304,9 @@ func TestAnOrdinaryAgentsWaitsDoNotAskForTheProject(t *testing.T) {
 				}
 			}
 			want(t, s.do(t, http.MethodGet, "/workspaces/api/agents/"+other.String()+"/waits", reader, nil), 403)
-			want(t, s.do(t, http.MethodPost, anyWaits, reader, paWait(foreign.QualifiedID)), 400)
+			theirs := s.do(t, http.MethodPost, anyWaits, reader, paWait(foreign.QualifiedID))
+			want(t, theirs, 201)
+			want(t, s.do(t, http.MethodDelete, anyWaits+"/"+theirs.json(t)["id"].(string), reader, nil), 200)
 		}
 		want(t, s.do(t, http.MethodDelete, anyWaits+"/"+id, both[1-i], nil), 200)
 	}

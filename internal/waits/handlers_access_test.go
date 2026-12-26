@@ -639,16 +639,18 @@ func TestAWaitWithoutItsWorkItemIsA400(t *testing.T) {
 	}
 }
 
-func TestAnotherProjectsItemOrOneThatIsNoEpicOrTicketIsA400AndAnUnknownOneA404(t *testing.T) {
+func TestAnotherProjectsItemIsTakenOneThatIsNoEpicOrTicketIsA400AndAnUnknownOneA404(t *testing.T) {
 	s := startAPI(t)
 	project := uuid.NewString()
 	me := asProjectAgent(t, s, developer, project)
 	foreign := item(s, uuid.NewString(), "TICKET")
 	r := s.do(t, http.MethodPost, projectAgentWaits, me, paWait(foreign.QualifiedID))
-	want(t, r, 400)
-	if r.message(t) != "Work item "+foreign.QualifiedID+" is not of this agent's project "+project+"." {
-		t.Errorf("%s", r.body)
+	want(t, r, 201)
+	// It stays the agent's own wait, in the project of its token.
+	if l := s.do(t, http.MethodGet, projectAgentWaits+"?work="+foreign.QualifiedID, me, nil).waits(t); len(l) != 1 {
+		t.Errorf("listed %v", l)
 	}
+	want(t, s.do(t, http.MethodDelete, projectAgentWaits+"/"+r.json(t)["id"].(string), me, nil), 204)
 	task := item(s, project, "TASK")
 	r = s.do(t, http.MethodPost, projectAgentWaits, me, paWait(task.QualifiedID))
 	want(t, r, 400)

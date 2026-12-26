@@ -267,9 +267,9 @@ func TestAPersonsBranchForAnItemIsToldToTheItemsAgent(t *testing.T) {
 	if got := e.heard(id, "fyi: your external/qits-41-fix failed its build in invoices-service-rr-7"); got != 1 {
 		t.Fatalf("told %d times: %q", got, deref(e.row(id).PendingText))
 	}
-	// An item of another project is not the event's.
+	// A branch with the item's name is the item's in every project.
 	e.delivered(map[string]any{"branch": "external/oth-42", "step": "FAILED", "failure": "CI", "foldSha": "f1"})
-	if got := e.heard(id, "external/oth-42"); got != 0 {
-		t.Fatalf("told of another project's item: %q", deref(e.row(id).PendingText))
+	if got := e.heard(id, "fyi: your external/oth-42 failed"); got != 1 {
+		t.Fatalf("not told of its item's branch in another project: %q", deref(e.row(id).PendingText))
 	}
 }

@@ -544,11 +544,11 @@ type DeclareWaitRequest struct {
 	// The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default:
 	// the holder the caller's token belongs to.
 	Desk json.RawMessage `json:"desk,omitempty"`
-	// The work item the wait is for (qits-123, or its id), one of the holder's project. A
-	// project's long-running agent holds every wait for one, an EPIC or a TICKET. Its default is
+	// The work item the wait is for (qits-123, or its id), of any project. A project's
+	// long-running agent holds every wait for one, an EPIC or a TICKET. Its default is
 	// `workItem`, or the <id> of a `branch` ticket/<id> or epic/<id>. Another agent may name one;
 	// its default is the work item the wait is on, or the <id> of its branch, when that item can
-	// be read and is of the project. A desk's wait takes none.
+	// be read. A desk's wait takes none.
 	Work json.RawMessage `json:"work,omitempty"`
 	// With `branch`: only deliveries in this project's repositories, by its slug (qits).
 	// Repositories of two projects may have the same name. Default: every project counts. The
@@ -3623,8 +3623,7 @@ func CreateAgentWait201(body WaitView) CreateAgentWaitAnswer {
 }
 
 // CreateAgentWait400 answers 400. Neither a selection nor a timeout, an invalid selection
-// (the matcher's reason), or a bad timeout: not positive, or longer than the 24-hour cap; or
-// a `work` of another project.
+// (the matcher's reason), or a bad timeout: not positive, or longer than the 24-hour cap.
 func CreateAgentWait400(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(400, body)}
 }
@@ -5672,8 +5671,7 @@ func CreateProjectAgentWait201(body ProjectAgentWaitView) CreateProjectAgentWait
 	return CreateProjectAgentWaitAnswer{apicall.JSON(201, body)}
 }
 
-// CreateProjectAgentWait400 answers 400. No `work`; a work item of another project than the
-// `project` claim names (without the claim it may be of any), or one that is not an EPIC or a
+// CreateProjectAgentWait400 answers 400. No `work`; a work item that is not an EPIC or a
 // TICKET; neither a selection nor a timeout; an invalid selection; or a bad timeout.
 func CreateProjectAgentWait400(body APIError) CreateProjectAgentWaitAnswer {
 	return CreateProjectAgentWaitAnswer{apicall.JSON(400, body)}
@@ -5857,7 +5855,7 @@ func ListWaits200(body HeldWaits) ListWaitsAnswer { return ListWaitsAnswer{apica
 
 // ListWaits400 answers 400. No holder: neither `agent` nor `desk`, and the token is not that
 // of an agent, a desk or a project's long-running agent; or both named; no such state; or a
-// `work` of another project, or for a desk.
+// `work` for a desk.
 func ListWaits400(body APIError) ListWaitsAnswer { return ListWaitsAnswer{apicall.JSON(400, body)} }
 
 // ListWaits403 answers 403. The caller may not act for that holder; ADHOC_NOT_LEADER for an
@@ -5907,7 +5905,7 @@ func CreateWait201(body DeclaredWait) CreateWaitAnswer {
 // CreateWait400 answers 400. No holder: neither `agent` nor `desk`, and the token is not that
 // of an agent, a desk or a project's long-running agent; or both named; nothing to wait on,
 // or two things; an invalid selection; a status the item's archetype does not have; a `work`
-// of another project, or for a desk; or a bad timeout.
+// for a desk; or a bad timeout.
 func CreateWait400(body APIError) CreateWaitAnswer { return CreateWaitAnswer{apicall.JSON(400, body)} }
 
 // CreateWait403 answers 403. The caller may not act for that holder; ADHOC_NOT_LEADER for an

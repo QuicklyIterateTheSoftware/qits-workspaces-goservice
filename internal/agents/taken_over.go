@@ -48,18 +48,19 @@ func atAnEnd(status string) bool {
 }
 
 // tellTakenOver tells the agent that the item of e is no longer its own.
-func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store.AgentWorktree, e EntityAssignedEvent) error {
+func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store.AgentWorktree, item workids.Ref, e EntityAssignedEvent) error {
 	if atAnEnd(e.Status) || agent.State != apigen.AgentStateActive.String() ||
 		e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 		return nil
 	}
 	if s.Projects != nil {
 		// The item as it is now: the event may be late.
-		item, found, err := s.Projects.WorkItem(ctx, cmp.Or(strings.TrimSpace(e.EntityID), strings.TrimSpace(e.QualifiedID)))
+		now, found, err := s.Projects.WorkItem(ctx, cmp.Or(strings.TrimSpace(e.EntityID), strings.TrimSpace(e.QualifiedID)))
 		switch {
 		case err != nil:
 			s.log().Warn("a work item could not be read; its previous holder is told by the event alone", "entity", e.EntityID, "agent", agent.ID, "error", err)
-		case found && (atAnEnd(item.Status) || standingMatchesAssignee(agent, item.holder())):
+		case found && (atAnEnd(now.Status) || standingMatchesAssignee(agent, now.holder()) && (!now.holder().nameAlone() || !isNamed(agent) ||
+			projectRefOf(now.ProjectID, now.ProjectSlug).has(deref(agent.ProjectID), deref(agent.ProjectSlug)))):
 			return nil
 		}
 	}
@@ -68,7 +69,7 @@ func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store
 		s.log().Info("an agent whose item was taken over is not told: its workspace is stopped", "agent", agent.ID, "entity", e.EntityID)
 		return nil
 	}
-	_, err := s.queueNotice(ctx, agent.ID, eventID, takenOverText(e, standingItemID(e.QualifiedID, agent.ProjectSlug, e.Number)),
+	_, err := s.queueNotice(ctx, agent.ID, eventID, takenOverText(e, eventItemName(e.QualifiedID, item, projectRefOf(e.ProjectID, e.ProjectSlug), e.Number)),
 		func(a store.AgentWorktree) bool { return isNamed(a) || a.Kind == apigen.AgentKindWork.String() })
 	return err
 }
