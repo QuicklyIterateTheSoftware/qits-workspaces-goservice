@@ -1214,7 +1214,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 	if err != nil {
 		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
 	}
-	s.announce(ctx, "WorkspaceStopped", stoppedPayload{
+	s.announce(ctx, EventWorkspaceStopped, stoppedPayload{
 		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: store.RepositoryID(repositoryID), StoppedBy: by,
 		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
 }

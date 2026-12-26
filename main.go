@@ -26,6 +26,7 @@ import (
 	internalcert "qits.wohlben.eu/qits-workspaces-goservice/internal/certificate"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/eventkeep"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
@@ -120,13 +121,15 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err != nil {
 		return err
 	}
-	life.Bus = bus
-	agentsSvc.Bus = bus
+	// Every publisher goes through kept, which says how long each event is kept (qits-5391).
+	kept := eventkeep.Bus{Inner: bus}
+	life.Bus = kept
+	agentsSvc.Bus = kept
 	go bus.Run(ctx)
 	// The sweeps stop with the service, and before the databases close.
 	sweepCtx, stopSweeps := context.WithCancel(ctx)
 	sweeps := make(chan struct{})
-	declared.Bus = bus
+	declared.Bus = kept
 	go func() { life.Run(sweepCtx); close(sweeps) }()
 	defer func() { stopSweeps(); <-sweeps; agentsSvc.Wait() }()
 
@@ -135,7 +138,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Config: cfg,
 		DB:     pool,
 		Auth:   validator,
-		Bus:    bus,
+		Bus:    kept,
 		Log:    log,
 	}
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, logs.Logger("daemonhost"))
@@ -147,7 +150,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
 		return err
 	}
-	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, bus, life.Repositories, declared.Twins, d.Daemons)
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, kept, life.Repositories, declared.Twins, d.Daemons)
 	if err != nil {
 		return err
 	}

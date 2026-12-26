@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	agentmachinery "qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
@@ -648,7 +649,7 @@ func (s *Service) announceObsolete(ctx context.Context, agents []store.AgentWork
 		if a.ObsoleteAt != nil {
 			at = *a.ObsoleteAt
 		}
-		if _, err := s.Bus.Publish(ctx, eventstream.Event{Name: "AgentObsolete", OccurredAt: at, Payload: p}); err != nil {
+		if _, err := s.Bus.Publish(ctx, eventstream.Event{Name: agentmachinery.EventObsolete, OccurredAt: at, Payload: p}); err != nil {
 			s.log().Warn("an AgentObsolete event was not published", "agent", p.AgentID, "error", err)
 		}
 	}

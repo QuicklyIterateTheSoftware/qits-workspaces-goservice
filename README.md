@@ -457,6 +457,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
 
+## How long the events are kept (qits-5391)
+
+Each published event declares it (`internal/eventkeep`, which every publisher goes through):
+`AgentUsageRecorded` 10 days, every other one 30 days.
+
 ## Waits (qits-3346)
 
 An agent, a project's desk or a project's long-running agent says which event it waits on. The

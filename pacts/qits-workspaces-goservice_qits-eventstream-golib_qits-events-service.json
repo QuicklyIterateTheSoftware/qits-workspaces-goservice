@@ -813,6 +813,7 @@
           "content": {
             "description": null,
             "environment": null,
+            "keep": "forever",
             "name": "DeploymentActive",
             "occurredAt": "2026-01-01T00:00:00Z",
             "onBehalfOf": null,
@@ -888,6 +889,7 @@
           "content": {
             "description": null,
             "environment": null,
+            "keep": "forever",
             "name": "DeploymentActive",
             "occurredAt": "2026-01-01T00:00:00Z",
             "onBehalfOf": null,
