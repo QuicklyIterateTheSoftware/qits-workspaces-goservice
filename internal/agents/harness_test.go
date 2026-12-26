@@ -282,14 +282,7 @@ func (e *env) payloads(name string) []map[string]any {
 	return out
 }
 
-func updateOf(w store.Workspace) store.UpdateWorkspaceParams {
-	return store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status, RuntimeStatus: w.RuntimeStatus,
-		RuntimeError: w.RuntimeError, Preamble: w.Preamble, Result: w.Result, ResolvedAt: w.ResolvedAt,
-		CommissionedTokenID: w.CommissionedTokenID, CommissionedTokenSubject: w.CommissionedTokenSubject,
-		CommissionedToken: w.CommissionedToken, LeaseID: w.LeaseID, TargetID: w.TargetID, OomKills: w.OomKills,
-		OomScope: w.OomScope, QueuedAt: w.QueuedAt,
-		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy}
-}
+func updateOf(w store.Workspace) store.UpdateWorkspaceParams { return w.UpdateParams() }
 
 func ptr[T any](v T) *T { return &v }
 
