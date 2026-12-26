@@ -112,7 +112,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_AGENT_CONFIGURATION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `15s` (new, see "Workspace lifecycle"), `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
 
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease that this service keeps lives without a report of its CLI. Default `10m`. |
-| `QITS_WORKSPACES_ADHOC_LEASES_HERE` | `true` keeps new ad-hoc leases here, `false` (the default) at qits-system. See "Ad-hoc agents". |
+| `QITS_WORKSPACES_ADHOC_LEASES_HERE` | `true` (the default) keeps new ad-hoc leases here, `false` at qits-system. See "Ad-hoc agents". |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
 | `QITS_WORKSPACES_PROMPT_DRAFT_MAX_BYTES`, `_PROMPT_ATTACHMENT_MAX_BYTES` | A draft's content and prompt together, and one image, in bytes. Default `2097152` each; at most 64 MiB. |
@@ -328,9 +328,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   refusals of qits-system, and each change is applied to the workspace at once. Without a report for
   `QITS_WORKSPACES_ADHOC_REPORT_GRACE` it ends; a restart of this service, or an outage of its database,
   gives it the full time again. Its spec has secrets and is deleted with its end, the row 7 days later.
-  New leases are kept here only with `QITS_WORKSPACES_ADHOC_LEASES_HERE=true`: a deploy is start-first,
-  and an older process would take a lease it does not know for ended, so turn it on only in a release
-  after the first one that has the setting. Those at qits-system go on there.
+  `QITS_WORKSPACES_ADHOC_LEASES_HERE=false` sends new leases to qits-system again; those kept here go on.
+  Never go back to a version from before 2026.1226.14952: it would take the leases kept here for ended.
+  The leases that qits-system has go on there until the next start.
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
