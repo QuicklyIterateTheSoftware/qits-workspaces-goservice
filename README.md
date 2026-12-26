@@ -118,7 +118,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_FROM_MIRROR` | `true` gives a new workspace on a node a directory that is filled from the node's git mirror, instead of a volume its daemon clones into (qits-5400). Default `false`. See "A workspace that is filled from the mirror" for what has to be live before. |
-| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `3m`, `10m`. |
+| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that, and below 10 minutes, when the container watch gives the container up. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -403,7 +403,7 @@ The daemon then only fetches.
   off, and recreate or end every workspace with a directory first, once its work is pushed.
 - **Filling.** Beside the preparation container a second one runs on the node, as root, with `/srv/qits` as its
   one mount. Its command is `workspacefill` of qits-integrations-golib, told every project of qits-projects that
-  has a wrapper. What it says, such as a submodule the mirror lacks, is in the start's narration.
+  has a wrapper. A wrapper without a commit is left out. What it says, such as a submodule the mirror lacks, is in the start's narration.
 - **Which node.** Only one whose target has `gitMirror` on. Where the mirror lacks a wrapper, or the container
   cannot run, the next listed node is tried. When none is left the start is refused with 409
   `NO_SPACE_AVAILABLE` and says why. A node that could not fill is not asked again for 5 minutes, by any start,

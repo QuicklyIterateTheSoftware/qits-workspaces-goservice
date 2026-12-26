@@ -578,6 +578,14 @@ type heldToken struct {
 	since time.Time
 }
 
+// deadStartGrace is longer than a start needs, also one that fills its workspace first (qits-5400).
+func (s *Service) deadStartGrace() time.Duration {
+	if s.Settings.FillFromMirror {
+		return max(s.Settings.LeaselessGrace, s.Settings.FillTimeout+s.Settings.PrepareTimeout)
+	}
+	return s.Settings.LeaselessGrace
+}
+
 // endDeadStarts ends the starts that died between their token and their lease,
 // as a restart of this service leaves them (qits-5219): a row that holds the
 // same token and no lease for grace, which is longer than a start needs, says

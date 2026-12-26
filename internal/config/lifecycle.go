@@ -117,7 +117,8 @@ type Lifecycle struct {
 	// directory keep it.
 	FillFromMirror bool
 	// FillMemoryMb and FillTimeout bound the filling container (QITS_WORKSPACES_FILL_MEMORY_MB, 1024;
-	// QITS_WORKSPACES_FILL_TIMEOUT, 3m).
+	// QITS_WORKSPACES_FILL_TIMEOUT, 8m: the filling waits up to 4 for its lock, and the renaming before it 1).
+	// Below the 10 minutes after which the container watch gives a container up that no row names.
 	FillMemoryMb int
 	FillTimeout  time.Duration
 	// DirectorySweep is how often ended directories are renamed, and deleted once a week old
@@ -253,7 +254,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.ProvisionTimeout, "QITS_WORKSPACES_PROVISION_TIMEOUT", 15 * time.Minute},
 		{&l.ContainerReconcile, "QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", 10 * time.Second},
 		{&l.PrepareTimeout, "QITS_WORKSPACES_PREPARE_TIMEOUT", 2 * time.Minute},
-		{&l.FillTimeout, "QITS_WORKSPACES_FILL_TIMEOUT", 3 * time.Minute},
+		{&l.FillTimeout, "QITS_WORKSPACES_FILL_TIMEOUT", 8 * time.Minute},
 		{&l.DirectorySweep, "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL", 10 * time.Minute},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {

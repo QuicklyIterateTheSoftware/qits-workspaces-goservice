@@ -125,7 +125,7 @@ type Service struct {
 	retryWaiting, saidWaiting map[int64]time.Time
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
-	wake                      chan struct{}
+	wake     chan struct{}
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents

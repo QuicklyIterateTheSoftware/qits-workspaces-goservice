@@ -43,9 +43,6 @@ const (
 	// cannotFillPause is how long a node that could not fill a workspace is not asked again: a filling
 	// container for each try would be one a minute for every start that waits.
 	cannotFillPause = 5 * time.Minute
-	// fillBusy is the filling command's exit code when others held its lock for too long. It is
-	// workspacefill's; the version this is built with has no name for it yet.
-	fillBusy = 4
 	// codeFillFailed starts a runtime error: the filling container failed.
 	codeFillFailed = "WORKSPACE_FILLING_FAILED"
 
@@ -204,7 +201,7 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 		return "", s.couldNotFill(node, "could not run the filling container ("+said+")", cannotFillPause)
 	case *exit == workspacefill.NotInMirror:
 		return "", s.couldNotFill(node, "has not every project in its mirror yet ("+said+")", cannotFillPause)
-	case *exit == fillBusy:
+	case *exit == workspacefill.Busy:
 		return "", s.couldNotFill(node, "is still filling other workspaces", waitingRetry)
 	case *exit != 0:
 		return "", fmt.Errorf("%s: the workspace could not be filled on node %s (exit %d): %s", codeFillFailed, node, *exit, said)
@@ -304,10 +301,10 @@ func (s *Service) cleanDirectories(ctx context.Context, node string, rows []stor
 //
 // It may run twice, and late: a directory that is there under its ended name was renamed already, and
 // what is at the old name now is a newer one. So where there was nothing to rename, an empty directory
-// takes the ended name. The lock is that of the filling.
+// takes the ended name. The lock is that of the filling, and so is the exit code when it was not free.
 const cleanScript = `set -u
 root=` + workspacefill.Workspaces + `
-mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 1; }
+mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 4; }
 failed=0
 while [ "${1-}" = move ]; do
   if [ ! -e "$3" ]; then

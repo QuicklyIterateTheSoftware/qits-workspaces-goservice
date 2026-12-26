@@ -136,7 +136,7 @@ func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
 
 func TestTheNextNodeWhenTheMirrorLacksAWrapper(t *testing.T) {
 	for name, broken := range map[string]func(n *lt.NodesControl){
-		"busy":         func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = 4 },
+		"busy":         func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = workspacefill.Busy },
 		"exit 3":       func(n *lt.NodesControl) { n.FillExit[lt.NodeLab] = workspacefill.NotInMirror },
 		"no /srv/qits": func(n *lt.NodesControl) { n.Unfillable[lt.NodeLab] = true },
 	} {
@@ -291,6 +291,28 @@ func TestAWaitingStartDoesNotFillEveryMinute(t *testing.T) {
 	delete(e.Nodes.FillExit, lt.NodeLab)
 	pass(time.Minute)
 	startsNow(t, e, w)
+}
+
+// A filling may wait minutes for its lock: the sweep must not take the start's token meanwhile.
+func TestAStartThatFillsForLongIsNotTakenForDead(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Service.Settings.FillTimeout, e.Service.Settings.PrepareTimeout = 8*time.Minute, 2*time.Minute
+	pass := clock(e)
+	w := slot(t, e)
+	if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = 'filling' where id = $1", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.Service.ReconcileLeases(ctx)
+	pass(9 * time.Minute)
+	e.Service.ReconcileLeases(ctx)
+	if got := row(t, e, w.ID); str(got.CommissionedTokenID) != "filling" {
+		t.Fatalf("it was ended: %s", str(got.RuntimeError))
+	}
+	pass(time.Minute)
+	e.Service.ReconcileLeases(ctx)
+	if got := row(t, e, w.ID); got.CommissionedTokenID != nil {
+		t.Fatal("a dead start is never ended")
+	}
 }
 
 func TestEveryEndOfAPlacementEndsItsDirectory(t *testing.T) {
