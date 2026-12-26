@@ -76,11 +76,13 @@ type Twins interface {
 type Resolved struct {
 	SubjectID          string
 	SubjectQualifiedID string
-	State              string
-	StateAt            *time.Time
-	ExpectedBy         *time.Time
-	Detail             string
-	Branch             *Branch
+	// ProjectSlug is the subject's project; "" when it is not known, and for a branch, whose Branch says it.
+	ProjectSlug string
+	State       string
+	StateAt     *time.Time
+	ExpectedBy  *time.Time
+	Detail      string
+	Branch      *Branch
 }
 
 // Branch is a branch's deliveries: in every project, or in the one asked for.

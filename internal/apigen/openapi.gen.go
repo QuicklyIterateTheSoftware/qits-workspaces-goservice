@@ -574,6 +574,9 @@ type DeclaredWait struct {
 	SubjectRef *string `json:"subjectRef"`
 	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
+	// The slug of the subject's project, which may be another than the holder's; null until the
+	// subject was looked up, for a branch of several projects, and for OTHER and TIMER
+	SubjectProjectSlug *string `json:"subjectProjectSlug"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
 	// The subject's last known state
@@ -1601,6 +1604,9 @@ type ProjectAgentWaitView struct {
 	SubjectRef *string `json:"subjectRef"`
 	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
+	// The slug of the subject's project, which may be another than the holder's; null until the
+	// subject was looked up, for a branch of several projects, and for OTHER and TIMER
+	SubjectProjectSlug *string `json:"subjectProjectSlug"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
 	// The subject's last known state
@@ -2014,6 +2020,9 @@ type HeldWait struct {
 	SubjectRef *string `json:"subjectRef"`
 	// The subject's qualified id, once resolved; null for a run, whose number subjectRef is
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
+	// The slug of the subject's project, which may be another than the holder's; null until the
+	// subject was looked up, for a branch of several projects, and for OTHER and TIMER
+	SubjectProjectSlug *string `json:"subjectProjectSlug"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
 	// The subject's last known state
@@ -2184,6 +2193,9 @@ type WaitView struct {
 	// The subject's qualified id, once resolved; until then, and for a run or a branch, null:
 	// subjectRef names it
 	SubjectQualifiedID *string `json:"subjectQualifiedId"`
+	// The slug of the subject's project, which may be another than the holder's; null until the
+	// subject was looked up, for a branch of several projects, and for OTHER and TIMER
+	SubjectProjectSlug *string `json:"subjectProjectSlug"`
 	// The states the selection waits for; empty when it names none
 	TargetStates []string `json:"targetStates"`
 	// The subject's last known state
@@ -2230,10 +2242,15 @@ type WorkItemWorkspaces struct {
 
 // WorkspaceDto is the document's schema.
 type WorkspaceDto struct {
-	ID                   int64                  `json:"id"`
-	WorkspaceID          string                 `json:"workspaceId"`
-	Parent               *string                `json:"parent"`
-	Branch               *string                `json:"branch"`
+	ID          int64   `json:"id"`
+	WorkspaceID string  `json:"workspaceId"`
+	Parent      *string `json:"parent"`
+	Branch      *string `json:"branch"`
+	// The name of its repository; null while it is not known.
+	Repository *string `json:"repository"`
+	// The slug of the repository's project; null while it is not known.
+	ProjectSlug *string `json:"projectSlug"`
+	// Null in a list of more than one repository, which does not ask the git host for each.
 	RepositoryMainBranch *string                `json:"repositoryMainBranch"`
 	Ahead                int32                  `json:"ahead"`
 	Behind               int32                  `json:"behind"`
@@ -6063,8 +6080,9 @@ var OpListWorkspaces = apicall.Operation{ID: "listWorkspaces", Pattern: "GET /wo
 // ListWorkspacesCall is a call of listWorkspaces.
 type ListWorkspacesCall struct{ isListWorkspacesCall apicall.Call }
 
-// Project is the query parameter project. The project of the repository: its slug (qits) or
-// name. Needed only when two projects have a repository of that name.
+// Project is the query parameter project. Only the workspaces of this project: its slug
+// (qits) or name. With a repository it is needed only when two projects have one of that
+// name.
 func (c ListWorkspacesCall) Project() string { return c.isListWorkspacesCall.Text("query", "project") }
 
 // HasProject reports whether the call has the parameter project, be it empty.
@@ -6072,8 +6090,9 @@ func (c ListWorkspacesCall) HasProject() bool {
 	return c.isListWorkspacesCall.Given("query", "project")
 }
 
-// RepositoryID is the query parameter repositoryId. The repository: its name. Of two
-// projects' repositories with one name, name the project too.
+// RepositoryID is the query parameter repositoryId. Only the workspaces of this repository:
+// its name. Of two projects' repositories with one name, name the project too. Left out:
+// those of every repository.
 func (c ListWorkspacesCall) RepositoryID() string {
 	return c.isListWorkspacesCall.Text("query", "repositoryId")
 }
@@ -7026,7 +7045,7 @@ type WorkspaceControllerEndpoints interface {
 	// Replace the nodes new workspace placements go to
 	PutPlacementNodes(ctx context.Context, call PutPlacementNodesCall) (PutPlacementNodesAnswer, error)
 	// ListWorkspaces answers GET /workspaces/api/workspaces.
-	// A repository's ACTIVE workspaces
+	// The ACTIVE workspaces: of every repository, or of one
 	ListWorkspaces(ctx context.Context, call ListWorkspacesCall) (ListWorkspacesAnswer, error)
 	// GetWorkspace answers GET /workspaces/api/workspaces/{id}.
 	// Get

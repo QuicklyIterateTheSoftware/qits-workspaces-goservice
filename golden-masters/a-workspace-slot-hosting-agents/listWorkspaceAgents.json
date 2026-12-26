@@ -91,6 +91,7 @@
           "subjectKind": null,
           "subjectRef": null,
           "subjectQualifiedId": null,
+          "subjectProjectSlug": null,
           "targetStates": null,
           "subjectState": null,
           "subjectStateAt": null,

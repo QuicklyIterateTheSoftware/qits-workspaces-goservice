@@ -1882,6 +1882,7 @@ func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, n
 	if r.SubjectQualifiedID != "" {
 		w.SubjectQualifiedID = &r.SubjectQualifiedID
 	}
+	w.SubjectProjectSlug = subjectProject(*w, kind, r)
 	w.SubjectExpectedBy = microsPtr(r.ExpectedBy)
 	w.SubjectResolvedAt = ptr(micros(now))
 	w.SubjectError = nil
@@ -1898,6 +1899,28 @@ func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, n
 		"subject", deref(w.SubjectRef), "state", r.State)
 	p := s.changedEvent(*w, kind)
 	return &p
+}
+
+// subjectProject is the slug of the project a lookup says the wait's subject is of; the one known before
+// when it says none. A branch may be in several projects: it is of the one the selection names, else of
+// the one all its deliveries are in, else of none.
+func subjectProject(w store.AgentWait, kind string, r Resolved) *string {
+	if kind != apigen.WaitSubjectKindBranch.String() {
+		if r.ProjectSlug == "" {
+			return w.SubjectProjectSlug
+		}
+		return &r.ProjectSlug
+	}
+	subject := subjectOfWait(w)
+	if subject != nil && subject.Project != "" {
+		return &subject.Project
+	}
+	rows := BranchRows(subject, r.Branch)
+	if len(rows) == 0 || rows[0].ProjectSlug == "" ||
+		slices.ContainsFunc(rows, func(d Delivery) bool { return d.ProjectSlug != rows[0].ProjectSlug }) {
+		return nil
+	}
+	return &rows[0].ProjectSlug
 }
 
 func microsPtr(t *time.Time) *time.Time {
@@ -2228,7 +2251,7 @@ func waitUpdate(w store.AgentWait) store.UpdateWaitParams {
 	return store.UpdateWaitParams{State: w.State, ExpiresAt: w.ExpiresAt, ExpiryIsCeiling: w.ExpiryIsCeiling,
 		MatchedEventID: w.MatchedEventID, ClosedAt: w.ClosedAt, BrokenReason: w.BrokenReason, ClosedEventID: w.ClosedEventID,
 		ClosedTurn: w.ClosedTurn, AnnouncedAt: w.AnnouncedAt, SubjectKind: w.SubjectKind, SubjectRef: w.SubjectRef,
-		SubjectID: w.SubjectID, SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: w.TargetStates,
+		SubjectID: w.SubjectID, SubjectQualifiedID: w.SubjectQualifiedID, SubjectProjectSlug: w.SubjectProjectSlug, TargetStates: w.TargetStates,
 		SubjectState: w.SubjectState, SubjectStateAt: w.SubjectStateAt, SubjectExpectedBy: w.SubjectExpectedBy,
 		SubjectResolvedAt: w.SubjectResolvedAt, SubjectError: w.SubjectError, ID: w.ID}
 }

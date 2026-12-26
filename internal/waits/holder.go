@@ -100,7 +100,7 @@ func heldView(w store.AgentWait) apigen.HeldWait {
 	v := apigen.HeldWait{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: instantOf(&w.CreatedAt),
 		ExpiresAt: instantOf(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: instantOf(w.ClosedAt),
 		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef,
-		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
+		SubjectQualifiedID: w.SubjectQualifiedID, SubjectProjectSlug: w.SubjectProjectSlug, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: instantOf(w.SubjectStateAt), SubjectExpectedBy: instantOf(w.SubjectExpectedBy),
 		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
 		AgentID: nil}
@@ -151,7 +151,7 @@ func (a API) createWait(ctx context.Context, call apigen.CreateWaitCall) (none a
 	v := heldView(created)
 	return apigen.CreateWait201(apigen.DeclaredWait{ID: v.ID, AgentID: v.AgentID, Label: v.Label, Selection: v.Selection, State: v.State,
 		CreatedAt: v.CreatedAt, ExpiresAt: v.ExpiresAt, MatchedEventID: v.MatchedEventID, ClosedAt: v.ClosedAt, SubjectKind: v.SubjectKind,
-		SubjectRef: v.SubjectRef, SubjectQualifiedID: v.SubjectQualifiedID, TargetStates: v.TargetStates,
+		SubjectRef: v.SubjectRef, SubjectQualifiedID: v.SubjectQualifiedID, SubjectProjectSlug: v.SubjectProjectSlug, TargetStates: v.TargetStates,
 		SubjectState: v.SubjectState, SubjectStateAt: v.SubjectStateAt, SubjectExpectedBy: v.SubjectExpectedBy,
 		SubjectError: v.SubjectError, BrokenReason: v.BrokenReason, Work: v.Work, Note: noteOf(created, b)}), nil
 }

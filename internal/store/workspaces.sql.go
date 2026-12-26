@@ -845,6 +845,72 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, arg List
 	return items, nil
 }
 
+const listActiveWorkspacesOfProject = `-- name: ListActiveWorkspacesOfProject :many
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation from workspace
+where status = 'ACTIVE' and ($1::text = '' or repository_project = $1::text)
+order by id
+`
+
+// The ACTIVE workspaces of a project's repositories, by its slug; an empty one is every project (qits-5418).
+func (q *Queries) ListActiveWorkspacesOfProject(ctx context.Context, project string) ([]Workspace, error) {
+	rows, err := q.db.Query(ctx, listActiveWorkspacesOfProject, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Workspace
+	for rows.Next() {
+		var i Workspace
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RepositoryID,
+			&i.Status,
+			&i.RuntimeStatus,
+			&i.RuntimeError,
+			&i.Preamble,
+			&i.Result,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.CausationID,
+			&i.CommissionedTokenID,
+			&i.CommissionedTokenSubject,
+			&i.CommissionedToken,
+			&i.LeaseID,
+			&i.TargetID,
+			&i.OomKills,
+			&i.OomScope,
+			&i.QueuedAt,
+			&i.Standing,
+			&i.Adhoc,
+			&i.Leader,
+			&i.Host,
+			&i.DaemonApiToken,
+			&i.ProjectAgents,
+			&i.AdminAgents,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
+			&i.AgentConfigurationError,
+			&i.RecreateRequestedAt,
+			&i.RecreateRequestedBy,
+			&i.Home,
+			&i.ContainerID,
+			&i.Node,
+			&i.ContainerGeneration,
+			&i.ContainerGoneAt,
+			&i.ContainerOomGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeaselessLive = `-- name: ListLeaselessLive :many
 select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation from workspace
 where status = 'ACTIVE' and lease_id is null and container_id is null and runtime_status in ('RUNNING', 'PROVISIONING')

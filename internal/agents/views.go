@@ -36,7 +36,7 @@ func waitView(w store.AgentWait) WaitView {
 	v := WaitView{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: stamp(&w.CreatedAt),
 		ExpiresAt: stamp(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: stamp(w.ClosedAt),
 		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef,
-		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
+		SubjectQualifiedID: w.SubjectQualifiedID, SubjectProjectSlug: w.SubjectProjectSlug, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: stamp(w.SubjectStateAt), SubjectExpectedBy: stamp(w.SubjectExpectedBy),
 		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
 		AgentID: nil, Work: deref(w.WorkQualifiedID)}

@@ -111,3 +111,44 @@ func TestAJoinInAnotherProjectIsNotToldToABranchWait(t *testing.T) {
 	e.add(t, "ours", "ticket/qits-98", "qits-ci-service-rr-9", otherAdder)
 	contains(t, e.pending(*w.AgentID), "ticket/qits-98 joined qits-ci-service-rr-9")
 }
+
+// A wait names the project of what it is on (qits-5418), which may be another than its holder's.
+func TestAWaitNamesTheProjectOfItsSubject(t *testing.T) {
+	e := newEnv(t)
+	at := time.Now().Add(-time.Hour)
+	project := func(id uuid.UUID) string {
+		t.Helper()
+		w := e.wait(id)
+		eq(t, deref(heldView(w).SubjectProjectSlug), deref(w.SubjectProjectSlug))
+		return deref(w.SubjectProjectSlug)
+	}
+	const request = "ledger-app-rr-1"
+	sel := must(ReleaseRequestDeclaration(request))(t)
+	w := must(e.s.Create(e.ctx(), e.agent("w-request"), sel))(t)
+	eq(t, project(w.ID), "", "not looked up yet")
+	e.resolver.answer(request, Resolved{SubjectQualifiedID: request, ProjectSlug: "ledger", State: "PENDING", StateAt: &at})
+	e.s.resolveSubject(e.ctx(), w.ID, time.Now())
+	eq(t, project(w.ID), "ledger")
+	e.resolver.answer(request, Resolved{SubjectQualifiedID: request, State: "PENDING", StateAt: &at})
+	e.s.resolveSubject(e.ctx(), w.ID, time.Now().Add(time.Hour))
+	eq(t, project(w.ID), "ledger", "an answer without it keeps the one known")
+
+	in := func(projects ...string) Resolved {
+		b := &Branch{Everywhere: "JOINED"}
+		for _, p := range projects {
+			b.Deliveries = append(b.Deliveries, Delivery{Repository: "app-" + p, ProjectSlug: p, Step: "JOINED", ChangedAt: &at})
+		}
+		return Resolved{Branch: b}
+	}
+	e.resolver.answer(sharedBranch+"@qits", in("qits"))
+	eq(t, project(e.projectWait(t, "").ID), "qits", "the project that the selection names")
+	b := must(e.s.Create(e.ctx(), e.agent("w-branch"), must(BranchDeclaration(BranchPreset{Branch: sharedBranch}))(t)))(t)
+	for i, c := range []struct {
+		in   []string
+		want string
+	}{{[]string{"ledger", "ledger"}, "ledger"}, {[]string{"ledger", "qits"}, ""}, {[]string{"ledger", ""}, ""}, {nil, ""}} {
+		e.resolver.answer(sharedBranch, in(c.in...))
+		e.s.resolveSubject(e.ctx(), b.ID, time.Now().Add(time.Duration(i+1)*time.Hour))
+		eq(t, project(b.ID), c.want, fmt.Sprint(c.in))
+	}
+}

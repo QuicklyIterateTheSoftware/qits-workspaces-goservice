@@ -485,9 +485,9 @@ func TestFiltersTakeReadableIDs(t *testing.T) {
 	f.want(admin, "GET", ws+"/workspaces?repositoryId=shared", "", 409, "2 repositories are named shared: billing/shared, ledger/shared.")
 	f.want(admin, "GET", ws+"/workspaces?repositoryId=invoices&project=ledger", "", 404, "Repository not found: invoices")
 	f.want(admin, "GET", ws+"/workspaces?repositoryId=invoices&project=nobody", "", 404, "Project not found: nobody")
-	f.want(admin, "GET", ws+"/workspaces", "", 404, "Repository not found")
 	f.owners.reposDown = true
 	f.want(admin, "GET", ws+"/workspaces?repositoryId=invoices", "", 503, "qits-githost could not be asked for repository invoices")
+	f.want(admin, "GET", ws+"/workspaces", "", 200, `"workspace":{"id":`) // the git host is not asked
 
 	// The list is kept; a project it does not hold is looked up again.
 	before := f.owners.lists
@@ -499,6 +499,58 @@ func TestFiltersTakeReadableIDs(t *testing.T) {
 	count("/agents?projectId=new", 0)
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents?projectId=newer", "", 503, "qits-projects could not be asked for project newer")
+}
+
+// Without a repository the list is of every project's active workspaces, or of one project's (qits-5418),
+// for whoever may read the list of one repository.
+func TestTheWorkspacesOfAllProjects(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	slot := func(project, repository, id string) int64 {
+		t.Helper()
+		w, err := f.q.InsertSlot(t.Context(), store.InsertSlotParams{RepositoryID: id, RepositoryProject: &project, RepositoryName: &repository})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.ID
+	}
+	slot("billing", "invoices", lt.RepoID)
+	slot("ledger", "ledger", otherRepo)
+	gone := slot("ledger", "ledger", otherRepo)
+	if _, err := f.life.Service.DB.Exec(t.Context(), "update workspace set status = 'ABANDONED', resolved_at = now() where id = $1", gone); err != nil {
+		t.Fatal(err)
+	}
+	list := func(bearer, query string, want ...string) {
+		t.Helper()
+		code, body := f.do(bearer, "GET", ws+"/workspaces"+query, "")
+		var got struct {
+			Entries []struct {
+				Workspace struct{ ProjectSlug, Repository string }
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 {
+			t.Fatalf("%s: %d %s", query, code, body)
+		}
+		names := []string{}
+		for _, e := range got.Entries {
+			names = append(names, e.Workspace.ProjectSlug+"/"+e.Workspace.Repository)
+		}
+		if strings.Join(names, " ") != strings.Join(want, " ") {
+			t.Errorf("%q: %v, want %v", query, names, want)
+		}
+	}
+	list(admin, "", "billing/invoices", "ledger/ledger")
+	list(admin, "?repositoryId=%20&project=", "billing/invoices", "ledger/ledger")
+	list(admin, "?project=ledger", "ledger/ledger")
+	list(admin, "?project=Billing", "billing/invoices")
+	list(admin, "?repositoryId=ledger", "ledger/ledger")
+	// An agent reads the list of a repository of another project, and so this one.
+	agent := f.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.Agent)
+	list(agent, "?repositoryId=ledger", "ledger/ledger")
+	list(agent, "", "billing/invoices", "ledger/ledger")
+	f.want(admin, "GET", ws+"/workspaces?project=nobody", "", 404, "Project not found: nobody")
+	f.want(admin, "GET", ws+"/workspaces?project="+otherProject, "", 404, "Project not found: "+otherProject)
+	f.want(admin, "GET", ws+"/workspaces?project=Twice", "", 409, "Name one by its slug: ledger, third.")
 }
 
 // qits-projects asks which of the items it shows have an agent, by either id. An item it deleted

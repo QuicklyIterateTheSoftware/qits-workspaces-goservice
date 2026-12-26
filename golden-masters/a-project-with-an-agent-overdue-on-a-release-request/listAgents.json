@@ -51,6 +51,7 @@
           "subjectKind": "RELEASE_REQUEST",
           "subjectRef": "00000000-0000-4000-8000-0000000000ba",
           "subjectQualifiedId": "contract-qits-rr-369",
+          "subjectProjectSlug": null,
           "targetStates": [
             "FINALIZED",
             "REJECTED",
@@ -88,6 +89,7 @@
           "subjectKind": "COMMENTS",
           "subjectRef": "00000000-0000-4000-8000-00000000000b",
           "subjectQualifiedId": "contract-00000001-11",
+          "subjectProjectSlug": null,
           "targetStates": [],
           "subjectState": null,
           "subjectStateAt": null,

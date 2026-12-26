@@ -63,6 +63,7 @@
   "subjectKind": "RELEASE_REQUEST",
   "subjectRef": "contract-qits-rr-7",
   "subjectQualifiedId": "contract-qits-rr-7",
+  "subjectProjectSlug": null,
   "targetStates": [
     "FINALIZED",
     "REJECTED",

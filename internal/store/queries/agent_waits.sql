@@ -46,6 +46,7 @@ update agent_wait set
   subject_ref = @subject_ref,
   subject_id = @subject_id,
   subject_qualified_id = @subject_qualified_id,
+  subject_project_slug = @subject_project_slug,
   target_states = @target_states,
   subject_state = @subject_state,
   subject_state_at = @subject_state_at,

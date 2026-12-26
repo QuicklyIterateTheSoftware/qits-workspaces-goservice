@@ -92,6 +92,7 @@ erDiagram
     timestamptz subject_expected_by
     text subject_id
     text subject_kind
+    text subject_project_slug
     text subject_qualified_id
     text subject_ref
     timestamptz subject_resolved_at

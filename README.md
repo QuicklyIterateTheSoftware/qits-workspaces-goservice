@@ -25,6 +25,11 @@ daemon's sockets and the proxies are in `internal/server`.
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 (done; see "Branches, reads and event streams") |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
 
+`GET /workspaces/api/workspaces` without `repositoryId` lists the ACTIVE workspaces of every repository,
+`?project=<slug or name>` those of one project (qits-5418). It is one read of the rows, which carry the names of
+their repository and project; the git host is not asked, so `repositoryMainBranch` is null there. Whoever
+may read the list of one repository may read it: that list never looked at the caller's project.
+
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
 roles 403, and the idp out of reach 503. An operation then answers.
 
@@ -658,6 +663,11 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
   ticket of that project). Without the claim `project` (qits-5427) the caller is the active standing agent
   whose credential it is, its waits are stored for the project of its row, and the item may be of any
   project, also in the agent's own API above. At most 8 open waits per agent and item. Cancel answers 204.
+
+Every view of a wait names the project of its subject, `subjectProjectSlug` (qits-5418): another than
+the holder's when the wait is on something of another project. The subject's lookup writes it
+(`applyResolution`), so it is null until the first one, for `OTHER` and `TIMER`, and for a branch of
+several projects that the wait narrows to none.
 
 `/workspaces/api/waits` (qits-4517) is these APIs as one, for the `qits wait` commands. The holder
 is `agent` or `desk` (in the body of the `POST`, a query parameter elsewhere), else the one the
