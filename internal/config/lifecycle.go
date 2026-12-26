@@ -264,11 +264,17 @@ func loadLifecycle() (Lifecycle, error) {
 			return l, err
 		}
 	}
+	if l.FillTimeout >= fillTimeoutLimit {
+		return l, fmt.Errorf("QITS_WORKSPACES_FILL_TIMEOUT: %s is not below %s, when the container watch gives the filling container up", l.FillTimeout, fillTimeoutLimit)
+	}
 	if l.LateDaemonGrace, err = durationOrZero("QITS_WORKSPACES_LATE_DAEMON_GRACE", 5*time.Minute); err != nil {
 		return l, err
 	}
 	return l, nil
 }
+
+// fillTimeoutLimit is the lifecycle's containerOrphanAfter.
+const fillTimeoutLimit = 10 * time.Minute
 
 // onOff reads a setting that is true or false.
 func onOff(name, def string) (bool, error) {

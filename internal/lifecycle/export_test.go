@@ -15,6 +15,9 @@ func CleanCommand(root string, args ...string) []string {
 	return append([]string{"bash", "-c", strings.ReplaceAll(cleanScript, workspacefill.Workspaces, root), "qits-workspace-clean"}, args...)
 }
 
+// SetAnswerWithin sets how long the caller of a start on a node waits for its outcome.
+func SetAnswerWithin(s *Service, d time.Duration) { s.answerWithin = d }
+
 // SetPause sets the wait between two reads of an ending lease.
 func SetPause(s *Service, d time.Duration) { s.pause = d }
 

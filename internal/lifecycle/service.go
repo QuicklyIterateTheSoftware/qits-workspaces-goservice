@@ -124,6 +124,10 @@ type Service struct {
 	// when such a start is tried again, saidWaiting when its row says anew why it waits. wake runs the pass.
 	waiting                   map[int64]*Process
 	retryWaiting, saidWaiting map[int64]time.Time
+	// placing are the starts on nodes-control that this process is making, by row; answerWithin is how long
+	// the caller of one waits for its outcome (nodes.go).
+	placing      map[int64]*placing
+	answerWithin time.Duration
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
 	wake     chan struct{}
@@ -167,6 +171,7 @@ func New(s *Service) *Service {
 	s.waiting = map[int64]*Process{}
 	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
 	s.unfilled = map[string]unfilledNode{}
+	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
 	s.wake = make(chan struct{}, 1)
 	return s
 }
@@ -499,6 +504,9 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		p.CompleteNoOp(segQueued, note)
 		return p.ID, nil
 	}
+	if p := s.placingNow(row); p != nil {
+		return s.joinPlacing(row, p, narrate), nil
+	}
 	pl, err := newPlane(s.Settings.Domain)
 	if err != nil {
 		if err := s.decommission(ctx, row.ID); err != nil {
@@ -566,7 +574,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		if unconfigured != "" {
 			s.log().Warn("a workspace starts without its agent configuration", "workspace", row.ID, "reason", unconfigured)
 		}
-		return s.startOnNodes(ctx, row, current, repo, spec, tokenID, unconfigured, narrate)
+		return s.place(ctx, row, current, repo, spec, tokenID, unconfigured, narrate)
 	}
 	if row.Adhoc {
 		token, err := s.newDaemonAPIToken(ctx, row.ID)

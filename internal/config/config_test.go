@@ -199,6 +199,7 @@ func TestLifecycleRefusesBadSettings(t *testing.T) {
 		"QITS_WORKSPACES_OOM_SCORE_ADJ":            "5000",
 		"QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL": "soon",
 		"QITS_WORKSPACES_LATE_DAEMON_GRACE":        "-1m",
+		"QITS_WORKSPACES_FILL_TIMEOUT":             "10m",
 		"QITS_SYSTEM_URL":                          "ftp://system",
 	} {
 		t.Run(name, func(t *testing.T) {

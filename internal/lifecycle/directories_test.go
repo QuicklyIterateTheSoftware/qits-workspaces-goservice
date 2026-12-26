@@ -1,11 +1,14 @@
 package lifecycle_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -294,6 +297,117 @@ func TestAWaitingStartDoesNotFillEveryMinute(t *testing.T) {
 }
 
 // A filling may wait minutes for its lock: the sweep must not take the start's token meanwhile.
+// endFilling ends the filling container that runs, with exit code 0.
+func endFilling(t *testing.T, e *lt.Env) {
+	t.Helper()
+	fills, exit := e.Nodes.FillPuts(), 0
+	if !e.Nodes.Set(fills[len(fills)-1].ID, func(c *nodescontrol.Container) { c.State, c.ExitCode = nodescontrol.StateExited, &exit }) {
+		t.Fatal("there is no filling container")
+	}
+}
+
+// The CLI waits 30 seconds and a browser tab can be closed: the filling takes minutes and goes on.
+func TestAFillingOutlivesTheRequest(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.FillsLong = true
+	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
+	e.Service.Settings.FillTimeout = time.Minute
+	w := slot(t, e)
+	request, gone := context.WithCancel(ctx)
+	p, err := e.Service.Start(request, w.ID)
+	if err != nil || p == "" {
+		t.Fatalf("the start answers %q, %v", p, err)
+	}
+	gone()
+	eventually(t, "the filling", func() bool { return len(e.Nodes.FillPuts()) == 1 })
+	if again, err := e.Service.Start(ctx, w.ID); err != nil || again != p {
+		t.Fatalf("another start answers %q, %v, not %q", again, err, p)
+	}
+	// However long it takes, it is not dead while this process makes it.
+	now := time.Now()
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+	e.Service.ReconcileLeases(ctx)
+	now = now.Add(time.Hour)
+	e.Service.ReconcileLeases(ctx)
+	if got := row(t, e, w.ID); got.CommissionedTokenID == nil || got.RuntimeError != nil {
+		t.Fatalf("it was ended: %s", str(got.RuntimeError))
+	}
+	endFilling(t, e)
+	eventually(t, "the container", func() bool { return row(t, e, w.ID).Node != nil })
+	if len(e.Nodes.FillPuts()) != 1 || len(e.Nodes.WorkspacePuts()) != 1 {
+		t.Fatalf("%d fillings, %d containers", len(e.Nodes.FillPuts()), len(e.Nodes.WorkspacePuts()))
+	}
+}
+
+func TestAStopDuringTheFillingEndsTheStart(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.FillsLong = true
+	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
+	e.Service.Settings.FillTimeout = time.Minute
+	w := slot(t, e)
+	p, err := e.Service.Start(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the filling", func() bool { return len(e.Nodes.FillPuts()) == 1 })
+	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	endFilling(t, e)
+	eventually(t, "the end of the start", func() bool {
+		return slices.Contains(e.Nodes.GiveUps, e.Nodes.FillPuts()[0].ID) && e.Service.Processes.ActiveFor(w.ID) == ""
+	})
+	time.Sleep(50 * time.Millisecond)
+	if got := row(t, e, w.ID); len(e.Nodes.WorkspacePuts()) != 0 || got.Node != nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+		t.Fatalf("it started all the same, in process %s: %s on %s", p, got.RuntimeStatus, str(got.Node))
+	}
+}
+
+// Others hold the node's lock: asked again after a minute, not after five.
+func TestABusyNodeIsAskedAgainAfterAMinute(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	pass := clock(e)
+	e.Nodes.FillExit[lt.NodeLab] = workspacefill.Busy
+	w := slot(t, e)
+	for i, c := range []struct {
+		after time.Duration
+		fills int
+	}{{0, 1}, {59 * time.Second, 1}, {2 * time.Second, 2}} {
+		pass(c.after)
+		_, err := e.Service.Start(ctx, w.ID)
+		if r := refusal(t, err, 409, lifecycle.CodeNoSpace); !strings.Contains(r.Message, "still filling other workspaces") || len(e.Nodes.FillPuts()) != c.fills {
+			t.Fatalf("start %d: %d fillings: %s", i+1, len(e.Nodes.FillPuts()), r.Message)
+		}
+	}
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+		t.Fatalf("the row is %s", got.RuntimeStatus)
+	}
+}
+
+// nodes-control lost the container, so the row names none, and the directory ends all the same.
+func TestTheDirectoryOfALostContainerEnds(t *testing.T) {
+	for name, end := range map[string]func(e *lt.Env, id int64) error{
+		"delete":   func(e *lt.Env, id int64) error { return e.Service.Delete(ctx, id, "alice") },
+		"recreate": func(e *lt.Env, id int64) error { _, err := e.Service.Recreate(ctx, id, "", "alice"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			w := startedOnNodes(t, e)
+			e.Nodes.Forget(w.ContainerID.String())
+			e.Service.ReconcileContainers(ctx)
+			if got := row(t, e, w.ID); got.ContainerID != nil {
+				t.Fatal("the container is not lost")
+			}
+			if err := end(e, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			if ds := directories(t, e); len(ds) == 0 || ds[0].EndedAt == nil {
+				t.Fatalf("directories: %+v", ds)
+			}
+		})
+	}
+}
+
 func TestAStartThatFillsForLongIsNotTakenForDead(t *testing.T) {
 	e := filled(t, lt.NodeLab)
 	e.Service.Settings.FillTimeout, e.Service.Settings.PrepareTimeout = 8*time.Minute, 2*time.Minute
@@ -455,6 +569,27 @@ func TestTheCleaningCommand(t *testing.T) {
 	}
 	if read(live) != "new" || read(ended) != "old" {
 		t.Fatal("something was deleted that has not ended")
+	}
+	// While a workspace is being filled: the exit code of the filling itself, "try again". Without a directory
+	// to rename the lock is left to the command that follows.
+	lock, err := os.OpenFile(filepath.Join(root, ".lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	argv := lifecycle.CleanCommand(root, "move", live, root+"/ws-7.ended-2")
+	argv[2] = strings.Replace(argv[2], "flock -w 60", "flock -w 0", 1)
+	var exit *exec.ExitError
+	if err := exec.Command(argv[0], argv[1:]...).Run(); !errors.As(err, &exit) || exit.ExitCode() != workspacefill.Busy || read(live) != "new" {
+		t.Fatalf("with the lock held it ended with %v", err)
+	}
+	if out := run(true, "echo", "filled"); out != "filled\n" {
+		t.Fatalf("it said %q", out)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
 	}
 	run(true, "delete", ended, "delete", later)
 	if _, err := os.Lstat(ended); !os.IsNotExist(err) || read(live) != "new" {

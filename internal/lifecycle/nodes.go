@@ -62,6 +62,12 @@ const (
 	// containerOrphanAfter is how old a container of this service may be that no row names before
 	// the watch gives it up: longer than a preparation container lives.
 	containerOrphanAfter = 10 * time.Minute
+	// answerWithin is how long the caller of a start waits for its outcome. The CLI gives up after 30 s, and
+	// the agent scheduler makes its starts one after the other.
+	answerWithin = 10 * time.Second
+	// placeTimeout ends a start that is still looking for a node: each step has a time of its own, but not
+	// their sum over many nodes.
+	placeTimeout = 30 * time.Minute
 	// prepareLogLines is how many of its last lines a failed preparation leaves in runtime_error.
 	prepareLogLines = 20
 )
@@ -558,25 +564,98 @@ func noSpaceText(refusals []*nodescontrol.Problem, unknown []string) string {
 	return "no space available: no node is listed for workspaces"
 }
 
+// placing is a start on nodes-control that this process is making.
+type placing struct {
+	tokenID string
+	// process narrates it, nil when nothing does.
+	process *Process
+}
+
+// place runs startOnNodes on its own time: filling a workspace takes minutes, and the start must not end
+// with the request of a browser tab that was closed. The caller gets the outcome when it is there within
+// answerWithin, else the process that goes on telling, as from a start that waits.
+func (s *Service) place(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec leases.LeaseSpec,
+	tokenID, unconfigured string, narrate bool) (string, error) {
+	p := &placing{tokenID: tokenID}
+	if narrate {
+		p.process = s.beginProcess(row.ID)
+		p.process.OpenSegment(segQueued)
+		p.process.AppendLine(segQueued, "Asking nodes-control for a container.")
+		if unconfigured != "" {
+			p.process.AppendLine(segQueued, "Starting without the agent configuration, so without its prompts and MCP servers: "+unconfigured)
+		}
+	}
+	s.mu.Lock()
+	s.placing[row.ID] = p
+	if narrate {
+		s.starts[row.ID] = p.process
+	}
+	s.mu.Unlock()
+	own, cancel := context.WithTimeout(context.WithoutCancel(ctx), placeTimeout)
+	stop := context.AfterFunc(s.background(), cancel) // the service ends
+	type outcome struct {
+		id  string
+		err error
+	}
+	done := make(chan outcome, 1)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer cancel()
+		defer stop()
+		id, err := s.startOnNodes(own, row, current, repo, spec, tokenID, unconfigured, p.process, narrate)
+		s.mu.Lock()
+		if s.placing[row.ID] == p {
+			delete(s.placing, row.ID)
+		}
+		s.mu.Unlock()
+		done <- outcome{id, err}
+	}()
+	t := time.NewTimer(s.answerWithin)
+	defer t.Stop()
+	select {
+	case o := <-done:
+		return o.id, o.err
+	case <-ctx.Done():
+	case <-t.C:
+	}
+	if p.process == nil {
+		return "", nil
+	}
+	return p.process.ID, nil
+}
+
+// placingNow is the start this process is making for the row, nil when there is none or when a stop or a
+// delete has taken its token off the row since.
+func (s *Service) placingNow(row store.Workspace) *placing {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.placing[row.ID]; p != nil && p.tokenID == deref(row.CommissionedTokenID) {
+		return p
+	}
+	return nil
+}
+
+// joinPlacing answers the process of the start p to another one of the same row.
+func (s *Service) joinPlacing(row store.Workspace, p *placing, narrate bool) string {
+	if p.process != nil {
+		return p.process.ID
+	}
+	if !narrate {
+		return ""
+	}
+	process := s.Processes.Begin(row.ID)
+	process.CompleteNoOp(segQueued, "The workspace is starting already.")
+	return process.ID
+}
+
 // startOnNodes is beginStart's second half for a row placed through nodes-control, once its token is
 // minted and its spec composed: the shared volumes are made ready on each candidate node in turn and
 // the container is requested there, until a node takes it. A row whose container stopped keeps its id
 // and node, so its /workspace comes back. When no node takes it, the row stays STOPPED with "no space
 // available" and the start answers CodeNoSpace: nothing is queued.
 func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec leases.LeaseSpec,
-	tokenID, unconfigured string, narrate bool) (string, error) {
-	var process *Process
-	if narrate {
-		process = s.beginProcess(row.ID)
-		process.OpenSegment(segQueued)
-		process.AppendLine(segQueued, "Asking nodes-control for a container.")
-		if unconfigured != "" {
-			process.AppendLine(segQueued, "Starting without the agent configuration, so without its prompts and MCP servers: "+unconfigured)
-		}
-		s.mu.Lock()
-		s.starts[row.ID] = process
-		s.mu.Unlock()
-	}
+	tokenID, unconfigured string, process *Process, narrate bool) (string, error) {
 	slot := s.expectProvision(row.ID)
 	giveUp := func() {
 		s.forgetStart(row.ID, process)
@@ -666,6 +745,11 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			}
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, err.Error(), process, narrate)
+		}
+		// The filling took its time, and a stop or a delete may have come meanwhile.
+		if now, err := s.q.GetWorkspace(ctx, row.ID); filling && err == nil && deref(now.CommissionedTokenID) != tokenID {
+			giveUp()
+			return s.leaveAlone(row, startOvertaken, "it was stopped while it was filled", process, narrate)
 		}
 		request := containerRequest(memoryMb, row.ID, spec, node, v)
 		if dir != nil {

@@ -590,7 +590,8 @@ type heldToken struct {
 	since time.Time
 }
 
-// deadStartGrace is longer than a start needs, also one that fills its workspace first (qits-5400).
+// deadStartGrace is longer than a start of another process needs on one node, also one that fills its
+// workspace first (qits-5400).
 func (s *Service) deadStartGrace() time.Duration {
 	if s.Settings.FillFromMirror {
 		return max(s.Settings.LeaselessGrace, s.Settings.FillTimeout+s.Settings.PrepareTimeout)
@@ -601,7 +602,8 @@ func (s *Service) deadStartGrace() time.Duration {
 // endDeadStarts ends the starts that died between their token and their lease,
 // as a restart of this service leaves them (qits-5219): a row that holds the
 // same token and no lease for grace, which is longer than a start needs, says
-// so, and its token goes. A row that has a reason already keeps it.
+// so, and its token goes. A row that has a reason already keeps it. A start that this process is still
+// making is alive, however long it takes.
 func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now time.Time) []int64 {
 	rows, err := s.q.ListActiveSlots(ctx)
 	if err != nil {
@@ -613,7 +615,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 	var ended []int64
 	for _, row := range rows {
 		id := deref(row.CommissionedTokenID)
-		if id == "" || row.LeaseID != nil || live(row.RuntimeStatus) {
+		if id == "" || row.LeaseID != nil || live(row.RuntimeStatus) || s.placingNow(row) != nil {
 			continue
 		}
 		held, ok := s.tokenSince[row.ID]

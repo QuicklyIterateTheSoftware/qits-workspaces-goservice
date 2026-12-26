@@ -301,11 +301,14 @@ func (s *Service) cleanDirectories(ctx context.Context, node string, rows []stor
 //
 // It may run twice, and late: a directory that is there under its ended name was renamed already, and
 // what is at the old name now is a newer one. So where there was nothing to rename, an empty directory
-// takes the ended name. The lock is that of the filling, and so is the exit code when it was not free.
+// takes the ended name. The lock is that of the filling, and so is the exit code when it was not free;
+// without a directory to rename it is left to the filling, which waits longer.
 const cleanScript = `set -u
 root=` + workspacefill.Workspaces + `
-mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 4; }
 failed=0
+if [ "${1-}" = move ]; then
+  mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 4; }
+fi
 while [ "${1-}" = move ]; do
   if [ ! -e "$3" ]; then
     if [ -e "$2" ]; then mv -T -- "$2" "$3"; else mkdir -- "$3"; fi || { echo "$2 could not be renamed" >&2; failed=1; }

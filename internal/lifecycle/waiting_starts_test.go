@@ -332,8 +332,10 @@ func TestAStopOfTheServiceDuringTheTryKeepsTheWait(t *testing.T) {
 	e.Nodes.Forget(w.ContainerID.String())
 	stopping, stop := context.WithCancel(ctx)
 	defer stop()
+	e.Service.SetBackground(stopping)
 	e.Nodes.BeforePrepare = stop
 	e.Service.StartWaiting(stopping)
+	e.Service.Wait()
 	waits(t, e, w.ID, "")
 	e.Nodes.BeforePrepare = nil
 	e.Service = restarted(t, e)

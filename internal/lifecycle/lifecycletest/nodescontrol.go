@@ -60,7 +60,9 @@ type NodesControl struct {
 	// FillExit is the exit code of the filling containers by node, 0 when it names none; Unfillable are
 	// the nodes a filling container never runs on, as one without /srv/qits; CleanExit is the exit code
 	// of the containers that clean ended directories up.
-	FillExit   map[string]int
+	FillExit map[string]int
+	// FillsLong leaves the filling containers running, until a test says that one ended.
+	FillsLong  bool
 	Unfillable map[string]bool
 	CleanExit  int
 	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
@@ -212,7 +214,7 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, exit, why := nodescontrol.StateRunning, (*int)(nil), (*string)(nil)
-	if code := n.FillExit[node]; isFilling(req) {
+	if code := n.FillExit[node]; isFilling(req) && !n.FillsLong {
 		state, exit = nodescontrol.StateExited, &code
 		if n.Unfillable[node] {
 			gone := "the directory /srv/qits is not there"

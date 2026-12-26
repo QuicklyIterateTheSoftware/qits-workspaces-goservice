@@ -122,8 +122,11 @@ func (s *Service) waitedEnough(row store.Workspace) bool {
 }
 
 // joinWaiting answers the process that narrates the row's waiting start, a new one when none is open, and
-// has the pass look at it now.
+// has the pass look at it now. One that is being tried has its own.
 func (s *Service) joinWaiting(row store.Workspace) string {
+	if p := s.placingNow(row); p != nil {
+		return s.joinPlacing(row, p, true)
+	}
 	s.mu.Lock()
 	delete(s.retryWaiting, row.ID)
 	s.mu.Unlock()
