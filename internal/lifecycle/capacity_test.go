@@ -6,10 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const gib = int64(1) << 30
@@ -174,5 +177,96 @@ func TestCapacityWithoutNodesControlIsUnknown(t *testing.T) {
 	if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != http.StatusServiceUnavailable || r.Code != "CAPACITY_UNKNOWN" ||
 		!strings.Contains(r.Message, "nodes-control could not be asked") {
 		t.Fatal(err)
+	}
+}
+
+// leaseOn makes a row a live workspace lease of qits-system on the target with id.
+func leaseOn(t *testing.T, e *lt.Env, targetID string) {
+	t.Helper()
+	w := slot(t, e)
+	lease, target := uuid.New(), uuid.MustParse(targetID)
+	if _, err := q(e).UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: apigen.WorkspaceStatusActive.String(),
+		RuntimeStatus: apigen.WorkspaceRuntimeStatusRunning.String(), LeaseID: &lease, TargetID: &target, Home: ref("lease")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A placement node that is also a qits-system target keeps free what qits-system may still give its
+// releases and its lease workspaces, which nodes-control does not see: the whole release budget, the
+// node reserve, and each live workspace lease there at its whole limit, since qits-system tells no
+// current use of either. 34.7 GiB available (35533 MiB), a 20000 MiB release budget and 2 GiB node
+// reserve leave 13485 MiB: two workspaces of 6144. A workspace lease still running there takes 6144
+// more: one.
+func TestCapacityKeepsTheReleaseBudgetOfANode(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].Memory.AvailableBytes = 35533 << 20 })
+	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 20000, NodeReserveBytes: 2 * gib}}
+	c, err := e.Service.Capacity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nas := c.Targets[len(c.Targets)-1]
+	if nas.Name != lt.NodeNas || nas.Grantable != 2 || *nas.FreeMb != 35533 || nas.ReleaseReserveMb == nil || *nas.ReleaseReserveMb != 22048 ||
+		!strings.Contains(nas.Detail, "release budget of 20000 MiB whole") || !strings.Contains(nas.Detail, "0 workspace lease(s)") {
+		t.Fatalf("%s", targets(c))
+	}
+	leaseOn(t, e, lt.NodeNasID)
+	c, err = e.Service.Capacity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nas = c.Targets[len(c.Targets)-1]
+	if nas.Grantable != 1 || *nas.ReleaseReserveMb != 28192 || !strings.Contains(nas.Detail, "1 workspace lease(s) at their limit of 6144 MiB") {
+		t.Fatalf("%s", targets(c))
+	}
+	// Full once it is kept: it says so.
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].Memory.AvailableBytes = 30000 << 20 })
+	c, _ = e.Service.Capacity(ctx)
+	if nas = c.Targets[len(c.Targets)-1]; nas.Grantable != 0 || !strings.HasPrefix(nas.Detail, "node nas has 30000 MiB free, 28192 MiB of it kept, and a workspace takes 6144 MiB; kept for qits-system") {
+		t.Fatalf("%s", targets(c))
+	}
+	// qits-system cannot tell the reserves: no room is counted, and the row says why.
+	e.Reserves.Err = fmt.Errorf("qits-system answered 503 when asked for its targets")
+	c, err = e.Service.Capacity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nas = c.Targets[len(c.Targets)-1]; nas.Grantable != 0 || nas.ReleaseReserveMb != nil || c.Grantable != 0 ||
+		!strings.Contains(nas.Detail, "qits-system could not tell the release budget of node nas") {
+		t.Fatalf("%s", targets(c))
+	}
+}
+
+// A start passes over a listed node whose room, less what it keeps for qits-system, is too small,
+// before asking nodes-control for anything there; with no node left it is refused no-space.
+func TestAStartPassesOverANodeThatKeepsItsMemoryForReleases(t *testing.T) {
+	e := onNodes(t, lt.NodeNas, lt.NodeLab)
+	// nas: 16 GiB available, 12000 MiB of release budget: 4384 MiB left. lab: 8 GiB, no target.
+	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 12000}}
+	w := startedOnNodes(t, e)
+	if str(w.Node) != lt.NodeLab {
+		t.Fatalf("placed on %s", str(w.Node))
+	}
+	for _, p := range append(e.Nodes.PreparePuts(), e.Nodes.WorkspacePuts()...) {
+		if p.Request.Node == lt.NodeNas {
+			t.Fatalf("nas was asked: %+v", p.Request.Reference)
+		}
+	}
+
+	// Both keep too much: refused before any request.
+	e2 := onNodes(t, lt.NodeNas, lt.NodeLab)
+	e2.Reserves.Err = fmt.Errorf("qits-system answered 503 when asked for its targets")
+	w2 := slot(t, e2)
+	_, err := e2.Service.Start(ctx, w2.ID)
+	r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace)
+	if !strings.Contains(r.Message, "qits-system could not tell the release budget") || len(e2.Nodes.PreparePuts())+len(e2.Nodes.WorkspacePuts()) != 0 {
+		t.Fatalf("%v, puts %d", r, len(e2.Nodes.PreparePuts())+len(e2.Nodes.WorkspacePuts()))
+	}
+	e3 := onNodes(t, lt.NodeNas)
+	e3.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 12000}}
+	_, err = e3.Service.Start(ctx, slot(t, e3).ID)
+	r = refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace)
+	if !strings.Contains(r.Message, "the most that a fitting node has free is 4384 MiB") || !strings.Contains(r.Message, "12000 MiB") {
+		t.Fatal(r.Message)
 	}
 }

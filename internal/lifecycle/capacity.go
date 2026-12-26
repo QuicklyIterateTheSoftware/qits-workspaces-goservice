@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"qits.wohlben.eu/qits-system-golib/leases"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
@@ -60,6 +62,9 @@ type TargetCapacity struct {
 	Held, Grantable int
 	// FreeMb is a node's free memory; nil for a lease target and a node whose memory is not known.
 	FreeMb *int64
+	// ReleaseReserveMb is what a node keeps free of FreeMb for qits-system; nil for a lease target, and
+	// for a node whose memory or reserve is not known.
+	ReleaseReserveMb *int64
 	// Detail says why it grants no more; "" when it does.
 	Detail string
 }
@@ -151,15 +156,7 @@ func (s *Service) leaseCapacity(ctx context.Context) (leases.Capacity, error) {
 // row placed on a node stays there when the list changes, so a node that holds one and is not listed
 // is a row too, granting none.
 func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCapacity, map[string]bool, error) {
-	known, err := s.Containers.ListNodes(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	resources, err := s.Containers.ListResources(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	containers, err := s.Containers.ListContainers(ctx, "")
+	m, err := s.measure(ctx, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,7 +164,7 @@ func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCap
 	every := len(names) == 1 && names[0] == AllNodes
 	if every {
 		names = nil
-		for _, n := range known {
+		for _, n := range m.known {
 			moved[n.Target] = true
 			if n.Capabilities.Docker {
 				names = append(names, n.Target)
@@ -178,56 +175,210 @@ func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCap
 			moved[n] = true
 		}
 	}
-	held := map[string]int{}
-	reserved := map[string]int64{}
-	for _, c := range containers {
-		if !takesMemory(c) {
-			continue
-		}
-		reserved[c.Node.Target] += restOf(c)
-		if c.Consumer == Consumer && !isPreparation(c) {
-			held[c.Node.Target]++
-		}
-	}
 	size := int64(max(s.Settings.ContainerMemoryMb, 1)) * mib
 	out := make([]TargetCapacity, 0, len(names))
 	for _, name := range names {
-		t := TargetCapacity{Name: name, Home: CapacityNode, Held: held[name]}
-		i := slices.IndexFunc(known, func(n nodescontrol.Node) bool { return n.Target == name })
-		j := slices.IndexFunc(resources, func(r nodescontrol.Resources) bool { return r.Target == name })
+		t := TargetCapacity{Name: name, Home: CapacityNode, Held: m.held[name]}
+		r := m.room(s, name)
 		switch {
-		case i < 0:
-			t.Detail = "nodes-control has no node " + name
-		case !known[i].Capabilities.Docker:
-			t.Detail = "node " + name + " has no Docker that answers"
-		case j < 0 || resources[j].Memory == nil:
-			t.Detail = "node " + name + " has not told its memory"
-		case resources[j].State != "current":
-			t.Detail = "node " + name + " is away: its resources are " + resources[j].State
+		case r.unfit != "":
+			t.Detail = r.unfit
 		default:
-			free := resources[j].Memory.AvailableBytes - reserved[name]
-			freeMb := max(free, 0) / mib
+			freeMb := max(r.free, 0) / mib
 			t.FreeMb = &freeMb
-			t.Grantable = int(max(free, 0) / size)
-			if t.Grantable == 0 {
+			if r.kept != nil {
+				keptMb := *r.kept / mib
+				t.ReleaseReserveMb = &keptMb
+				t.Grantable = int(max(r.free-*r.kept, 0) / size)
+			}
+			t.Detail = r.keeps
+			switch {
+			case t.Grantable > 0 || r.kept == nil:
+			case *r.kept == 0:
 				t.Detail = fmt.Sprintf("node %s has %d MiB free, and a workspace takes %d MiB", name, freeMb, size/mib)
+			default:
+				t.Detail = fmt.Sprintf("node %s has %d MiB free, %d MiB of it kept, and a workspace takes %d MiB; %s",
+					name, freeMb, *r.kept/mib, size/mib, r.keeps)
 			}
 		}
 		out = append(out, t)
 	}
 	// A row placed on a node that is no placement node now stays there: its container is held all the same.
 	var elsewhere []string
-	for name := range held {
+	for name := range m.held {
 		if !slices.Contains(names, name) {
 			elsewhere = append(elsewhere, name)
 		}
 	}
 	slices.Sort(elsewhere)
 	for _, name := range elsewhere {
-		out = append(out, TargetCapacity{Name: name, Home: CapacityNode, Held: held[name],
+		out = append(out, TargetCapacity{Name: name, Home: CapacityNode, Held: m.held[name],
 			Detail: "node " + name + " is no placement node: new workspaces go elsewhere"})
 	}
 	return out, moved, nil
+}
+
+// measured is what nodes-control and qits-system tell of the nodes now.
+type measured struct {
+	known     []nodescontrol.Node
+	resources []nodescontrol.Resources
+	// reserved is what the containers on each node that take memory may still take; held this
+	// service's workspace containers there that take memory.
+	reserved map[string]int64
+	held     map[string]int
+	// targets are qits-system's targets' reserves; targetsErr why they could not be read.
+	targets    []TargetReserve
+	targetsErr error
+	// leased are this service's live workspace rows on leases, by their target's id.
+	leased map[string]int
+}
+
+// measure reads the nodes, their resources and every container, without the container without
+// (a start's own, which nodes-control does not count against itself either). An error is
+// nodes-control's; qits-system's targets that cannot be read are kept as targetsErr.
+func (s *Service) measure(ctx context.Context, without string) (measured, error) {
+	m := measured{reserved: map[string]int64{}, held: map[string]int{}, leased: map[string]int{}}
+	var err error
+	if m.known, err = s.Containers.ListNodes(ctx); err != nil {
+		return m, err
+	}
+	if m.resources, err = s.Containers.ListResources(ctx); err != nil {
+		return m, err
+	}
+	containers, err := s.Containers.ListContainers(ctx, "")
+	if err != nil {
+		return m, err
+	}
+	for _, c := range containers {
+		if !takesMemory(c) || c.ID == without {
+			continue
+		}
+		m.reserved[c.Node.Target] += restOf(c)
+		if c.Consumer == Consumer && !isPreparation(c) {
+			m.held[c.Node.Target]++
+		}
+	}
+	if s.TargetReserves == nil {
+		m.targetsErr = fmt.Errorf("this service has no client of qits-system's targets")
+	} else {
+		m.targets, m.targetsErr = s.TargetReserves.TargetReserves(ctx)
+	}
+	rows, err := s.q.ListWorkspacesWithLease(ctx)
+	if err != nil {
+		return m, err
+	}
+	for _, r := range rows {
+		if !r.Adhoc && r.Status == apigen.WorkspaceStatusActive.String() && r.TargetID != nil && live(r.RuntimeStatus) {
+			m.leased[r.TargetID.String()]++
+		}
+	}
+	return m, nil
+}
+
+// nodeRoom is one node's memory as a placement sees it.
+type nodeRoom struct {
+	// unfit says why the node can take no container now; "" when it can.
+	unfit string
+	// free is its available memory less what the containers there may still take (nodes-control's rule).
+	free int64
+	// kept is what stays free for qits-system on a node that is also its target; nil when qits-system
+	// could not tell it, which leaves no room. keeps says what it is made of.
+	kept  *int64
+	keeps string
+}
+
+// room is node name's memory. A node that is also a qits-system target keeps free, beside what
+// nodes-control counts: the target's whole release budget (qits-system tells no release lease's
+// current use, so a granted release may grow to the budget unseen), its node reserve (nodes-control
+// keeps none), and each live workspace lease of this service there at its whole limit (its current use
+// is not told either).
+func (m measured) room(s *Service, name string) nodeRoom {
+	i := slices.IndexFunc(m.known, func(n nodescontrol.Node) bool { return n.Target == name })
+	j := slices.IndexFunc(m.resources, func(r nodescontrol.Resources) bool { return r.Target == name })
+	switch {
+	case i < 0:
+		return nodeRoom{unfit: "nodes-control has no node " + name}
+	case !m.known[i].Capabilities.Docker:
+		return nodeRoom{unfit: "node " + name + " has no Docker that answers"}
+	case j < 0 || m.resources[j].Memory == nil:
+		return nodeRoom{unfit: "node " + name + " has not told its memory"}
+	case m.resources[j].State != "current":
+		return nodeRoom{unfit: "node " + name + " is away: its resources are " + m.resources[j].State}
+	}
+	r := nodeRoom{free: m.resources[j].Memory.AvailableBytes - m.reserved[name]}
+	if m.targetsErr != nil {
+		r.keeps = "no room is counted: qits-system could not tell the release budget of node " + name + " (" + m.targetsErr.Error() + ")"
+		return r
+	}
+	id := m.known[i].ID
+	if u := parseUUID(id); u != nil {
+		id = u.String()
+	}
+	k := slices.IndexFunc(m.targets, func(t TargetReserve) bool { return t.ID == id || t.Name == name })
+	kept := int64(0)
+	if k < 0 {
+		r.kept = &kept
+		return r
+	}
+	t := m.targets[k]
+	leases := int64(m.leased[t.ID])
+	limit := s.leaseLimit()
+	kept = t.ReleaseMb*mib + t.NodeReserveBytes + leases*limit
+	r.kept = &kept
+	r.keeps = fmt.Sprintf("kept for qits-system: the release budget of %d MiB whole (no release lease's current use is told), "+
+		"the node reserve of %d MiB, and %d workspace lease(s) at their limit of %d MiB (their current use is not told)",
+		t.ReleaseMb, t.NodeReserveBytes/mib, leases, limit/mib)
+	return r
+}
+
+// leaseLimit is a workspace lease's memory limit in bytes (QITS_WORKSPACES_MEMORY_LIMIT, Docker's
+// form); 6 GiB when it cannot be read.
+func (s *Service) leaseLimit() int64 {
+	if n, ok := dockerBytes(s.Settings.MemoryLimit); ok {
+		return n
+	}
+	return 6 << 30
+}
+
+// dockerBytes reads a memory size in Docker's form: a number and b, k, m or g.
+func dockerBytes(v string) (int64, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	unit := int64(1)
+	switch {
+	case strings.HasSuffix(v, "g"):
+		unit, v = 1<<30, strings.TrimSuffix(v, "g")
+	case strings.HasSuffix(v, "m"):
+		unit, v = 1<<20, strings.TrimSuffix(v, "m")
+	case strings.HasSuffix(v, "k"):
+		unit, v = 1<<10, strings.TrimSuffix(v, "k")
+	case strings.HasSuffix(v, "b"):
+		v = strings.TrimSuffix(v, "b")
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n * unit, true
+}
+
+// noRoomOn is the refusal of a start on node when the node, as this service counts it, has no room
+// for a container of size bytes beside what it keeps for qits-system; nil when it has, or when only
+// nodes-control can tell (a node away or without memory: its own answer says so).
+func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Problem {
+	r := m.room(s, node)
+	if r.unfit != "" {
+		return nil
+	}
+	if r.kept == nil {
+		return &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
+			Message: fmt.Sprintf("no space available: node %s: %s", node, r.keeps)}
+	}
+	if left := r.free - *r.kept; left < size {
+		return &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
+			Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB "+
+				"(node %s: %d MiB free, %d MiB %s)", size/mib, max(left, 0)/mib, node, max(r.free, 0)/mib, *r.kept/mib, r.keeps)}
+	}
+	return nil
 }
 
 // takesMemory tells whether a container takes memory on its node, as far as its answer shows:

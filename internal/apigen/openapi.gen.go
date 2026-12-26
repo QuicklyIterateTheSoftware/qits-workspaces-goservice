@@ -1507,13 +1507,20 @@ type WorkspaceCapacityTarget struct {
 	// containers.
 	Home WorkspaceCapacityTargetHome `json:"home"`
 	Held int32                       `json:"held"`
-	// A node: its free memory divided by memoryMb, rounded down; 0 when it cannot take a
-	// container now.
+	// A node: freeMb less releaseReserveMb, divided by memoryMb, rounded down; 0 when it cannot
+	// take a container now.
 	Grantable int32 `json:"grantable"`
 	// A node: its available memory less what the containers there may still take up to their
 	// limits, as nodes-control counts it. Null for a lease target, and for a node whose memory is
 	// not known now.
 	FreeMb *int64 `json:"freeMb"`
+	// A node that is also a qits-system target: what of freeMb stays free for qits-system, which
+	// does not see the containers of nodes-control. Its whole release budget
+	// (releaseMemory.total: no release lease's current use is told), its node reserve
+	// (memory.nodeMemoryReserveBytes), and each live workspace lease of this service there at its
+	// whole memory limit. 0 for a node that is no target. Null for a lease target, and for a node
+	// whose memory, or whose reserve, is not known now: such a node grants none.
+	ReleaseReserveMb *int64 `json:"releaseReserveMb"`
 	// Why it grants no more; empty when it does.
 	Detail string `json:"detail"`
 }

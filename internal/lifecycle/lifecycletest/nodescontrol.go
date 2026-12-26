@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
@@ -308,6 +309,18 @@ type Volumes map[string]string
 
 // CredentialVolumes answers the map.
 func (v Volumes) CredentialVolumes(context.Context) (map[string]string, error) { return v, nil }
+
+// Reserves is a fake of qits-system's targets' reserves: none of the fake's nodes is a target unless
+// a test puts it in List; Err answers every read with an error.
+type Reserves struct {
+	List []lifecycle.TargetReserve
+	Err  error
+}
+
+// TargetReserves answers the list, or Err.
+func (r *Reserves) TargetReserves(context.Context) ([]lifecycle.TargetReserve, error) {
+	return r.List, r.Err
+}
 
 // Itoa is strconv.Itoa, for the tests' references.
 func Itoa(id int64) string { return strconv.FormatInt(id, 10) }

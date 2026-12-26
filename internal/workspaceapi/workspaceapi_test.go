@@ -285,8 +285,8 @@ func TestTheWorkspaceCapacity(t *testing.T) {
 	for _, role := range []string{api.System, api.Agent, api.Desk, api.Admin} {
 		code, body := s.do(t, http.MethodGet, path, s.idp.Mint(t, role), nil)
 		want := `{"slotType":"WORKSPACE","memoryMb":6144,"grantable":2,"held":1,"queued":1,"targets":[` +
-			`{"name":"lab","home":"lease","held":1,"grantable":2,"freeMb":null,"detail":"not used for new workspaces while placement nodes are listed"},` +
-			`{"name":"nas","home":"node","held":0,"grantable":2,"freeMb":16384,"detail":""}]}`
+			`{"name":"lab","home":"lease","held":1,"grantable":2,"freeMb":null,"releaseReserveMb":null,"detail":"not used for new workspaces while placement nodes are listed"},` +
+			`{"name":"nas","home":"node","held":0,"grantable":2,"freeMb":16384,"releaseReserveMb":0,"detail":""}]}`
 		if code != http.StatusOK || strings.TrimSpace(string(body)) != want {
 			t.Fatalf("%s: %d %s", role, code, body)
 		}

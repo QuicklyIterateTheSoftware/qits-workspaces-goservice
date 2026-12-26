@@ -239,7 +239,7 @@ func (a API) getWorkspaceCapacity(ctx context.Context, _ apigen.GetWorkspaceCapa
 			home = apigen.WorkspaceCapacityTargetHomeNode
 		}
 		out.Targets[i] = apigen.WorkspaceCapacityTarget{Name: t.Name, Home: home, Held: int32(t.Held), Grantable: int32(t.Grantable),
-			FreeMb: t.FreeMb, Detail: t.Detail}
+			FreeMb: t.FreeMb, ReleaseReserveMb: t.ReleaseReserveMb, Detail: t.Detail}
 	}
 	return apigen.GetWorkspaceCapacity200(out), nil
 }
