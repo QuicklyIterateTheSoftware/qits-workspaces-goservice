@@ -622,10 +622,18 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, err.Error(), process, narrate)
 		}
-		got, _, err := s.Containers.PutContainer(ctx, id.String(), containerRequest(s.Settings, row.ID, spec, node, v))
-		if err == nil {
+		got, p, err := s.placeOn(ctx, id.String(), node, size, containerRequest(s.Settings, row.ID, spec, node, v))
+		if err == nil && p == nil {
 			placed = &got
 			break
+		}
+		if p != nil {
+			// Another start took the room while this one prepared.
+			if process != nil {
+				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
+			}
+			refusals = append(refusals, p)
+			continue
 		}
 		p, ok := nodescontrol.AsProblem(err)
 		switch {
@@ -689,6 +697,31 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		return process.ID, nil
 	}
 	return "", nil
+}
+
+// placeOn requests the container on node once the node's room is measured again, both under the node's
+// advisory lock so that two starts, in this process or another, cannot both take the last place: the
+// preparation before it ran without the lock, and nodes-control knows only the measured memory, not the
+// partition. The lock is held for the measurement and the request only. A node without room comes back
+// as a no-space problem and no error.
+func (s *Service) placeOn(ctx context.Context, id, node string, size int64, req nodescontrol.Request) (nodescontrol.Container, *nodescontrol.Problem, error) {
+	var got nodescontrol.Container
+	var refused *nodescontrol.Problem
+	err := s.tx(ctx, func(q *store.Queries) error {
+		if err := q.LockNodePlacement(ctx, node); err != nil {
+			return err
+		}
+		room, err := s.measure(ctx, id)
+		if err != nil {
+			return err
+		}
+		if refused = noRoomOn(room, s, node, size); refused != nil {
+			return nil
+		}
+		got, _, err = s.Containers.PutContainer(ctx, id, req)
+		return err
+	})
+	return got, refused, err
 }
 
 // follow reads a container just requested until it runs, or its row is not PROVISIONING under it any

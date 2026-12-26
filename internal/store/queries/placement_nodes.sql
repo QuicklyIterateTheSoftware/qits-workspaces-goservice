@@ -11,3 +11,8 @@ delete from placement_node;
 -- name: InsertPlacementNode :exec
 insert into placement_node (name, position, added_at, added_by)
 values (@name::text, @position::integer, @added_at, sqlc.narg(added_by)::text);
+
+-- name: LockNodePlacement :exec
+-- Serialises the room check and the container request on one node, across processes (qits-5341): a
+-- transaction-scoped advisory lock keyed on the node, released by the commit.
+select pg_advisory_xact_lock(hashtextextended('qits-workspaces placement ' || @node::text, 0));
