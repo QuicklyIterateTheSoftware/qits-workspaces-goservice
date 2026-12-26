@@ -1,0 +1,33 @@
+{
+  "slotType": "WORKSPACE",
+  "memoryMb": 6144,
+  "grantable": 3,
+  "held": 3,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "lab",
+      "home": "lease",
+      "held": 1,
+      "grantable": 2,
+      "freeMb": null,
+      "detail": ""
+    },
+    {
+      "name": "full",
+      "home": "lease",
+      "held": 1,
+      "grantable": 0,
+      "freeMb": null,
+      "detail": "target full has no free WORKSPACE slot"
+    },
+    {
+      "name": "nas",
+      "home": "node",
+      "held": 1,
+      "grantable": 1,
+      "freeMb": 11264,
+      "detail": ""
+    }
+  ]
+}

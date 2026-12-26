@@ -83,6 +83,9 @@ type Service struct {
 	Containers Containers
 	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
 	CredentialVolumes CredentialVolumes
+	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
+	// desk's capacity (Capacity).
+	SlotCapacity SlotCapacity
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration

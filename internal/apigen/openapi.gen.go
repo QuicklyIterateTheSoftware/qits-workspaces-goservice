@@ -1436,6 +1436,87 @@ type PlacementNodes struct {
 	Nodes []PlacementNode `json:"nodes"`
 }
 
+// WorkspaceCapacity: How many more workspaces can start now (qits-5341), in the shape of
+// qits-system's WORKSPACE capacity: the leases of qits-system on the targets no placement
+// node names, and on each placement node as many containers of memoryMb as its free memory
+// holds.
+type WorkspaceCapacity struct {
+	// WORKSPACE.
+	SlotType string `json:"slotType"`
+	// What one workspace container takes on a node, swap included
+	// (QITS_WORKSPACES_CONTAINER_MEMORY_MB).
+	MemoryMb int32 `json:"memoryMb"`
+	// The sum of the targets' grantable.
+	Grantable int32 `json:"grantable"`
+	// The WORKSPACE leases the lease targets hold (GRANTED, RUNNING, ENDING), and this service's
+	// workspace containers that take memory on a node, on a listed node or not.
+	Held int32 `json:"held"`
+	// qits-system's QUEUED WORKSPACE leases. Nothing queues on nodes.
+	Queued int32 `json:"queued"`
+	// The lease targets no placement node names, then each placement node.
+	Targets []WorkspaceCapacityTarget `json:"targets"`
+}
+
+// WorkspaceCapacityTargetHome: lease: qits-system grants its leases. node: a placement node,
+// where nodes-control places containers.
+type WorkspaceCapacityTargetHome struct{ isWorkspaceCapacityTargetHome string }
+
+// The values of WorkspaceCapacityTargetHome. There are no others: the zero WorkspaceCapacityTargetHome is no value, and is not written.
+var (
+	WorkspaceCapacityTargetHomeLease = WorkspaceCapacityTargetHome{"lease"}
+	WorkspaceCapacityTargetHomeNode  = WorkspaceCapacityTargetHome{"node"}
+)
+
+// ParseWorkspaceCapacityTargetHome is the WorkspaceCapacityTargetHome that s names, or an *apicall.EnumError.
+func ParseWorkspaceCapacityTargetHome(s string) (WorkspaceCapacityTargetHome, error) {
+	switch s {
+	case "lease":
+		return WorkspaceCapacityTargetHomeLease, nil
+	case "node":
+		return WorkspaceCapacityTargetHomeNode, nil
+	}
+	return WorkspaceCapacityTargetHome{}, &apicall.EnumError{Enum: "WorkspaceCapacityTargetHome", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero WorkspaceCapacityTargetHome.
+func (e WorkspaceCapacityTargetHome) String() string { return e.isWorkspaceCapacityTargetHome }
+
+// IsZero reports whether e is no value.
+func (e WorkspaceCapacityTargetHome) IsZero() bool { return e == WorkspaceCapacityTargetHome{} }
+
+// MarshalText refuses the zero WorkspaceCapacityTargetHome.
+func (e WorkspaceCapacityTargetHome) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "WorkspaceCapacityTargetHome"}
+	}
+	return []byte(e.isWorkspaceCapacityTargetHome), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *WorkspaceCapacityTargetHome) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseWorkspaceCapacityTargetHome(string(text))
+	return err
+}
+
+// WorkspaceCapacityTarget is the document's schema.
+type WorkspaceCapacityTarget struct {
+	// The target's name, which is the node's.
+	Name string `json:"name"`
+	// lease: qits-system grants its leases. node: a placement node, where nodes-control places
+	// containers.
+	Home WorkspaceCapacityTargetHome `json:"home"`
+	Held int32                       `json:"held"`
+	// A node: its free memory divided by memoryMb, rounded down; 0 when it cannot take a
+	// container now.
+	Grantable int32 `json:"grantable"`
+	// A node: its available memory less what the containers there may still take up to their
+	// limits, as nodes-control counts it. Null for a lease target, and for a node whose memory is
+	// not known now.
+	FreeMb *int64 `json:"freeMb"`
+	// Why it grants no more; empty when it does.
+	Detail string `json:"detail"`
+}
+
 // PlacementNodesRequest is the document's schema.
 type PlacementNodesRequest struct {
 	// The nodes new workspace placements go to, by their targets' names, in the order they are
@@ -5199,6 +5280,42 @@ func ListLaunchPins401() ListLaunchPinsAnswer { return ListLaunchPinsAnswer{apic
 // ListLaunchPins403 answers 403. Not Allowed
 func ListLaunchPins403() ListLaunchPinsAnswer { return ListLaunchPinsAnswer{apicall.Empty(403)} }
 
+// OpGetWorkspaceCapacity is the operation getWorkspaceCapacity.
+var OpGetWorkspaceCapacity = apicall.Operation{ID: "getWorkspaceCapacity", Pattern: "GET /workspaces/api/capacity"}
+
+// GetWorkspaceCapacityCall is a call of getWorkspaceCapacity.
+type GetWorkspaceCapacityCall struct{ isGetWorkspaceCapacityCall apicall.Call }
+
+// GetWorkspaceCapacityAnswer is an answer of getWorkspaceCapacity. Only the functions below make one.
+type GetWorkspaceCapacityAnswer struct{ isGetWorkspaceCapacityAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetWorkspaceCapacityAnswer) With(name, value string) GetWorkspaceCapacityAnswer {
+	return GetWorkspaceCapacityAnswer{a.isGetWorkspaceCapacityAnswer.With(name, value)}
+}
+
+// GetWorkspaceCapacity200 answers 200. The capacity.
+func GetWorkspaceCapacity200(body WorkspaceCapacity) GetWorkspaceCapacityAnswer {
+	return GetWorkspaceCapacityAnswer{apicall.JSON(200, body)}
+}
+
+// GetWorkspaceCapacity401 answers 401. Not Authorized
+func GetWorkspaceCapacity401() GetWorkspaceCapacityAnswer {
+	return GetWorkspaceCapacityAnswer{apicall.Empty(401)}
+}
+
+// GetWorkspaceCapacity403 answers 403. Not Allowed
+func GetWorkspaceCapacity403() GetWorkspaceCapacityAnswer {
+	return GetWorkspaceCapacityAnswer{apicall.Empty(403)}
+}
+
+// GetWorkspaceCapacity503 answers 503. CAPACITY_UNKNOWN: nodes-control could not be asked
+// while placement nodes are listed, or qits-system could not be asked while none are. Try
+// again.
+func GetWorkspaceCapacity503(body APIError) GetWorkspaceCapacityAnswer {
+	return GetWorkspaceCapacityAnswer{apicall.JSON(503, body)}
+}
+
 // OpListPlacementNodes is the operation listPlacementNodes.
 var OpListPlacementNodes = apicall.Operation{ID: "listPlacementNodes", Pattern: "GET /workspaces/api/placement-nodes"}
 
@@ -6852,6 +6969,9 @@ func RegisterPinsController(mux apicall.Mux, h PinsControllerEndpoints, gate api
 
 // WorkspaceControllerEndpoints are the operations of the tag Workspace Controller.
 type WorkspaceControllerEndpoints interface {
+	// GetWorkspaceCapacity answers GET /workspaces/api/capacity.
+	// How many more workspaces can start now
+	GetWorkspaceCapacity(ctx context.Context, call GetWorkspaceCapacityCall) (GetWorkspaceCapacityAnswer, error)
 	// ListPlacementNodes answers GET /workspaces/api/placement-nodes.
 	// The nodes new workspace placements go to
 	ListPlacementNodes(ctx context.Context, call ListPlacementNodesCall) (ListPlacementNodesAnswer, error)
@@ -6890,6 +7010,10 @@ type WorkspaceControllerEndpoints interface {
 // RegisterWorkspaceController registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterWorkspaceController(mux apicall.Mux, h WorkspaceControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpGetWorkspaceCapacity.Pattern, gate(OpGetWorkspaceCapacity, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetWorkspaceCapacity(ctx, GetWorkspaceCapacityCall{c})
+		return a.isGetWorkspaceCapacityAnswer, err
+	}, options...)))
 	mux.Handle(OpListPlacementNodes.Pattern, gate(OpListPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListPlacementNodes(ctx, ListPlacementNodesCall{c})
 		return a.isListPlacementNodesAnswer, err

@@ -216,7 +216,7 @@ func lookbackPact(t *testing.T) contracts.ConsumerPact {
 // The calls the lifecycle makes through the leases client (qits-3341).
 var leaseCalls = []leasepact.Call{
 	leasepact.CreateLease, leasepact.GetLease, leasepact.EndLease, leasepact.ListLeases,
-	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.ListTargets,
+	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.ListTargets, leasepact.TargetCapacity,
 }
 
 // endReads is what Stop and Delete read of an ended lease: its id and state.
@@ -258,6 +258,8 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: adhocStop, State: leasepact.QueuedAdhocLease, Call: leasepact.EndLease, Variant: "adhoc, unclaimed", Reads: endReads},
 		leasepact.Row{Trigger: adhocStop, State: leasepact.RunningAdhocLease, Call: leasepact.EndLease, Variant: "adhoc, claimed", Reads: endReads},
 		leasepact.Row{Trigger: logins, State: leasepact.DeclaredTarget, Call: leasepact.ListTargets},
+		// The lease targets' part of the desk's capacity (qits-5341).
+		leasepact.Row{Trigger: contracts.OnOperation("getWorkspaceCapacity"), State: leasepact.ConnectedTargetWithLeases, Call: leasepact.TargetCapacity},
 	)
 	p.Provider = "qits-system-goservice"
 	return p

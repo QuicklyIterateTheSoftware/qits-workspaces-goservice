@@ -35,6 +35,7 @@ type Lifecycle interface {
 	Discard(ctx context.Context, id int64, result string) error
 	PlacementNodes(ctx context.Context) ([]store.PlacementNode, error)
 	SetPlacementNodes(ctx context.Context, names []string, by string) ([]store.PlacementNode, error)
+	Capacity(ctx context.Context) (lifecycle.Capacity, error)
 }
 
 // API is the operations of the workspaces.
@@ -222,6 +223,25 @@ func (a API) listPlacementNodes(ctx context.Context, _ apigen.ListPlacementNodes
 		return none, err
 	}
 	return apigen.ListPlacementNodes200(placementNodes(list)), nil
+}
+
+// getWorkspaceCapacity is how many more workspaces can start now (qits-5341): the desk's capacity.
+func (a API) getWorkspaceCapacity(ctx context.Context, _ apigen.GetWorkspaceCapacityCall) (none apigen.GetWorkspaceCapacityAnswer, _ error) {
+	c, err := a.Lifecycle.Capacity(ctx)
+	if err != nil {
+		return none, err
+	}
+	out := apigen.WorkspaceCapacity{SlotType: "WORKSPACE", MemoryMb: int32(c.MemoryMb), Grantable: int32(c.Grantable),
+		Held: int32(c.Held), Queued: int32(c.Queued), Targets: make([]apigen.WorkspaceCapacityTarget, len(c.Targets))}
+	for i, t := range c.Targets {
+		home := apigen.WorkspaceCapacityTargetHomeLease
+		if t.Home == lifecycle.CapacityNode {
+			home = apigen.WorkspaceCapacityTargetHomeNode
+		}
+		out.Targets[i] = apigen.WorkspaceCapacityTarget{Name: t.Name, Home: home, Held: int32(t.Held), Grantable: int32(t.Grantable),
+			FreeMb: t.FreeMb, Detail: t.Detail}
+	}
+	return apigen.GetWorkspaceCapacity200(out), nil
 }
 
 // placementBodies: a body without nodes, or none, empties the list (workspaces placement-nodes clear).

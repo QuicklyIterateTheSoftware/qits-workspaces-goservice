@@ -236,6 +236,22 @@ func (n *NodesControl) Set(id string, change func(c *nodescontrol.Container)) bo
 	return ok
 }
 
+// Add puts a container nodes-control holds without this service having asked for it: another
+// consumer's, or one of a row's that the fake should show as it is.
+func (n *NodesControl) Add(c nodescontrol.Container) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if c.Node.ID == "" {
+		for _, nd := range n.Nodes {
+			if nd.Target == c.Node.Target {
+				c.Node.ID = nd.ID
+			}
+		}
+	}
+	n.containers[c.ID] = &fakeContainer{c: c}
+	n.order = append(n.order, c.ID)
+}
+
 // Forget removes container id as if nodes-control had never heard of it.
 func (n *NodesControl) Forget(id string) {
 	n.mu.Lock()

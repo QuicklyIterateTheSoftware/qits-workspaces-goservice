@@ -319,6 +319,23 @@ is unchanged and stays the default.
   next. When none takes it the row stays STOPPED with `no space available: …` and the best free MiB, the
   start is 409 `NO_SPACE_AVAILABLE`, and nothing is queued: the agent scheduler does not hold workspaces
   back for qits-system's slots while nodes are listed, and asks again on a later pass.
+- **The desk's capacity.** `GET /workspaces/api/capacity` (any role, `qits workspaces capacity`) says
+  how many more workspaces can start now, in the shape of qits-system's
+  `GET /system/api/targets/capacity?slotType=WORKSPACE`, which qits-projects read before and reads
+  here now (`grantable`, `held`, `queued`, `targets[]` with `name`, `held`, `grantable`, `detail`, plus
+  `home` and `freeMb`, and `memoryMb` at the top). qits-system's capacity is per target, so a target a
+  placement node names (with `*`, every node nodes-control has) leaves its part, and the node counts
+  instead: no machine is counted twice. A placement node with Docker and current resources grants
+  `floor(free / QITS_WORKSPACES_CONTAINER_MEMORY_MB)`, where free is its available memory less, for
+  each container there that takes memory (pulling, starting, running, restarting, stopping, ending, or
+  waiting while wanted running), its limit less what it uses, never below 0: nodes-control's own rule.
+  A listed node away, without Docker or unknown grants 0 and says why. `held` is the lease targets'
+  held leases plus this service's workspace containers that take memory on any node (a node that holds
+  one and is no placement node is a row granting 0). Without placement nodes it is qits-system's answer
+  as it is, and 503 `CAPACITY_UNKNOWN` when qits-system does not answer; with them nodes-control has to
+  answer (else 503), and a qits-system that does not answer counts 0 with a row `qits-system` saying why.
+  New workspaces go only to nodes while nodes are listed, so the lease targets' part is then room for
+  the rows that stay on leases, not for new ones.
 - **Stop** stops the container; its volume stays, and the next start asks for it again with the same id
   on the same node. **Delete**, **recreate** and the end of the row give the placement up: nodes-control
   ends the container, and deletes its volume after a week. The lifecycle's `GiveUpPlacement` does the

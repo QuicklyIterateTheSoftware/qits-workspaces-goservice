@@ -55,6 +55,10 @@ type System struct {
 	Purged  []string
 	Refresh []string
 	Targets []leases.Target
+	// Capacity is what GET /system/api/targets/capacity answers: none of any target by default.
+	Capacity leases.Capacity
+	// RefuseCapacity answers 503 to a read of the capacity.
+	RefuseCapacity bool
 	// RefuseCreate answers the next creates; nil creates.
 	RefuseCreate *Refusal
 	// PurgeConflict answers 409 to a purge.
@@ -92,6 +96,20 @@ func NewSystem(t testing.TB) *System {
 	mux.HandleFunc("DELETE /system/api/leases/{id}", s.end)
 	mux.HandleFunc("POST /system/api/leases/{id}/refresh", s.refresh)
 	mux.HandleFunc("DELETE /system/api/work-volumes/{key}", s.purge)
+	mux.HandleFunc("GET /system/api/targets/capacity", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.RefuseCapacity {
+			answer(w, 503, map[string]string{"code": "DOWN", "message": "no database"})
+			return
+		}
+		c := s.Capacity
+		c.SlotType = leases.SlotType(r.URL.Query().Get("slotType"))
+		if c.Targets == nil {
+			c.Targets = []leases.TargetCapacity{}
+		}
+		answer(w, 200, c)
+	})
 	mux.HandleFunc("GET /system/api/targets", func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -611,7 +629,7 @@ func New(t testing.TB, systemURL string) *Env {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	e.Service = lifecycle.New(&lifecycle.Service{
-		Settings: Settings(), DB: testkit.Database(t), Leases: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client, Tokens: e.Tokens, Repositories: e.Repos,
 		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: log,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
