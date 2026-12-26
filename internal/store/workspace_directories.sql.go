@@ -91,6 +91,18 @@ func (q *Queries) FindUsedWorkspaceDirectory(ctx context.Context, workspaceID in
 	return i, err
 }
 
+const isWorkspaceBeingFilled = `-- name: IsWorkspaceBeingFilled :one
+select exists (select 1 from workspace_directory where workspace_id = $1 and used_at is null and ended_at is null)
+`
+
+// A start of the workspace opened a directory, and no container has it yet.
+func (q *Queries) IsWorkspaceBeingFilled(ctx context.Context, workspaceID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, isWorkspaceBeingFilled, workspaceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listUnmovedWorkspaceDirectories = `-- name: ListUnmovedWorkspaceDirectories :many
 select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at from workspace_directory
 where workspace_id = $1 and node = $2 and ended_at is not null and moved_at is null

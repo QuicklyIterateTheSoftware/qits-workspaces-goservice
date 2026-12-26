@@ -67,6 +67,8 @@ var entityDocs = entitydocs.Options{
 		"placement_node": entitydocs.Domain("listPlacementNodes", "putPlacementNodes").Through(apigen.PlacementNodes{}),
 		"workspace_directory": entitydocs.Technical("The directories of the workspaces on the nodes and when each " +
 			"ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out"),
+		"kept_work_volume": entitydocs.Technical("The work volumes that a recreate left behind and when, so that each " +
+			"is purged a week later (qits-5400); bookkeeping no API hands out"),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
 		"transcript_usage_message": entitydocs.Technical("The assistant messages already counted " +

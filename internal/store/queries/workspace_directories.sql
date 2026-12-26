@@ -17,6 +17,10 @@ select * from workspace_directory
 where workspace_id = @workspace_id and used_at is not null and ended_at is null
 order by used_at desc limit 1;
 
+-- name: IsWorkspaceBeingFilled :one
+-- A start of the workspace opened a directory, and no container has it yet.
+select exists (select 1 from workspace_directory where workspace_id = @workspace_id and used_at is null and ended_at is null);
+
 -- name: EndWorkspaceDirectories :exec
 -- Every directory of the workspace except the one on keep_node ("" keeps none). stamp is
 -- the time in the new name, which makes it one that was never there.

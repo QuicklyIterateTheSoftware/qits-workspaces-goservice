@@ -27,9 +27,11 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	"qits.wohlben.eu/qits-system-golib/leasepact"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
+	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
@@ -174,6 +176,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		projectsPact(t),
 		releasePact(t),
 		githostPact(t),
+		// Its path names the slug: so qits-toggles knows that the toggle is used (qits-5400).
+		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{Bool: toggles.PactBool}, lifecycle.FillToggle),
 		daemonPact(t),
 		certificatesPact(t),
 		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact

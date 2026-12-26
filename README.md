@@ -117,7 +117,6 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
-| `QITS_WORKSPACES_FILL_FROM_MIRROR` | `true` gives a new workspace on a node a directory that is filled from the node's git mirror, instead of a volume its daemon clones into (qits-5400). Default `false`. See "A workspace that is filled from the mirror" for what has to be live before. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. 10 minutes or more are refused at the start, as the container watch gives the container up then. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
@@ -396,20 +395,39 @@ is unchanged and stays the default.
 
 ## A workspace that is filled from the mirror (qits-5400)
 
-With `QITS_WORKSPACES_FILL_FROM_MIRROR=true` a new placement on a node mounts a directory of that node at
-`/workspace`, `/srv/qits/workspaces/ws-<id>`, and no volume (`internal/lifecycle/directories.go`). Every
-project's wrapper is in it, at `base/<slug>` with its submodules, hard-linked from the node's git mirror.
+With the toggle `workspaces-fill-from-mirror` of qits-toggles on, a new placement on a node mounts a directory of
+that node at `/workspace`, `/srv/qits/workspaces/ws-<id>`, and no volume (`internal/lifecycle/directories.go`).
+Every project's wrapper is in it, at `base/<slug>` with its submodules, hard-linked from the node's git mirror.
 The daemon then only fetches.
 
+- **The toggle** is asked at each new placement (`internal/lifecycle/filltoggle.go`): the first start of a workspace,
+  and the one after a recreate or a delete-container. So a change works at once, without a restart. A workspace that
+  has a volume or a directory keeps it over every stop and start. Default off; and when qits-toggles does not answer
+  within 2 seconds it counts as off, with a WARN. The toggle goes, here and there, once its default is on.
+- **For some workspaces only.** The scheduler makes the workspaces, for whichever agent waits, so there is no person
+  to go by. The service asks for the workspace instead: a USER rule names it as `workspace-<number>`. The number
+  exists only once the workspace does, and that placement was made as before, so recreate it then. Ad-hoc
+  workspaces are not placed on nodes and are never filled.
+
+  ```bash
+  qits toggles show workspaces-fill-from-mirror -o json | jq .version     # the version to send; 0 at first
+  # for workspace 1000400 alone
+  echo '{"version":0,"rules":[{"kind":"USER","value":true,"userSubjects":["workspace-1000400"]},{"kind":"STATIC","value":false}]}' \
+    | qits toggles set-rules workspaces-fill-from-mirror
+  qits workspaces recreate 1000400
+  # for all: {"version":…,"rules":[{"kind":"STATIC","value":true}]}, off: the same with false
+  ```
+
+  The rules take `qits:admin` or `qits:desk-admin`. A slot without a running agent is given to the next one, with the
+  directory it has: so take the workspace of a trial away at its end.
 - **Turn it on only when** the nodes' mirrors are at `/srv/qits/mirror/githost`, nodes-control and its agents
-  mount directories (nodes-32), and the pinned workspace image has a daemon that knows the layout. Until then
-  every start is as before. Off again, new placements get a volume, and those with a directory keep it.
-- **Rolling back.** Never roll this service back below the version with migration `V0035` while
-  `workspace_directory` has a row with `ended_at is null`. An older one does not know the table: at the next start
-  it mounts an empty volume in place of the directory. After rolling forward the directory is mounted again and
-  hides the work made in that volume, which nodes-control deletes a week after it lost its container. So turn the
-  setting on only when the version one would roll back to knows the table too. If it has to be: turn the setting
-  off, and recreate or end every workspace with a directory first, once its work is pushed.
+  mount directories (nodes-32), and the pinned workspace image has a daemon that knows the layout.
+- **Rolling back.** Turning the toggle off is no rollback of the workspaces that have a directory: they keep it. Never
+  roll this service back below the version with migration `V0035` while `workspace_directory` has a row with
+  `ended_at is null`. An older one does not know the table: at the next start it mounts an empty volume in place of
+  the directory. After rolling forward the directory is mounted again and hides the work made in that volume, which
+  nodes-control deletes a week after it lost its container. If it has to be: turn the toggle off, and recreate or
+  end every workspace with a directory first, once its work is pushed.
 - **Filling.** Beside the preparation container a second one runs on the node, as root, with `/srv/qits` as its
   one mount. Its command is `workspacefill` of qits-integrations-golib, told every project of qits-projects that
   has a wrapper. A wrapper without a commit is left out. What it says, such as a submodule the mirror lacks, is in the start's narration.
@@ -424,13 +442,58 @@ The daemon then only fetches.
   Any other failure of the filling fails the start with git's message.
 - **Which workspace.** One whose repository is its project's wrapper; any other keeps the volume. So does a row
   that was placed with one, until its placement ends.
-- **Stop and start** keep the directory and need neither the mirror nor the setting. When nodes-control has lost
+- **Stop and start** keep the directory and need neither the mirror nor the toggle. When nodes-control has lost
   the container, the next one gets the same directory on the same node.
 - **The end.** Recreate, delete-container, giving the placement up and the end of the workspace end the
   directory, in the transaction that takes the node off the row. The table `workspace_directory` keeps where it
   is. It is renamed to `ws-<id>.ended-<time>` before the next filling there, or by the sweep, and **deleted a
   week after its end**. The sweep uses one container per node, and asks a node that is away again on the next
   pass. A directory is renamed in one pass and deleted in a later one. The container deletes nothing that has no `.ended-` in its name. Until then somebody can save work from it.
+
+### The old volume of a workspace that was recreated
+
+A recreate gives the workspace a new `/workspace`. What was in the old one **stays for a week, unused**:
+
+- **It was placed through nodes-control** (`home` is `nodes`): nodes-control keeps the volume, for its
+  `QITS_NODES_ORPHAN_VOLUMES_FOR`. `qits nodes orphans list` has it, with `DELETE AT`.
+- **It was on a lease** (`home` is `lease`): this service keeps the volume when the workspace goes on through
+  nodes-control, and purges it with the sweep a week later (`kept_work_volume`, `internal/lifecycle/keptvolumes.go`).
+  `qits targets work-volumes list` has it. A **delete-container** purges it at once, and so does the end of a workspace
+  that is still on its lease.
+- **It was a directory**: see "The end" above.
+
+The sessions and the memory of Claude are not in it, but on the shared volumes of the node. A recreate that a project's own agent
+asks for, the desk for one, only replaces the container: the volume or directory stays the workspace's, and it does
+not move from one to the other. For that somebody else has to recreate it.
+
+**Before** the recreate, note `home`, `node` and the container's id: `qits workspaces show 1000400` and
+`qits nodes containers list -o json | jq -r '.[] | select(.reference=="ws-1000400") | .id'`. The volume's name on the node is
+`nodes-<container id>-workspace`, or `VOLUME NAME` in `qits targets work-volumes list`.
+
+**To save some files** within the week, somebody with Docker and root on that node runs this. The files
+are then in `/workspace/old` of the workspace:
+
+```bash
+OLD=nodes-<old container id>-workspace
+IMAGE=$(docker inspect -f '{{.Config.Image}}' nodes-<new container id>)
+docker run --rm --user 0 --entrypoint cp -v $OLD:/old:ro -v /srv/qits/workspaces/ws-1000400:/new $IMAGE -a /old /new/
+```
+
+**To go back to the old state as a whole**, with the work in the directory pushed or saved:
+
+1. Take the workspace out of the toggle's rule, and `qits workspaces recreate 1000400`. It gets an empty volume, and
+   the directory stays for a week. When it runs: `qits workspaces stop 1000400`.
+2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
+
+   ```bash
+   docker run --rm --user 0 --entrypoint bash -v $OLD:/old:ro -v nodes-<id now>-workspace:/new $IMAGE \
+     -c 'find /new -mindepth 1 -delete && cp -a /old/. /new/'
+   ```
+3. `qits workspaces start 1000400`: a stopped container keeps its volume.
+
+A volume that was on a lease comes back without Docker too: `qits workspaces placement-nodes clear`, recreate the
+workspace, and set the placement nodes again once it runs. Its lease mounts the old volume. The target needs a free
+WORKSPACE slot, and any other workspace that is made meanwhile goes to a lease as well.
 
 ## What an agent is told (qits-4749)
 

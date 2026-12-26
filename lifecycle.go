@@ -7,6 +7,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-integrations-golib/trust"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
@@ -43,6 +44,11 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 		svc.CredentialVolumes, svc.TargetReserves = targets, targets
 		svc.FillProjects = projects.FillProjects
+		if asked, err := toggles.New(lifecycle.ToggleOptions(tokens)); err != nil {
+			log.Warn("qits-toggles cannot be asked; no workspace is filled from the mirror", "error", err)
+		} else {
+			svc.FillFromMirror = lifecycle.FillsFromMirror(asked)
+		}
 	}
 	return lifecycle.New(svc), nil
 }
