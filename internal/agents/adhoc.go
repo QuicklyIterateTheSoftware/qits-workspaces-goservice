@@ -42,7 +42,6 @@ const (
 	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
 	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
-	CodeAdhocAdminApart  = "ADHOC_ADMIN_APART"
 )
 
 // adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
@@ -291,14 +290,6 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	}
 	if !w.Repository().Is(repository) {
 		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.slug+".")
-	}
-	// They share a container, so one could read the other's token.
-	if w.AdminAgents != r.Admin {
-		why := " is only for admin agents. Start this agent in another one."
-		if r.Admin {
-			why = " was not made for admin agents. Start this one in a new workspace."
-		}
-		return AdhocAgent{}, conflict(CodeAdhocAdminApart, "Workspace "+w.WorkspaceID+why)
 	}
 	if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
 		undo()

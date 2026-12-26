@@ -336,9 +336,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
   so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask, and
   its leader needs the role again at each start, replace and prompt (403 `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
-  token of the agent follows it. Agents of one workspace could read each other's token, so a workspace
-  is made for admin agents or for the others, and nobody joins the other sort (409
-  `ADHOC_ADMIN_APART`). It has nothing to do with Docker, which only the CLI gives and knows of.
+  token of the agent follows it. It shares a workspace with normal agents (qits-5390), and agents of one
+  workspace can read each other's token: whoever runs beside an admin agent can use its role.
+  `workspace.admin_agents` only says that the first agent was an admin agent. It has nothing to do with Docker, which only the CLI gives and knows of.
 - **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
   one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.

@@ -401,8 +401,8 @@ type AdhocRemoval struct {
 // CreateAdhocAgentRequest is the document's schema.
 type CreateAdhocAgentRequest struct {
 	// Make an admin agent: its token also holds qits:admin-agent, for as long as the agent
-	// exists. Only a person with qits:admin may ask. Admin agents and others never share a
-	// workspace.
+	// exists. Only a person with qits:admin may ask. It may share a workspace with other agents,
+	// and agents of one workspace can read each other's token.
 	Admin *bool `json:"admin,omitempty"`
 	// The project, by its id or slug.
 	ProjectID string `json:"projectId"`
@@ -2132,7 +2132,7 @@ type WorkspaceDto struct {
 	DaemonVersion           *string             `json:"daemonVersion"`
 	DaemonBuildTime         *time.Time          `json:"daemonBuildTime"`
 	DaemonOutdated          *bool               `json:"daemonOutdated"`
-	// True for an ad-hoc workspace made for admin agents; no other agent joins it.
+	// True for an ad-hoc workspace made with an admin agent. Agents of either kind may join it.
 	Admin     bool               `json:"admin"`
 	Placement WorkspacePlacement `json:"placement"`
 	LeaseID   *UUID              `json:"leaseId"`
@@ -2461,9 +2461,7 @@ func CreateAdhocAgent404(body APIError) CreateAdhocAgentAnswer {
 }
 
 // CreateAdhocAgent409 answers 409. ADHOC_NAME_TAKEN: the name is used, or too close to
-// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_ADMIN_APART: an admin agent for a
-// workspace not made for admin agents, or another agent for one that is.
-// ADHOC_STILL_STOPPING.
+// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING.
 func CreateAdhocAgent409(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(409, body)}
 }

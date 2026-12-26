@@ -387,7 +387,7 @@ components:
         admin:
           type: boolean
           default: false
-          description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin may ask. Admin agents and others never share a workspace."
+          description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin may ask. It may share a workspace with other agents, and agents of one workspace can read each other's token."
         projectId:
           type: string
           pattern: \S
@@ -2126,7 +2126,7 @@ components:
           type: [boolean, "null"]
         admin:
           type: boolean
-          description: "True for an ad-hoc workspace made for admin agents; no other agent joins it."
+          description: "True for an ad-hoc workspace made with an admin agent. Agents of either kind may join it."
         placement:
           $ref: "#/components/schemas/WorkspacePlacement"
         leaseId:
@@ -2358,7 +2358,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_ADMIN_APART: an admin agent for a workspace not made for admin agents, or another agent for one that is. ADHOC_STILL_STOPPING."
+          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING."
           content:
             application/json:
               schema:
