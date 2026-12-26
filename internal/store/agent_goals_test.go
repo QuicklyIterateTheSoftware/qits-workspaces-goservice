@@ -61,8 +61,13 @@ func TestAgentGoalQueries(t *testing.T) {
 	}
 
 	// Taken, it is what the agent was told of; a wait that ended takes its item out again.
-	must(t, "another's", q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: &other}))
-	must(t, "taken", q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: &said}))
+	for id, want := range map[*uuid.UUID]int64{&other: 0, &said: 1} {
+		n, err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: id})
+		must(t, "taken", err)
+		if n != want {
+			t.Fatalf("%d taken, want %d", n, want)
+		}
+	}
 	must(t, "after a wait", q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: &a.ID, QualifiedID: "qits-1", At: at(3)}))
 	row("after a wait", `{"qits-2": 2}`, 3)
 

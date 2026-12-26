@@ -427,6 +427,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	s.mu.Unlock()
 	var row store.AgentWorktree
 	found, works, more := false, false, false
+	var goals int64 // 1: it was a goal
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, ok, err := lockAgent(ctx, q, agentID)
 		if err != nil || !ok || !sameUUID(a.SaidID, &id) {
@@ -441,7 +442,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 			a.WaitingSince, works = nil, true
 		}
 		heard(&a, at)
-		if err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: agentID, SaidID: &id}); err != nil {
+		if goals, err = q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: agentID, SaidID: &id}); err != nil {
 			return err
 		}
 		row, found, more = a, true, a.PendingText != nil
@@ -450,6 +451,9 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	if err != nil || !found {
 		s.warn("taken", err)
 		return
+	}
+	if goals > 0 {
+		s.log().Info("an agent got a goal: items of it wait for their next phase", "agent", agentID, "message", id)
 	}
 	s.messageGone(ctx, row, id)
 	switch {
