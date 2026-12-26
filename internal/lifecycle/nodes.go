@@ -841,7 +841,9 @@ func (s *Service) forgetContainer(ctx context.Context, rowID int64, id uuid.UUID
 	}
 }
 
-// clearContainer takes the container off a row; its placement stays as it was.
+// clearContainer takes the container off a row; its placement stays as it was. The next container
+// counts its generations from 1, so the generation whose outOfMemory was told goes too.
 func clearContainer(row *store.Workspace) {
 	row.ContainerID, row.Node, row.ContainerGeneration, row.ContainerGoneAt = nil, nil, nil, nil
+	row.ContainerOomGeneration = nil
 }

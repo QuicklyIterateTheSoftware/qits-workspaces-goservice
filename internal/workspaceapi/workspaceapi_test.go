@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -121,8 +122,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
-	if n != 10 {
-		t.Fatalf("%d built routes, want 10", n)
+	if n != 11 {
+		t.Fatalf("%d built routes, want 11", n)
 	}
 }
 
@@ -268,5 +269,34 @@ func TestThePlacementNodes(t *testing.T) {
 	platform := s.idp.MintWith(t, map[string]any{"project": lt.PlatformProjectID, "preferred_username": "desk"}, api.Desk, api.DeskAdmin)
 	if code, body := s.do(t, http.MethodPut, path, platform, []byte(`{"nodes":[]}`)); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"nodes":[]}` {
 		t.Fatalf("the platform's desk emptied it: %d %s", code, body)
+	}
+}
+
+// The desk's capacity (qits-5341): qits-system's service token and every reader may read it; a
+// placement node is a row of its own, with its free memory; qits-system away without placement nodes
+// is 503 CAPACITY_UNKNOWN.
+func TestTheWorkspaceCapacity(t *testing.T) {
+	s := start(t, "")
+	s.env.WithNodes(t)
+	s.env.PlaceOn(t, lt.NodeNas)
+	s.env.System.Capacity = leases.Capacity{Held: 2, Queued: 1, Grantable: 3, Targets: []leases.TargetCapacity{
+		{Name: lt.NodeLab, Held: 1, Grantable: 2}, {Name: lt.NodeNas, Held: 1, Grantable: 1, Detail: ""}}}
+	const path = "/workspaces/api/capacity"
+	for _, role := range []string{api.System, api.Agent, api.Desk, api.Admin} {
+		code, body := s.do(t, http.MethodGet, path, s.idp.Mint(t, role), nil)
+		want := `{"slotType":"WORKSPACE","memoryMb":6144,"grantable":2,"held":1,"queued":1,"targets":[` +
+			`{"name":"lab","home":"lease","held":1,"grantable":2,"freeMb":null,"detail":"not used for new workspaces while placement nodes are listed"},` +
+			`{"name":"nas","home":"node","held":0,"grantable":2,"freeMb":16384,"detail":""}]}`
+		if code != http.StatusOK || strings.TrimSpace(string(body)) != want {
+			t.Fatalf("%s: %d %s", role, code, body)
+		}
+	}
+	if code, _ := s.do(t, http.MethodGet, path, "", nil); code != http.StatusUnauthorized {
+		t.Fatalf("no bearer: %d", code)
+	}
+	s.env.PlaceOn(t)
+	s.env.System.RefuseCapacity = true
+	if code, body := s.do(t, http.MethodGet, path, s.bearer, nil); code != http.StatusServiceUnavailable || !strings.Contains(string(body), "CAPACITY_UNKNOWN") {
+		t.Fatalf("qits-system away: %d %s", code, body)
 	}
 }

@@ -150,6 +150,8 @@ type Container struct {
 	OutOfMemory bool       `json:"outOfMemory"`
 	Problem     *string    `json:"problem"`
 	ReportedAt  *time.Time `json:"reportedAt"`
+	// MemoryUsedBytes is what it used when its node last reported; nil before.
+	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
 }
 
 // LogLine is a line of a container's logs.

@@ -80,6 +80,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		stop      = contracts.OnOperation("stopWorkspaceContainer")
 		giveUp    = contracts.OnOperation("deleteWorkspaceContainer")
 		setNodes  = contracts.OnOperation("putPlacementNodes")
+		capacity  = contracts.OnOperation("getWorkspaceCapacity")
 		watch     = contracts.OnSchedule("Lifecycle.ReconcileContainers")
 		auth      = map[string]string{"Authorization": "{authorization}"}
 		marshaled = func(r nodescontrol.Request) []byte {
@@ -219,6 +220,30 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				res, err := nodesOf(base, op).ListResources(ctx)
 				if err == nil && (len(res) == 0 || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0) {
 					err = fmt.Errorf("the resources read %+v", res)
+				}
+				return err
+			}},
+		// The desk's capacity: the placement nodes, their memory, and every container that may take some.
+		listNodes(capacity, someNodes, "(the placement nodes, for the capacity)", 3),
+		contracts.GoldenRow{Trigger: capacity, State: theResources, OperationID: "listNodeResources", Variant: "(the free memory, for the capacity)", Client: nodesClient,
+			RequestHeaders: auth, Consumes: []string{"$[*].target", "$[*].state", "$[*].memory.availableBytes"},
+			KeepsElements: []string{"$"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				res, err := nodesOf(base, op).ListResources(ctx)
+				if err == nil && (len(res) == 0 || res[0].State != "current" || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0) {
+					err = fmt.Errorf("the resources read %+v", res)
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: capacity, State: running, OperationID: "listContainers", Variant: "(every consumer's, for the capacity)", Client: nodesClient,
+			// Every consumer's container takes memory on its node, so the list is asked unfiltered.
+			RequestHeaders: auth, Query: map[string]string{},
+			Consumes: []string{"$[*].consumer", "$[*].reference", "$[*].node.target", "$[*].memoryMb", "$[*].wanted", "$[*].state",
+				"$[*].memoryUsedBytes"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				list, err := nodesOf(base, op).ListContainers(ctx, "")
+				if err == nil && (len(list) != 1 || list[0].MemoryMb <= 0 || list[0].MemoryUsedBytes == nil || list[0].Node.Target == "") {
+					err = fmt.Errorf("the containers read %+v", list)
 				}
 				return err
 			}},

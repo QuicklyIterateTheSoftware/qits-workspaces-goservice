@@ -49,6 +49,11 @@ func (a API) StopWorkspaceContainer(ctx context.Context, call apigen.StopWorkspa
 	return calls.Refusals[apigen.StopWorkspaceContainerAnswer]{403: apigen.StopWorkspaceContainer403, 404: apigen.StopWorkspaceContainer404, 409: apigen.StopWorkspaceContainer409, 504: apigen.StopWorkspaceContainer504}.Of(a.stopWorkspaceContainer(ctx, call))
 }
 
+// GetWorkspaceCapacity answers GET /workspaces/api/capacity.
+func (a API) GetWorkspaceCapacity(ctx context.Context, call apigen.GetWorkspaceCapacityCall) (apigen.GetWorkspaceCapacityAnswer, error) {
+	return calls.Refusals[apigen.GetWorkspaceCapacityAnswer]{503: apigen.GetWorkspaceCapacity503}.Of(a.getWorkspaceCapacity(ctx, call))
+}
+
 // ListPlacementNodes answers GET /workspaces/api/placement-nodes.
 func (a API) ListPlacementNodes(ctx context.Context, call apigen.ListPlacementNodesCall) (apigen.ListPlacementNodesAnswer, error) {
 	return calls.Refusals[apigen.ListPlacementNodesAnswer]{}.Of(a.listPlacementNodes(ctx, call))

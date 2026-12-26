@@ -246,6 +246,7 @@ erDiagram
     bigint container_generation
     timestamptz container_gone_at
     uuid container_id
+    bigint container_oom_generation
     timestamptz created_at "not null"
     text daemon_api_token
     text home

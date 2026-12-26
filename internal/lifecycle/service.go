@@ -83,6 +83,9 @@ type Service struct {
 	Containers Containers
 	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
 	CredentialVolumes CredentialVolumes
+	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
+	// desk's capacity (Capacity).
+	SlotCapacity SlotCapacity
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
@@ -105,8 +108,6 @@ type Service struct {
 	logins         *Logins
 	// expectedContainers are the containers a start of this process requested, whose daemon it waits for.
 	expectedContainers map[string]bool
-	// oomSeen is the newest generation of each container whose outOfMemory was told.
-	oomSeen map[string]int64
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -144,7 +145,6 @@ func New(s *Service) *Service {
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
 	s.expectedContainers = map[string]bool{}
-	s.oomSeen = map[string]int64{}
 	return s
 }
 

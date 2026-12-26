@@ -28,6 +28,8 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Settings: cfg.Lifecycle,
 		DB:       pool,
 		Leases:   l,
+		// The lease targets' part of the desk's capacity (qits-5341).
+		SlotCapacity: l,
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		Repositories:        &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), ProjectID: projects.ProjectID},
