@@ -121,8 +121,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
-	if n != 8 {
-		t.Fatalf("%d built routes, want 8", n)
+	if n != 10 {
+		t.Fatalf("%d built routes, want 10", n)
 	}
 }
 
@@ -234,5 +234,39 @@ func TestTheDeskRecreatesItsOwnWorkspace(t *testing.T) {
 	w, err := store.New(s.env.Service.DB).GetWorkspace(t.Context(), 1)
 	if err != nil || w.RecreateRequestedBy == nil || *w.RecreateRequestedBy != "the desk" {
 		t.Fatalf("%+v %v", w, err)
+	}
+}
+
+// The placement nodes (qits-5341): anyone reads them; a person, the system or the platform's desk sets
+// them, a name nodes-control does not have is refused, and another project's desk may not.
+func TestThePlacementNodes(t *testing.T) {
+	s := start(t, "")
+	s.env.WithNodes(t)
+	const path = "/workspaces/api/placement-nodes"
+	agent := s.idp.Mint(t, api.Agent)
+	if code, body := s.do(t, http.MethodGet, path, agent, nil); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"nodes":[]}` {
+		t.Fatalf("an empty list: %d %s", code, body)
+	}
+	set := []byte(`{"nodes":["` + lt.NodeNas + `","` + lt.NodeLab + `"]}`)
+	if code, _ := s.do(t, http.MethodPut, path, agent, set); code != http.StatusForbidden {
+		t.Fatalf("qits:agent set it: %d", code)
+	}
+	other := s.idp.MintWith(t, map[string]any{"project": uuid.NewString()}, api.Desk, api.DeskAdmin)
+	if code, body := s.do(t, http.MethodPut, path, other, set); code != http.StatusForbidden || !strings.Contains(string(body), "platform's delivery desk") {
+		t.Fatalf("another project's desk: %d %s", code, body)
+	}
+	if code, body := s.do(t, http.MethodPut, path, s.bearer, []byte(`{"nodes":["moon"]}`)); code != http.StatusBadRequest ||
+		!strings.Contains(string(body), "INVALID_PLACEMENT_NODES") || !strings.Contains(string(body), "moon") {
+		t.Fatalf("an unknown node: %d %s", code, body)
+	}
+	code, body := s.do(t, http.MethodPut, path, s.bearer, set)
+	var got apigen.PlacementNodes
+	if code != http.StatusOK || json.Unmarshal(body, &got) != nil || len(got.Nodes) != 2 || got.Nodes[0].Name != lt.NodeNas ||
+		got.Nodes[1].Position != 2 || got.Nodes[0].AddedBy == nil || *got.Nodes[0].AddedBy != "alice" {
+		t.Fatalf("set: %d %s", code, body)
+	}
+	platform := s.idp.MintWith(t, map[string]any{"project": lt.PlatformProjectID, "preferred_username": "desk"}, api.Desk, api.DeskAdmin)
+	if code, body := s.do(t, http.MethodPut, path, platform, []byte(`{"nodes":[]}`)); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"nodes":[]}` {
+		t.Fatalf("the platform's desk emptied it: %d %s", code, body)
 	}
 }

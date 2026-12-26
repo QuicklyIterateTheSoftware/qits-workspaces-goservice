@@ -1418,6 +1418,31 @@ type LaunchPin struct {
 	Launches string `json:"launches"`
 }
 
+// PlacementNode is the document's schema.
+type PlacementNode struct {
+	// A node by its target's name, or * for every node.
+	Name string `json:"name"`
+	// Its place in the order new placements try the nodes, from 1.
+	Position int32     `json:"position"`
+	AddedAt  time.Time `json:"addedAt"`
+	// Who put it in the list.
+	AddedBy *string `json:"addedBy"`
+}
+
+// PlacementNodes is the document's schema.
+type PlacementNodes struct {
+	// The nodes in the order they are tried. Empty: every new placement is a lease of
+	// qits-system.
+	Nodes []PlacementNode `json:"nodes"`
+}
+
+// PlacementNodesRequest is the document's schema.
+type PlacementNodesRequest struct {
+	// The nodes new workspace placements go to, by their targets' names, in the order they are
+	// tried; or * alone for every node. Empty sends every new placement back to leases.
+	Nodes []string `json:"nodes"`
+}
+
 // LaunchPins is the document's schema.
 type LaunchPins struct {
 	GeneratedAt Instant     `json:"generatedAt"`
@@ -2139,10 +2164,14 @@ type WorkspaceDto struct {
 	// The name of the target the workspace is placed on, as qits-system last told it. Left out
 	// without a target, and while the name is not known: a missing name never proves that there
 	// is no target.
-	TargetName string     `json:"targetName,omitempty"`
-	OomKills   *int64     `json:"oomKills"`
-	OomScope   *string    `json:"oomScope"`
-	QueuedAt   *time.Time `json:"queuedAt"`
+	TargetName string        `json:"targetName,omitempty"`
+	Home       WorkspaceHome `json:"home,omitzero"`
+	// The node nodes-control placed the workspace's container on (qits-5341), by its target's
+	// name. Left out while the workspace has no container there.
+	Node     string     `json:"node,omitempty"`
+	OomKills *int64     `json:"oomKills"`
+	OomScope *string    `json:"oomScope"`
+	QueuedAt *time.Time `json:"queuedAt"`
 	// When an agent of the workspace asked for a new container (recreate-container). It is
 	// replaced once every agent there rests; null when nothing is asked for, or it is done.
 	RecreateRequestedAt *time.Time `json:"recreateRequestedAt"`
@@ -2276,6 +2305,48 @@ func (e WorkspacePlacement) MarshalText() ([]byte, error) {
 // UnmarshalText refuses a value the document lacks.
 func (e *WorkspacePlacement) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseWorkspacePlacement(string(text))
+	return err
+}
+
+// WorkspaceHome: Where the workspace's container is placed (qits-5341): a lease of
+// qits-system, or a container that nodes-control places on a node. Left out while it has no
+// placement yet: its next start chooses, by the placement nodes.
+type WorkspaceHome struct{ isWorkspaceHome string }
+
+// The values of WorkspaceHome. There are no others: the zero WorkspaceHome is no value, and is not written.
+var (
+	WorkspaceHomeLease = WorkspaceHome{"lease"}
+	WorkspaceHomeNodes = WorkspaceHome{"nodes"}
+)
+
+// ParseWorkspaceHome is the WorkspaceHome that s names, or an *apicall.EnumError.
+func ParseWorkspaceHome(s string) (WorkspaceHome, error) {
+	switch s {
+	case "lease":
+		return WorkspaceHomeLease, nil
+	case "nodes":
+		return WorkspaceHomeNodes, nil
+	}
+	return WorkspaceHome{}, &apicall.EnumError{Enum: "WorkspaceHome", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero WorkspaceHome.
+func (e WorkspaceHome) String() string { return e.isWorkspaceHome }
+
+// IsZero reports whether e is no value.
+func (e WorkspaceHome) IsZero() bool { return e == WorkspaceHome{} }
+
+// MarshalText refuses the zero WorkspaceHome.
+func (e WorkspaceHome) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "WorkspaceHome"}
+	}
+	return []byte(e.isWorkspaceHome), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *WorkspaceHome) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseWorkspaceHome(string(text))
 	return err
 }
 
@@ -5127,6 +5198,90 @@ func ListLaunchPins401() ListLaunchPinsAnswer { return ListLaunchPinsAnswer{apic
 // ListLaunchPins403 answers 403. Not Allowed
 func ListLaunchPins403() ListLaunchPinsAnswer { return ListLaunchPinsAnswer{apicall.Empty(403)} }
 
+// OpListPlacementNodes is the operation listPlacementNodes.
+var OpListPlacementNodes = apicall.Operation{ID: "listPlacementNodes", Pattern: "GET /workspaces/api/placement-nodes"}
+
+// ListPlacementNodesCall is a call of listPlacementNodes.
+type ListPlacementNodesCall struct{ isListPlacementNodesCall apicall.Call }
+
+// ListPlacementNodesAnswer is an answer of listPlacementNodes. Only the functions below make one.
+type ListPlacementNodesAnswer struct{ isListPlacementNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListPlacementNodesAnswer) With(name, value string) ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{a.isListPlacementNodesAnswer.With(name, value)}
+}
+
+// ListPlacementNodes200 answers 200. The list.
+func ListPlacementNodes200(body PlacementNodes) ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.JSON(200, body)}
+}
+
+// ListPlacementNodes401 answers 401. Not Authorized
+func ListPlacementNodes401() ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.Empty(401)}
+}
+
+// ListPlacementNodes403 answers 403. Not Allowed
+func ListPlacementNodes403() ListPlacementNodesAnswer {
+	return ListPlacementNodesAnswer{apicall.Empty(403)}
+}
+
+// OpPutPlacementNodes is the operation putPlacementNodes.
+var OpPutPlacementNodes = apicall.Operation{ID: "putPlacementNodes", Pattern: "PUT /workspaces/api/placement-nodes"}
+
+// PutPlacementNodesCall is a call of putPlacementNodes.
+type PutPlacementNodesCall struct{ isPutPlacementNodesCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c PutPlacementNodesCall) Body(limit int64) (PlacementNodesRequest, error) {
+	return apicall.Body[PlacementNodesRequest](c.isPutPlacementNodesCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c PutPlacementNodesCall) ContentType() string { return c.isPutPlacementNodesCall.ContentType() }
+
+// PutPlacementNodesAnswer is an answer of putPlacementNodes. Only the functions below make one.
+type PutPlacementNodesAnswer struct{ isPutPlacementNodesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a PutPlacementNodesAnswer) With(name, value string) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{a.isPutPlacementNodesAnswer.With(name, value)}
+}
+
+// PutPlacementNodes200 answers 200. The list as it is now.
+func PutPlacementNodes200(body PlacementNodes) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(200, body)}
+}
+
+// PutPlacementNodes400 answers 400. INVALID_PLACEMENT_NODES: a node named twice, * beside a
+// node, or a node nodes-control does not have. Nothing changed.
+func PutPlacementNodes400(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(400, body)}
+}
+
+// PutPlacementNodes403 answers 403. A desk caller that is not the platform's delivery desk:
+// the list is the whole platform's.
+func PutPlacementNodes403(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(403, body)}
+}
+
+// PutPlacementNodes409 answers 409. NODES_CONTROL_UNAVAILABLE: nodes-control could not be
+// asked which nodes it has. Nothing changed.
+func PutPlacementNodes409(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(409, body)}
+}
+
+// PutPlacementNodes413 answers 413. The body is too large
+func PutPlacementNodes413(body APIError) PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.JSON(413, body)}
+}
+
+// PutPlacementNodes401 answers 401. Not Authorized
+func PutPlacementNodes401() PutPlacementNodesAnswer {
+	return PutPlacementNodesAnswer{apicall.Empty(401)}
+}
+
 // OpListProjectAgents is the operation listProjectAgents.
 var OpListProjectAgents = apicall.Operation{ID: "listProjectAgents", Pattern: "GET /workspaces/api/projects/{projectId}/agents"}
 
@@ -6058,7 +6213,11 @@ func EnsureWorkspaceContainer200(body Response10) EnsureWorkspaceContainerAnswer
 
 // EnsureWorkspaceContainer409 answers 409. The workspace was stopped while it was starting
 // and that start's process is still open. `code` is WORKSPACE_STOPPED_DURING_START and the
-// message names the process; retry once it has ended.
+// message names the process; retry once it has ended. NO_SPACE_AVAILABLE (qits-5341) when no
+// node had the memory for a container placed through nodes-control, or none could take it
+// now; the message says how much the best node has free, the workspace stays STOPPED with the
+// same text, and nothing is queued. NODES_CONTROL_UNAVAILABLE when nodes-control did not take
+// the call.
 func EnsureWorkspaceContainer409(body APIError) EnsureWorkspaceContainerAnswer {
 	return EnsureWorkspaceContainerAnswer{apicall.JSON(409, body)}
 }
@@ -6690,6 +6849,92 @@ func RegisterPinsController(mux apicall.Mux, h PinsControllerEndpoints, gate api
 	}, options...)))
 }
 
+// WorkspaceControllerEndpoints are the operations of the tag Workspace Controller.
+type WorkspaceControllerEndpoints interface {
+	// ListPlacementNodes answers GET /workspaces/api/placement-nodes.
+	// The nodes new workspace placements go to
+	ListPlacementNodes(ctx context.Context, call ListPlacementNodesCall) (ListPlacementNodesAnswer, error)
+	// PutPlacementNodes answers PUT /workspaces/api/placement-nodes.
+	// Replace the nodes new workspace placements go to
+	PutPlacementNodes(ctx context.Context, call PutPlacementNodesCall) (PutPlacementNodesAnswer, error)
+	// ListWorkspaces answers GET /workspaces/api/workspaces.
+	// A repository's ACTIVE workspaces
+	ListWorkspaces(ctx context.Context, call ListWorkspacesCall) (ListWorkspacesAnswer, error)
+	// GetWorkspace answers GET /workspaces/api/workspaces/{id}.
+	// Get
+	GetWorkspace(ctx context.Context, call GetWorkspaceCall) (GetWorkspaceAnswer, error)
+	// GetWorkspaceActiveProcess answers GET /workspaces/api/workspaces/{id}/active-process.
+	// Active Process
+	GetWorkspaceActiveProcess(ctx context.Context, call GetWorkspaceActiveProcessCall) (GetWorkspaceActiveProcessAnswer, error)
+	// ListWorkspaceAgents answers GET /workspaces/api/workspaces/{id}/agents.
+	// The live agents placed in a workspace, oldest first
+	ListWorkspaceAgents(ctx context.Context, call ListWorkspaceAgentsCall) (ListWorkspaceAgentsAnswer, error)
+	// DeleteWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/delete-container.
+	// Delete Container
+	DeleteWorkspaceContainer(ctx context.Context, call DeleteWorkspaceContainerCall) (DeleteWorkspaceContainerAnswer, error)
+	// DiscardWorkspace answers POST /workspaces/api/workspaces/{id}/discard.
+	// Discard
+	DiscardWorkspace(ctx context.Context, call DiscardWorkspaceCall) (DiscardWorkspaceAnswer, error)
+	// EnsureWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/ensure-container.
+	// Ensure Container
+	EnsureWorkspaceContainer(ctx context.Context, call EnsureWorkspaceContainerCall) (EnsureWorkspaceContainerAnswer, error)
+	// RecreateWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/recreate-container.
+	// Recreate Container
+	RecreateWorkspaceContainer(ctx context.Context, call RecreateWorkspaceContainerCall) (RecreateWorkspaceContainerAnswer, error)
+	// StopWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/stop-container.
+	// Stop Container
+	StopWorkspaceContainer(ctx context.Context, call StopWorkspaceContainerCall) (StopWorkspaceContainerAnswer, error)
+}
+
+// RegisterWorkspaceController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterWorkspaceController(mux apicall.Mux, h WorkspaceControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListPlacementNodes.Pattern, gate(OpListPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListPlacementNodes(ctx, ListPlacementNodesCall{c})
+		return a.isListPlacementNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpPutPlacementNodes.Pattern, gate(OpPutPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.PutPlacementNodes(ctx, PutPlacementNodesCall{c})
+		return a.isPutPlacementNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpListWorkspaces.Pattern, gate(OpListWorkspaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListWorkspaces(ctx, ListWorkspacesCall{c})
+		return a.isListWorkspacesAnswer, err
+	}, options...)))
+	mux.Handle(OpGetWorkspace.Pattern, gate(OpGetWorkspace, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetWorkspace(ctx, GetWorkspaceCall{c})
+		return a.isGetWorkspaceAnswer, err
+	}, options...)))
+	mux.Handle(OpGetWorkspaceActiveProcess.Pattern, gate(OpGetWorkspaceActiveProcess, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetWorkspaceActiveProcess(ctx, GetWorkspaceActiveProcessCall{c})
+		return a.isGetWorkspaceActiveProcessAnswer, err
+	}, options...)))
+	mux.Handle(OpListWorkspaceAgents.Pattern, gate(OpListWorkspaceAgents, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListWorkspaceAgents(ctx, ListWorkspaceAgentsCall{c})
+		return a.isListWorkspaceAgentsAnswer, err
+	}, options...)))
+	mux.Handle(OpDeleteWorkspaceContainer.Pattern, gate(OpDeleteWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DeleteWorkspaceContainer(ctx, DeleteWorkspaceContainerCall{c})
+		return a.isDeleteWorkspaceContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpDiscardWorkspace.Pattern, gate(OpDiscardWorkspace, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.DiscardWorkspace(ctx, DiscardWorkspaceCall{c})
+		return a.isDiscardWorkspaceAnswer, err
+	}, options...)))
+	mux.Handle(OpEnsureWorkspaceContainer.Pattern, gate(OpEnsureWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.EnsureWorkspaceContainer(ctx, EnsureWorkspaceContainerCall{c})
+		return a.isEnsureWorkspaceContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpRecreateWorkspaceContainer.Pattern, gate(OpRecreateWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RecreateWorkspaceContainer(ctx, RecreateWorkspaceContainerCall{c})
+		return a.isRecreateWorkspaceContainerAnswer, err
+	}, options...)))
+	mux.Handle(OpStopWorkspaceContainer.Pattern, gate(OpStopWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.StopWorkspaceContainer(ctx, StopWorkspaceContainerCall{c})
+		return a.isStopWorkspaceContainerAnswer, err
+	}, options...)))
+}
+
 // ProjectAgentControllerEndpoints are the operations of the tag Project Agent Controller.
 type ProjectAgentControllerEndpoints interface {
 	// ListProjectAgents answers GET /workspaces/api/projects/{projectId}/agents.
@@ -6815,78 +7060,6 @@ func RegisterWorkItemWorkspacesController(mux apicall.Mux, h WorkItemWorkspacesC
 	mux.Handle(OpListWorkItemWorkspaces.Pattern, gate(OpListWorkItemWorkspaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListWorkItemWorkspaces(ctx, ListWorkItemWorkspacesCall{c})
 		return a.isListWorkItemWorkspacesAnswer, err
-	}, options...)))
-}
-
-// WorkspaceControllerEndpoints are the operations of the tag Workspace Controller.
-type WorkspaceControllerEndpoints interface {
-	// ListWorkspaces answers GET /workspaces/api/workspaces.
-	// A repository's ACTIVE workspaces
-	ListWorkspaces(ctx context.Context, call ListWorkspacesCall) (ListWorkspacesAnswer, error)
-	// GetWorkspace answers GET /workspaces/api/workspaces/{id}.
-	// Get
-	GetWorkspace(ctx context.Context, call GetWorkspaceCall) (GetWorkspaceAnswer, error)
-	// GetWorkspaceActiveProcess answers GET /workspaces/api/workspaces/{id}/active-process.
-	// Active Process
-	GetWorkspaceActiveProcess(ctx context.Context, call GetWorkspaceActiveProcessCall) (GetWorkspaceActiveProcessAnswer, error)
-	// ListWorkspaceAgents answers GET /workspaces/api/workspaces/{id}/agents.
-	// The live agents placed in a workspace, oldest first
-	ListWorkspaceAgents(ctx context.Context, call ListWorkspaceAgentsCall) (ListWorkspaceAgentsAnswer, error)
-	// DeleteWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/delete-container.
-	// Delete Container
-	DeleteWorkspaceContainer(ctx context.Context, call DeleteWorkspaceContainerCall) (DeleteWorkspaceContainerAnswer, error)
-	// DiscardWorkspace answers POST /workspaces/api/workspaces/{id}/discard.
-	// Discard
-	DiscardWorkspace(ctx context.Context, call DiscardWorkspaceCall) (DiscardWorkspaceAnswer, error)
-	// EnsureWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/ensure-container.
-	// Ensure Container
-	EnsureWorkspaceContainer(ctx context.Context, call EnsureWorkspaceContainerCall) (EnsureWorkspaceContainerAnswer, error)
-	// RecreateWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/recreate-container.
-	// Recreate Container
-	RecreateWorkspaceContainer(ctx context.Context, call RecreateWorkspaceContainerCall) (RecreateWorkspaceContainerAnswer, error)
-	// StopWorkspaceContainer answers POST /workspaces/api/workspaces/{id}/stop-container.
-	// Stop Container
-	StopWorkspaceContainer(ctx context.Context, call StopWorkspaceContainerCall) (StopWorkspaceContainerAnswer, error)
-}
-
-// RegisterWorkspaceController registers them on mux, each behind gate. fail is the body of a 500.
-// options, one at most, say how calls are read and answers written.
-func RegisterWorkspaceController(mux apicall.Mux, h WorkspaceControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
-	mux.Handle(OpListWorkspaces.Pattern, gate(OpListWorkspaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.ListWorkspaces(ctx, ListWorkspacesCall{c})
-		return a.isListWorkspacesAnswer, err
-	}, options...)))
-	mux.Handle(OpGetWorkspace.Pattern, gate(OpGetWorkspace, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.GetWorkspace(ctx, GetWorkspaceCall{c})
-		return a.isGetWorkspaceAnswer, err
-	}, options...)))
-	mux.Handle(OpGetWorkspaceActiveProcess.Pattern, gate(OpGetWorkspaceActiveProcess, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.GetWorkspaceActiveProcess(ctx, GetWorkspaceActiveProcessCall{c})
-		return a.isGetWorkspaceActiveProcessAnswer, err
-	}, options...)))
-	mux.Handle(OpListWorkspaceAgents.Pattern, gate(OpListWorkspaceAgents, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.ListWorkspaceAgents(ctx, ListWorkspaceAgentsCall{c})
-		return a.isListWorkspaceAgentsAnswer, err
-	}, options...)))
-	mux.Handle(OpDeleteWorkspaceContainer.Pattern, gate(OpDeleteWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.DeleteWorkspaceContainer(ctx, DeleteWorkspaceContainerCall{c})
-		return a.isDeleteWorkspaceContainerAnswer, err
-	}, options...)))
-	mux.Handle(OpDiscardWorkspace.Pattern, gate(OpDiscardWorkspace, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.DiscardWorkspace(ctx, DiscardWorkspaceCall{c})
-		return a.isDiscardWorkspaceAnswer, err
-	}, options...)))
-	mux.Handle(OpEnsureWorkspaceContainer.Pattern, gate(OpEnsureWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.EnsureWorkspaceContainer(ctx, EnsureWorkspaceContainerCall{c})
-		return a.isEnsureWorkspaceContainerAnswer, err
-	}, options...)))
-	mux.Handle(OpRecreateWorkspaceContainer.Pattern, gate(OpRecreateWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.RecreateWorkspaceContainer(ctx, RecreateWorkspaceContainerCall{c})
-		return a.isRecreateWorkspaceContainerAnswer, err
-	}, options...)))
-	mux.Handle(OpStopWorkspaceContainer.Pattern, gate(OpStopWorkspaceContainer, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.StopWorkspaceContainer(ctx, StopWorkspaceContainerCall{c})
-		return a.isStopWorkspaceContainerAnswer, err
 	}, options...)))
 }
 

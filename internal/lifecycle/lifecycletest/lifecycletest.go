@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -414,6 +415,8 @@ func SlugOf(projectID string) string {
 		return ""
 	case ProjectID:
 		return "billing"
+	case PlatformProjectID:
+		return "qits"
 	}
 	return "p-" + projectID[max(0, len(projectID)-12):]
 }
@@ -530,7 +533,9 @@ func (a *Agents) Read(fn func(a *Agents)) {
 const (
 	RepoID    = "00000000-0000-4000-8000-000000000013"
 	ProjectID = "00000000-0000-4000-8000-00000000000e"
-	Domain    = "example.test"
+	// PlatformProjectID is the platform's own project, qits, whose desk is the platform's.
+	PlatformProjectID = "00000000-0000-4000-8000-0000000000a1"
+	Domain            = "example.test"
 )
 
 // Env is a lifecycle over the fakes and a fresh database.
@@ -542,6 +547,26 @@ type Env struct {
 	Daemons *Daemons
 	Agents  *Agents
 	Bus     *testkit.Bus
+	// Nodes is the fake nodes-control, once WithNodes gave the lifecycle one.
+	Nodes *NodesControl
+}
+
+// WithNodes gives the lifecycle a fake nodes-control, and qits-system's credential volumes: lab's an
+// operator's own, nas's left to the default. Without placement nodes, every row still goes to leases.
+func (e *Env) WithNodes(t testing.TB) *NodesControl {
+	t.Helper()
+	e.Nodes = NewNodesControl(t)
+	e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	e.Service.CredentialVolumes = Volumes{NodeLabID: "qits_shared_dot_claude"}
+	return e.Nodes
+}
+
+// PlaceOn sets the placement nodes.
+func (e *Env) PlaceOn(t testing.TB, nodes ...string) {
+	t.Helper()
+	if _, err := e.Service.SetPlacementNodes(context.Background(), nodes, "test"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Settings are the Java defaults, with short waits for tests.
@@ -553,6 +578,7 @@ func Settings() config.Lifecycle {
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
+		ContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 	}
 }
 
