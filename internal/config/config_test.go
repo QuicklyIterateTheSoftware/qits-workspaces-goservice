@@ -127,7 +127,7 @@ func TestLifecycleDefaults(t *testing.T) {
 		!l.AutoPush || !l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
 		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute ||
-		l.AdhocReportGrace != 10*time.Minute || l.AdhocLeasesHere {
+		l.AdhocReportGrace != 10*time.Minute || !l.AdhocLeasesHere {
 		t.Fatalf("defaults: %+v", l)
 	}
 	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")
@@ -135,12 +135,12 @@ func TestLifecycleDefaults(t *testing.T) {
 	t.Setenv("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "FALSE")
 	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "false")
 	t.Setenv("QITS_WORKSPACES_ADHOC_REPORT_GRACE", "90s")
-	t.Setenv("QITS_WORKSPACES_ADHOC_LEASES_HERE", "true")
+	t.Setenv("QITS_WORKSPACES_ADHOC_LEASES_HERE", "false")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
 	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry ||
-		c.Lifecycle.AdhocReportGrace != 90*time.Second || !c.Lifecycle.AdhocLeasesHere {
+		c.Lifecycle.AdhocReportGrace != 90*time.Second || c.Lifecycle.AdhocLeasesHere {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 }
