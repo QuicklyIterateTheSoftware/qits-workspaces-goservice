@@ -69,7 +69,7 @@ erDiagram
     text serialized_prompt
     timestamptz updated_at "not null"
   }
-  %% agent_wait:  (service)
+  %% agent_wait: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWait (service)
   agent_wait {
     uuid id PK "not null"
     uuid agent_id FK
@@ -80,14 +80,12 @@ erDiagram
     uuid closed_event_id
     text closed_turn
     timestamptz created_at "not null"
-    uuid desk_project_id
     varchar event_name "length 128"
     timestamptz expires_at
     boolean expiry_is_ceiling "not null"
     text label "not null"
     text matched_event_id
     varchar preset "length 32"
-    uuid project_agent_project_id
     varchar project_agent_subject "length 128"
     text project_slug
     timestamptz project_unknown_at
@@ -108,7 +106,7 @@ erDiagram
     uuid work_id
     varchar work_qualified_id "length 64"
   }
-  %% agent_worktree:  (service)
+  %% agent_worktree: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWorktree (service)
   agent_worktree {
     uuid id PK "not null"
     boolean admin_agent "not null"
@@ -147,7 +145,6 @@ erDiagram
     boolean pending_compact "not null"
     text pending_text
     timestamptz placed_at
-    text project_id
     text project_slug
     text provision_failure_cause
     text provision_failure_slots

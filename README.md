@@ -195,17 +195,17 @@ the service reaches the daemon's API through a reverse tunnel.
   `token_context`, beside the slug. So a project without such an agent cannot be looked up in a new process
   while qits-projects is away.
 - **The project of an agent and of a wait** (qits-5404) is `project_slug`: who declared it. It finds them, keeps
-  names apart and stands in the answers and events, but gives no right of its own. The UUIDs `agent_worktree.project_id`,
-  `agent_wait.desk_project_id` and `project_agent_project_id` find nothing any more; they only give a wait that the
-  version before wrote its slug. `internal/store/project_ids.go` still writes them where they are known, for the version before; the next release drops them, and so this one
-  looks first whether they are there. Once at the start a line says whether they can go: INFO when no living agent and no open
-  wait lacks its slug and the unique index on the slug is there, else WARN (`readableids.LogProjectSlugs`). sqlc does not see them (`internal/store/schema/project_ids.sql`).
+  names apart and stands in the answers and events, but gives no right of its own. The columns with its UUID are
+  gone since V0043, which refuses, and with it the start, while an ACTIVE agent or an OPEN wait has no slug or the
+  unique index on the slug is missing. A rollback goes to the version before it at most: that one looks whether
+  the columns are there, an older one needs them. An ended row may lack the slug, when qits-projects did not know
+  its project any more. `agent_wait.project_unknown_at`, which marked such a wait, is used no more.
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
-  `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
+  `agent_worktree.work_qualified_id` and `token_entity_qualified_id`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
   dispatch said. A row written without one gets it within about a minute: one replica at a time asks for 20
   items a batch, living agents first. An id qits-projects does not know is marked on the row
-  (`readable_id_unknown_at`, `project_unknown_at`) and not asked for again. The gauge
+  (`readable_id_unknown_at`) and not asked for again. The gauge
   `qits.workspaces.readable_ids.missing` counts the rows of living things that lack one, by `row` and
   `state` (`pending`, `unknown`), and a change is one INFO line. The unique indexes on the readable ids
   (V0018, V0019) stand beside those on the UUIDs; one that existing rows violated is left out, which is
@@ -1173,7 +1173,7 @@ The Java service's schema as it stands after its V44, as one fresh schema
 - **What keeps rows apart without a UUID** (V0021 to V0025): the project agents' slot by
   `repository_project` and `repository_name`; an agent by `work_qualified_id`, or by `project_slug` and
   its name; a push by agent, repository and branch, in either form (`agent_branch.id` is the key); an
-  open claim by `qualified_id`. The indexes on the UUIDs stay for the rows that have them.
+  open claim by `qualified_id`. The indexes on the UUIDs of items and repositories stay for the rows that have them.
 - **Queries** are SQL in `internal/store/queries`, one file per Java repository, compiled by sqlc
   (`sqlc.yaml`) into `internal/store`. Run `sqlc generate` after changing a query or a migration,
   and commit the result; CI runs `sqlc diff` and `sqlc vet`.
