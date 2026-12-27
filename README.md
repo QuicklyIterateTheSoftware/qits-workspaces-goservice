@@ -143,7 +143,9 @@ the service reaches the daemon's API through a reverse tunnel.
 - **`internal/daemonproto`**: the daemon protocol's frames and codec, byte for byte the Java
   `qits-workspace-daemon-protocol` jar. `testdata/` holds frames the jar wrote (`Gen.java` made
   them); the tests decode and re-encode every one. `agentPushRefused` (qits-5113) is newer than the
-  jar. A frame of an unknown type is dropped with a DEBUG line, and the socket stays open.
+  jar, and so is the optional `projectSlug` of it and of `agentBranchPushed` (qits-5430): the project of
+  the pushed repository, since two projects may have repositories of one name. Without it a name is one of
+  the agent's own project. A frame of an unknown type is dropped with a DEBUG line, and the socket stays open.
 - **`internal/daemonhost`**: the control socket (`/workspaces/daemon/{id}`), the registry of
   connected daemons, the tunnel (`/workspaces/daemon/stream/<nonce>`) and `Client`, the typed
   calls into a daemon's API. Other packages use `Registry.Live`, `Registry.Listen` (connect, each
@@ -661,7 +663,18 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   its own project. The items come from `GET /projects/api/work?assigneeId=<agent id>`. An answer that fails,
   is not whole or is too large (WARN) releases no claim. An `@name` reaches the agents of that name in the
   item's project and those elsewhere that hold the item or its root; when the project has none, the one
-  agent that has the name in all projects. The agent's worktree and its token stay those of its project.
+  agent that has the name in all projects. The agent's own worktree and its token stay those of its project.
+- **Further items of a dispatched agent** (qits-5430, `internal/agents/held_items.go`). An agent dispatched on
+  one item may be assigned others, of any project. Each of those is a claim, by the agent's id alone, with the
+  Git refs and the notices of a standing agent's; the token in use gets the refs at once, and each new token
+  has them. Its own item is never a claim: its refs are those of the dispatch, no claim takes them away, and
+  qits-projects tells the agent of comments on it. The standing pass finds what an event missed. An answer
+  that fails, of qits-projects or of qits-idp, takes no refs away.
+- **Worktrees in other projects** (qits-5430). Each start names in `projects` the other projects of the items
+  the agent holds, its own item included. An item of a further project that comes while the agent is up is
+  told by `PUT agent-worktrees/{agentId}/projects`, off the event's path: a failure is logged, and the next
+  item or start asks again. A daemon that does not know the call (404, 405) is not asked again until it
+  connects anew. No worktree is removed. A project's own agents (the desk, a refinement session) get none.
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
@@ -988,7 +1001,8 @@ refuses a push for good, or the branch has diverged, the daemon says so once per
 repository, branch, commit, the git host's words as a quotation, and what to do. It is said as the
 branch-delivery notices are, and once for good: `branch_delivery_notice` holds
 `PUSH:<agent>:<repository>:<branch>:<commit>`, so a daemon or a service that starts again repeats
-nothing. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
+nothing. For a repository of another project than the agent's, the text names the project and the key holds
+`<project>/<repository>`. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
 workspace than the daemon's, is told nothing.
 
 **Goals (qits-5415).** An agent that leads its own items (a standing or an ad-hoc agent) is told in one

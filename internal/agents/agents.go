@@ -181,6 +181,9 @@ type Service struct {
 	standingLock sync.Mutex
 	// projectLock: one statement of a project's agents is applied at a time (qits-4851).
 	projectLock sync.Mutex
+	// refsLock: the Git refs of an agent's token are read and written by one at a time, or an older list
+	// could reach qits-idp last.
+	refsLock sync.Mutex
 	// adhocLock is held while an ad-hoc workspace or its agents are changed.
 	adhocLock sync.Mutex
 
@@ -230,6 +233,8 @@ type Service struct {
 	// again. A daemon that connects clears slotStarts but not this: the workspace may stop again before the
 	// agent started there.
 	firstStarts map[uuid.UUID]backoff
+	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
+	worktreesIn map[uuid.UUID][]string
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
 }
@@ -248,8 +253,10 @@ type pendingPush struct {
 	agentID                uuid.UUID
 	rowID                  int64
 	repositoryName, branch string
-	sha                    *string
-	pushedAt               time.Time
+	// project is the slug of the repository's project, "" from a daemon that does not say it.
+	project  string
+	sha      *string
+	pushedAt time.Time
 }
 
 // The backoffs, as in Java.
@@ -312,6 +319,7 @@ func New(s *Service) *Service {
 	s.inPlace = map[int64]int{}
 	s.gaveUp = map[uuid.UUID]int64{}
 	s.firstStarts = map[uuid.UUID]backoff{}
+	s.worktreesIn = map[uuid.UUID][]string{}
 	s.cameUp = map[int64]bool{}
 	return s
 }
@@ -390,6 +398,7 @@ func (s *Service) forget(id uuid.UUID) {
 	delete(s.factsAt, id)
 	delete(s.told, id)
 	delete(s.nameTold, id)
+	delete(s.worktreesIn, id)
 }
 
 // uniqueViolation tells whether err is a unique-constraint failure (23505).

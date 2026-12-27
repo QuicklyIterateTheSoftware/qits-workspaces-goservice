@@ -278,10 +278,19 @@ func TestTheAssignedWorkIsReadByIDAndByNamesAlone(t *testing.T) {
 		t.Errorf("listed %v", got)
 	}
 
+	held, err := c.ListHeldWork(t.Context(), agent)
+	if err != nil || len(held) != 2 || held[0].ID != "by-id" || held[1].ID != "by-id-other-name" {
+		t.Errorf("held by its id alone: %+v %v", held, err)
+	}
+
 	// The qits-projects from before the ids tells names only, and everybody's items for an id.
 	c, _ = workServer(t, true, &items)
 	if got := listed(t, c, agent); !slices.Equal(got, []string{"by-id", "name-alone", "user", "predecessor"}) {
 		t.Errorf("listed %v by the old one", got)
+	}
+
+	if held, err := c.ListHeldWork(t.Context(), agent); err != nil || len(held) != 0 {
+		t.Errorf("the old one tells nobody by an id, yet: %+v %v", held, err)
 	}
 
 	// The lists are read without a limit, so more items than a limited answer holds are all read.

@@ -734,9 +734,13 @@ func (s *Service) reconcileAdhocClaims(ctx context.Context) {
 	}
 	for _, a := range rows {
 		s.sessionNameDue(a.ID) // makes good what a missed event or a failed read left
-		if _, err := s.settleStandingClaims(ctx, a, a.Project(), deref(a.AgentName)); err != nil {
+		changed, err := s.settleStandingClaims(ctx, a, a.Project(), deref(a.AgentName))
+		if err != nil {
 			s.log().Warn("ad-hoc agent claim settle failed", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue
+		}
+		if changed {
+			s.bringWorktrees(ctx, a.ID, nil)
 		}
 		refs, err := s.namedRefs(ctx, a)
 		if err != nil {

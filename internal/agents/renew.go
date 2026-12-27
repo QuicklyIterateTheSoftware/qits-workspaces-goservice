@@ -74,11 +74,8 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			return RenewedToken{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
 				Message: "The agent's project could not be read; nothing changed. Try again."}
 		}
-		refs = gitRefsOf(a)
-		if isAdhoc(a) {
-			if refs, err = s.namedRefs(ctx, a); err != nil {
-				return RenewedToken{}, err
-			}
+		if refs, err = s.agentRefs(ctx, a); err != nil {
+			return RenewedToken{}, err
 		}
 		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
 	}
@@ -102,7 +99,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			return conflict(CodeTokenChanged, "The agent's token changed while it was renewed; renew it again.")
 		}
 		locked.CommissionedTokenID, locked.CommissionedTokenSubject, locked.CommissionedToken = &tok.ID, &tok.Subject, &tok.Value
-		if isNamed(a) {
+		if isNamed(a) || isWork(a) && !sameGitRefsJSON(locked.GitRefs, refs) {
 			refsJSON, _ := json.Marshal(refs)
 			locked.GitRefs = ptr(string(refsJSON))
 		}
@@ -119,6 +116,9 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 			s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
 		}
 		return RenewedToken{}, err
+	}
+	if isWork(row) {
+		s.settleWorkRefs(ctx, id) // an item assigned meanwhile gave its refs to the old token
 	}
 	s.audit(row, "token-renewed", by, row.RunState, row.RunState)
 	s.log().Info("an agent's token was renewed", "agent", id, "oldToken", old, "newToken", tok.ID, "rotated", rotated)
