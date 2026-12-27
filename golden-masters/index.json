@@ -1725,6 +1725,11 @@
                     "value": "{stepRunId}"
                   },
                   {
+                    "path": "step",
+                    "op": "exact",
+                    "value": "build and test"
+                  },
+                  {
                     "path": "state",
                     "op": "exact",
                     "value": "SUCCEEDED"
@@ -1735,6 +1740,11 @@
                     "path": "stepRunId",
                     "op": "exact",
                     "value": "{stepRunId}"
+                  },
+                  {
+                    "path": "step",
+                    "op": "exact",
+                    "value": "build and test"
                   },
                   {
                     "path": "state",

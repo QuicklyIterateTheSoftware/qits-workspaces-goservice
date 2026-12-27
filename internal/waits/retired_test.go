@@ -38,6 +38,9 @@ var retiredFields = map[string]map[string]string{
 		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
 		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
 	},
+	"ReleaseRequestPhaseEnded": {
+		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
+	},
 	"ReleaseRequestSourceMoved": {
 		"fromRequestId": "Name 'fromQualifiedId' instead, for example fromQualifiedId=qits-ci-service-rr-12.",
 		"projectId":     "Name 'projectSlug' instead, for example projectSlug=qits.",
@@ -211,7 +214,7 @@ func TestAnEventThatIsSentNoMoreIsRefused(t *testing.T) {
 func TestTheEventsQits5566EndedAreRefused(t *testing.T) {
 	for event, instead := range map[string]string{
 		"ProcessRunStepChanged":         "name ProcessRunChanged with its runId and status.",
-		"ReleaseRequestCheckoutChanged": "or for the request with ReleaseRequestStateChanged.",
+		"ReleaseRequestCheckoutChanged": "ReleaseRequestPhaseEnded, or for the request with ReleaseRequestStateChanged.",
 		"TargetUsageChanged":            "qits targets usage.",
 	} {
 		log := &fakeRecent{}
@@ -225,10 +228,8 @@ func TestTheEventsQits5566EndedAreRefused(t *testing.T) {
 
 func TestAStateThatIsSentNoMoreIsRefused(t *testing.T) {
 	for event, states := range map[string]map[string]bool{ // true: refused
-		"ReleaseRequestStepChanged": {"LEASED": true, "STARTING": true, "ENDING": true, "QUEUED": false, "RUNNING": false,
-			"SUCCEEDED": false, "FAILED": false, "SKIPPED": false, "SUPERSEDED": false, "OWED": false},
 		"ReleaseRequestAutomationChanged": {"RUNNING": true, "SUPERSEDED": true, "WAITING": true, "DEFERRED": true, "NOT_APPLICABLE": true,
-			"REQUESTED": false, "FRESH": false, "COMMITTED": false, "FAILED": false},
+			"REQUESTED": true, "FRESH": false, "COMMITTED": false, "FAILED": false},
 		"TargetLeaseChanged": {"QUEUED": true, "GRANTED": true, "RUNNING": true, "ENDING": true, "EXITED": false, "FAILED": false, "ENDED": false},
 	} {
 		for state, refused := range states {

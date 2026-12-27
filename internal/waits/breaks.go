@@ -30,6 +30,8 @@ const (
 	WhyStuck
 	WhyNotFound
 	WhyUnfollowed
+	// WhyNotSent: no event tells what the wait names any more (qits-5566).
+	WhyNotSent
 )
 
 // Broken is a broken wait: why, and the one line that says so.

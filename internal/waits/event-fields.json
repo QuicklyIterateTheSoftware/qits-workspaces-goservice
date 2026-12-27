@@ -49,25 +49,21 @@
     "On 2026-12-27 (qits-5450): qits-workspaces' own DeskWaitClosed subjectKind, subjectRef and subjectQualifiedId.",
     "On 2026-12-27 (qits-5566): an event that is sent no more is in \"unsent\", with what to do instead. A wait may not name it, though",
     "qits-events still keeps some that were sent before. A value of a field that no event carries any more is in \"unsentValues\": an",
-    "exact condition on it is refused, whatever recent events carry."
+    "exact condition on it is refused, whatever recent events carry.",
+    "On 2026-12-27 (qits-5566): qits-release-service's ReleaseRequestPhaseEnded, from its internal/events and golden master. Which",
+    "steps ReleaseRequestStepChanged is sent for depends on step and state together, so that rule is code: stepwaits.go."
   ],
   "unsent": {
     "AgentUsageRecorded": "What an agent used is summed up: GET /workspaces/api/agents/{id}/usage. To wait for the end of an agent's turn, name AgentActivityChanged.",
     "ProcessRunStepChanged": "The steps of a run are read: GET /orchestrator/api/runs/{id}?bodies=false. To wait for the end of a run, name ProcessRunChanged with its runId and status.",
-    "ReleaseRequestCheckoutChanged": "A checkout that is ready is no news for a wait: wait for the step that needs it with ReleaseRequestStepChanged, or for the request with ReleaseRequestStateChanged.",
+    "ReleaseRequestCheckoutChanged": "A checkout that is ready is no news for a wait: wait for the end of the build with ReleaseRequestPhaseEnded, or for the request with ReleaseRequestStateChanged.",
     "TargetUsageChanged": "The use of the nodes is read: qits targets usage."
   },
   "unsentValues": {
     "ReleaseRequestAutomationChanged": {
       "state": {
-        "values": ["DEFERRED", "NOT_APPLICABLE", "RUNNING", "SUPERSEDED", "WAITING"],
+        "values": ["DEFERRED", "NOT_APPLICABLE", "REQUESTED", "RUNNING", "SUPERSEDED", "WAITING"],
         "instead": "It is sent when an automation ended: name state=FRESH, state=COMMITTED or state=FAILED, each in a group (--when) of its own."
-      }
-    },
-    "ReleaseRequestStepChanged": {
-      "state": {
-        "values": ["ENDING", "LEASED", "STARTING"],
-        "instead": "To wait for the end of the step, name state=SUCCEEDED or state=FAILED, each in a group (--when) of its own. How it runs now is read: qits release-request steps."
       }
     },
     "TargetLeaseChanged": {
@@ -95,6 +91,9 @@
       "projectId": ["projectSlug=qits"],
       "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
       "repoId": ["repoName=qits-ci-service", "projectSlug=qits"]
+    },
+    "ReleaseRequestPhaseEnded": {
+      "projectId": ["projectSlug=qits"]
     },
     "ReleaseRequestSourceMoved": {
       "fromRequestId": ["fromQualifiedId=qits-ci-service-rr-12"],
@@ -171,6 +170,18 @@
       "releaseRequestQualifiedId": "scalar",
       "revision": "scalar",
       "threadId": "scalar"
+    },
+    "ReleaseRequestPhaseEnded": {
+      "changedAt": "scalar",
+      "generation": "scalar",
+      "phase": "scalar",
+      "projectSlug": "scalar",
+      "releaseRequestQualifiedId": "scalar",
+      "repoName": "scalar",
+      "sha": "scalar",
+      "state": "scalar",
+      "worktreeId": "scalar",
+      "worktreeKind": "scalar"
     },
     "ReleaseRequestStepChanged": {
       "attempt": "scalar",

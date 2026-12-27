@@ -196,8 +196,10 @@ func lookedUpTurn(w store.AgentWait, kind string, in place) string {
 // brokenTurn is the wake of a wait that broke. The hint says only what the
 // reason does not.
 func brokenTurn(w store.AgentWait, why Why, reason string) string {
-	hint := ""
+	hint, most := "", maxReasonShown
 	switch why {
+	case WhyNotSent:
+		most = maxBrokenReason // it says what to name instead
 	case WhyNotFound:
 		hint = " Check the id."
 	case WhyUnfollowed:
@@ -206,5 +208,5 @@ func brokenTurn(w store.AgentWait, why Why, reason string) string {
 		hint = " Fix and push."
 	}
 	return closedLine("Wait closed, it cannot be met any more: "+
-		strings.TrimSuffix(bounded(oneLine(reason), maxReasonShown), ".")+"."+hint, w)
+		strings.TrimSuffix(bounded(oneLine(reason), most), ".")+"."+hint, w)
 }

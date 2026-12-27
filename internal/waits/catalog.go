@@ -559,7 +559,8 @@ func resolves(node any, segs []string, op selection.Op) bool {
 var releasedTag = regexp.MustCompile(`^\d{4}\.\d{3,4}\.\d{1,6}$`)
 
 // UnfollowedRefusal is why a wait can never be announced because it names a
-// branch nothing follows; "" for every other event, path and branch.
+// branch nothing follows, or a step's state that is not sent (stepRefusal); ""
+// for every other event, path and branch.
 //
 // BranchDeliveryChanged follows only a request's named branches, never main,
 // release/*, maintenance/* or a tag. ReleaseRequestStateChanged never carries a
@@ -572,6 +573,8 @@ func UnfollowedRefusal(s selection.Selection) string {
 		return unfollowedDeliveryBranch(s)
 	case ReleaseRequestStateChanged:
 		return maintenanceBranchOnRequest(s)
+	case ReleaseRequestStepChanged:
+		return stepRefusal(s)
 	}
 	return ""
 }
