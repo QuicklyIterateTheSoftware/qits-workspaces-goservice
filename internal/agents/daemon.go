@@ -49,12 +49,15 @@ type StartRequest struct {
 	Env           map[string]string `json:"env"`
 	// Projects are the slugs of the other projects the agent needs a worktree in (held_items.go). A daemon
 	// that does not know the field ignores it.
-	Projects    []string `json:"projects,omitempty"`
-	Surface     string   `json:"surface,omitempty"`
-	Mode        string   `json:"mode"`
-	SessionID   *string  `json:"sessionId,omitempty"`
-	Restorable  bool     `json:"restorable,omitempty"`
-	Instruction *string  `json:"instruction,omitempty"`
+	Projects []string `json:"projects,omitempty"`
+	// Project is the slug of the project in whose checkout a refinement session starts (roomProject). A
+	// daemon that does not know the field starts it in the workspace's own.
+	Project     string  `json:"project,omitempty"`
+	Surface     string  `json:"surface,omitempty"`
+	Mode        string  `json:"mode"`
+	SessionID   *string `json:"sessionId,omitempty"`
+	Restorable  bool    `json:"restorable,omitempty"`
+	Instruction *string `json:"instruction,omitempty"`
 	// InstructionID makes Instruction a message with an id (message.go).
 	InstructionID *string `json:"instructionId,omitempty"`
 	// SessionName is what an ad-hoc agent's session is called (session_name.go).

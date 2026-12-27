@@ -333,6 +333,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		entityID, facts, blockSource = s.roomFacts(ctx, fresh)
 	}
 	var name *string
+	project := roomProject(fresh, entityID)
 	connected := s.daemonSeen(w.ID).connectedAt
 	if isAdhoc(fresh) {
 		name = s.workOutSessionName(ctx, fresh)
@@ -355,7 +356,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
-		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh)}
+		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh), Project: project}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
