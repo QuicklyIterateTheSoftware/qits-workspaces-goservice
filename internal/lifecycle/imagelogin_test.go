@@ -58,23 +58,23 @@ func passwords(puts []lt.Put) (out []string) {
 	return out
 }
 
-// A workspace starts on a node that never had its image: the preparation, the filling and the workspace each
-// send a login of their own, and so does each later start.
-func TestEachRequestHasItsOwnRegistryLogin(t *testing.T) {
+// A workspace starts on a node that never had its image: every request has a login. The preparation and the
+// filling share one, so that their pulls are joined; the workspace has its own, and so has each later start.
+func TestEachRequestHasARegistryLogin(t *testing.T) {
 	e := filled(t, lt.NodeLab)
 	end := withoutImage(e)
 	w := startedOnNodes(t, e)
 	first := slices.Concat(passwords(e.Nodes.PreparePuts()), passwords(e.Nodes.FillPuts()), passwords(e.Nodes.WorkspacePuts()))
-	if seen := slices.Compact(slices.Sorted(slices.Values(first))); len(first) != 3 || len(seen) != 3 || seen[0] == "" {
+	if len(first) != 3 || slices.Contains(first, "") || first[0] != first[1] || first[1] == first[2] {
 		t.Fatalf("the logins are %q", first)
 	}
 	e.Tokens.Snapshot(func(f *lt.Tokens) {
 		ref := "ws-" + lt.Itoa(w.ID)
-		if got := slices.Sorted(slices.Values(f.PullsFor)); !slices.Equal(got, []string{ref, ref + " filling", ref + " preparation"}) {
-			t.Fatalf("minted for %q", got)
+		if !slices.Equal(f.PullsFor, []string{ref + " preparation", ref}) {
+			t.Fatalf("minted for %q", f.PullsFor)
 		}
 		// The workspace's stays until it ends: its node may pull still.
-		if len(f.PullsDeleted) != 2 || slices.Contains(f.PullsDeleted, f.Pulls[2].ID) {
+		if !slices.Equal(f.PullsDeleted, []string{f.Pulls[0].ID}) {
 			t.Fatalf("deleted %v of %d", f.PullsDeleted, len(f.Pulls))
 		}
 	})
@@ -160,17 +160,56 @@ func TestAContainerWhoseRegistryLoginEndedIsRequestedAnew(t *testing.T) {
 	isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
 }
 
-// The time of a preparation begins once the node has the image.
-func TestAPullDoesNotCountForThePreparation(t *testing.T) {
-	e := onNodes(t, lt.NodeLab)
-	lifecycle.SetPause(e.Service, 10*time.Millisecond)
-	e.Service.Settings.PrepareTimeout = 300 * time.Millisecond
-	e.Nodes.PullsFor = 60
-	w := slot(t, e)
-	if _, err := e.Service.Start(ctx, w.ID); err != nil {
-		t.Fatal(err)
+// The login that both share stays until the later one has ended, whichever that is.
+func TestTheSharedLoginStaysWhileOneStillPulls(t *testing.T) {
+	for name, slow := range map[string]func(n *lt.NodesControl){
+		"the preparation": func(n *lt.NodesControl) { n.PullsFor = 100 },
+		"the filling":     func(n *lt.NodesControl) { n.FillPullsFor = 100 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			slow(e.Nodes)
+			w := slot(t, e)
+			started := make(chan error, 1)
+			go func() { _, err := e.Service.Start(ctx, w.ID); started <- err }()
+			eventually(t, "one of both has ended", func() bool {
+				ended := 0
+				e.Nodes.Snapshot(func(n *lt.NodesControl) { ended = len(n.GiveUps) })
+				return ended == 1
+			})
+			e.Tokens.Snapshot(func(f *lt.Tokens) {
+				if len(f.Pulls) != 1 || len(f.PullsDeleted) != 0 {
+					t.Errorf("%d logins, deleted %v", len(f.Pulls), f.PullsDeleted)
+				}
+			})
+			if err := <-started; err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the login is deleted", func() (gone bool) {
+				e.Tokens.Snapshot(func(f *lt.Tokens) { gone = slices.Contains(f.PullsDeleted, f.Pulls[0].ID) })
+				return gone
+			})
+		})
 	}
-	isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+}
+
+// The time of a preparation and of a filling begins once the node has the image.
+func TestAPullDoesNotCountForWhatFollows(t *testing.T) {
+	for name, set := range map[string]func(e *lt.Env){
+		"the preparation": func(e *lt.Env) { e.Service.Settings.PrepareTimeout, e.Nodes.PullsFor = 300*time.Millisecond, 60 },
+		"the filling":     func(e *lt.Env) { e.Service.Settings.FillTimeout, e.Nodes.FillPullsFor = 300*time.Millisecond, 60 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			lifecycle.SetPause(e.Service, 10*time.Millisecond)
+			set(e)
+			w := slot(t, e)
+			if _, err := e.Service.Start(ctx, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+		})
+	}
 }
 
 // jsonLog is the whole log, as the service's own handler writes it.

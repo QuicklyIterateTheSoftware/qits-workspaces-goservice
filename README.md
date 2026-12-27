@@ -122,7 +122,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
-| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. 10 minutes or more are refused at the start, as the container watch gives the container up then. |
+| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
@@ -360,10 +360,12 @@ is unchanged and stays the default.
   An ad-hoc workspace is never placed on a node, and its lease is kept here ("Ad-hoc agents").
 - **The registry login** (qits-5487, `internal/lifecycle/imagelogin.go`). A node that does not have the image pulls
   it with the login of the request, so each request has one: the preparation, the filling, the cleaning of ended
-  directories and the workspace. It is a token of its own for each, commissioned at qits-idp with the kind
-  `image-pull` and the subject `tok-image-pull-…`. qits-idp gives that kind no role, so it can pull, as every valid
-  token can, and not push. It lasts 30 minutes; that of a preparation, a filling or a cleaning is deleted when its
-  container has ended, and the commission reconcile deletes the others. It is in no log, table, event or answer.
+  directories and the workspace. It is a new token, commissioned at qits-idp with the kind `image-pull` and the
+  subject `tok-image-pull-…`; the preparation and the filling of one start share one, so that nodes-control pulls once
+  for both. qits-idp gives that kind no role, so it can pull and not push. As every valid token it reads the whole
+  registry and what else is open to any caller. It lasts 30 minutes; that of a preparation, a filling or a cleaning
+  is deleted when its containers have ended, and the commission reconcile deletes the others. A node has 9 minutes
+  to pull the image; a start whose pull takes longer fails. It is in no log, table, event or answer.
   When none can be had within 5 seconds the request goes without, with a WARN: the node may have the image.
   nodes-control keeps the login, sealed for the node, and uses it again when it starts a container by the old
   request (`gone`, or a node that was away). When the image is gone by then too, that pull is refused; the row then

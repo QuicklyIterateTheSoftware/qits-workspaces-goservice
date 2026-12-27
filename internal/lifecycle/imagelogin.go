@@ -9,9 +9,10 @@ import (
 )
 
 // The registry login of a container request (qits-5487): a node that does not have the image pulls it with
-// that. It is a token of its own for each request, of a kind that qits-idp gives no role: the registry lets
+// that. It is a new token, of a kind that qits-idp gives no role: the registry lets
 // every valid token pull and none without qits:ci-run push. nodes-control seals it for the node, and nothing
-// here keeps, logs or shows it.
+// here keeps, logs or shows it. The preparation and the filling of one start share one: nodes-control joins the
+// pulls of an image only when their logins are equal.
 
 const (
 	// imagePullKind is the context kind of such a token at qits-idp.
@@ -27,21 +28,21 @@ const (
 	notPulled = "could not be pulled"
 )
 
-// withImageLogin puts a new login on the request. forget deletes it, once nothing pulls with it any more.
-func (s *Service) withImageLogin(ctx context.Context, req *nodescontrol.Request) (forget func()) {
-	if !strings.HasPrefix(req.Image, workspaceImage(s.Settings.Domain, "")) {
-		return func() {} // no other registry gets a token of this platform
+// imageLogin is a new login for the containers of image that reference names, nil when there is none. forget
+// deletes it, once nothing pulls with it any more.
+func (s *Service) imageLogin(ctx context.Context, reference, node, image string) (login *nodescontrol.RegistryLogin, forget func()) {
+	if !strings.HasPrefix(image, workspaceImage(s.Settings.Domain, "")) {
+		return nil, func() {} // no other registry gets a token of this platform
 	}
 	short, cancel := context.WithTimeout(ctx, imageLoginWithin)
 	defer cancel()
-	tok, err := s.Tokens.CommissionImagePull(short, req.Reference)
+	tok, err := s.Tokens.CommissionImagePull(short, reference)
 	if err != nil {
 		s.log().Warn("no registry login could be had; the container is requested without, and starts only where the image is already",
-			"reference", req.Reference, "node", req.Node, "image", req.Image, "error", err)
-		return func() {}
+			"reference", reference, "node", node, "image", image, "error", err)
+		return nil, func() {}
 	}
-	req.RegistryLogin = &nodescontrol.RegistryLogin{Username: imagePullUser, Password: tok.Value}
-	return func() {
+	return &nodescontrol.RegistryLogin{Username: imagePullUser, Password: tok.Value}, func() {
 		bg, done := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
 		defer done()
 		s.Tokens.Delete(bg, tok.ID)

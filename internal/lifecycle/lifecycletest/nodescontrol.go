@@ -68,8 +68,9 @@ type NodesControl struct {
 	// ImageMissing: no node has the image, so a container starts only with a registry login that Pulls takes.
 	ImageMissing bool
 	Pulls        func(login nodescontrol.RegistryLogin) bool
-	// PullsFor is how many reads show a preparation container pulling before it ends.
-	PullsFor int
+	// PullsFor is how many reads show a preparation container pulling before it ends, FillPullsFor a
+	// filling one.
+	PullsFor, FillPullsFor int
 	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
 	// fake's lock: a test holds starts there until they have all come.
 	BeforePrepare func()
@@ -113,6 +114,10 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			seen := c.c
 			if n.PullsFor > 0 && strings.HasSuffix(c.req.Reference, " preparation") {
 				n.PullsFor--
+				seen.State, seen.ExitCode = nodescontrol.StatePulling, nil
+			}
+			if n.FillPullsFor > 0 && isFilling(c.req) {
+				n.FillPullsFor--
 				seen.State, seen.ExitCode = nodescontrol.StatePulling, nil
 			}
 			answer(w, 200, seen)
