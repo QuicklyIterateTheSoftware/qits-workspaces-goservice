@@ -45,6 +45,15 @@ func waitsToStart(w store.Workspace) bool {
 	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Adhoc && w.LeaseID == nil && w.QueuedAt != nil && !live(w.RuntimeStatus)
 }
 
+// waitingText begins what a row says whose start was not refused yet.
+const waitingText = "waiting to start"
+
+// WaitIsRefused tells whether the waiting start of the row was tried and refused: it goes on waiting, for as
+// long as no node takes it.
+func WaitIsRefused(w store.Workspace) bool {
+	return waitsToStart(w) && w.CommissionedTokenID == nil && w.RuntimeError != nil && !strings.HasPrefix(*w.RuntimeError, waitingText)
+}
+
 // setWaiting makes a start of the row wait, from now unless it waits already.
 func (s *Service) setWaiting(w *store.Workspace, since *time.Time, why string) {
 	if since == nil {
@@ -57,9 +66,9 @@ func (s *Service) setWaiting(w *store.Workspace, since *time.Time, why string) {
 // waitingFor is what a row says that waits for its old container on node, "" when that is not known.
 func waitingFor(node string) string {
 	if node == "" {
-		return "waiting to start"
+		return waitingText
 	}
-	return "waiting to start: its old container on node " + node + " is still ending"
+	return waitingText + ": its old container on node " + node + " is still ending"
 }
 
 // oldContainer is a container of the row that was given up and may still run, nil when there is none.

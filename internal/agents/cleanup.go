@@ -619,7 +619,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 	}
 	kept := map[int64]bool{}
 	for _, a := range queued {
-		if own := s.ownFailedSlot(ctx, a); own != nil {
+		if own, givenUp := s.ownFailedSlot(ctx, a); own != nil && givenUp == "" {
 			kept[own.ID] = true
 		}
 	}

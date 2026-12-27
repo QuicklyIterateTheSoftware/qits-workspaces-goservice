@@ -33,12 +33,13 @@ func TestProvisionFailures(t *testing.T) {
 		slot   int64
 		want   string
 	}{{nil, false, 7, "7"}, {ptr("5"), true, 7, "5,7"}, {ptr("5"), false, 7, "7"},
+		{ptr("5,7,7"), false, 7, "7,7,7"}, {ptr("7,5"), false, 7, "7"},
 		{ptr("1,2,3,4,5,6,7,8,9,10"), true, 11, "2,3,4,5,6,7,8,9,10,11"}} {
 		if got := failureSlots(c.before, c.same, c.slot); got != c.want {
 			t.Errorf("slots %v %v %d = %q", c.before, c.same, c.slot, got)
 		}
 	}
-	if describeSlots("5,7") != "workspace 5, workspace 7" {
+	if describeSlots("5,7", 9) != "workspace 5, workspace 7" || describeSlots("5,7", 1) != "workspace 7" {
 		t.Error("describeSlots")
 	}
 	for e, want := range map[string]bool{

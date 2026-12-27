@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -199,4 +200,83 @@ func TestAFailedWorkspaceIsStartedAgainInPlace(t *testing.T) {
 	if got := row(t, e, w.ID); str(got.Node) != lt.NodeLab || got.QueuedAt != nil {
 		t.Fatalf("not left on its node: %+v", got)
 	}
+}
+
+// A container that ends by itself before the workspace is up is a failed start (qits-5440): the agents
+// start a FAILED workspace again with a pause and a limit, a STOPPED one at once.
+func TestAContainerThatEndsBeforeTheWorkspaceIsUpFailsTheStart(t *testing.T) {
+	code := 3
+	const why = "the container exited with code 3 before the workspace was up"
+	failed := func(t *testing.T, e *lt.Env, id int64) {
+		t.Helper()
+		if got := row(t, e, id); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != why || got.CommissionedTokenID != nil {
+			t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+		}
+		if p := event(t, e, "WorkspaceFailed"); len(p) == 0 {
+			t.Fatal("no WorkspaceFailed")
+		}
+		e.Agents.Read(func(a *lt.Agents) {
+			if len(a.Stopped) != 0 || a.Kicks == 0 && len(a.Unqueues) == 0 {
+				t.Fatalf("agents: %+v", a)
+			}
+		})
+	}
+	t.Run("on a node", func(t *testing.T) {
+		e := onNodes(t, lt.NodeLab)
+		w := slot(t, e)
+		if _, err := e.Service.Start(ctx, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		id := row(t, e, w.ID).ContainerID.String()
+		e.Nodes.Set(id, func(c *nodescontrol.Container) { c.State, c.ExitCode = nodescontrol.StateExited, &code })
+		e.Service.ReconcileContainers(ctx)
+		failed(t, e, w.ID)
+	})
+	t.Run("on a lease", func(t *testing.T) {
+		e := lt.New(t, "")
+		w := slot(t, e)
+		if _, err := e.Service.Start(ctx, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		l := e.System.Last()
+		e.System.Set(l.ID, leases.StateExited, func(l *leases.Lease) { l.ExitCode = &code })
+		e.Service.ReconcileLeases(ctx)
+		failed(t, e, w.ID)
+	})
+	t.Run("stopped by a person", func(t *testing.T) {
+		e := onNodes(t, lt.NodeLab)
+		w := slot(t, e)
+		if _, err := e.Service.Start(ctx, w.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		e.Service.ReconcileContainers(ctx)
+		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.RuntimeError != nil {
+			t.Fatalf("row: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+		}
+	})
+}
+
+// A start in place that a redeploy cut short waits on its row. The agents leave the workspace once its
+// node refused it, and not before it was tried (qits-5440).
+func TestAStartCutShortSaysWhenItsNodeRefusesIt(t *testing.T) {
+	e := onNodes(t, "*")
+	w := startedOnNodes(t, e)
+	if err := e.Service.Stop(ctx, w.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	r, now := row(t, e, w.ID), time.Now().UTC()
+	why := "waiting to start: qits-workspaces was stopped during the start; it is tried again by itself"
+	r.QueuedAt, r.RuntimeError = &now, &why
+	if _, err := q(e).UpdateWorkspace(ctx, r.UpdateParams()); err != nil {
+		t.Fatal(err)
+	}
+	if lifecycle.WaitIsRefused(row(t, e, w.ID)) {
+		t.Fatal("refused before it was tried")
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[*r.Node] = true })
+	e.Service.StartWaiting(ctx)
+	eventually(t, "the refusal", func() bool { return lifecycle.WaitIsRefused(row(t, e, w.ID)) })
 }

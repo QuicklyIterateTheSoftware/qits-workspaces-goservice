@@ -224,6 +224,8 @@ type Service struct {
 	// inPlace is how often a FAILED slot was started again in place since its failure was counted. A
 	// daemon that connects clears slotStarts but not this: its provision may fail before a pass sees it.
 	inPlace map[int64]int
+	// gaveUp is the workspace a QUEUED agent does not get again, until it is placed in another one.
+	gaveUp map[uuid.UUID]int64
 }
 
 type backoff struct {
@@ -248,8 +250,9 @@ type pendingPush struct {
 const (
 	requeueBackoff    = time.Minute
 	requeueBackoffMax = 30 * time.Minute
-	reuseFailuresMax  = 3
-	reuseAsksMax      = 3
+	// failuresInOne failures in a row in one workspace, whatever their causes, lead to another one: the
+	// first and that of the one start in place after it (qits-5440).
+	failuresInOne     = 2
 	orphanSlotGrace   = 2 * time.Minute
 	pushRetryLimit    = time.Hour
 	provisionFailedBy = "qits-workspaces"
@@ -301,6 +304,7 @@ func New(s *Service) *Service {
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}
 	s.inPlace = map[int64]int{}
+	s.gaveUp = map[uuid.UUID]int64{}
 	return s
 }
 

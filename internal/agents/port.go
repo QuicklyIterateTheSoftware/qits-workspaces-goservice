@@ -19,8 +19,8 @@ type port struct{ s *Service }
 
 func (p port) Kick() { p.s.Kick() }
 
-func (p port) ContainerStopped(ctx context.Context, rowID int64, repositoryID, _, reason string) {
-	p.s.containerStopped(ctx, rowID, repositoryID, reason)
+func (p port) ContainerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string) {
+	p.s.containerStopped(ctx, rowID, repositoryID, by, reason)
 }
 
 // Deliver hands the platform's text (the OOM notice) to an agent as a turn.

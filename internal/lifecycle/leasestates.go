@@ -129,6 +129,23 @@ func live(status string) bool {
 	return status == apigen.WorkspaceRuntimeStatusQueued.String() || status == apigen.WorkspaceRuntimeStatusProvisioning.String() || status == apigen.WorkspaceRuntimeStatusRunning.String()
 }
 
+// starting: a start of the row is under way, and its workspace did not run yet.
+func starting(status string) bool {
+	return live(status) && status != apigen.WorkspaceRuntimeStatusRunning.String()
+}
+
+// beforeItRan ends the runtime error of a row whose container exited by itself while it was starting. That
+// is a failed start, not a stop (qits-5440): the row is FAILED, so its agents start it again as after any
+// failure, with a pause and a limit. An ad-hoc workspace is STOPPED as before.
+const beforeItRan = " before the workspace was up"
+
+func exitedText(code *int) string {
+	if code == nil {
+		return "the container exited"
+	}
+	return fmt.Sprintf("the container exited with code %d", *code)
+}
+
 func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 	was, errBefore, targetBefore, oomBefore := row.RuntimeStatus, deref(row.RuntimeError), row.TargetID, row.OomKills
 	isLive := live(was)
@@ -197,6 +214,10 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 			row.QueuedAt = nil
 			a.follow = followStopped
+			if !row.Adhoc && starting(was) {
+				row.RuntimeStatus, row.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), truncated(exitedText(l.ExitCode)+beforeItRan)
+				a.follow = followFailed
+			}
 		}
 	case leases.StateFailed:
 		a.token = clearToken(&row)
@@ -683,10 +704,7 @@ func endReason(row store.Workspace, l leases.Lease) string {
 
 func stopReason(l leases.Lease) string {
 	if l.State == leases.StateExited {
-		if l.ExitCode != nil {
-			return fmt.Sprintf("the container exited with code %d", *l.ExitCode)
-		}
-		return "the container exited"
+		return exitedText(l.ExitCode)
 	}
 	if d := strings.TrimSpace(l.Detail); d != "" {
 		return truncate(d)

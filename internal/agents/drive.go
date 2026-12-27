@@ -126,8 +126,10 @@ func (s *Service) requeueGone(ctx context.Context, a store.AgentWorktree) {
 }
 
 // requeueFromFailed: the agent's slot never came up and holds none of its
-// work (qits-1233); it is queued for another, or, at the limit of failures
-// of one cause in a row, STOPPED with its item blocked (qits-3007).
+// work (qits-1233); it is queued to start it again in place or for another, or,
+// at the limit of failures of one cause in a row, STOPPED with its item blocked
+// (qits-3007). It counts the failure of an agent that is placed there, and of one
+// that is QUEUED to start over there (qits-5440).
 func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	why := "it failed to start"
 	if w.RuntimeError != nil && strings.TrimSpace(*w.RuntimeError) != "" {
@@ -141,8 +143,13 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 	var written store.AgentWorktree
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
-		if err != nil || !found || !sameInt(row.WorkspaceID, &w.ID) {
+		if err != nil || !found {
 			return err
+		}
+		id, ok := lastSlot(row.ProvisionFailureSlots)
+		queued := ok && id == w.ID && row.State == apigen.AgentStateActive.String() && row.RunState == apigen.AgentRunStateQueued.String()
+		if !queued && !sameInt(row.WorkspaceID, &w.ID) {
+			return nil
 		}
 		times = nextFailure(row.ProvisionFailures, row.ProvisionFailureCause, cause)
 		slots = failureSlots(row.ProvisionFailureSlots, times > 1, w.ID)
@@ -153,7 +160,9 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 			row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		} else {
 			row.RunState = apigen.AgentRunStateQueued.String()
-			row.QueuedAt = ptr(s.now())
+			if !queued {
+				row.QueuedAt = ptr(s.now())
+			}
 			if alwaysPlaced(row) && limit > 0 && times >= limit {
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 			} else {
@@ -188,27 +197,34 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 	}
 	s.mu.Unlock()
 	detail := "Workspace " + itoa(w.ID) + " did not come up (" + why
-	if isProject(a) || !isStanding(a) && s.keptFor(written, w) {
-		detail += "); the agent is queued to start it again in place, keeping its partial clone"
-	} else {
+	givenUp := ""
+	if !alwaysPlaced(a) {
+		givenUp = s.whyGivenUp(ctx, written, w)
+	}
+	switch {
+	case isStanding(a):
 		detail += "); the agent is queued for another workspace"
+	case givenUp != "":
+		s.noteGivenUp(a, w, givenUp)
+		detail += "); the agent is queued for another workspace, since " + givenUp
+	default:
+		detail += "); the agent is queued to start it again in place, keeping its partial clone"
 	}
 	if next.times > 1 {
 		detail += ", not before " + instant(next.notBefore) + " (failure " + itoa(int64(next.times)) + " in a row)"
 	}
 	detail += "."
-	s.announce(ctx, EventRequeued, now, a.Repository().Key(), a.Item(), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(a.RepositoryID), Reason: RequeuedWorkspaceFailed, Detail: detail})
-	s.recordRefusal(ctx, w.ID, a, detail)
+	s.sayRequeued(ctx, a, w, detail)
 }
 
 func (s *Service) stopForProvisionFailures(ctx context.Context, a store.AgentWorktree, w store.Workspace, why string, times int32, slots string, now time.Time) {
 	s.mu.Lock()
 	delete(s.requeued, a.ID)
+	delete(s.gaveUp, a.ID)
 	delete(s.pendingSince, a.ID)
 	s.mu.Unlock()
 	reason := "Its workspace did not come up " + itoa(int64(times)) + " times in a row with the same cause (" + why +
-		"); slots tried: " + describeSlots(slots) + ". The agent is stopped rather than queued for another workspace: " +
+		"); slots tried: " + describeSlots(slots, times) + ". The agent is stopped rather than queued for another workspace: " +
 		"fix the cause, then restart the agent or dispatch the item again."
 	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
 	s.audit(a, "stopped", provisionFailedBy, a.RunState, apigen.AgentRunStateStopped.String())
@@ -581,8 +597,10 @@ func (s *Service) askSlotStart(rowID int64) bool {
 // RUNNING and are forgotten as started (qits-2265). A work agent waits there,
 // lease-less, until a turn restarts its slot; a standing or a project agent's
 // slot is restarted by the scheduler, which resumes its session (qits-4213,
-// qits-4237).
-func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, reason string) {
+// qits-4237). The pause before the next start ends when somebody stopped it. One
+// that ended by itself keeps the pause it has: its daemon ended that when it
+// connected, so only a workspace that never came up has one (qits-5440).
+func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string) {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
 		s.log().Warn("could not forget the agents of a stopped workspace", "workspace", rowID, "error", err)
@@ -601,9 +619,11 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn restarts it", "agent", a.ID, "workspace", rowID,
 			"standing", alwaysPlaced(a), "reason", reason)
 	}
-	s.mu.Lock()
-	delete(s.slotStarts, rowID)
-	s.mu.Unlock()
+	if by != "" {
+		s.mu.Lock()
+		delete(s.slotStarts, rowID)
+		s.mu.Unlock()
+	}
 	if forgot {
 		s.changed(repositoryID, &rowID, TopicAgents)
 	}

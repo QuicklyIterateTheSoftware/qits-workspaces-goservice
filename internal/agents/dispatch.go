@@ -998,6 +998,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	delete(s.started, id)
 	delete(s.pendingSince, id)
 	delete(s.requeued, id)
+	delete(s.gaveUp, id)
 	delete(s.lastSkip, id)
 	delete(s.told, id)
 	delete(s.labelled, id)

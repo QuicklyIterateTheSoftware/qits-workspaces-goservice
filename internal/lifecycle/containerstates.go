@@ -19,7 +19,7 @@ import (
 // ReconcileLeases compares the rows with their leases. A state moves its row as a lease's would:
 //
 //	running    the row runs (after its daemon dialed home, for a start of this process)
-//	exited     STOPPED, as a lease's EXITED; stopped too
+//	exited     STOPPED, as a lease's EXITED; stopped too. By itself before the row ran: FAILED (beforeItRan)
 //	failed     FAILED, with nodes-control's problem
 //	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED
 //	node-away  left alone, the row says "node away"
@@ -149,6 +149,10 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			clearRecreate(&row)
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 			a.follow = followStopped
+			if c.State == nodescontrol.StateExited && c.Wanted == "running" && !row.Adhoc && starting(was) {
+				row.RuntimeStatus, row.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), truncated(exitedText(c.ExitCode)+beforeItRan)
+				a.follow = followFailed
+			}
 		} else if late {
 			a.token = clearToken(&row)
 		}
@@ -247,10 +251,7 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	case followStopped:
 		why := "the container stopped"
 		if c.State == nodescontrol.StateExited {
-			why = "the container exited"
-			if c.ExitCode != nil {
-				why = fmt.Sprintf("the container exited with code %d", *c.ExitCode)
-			}
+			why = exitedText(c.ExitCode)
 		}
 		s.abandonStart(row.ID, upperFirst(why)+".", true)
 		s.containerStopped(ctx, row.ID, row.Repository().Key(), "", why)

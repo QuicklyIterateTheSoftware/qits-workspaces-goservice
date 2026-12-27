@@ -273,12 +273,22 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   stays so. For `QITS_WORKSPACES_LATE_DAEMON_GRACE` the agents stay there and do not start it again, unless
   the container is seen ended; a person's start is served at once. An ad-hoc workspace is not taken over.
 - **A work agent whose workspace failed before the agent started there** (qits-3002, qits-5440) is queued, and
-  the scheduler starts the same workspace again, which keeps its volume and the partial clone in it. The agent
-  gets another workspace instead when the error reads as a corrupt clone, when the workspace stayed FAILED over
-  three starts, when its node refuses it (full or away: the volume is on that node alone), and after
-  `QITS_WORKSPACES_AGENT_PROVISION_FAILURE_LIMIT` failures in a row of any cause. That many of one cause stop the
-  agent and block its item. An agent never joins a workspace where another live agent, a stopped one too, has
-  the same wrapper branch checked out: it gets a workspace of its own and waits for nobody.
+  the scheduler starts the same workspace once more, which keeps its volume and the partial clone in it. When that
+  fails as well, of whatever cause, the agent gets another workspace, where the same holds.
+  `QITS_WORKSPACES_AGENT_PROVISION_FAILURE_LIMIT` (3) failures of one cause in a row stop the agent and block its
+  item: so it tries workspace 1, 1, 2 and stops. From the second failure in a row on it pauses, 1 minute and then
+  twice as long each time, up to 30 minutes.
+  - It gets another workspace at once when the error reads as a damaged clone, when the workspace's node refuses it
+    (full, away or removed: the volume is on that node alone), and when another agent works there. No workspace
+    where one of its last failures was is chosen for it again. The log, the agent's `startRefusal` and an
+    `AgentRequeued` say why a workspace was given up.
+  - The failures are on the agent's row; the pauses, and that a start in place was asked for, are in memory. After
+    a restart of the service the next start comes without a pause, and one start in place may be made again.
+  - An agent never joins a workspace where another live agent, a stopped one too, has the same wrapper branch
+    checked out: it gets a workspace of its own and waits for nobody.
+- **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
+  STOPPED: a failed start, with its pause and limits. One that exits later, or that somebody stops, is STOPPED.
+  An ad-hoc workspace is STOPPED in either case.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
   work, and while an agent is in a turn or has background work running (`AGENT_BUSY`; the message says
@@ -394,8 +404,8 @@ is unchanged and stays the default.
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
   refused at once.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
-  running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED, failed
-  FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
+  running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED (exited
+  before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
   that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
   STOPPED without it. The answer shows `home` and `node`.

@@ -40,10 +40,12 @@ func nextFailure(before int32, beforeCause *string, cause string) int32 {
 	return 1
 }
 
+// failureSlots is before with slot after it: the workspaces of the failures of one cause in a row. The
+// failures in slot itself stay when the cause is another one, so that failuresIn counts them all.
 func failureSlots(before *string, sameCause bool, slot int64) string {
-	var kept []string
-	if sameCause && before != nil && strings.TrimSpace(*before) != "" {
-		kept = strings.Split(*before, ",")
+	kept := slotsIn(before)
+	if !sameCause {
+		kept = kept[len(kept)-failuresIn(before, slot):]
 	}
 	kept = append(kept, itoa(slot))
 	if len(kept) > slotsKept {
@@ -52,12 +54,30 @@ func failureSlots(before *string, sameCause bool, slot int64) string {
 	return strings.Join(kept, ",")
 }
 
-func describeSlots(slots string) string {
-	if strings.TrimSpace(slots) == "" {
+func slotsIn(slots *string) []string {
+	if slots == nil || strings.TrimSpace(*slots) == "" {
+		return nil
+	}
+	return strings.Split(*slots, ",")
+}
+
+// failuresIn is how many of the last failures in a row were in slot.
+func failuresIn(slots *string, slot int64) (n int) {
+	all := slotsIn(slots)
+	for n < len(all) && strings.TrimSpace(all[len(all)-1-n]) == itoa(slot) {
+		n++
+	}
+	return n
+}
+
+// describeSlots names the workspaces of the last times failures.
+func describeSlots(slots string, times int32) string {
+	all := slotsIn(&slots)
+	if len(all) == 0 {
 		return "none recorded"
 	}
 	var out []string
-	for _, s := range strings.Split(slots, ",") {
+	for _, s := range all[max(0, len(all)-int(times)):] {
 		out = append(out, "workspace "+strings.TrimSpace(s))
 	}
 	return strings.Join(out, ", ")
@@ -80,10 +100,10 @@ func discardsVolume(runtimeError *string) bool {
 }
 
 func lastSlot(slots *string) (int64, bool) {
-	if slots == nil || strings.TrimSpace(*slots) == "" {
+	all := slotsIn(slots)
+	if len(all) == 0 {
 		return 0, false
 	}
-	all := strings.Split(*slots, ",")
 	n, err := strconv.ParseInt(strings.TrimSpace(all[len(all)-1]), 10, 64)
 	return n, err == nil
 }
