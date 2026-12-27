@@ -138,6 +138,12 @@ limit 1;
 -- Every ACTIVE workspace: each is a slot.
 select * from workspace where status = 'ACTIVE' order by id;
 
+-- name: ListActiveWorkspacesOfProject :many
+-- The ACTIVE workspaces of a project's repositories, by its slug; an empty one is every project (qits-5418).
+select * from workspace
+where status = 'ACTIVE' and (@project::text = '' or repository_project = @project::text)
+order by id;
+
 -- name: ListWorkspacesByRepository :many
 -- Every row of a repository, ACTIVE and resolved, newest first: the history.
 select * from workspace

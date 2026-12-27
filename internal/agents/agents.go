@@ -226,6 +226,10 @@ type Service struct {
 	inPlace map[int64]int
 	// gaveUp is the workspace a QUEUED agent does not get again, until it is placed in another one.
 	gaveUp map[uuid.UUID]int64
+	// firstStarts are the asks to start a workspace for an agent that never ran, until it runs or is placed
+	// again. A daemon that connects clears slotStarts but not this: the workspace may stop again before the
+	// agent started there.
+	firstStarts map[uuid.UUID]backoff
 }
 
 type backoff struct {
@@ -305,6 +309,7 @@ func New(s *Service) *Service {
 	s.recreateWaits = map[int64]string{}
 	s.inPlace = map[int64]int{}
 	s.gaveUp = map[uuid.UUID]int64{}
+	s.firstStarts = map[uuid.UUID]backoff{}
 	return s
 }
 
@@ -447,6 +452,19 @@ func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
 		return a.CommandID != nil
 	}
 	return *a.StartedWorkspaceID == rowID
+}
+
+// neverRan: no daemon was ever seen to take a start of the agent, here or in another workspace. A start whose
+// answer could not be read counts as one that ran.
+func neverRan(a store.AgentWorktree) bool {
+	return a.StartedWorkspaceID == nil && a.CommandID == nil && a.StartedAt == nil && nonBlank(a.SessionID) == nil
+}
+
+// awaitsFirstStart: an ACTIVE work agent placed in a workspace that never ran, and has nothing to hear there
+// (qits-5463). Its workspace is started for it, but not once its item is closed.
+func awaitsFirstStart(a store.AgentWorktree) bool {
+	return a.State == apigen.AgentStateActive.String() && a.RunState == apigen.AgentRunStateRunning.String() && a.WorkspaceID != nil &&
+		!isAdhoc(a) && !alwaysPlaced(a) && a.PendingText == nil && !isClosed(a.EntityStatus) && neverRan(a)
 }
 
 func unplaced(a *store.AgentWorktree) {

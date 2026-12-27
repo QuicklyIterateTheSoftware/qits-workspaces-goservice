@@ -25,6 +25,11 @@ daemon's sockets and the proxies are in `internal/server`.
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 (done; see "Branches, reads and event streams") |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
 
+`GET /workspaces/api/workspaces` without `repositoryId` lists the ACTIVE workspaces of every repository,
+`?project=<slug or name>` those of one project (qits-5418). It is one read of the rows, which carry the names of
+their repository and project; the git host is not asked, so `repositoryMainBranch` is null there. Whoever
+may read the list of one repository may read it: that list never looked at the caller's project.
+
 A route checks the caller first: no or an invalid bearer is 401, a token without one of the route's
 roles 403, and the idp out of reach 503. An operation then answers.
 
@@ -286,6 +291,18 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     a restart of the service the next start comes without a pause, and one start in place may be made again.
   - An agent never joins a workspace where another live agent, a stopped one too, has the same wrapper branch
     checked out: it gets a workspace of its own and waits for nobody.
+- **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
+  - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
+    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn, a restart or another dispatch.
+  - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
+    neither `started_workspace_id`, `command_id`, `session_id` nor `started_at`; its phase is PROVISIONING, with the
+    workspace's error as detail. The start is asked for as for a turn, so capacity, placement and the limits on
+    failed starts hold. Until it runs, the asks pause 1 minute and then twice as long each time, up to 30 minutes, also
+    when the workspace came up and stopped again before the agent started. No start while a user or another agent
+    holds its item by id, and none while the lifecycle starts the workspace by itself.
+  - *Somebody stops the workspace* (`stop-container`) of such an agent: the agent is STOPPED with it, and its
+    `startRefusal` says who did it. A restart, a person's turn or another dispatch starts both. Every other agent
+    stays as it is, and `delete-container` and a recreate stop no agent.
 - **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
   STOPPED: a failed start, with its pause and limits. One that exits later, or that somebody stops, is STOPPED.
   An ad-hoc workspace is STOPPED in either case.
@@ -763,6 +780,11 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
   ticket of that project). Without the claim `project` (qits-5427) the caller is the active standing agent
   whose credential it is, its waits are stored for the project of its row, and the item may be of any
   project, also in the agent's own API above. At most 8 open waits per agent and item. Cancel answers 204.
+
+Every view of a wait names the project of its subject, `subjectProjectSlug` (qits-5418): another than
+the holder's when the wait is on something of another project. The subject's lookup writes it
+(`applyResolution`), so it is null until the first one, for `OTHER` and `TIMER`, and for a branch of
+several projects that the wait narrows to none.
 
 `/workspaces/api/waits` (qits-4517) is these APIs as one, for the `qits wait` commands. The holder
 is `agent` or `desk` (in the body of the `POST`, a query parameter elsewhere), else the one the

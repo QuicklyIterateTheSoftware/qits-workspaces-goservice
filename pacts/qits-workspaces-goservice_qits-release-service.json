@@ -901,6 +901,7 @@
             "step": {
               "expectedSeconds": 300,
               "id": 322,
+              "projectSlug": "contract",
               "queuedAt": "2026-01-01T00:00:00Z",
               "state": "LEASED"
             }
@@ -928,6 +929,14 @@
               "matchers": [
                 {
                   "match": "number"
+                }
+              ]
+            },
+            "$.step.projectSlug": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -1089,6 +1098,7 @@
         "body": {
           "content": {
             "request": {
+              "projectSlug": "contract",
               "qualifiedId": "csa-rr-1",
               "state": "FOLDED",
               "updatedAt": "2026-01-01T00:00:00Z"
@@ -1104,6 +1114,14 @@
         },
         "matchingRules": {
           "body": {
+            "$.request.projectSlug": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.request.qualifiedId": {
               "combine": "AND",
               "matchers": [

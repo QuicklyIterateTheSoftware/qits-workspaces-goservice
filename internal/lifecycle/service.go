@@ -281,6 +281,26 @@ func (s *Service) List(ctx context.Context, repositoryID string) ([]Workspace, e
 	return out, nil
 }
 
+// ListAll is the ACTIVE workspaces of every repository, or of those of the project with this slug
+// (qits-5418). The repositories are named as the rows name them, and none is asked for at the git host,
+// so their main branches are left out.
+func (s *Service) ListAll(ctx context.Context, project string) ([]Workspace, error) {
+	rows, err := s.q.ListActiveWorkspacesOfProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	latest, err := s.latestDaemon(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Workspace, 0, len(rows))
+	for _, row := range rows {
+		named := row.Repository()
+		out = append(out, s.dto(row, Repository{ID: named.RepositoryID, Name: named.RepositoryName, ProjectSlug: named.RepositoryProject}, latest))
+	}
+	return out, nil
+}
+
 // Get is one ACTIVE workspace (getWorkspace).
 func (s *Service) Get(ctx context.Context, id int64) (Workspace, error) {
 	row, err := s.requireActive(ctx, id)
@@ -301,8 +321,9 @@ func (s *Service) Get(ctx context.Context, id int64) (Workspace, error) {
 
 func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) Workspace {
 	w := Workspace{
-		ID: row.ID, WorkspaceID: row.WorkspaceID, RepositoryMainBranch: nullable(repo.MainBranch),
-		Status: enum.Of(apigen.ParseWorkspaceStatus, row.Status), RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, row.RuntimeStatus), RuntimeError: row.RuntimeError,
+		ID: row.ID, WorkspaceID: row.WorkspaceID, Repository: nullable(repo.Name), ProjectSlug: nullable(repo.ProjectSlug),
+		RepositoryMainBranch: nullable(repo.MainBranch),
+		Status:               enum.Of(apigen.ParseWorkspaceStatus, row.Status), RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, row.RuntimeStatus), RuntimeError: row.RuntimeError,
 		Preamble: row.Preamble, Result: row.Result, CreatedAt: row.CreatedAt.UTC(), ResolvedAt: row.ResolvedAt,
 		Placement: apigen.WorkspacePlacementTarget, LeaseID: idText(row.LeaseID),
 		TargetName: s.logins.targetName(row.TargetID), AgentConfigurationError: enum.Or(row.AgentConfigurationError),

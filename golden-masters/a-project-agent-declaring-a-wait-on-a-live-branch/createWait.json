@@ -63,6 +63,7 @@
   "subjectKind": "BRANCH",
   "subjectRef": "ticket/qits-123",
   "subjectQualifiedId": null,
+  "subjectProjectSlug": null,
   "targetStates": [
     "LIVE",
     "FAILED",

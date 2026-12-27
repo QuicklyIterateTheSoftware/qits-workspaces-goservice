@@ -239,6 +239,8 @@ var stateSetups = map[string]stateSetup{
 	}),
 	"a-project-with-workspace-slots-hosting-agents": seed(slotsHostingAgents),
 	"a-workspace-slot-hosting-agents":               seed(slotsHostingAgents),
+	"agents-of-two-projects-waiting":                seed(agentsOfTwoProjectsWaiting),
+	"workspaces-of-two-projects":                    seed(workspacesOfTwoProjects),
 	"an-agent-whose-workspace-is-starting": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusProvisioning.String(), leased: true})
 		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
@@ -559,7 +561,7 @@ type agentWait struct {
 	stateAt                            *time.Time
 	created                            time.Time
 	expires, expectedBy                *time.Time
-	subjectID, qualified               *string
+	subjectID, qualified, project      *string
 }
 
 func (b *backend) wait(t testing.TB, w agentWait) {
@@ -571,10 +573,11 @@ func (b *backend) wait(t testing.TB, w agentWait) {
 		kind, ref, targets, resolved = &w.kind, &w.ref, &w.targets, &w.created
 	}
 	b.exec(t, `insert into agent_wait (id, agent_id, label, selection, event_name, created_at, expires_at, subject_kind, subject_ref,
-		target_states, subject_state, subject_state_at, subject_resolved_at, subject_expected_by, subject_id, subject_qualified_id)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		target_states, subject_state, subject_state_at, subject_resolved_at, subject_expected_by, subject_id, subject_qualified_id,
+		subject_project_slug)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		w.id, w.agent, w.label, sel, w.event, w.created, w.expires, kind, ref, targets, w.state, w.stateAt, resolved, w.expectedBy,
-		w.subjectID, w.qualified)
+		w.subjectID, w.qualified, w.project)
 }
 
 // openWait: the bug ticket's agent waits on a release request, two hours to run.
@@ -587,6 +590,42 @@ func (b *backend) openWait(t testing.TB) {
 	b.exec(t, `update agent_wait set selection = $1 where id = $2`,
 		`{"event":"ReleaseRequestStateChanged","when":[[{"path":"releaseRequestId","op":"exact","value":"`+releaseRequestID+
 			`"},{"path":"state","op":"exact","value":"FINALIZED"}]]}`, openWaitID)
+}
+
+// agentsOfTwoProjectsWaiting: the active agents of every project (qits-5418). Each waits on a request of the
+// other's project, which is overdue.
+func agentsOfTwoProjectsWaiting(t testing.TB, b *backend) {
+	now := time.Now()
+	for i, of := range []struct {
+		repo, agent, wait, ref, request, project string
+		it                                       item
+	}{
+		{attentionRepo, "00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2",
+			"00000000-0000-4000-8000-0000000000c3", "ledger-rr-7", "ledger", maintenance},
+		{otherRepo, "00000000-0000-4000-8000-0000000000c4", "00000000-0000-4000-8000-0000000000c5",
+			"00000000-0000-4000-8000-0000000000c6", "contract-qits-rr-369", "contract-qits",
+			item{"00000000-0000-4000-8000-0000000000c7", "ledger-3", false, "Close the books of the quarter"}},
+	} {
+		slot := b.slot(t, slotOf{repo: of.repo, label: fmt.Sprintf("ws-contract-%d", i+1), runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
+		b.agent(t, of.agent, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), of.it, of.repo,
+			now.Add(-time.Duration(i+1)*time.Minute))
+		b.wait(t, agentWait{id: of.wait, agent: of.agent, label: "release request " + of.request + " to end",
+			event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: of.ref, kind: "RELEASE_REQUEST", targets: rrTargets,
+			state: ptr("RELEASED"), stateAt: ptr(now.Add(-(3*time.Hour + 5*time.Minute + 5*time.Second))), created: now.Add(-4 * time.Hour),
+			subjectID: ptr(of.ref), qualified: ptr(of.request), project: ptr(of.project)})
+	}
+	b.agents.ReevaluateAll(context.Background())
+}
+
+// workspacesOfTwoProjects: the list of every repository (qits-5418) names each one's.
+func workspacesOfTwoProjects(t testing.TB, b *backend) {
+	for _, of := range []struct{ repo, project, name, label, runtime string }{
+		{wrapperRepo, "contract-qits", "contract-qits", "ws-contract", apigen.WorkspaceRuntimeStatusStopped.String()},
+		{startupRepo, "contract-second", "contract-second", "ws-contract-2", apigen.WorkspaceRuntimeStatusStopped.String()},
+	} {
+		id := b.slot(t, slotOf{repo: of.repo, label: of.label, runtime: of.runtime})
+		b.exec(t, "update workspace set repository_project = $1, repository_name = $2 where id = $3", of.project, of.name, id)
+	}
 }
 
 func slotsHostingAgents(t testing.TB, b *backend) {
@@ -619,7 +658,7 @@ func agentsNeedingAttention(t testing.TB, b *backend) {
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b2", agent: "00000000-0000-4000-8000-0000000000a6",
 		label: "release request contract-qits-rr-368 to end", event: "ReleaseRequestStateChanged", path: "releaseRequestId",
 		ref: releaseRequestID, kind: "RELEASE_REQUEST", targets: rrTargets, state: ptr("FINALIZED"), stateAt: &subjectStateAt,
-		created: now.Add(-2 * time.Hour), subjectID: ptr(releaseRequestID), qualified: ptr("contract-qits-rr-368")})
+		created: now.Add(-2 * time.Hour), subjectID: ptr(releaseRequestID), qualified: ptr("contract-qits-rr-368"), project: ptr("contract-qits")})
 
 	at("00000000-0000-4000-8000-0000000000a7", epic, 2)
 	b.change(t, "00000000-0000-4000-8000-0000000000a7", func(a *store.AgentWorktree) {
@@ -641,13 +680,13 @@ func agentsNeedingAttention(t testing.TB, b *backend) {
 		label: "CI run 00000000 to end", event: "ReleaseRequestStepChanged", path: "stepRunId", ref: ciRunID, kind: "CI_RUN",
 		targets: `["SUCCEEDED","FAILED","SKIPPED","SUPERSEDED","OWED"]`, state: ptr("RUNNING"),
 		stateAt: ptr(now.Add(-(100*time.Minute + 5*time.Second))), created: now.Add(-110 * time.Minute),
-		subjectID: ptr(ciRunID), expectedBy: ptr(now.Add(-(65*time.Minute + 5*time.Second)))})
+		subjectID: ptr(ciRunID), expectedBy: ptr(now.Add(-(65*time.Minute + 5*time.Second))), project: ptr("contract-second")})
 
 	at("00000000-0000-4000-8000-0000000000aa", improvement, 5)
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b4", agent: "00000000-0000-4000-8000-0000000000aa",
 		label: "work " + task.qualified + " VERIFIED", event: "EntityTransitioned", path: "entities[].entityId", ref: task.id,
 		kind: "WORK_ITEM", targets: `["VERIFIED"]`, state: ptr("IMPLEMENTING"), stateAt: &subjectStateAt,
-		created: now.Add(-30 * time.Minute), subjectID: ptr(task.id), qualified: ptr(task.qualified)})
+		created: now.Add(-30 * time.Minute), subjectID: ptr(task.id), qualified: ptr(task.qualified), project: ptr("contract-00000001")})
 	b.wait(t, agentWait{id: "00000000-0000-4000-8000-0000000000b5", agent: "00000000-0000-4000-8000-0000000000aa",
 		label: "a comment on " + task.qualified, event: "EntityCommented", path: "entityId", ref: task.id, kind: "COMMENTS",
 		targets: `[]`, created: now.Add(-1700 * time.Second)})

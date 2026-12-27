@@ -774,6 +774,47 @@
       ]
     },
     {
+      "name": "agents of two projects waiting",
+      "slug": "agents-of-two-projects-waiting",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "agents-of-two-projects-waiting/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].waits[*].subjectRef",
+              "$.agents[*].attention.waitId"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].subjectStateAt",
+              "$.agents[*].attention.since"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project with workspace slots hosting agents",
       "slug": "a-project-with-workspace-slots-hosting-agents",
       "params": {
@@ -5005,6 +5046,34 @@
             "instants": [],
             "strings": [],
             "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "workspaces of two projects",
+      "slug": "workspaces-of-two-projects",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listWorkspaces",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces",
+          "status": 200,
+          "file": "workspaces-of-two-projects/listWorkspaces.json",
+          "frozen": {
+            "ids": [
+              "$.entries[*].workspace.leaseId"
+            ],
+            "instants": [
+              "$.entries[*].workspace.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.entries[*].workspace.id"
+            ],
             "listFilteredTo": null
           }
         }

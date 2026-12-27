@@ -24,6 +24,7 @@ import (
 // Lifecycle is what the handlers ask of the lifecycle. *lifecycle.Service is one.
 type Lifecycle interface {
 	List(ctx context.Context, repositoryID string) ([]lifecycle.Workspace, error)
+	ListAll(ctx context.Context, project string) ([]lifecycle.Workspace, error)
 	Get(ctx context.Context, id int64) (lifecycle.Workspace, error)
 	ActiveProcess(ctx context.Context, id int64) (string, error)
 	LiveAgentIDs(ctx context.Context, rowID int64) ([]string, error)
@@ -85,7 +86,13 @@ func principal(ctx context.Context) string {
 }
 
 func (a API) listWorkspaces(ctx context.Context, call apigen.ListWorkspacesCall) (apigen.ListWorkspacesAnswer, error) {
-	list, err := a.Lifecycle.List(ctx, call.RepositoryID())
+	var list []lifecycle.Workspace
+	var err error
+	if call.HasRepositoryID() { // a blank one names none, and is not "every repository"
+		list, err = a.Lifecycle.List(ctx, call.RepositoryID())
+	} else {
+		list, err = a.Lifecycle.ListAll(ctx, call.Project())
+	}
 	entries := make([]apigen.Entry1, len(list))
 	for i, w := range list {
 		entries[i] = apigen.Entry1{Workspace: w}

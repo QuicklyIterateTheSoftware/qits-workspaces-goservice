@@ -56,7 +56,7 @@ var routes = map[string]fields{
 	"POST " + prefix + "/agent-dispatches/blocked":   {body: map[string]kind{"workId": named}},
 	"POST " + prefix + "/agent-dispatches/entity":    {body: map[string]kind{"workId": named}},
 	"GET " + prefix + "/agent-dispatches/references": {query: map[string]kind{"workId": named, "ticketId": named, "epicId": named}, lists: true},
-	"GET " + prefix + "/workspaces":                  {query: map[string]kind{"repositoryId": repository}},
+	"GET " + prefix + "/workspaces":                  {query: map[string]kind{"repositoryId": repository, projectQuery: projectSlug}},
 	"GET " + prefix + "/history":                     {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/merge":             {query: map[string]kind{"repositoryId": repository}},
 	"POST " + prefix + "/branches/cleanup":           {query: map[string]kind{"repositoryId": repository}},
@@ -145,11 +145,14 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 		}
 		ids := map[id]string{} // each looked up once
 		for name, k := range f.query {
+			if k == projectSlug && strings.TrimSpace(q.Get("repositoryId")) != "" {
+				continue // it narrows the repository's name, and is looked up with it
+			}
 			if !f.lists && len(q[name]) > 1 {
 				q[name], changed = q[name][:1], true
 			}
 			for _, ref := range q[name] {
-				if ref = strings.TrimSpace(ref); ref != "" && !isUUID(ref) {
+				if ref = strings.TrimSpace(ref); ref != "" && (k == projectSlug || !isUUID(ref)) {
 					ids[id{k, ref}] = ""
 				}
 			}

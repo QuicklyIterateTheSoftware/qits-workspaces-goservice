@@ -105,6 +105,7 @@ type AgentWait struct {
 	Preset                *string
 	ProjectSlug           *string
 	ProjectUnknownAt      *time.Time
+	SubjectProjectSlug    *string
 }
 
 type AgentWorktree struct {

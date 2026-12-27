@@ -1438,7 +1438,7 @@ components:
     ProjectAgentWaitView:
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
-        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, subjectProjectSlug, targetStates, subjectState,
         subjectStateAt, subjectExpectedBy, subjectError, brokenReason, work]
       properties:
         id:
@@ -1483,6 +1483,10 @@ components:
         subjectQualifiedId:
           type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run, whose number subjectRef is"
+        subjectProjectSlug:
+          type: [string, "null"]
+          description: "The slug of the subject's project, which may be another than the holder's; null until the
+            subject was looked up, for a branch of several projects, and for OTHER and TIMER"
         targetStates:
           type: [array, "null"]
           items:
@@ -1839,7 +1843,7 @@ components:
       description: "A wait as its holder's own API shows it: an agent's has work when it named an item; that of a project's long-running agent always has work."
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
-        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates, subjectState,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, subjectProjectSlug, targetStates, subjectState,
         subjectStateAt, subjectExpectedBy, subjectError, brokenReason]
       properties:
         id:
@@ -1884,6 +1888,10 @@ components:
         subjectQualifiedId:
           type: [string, "null"]
           description: "The subject's qualified id, once resolved; null for a run, whose number subjectRef is"
+        subjectProjectSlug:
+          type: [string, "null"]
+          description: "The slug of the subject's project, which may be another than the holder's; null until the
+            subject was looked up, for a branch of several projects, and for OTHER and TIMER"
         targetStates:
           type: [array, "null"]
           items:
@@ -2056,7 +2064,7 @@ components:
     WaitView:
       type: object
       required: [id, agentId, label, selection, state, createdAt, expiresAt, matchedEventId,
-        closedAt, subjectKind, subjectRef, subjectQualifiedId, targetStates,
+        closedAt, subjectKind, subjectRef, subjectQualifiedId, subjectProjectSlug, targetStates,
         subjectState, subjectStateAt, subjectExpectedBy, subjectError, brokenReason]
       properties:
         id:
@@ -2101,6 +2109,10 @@ components:
         subjectQualifiedId:
           type: [string, "null"]
           description: "The subject's qualified id, once resolved; until then, and for a run or a branch, null: subjectRef names it"
+        subjectProjectSlug:
+          type: [string, "null"]
+          description: "The slug of the subject's project, which may be another than the holder's; null until the
+            subject was looked up, for a branch of several projects, and for OTHER and TIMER"
         targetStates:
           type: [array, "null"]
           items:
@@ -2182,7 +2194,7 @@ components:
         conflictsWithParent, status, runtimeStatus, runtimeError, clean, agentActivity, preamble,
         result, createdAt, resolvedAt, daemonConnectedAt, daemonVersion, daemonBuildTime,
         daemonOutdated, admin, placement, leaseId, oomKills, oomScope, queuedAt,
-        recreateRequestedAt, affectedAgentIds]
+        recreateRequestedAt, affectedAgentIds, repository, projectSlug]
       properties:
         id:
           type: integer
@@ -2193,8 +2205,15 @@ components:
           type: [string, "null"]
         branch:
           type: [string, "null"]
+        repository:
+          type: [string, "null"]
+          description: "The name of its repository; null while it is not known."
+        projectSlug:
+          type: [string, "null"]
+          description: "The slug of the repository's project; null while it is not known."
         repositoryMainBranch:
           type: [string, "null"]
+          description: "Null in a list of more than one repository, which does not ask the git host for each."
         ahead:
           type: integer
           format: int32
@@ -6708,35 +6727,40 @@ paths:
         - qits:agent
   /workspaces/api/workspaces:
     get:
-      summary: A repository's ACTIVE workspaces
+      summary: "The ACTIVE workspaces: of every repository, or of one"
+      description: "Without repositoryId those of every repository (qits-5418), by id; project alone narrows them to
+        one project. Each names its repository and the repository's project. Every role that may read one repository's
+        list may read all."
       operationId: listWorkspaces
       x-qits-action:
         version: 1
         command: workspaces list
-        summary: "The ACTIVE workspace slots of one repository, named by --repository: each with its
-          container and placement. The project's Workspaces page."
+        summary: "The ACTIVE workspace slots of all projects, or of one with --project or of one repository
+          with --repository: each with its container and placement."
         notes:
         - Any credential may read it, qits:agent included.
         examples:
+        - qits workspaces list
+        - qits workspaces list --project qits
         - qits workspaces list --repository qits-qits
         - qits workspaces list --project qits --repository qits-ci-service
         args:
           project: { completes: projects list }
-          repositoryId: { option: --repository, required: true, completes: repositories list }
+          repositoryId: { option: --repository, completes: repositories list }
         output:
           rows: entries
-          columns: [workspace.id, workspace.workspaceId, workspace.runtimeStatus, workspace.placement,
+          columns: [workspace.id, workspace.workspaceId, workspace.projectSlug, workspace.repository, workspace.runtimeStatus, workspace.placement,
             workspace.node, workspace.queuedAt]
       parameters:
       - name: project
-        description: "The project of the repository: its slug (qits) or name. Needed only when two
-          projects have a repository of that name."
+        description: "Only the workspaces of this project: its slug (qits) or name. With a repository it is
+          needed only when two projects have one of that name."
         in: query
         schema:
           type: string
       - name: repositoryId
-        description: "The repository: its name. Of two projects' repositories with one name, name
-          the project too."
+        description: "Only the workspaces of this repository: its name. Of two projects' repositories with
+          one name, name the project too. Left out: those of every repository."
         in: query
         schema:
           type: string

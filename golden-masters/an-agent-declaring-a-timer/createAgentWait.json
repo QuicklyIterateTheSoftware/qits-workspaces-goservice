@@ -11,6 +11,7 @@
   "subjectKind": "TIMER",
   "subjectRef": null,
   "subjectQualifiedId": null,
+  "subjectProjectSlug": null,
   "targetStates": [],
   "subjectState": null,
   "subjectStateAt": null,

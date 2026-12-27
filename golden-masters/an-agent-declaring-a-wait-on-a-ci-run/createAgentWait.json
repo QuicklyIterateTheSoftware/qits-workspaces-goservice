@@ -39,6 +39,7 @@
   "subjectKind": "CI_RUN",
   "subjectRef": "322",
   "subjectQualifiedId": null,
+  "subjectProjectSlug": null,
   "targetStates": [
     "SUCCEEDED",
     "FAILED"

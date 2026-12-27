@@ -152,14 +152,14 @@ func answer(status int, body string) func(*http.Request) (int, string) {
 
 func TestAReleaseRequestIsReadInAnyRepository(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"qualifiedId":"qits-x-rr-3",`+
+		"/release/api/repositories/-/release-requests/qits-x-rr-3": answer(200, `{"request":{"qualifiedId":"qits-x-rr-3","projectSlug":"ledger",`+
 			`"state":"REJECTED","updatedAt":"2026-10-28T09:00:00Z","detail":"Automation golden-recordings failed","other":1}}`),
 	})
 	got, err := r.Resolve(t.Context(), apigen.WaitSubjectKindReleaseRequest.String(), "qits-x-rr-3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pEq(t, *got, Resolved{SubjectQualifiedID: "qits-x-rr-3", State: "REJECTED", StateAt: &rT0,
+	pEq(t, *got, Resolved{SubjectQualifiedID: "qits-x-rr-3", ProjectSlug: "ledger", State: "REJECTED", StateAt: &rT0,
 		Detail: "Automation golden-recordings failed"})
 	pEq(t, p.all()[0].bearer, "Bearer machine")
 }
@@ -203,17 +203,17 @@ func TestABranchAnswerWithoutItsDeliveriesIsNoAnswer(t *testing.T) {
 func TestAWorkItemHasItsStatusAndItsCommentsHaveNone(t *testing.T) {
 	r, _ := resolverOn(t, map[string]func(*http.Request) (int, string){
 		"/projects/api/work/qits-1702": answer(200, `{"id":"u-7","qualifiedId":"qits-1702","status":"IMPLEMENTING",`+
-			`"updatedAt":"2026-10-28T09:00:00Z","archetype":"TICKET","projectId":null}`),
+			`"updatedAt":"2026-10-28T09:00:00Z","archetype":"TICKET","projectId":null,"projectSlug":"qits"}`),
 	})
 	got, _ := r.Resolve(t.Context(), apigen.WaitSubjectKindWorkItem.String(), "qits-1702")
-	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", State: "IMPLEMENTING", StateAt: &rT0})
+	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", ProjectSlug: "qits", State: "IMPLEMENTING", StateAt: &rT0})
 	got, _ = r.Resolve(t.Context(), apigen.WaitSubjectKindComments.String(), "qits-1702")
-	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702"})
+	pEq(t, *got, Resolved{SubjectID: "u-7", SubjectQualifiedID: "qits-1702", ProjectSlug: "qits"})
 }
 
 func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.T) {
 	r, p := resolverOn(t, map[string]func(*http.Request) (int, string){
-		"/release/api/projects/-/steps/11": answer(200, `{"step":{"id":11,"state":"RUNNING","queuedAt":"2026-10-28T09:00:00Z",`+
+		"/release/api/projects/-/steps/11": answer(200, `{"step":{"id":11,"projectSlug":"ledger","state":"RUNNING","queuedAt":"2026-10-28T09:00:00Z",`+
 			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":null,"expectedSeconds":180,"other":1}}`),
 		"/release/api/projects/-/steps/12": answer(200, `{"step":{"id":12,"state":"SUCCEEDED","queuedAt":"2026-10-28T09:00:00Z",`+
 			`"startedAt":"2026-10-28T09:01:00Z","finishedAt":"2026-10-28T09:10:00Z","expectedSeconds":null}}`),
@@ -223,8 +223,8 @@ func TestAStepRunHasItsStateSinceItsLatestInstantAndAnExpectedFinish(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.State, *r1.StateAt, *r1.ExpectedBy},
-		[]any{"11", "", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
+	pEq(t, []any{r1.SubjectID, r1.SubjectQualifiedID, r1.ProjectSlug, r1.State, *r1.StateAt, *r1.ExpectedBy},
+		[]any{"11", "", "ledger", "RUNNING", *rAt(time.Minute), time.Date(2026, 10, 28, 9, 22, 0, 0, time.UTC)})
 	pEq(t, p.all()[0].bearer, "Bearer machine")
 	r2, _ := r.Resolve(t.Context(), apigen.WaitSubjectKindCiRun.String(), "12")
 	pEq(t, []time.Time{*r2.StateAt, *r2.ExpectedBy}, []time.Time{*rAt(10 * time.Minute), *rAt(2 * time.Hour)})

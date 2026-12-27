@@ -36,7 +36,7 @@ func waitView(w store.AgentWait) WaitView {
 	v := WaitView{ID: w.ID.String(), Label: w.Label, State: enum.Of(apigen.ParseAgentWaitState, w.State), CreatedAt: stamp(&w.CreatedAt),
 		ExpiresAt: stamp(w.ExpiresAt), MatchedEventID: w.MatchedEventID, ClosedAt: stamp(w.ClosedAt),
 		SubjectKind: enum.Ptr(apigen.ParseWaitSubjectKind, w.SubjectKind), SubjectRef: w.SubjectRef,
-		SubjectQualifiedID: w.SubjectQualifiedID, TargetStates: targetStatesOf(w.TargetStates),
+		SubjectQualifiedID: w.SubjectQualifiedID, SubjectProjectSlug: w.SubjectProjectSlug, TargetStates: targetStatesOf(w.TargetStates),
 		SubjectState: w.SubjectState, SubjectStateAt: stamp(w.SubjectStateAt), SubjectExpectedBy: stamp(w.SubjectExpectedBy),
 		SubjectError: w.SubjectError, BrokenReason: w.BrokenReason, Selection: json.RawMessage("null"),
 		AgentID: nil, Work: deref(w.WorkQualifiedID)}
@@ -109,9 +109,9 @@ func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, star
 		return phaseReading{phase: ptr(apigen.AgentPhaseQueued.String()), since: since, detail: slotDetail(slot)}
 	}
 	if slot != nil && slot.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && slot.LeaseID == nil && !daemonConnected &&
-		a.PendingText == nil && !alwaysPlaced(a) && slot.QueuedAt == nil {
-		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237). With
-		// queued_at a start of it waits (qits-5432).
+		a.PendingText == nil && !alwaysPlaced(a) && slot.QueuedAt == nil && !awaitsFirstStart(a) {
+		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237), but for
+		// an agent that never ran (qits-5463). With queued_at a start of it waits (qits-5432).
 		return phaseReading{}
 	}
 	if slot == nil || slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !daemonConnected {

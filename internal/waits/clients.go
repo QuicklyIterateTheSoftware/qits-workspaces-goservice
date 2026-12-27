@@ -368,6 +368,7 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolve
 	var answer struct {
 		Request *struct {
 			QualifiedID string   `json:"qualifiedId"`
+			ProjectSlug string   `json:"projectSlug"`
 			State       string   `json:"state"`
 			UpdatedAt   javaTime `json:"updatedAt"`
 			Detail      string   `json:"detail"`
@@ -386,7 +387,7 @@ func (r *HTTPResolver) releaseRequest(ctx context.Context, ref string) (*Resolve
 	if q == nil || javaBlank(q.QualifiedID) {
 		return nil, errors.New("qits-release answered no release request for " + ref + ".")
 	}
-	return &Resolved{SubjectQualifiedID: q.QualifiedID, State: q.State, StateAt: q.UpdatedAt.t, Detail: q.Detail}, nil
+	return &Resolved{SubjectQualifiedID: q.QualifiedID, ProjectSlug: q.ProjectSlug, State: q.State, StateAt: q.UpdatedAt.t, Detail: q.Detail}, nil
 }
 
 func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolved, error) {
@@ -402,15 +403,16 @@ func (r *HTTPResolver) workItem(ctx context.Context, kind, ref string) (*Resolve
 		return nil, errors.New("qits-projects answered no work item for " + ref + ".")
 	}
 	if kind == apigen.WaitSubjectKindComments.String() {
-		return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID}, nil
+		return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID, ProjectSlug: javaTrim(w.ProjectSlug)}, nil
 	}
-	return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID, State: w.Status, StateAt: w.UpdatedAt.t}, nil
+	return &Resolved{SubjectID: w.ID, SubjectQualifiedID: w.QualifiedID, ProjectSlug: javaTrim(w.ProjectSlug), State: w.Status, StateAt: w.UpdatedAt.t}, nil
 }
 
 // stepRun is the part of qits-release's step run (getProjectReleaseStep)
 // a wait reads.
 type stepRun struct {
 	ID              *int64   `json:"id"`
+	ProjectSlug     string   `json:"projectSlug"`
 	State           string   `json:"state"`
 	QueuedAt        javaTime `json:"queuedAt"`
 	StartedAt       javaTime `json:"startedAt"`
@@ -446,7 +448,7 @@ func (r *HTTPResolver) stepRun(ctx context.Context, ref string) (*Resolved, erro
 		now = r.Now()
 	}
 	by := expectedBy(*run, now, r.OverdueFactor, r.OverdueGrace, r.UnpredictedAfter)
-	return &Resolved{SubjectID: strconv.FormatInt(*run.ID, 10), State: run.State, StateAt: at, ExpectedBy: &by}, nil
+	return &Resolved{SubjectID: strconv.FormatInt(*run.ID, 10), ProjectSlug: run.ProjectSlug, State: run.State, StateAt: at, ExpectedBy: &by}, nil
 }
 
 // expectedBy is when a step run should have finished: with a prediction

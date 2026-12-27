@@ -37,10 +37,10 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 	return release.Pact(t, "qits-workspaces-goservice", nil,
 		contracts.GoldenRow{Trigger: waitCreated, State: "a release request named by its readable ids", OperationID: "getReleaseRequest",
 			// The qualified id is enough: no project in the query.
-			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.qualifiedId", "request.state", "request.updatedAt"},
+			Query: map[string]string{}, Client: waitsProjects, Consumes: []string{"request.qualifiedId", "request.projectSlug", "request.state", "request.updatedAt"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base}).Resolve(ctx, apigen.WaitSubjectKindReleaseRequest.String(), op.Params["requestId"])
-				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["requestId"] || r.State == "" || r.StateAt == nil) {
+				if err == nil && (r == nil || r.SubjectQualifiedID != op.Params["requestId"] || r.ProjectSlug == "" || r.State == "" || r.StateAt == nil) {
 					err = fmt.Errorf("the release request resolves to %+v", r)
 				}
 				return err
@@ -71,10 +71,10 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		// expectedSeconds when it should end.
 		contracts.GoldenRow{Trigger: waitCreated, State: "a project with steps running, next and waiting",
 			OperationID: "getProjectReleaseStep", Client: waitsProjects,
-			Consumes: []string{"step.id", "step.state", "step.queuedAt", "step.expectedSeconds"},
+			Consumes: []string{"step.id", "step.projectSlug", "step.state", "step.queuedAt", "step.expectedSeconds"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				r, err := (&waits.HTTPResolver{ReleaseURL: base, OverdueFactor: 2}).Resolve(ctx, apigen.WaitSubjectKindCiRun.String(), op.Params["stepRunId"])
-				if err == nil && (r == nil || r.SubjectID != op.Params["stepRunId"] || r.State == "" || r.StateAt == nil ||
+				if err == nil && (r == nil || r.SubjectID != op.Params["stepRunId"] || r.ProjectSlug == "" || r.State == "" || r.StateAt == nil ||
 					r.ExpectedBy == nil) {
 					err = fmt.Errorf("the step run resolves to %+v", r)
 				}

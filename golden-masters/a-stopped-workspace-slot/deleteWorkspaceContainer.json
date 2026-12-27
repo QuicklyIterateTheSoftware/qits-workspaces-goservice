@@ -3,6 +3,8 @@
   "workspaceId": "ws-contract",
   "parent": null,
   "branch": null,
+  "repository": "invoices",
+  "projectSlug": "contract-qits",
   "repositoryMainBranch": "master",
   "ahead": 0,
   "behind": 0,
