@@ -296,9 +296,13 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suff
 	if err != nil {
 		return "", "", err
 	}
+	memoryMb, err := s.containerMemoryMb(ctx, row)
+	if err != nil {
+		return "", "", err
+	}
 	var refusals []*nodescontrol.Problem
 	for _, c := range cands {
-		p := noRoomOn(room, s, c.node.Target, int64(containerMemoryMb(s.Settings, row))*mib)
+		p := noRoomOn(room, s, c.node.Target, int64(memoryMb)*mib)
 		if p == nil {
 			if p = s.whyNotFilled(room, c.node); p != nil && !s.isFilled(ctx, row) {
 				p = nil

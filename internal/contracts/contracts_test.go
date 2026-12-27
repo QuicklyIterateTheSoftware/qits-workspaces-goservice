@@ -130,6 +130,9 @@ func TestRoles(t *testing.T) {
 			"reportAdhocLease qits:agent":   "only the lease's holder reports on it, with their own sign-in",
 			"sweepBranches qits:desk":       "the desk may only rehearse the sweep, and the recorded one deletes",
 			"sweepBranches qits:desk-admin": "the desk may only rehearse the sweep, and the recorded one deletes",
+			// The workers are the whole platform's (qits-5421).
+			"createWorker qits:desk-admin": "only the platform's delivery desk creates one, not the desk of another project",
+			"endWorker qits:desk-admin":    "only the platform's delivery desk ends one, not the desk of another project",
 			// The placement nodes are the whole platform's (qits-5341).
 			"putPlacementNodes qits:desk-admin": "only the platform's delivery desk may change them, not the desk of another project",
 		},
@@ -400,6 +403,11 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 		withoutProject(t, "renewAgentToken", "(a refinement's, no project)", "refinement", "8", map[string]any{"agent_id": agentActive, "entity": "qits-9"},
 			func(ctx context.Context, c *lifecycle.TokenClient) error {
 				_, err := c.CommissionProjectAgent(ctx, agentActive, "refinement", "8", "", "qits-9")
+				return err
+			}),
+		withoutProject(t, "createWorker", "(a worker's)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false)
 				return err
 			}),
 		contracts.GoldenRow{

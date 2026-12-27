@@ -120,6 +120,7 @@ func start(t *testing.T) *server {
 	}{API: served}, gate, apitest.Failed)
 	apigen.RegisterAdhocController(mux, served, gate, apitest.Failed)
 	apigen.RegisterAgentDispatchController(mux, served, gate, apitest.Failed)
+	apigen.RegisterWorkerController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
@@ -292,6 +293,18 @@ func (f *fakeLife) CreateStandingSlot(ctx context.Context, repositoryID string) 
 
 func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
 	return f.q.InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: repositoryID})
+}
+
+func (f *fakeLife) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
+	w, err := f.CreateStandingSlot(ctx, repositoryID)
+	if err == nil {
+		_, err = f.q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: worker})
+	}
+	return w, err
+}
+
+func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
+	return 10, nil
 }
 
 // StartAdhoc is Start's; a slot whose lease lives keeps it.

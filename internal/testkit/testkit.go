@@ -231,12 +231,23 @@ func EmptyDatabase(t testing.TB) *db.Pool {
 type Bus struct {
 	mu     sync.Mutex
 	Events []eventstream.Event
+	refuse error
+}
+
+// Refuse has Publish fail with err; nil has it work again.
+func (b *Bus) Refuse(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.refuse = err
 }
 
 // Publish records e.
 func (b *Bus) Publish(_ context.Context, e eventstream.Event) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.refuse != nil {
+		return "", b.refuse
+	}
 	b.Events = append(b.Events, e)
 	return e.ID, nil
 }

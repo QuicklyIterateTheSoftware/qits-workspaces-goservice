@@ -728,6 +728,7 @@ components:
       - STANDING
       - ADHOC
       - PROJECT
+      - WORKER
     AgentLaunch:
       type: string
       enum:
@@ -2445,6 +2446,122 @@ components:
       - ACTIVE
       - INTEGRATED
       - ABANDONED
+    CreateWorkerRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 65536
+          description: "What it is told first."
+        requestKey:
+          type: [string, "null"]
+          maxLength: 200
+          description: "Names the request, for ever. Sent again with it, the request is answered with the worker that it made the first time, also an ended one, and makes none."
+    EndWorkerRequest:
+      type: object
+      properties:
+        reason:
+          type: [string, "null"]
+          maxLength: 1000
+          description: Why it ends, for the people who read the list
+        force:
+          type: [boolean, "null"]
+          description: "End it now, without its handover and whatever it left: for a worker that does not answer."
+    WorkerState:
+      type: string
+      description: "STARTED: its harness never ran yet. WORKING: it ran. ENDING: its end was asked for, there is no way
+        back. ENDED: it is removed, and its workspace is discarded."
+      enum:
+      - STARTED
+      - WORKING
+      - ENDING
+      - ENDED
+    Worker:
+      type: object
+      required: [id, name, state, createdAt, createdBy, workingAt, endingAt, endingBy, endingReason, heldBecause,
+        leftOver, endedAt, openItems, workspaceId, node, runtimeStatus, connected, runState, activity, waitingSince,
+        lastActivityAt, startRefusal]
+      properties:
+        id:
+          type: string
+          description: "The agent's id: an item is assigned to the worker by it."
+        name:
+          type: string
+          description: "worker-<n>; no two workers ever have one name."
+        state:
+          $ref: "#/components/schemas/WorkerState"
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+        workingAt:
+          type: [string, "null"]
+          format: date-time
+          description: When its harness was first seen to run
+        endingAt:
+          type: [string, "null"]
+          format: date-time
+        endingBy:
+          type: [string, "null"]
+        endingReason:
+          type: [string, "null"]
+        heldBecause:
+          type: [string, "null"]
+          description: "Why an ENDING worker has not ended yet, such as work that never reached the git host."
+        leftOver:
+          type: [string, "null"]
+          description: "What an end by force left behind, as far as its daemon could still say."
+        endedAt:
+          type: [string, "null"]
+          format: date-time
+        openItems:
+          type: array
+          description: "The items it holds, as this service knows them: those assigned to it that are not DONE or
+            DROPPED. An item that is VERIFIED is still among them; qits-projects knows the statuses."
+          items:
+            type: string
+        workspaceId:
+          type: [integer, "null"]
+          format: int64
+        node:
+          type: [string, "null"]
+        runtimeStatus:
+          description: Its workspace's
+          oneOf:
+          - $ref: "#/components/schemas/WorkspaceRuntimeStatus"
+          - type: "null"
+        connected:
+          type: boolean
+          description: Its workspace's daemon is connected to this service
+        runState:
+          $ref: "#/components/schemas/AgentRunState"
+        activity:
+          description: "What its harness does, as its daemon reports it"
+          oneOf:
+          - $ref: "#/components/schemas/AgentActivityState"
+          - type: "null"
+        waitingSince:
+          type: [string, "null"]
+          format: date-time
+        lastActivityAt:
+          type: [string, "null"]
+          format: date-time
+        startRefusal:
+          type: [string, "null"]
+    WorkerList:
+      type: object
+      required: [enabled, workers]
+      properties:
+        enabled:
+          type: boolean
+          description: "Workers can be created (QITS_WORKSPACES_WORKERS_ENABLED)."
+        workers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Worker"
   securitySchemes:
     SecurityScheme:
       type: openIdConnect
@@ -8054,6 +8171,153 @@ paths:
         - qits:admin-agent
         - qits:system
         - qits:agent
+  /workspaces/api/workers:
+    get:
+      summary: "The platform's workers"
+      description: "The agents that are bound to no project and no item (qits-5421), newest first, without the ended ones."
+      operationId: listWorkers
+      parameters:
+      - name: ended
+        description: "true: the ended ones too, 200 at most"
+        in: query
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "The workers."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerList"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+    post:
+      summary: Create a worker
+      description: "Creates an agent bound to no project and no item, in a workspace of its own (qits-5421). It works on what is assigned to its id, in any project, until it is ended. It answers at once; the workspace and the harness start after that."
+      operationId: createWorker
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkerRequest"
+        required: true
+      responses:
+        "200":
+          description: "The worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Worker"
+        "400":
+          description: "The prompt is too long, or the body cannot be read."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "A project's own desk creates no worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "WORKERS_OFF: this service creates no workers. NO_SPACE_AVAILABLE: no node has room for another workspace. WORKER_NOT_FILLED: no node could fill its workspace with every project."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "CAPACITY_UNKNOWN, or another service did not answer; nothing was created. Try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/workers/{id}/end:
+    post:
+      summary: End a worker
+      description: "Asks for the end of a worker (qits-5421), and answers at once. It is told to push and to write the state of its items on them, and once it is done and its worktrees hold nothing that never reached the git host, its agent is discarded, as AgentRemoved tells, and its workspace too. Until then heldBecause says what it waits for. With force it is discarded now, and leftOver says what it left; its directory stays on the node for a week. An ending worker can still be ended by force; an ended one is answered as it is."
+      operationId: endWorker
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EndWorkerRequest"
+        required: true
+      responses:
+        "200":
+          description: "The worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Worker"
+        "400":
+          description: "The reason is too long, or the body cannot be read."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "A project's own desk ends no worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such worker"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
 x-qits-action-groups:
   agents:
     summary: "The platform's agents: list them, show one, prompt, interrupt, stop or restart it,

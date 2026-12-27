@@ -40,6 +40,7 @@ type Agents struct {
 	StandingReconcileInterval time.Duration // QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL, 2m
 	Goals                     bool          // QITS_WORKSPACES_AGENT_GOALS, true
 	GoalSettle                time.Duration // QITS_WORKSPACES_AGENT_GOAL_SETTLE, 10s
+	Workers                   bool          // QITS_WORKSPACES_WORKERS_ENABLED, false: workers can be created (qits-5421)
 }
 
 // AgentDefaults are the Java defaults.
@@ -115,6 +116,7 @@ func loadAgents() (Agents, error) {
 	}{
 		{"QITS_WORKSPACES_AGENT_DISPATCH_COMPACT_BEFORE_TURN", &a.CompactBeforeTurn},
 		{"QITS_WORKSPACES_AGENT_GOALS", &a.Goals},
+		{"QITS_WORKSPACES_WORKERS_ENABLED", &a.Workers},
 	} {
 		switch get(b.name, strconv.FormatBool(*b.to)) {
 		case "true":

@@ -127,6 +127,11 @@ var Routes = []Route{
 	op(apigen.OpListProjectAgents, System),
 	op(apigen.OpPutProjectAgents, System),
 	op(apigen.OpGetProjectAgentLastAnswer, System),
+	// workerController: /workers (qits-5421), which Java has not. qits-projects creates and ends the
+	// workers with qits:system; the handler refuses a project's own desk.
+	op(apigen.OpListWorkers, everyone...),
+	op(apigen.OpCreateWorker, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpEndWorker, Admin, AdminAgent, DeskAdmin, System),
 	// AgentWaitController: /agents/{agentId}/waits.
 	op(apigen.OpCreateAgentWait, readersAndSystem...),
 	op(apigen.OpListAgentWaits, readersAndSystem...),
