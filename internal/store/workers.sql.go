@@ -28,7 +28,7 @@ func (q *Queries) CountWorkersWithoutRoom(ctx context.Context) (int64, error) {
 }
 
 const getWorker = `-- name: GetWorker :one
-select agent_id, workspace_id, created_at, created_by, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, ended_at from worker where agent_id = $1
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where agent_id = $1
 `
 
 func (q *Queries) GetWorker(ctx context.Context, agentID uuid.UUID) (Worker, error) {
@@ -39,6 +39,7 @@ func (q *Queries) GetWorker(ctx context.Context, agentID uuid.UUID) (Worker, err
 		&i.WorkspaceID,
 		&i.CreatedAt,
 		&i.CreatedBy,
+		&i.RequestKey,
 		&i.WorkingAt,
 		&i.EndingAt,
 		&i.EndingBy,
@@ -48,30 +49,26 @@ func (q *Queries) GetWorker(ctx context.Context, agentID uuid.UUID) (Worker, err
 		&i.CheckedAt,
 		&i.HeldBecause,
 		&i.LeftOver,
+		&i.RemovedEvent,
+		&i.AnnouncedAt,
 		&i.EndedAt,
 	)
 	return i, err
 }
 
-const insertWorker = `-- name: InsertWorker :one
-insert into worker (agent_id, created_at, created_by) values ($1, $2, $3)
-returning agent_id, workspace_id, created_at, created_by, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, ended_at
+const getWorkerByRequestKey = `-- name: GetWorkerByRequestKey :one
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where request_key = $1::text
 `
 
-type InsertWorkerParams struct {
-	AgentID   uuid.UUID
-	CreatedAt time.Time
-	CreatedBy string
-}
-
-func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) (Worker, error) {
-	row := q.db.QueryRow(ctx, insertWorker, arg.AgentID, arg.CreatedAt, arg.CreatedBy)
+func (q *Queries) GetWorkerByRequestKey(ctx context.Context, requestKey string) (Worker, error) {
+	row := q.db.QueryRow(ctx, getWorkerByRequestKey, requestKey)
 	var i Worker
 	err := row.Scan(
 		&i.AgentID,
 		&i.WorkspaceID,
 		&i.CreatedAt,
 		&i.CreatedBy,
+		&i.RequestKey,
 		&i.WorkingAt,
 		&i.EndingAt,
 		&i.EndingBy,
@@ -81,6 +78,50 @@ func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) (Wor
 		&i.CheckedAt,
 		&i.HeldBecause,
 		&i.LeftOver,
+		&i.RemovedEvent,
+		&i.AnnouncedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const insertWorker = `-- name: InsertWorker :one
+insert into worker (agent_id, created_at, created_by, request_key) values ($1, $2, $3, $4)
+returning agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at
+`
+
+type InsertWorkerParams struct {
+	AgentID    uuid.UUID
+	CreatedAt  time.Time
+	CreatedBy  string
+	RequestKey *string
+}
+
+func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) (Worker, error) {
+	row := q.db.QueryRow(ctx, insertWorker,
+		arg.AgentID,
+		arg.CreatedAt,
+		arg.CreatedBy,
+		arg.RequestKey,
+	)
+	var i Worker
+	err := row.Scan(
+		&i.AgentID,
+		&i.WorkspaceID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.RequestKey,
+		&i.WorkingAt,
+		&i.EndingAt,
+		&i.EndingBy,
+		&i.EndingReason,
+		&i.ToldAt,
+		&i.ToldLeft,
+		&i.CheckedAt,
+		&i.HeldBecause,
+		&i.LeftOver,
+		&i.RemovedEvent,
+		&i.AnnouncedAt,
 		&i.EndedAt,
 	)
 	return i, err
@@ -216,8 +257,22 @@ func (q *Queries) IsWorkerWorkspace(ctx context.Context, workspaceID int64) (boo
 	return exists, err
 }
 
+const keepWorkerRemoval = `-- name: KeepWorkerRemoval :exec
+update worker set removed_event = $1::text where agent_id = $2
+`
+
+type KeepWorkerRemovalParams struct {
+	RemovedEvent string
+	AgentID      uuid.UUID
+}
+
+func (q *Queries) KeepWorkerRemoval(ctx context.Context, arg KeepWorkerRemovalParams) error {
+	_, err := q.db.Exec(ctx, keepWorkerRemoval, arg.RemovedEvent, arg.AgentID)
+	return err
+}
+
 const listLiveWorkers = `-- name: ListLiveWorkers :many
-select agent_id, workspace_id, created_at, created_by, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, ended_at from worker where ended_at is null order by created_at, agent_id
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where ended_at is null order by created_at, agent_id
 `
 
 func (q *Queries) ListLiveWorkers(ctx context.Context) ([]Worker, error) {
@@ -234,6 +289,7 @@ func (q *Queries) ListLiveWorkers(ctx context.Context) ([]Worker, error) {
 			&i.WorkspaceID,
 			&i.CreatedAt,
 			&i.CreatedBy,
+			&i.RequestKey,
 			&i.WorkingAt,
 			&i.EndingAt,
 			&i.EndingBy,
@@ -243,6 +299,8 @@ func (q *Queries) ListLiveWorkers(ctx context.Context) ([]Worker, error) {
 			&i.CheckedAt,
 			&i.HeldBecause,
 			&i.LeftOver,
+			&i.RemovedEvent,
+			&i.AnnouncedAt,
 			&i.EndedAt,
 		); err != nil {
 			return nil, err
@@ -256,7 +314,7 @@ func (q *Queries) ListLiveWorkers(ctx context.Context) ([]Worker, error) {
 }
 
 const listWorkers = `-- name: ListWorkers :many
-select agent_id, workspace_id, created_at, created_by, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, ended_at from worker where ended_at is null or $1::boolean
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where ended_at is null or $1::boolean
 order by created_at desc, agent_id desc
 limit 200
 `
@@ -276,6 +334,7 @@ func (q *Queries) ListWorkers(ctx context.Context, ended bool) ([]Worker, error)
 			&i.WorkspaceID,
 			&i.CreatedAt,
 			&i.CreatedBy,
+			&i.RequestKey,
 			&i.WorkingAt,
 			&i.EndingAt,
 			&i.EndingBy,
@@ -285,6 +344,8 @@ func (q *Queries) ListWorkers(ctx context.Context, ended bool) ([]Worker, error)
 			&i.CheckedAt,
 			&i.HeldBecause,
 			&i.LeftOver,
+			&i.RemovedEvent,
+			&i.AnnouncedAt,
 			&i.EndedAt,
 		); err != nil {
 			return nil, err
@@ -298,7 +359,7 @@ func (q *Queries) ListWorkers(ctx context.Context, ended bool) ([]Worker, error)
 }
 
 const lockWorker = `-- name: LockWorker :one
-select agent_id, workspace_id, created_at, created_by, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, ended_at from worker where agent_id = $1 for update
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where agent_id = $1 for update
 `
 
 func (q *Queries) LockWorker(ctx context.Context, agentID uuid.UUID) (Worker, error) {
@@ -309,6 +370,7 @@ func (q *Queries) LockWorker(ctx context.Context, agentID uuid.UUID) (Worker, er
 		&i.WorkspaceID,
 		&i.CreatedAt,
 		&i.CreatedBy,
+		&i.RequestKey,
 		&i.WorkingAt,
 		&i.EndingAt,
 		&i.EndingBy,
@@ -318,13 +380,15 @@ func (q *Queries) LockWorker(ctx context.Context, agentID uuid.UUID) (Worker, er
 		&i.CheckedAt,
 		&i.HeldBecause,
 		&i.LeftOver,
+		&i.RemovedEvent,
+		&i.AnnouncedAt,
 		&i.EndedAt,
 	)
 	return i, err
 }
 
 const setWorkerWorkspace = `-- name: SetWorkerWorkspace :execrows
-update worker set workspace_id = $1 where agent_id = $2 and ended_at is null
+update worker set workspace_id = $1 where agent_id = $2 and ending_at is null
 `
 
 type SetWorkerWorkspaceParams struct {
@@ -345,8 +409,8 @@ update worker set
   workspace_id = $1, working_at = $2,
   ending_at = $3, ending_by = $4, ending_reason = $5,
   told_at = $6, told_left = $7, checked_at = $8, held_because = $9,
-  left_over = $10, ended_at = $11
-where agent_id = $12
+  left_over = $10, announced_at = $11, ended_at = $12
+where agent_id = $13
 `
 
 type UpdateWorkerParams struct {
@@ -360,6 +424,7 @@ type UpdateWorkerParams struct {
 	CheckedAt    *time.Time
 	HeldBecause  *string
 	LeftOver     *string
+	AnnouncedAt  *time.Time
 	EndedAt      *time.Time
 	AgentID      uuid.UUID
 }
@@ -376,6 +441,7 @@ func (q *Queries) UpdateWorker(ctx context.Context, arg UpdateWorkerParams) (int
 		arg.CheckedAt,
 		arg.HeldBecause,
 		arg.LeftOver,
+		arg.AnnouncedAt,
 		arg.EndedAt,
 		arg.AgentID,
 	)

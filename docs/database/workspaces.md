@@ -280,6 +280,7 @@ erDiagram
   %% worker: qits.wohlben.eu/qits-workspaces-goservice/internal/store.Worker (service)
   worker {
     uuid agent_id PK, FK "not null"
+    timestamptz announced_at
     timestamptz checked_at
     timestamptz created_at "not null"
     text created_by "not null"
@@ -289,6 +290,8 @@ erDiagram
     text ending_reason
     text held_because
     text left_over
+    text removed_event
+    text request_key UK
     timestamptz told_at
     text told_left
     timestamptz working_at

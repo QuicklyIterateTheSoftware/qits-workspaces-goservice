@@ -38,6 +38,8 @@ create table worker (
   workspace_id  bigint,
   created_at    timestamptz not null,
   created_by    text        not null,
+  -- What the caller names its request with: sent again, it is answered with this worker.
+  request_key   text,
   working_at    timestamptz,
   ending_at     timestamptz,
   ending_by     text,
@@ -50,10 +52,14 @@ create table worker (
   held_because  text,
   -- What an end by force left behind.
   left_over     text,
+  -- Its AgentRemoved, written with the removal, and when it was published: qits-projects takes the items back by it.
+  removed_event text,
+  announced_at  timestamptz,
   ended_at      timestamptz,
   constraint pk_worker primary key (agent_id),
   constraint fk_worker_agent foreign key (agent_id) references agent_worktree (id),
   constraint fk_worker_workspace foreign key (workspace_id) references workspace (id),
+  constraint uq_worker_request_key unique (request_key),
   constraint ck_worker_ending check ((ending_at is null) = (ending_by is null)),
   constraint ck_worker_ended check (ended_at is null or ending_at is not null)
 );

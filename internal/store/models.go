@@ -287,6 +287,7 @@ type Worker struct {
 	WorkspaceID  *int64
 	CreatedAt    time.Time
 	CreatedBy    string
+	RequestKey   *string
 	WorkingAt    *time.Time
 	EndingAt     *time.Time
 	EndingBy     *string
@@ -296,6 +297,8 @@ type Worker struct {
 	CheckedAt    *time.Time
 	HeldBecause  *string
 	LeftOver     *string
+	RemovedEvent *string
+	AnnouncedAt  *time.Time
 	EndedAt      *time.Time
 }
 

@@ -81,13 +81,17 @@ func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo R
 	if err != nil {
 		return nil, fmt.Errorf("the projects to fill the workspace with could not be read: %w", err)
 	}
-	own := func(p workspacefill.Project) bool {
-		return strings.EqualFold(p.ID, repo.ProjectID) && strings.EqualFold(p.Wrapper, repo.Name)
-	}
-	if !slices.ContainsFunc(projects, own) {
+	if !hasWrapper(projects, repo) {
 		return nil, nil
 	}
 	return &workspaceDirectory{path: workspacefill.Directory(workKey(row.ID)), fill: projects}, nil
+}
+
+// hasWrapper tells whether repo is the wrapper of one of the projects.
+func hasWrapper(projects []workspacefill.Project, repo RepositoryWithProject) bool {
+	return slices.ContainsFunc(projects, func(p workspacefill.Project) bool {
+		return strings.EqualFold(p.ID, repo.ProjectID) && strings.EqualFold(p.Wrapper, repo.Name)
+	})
 }
 
 // mountDirectory replaces the request's own volume at /workspace by the directory.

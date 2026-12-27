@@ -13,11 +13,14 @@ insert into agent_worktree (
 returning *;
 
 -- name: InsertWorker :one
-insert into worker (agent_id, created_at, created_by) values (@agent_id, @created_at, @created_by)
+insert into worker (agent_id, created_at, created_by, request_key) values (@agent_id, @created_at, @created_by, sqlc.narg(request_key))
 returning *;
 
 -- name: GetWorker :one
 select * from worker where agent_id = @agent_id;
+
+-- name: GetWorkerByRequestKey :one
+select * from worker where request_key = @request_key::text;
 
 -- name: LockWorker :one
 select * from worker where agent_id = @agent_id for update;
@@ -36,11 +39,14 @@ update worker set
   workspace_id = @workspace_id, working_at = @working_at,
   ending_at = @ending_at, ending_by = @ending_by, ending_reason = @ending_reason,
   told_at = @told_at, told_left = @told_left, checked_at = @checked_at, held_because = @held_because,
-  left_over = @left_over, ended_at = @ended_at
+  left_over = @left_over, announced_at = @announced_at, ended_at = @ended_at
 where agent_id = @agent_id;
 
 -- name: SetWorkerWorkspace :execrows
-update worker set workspace_id = @workspace_id where agent_id = @agent_id and ended_at is null;
+update worker set workspace_id = @workspace_id where agent_id = @agent_id and ending_at is null;
+
+-- name: KeepWorkerRemoval :exec
+update worker set removed_event = @removed_event::text where agent_id = @agent_id;
 
 -- name: IsWorkerWorkspace :one
 select exists (select 1 from worker where workspace_id = @workspace_id::bigint);
