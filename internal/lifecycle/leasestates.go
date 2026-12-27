@@ -108,6 +108,12 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 		return err
 	})
 	if err != nil {
+		if a != nil && a.follow == followAwaitDaemon {
+			s.mu.Lock()
+			delete(s.awaiting, a.row.ID)
+			s.expected[l.ID] = true
+			s.mu.Unlock()
+		}
 		s.log().Warn("could not apply a lease to its workspace; the reconcile will", "lease", l.ID, "state", l.State, "error", err)
 		return noRow
 	}
