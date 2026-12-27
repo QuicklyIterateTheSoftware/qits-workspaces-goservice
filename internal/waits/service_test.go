@@ -124,7 +124,7 @@ func TestAMatchWakesTheAgentExactlyOnceAcrossARedeliveryAndARestart(t *testing.T
 	p := runPayload("7", "SUCCEEDED")
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, p))(t), 1)
 	turn := e.pending(id)
-	eq(t, strings.Count(turn, "Your wait"), 1)
+	eq(t, strings.Count(turn, "Wait closed"), 1)
 	eq(t, e.agents.kicked(), 1)
 
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, p))(t), 0, "a redelivery")
@@ -188,7 +188,7 @@ func TestTwoConcurrentDeliveriesCloseAWaitOnce(t *testing.T) {
 		}()
 	}
 	eq(t, <-results+<-results, 1)
-	eq(t, strings.Count(e.pending(id), "Your wait"), 1)
+	eq(t, strings.Count(e.pending(id), "Wait closed"), 1)
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 1)
 }
 

@@ -53,7 +53,8 @@ func bounded(text string, max int) string {
 }
 
 // quoted is Jackson's TextNode.toString: a JSON string literal, quotes,
-// backslashes and control characters escaped, so a value stays one line.
+// backslashes and control characters escaped, so a value stays one line. Unlike
+// Jackson it escapes every line break and invisible character (unseen).
 func quoted(text string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -74,8 +75,10 @@ func quoted(text string) string {
 		case '\f':
 			b.WriteString(`\f`)
 		default:
-			if r < 0x20 {
-				fmt.Fprintf(&b, `\u%04X`, r)
+			if unseen(r) {
+				for _, u := range utf16.Encode([]rune{r}) {
+					fmt.Fprintf(&b, `\u%04X`, u)
+				}
 			} else {
 				b.WriteRune(r)
 			}
@@ -83,6 +86,29 @@ func quoted(text string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// unseen tells whether r breaks a line or does not show: a control, a line or
+// paragraph separator, or a format character such as a change of direction.
+func unseen(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
+
+// oneLine is text on one line: each run of white space and unseen characters
+// is one space.
+func oneLine(text string) string {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unseen(r) }), " ")
+}
+
+var plainName = regexp.MustCompile(`^[^\s\pC\pZ"\\(),:;<>]+$`)
+
+// shown is a name or state as a turn says it: plain when it is one word, as
+// ids, branches and states are, else a quoted value, so it cannot read as a
+// sentence of the platform's.
+func shown(text string) string {
+	text = bounded(text, maxValueShown)
+	if plainName.MatchString(text) {
+		return text
+	}
+	return quoted(text)
 }
 
 // human is Java AgentWaits.human: seconds below a minute, minutes below two

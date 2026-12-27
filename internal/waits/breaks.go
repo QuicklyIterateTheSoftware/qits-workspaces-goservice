@@ -199,6 +199,9 @@ func attentionDuration(d time.Duration) string {
 	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
+// stepRunName starts the name of a CI_RUN.
+const stepRunName = "step run "
+
 // nameOf is Java AgentAttention.nameOf: a CI_RUN as "step run <id>", whole,
 // since a qits-release step run id is a number and its start names another
 // run (qits-4063); else the qualified id, else the ref, else the label.
@@ -209,7 +212,7 @@ func nameOf(w store.AgentWait, kind string) string {
 			id = w.SubjectRef
 		}
 		if id != nil {
-			return "step run " + *id
+			return stepRunName + *id
 		}
 	} else if w.SubjectQualifiedID != nil {
 		return *w.SubjectQualifiedID

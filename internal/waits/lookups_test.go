@@ -32,11 +32,11 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	}
 	eq(t, deref(w.SubjectState), "SUCCEEDED")
 	turn := e.pending(id)
-	if !strings.HasPrefix(turn, `Your wait "run done" matched when its subject was looked up`) {
+	if !strings.HasPrefix(turn, `Wait closed: step run `) {
 		t.Fatal(turn)
 	}
-	contains(t, turn, "step run "+run+" is already SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
-	eq(t, strings.Count(turn, "Your wait"), 1, "one wake")
+	contains(t, turn, "step run "+run+" is SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
+	eq(t, strings.Count(turn, "Wait closed"), 1, "one wake")
 
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
@@ -78,7 +78,7 @@ func TestALaterLookupThatFindsATargetStateMatchesTheWait(t *testing.T) {
 		t.Fatal("no event")
 	}
 	eq(t, deref(row.SubjectState), "FAILED")
-	contains(t, e.pending(id), "is already FAILED since 08:20 UTC")
+	contains(t, e.pending(id), "is FAILED since 08:20 UTC")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 1)
 }
 
@@ -98,7 +98,7 @@ func TestAPassThatLooksUpAFailedLookupAgainMatchesTheWait(t *testing.T) {
 	if row.SubjectError != nil {
 		t.Fatal("error kept")
 	}
-	contains(t, e.pending(id), "is already SUCCEEDED, as looked up.")
+	contains(t, e.pending(id), "is SUCCEEDED. Your label")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 1)
 }
 
@@ -118,7 +118,7 @@ func TestAFinalStateTheWaitDoesNotWaitForBreaksItAndCommentsStayOpen(t *testing.
 	comments := must(e.s.Create(e.ctx(), id, decl("", sel(t, EntityCommented, group(exact("entityId", entity))), nil)))(t)
 	eq(t, deref(comments.SubjectKind), apigen.WaitSubjectKindComments.String())
 	eq(t, comments.State, apigen.AgentWaitStateOpen.String())
-	contains(t, e.pending(id), "(BROKEN): "+item+" is DROPPED")
+	contains(t, e.pending(id), "any more: "+item+" is DROPPED")
 	eq(t, payloadOf[agentWaitClosed](t, e.bus.of(NameAgentWaitClosed, w.ID)[0].Payload).State, apigen.AgentWaitStateBroken.String())
 	eq(t, len(e.bus.of(NameAgentWaitClosed, comments.ID)), 0)
 }
@@ -163,7 +163,7 @@ func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testin
 		t.Fatal("no matched event")
 	}
 	eq(t, p.ProjectID, of(project).slug)
-	contains(t, deref(p.Turn), request+" is already FINALIZED since 07:05 UTC")
+	contains(t, deref(p.Turn), request+" is FINALIZED since 07:05 UTC")
 	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 0, "a desk announces no agent wait event")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 0)
 }
@@ -286,8 +286,7 @@ func TestAFinalSubjectThatIsNoTargetBreaksTheAgentsWaitAtDeclarationWithTheTurn(
 	if w.ClosedAt == nil || w.MatchedEventID != nil {
 		t.Fatal("closed, with no event")
 	}
-	eq(t, e.pending(id), `Your wait "item verified" can no longer be satisfied and is closed (BROKEN): `+reason+
-		`. It waited for VERIFIED. Re-plan: fix and push, or declare a wait on what you need now.`)
+	eq(t, e.pending(id), `Wait closed, it cannot be met any more: `+reason+`. Your label: "item verified"`)
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
 	c := payloadOf[agentWaitClosed](t, closes[0].Payload)
@@ -322,7 +321,7 @@ func TestAStuckRequestBreaksTheWaitOnlyOnceItStoodThirtyMinutes(t *testing.T) {
 		!strings.HasSuffix(deref(row.BrokenReason), `: "Automation golden-recordings failed"`) {
 		t.Fatal(deref(row.BrokenReason))
 	}
-	contains(t, e.pending(id), "It waited for FINALIZED.")
+	contains(t, e.pending(id), `"Automation golden-recordings failed". Fix and push. Your label: `)
 }
 
 func TestA404BreaksTheWaitAndAnyOtherFailureLeavesItOpen(t *testing.T) {
@@ -334,7 +333,7 @@ func TestA404BreaksTheWaitAndAnyOtherFailureLeavesItOpen(t *testing.T) {
 	missing := must(e.s.Create(e.ctx(), id, decl("gone verified", entityVerified(t, gone), nil)))(t)
 	eq(t, missing.State, apigen.AgentWaitStateBroken.String())
 	eq(t, deref(missing.BrokenReason), gone+" does not exist: qits-projects knows no work item "+gone)
-	contains(t, e.pending(id), "Re-plan: check the id you waited on")
+	contains(t, e.pending(id), " Check the id. Your label: ")
 	open := must(e.s.Create(e.ctx(), id, decl("down verified", entityVerified(t, down), nil)))(t)
 	eq(t, open.State, apigen.AgentWaitStateOpen.String(), "a 5xx is retried, never a break")
 	if open.BrokenReason != nil {
@@ -363,8 +362,7 @@ func TestABranchTheLedgerDoesNotFollowBreaksThirtyMinutesAfterTheDeclaration(t *
 	eq(t, row.State, apigen.AgentWaitStateBroken.String())
 	eq(t, deref(row.BrokenReason), "branch "+branch+" has no delivery 31 min after the wait was declared: the delivery"+
 		" ledger does not follow it, so no BranchDeliveryChanged is coming")
-	contains(t, e.pending(id), "It waited for LIVE or FAILED or CONFLICTED or WITHDRAWN.")
-	contains(t, e.pending(id), "Re-plan: wait on a branch the ledger follows")
+	contains(t, e.pending(id), " Wait on a branch you pushed for a ticket. Your label: ")
 }
 
 func TestAnEverywhereWaitWithNoEarlyGroupsBreaksOnAFailedRowNamingTheRun(t *testing.T) {
@@ -380,7 +378,7 @@ func TestAnEverywhereWaitWithNoEarlyGroupsBreaksOnAFailedRowNamingTheRun(t *test
 	reason := "branch " + branch + " in qits-ci-service is FAILED since " + failed.UTC().Format("15:04") +
 		" UTC in qits-ci-service-rr-7: run run-1952"
 	eq(t, deref(w.BrokenReason), reason)
-	contains(t, e.pending(id), "(BROKEN): "+reason+". It waited for LIVE.")
+	contains(t, e.pending(id), "any more: "+reason+". Fix and push.")
 }
 
 func TestADesksWaitBreaksAndItsAnnouncementCarriesTheTurn(t *testing.T) {
@@ -396,8 +394,7 @@ func TestADesksWaitBreaksAndItsAnnouncementCarriesTheTurn(t *testing.T) {
 	eq(t, len(evs), 1)
 	p := payloadOf[deskWaitClosed](t, evs[0].Payload)
 	eq(t, p.State, apigen.AgentWaitStateBroken.String())
-	eq(t, deref(p.Turn), `Your wait "rr final" can no longer be satisfied and is closed (BROKEN): `+request+
-		` is WITHDRAWN since 07:05 UTC. It waited for FINALIZED. Re-plan: fix and push, or declare a wait on what you need now.`)
+	eq(t, deref(p.Turn), `Wait closed, it cannot be met any more: `+request+` is WITHDRAWN since 07:05 UTC. Your label: "rr final"`)
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 0)
 }
 
@@ -429,8 +426,7 @@ func TestAWaitWithNoTimeoutGetsTheCeilingAndItsTimeoutSaysSo(t *testing.T) {
 	e.expire(w.ID, DefaultTimeout)
 	e.s.Sweep(e.ctx())
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateTimedOut.String())
-	contains(t, e.pending(id), `"anything" timed out after 8h, the platform's ceiling for a wait that asks for no`+
-		` timeout (or for more than 24h): no SCMRelease event matched it.`)
+	contains(t, e.pending(id), `Wait timed out after 8h (the longest a wait without a timeout may run): no SCMRelease came. Your label: "anything"`)
 }
 
 // TestATimeoutTheWaiterAskedForIsNotCalledTheCeiling is in turns_test.go.

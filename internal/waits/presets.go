@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
@@ -25,8 +26,7 @@ import (
 //     branch, everything after the add is news (qits-5060, joinoutcome.go).
 //     A final state (FINALIZED, LIVE) still answers at once, and a final
 //     state it does not wait for (WITHDRAWN, OBSOLETE) still breaks it.
-//   - Its close names the outcome: the turn says which state it closed on and
-//     what that means, and ProjectAgentWaitClosed carries it as `outcome`.
+//   - Its outcome is recorded: ProjectAgentWaitClosed carries it as `outcome`.
 
 // The presets, as stored in agent_wait.preset.
 const (
@@ -253,59 +253,54 @@ func staleLookup(w store.AgentWait, kind string, before *string) bool {
 	return before == nil || *before == *w.SubjectState
 }
 
-// outcomeMeaning is what an outcome a preset wait closed on means, in a
-// clause; "" for a state with nothing to add.
-func outcomeMeaning(kind, state string) string {
+// outcomeHint is why a state is no success and what to do next, in a few
+// words; "" for a state that says it all.
+func outcomeHint(kind, state string) string {
 	switch kind {
 	case apigen.WaitSubjectKindReleaseRequest.String():
 		switch state {
-		case "FINALIZED":
-			return "success: released, and deployed where it deploys"
 		case "REJECTED":
-			return "its fold's build is red, an automation failed or an approver declined it; a push folds it again"
+			return "red build, failed automation or declined approval; push to fold it again"
 		case "CONFLICTED":
-			return "its fold conflicted; rebase the source it names and push"
+			return "merge main into the source it names and push"
 		case "FAILED":
-			return "its release (tag, publish or deployment) failed; `qits release-request rerun` or a new fold re-arms it"
+			return "tag, publish or deployment failed; read its failed step, then `qits release-request rerun` or push"
 		}
 	case apigen.WaitSubjectKindBranch.String():
 		switch state {
-		case "LIVE":
-			return "success: deployed where it deploys, released otherwise"
-		case "RELEASED":
-			return "released (tagged)"
-		case "JOINED", "MOVED":
+		case "MOVED":
 			return "in a release request"
 		case "FAILED":
-			return "its request's fold or release failed; read the request's state to see which"
+			return "its fold or release failed; read its failed step"
 		case "CONFLICTED":
-			return "its request's fold conflicted on it; rebase and push"
-		case "WITHDRAWN":
-			return "withdrawn from its request"
+			return "merge main and push"
 		}
 	}
 	return ""
 }
 
-// outcomeLine is the sentence a preset wait's turn names its outcome in.
-func outcomeLine(kind, name, state, in string) string {
-	line := "Outcome: " + name + " is " + bounded(state, maxValueShown)
-	if in != "" {
-		line += " in " + in
+// place is the delivery of a branch that an outcome is of: the repository and
+// the release request, each "" when not known.
+type place struct{ repository, request string }
+
+// outcomeLine is what a wait on a known subject closed on:
+// "Wait closed: <name>[ in <repository>] is <STATE>[ since HH:mm UTC][ (<request>)][: <hint>]."
+func outcomeLine(kind, name, state string, since *time.Time, in place) string {
+	line := "Wait closed: " + name
+	if in.repository != "" {
+		line += " in " + shown(in.repository)
 	}
-	if m := outcomeMeaning(kind, state); m != "" {
-		line += ": " + m
+	line += " is " + shown(state)
+	if since != nil {
+		line += " since " + hhmm(*since) + " UTC"
+	}
+	if in.request != "" {
+		line += " (" + shown(in.request) + ")"
+	}
+	if hint := outcomeHint(kind, state); hint != "" {
+		line += ": " + hint
 	}
 	return line + "."
-}
-
-// withOutcome puts the outcome line after a turn's first line.
-func withOutcome(turn, line string) string {
-	first, rest, found := strings.Cut(turn, "\n")
-	if !found {
-		return turn + "\n" + line
-	}
-	return first + "\n" + line + "\n" + rest
 }
 
 // outcomeName is how an outcome line names the subject.
@@ -313,55 +308,47 @@ func outcomeName(w store.AgentWait, kind string, payload any) string {
 	if kind == apigen.WaitSubjectKindReleaseRequest.String() {
 		if obj, ok := payload.(map[string]any); ok {
 			if q, ok := text(obj, "releaseRequestQualifiedId"); ok && q != "" {
-				return "release request " + bounded(q, maxValueShown)
+				return shown(q)
 			}
 		}
-		return "release request " + nameOf(w, kind)
 	}
-	return subjectName(w, kind)
+	name := nameOf(w, kind)
+	if id, ok := strings.CutPrefix(name, stepRunName); ok && kind == apigen.WaitSubjectKindCiRun.String() {
+		return stepRunName + shown(id)
+	}
+	return shown(name)
 }
 
-// namedOutcome is a preset wait's turn on its matching event, with the line
-// that names its outcome. The outcome is recorded as the wait's subject state,
-// so ProjectAgentWaitClosed says it too.
-func (s *Service) namedOutcome(w *store.AgentWait, sel selection.Selection, payload any, turn string) string {
-	kind := KindOf(w.SubjectKind)
-	state := targetValue(sel, payload)
-	if state == "" {
-		return turn
+// recordOutcome records the outcome a preset wait's matching event says as the
+// wait's subject state, so ProjectAgentWaitClosed says it too.
+func recordOutcome(w *store.AgentWait, sel selection.Selection, payload any) {
+	if state := targetValue(sel, payload); isPreset(*w) && state != "" {
+		w.SubjectState = &state
 	}
-	w.SubjectState = &state
-	in := ""
-	if obj, ok := payload.(map[string]any); ok && kind == apigen.WaitSubjectKindBranch.String() {
-		repo, _ := text(obj, pathRepo)
-		qid, _ := text(obj, "qualifiedId")
-		in = deliveryPlace(repo, qid)
-	}
-	return withOutcome(turn, outcomeLine(kind, outcomeName(*w, kind, payload), state, in))
 }
 
-// lookedUpIn is where a looked-up branch's outcome holds: the newest delivery
-// in that step, as "<repository> (<request>)"; "" for any other kind.
-func lookedUpIn(w store.AgentWait, r Resolved) string {
+// placeIn is the delivery a branch's event is of; none for any other kind.
+func placeIn(kind string, payload any) place {
+	obj, ok := payload.(map[string]any)
+	if !ok || kind != apigen.WaitSubjectKindBranch.String() {
+		return place{}
+	}
+	repository, _ := text(obj, pathRepo)
+	request, _ := text(obj, "qualifiedId")
+	return place{repository, request}
+}
+
+// lookedUpIn is the newest delivery of a looked-up branch in the wait's
+// state; none for any other kind.
+func lookedUpIn(w store.AgentWait, r Resolved) place {
+	in := place{}
 	if KindOf(w.SubjectKind) != apigen.WaitSubjectKindBranch.String() || r.Branch == nil || w.SubjectState == nil {
-		return ""
+		return in
 	}
-	in := ""
 	for _, d := range BranchRows(subjectOfWait(w), r.Branch) {
 		if d.Step == *w.SubjectState {
-			in = deliveryPlace(d.Repository, d.QualifiedID)
+			in = place{d.Repository, d.QualifiedID}
 		}
 	}
 	return in
-}
-
-func deliveryPlace(repository, request string) string {
-	repository, request = bounded(repository, maxValueShown), bounded(request, maxValueShown)
-	switch {
-	case repository != "" && request != "":
-		return repository + " (" + request + ")"
-	case repository != "":
-		return repository
-	}
-	return request
 }
