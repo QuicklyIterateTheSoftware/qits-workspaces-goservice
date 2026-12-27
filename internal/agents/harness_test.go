@@ -708,6 +708,12 @@ func (f *fakeTokens) revokedIDs() []string {
 	return append([]string(nil), f.revoked...)
 }
 
+func (f *fakeTokens) set(change func(f *fakeTokens)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
 func (f *fakeTokens) deletedIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -727,7 +733,8 @@ type fakeProjects struct {
 	decls    []agents.ProjectDecl
 	repos    []lifecycle.Repository
 	assigned map[string][]agents.WorkItem
-	workErr  error // what ListAssignedWork fails with
+	workErr  error                        // what ListAssignedWork and ListHeldWork fail with
+	held     map[string][]agents.WorkItem // what ListHeldWork answers, by the agent's id
 	// slugs are the projects' slugs by their UUIDs; slugsDown: they cannot be told, either way.
 	slugs      map[string]string
 	slugsDown  bool
@@ -837,6 +844,12 @@ func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.assigned[name], f.workErr
+}
+
+func (f *fakeProjects) ListHeldWork(_ context.Context, agent uuid.UUID) ([]agents.WorkItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.held[agent.String()]), f.workErr
 }
 
 func (f *fakeProjects) reports() []waitingReport {

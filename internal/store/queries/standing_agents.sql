@@ -76,6 +76,12 @@ select * from standing_agent_claim
 where agent_id = @agent_id and released_at is null
 order by claimed_at, id;
 
+-- name: ListStandingClaimsByAgent :many
+-- Every claim the agent has or had.
+select * from standing_agent_claim
+where agent_id = @agent_id
+order by claimed_at, id;
+
 -- name: ListOpenStandingClaimsByEntity :many
 select * from standing_agent_claim
 where (qualified_id = nullif(@qualified_id::text, '')

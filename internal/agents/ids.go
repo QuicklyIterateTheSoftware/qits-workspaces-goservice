@@ -225,7 +225,8 @@ func (m members) holds(a store.AgentWorktree, h assignee) bool {
 	return (!h.nameAlone() || m[a.ID]) && standingMatchesAssignee(a, h)
 }
 
-// withHolders is roster with the ACTIVE named agents of other projects that one of holders names by its id.
+// withHolders is roster with the ACTIVE named agents of other projects, and the dispatched ones, that one of
+// holders names by its id.
 func (s *Service) withHolders(ctx context.Context, roster []store.AgentWorktree, holders ...assignee) ([]store.AgentWorktree, error) {
 	in := membersOf(roster)
 	for _, h := range holders {
@@ -237,7 +238,7 @@ func (s *Service) withHolders(ctx context.Context, roster []store.AgentWorktree,
 		if err != nil {
 			return nil, err
 		}
-		if found && isNamed(a) && a.State == apigen.AgentStateActive.String() {
+		if found && holdsClaims(a) && a.State == apigen.AgentStateActive.String() {
 			in[id] = true
 			roster = append(roster, a)
 		}

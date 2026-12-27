@@ -191,3 +191,31 @@ func TestAgentSessionNameQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkAgentsAndAllTheirClaims(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
+	must(t, "slot", err)
+	fox, err := q.InsertAdhocAgent(ctx, adhocAgent(w.ID, "p1", "fox", 1))
+	must(t, "fox", err)
+	one, two, gone := newAgent(t, q, "1", 1), newAgent(t, q, "2", 2), newAgent(t, q, "3", 3)
+	gone.State = apigen.AgentStateRemoved.String()
+	save(t, q, gone)
+	work, err := q.ListActiveWorkAgents(ctx)
+	must(t, "work agents", err)
+	sameAgents(t, "work agents", work, one, two)
+
+	claim := func(agent uuid.UUID, qid string, minute int) uuid.UUID {
+		c, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: agent, EntityID: ptr("e-" + qid),
+			QualifiedID: qid, Archetype: "TICKET", Title: "x", ClaimedAt: at(minute)})
+		must(t, "claim", err)
+		return c.ID
+	}
+	first, second := claim(one.ID, "qits-1", 3), claim(one.ID, "nodes-2", 4)
+	claim(fox.ID, "qits-9", 3)
+	must(t, "release", errOf(q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{ID: first, ReleasedAt: ptr(at(5))})))
+	if got, err := q.ListStandingClaimsByAgent(ctx, one.ID); err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != second {
+		t.Fatalf("claims %+v %v", got, err)
+	}
+}

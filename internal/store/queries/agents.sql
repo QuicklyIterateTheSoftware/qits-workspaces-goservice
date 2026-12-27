@@ -205,6 +205,10 @@ where state = 'ACTIVE' and kind = 'WORK' and branch_consumed_at is null
   and upper(entity_status) = any(@statuses::text[])
 order by created_at;
 
+-- name: ListActiveWorkAgents :many
+-- The agents dispatched on an item, whose claims on further items are settled (qits-5430).
+select * from agent_worktree where state = 'ACTIVE' and kind = 'WORK' order by created_at, id;
+
 -- name: ListAttentionCandidates :many
 -- Every ACTIVE agent, and every other that still stores an attention (epic qits-1681).
 select * from agent_worktree where state = 'ACTIVE' or attention_code is not null order by created_at;

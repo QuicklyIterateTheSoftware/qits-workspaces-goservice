@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // The causes relayed to qits-projects with an agent-waiting report.
@@ -50,8 +52,8 @@ func (f frames) DaemonFrame(rowID int64, m daemonproto.Message) {
 		f.s.onActivityFrame(rowID, m)
 	case daemonproto.AgentBranchPushed:
 		agentID, repo, branch := daemonproto.V(m.AgentID), daemonproto.V(m.Repository), daemonproto.V(m.Branch)
-		sha := nonBlank(m.SHA)
-		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, rowID, agentID, repo, branch, sha) })
+		sha, project := nonBlank(m.SHA), daemonproto.V(m.ProjectSlug)
+		f.s.sink.submit(func(ctx context.Context) { f.s.onBranchPushed(ctx, rowID, agentID, project, repo, branch, sha) })
 	case daemonproto.AgentPushRefused:
 		f.s.sink.submit(func(ctx context.Context) { f.s.onPushRefused(ctx, rowID, m) })
 	case daemonproto.AgentHarnessExit:
@@ -350,14 +352,15 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	s.Kick()
 }
 
-// onBranchPushed records a branch an agent pushed, by the repository's name;
+// onBranchPushed records a branch an agent pushed, by the repository's name and its project's slug;
 // a name qits-projects cannot map yet is tried again for an hour.
-func (s *Service) onBranchPushed(ctx context.Context, rowID int64, agentID, repositoryName, branch string, sha *string) {
+func (s *Service) onBranchPushed(ctx context.Context, rowID int64, agentID, project, repositoryName, branch string, sha *string) {
 	id, err := uuid.Parse(agentID)
 	if err != nil || repositoryName == "" || strings.TrimSpace(branch) == "" {
 		return
 	}
-	p := pendingPush{agentID: id, rowID: rowID, repositoryName: cut(repositoryName, 200), branch: cut(branch, 255), sha: sha, pushedAt: s.now()}
+	p := pendingPush{agentID: id, rowID: rowID, repositoryName: cut(repositoryName, 200), branch: cut(branch, 255), sha: sha,
+		project: cut(workids.Slug(project), 100), pushedAt: s.now()}
 	if !s.recordPush(ctx, p) {
 		s.mu.Lock()
 		if len(s.unresolvedPushes) < maxQueued {
@@ -379,14 +382,14 @@ func (s *Service) recordPush(ctx context.Context, p pendingPush) bool {
 		s.notItsAgent(p.rowID, a, "a push")
 		return true
 	}
-	repository, err := s.pushedRepository(ctx, a.Repository().Key(), p.repositoryName)
+	repository, err := s.pushedRepository(ctx, a.Repository().Key(), p.project, p.repositoryName)
 	if err != nil {
-		s.log().Info("could not map a pushed repository yet; trying again", "agent", p.agentID, "repository", p.repositoryName, "error", err)
+		s.log().Info("could not map a pushed repository yet; trying again", "agent", p.agentID, "project", p.project, "repository", p.repositoryName, "error", err)
 		return false
 	}
 	if repository.Key() == "" {
 		s.log().Warn("an agent pushed a branch of a repository its project does not list; not recorded",
-			"agent", p.agentID, "repository", p.repositoryName, "branch", p.branch)
+			"agent", p.agentID, "project", cmp.Or(p.project, deref(a.RepositoryProject)), "repository", p.repositoryName, "branch", p.branch)
 		return true
 	}
 	if err := s.q.UpsertAgentBranch(ctx, store.UpsertAgentBranchParams{AgentID: p.agentID, RepositoryID: repository.RepositoryID,
@@ -411,7 +414,7 @@ func (s *Service) retryPushes(ctx context.Context) {
 			continue
 		}
 		if p.pushedAt.Before(giveUp) {
-			s.log().Warn("gave up mapping a pushed repository; not recorded", "agent", p.agentID, "repository", p.repositoryName)
+			s.log().Warn("gave up mapping a pushed repository; not recorded", "agent", p.agentID, "project", p.project, "repository", p.repositoryName)
 			continue
 		}
 		kept = append(kept, p)
@@ -422,8 +425,9 @@ func (s *Service) retryPushes(ctx context.Context) {
 }
 
 // pushedRepository maps a pushed repository's name: the agent's own
-// repository, whose Key is wrapper, else one of its project's.
-func (s *Service) pushedRepository(ctx context.Context, wrapper, name string) (none store.Repository, _ error) {
+// repository, whose Key is wrapper, else one of its project's. project, when a daemon says it, is the slug
+// of the repository's project: a name alone may be one of two projects.
+func (s *Service) pushedRepository(ctx context.Context, wrapper, project, name string) (none store.Repository, _ error) {
 	if s.Repositories == nil {
 		return none, nil
 	}
@@ -431,18 +435,25 @@ func (s *Service) pushedRepository(ctx context.Context, wrapper, name string) (n
 	if err != nil || !found {
 		return none, err
 	}
-	if name == w.Name {
+	other := project != "" && project != workids.Slug(w.ProjectSlug)
+	if !other && name == w.Name {
 		return w.Ref(), nil
 	}
-	if w.ProjectSlug == "" || s.Projects == nil {
+	if !other {
+		project = w.ProjectSlug
+	}
+	if project == "" || s.Projects == nil {
 		return none, nil
 	}
-	all, err := s.Projects.Repositories(ctx, w.ProjectSlug)
+	all, err := s.Projects.Repositories(ctx, project)
 	if err != nil {
 		return none, err
 	}
 	for _, r := range all {
 		if r.Name == name {
+			if other {
+				r.ProjectSlug = cmp.Or(r.ProjectSlug, project)
+			}
 			return r.Ref(), nil
 		}
 	}
