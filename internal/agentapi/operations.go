@@ -101,7 +101,7 @@ func (a API) ListProjectAgents(ctx context.Context, call apigen.ListProjectAgent
 
 // PutProjectAgents answers PUT /workspaces/api/projects/{projectId}/agents.
 func (a API) PutProjectAgents(ctx context.Context, call apigen.PutProjectAgentsCall) (apigen.PutProjectAgentsAnswer, error) {
-	return calls.Refusals[apigen.PutProjectAgentsAnswer]{400: apigen.PutProjectAgents400, 404: apigen.PutProjectAgents404, 409: apigen.PutProjectAgents409, 413: apigen.PutProjectAgents413, 503: apigen.PutProjectAgents503}.Of(a.putProjectAgents(ctx, call))
+	return calls.Refusals[apigen.PutProjectAgentsAnswer]{400: apigen.PutProjectAgents400, 404: apigen.PutProjectAgents404, 413: apigen.PutProjectAgents413, 503: apigen.PutProjectAgents503}.Of(a.putProjectAgents(ctx, call))
 }
 
 // ListAdhocAgents answers GET /workspaces/api/adhoc/agents.

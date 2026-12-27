@@ -144,14 +144,14 @@ func TestAStatementKeepsTheRefinementSessionInEveryForm(t *testing.T) {
 				t.Errorf("by %s: the session's item is %q, was %q", ref, now, held)
 			}
 		}
-		// What cannot be told is refused, and changes nothing.
+		// What cannot be told is skipped, and changes nothing.
 		e.projects.set(func(f *fakeProjects) { f.down = true })
 		for _, ref := range []string{"qits-9", roomItem} {
 			room := wantRoom()
 			room.Token.Entity = ref
 			_, err := e.svc.WantProjectAgents(t.Context(), projectID, agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID,
 				Agents: []agents.ProjectAgent{wantDesk(), room}})
-			if err != nil && !refusedWith(err, http.StatusServiceUnavailable) {
+			if err != nil {
 				t.Errorf("away, by %s: %v", ref, err)
 			}
 		}
@@ -176,9 +176,8 @@ func TestASessionWhoseItemCannotBeComparedIsNoNewOne(t *testing.T) {
 			before := e.ids()
 			room := wantRoom()
 			room.Token.Entity = by
-			_, err := e.svc.WantProjectAgents(t.Context(), projectID, agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID, Agents: []agents.ProjectAgent{room}})
-			if !refusedWith(err, http.StatusServiceUnavailable) || e.ids() != before {
-				t.Errorf("%v\n%s\nbefore:\n%s", err, e.ids(), before)
+			if got := e.want(room); len(got) != 1 || e.ids() != before {
+				t.Errorf("%+v\n%s\nbefore:\n%s", got, e.ids(), before)
 			}
 		})
 	}

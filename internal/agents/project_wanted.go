@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -53,7 +54,7 @@ type ProjectAgent struct {
 // ProjectAgentToken is what the agent's token is minted with; never a token.
 // Context is the project's id, but a refinement session's room; Entity is the
 // work item of a refinement session. Both take the readable id too, and are
-// kept and minted as UUIDs (technicalTokens, tokenChange).
+// kept and minted as UUIDs (technicalToken, tokenChange).
 type ProjectAgentToken struct {
 	Kind    string
 	Context string
@@ -74,93 +75,118 @@ func (w ProjectAgents) check() error {
 	if strings.TrimSpace(w.ProjectSlug) == "" || strings.TrimSpace(w.RepositoryID) == "" {
 		return badRequest("projectSlug and repositoryId are required")
 	}
-	seen := map[string]bool{}
-	for _, a := range w.Agents {
-		switch {
-		case !projectAgentName.MatchString(a.Name):
-			return badRequest("An agent's name is a lower case letter, then up to 63 of a-z, 0-9 and -")
-		case seen[a.Name]:
-			return badRequest("The agent " + a.Name + " is named twice")
-		case strings.TrimSpace(a.Surface) == "":
-			return badRequest("The agent " + a.Name + " needs a surface")
-		case a.State != apigen.AgentRunStateRunning.String() && a.State != apigen.AgentRunStateStopped.String():
-			return badRequest("The agent " + a.Name + " needs a state: RUNNING or STOPPED")
-		case !slices.Contains(lifecycle.ProjectTokenKinds, a.Token.Kind):
-			return badRequest("The agent " + a.Name + " needs a token kind of a project agent: " + strings.Join(lifecycle.ProjectTokenKinds, ", "))
-		case strings.TrimSpace(a.Token.Context) == "":
-			return badRequest("The agent " + a.Name + " needs a token context")
-		case (a.Token.Kind == kindRefinement) != (a.Token.Entity != ""):
-			return badRequest("A token entity is a refinement session's work item: it names one, and no other agent does")
-		}
-		seen[a.Name] = true
+	return nil
+}
+
+// check is what is wrong with the entry by itself.
+func (a ProjectAgent) check() error {
+	switch {
+	case !projectAgentName.MatchString(a.Name):
+		return badRequest("An agent's name is a lower case letter, then up to 63 of a-z, 0-9 and -")
+	case strings.TrimSpace(a.Surface) == "":
+		return badRequest("The agent " + a.Name + " needs a surface")
+	case a.State != apigen.AgentRunStateRunning.String() && a.State != apigen.AgentRunStateStopped.String():
+		return badRequest("The agent " + a.Name + " needs a state: RUNNING or STOPPED")
+	case !slices.Contains(lifecycle.ProjectTokenKinds, a.Token.Kind):
+		return badRequest("The agent " + a.Name + " needs a token kind of a project agent: " + strings.Join(lifecycle.ProjectTokenKinds, ", "))
+	case strings.TrimSpace(a.Token.Context) == "":
+		return badRequest("The agent " + a.Name + " needs a token context")
+	case (a.Token.Kind == kindRefinement) != (a.Token.Entity != ""):
+		return badRequest("A token entity is a refinement session's work item: it names one, and no other agent does")
 	}
 	return nil
 }
 
-// technicalTokens puts the UUIDs into the tokens of want, by which rows without a readable id are found, as
+// usable are the entries of want that can be applied, their tokens with the UUIDs. One that cannot be is
+// skipped alone (qits-5404): of two with one name that is the later. The error is that ctx is over.
+func (s *Service) usable(ctx context.Context, project projectRef, known []store.AgentWorktree, want ProjectAgents) ([]ProjectAgent, error) {
+	seen := map[string]bool{}
+	var out []ProjectAgent
+	for _, a := range want.Agents {
+		err := a.check()
+		if err == nil && seen[a.Name] {
+			err = badRequest("The agent " + a.Name + " is named twice")
+		}
+		seen[a.Name] = true
+		if err == nil {
+			err = s.technicalToken(ctx, project, known, &a)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			s.skipped(want, a, err)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// skipped says that an entry of a statement is not applied; an agent of its name stays as it is.
+func (s *Service) skipped(want ProjectAgents, a ProjectAgent, reason error) {
+	s.log().Warn("an agent of a project's statement was skipped; one that is known by the name stays as it is",
+		"project", want.ProjectSlug, "name", cut(a.Name, 100), "reason", reason)
+}
+
+// technicalToken puts the UUIDs into the token of a, by which rows without a readable id are found, as
 // far as they are known. The project may name itself by its slug and an item by qits-123: an item that a
-// known agent holds is as it is there, any other is looked up. An item that is of another project, that is not there or that
-// cannot be looked up refuses the whole statement, before anything of it is done.
-func (s *Service) technicalTokens(ctx context.Context, project projectRef, known []store.AgentWorktree, want *ProjectAgents) error {
-	want.Agents = slices.Clone(want.Agents)
-	for i := range want.Agents {
-		a := &want.Agents[i]
-		if a.Token.Kind != kindRefinement {
-			a.Token.Context = tokenContext(a.Token.Kind, a.Token.Context, project)
-			continue
-		}
-		ref := strings.TrimSpace(a.Token.Entity)
-		if uuidShaped.MatchString(ref) {
-			a.Token.Entity = strings.ToLower(ref)
-			// A row that has the qualified id alone may be the item's.
-			if slices.ContainsFunc(known, func(row store.AgentWorktree) bool {
-				return row.TokenEntity == nil && row.TokenEntityQualifiedID != nil
-			}) {
-				q, err := s.workIDs.Name(ctx, ref)
-				if err != nil {
-					return itemAway(ref, err)
-				}
-				a.Token.entityQualifiedID = q
-			}
-			continue
-		}
-		if q := workids.Qualified(ref); q != "" {
-			if k := slices.IndexFunc(known, func(row store.AgentWorktree) bool {
-				return deref(row.TokenEntityQualifiedID) == q && (row.TokenEntity == nil || uuidShaped.MatchString(*row.TokenEntity))
-			}); k >= 0 {
-				a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(deref(known[k].TokenEntity)), q
-				continue
-			}
-			ref = q
-		}
-		if s.Projects == nil {
-			return itemAway(ref, errors.New("qits-projects is not configured"))
-		}
-		item, found, err := s.Projects.WorkItem(ctx, ref)
-		switch {
-		case err != nil:
-			return itemAway(ref, err)
-		case !found:
-			return badRequest("The agent " + a.Name + " names a work item that is not there: " + cut(ref, 100))
-		case !(projectRef{slug: workids.Slug(want.repository.RepositoryProject), id: project.id}).has(item.ProjectID, workids.Slug(item.ProjectSlug)):
-			return badRequest("The agent " + a.Name + " names a work item of another project: " + cut(ref, 100))
-		}
-		a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
-		if item.ID == "" {
-			// A row that has the UUID alone may be the item's. Else it stays unknown, and nothing needs it.
-			var held []string
-			for _, row := range known {
-				if row.TokenEntity != nil && row.TokenEntityQualifiedID == nil {
-					held = append(held, *row.TokenEntity)
-				}
-			}
-			among, err := s.workIDs.Among(ctx, held)
+// known agent holds is as it is there, any other is looked up. The item may be of any project
+// (tokenProject). One that is not there or that cannot be looked up is an error.
+func (s *Service) technicalToken(ctx context.Context, project projectRef, known []store.AgentWorktree, a *ProjectAgent) error {
+	if a.Token.Kind != kindRefinement {
+		a.Token.Context = tokenContext(a.Token.Kind, a.Token.Context, project)
+		return nil
+	}
+	ref := strings.TrimSpace(a.Token.Entity)
+	if uuidShaped.MatchString(ref) {
+		a.Token.Entity = strings.ToLower(ref)
+		// A row that has the qualified id alone may be the item's.
+		if slices.ContainsFunc(known, func(row store.AgentWorktree) bool {
+			return row.TokenEntity == nil && row.TokenEntityQualifiedID != nil
+		}) {
+			q, err := s.workIDs.Name(ctx, ref)
 			if err != nil {
 				return itemAway(ref, err)
 			}
-			if id := among[workids.Qualified(item.QualifiedID)]; uuidShaped.MatchString(id) {
-				a.Token.Entity = strings.ToLower(id)
+			a.Token.entityQualifiedID = q
+		}
+		return nil
+	}
+	if q := workids.Qualified(ref); q != "" {
+		if k := slices.IndexFunc(known, func(row store.AgentWorktree) bool {
+			return deref(row.TokenEntityQualifiedID) == q && (row.TokenEntity == nil || uuidShaped.MatchString(*row.TokenEntity))
+		}); k >= 0 {
+			a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(deref(known[k].TokenEntity)), q
+			return nil
+		}
+		ref = q
+	}
+	if s.Projects == nil {
+		return itemAway(ref, errors.New("qits-projects is not configured"))
+	}
+	item, found, err := s.Projects.WorkItem(ctx, ref)
+	switch {
+	case err != nil:
+		return itemAway(ref, err)
+	case !found:
+		return badRequest("The agent " + a.Name + " names a work item that is not there: " + cut(ref, 100))
+	}
+	a.Token.Entity, a.Token.entityQualifiedID = strings.ToLower(item.ID), item.QualifiedID
+	if item.ID == "" {
+		// A row that has the UUID alone may be the item's. Else it stays unknown, and nothing needs it.
+		var held []string
+		for _, row := range known {
+			if row.TokenEntity != nil && row.TokenEntityQualifiedID == nil {
+				held = append(held, *row.TokenEntity)
 			}
+		}
+		among, err := s.workIDs.Among(ctx, held)
+		if err != nil {
+			return itemAway(ref, err)
+		}
+		if id := among[workids.Qualified(item.QualifiedID)]; uuidShaped.MatchString(id) {
+			a.Token.Entity = strings.ToLower(id)
 		}
 	}
 	return nil
@@ -193,6 +219,9 @@ func itemAway(ref string, err error) error {
 // WantProjectAgents makes projectID's project agents those of want, and
 // answers them. An agent is removed alone: the workspace and the others in it
 // stay. The workspace of a project that wants none any more is stopped.
+//
+// An entry that cannot be applied is skipped, and the others are applied (qits-5404): the agent of its
+// name is neither changed nor removed. What is wrong with the statement itself refuses all of it.
 func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want ProjectAgents) ([]ProjectAgentView, error) {
 	if err := want.check(); err != nil {
 		return nil, err
@@ -223,7 +252,8 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if err := s.slugIsOf(ctx, project, rows); err != nil {
 		return nil, err
 	}
-	if err := s.technicalTokens(ctx, project, rows, &want); err != nil {
+	usable, err := s.usable(ctx, project, rows, want)
+	if err != nil {
 		return nil, err
 	}
 	s.projectLock.Lock()
@@ -235,16 +265,30 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	for _, a := range rows {
 		known[deref(a.AgentName)] = a
 	}
-	for _, w := range want.Agents {
+	applied := 0
+	var failed error // of a write that failed for no reason of its entry
+	for _, w := range usable {
 		if a, ok := known[w.Name]; ok {
-			delete(known, w.Name)
 			err = s.updateProjectAgent(ctx, project, a, want, w)
 		} else {
 			err = s.insertProjectAgent(ctx, projectID, want, w)
 		}
-		if err != nil {
-			return nil, err
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case err == nil:
+			applied++
+			continue
+		case !entrysFault(err):
+			failed = err
 		}
+		s.skipped(want, w, err)
+	}
+	if applied == 0 && failed != nil {
+		return nil, failed // not the entries but the database: the statement did nothing
+	}
+	for _, w := range want.Agents {
+		delete(known, w.Name) // named, also by an entry that was skipped
 	}
 	for _, a := range known {
 		s.removeProjectAgent(ctx, a)
@@ -256,6 +300,16 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	out, err := s.ProjectAgentsOf(ctx, projectID)
 	s.Kick()
 	return out, err
+}
+
+// entrysFault tells whether a write failed for what the entry says: it was refused, or the database took
+// its values for wrong (SQLSTATE classes 22 and 23).
+func entrysFault(err error) bool {
+	if _, refused := lifecycle.AsRefusal(err); refused {
+		return true
+	}
+	var pg *pgconn.PgError
+	return asPg(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23"))
 }
 
 func (s *Service) projectAgents(ctx context.Context, p projectRef) ([]store.AgentWorktree, error) {

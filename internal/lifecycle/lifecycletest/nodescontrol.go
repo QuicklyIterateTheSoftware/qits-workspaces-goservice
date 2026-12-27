@@ -68,6 +68,8 @@ type NodesControl struct {
 	// ImageMissing: no node has the image, so a container starts only with a registry login that Pulls takes.
 	ImageMissing bool
 	Pulls        func(login nodescontrol.RegistryLogin) bool
+	// StartsLong leaves the workspace containers starting, until a test says that one runs.
+	StartsLong bool
 	// PullsFor is how many reads show a preparation container pulling before it ends, FillPullsFor a
 	// filling one.
 	PullsFor, FillPullsFor int
@@ -232,6 +234,9 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, exit, why := nodescontrol.StateRunning, (*int)(nil), (*string)(nil)
+	if n.StartsLong && !isFilling(req) {
+		state = nodescontrol.StateStarting
+	}
 	if code := n.FillExit[node]; isFilling(req) && !n.FillsLong {
 		state, exit = nodescontrol.StateExited, &code
 		if n.Unfillable[node] {

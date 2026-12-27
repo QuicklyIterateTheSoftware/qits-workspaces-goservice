@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -130,6 +131,8 @@ type provisionSlot struct {
 	gone chan struct{}
 	// failed: the daemon said its checkout failed. Of the wait's goroutine alone.
 	failed bool
+	// started: a start of this process made the slot. Under s.mu.
+	started bool
 }
 
 type provisionResult struct {
@@ -143,6 +146,7 @@ func newProvisionSlot() *provisionSlot {
 
 func (s *Service) expectProvision(rowID int64) *provisionSlot {
 	slot := newProvisionSlot()
+	slot.started = true
 	s.mu.Lock()
 	s.dropSlot(rowID, s.provisions[rowID])
 	s.provisions[rowID] = slot
@@ -225,28 +229,28 @@ func provisionError(r provisionResult) string {
 	return "workspace-daemon self-provision failed: " + r.message
 }
 
-// DaemonConnected says row rowID's daemon dialed home. When no start waits for
-// it, its start may have given up (qits-5438): the slot is there at once, for
-// the result that may follow, and takeOver, off the socket's goroutine, keeps
-// it or drops it.
-func (s *Service) DaemonConnected(rowID int64) {
+// repeatsResultSince is the first daemon release that says its result again on every connection (qits-5490).
+const repeatsResultSince = "2026.1227.100225"
+
+// DaemonConnected says row rowID's daemon dialed home; version is what its hello said. When nothing
+// waits for it, its start may have given up (qits-5438), or be another process's (qits-5492): the slot is
+// there at once, for the result that may follow. takeOver, off the socket's goroutine, does the rest.
+func (s *Service) DaemonConnected(rowID int64, version string) {
 	s.mu.Lock()
 	slot := s.provisions[rowID]
-	unexpected := slot == nil
-	if unexpected {
+	by := connection{expected: slot != nil, tooOld: !daemonhost.ReleasedSince(version, repeatsResultSince)}
+	if slot == nil {
 		slot = newProvisionSlot()
 		s.provisions[rowID] = slot
 	}
 	slot.once.Do(func() { close(slot.connected) }) // under the lock: endWait reads it
 	delete(s.leaselessSince, rowID)
 	s.mu.Unlock()
-	if unexpected {
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.takeOver(s.background(), rowID, slot, false)
-		}()
-	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.takeOver(s.background(), rowID, slot, by)
+	}()
 }
 
 // DaemonDisconnected says row rowID's daemon went.
@@ -268,11 +272,15 @@ func (s *Service) Provisioned(rowID int64, ok bool, message string) {
 	s.mu.Lock()
 	slot := s.provisions[rowID]
 	s.mu.Unlock()
-	if slot == nil {
-		return
+	if slot != nil {
+		slot.say(provisionResult{ok: ok, message: message})
 	}
+}
+
+// say hands the wait on the slot a result; the first one counts.
+func (p *provisionSlot) say(r provisionResult) {
 	select {
-	case slot.result <- provisionResult{ok: ok, message: message}:
+	case p.result <- r:
 	default:
 	}
 }

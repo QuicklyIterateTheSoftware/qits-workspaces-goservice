@@ -892,3 +892,46 @@ func TestAFailureSaysNothingOfItsDetail(t *testing.T) {
 		t.Fatalf("%d %s", code, out)
 	}
 }
+
+// The refinement sessions of every project run in one workspace (qits-5404): each is of its item's project,
+// whose token it has, and reads its own conversation there, on the history too.
+func TestARefinementSessionIsOfItsItemsProject(t *testing.T) {
+	s := start(t)
+	q := store.New(s.env.Service.DB)
+	w, err := q.InsertProjectSlot(t.Context(), store.InsertProjectSlotParams{RepositoryID: lt.RepoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := func(v string) *string { return &v }
+	project, slug := lt.ProjectID, lt.SlugOf(lt.ProjectID)
+	add := func(id uuid.UUID, item, session string) {
+		t.Helper()
+		if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: id, RepositoryID: lt.RepoID,
+			ProjectID: &project, ProjectSlug: &slug, AgentName: text("refinement-" + item), Surface: text("epic.chat"), TokenKind: text("refinement"),
+			TokenContext: text(item), TokenEntityQualifiedID: &item, Harness: apigen.AgentHarnessClaude.String(),
+			RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		s.exec(t, `update agent_worktree set workspace_id = $2 where id = $1`, id, w.ID)
+		s.ship(t, id, session, "a secret line")
+	}
+	ownID, ownSession := uuid.New(), "00000000-0000-4000-8000-0000000000d2"
+	add(agentID, lt.SlugOf(otherProject)+"-12", sessionID)
+	add(ownID, slug+"-9", ownSession)
+	room := func(project string) string {
+		return s.idp.MintWith(t, map[string]any{"project": project, "context_kind": "refinement"}, api.Agent)
+	}
+	theirs, ours := sessionPaths(agentID, w.ID, sessionID), sessionPaths(ownID, w.ID, ownSession)
+	s.reads(t, "the room of another project's item", room(otherProject), http.StatusOK, theirs...)
+	s.reads(t, "the room of the workspace's project", room(lt.ProjectID), http.StatusOK, ours[1], ours[3])
+	s.reads(t, "each other's", room(otherProject), http.StatusForbidden, ours[:2]...)
+	s.reads(t, "each other's", room(lt.ProjectID), http.StatusForbidden, theirs[:2]...)
+	s.reads(t, "each other's on the history", room(otherProject), http.StatusNotFound, ours[3])
+	s.reads(t, "each other's on the history", room(lt.ProjectID), http.StatusNotFound, theirs[3])
+	for project, not := range map[string]string{otherProject: ownSession, lt.ProjectID: sessionID} {
+		if code, out, _ := s.do(t, http.MethodGet, ours[2], room(project), nil); code != http.StatusOK || strings.Contains(string(out), not) {
+			t.Errorf("the workspace's sessions for %s: %d %s", project, code, out)
+		}
+	}
+	s.reads(t, "a third project", room("00000000-0000-4000-8000-0000000000e3"), http.StatusForbidden, append(theirs, ours...)...)
+}

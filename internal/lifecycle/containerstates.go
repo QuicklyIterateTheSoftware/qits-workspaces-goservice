@@ -18,7 +18,7 @@ import (
 // ContainerReconcile the rows that name a container are compared with what nodes-control lists, as
 // ReconcileLeases compares the rows with their leases. A state moves its row as a lease's would:
 //
-//	running    the row runs (after its daemon dialed home, for a start of this process)
+//	running    the row runs once its daemon dialed home and said its result, whichever process started it (qits-5492)
 //	exited     STOPPED, as a lease's EXITED; stopped too. By itself before the row ran: FAILED (beforeItRan)
 //	failed     FAILED, with nodes-control's problem; started anew when only its registry login had ended
 //	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED
@@ -40,6 +40,46 @@ type containerApplied struct {
 	release bool
 	// stray: the row does not run, holds no token and so no start, and its container is wanted running.
 	stray bool
+	// left is what this process still keeps of a start that is over, nil when nothing.
+	left *leftOver
+}
+
+// leftOver is the slot and the narrated process of a start that another process ended (qits-5492).
+type leftOver struct {
+	slot    *provisionSlot
+	process *Process
+}
+
+// leftOf is what this process still keeps of the start of a row that is up, or down again; nil when
+// nothing. A row whose daemon may still connect late keeps it, and so does a row this process is placing,
+// which has its old status during the new start. The row is locked, so no new start gets its token, and
+// with it a slot, meanwhile.
+func (s *Service) leftOf(row store.Workspace) *leftOver {
+	if starting(row.RuntimeStatus) || failedToConnect(row) || s.placingNow(row) != nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := leftOver{slot: s.provisions[row.ID], process: s.starts[row.ID]}
+	if l == (leftOver{}) {
+		return nil
+	}
+	return &l
+}
+
+// endLeftOver ends what is left of the start of a row that another process moved on, and announced. The
+// wait of this process may have written the row itself just now: then it finds this done already.
+func (s *Service) endLeftOver(row store.Workspace, l leftOver) {
+	s.forgetProvisionSlot(row.ID, l.slot) // ends the wait on it
+	if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
+		s.startFailed(row.ID, l.process, cmp.Or(deref(row.RuntimeError), "Stopped."))
+		return
+	}
+	if l.process != nil {
+		l.process.SettleSegment(segQueued, true)
+		l.process.SettleSegment(segContainer, true)
+	}
+	s.startIsUp(row.ID, l.process)
 }
 
 // applyContainer applies a container's state to the row that names it.
@@ -69,6 +109,9 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		return err
 	})
 	if err != nil {
+		if a != nil && a.follow == followAwaitDaemon {
+			s.leaveWait(a.row.ID) // for the next pass to begin
+		}
 		s.log().Warn("could not apply a container to its workspace; the watch will", "container", c.ID, "state", c.State, "error", err)
 		return noRow
 	}
@@ -124,21 +167,12 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	switch c.State {
 	case nodescontrol.StateRunning:
 		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
-			row.QueuedAt, row.RuntimeError = nil, nil
+			row.RuntimeStatus, row.QueuedAt, row.RuntimeError = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil, nil
 			s.mu.Lock()
-			expected := s.expectedContainers[c.ID]
-			delete(s.expectedContainers, c.ID)
-			if expected {
-				s.awaiting[row.ID] = true
-			}
+			s.awaiting[row.ID] = true
+			delete(s.late, row.ID) // of a start before this one
 			s.mu.Unlock()
-			if expected {
-				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
-				a.follow = followAwaitDaemon
-			} else {
-				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
-				a.follow = followStarted
-			}
+			a.follow = followAwaitDaemon
 		}
 		a.stray = wantedRunning
 	case nodescontrol.StateWaiting, nodescontrol.StatePulling, nodescontrol.StateStarting, nodescontrol.StateRestarting:
@@ -203,6 +237,9 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 		!sameInt(row.ContainerOomGeneration, before.ContainerOomGeneration) ||
 		deref(row.Node) != deref(before.Node) || a.token != "" || !sameTime(row.ContainerGoneAt, before.ContainerGoneAt)
 	a.row = row
+	if row.RuntimeStatus == was {
+		a.left = s.leftOf(row)
+	}
 	return a
 }
 
@@ -227,12 +264,7 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	s.mu.Unlock()
 	switch a.follow {
 	case followAwaitDaemon:
-		if process != nil {
-			process.SettleSegment(segQueued, true)
-			process.AppendLine(segContainer, "nodes-control reports the container running on node "+c.Node.Target+".")
-			process.SettleSegment(segContainer, true)
-			process.OpenSegment(segClone)
-		}
+		containerRuns(process, "nodes-control reports the container running on node "+c.Node.Target+".")
 		id := c.ID
 		s.wg.Add(1)
 		go func() {
@@ -241,18 +273,6 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 				return q.LockWorkspaceByContainer(ctx, uuid.MustParse(id))
 			}, "")
 		}()
-	case followStarted:
-		s.forgetProvision(row.ID)
-		s.announceStarted(ctx, row)
-		s.mu.Lock()
-		done := s.starts[row.ID]
-		delete(s.starts, row.ID)
-		s.mu.Unlock()
-		if done != nil {
-			done.SettleSegment(segQueued, true)
-			done.SettleSegment(segContainer, true)
-			done.FinishProvision(true)
-		}
 	case followStopped:
 		why := "the container stopped"
 		if c.State == nodescontrol.StateExited {
@@ -269,6 +289,9 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 		s.announceFailed(ctx, row)
 		s.abandonStart(row.ID, deref(row.RuntimeError), true)
 	}
+	if a.left != nil {
+		s.endLeftOver(row, *a.left)
+	}
 	if a.restart {
 		s.restartGone(ctx, row, c)
 	}
@@ -278,6 +301,17 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 			s.log().Warn("could not stop a container whose workspace does not run; the watch asks again", "container", c.ID, "error", err)
 		}
 	}
+}
+
+// containerRuns narrates, in the start's process if there is one, that its container runs: the checkout is next.
+func containerRuns(process *Process, line string) {
+	if process == nil {
+		return
+	}
+	process.SettleSegment(segQueued, true)
+	process.AppendLine(segContainer, line)
+	process.SettleSegment(segContainer, true)
+	process.OpenSegment(segClone)
 }
 
 func upperFirst(s string) string {

@@ -139,7 +139,9 @@ func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
 // socket's read goroutine and only hands on.
 type daemonListener struct{ s *Service }
 
-func (l daemonListener) DaemonConnected(i daemonhost.Info) { l.s.DaemonConnected(i.WorkspaceID) }
+func (l daemonListener) DaemonConnected(i daemonhost.Info) {
+	l.s.DaemonConnected(i.WorkspaceID, i.DaemonVersion)
+}
 
 func (l daemonListener) DaemonDisconnected(id int64) { l.s.DaemonDisconnected(id) }
 

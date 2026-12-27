@@ -588,7 +588,7 @@ components:
       - context
       properties:
         kind:
-          # Refused with the agent's name.
+          # An agent with another value is skipped, not the whole body refused.
           x-qits-raw: true
           type: string
           enum:
@@ -601,8 +601,8 @@ components:
           description: The context id at qits-idp
         entity:
           type: string
-          description: "The work item of a refinement session, which must name one;\
-            \ no other agent may"
+          description: "The work item of a refinement session, which must name one,\
+            \ of any project; no other agent may"
     ProjectAgent:
       type: object
       required:
@@ -620,7 +620,7 @@ components:
         description:
           type: string
         state:
-          # Refused with the agent's name.
+          # An agent with another value is skipped, not the whole body refused.
           x-qits-raw: true
           type: string
           enum:
@@ -648,7 +648,7 @@ components:
           description: "The project's wrapper by its technical id. Give `repositoryName` instead; where both are given, this decides."
         agents:
           type: array
-          description: Every project agent the project wants; one left out is removed
+          description: "Every project agent the project wants; one left out is removed. One that cannot be applied is skipped, which removes nobody"
           items:
             $ref: "#/components/schemas/ProjectAgent"
     ProjectAgentView:
@@ -5990,7 +5990,7 @@ paths:
         - qits:system
     put:
       summary: "State every project agent a project wants"
-      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace."
+      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace. The work item of a refinement session may be of any project, which its token then names. An agent of the body that cannot be applied (a wrong name, state or token, a name given twice, a work item that is not there or cannot be looked up now) is skipped and logged, and the others are applied: a known agent of that name stays exactly as it is, and a new one is missing from the answer."
       operationId: putProjectAgents
       parameters:
       - name: projectId
@@ -6014,13 +6014,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/ProjectAgentView"
         "400":
-          description: "A statement that cannot be right, or a repository that is not the project's; nothing changed"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "409":
-          description: "AGENT_NAME_TAKEN: another agent of the project has the name"
+          description: "The statement as a whole cannot be right: no projectSlug or no repository, a repository that is not the project's, or another project's slug; nothing changed"
           content:
             application/json:
               schema:

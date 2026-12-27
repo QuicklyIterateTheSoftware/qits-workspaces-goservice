@@ -91,7 +91,7 @@ func startsNow(t *testing.T, e *lt.Env, old store.Workspace) store.Workspace {
 		t.Fatalf("not started: %s %s queued %v container %v", w.RuntimeStatus, str(w.RuntimeError), w.QueuedAt, w.ContainerID)
 	}
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID)

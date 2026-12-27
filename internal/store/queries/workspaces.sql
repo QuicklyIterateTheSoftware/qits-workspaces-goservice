@@ -80,7 +80,8 @@ select * from workspace where id = $1 for update;
 
 -- name: UpdateWorkspace :execrows
 -- Writes every column that changes after the insert, as a Hibernate flush of a loaded row does.
--- Read the row with LockWorkspace first. Not agent_configuration_error: only RecordLease writes it.
+-- Read the row with LockWorkspace first. Not agent_configuration_error: only RecordLease writes it. Nor
+-- daemon_connected_at: a row read before it was set would take it back (RecordDaemonConnected).
 update workspace set
   status = @status,
   runtime_status = @runtime_status,
@@ -233,6 +234,7 @@ update workspace set
   node = @node::text,
   container_generation = @generation::bigint,
   container_gone_at = null,
+  daemon_connected_at = null,
   runtime_status = 'PROVISIONING',
   runtime_error = null,
   queued_at = null,
@@ -244,6 +246,12 @@ update workspace set
 where id = @id and status = 'ACTIVE' and lease_id is null and container_id = @container_id::uuid
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
   and commissioned_token_id = @token_id::varchar;
+
+-- name: RecordDaemonConnected :execrows
+-- The row's daemon connected to a process of this service (qits-5492): its start in a container is not
+-- one whose daemon is missing, whichever process waits for it. Answers 0 or 1.
+update workspace set daemon_connected_at = now()
+where id = @id and status = 'ACTIVE' and container_id is not null and runtime_status = 'PROVISIONING';
 
 -- name: ListWorkspacesWithContainer :many
 -- Every row that names a container at nodes-control, whatever its status: what the container watch

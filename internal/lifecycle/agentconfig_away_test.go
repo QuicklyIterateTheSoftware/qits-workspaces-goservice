@@ -173,7 +173,7 @@ func run(t *testing.T, e *lt.Env, id int64) {
 		e.Service.ReconcileLeases(ctx)
 	}
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(id)
+	e.Service.DaemonConnected(id, daemonVersion)
 	e.Service.Provisioned(id, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, id).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 }

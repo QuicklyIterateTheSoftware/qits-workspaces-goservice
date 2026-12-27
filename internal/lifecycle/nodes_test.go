@@ -42,7 +42,7 @@ func startedOnNodes(t *testing.T, e *lt.Env) store.Workspace {
 	}
 	eventually(t, "PROVISIONING", func() bool { return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID)
@@ -311,7 +311,7 @@ func startedOnNodes2(t *testing.T, e *lt.Env, id int64) store.Workspace {
 		t.Fatal(err)
 	}
 	eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
-	e.Service.DaemonConnected(id)
+	e.Service.DaemonConnected(id, daemonVersion)
 	e.Service.Provisioned(id, true, "")
 	eventually(t, "RUNNING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, id)
@@ -695,7 +695,7 @@ func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
 	eventually(t, "the desk's request", func() bool { return slices.Equal(memory(desk.ID), []int{3072}) })
 	eventually(t, "PROVISIONING", func() bool { return status(t, e, desk.ID) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: desk.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(desk.ID)
+	e.Service.DaemonConnected(desk.ID, daemonVersion)
 	e.Service.Provisioned(desk.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return status(t, e, desk.ID) == apigen.WorkspaceRuntimeStatusRunning.String() })
 

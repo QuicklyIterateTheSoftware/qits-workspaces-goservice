@@ -166,7 +166,7 @@ func TestAFailedWorkspaceIsStartedAgainInPlace(t *testing.T) {
 		t.Helper()
 		eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
 		e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
-		e.Service.DaemonConnected(id)
+		e.Service.DaemonConnected(id, daemonVersion)
 		e.Service.Provisioned(id, false, "git clone exited 128")
 		eventually(t, "FAILED", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusFailed.String() })
 		return row(t, e, id)

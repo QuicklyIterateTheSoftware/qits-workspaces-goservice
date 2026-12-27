@@ -71,9 +71,12 @@ func nothingWaits(t *testing.T, e *lt.Env) {
 	})
 }
 
+// daemonVersion is a daemon release that says its result again on every connection.
+const daemonVersion = "2026.1227.100225"
+
 func connect(e *lt.Env, s *lifecycle.Service, id int64) {
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
-	s.DaemonConnected(id)
+	s.DaemonConnected(id, daemonVersion)
 }
 
 func TestADaemonThatConnectsLateBringsItsWorkspaceUp(t *testing.T) {
@@ -316,7 +319,7 @@ func TestALateDaemonDoesNotTakeOverANewStart(t *testing.T) {
 	asked := false
 	e.Service.AgentConfigurations = whileFetching(func() {
 		asked = true
-		e.Service.DaemonConnected(w.ID)
+		e.Service.DaemonConnected(w.ID, daemonVersion)
 		nothingWaits(t, e)
 		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() ||
 			str(got.CommissionedTokenID) == str(w.CommissionedTokenID) || e.Service.AwaitsLateDaemon(got) {

@@ -263,6 +263,12 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
   A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
+- **Two processes, and a restart during a start** (qits-5492), on a node: every process waits for the daemon,
+  whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
+  them and repeats its result on every connection; `daemon_connected_at` tells the other one that it is not
+  missing. The process that is overtaken ends its narrated start at its watch's next pass. A daemon before
+  `2026.1227.100225` does not repeat its result: a process that did not start the workspace takes its
+  connection as the result. On a lease only the process that asked for it waits, as before.
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
   that finds another one's leaves the row, the events and the agents alone. A start that ends without a
   lease writes why on the row, FAILED or not. One that died with the service in between is found by the
@@ -445,7 +451,7 @@ is unchanged and stays the default.
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
   refused at once.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
-  running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED (exited
+  running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited
   before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
   that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
@@ -649,6 +655,17 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
   `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes
   its new facts on. The row keeps none of them, so the item stays no item of the agent's.
+- **The statement of a project's agents** (`PUT /projects/{projectId}/agents`, qits-4851,
+  `internal/agents/project_wanted.go`) is the whole list: an agent it leaves out is removed, and an empty
+  one stops the workspace. The refinement sessions of every project run in one workspace (qits-5404), so a
+  session's item may be of any project. Its row names the workspace's project, and its token's claim
+  `project` the item's, by the slug in the qualified id (`Service.tokenProject`); while that project cannot
+  be told no token is minted, and the next start tries again. A token that is held stays.
+- **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
+  reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
+  cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every
+  entry was skipped. Only what is wrong with the statement itself (`projectSlug`, the repository) refuses
+  it, and an outage of the database is an error.
 - **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
   <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
   unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was
@@ -736,9 +753,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   `qits:agent`, no desk role, and a `context_kind` of `workspace`, `workspace-admin`, `project-agent`,
   `named-agent`, `refinement` or `desk-session`. Everybody else, an agent and the desk, reads only those
   of its token's `project`, else 403. An
-  agent's project is the one its row names (`project_id`), else its repository's. Any other token without a
+  agent's project is that of its item for a refinement session (qits-5404), else the one its row names
+  (`project_id`), else its repository's. Any other token without a
   project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
-  workspace's repository, then leave out an agent of another project. The platform's delivery desk
+  workspace's repository, then leave out an agent of another project; of another project's workspace they
+  show a caller the refinement sessions of its own project's items. The platform's delivery desk
   reads those of every project (qits-5058).
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
   `<root>/<agentId>/<sessionId>/subagents/agent-<id>.jsonl`. A daemon's `TranscriptChunk` is

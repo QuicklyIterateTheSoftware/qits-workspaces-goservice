@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -403,6 +404,12 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 	}
 	var written *store.Workspace
 	upAlready := false
+	failedAlready := ""
+	goOnLate := func() {
+		if !s.endWait(rowID, slot, true) {
+			s.takeOver(ctx, rowID, slot, connection{waits: true})
+		}
+	}
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lock(ctx, q)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -414,10 +421,24 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
+		inContainer := row.ContainerID != nil
 		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			// During a deploy the other process may have written it, and announced it (qits-5490).
 			upAlready = !forgotten && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()
-			return nil
+			if forgotten || !inContainer || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+				return nil
+			}
+			_, late := s.lateSince(row)
+			if said := errText == "" || slot.failed; !late || !said {
+				failedAlready = cmp.Or(deref(row.RuntimeError), "The workspace failed.")
+				if late {
+					s.noteLate(row, slot)
+					then = goOnLate
+				}
+				return nil
+			}
+			// The other process missed the daemon, which connected here just then and has said its result:
+			// it counts, as that of a daemon that connects late.
 		}
 		if forgotten {
 			// Another start took the slot and ended, or has the row now: wait on as before.
@@ -427,12 +448,18 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		row.RuntimeStatus = to
 		row.RuntimeError = truncated(errText)
 		if failedToConnect(row) {
-			s.noteLate(row)
-			then = func() {
-				if !s.endWait(rowID, slot, true) {
-					s.takeOver(ctx, rowID, slot, true)
+			if inContainer && row.DaemonConnectedAt != nil {
+				// It is connected to the other process (qits-5492): wait on, now for its result.
+				then = func() {
+					s.mu.Lock()
+					slot.once.Do(func() { close(slot.connected) })
+					s.mu.Unlock()
+					s.awaitDaemonOf(ctx, rowID, lock, adhocLease)
 				}
+				return nil
 			}
+			s.noteLate(row, slot)
+			then = goOnLate
 		}
 		written = &row
 		_, err = q.UpdateWorkspace(ctx, updateOf(row))
@@ -443,12 +470,13 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		return
 	}
 	if upAlready && slot.failed {
-		// The row stays the other process's (qits-5492), but this start is no success.
+		// The row stays the other process's, but this start is no success.
 		s.log().Warn("the checkout of a workspace that is RUNNING already failed", "workspace", rowID, "error", errText)
-		s.forgetStart(rowID, process)
-		if process != nil {
-			process.FailProvision(errText)
-		}
+		s.startFailed(rowID, process, errText)
+		return
+	}
+	if failedAlready != "" {
+		s.startFailed(rowID, process, failedAlready)
 		return
 	}
 	if upAlready {
@@ -472,6 +500,14 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		if err := s.endLease(ctx, *written, adhocLease, "The workspace did not come up."); err != nil {
 			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
 		}
+	}
+}
+
+// startFailed ends the narrated start process, nil when none is told, of a row that did not come up.
+func (s *Service) startFailed(rowID int64, process *Process, why string) {
+	s.forgetStart(rowID, process)
+	if process != nil {
+		process.FailProvision(why)
 	}
 }
 

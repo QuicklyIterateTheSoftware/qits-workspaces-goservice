@@ -290,6 +290,7 @@ erDiagram
     bigint container_oom_generation
     timestamptz created_at "not null"
     text daemon_api_token
+    timestamptz daemon_connected_at
     text home
     text host
     text leader
