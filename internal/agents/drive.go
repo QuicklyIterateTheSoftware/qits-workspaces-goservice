@@ -137,7 +137,8 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 	limit := int32(s.Settings.ProvisionFailureLimit)
 	var times int32
 	var slots string
-	taken, inPlace := false, false
+	taken := false
+	var written store.AgentWorktree
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || !sameInt(row.WorkspaceID, &w.ID) {
@@ -159,8 +160,7 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 				row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = times, &cause, &slots
 			}
 		}
-		inPlace = row.RunState == apigen.AgentRunStateQueued.String() && s.keptFor(row, w)
-		taken = true
+		written, taken = row, true
 		return update(ctx, q, row)
 	})
 	s.mu.Lock()
@@ -182,9 +182,13 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 		next = again(before, now)
 	}
 	s.requeued[a.ID] = next
+	if !alwaysPlaced(a) { // the failure has a backoff of its own, s.requeued
+		delete(s.slotStarts, w.ID)
+		delete(s.inPlace, w.ID)
+	}
 	s.mu.Unlock()
 	detail := "Workspace " + itoa(w.ID) + " did not come up (" + why
-	if inPlace {
+	if isProject(a) || !isStanding(a) && s.keptFor(written, w) {
 		detail += "); the agent is queued to start it again in place, keeping its partial clone"
 	} else {
 		detail += "); the agent is queued for another workspace"

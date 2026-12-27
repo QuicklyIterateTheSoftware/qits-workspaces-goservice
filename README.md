@@ -272,6 +272,13 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   connect, the row goes back to PROVISIONING and the start ends as any other. FAILED for another reason
   stays so. For `QITS_WORKSPACES_LATE_DAEMON_GRACE` the agents stay there and do not start it again, unless
   the container is seen ended; a person's start is served at once. An ad-hoc workspace is not taken over.
+- **A work agent whose workspace failed before the agent started there** (qits-3002, qits-5440) is queued, and
+  the scheduler starts the same workspace again, which keeps its volume and the partial clone in it. The agent
+  gets another workspace instead when the error reads as a corrupt clone, when the workspace stayed FAILED over
+  three starts, when its node refuses it (full or away: the volume is on that node alone), and after
+  `QITS_WORKSPACES_AGENT_PROVISION_FAILURE_LIMIT` failures in a row of any cause. That many of one cause stop the
+  agent and block its item. An agent never joins a workspace where another live agent, a stopped one too, has
+  the same wrapper branch checked out: it gets a workspace of its own and waits for nobody.
 - **Stop** ends the lease. **Delete** ends it, waits for it to end, and purges the work volume.
   **Recreate** is a delete and a new start, refused while an agent's worktrees may hold unpushed
   work, and while an agent is in a turn or has background work running (`AGENT_BUSY`; the message says

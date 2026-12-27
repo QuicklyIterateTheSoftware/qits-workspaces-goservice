@@ -658,6 +658,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		}
 		s.mu.Lock()
 		delete(s.lastSlotRemovalFailure, w.ID)
+		delete(s.inPlace, w.ID)
 		s.mu.Unlock()
 		s.log().Info("a workspace was removed: no agent left in it", "workspace", w.ID)
 		s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)

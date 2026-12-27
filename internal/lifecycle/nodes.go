@@ -658,6 +658,10 @@ func (s *Service) placingNow(row store.Workspace) *placing {
 	return nil
 }
 
+// StartsNow tells whether this process is making a start of the row on nodes-control. The row keeps its
+// status until the container is requested.
+func (s *Service) StartsNow(row store.Workspace) bool { return s.placingNow(row) != nil }
+
 // joinPlacing answers the process of the start p to another one of the same row.
 func (s *Service) joinPlacing(row store.Workspace, p *placing, narrate bool) string {
 	if p.process != nil {
