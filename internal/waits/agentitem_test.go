@@ -115,7 +115,7 @@ func TestALongRunningAgentSeesAllItsWaits(t *testing.T) {
 	project := lifecycletest.ProjectID
 	now := time.Now()
 	row, err := s.q.InsertStandingAgent(t.Context(), store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: lifecycletest.RepoID,
-		ProjectID: ptr(project), ProjectSlug: ptr("billing"), AgentName: ptr("developer"), Surface: ptr("project.agent"),
+		ProjectSlug: ptr("billing"), AgentName: ptr("developer"), Surface: ptr("project.agent"),
 		Description: ptr("dev"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now})
 	if err != nil {
 		t.Fatal(err)

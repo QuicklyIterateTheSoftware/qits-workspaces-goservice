@@ -45,8 +45,8 @@ func TestTheDesksWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	all := []string{named, bare, blank, session}
 	doors := []string{anyWaits, anyWaits + "?desk=" + qits, deskWaits(qits)}
 
-	// Stored by the UUID alone, and then by the slug too: the background pass fills it in.
-	for _, slugged := range []bool{false, true} {
+	// With the project's UUID beside the slug and without it, which decides nothing.
+	for _, bareRows := range []bool{false, true} {
 		made := []string{}
 		for _, bearer := range all {
 			for _, door := range []string{anyWaits, deskWaits(qits)} {
@@ -56,10 +56,8 @@ func TestTheDesksWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 			}
 		}
 		slices.Sort(made)
-		if slugged {
-			s.exec(t, "update agent_wait set project_slug = 'qits'")
-			// Its own rows tell the project now.
-			s.projectsDown.Store(true)
+		if bareRows {
+			s.exec(t, "update agent_wait set desk_project_id = null")
 		}
 		for _, bearer := range all {
 			for _, door := range doors {
@@ -82,7 +80,6 @@ func TestTheDesksWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 			t.Errorf("%v", got)
 		}
 		s.exec(t, "delete from agent_wait")
-		s.projectsDown.Store(false)
 	}
 }
 
@@ -121,21 +118,24 @@ func TestADeskWithoutTheClaimIsRefusedWhatItWasRefused(t *testing.T) {
 			t.Errorf("%s: %d %s", name, r.status, r.body)
 		}
 	}
-	// Whose waits they are cannot be told: 503, and never none.
-	s.exec(t, "delete from agent_wait")
+	// Whose waits they are cannot be told from the UUID: 503, and never none. A desk that names no project needs
+	// nobody to tell it.
 	s.projectsDown.Store(true)
-	for _, r := range []answer{s.do(t, http.MethodGet, anyWaits, bare, nil), s.do(t, http.MethodPost, anyWaits, bare, aWait()),
-		s.do(t, http.MethodGet, deskWaits(qits), bare, nil), s.do(t, http.MethodDelete, anyWaits+"/"+theirs, bare, nil)} {
+	for _, r := range []answer{s.do(t, http.MethodGet, deskWaits(qits), bare, nil), s.do(t, http.MethodGet, anyWaits, asPlatformDesk(t, s, qits), nil)} {
 		want(t, r, 503)
-		contains(t, r.message(t), "The project qits, whose waits these are, cannot be looked up now")
+		contains(t, r.message(t), "whose waits these are, cannot be looked up now")
+	}
+	want(t, s.do(t, http.MethodPost, anyWaits, bare, aWait()), 201)
+	if got := ids(t, s.do(t, http.MethodGet, anyWaits, bare, nil)); len(got) != 1 {
+		t.Errorf("%v", got)
 	}
 }
 
 // standing inserts the ACTIVE standing agent of the project whose credential's subject is subject.
-func (s *apiServer) standing(t *testing.T, subject string, project *string, slug string) uuid.UUID {
+func (s *apiServer) standing(t *testing.T, subject string, slug string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	if _, err := s.q.InsertStandingAgent(t.Context(), store.InsertStandingAgentParams{ID: id, RepositoryID: lifecycletest.RepoID, ProjectID: project,
+	if _, err := s.q.InsertStandingAgent(t.Context(), store.InsertStandingAgentParams{ID: id, RepositoryID: lifecycletest.RepoID,
 		ProjectSlug: &slug, AgentName: ptr("agent-" + id.String()[:8]), Surface: ptr("project.agent"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func bareAgent(t *testing.T, s *apiServer, subject string, more ...any) string {
 func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	const qits = lifecycletest.PlatformProjectID
 	s := startAPI(t)
-	me := s.standing(t, developer, ptr(qits), "qits")
+	me := s.standing(t, developer, "qits")
 	named, bare := asProjectAgent(t, s, developer, qits), bareAgent(t, s, developer, "agent_id", me.String())
 	mine := item(s, qits, "TICKET")
 	foreign := waits.WorkItem{ID: uuid.NewString(), QualifiedID: "other-7", Archetype: "EPIC", ProjectID: uuid.NewString(), ProjectSlug: "other"}
@@ -215,7 +215,7 @@ func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 	const qits = lifecycletest.PlatformProjectID
 	s := startAPI(t)
-	me := s.standing(t, developer, ptr(qits), "qits")
+	me := s.standing(t, developer, "qits")
 	foreign := item(s, uuid.NewString(), "TICKET")
 	r := s.do(t, http.MethodPost, anyWaits, bareAgent(t, s, developer), map[string]any{"label": "look again", "timeout": "PT1H", "work": foreign.QualifiedID})
 	want(t, r, 201)
@@ -231,14 +231,14 @@ func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 		t.Fatalf("%d closes", len(closed))
 	}
 	raw, _ := json.Marshal(closed[0].Payload)
-	contains(t, string(raw), `"projectId":"`+qits+`"`)
+	contains(t, string(raw), `"projectId":"qits"`)
 	contains(t, string(raw), `"workQualifiedId":"`+foreign.QualifiedID+`"`)
 }
 
 func TestWhoIsNoStandingAgentWithoutTheClaim(t *testing.T) {
 	const qits = lifecycletest.PlatformProjectID
 	s := startAPI(t)
-	s.standing(t, developer, ptr(qits), "qits")
+	s.standing(t, developer, "qits")
 	ticket := item(s, qits, "TICKET")
 	worker := uuid.New()
 	s.agent(t, worker, lifecycletest.RepoID, "tok-worker")
@@ -269,14 +269,13 @@ func TestWhoIsNoStandingAgentWithoutTheClaim(t *testing.T) {
 		check(name, bearer)
 	}
 	bare := bareAgent(t, s, developer)
-	want(t, s.do(t, http.MethodGet, projectAgentWaits, bare, nil), 200)
-	// Its row names the project by the slug alone.
-	s.exec(t, "update agent_worktree set project_id = null where kind = 'STANDING'")
-	want(t, s.do(t, http.MethodGet, projectAgentWaits, bare, nil), 200)
+	// Its row names its project, with the claim too: nobody is asked.
 	s.projectsDown.Store(true)
-	for _, r := range []answer{s.do(t, http.MethodGet, projectAgentWaits, bare, nil), s.do(t, http.MethodPost, projectAgentWaits, bare, paWait(ticket.QualifiedID)),
-		s.do(t, http.MethodDelete, projectAgentWaits+"/"+uuid.NewString(), bare, nil), s.do(t, http.MethodGet, anyWaits, bare, nil)} {
-		want(t, r, 503)
+	for _, bearer := range []string{bare, asProjectAgent(t, s, developer, qits)} {
+		want(t, s.do(t, http.MethodPost, projectAgentWaits, bearer, paWait(ticket.QualifiedID)), 201)
+		want(t, s.do(t, http.MethodGet, projectAgentWaits, bearer, nil), 200)
+		want(t, s.do(t, http.MethodDelete, projectAgentWaits+"/"+uuid.NewString(), bearer, nil), 404)
+		want(t, s.do(t, http.MethodGet, anyWaits, bearer, nil), 200)
 	}
 	s.exec(t, "update agent_worktree set state = 'REMOVED', run_state = 'STOPPED' where kind = 'STANDING'")
 	check("a removed one", bare)

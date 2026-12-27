@@ -111,7 +111,7 @@ func TestTheReadableIDsOfARowThatChanges(t *testing.T) {
 		t.Errorf("after an update: %v", a.WorkQualifiedID)
 	}
 
-	p, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"),
+	p, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1",
 		ProjectSlug: ptr("qits"), AgentName: ptr("room"), Surface: ptr("refinement"), TokenKind: ptr("refinement"), TokenContext: ptr("7"),
 		TokenEntity: ptr("w1"), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 	must(t, "project agent", err)

@@ -54,7 +54,7 @@ func (e *env) step(t *testing.T, branch, step, addedBy string) int {
 }
 
 func (e *env) projectAgentWaits(t *testing.T, project uuid.UUID, it item, state *string) []store.AgentWait {
-	return must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{QualifiedID: it.qid}, state))(t)
+	return must(e.s.ListForProjectAgent(e.ctx(), paSubject, inQits(project), &workids.Ref{QualifiedID: it.qid}, state))(t)
 }
 
 func TestAProjectAgentsJoinDeclaresItsBranchWait(t *testing.T) {
