@@ -420,7 +420,7 @@ is unchanged and stays the default.
   volume, as Claude's memory of two projects would mix there (`SharesSessions`):
   - One that is not filled from the mirror. Claude names its memory after the path of the base clone, and only
     `/workspace/base/<slug>` names the project. A workspace on a lease is never filled, so `spec.project` is its own
-    project: the name of the volume and nothing else.
+    project: the name of the volume and nothing else. The lease itself has no `projectId`.
   - That of the project's own agents. They start in the base clone, where the daemon copies the memory of the former
     `/workspace` into the project's.
 

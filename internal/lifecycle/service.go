@@ -637,7 +637,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		l, err = s.keepLease(ctx, row, spec)
 	} else {
 		l, err = s.Leases.CreateLease(ctx, leases.CreateLease{SlotType: leases.SlotWorkspace, OwnerRef: strconv.FormatInt(row.ID, 10),
-			ProjectID: parseUUID(repo.ProjectID).String(), WorkKey: workKey(row.ID), Spec: spec,
+			WorkKey: workKey(row.ID), Spec: spec,
 			// The project's own agents get a slot no other workspace may take (qits-4851).
 			Reserved: row.ProjectAgents})
 	}
