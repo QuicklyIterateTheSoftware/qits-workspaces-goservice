@@ -661,6 +661,10 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   told by `PUT agent-worktrees/{agentId}/projects`, off the event's path: a failure is logged, and the next
   item or start asks again. A daemon that does not know the call (404, 405) is not asked again until it
   connects anew. No worktree is removed. A project's own agents (the desk, a refinement session) get none.
+- **Where a refinement session starts** (qits-5430). The start of one whose item is of another project than the
+  workspace's names that project's slug in `project`, and the daemon starts it in the checkout of that project,
+  with the session it had. No other agent's start has the field, and a daemon that does not know it starts the
+  session in the workspace's own checkout, as before.
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a

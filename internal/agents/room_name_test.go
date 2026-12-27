@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 )
 
@@ -53,6 +55,35 @@ func TestARefinementSessionStartsWithoutTheFacts(t *testing.T) {
 	e.pass()
 	if got := e.startRequest(id.AgentID); deref(got.EntityID) != "qits-9" || got.EntityFacts != nil {
 		t.Fatalf("started with %+v", got)
+	}
+}
+
+// Only the refinement session of another project's item names a project to start in; every other start has
+// the bytes it had.
+func TestARefinementSessionStartsInTheProjectOfItsItem(t *testing.T) {
+	e := newEnv(t)
+	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
+	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
+	want := map[uuid.UUID]string{desk: "", builder: ""}
+	// A row may have the item's UUID alone: qits-projects tells the rest.
+	e.projects.items[roomItem] = agents.WorkItem{ID: roomItem, QualifiedID: "nodes-9", ProjectID: projectID}
+	want[e.projectAgent("refinement-nodes-9", "epic.chat", "refinement", "7", roomItem)] = "nodes"
+	for item, project := range map[string]string{"qits-9": "", "nodes-7": "nodes", "names-proof-12": "names-proof"} {
+		want[e.projectAgent("refinement-"+item, "epic.chat", "refinement", "7", item)] = project
+	}
+	e.pass()
+	e.up(*e.agentRow(desk).WorkspaceID)
+	e.pass()
+	for id, project := range want {
+		req := e.startRequest(id.String())
+		body, err := json.Marshal(req)
+		if err != nil || req.Project != project || strings.Contains(string(body), `"project":`) != (project != "") {
+			t.Errorf("%s starts with %s, want the project %q (%v)", deref(e.agentRow(id).AgentName), body, project, err)
+		}
+	}
+	worker, _ := e.placed("work-1", "do work")
+	if req := e.startRequest(worker); req.Project != "" {
+		t.Errorf("a work agent starts in the project %q", req.Project)
 	}
 }
 
