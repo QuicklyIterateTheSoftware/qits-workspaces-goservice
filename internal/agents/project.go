@@ -79,11 +79,11 @@ func (s *Service) tokenProject(ctx context.Context, a store.AgentWorktree) (stri
 	if deref(a.TokenKind) != kindRefinement {
 		return s.projectUUID(ctx, a)
 	}
-	item := workids.RefOf(deref(a.TokenEntity), deref(a.TokenEntityQualifiedID))
+	item, err := roomItem(a)
+	if err != nil {
+		return "", err
+	}
 	if item.QualifiedID == "" {
-		if !workids.IsUUID(item.WorkID) {
-			return "", errors.New("the refinement session's work item has no id: " + cut(item.WorkID, 100))
-		}
 		name, err := s.workIDs.Name(ctx, item.WorkID)
 		if err != nil {
 			return "", err
@@ -104,14 +104,47 @@ func (s *Service) tokenProject(ctx context.Context, a store.AgentWorktree) (stri
 	return id, err
 }
 
+// roomItem is the work item of a refinement session, by one id at least.
+func roomItem(a store.AgentWorktree) (workids.Ref, error) {
+	item := workids.RefOf(deref(a.TokenEntity), deref(a.TokenEntityQualifiedID))
+	if item.QualifiedID == "" && !workids.IsUUID(item.WorkID) {
+		return item, errors.New("the refinement session's work item has no id: " + cut(item.WorkID, 100))
+	}
+	return item, nil
+}
+
+// projectTokenKind is the kind of a project agent's token.
+func projectTokenKind(a store.AgentWorktree) string {
+	switch deref(a.TokenKind) {
+	case kindRefinement:
+		return lifecycle.TokenRoom
+	case "named-agent":
+		return lifecycle.TokenUIBuilder
+	}
+	return lifecycle.TokenDesk
+}
+
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
-	project, err := s.tokenProject(ctx, a)
-	if err != nil {
-		return lifecycle.Token{}, err
+	project, tokenContext := "", deref(a.TokenContext)
+	without := s.WithoutProject.For(ctx, projectTokenKind(a))
+	if without && deref(a.TokenKind) == kindRefinement {
+		if _, err := roomItem(a); err != nil { // its claim entity needs one
+			return lifecycle.Token{}, err
+		}
+	}
+	if !without || tokenContext == "" { // a row without a context has the project for it
+		var err error
+		if project, err = s.tokenProject(ctx, a); err != nil {
+			return lifecycle.Token{}, err
+		}
+		tokenContext = cmp.Or(tokenContext, project)
+	}
+	if without {
+		project = ""
 	}
 	// The claim names the item by its qualified id; qits-projects takes either (qits-4935).
 	entity := cmp.Or(deref(a.TokenEntityQualifiedID), deref(a.TokenEntity))
-	return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), cmp.Or(deref(a.TokenContext), project), project, entity)
+	return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), tokenContext, project, entity)
 }
 
 // mintProjectToken gives a project agent without a token its own. One another

@@ -177,7 +177,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		releasePact(t),
 		githostPact(t),
 		// Its path names the slug: so qits-toggles knows that the toggle is used (qits-5400).
-		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{Bool: toggles.PactBool}, lifecycle.FillToggle),
+		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{Bool: toggles.PactBool}, lifecycle.FillToggle, lifecycle.ProjectClaimToggle),
 		daemonPact(t),
 		certificatesPact(t),
 		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact
@@ -361,6 +361,47 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+		// Tokens that name no project (qits-5404).
+		withoutProject(t, "ensureWorkspaceContainer", "(a container's, no project)", "workspace", "7", map[string]any{"workspace": "qits/qits-qits/ws-7"},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.Commission(ctx, 7, "", "qits/qits-qits/ws-7")
+				return err
+			}),
+		withoutProject(t, "dispatchAgent", "(an agent's, no project)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false)
+				return err
+			}),
+		withoutProject(t, "createAdhocAgent", "(an admin agent's, no project)", "workspace-admin", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, true)
+				return err
+			}),
+		withoutProject(t, "renewAgentToken", "(a standing agent's, no project)", "project-agent", "qits-developer", map[string]any{"agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionStandingAgent(ctx, agentActive, "qits", "", "developer", nil)
+				return err
+			}),
+		withoutProject(t, "renewAgentToken", "(the desk's, no project)", "desk-delivery", projectID, map[string]any{"agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionProjectAgent(ctx, agentActive, "desk-delivery", projectID, "", "")
+				return err
+			}),
+		withoutProject(t, "renewAgentToken", "(a desk session's, no project)", "desk-session", projectID, map[string]any{"agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionProjectAgent(ctx, agentActive, "desk-session", projectID, "", "")
+				return err
+			}),
+		withoutProject(t, "renewAgentToken", "(a named agent's, no project)", "named-agent", projectID, map[string]any{"agent_id": agentActive},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionProjectAgent(ctx, agentActive, "named-agent", projectID, "", "")
+				return err
+			}),
+		withoutProject(t, "renewAgentToken", "(a refinement's, no project)", "refinement", "8", map[string]any{"agent_id": agentActive, "entity": "qits-9"},
+			func(ctx context.Context, c *lifecycle.TokenClient) error {
+				_, err := c.CommissionProjectAgent(ctx, agentActive, "refinement", "8", "", "qits-9")
+				return err
+			}),
 		contracts.GoldenRow{
 			Trigger: contracts.OnOperation("dispatchAgent"), State: "an agent's token whose stated Git refs are refused",
 			OperationID: "commissionToken", Variant: "(refs refused)", Client: "internal/lifecycle.TokenClient.commissionOnce",
@@ -432,6 +473,23 @@ func agentMinted(t *testing.T, variant, state string, refs ...string) contracts.
 				err = errors.New("the agent's token names no id, value or subject")
 			}
 			return err
+		},
+	}
+}
+
+// withoutProject is the mint of a token that names no project. No recording is of one, so the row says its own body.
+func withoutProject(t *testing.T, operation, variant, kind, contextID string, claims map[string]any, mint func(context.Context, *lifecycle.TokenClient) error) contracts.GoldenRow {
+	return contracts.GoldenRow{
+		Trigger: contracts.OnOperation(operation), State: "an agent's token being commissioned to push nothing", OperationID: "commissionToken", Variant: variant,
+		Client: "internal/lifecycle.TokenClient.commissionOnce", RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+		Body:     mustJSON(t, map[string]any{"contextKind": kind, "contextId": contextID, "claims": claims, "gitRefs": []string{}}),
+		BodyType: "application/json", Consumes: []string{"tokenId", "token", "subject"},
+		Call: func(ctx context.Context, base string, op contracts.Operation) error {
+			id, secret, err := basicCredential(op.Params["authorization"])
+			if err != nil {
+				return err
+			}
+			return mint(ctx, &lifecycle.TokenClient{IdpURL: base + "/idp", ClientID: id, ClientSecret: secret, HTTP: http.DefaultClient})
 		},
 	}
 }

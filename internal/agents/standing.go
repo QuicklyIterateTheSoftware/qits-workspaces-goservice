@@ -575,7 +575,10 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 		gitRefs = []string{}
 	}
 	var tok lifecycle.Token
-	project, err := s.projectUUID(ctx, a)
+	project := ""
+	if !s.WithoutProject.For(ctx, lifecycle.TokenDeveloper) {
+		project, err = s.projectUUID(ctx, a)
+	}
 	if err == nil {
 		tok, err = s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), project, deref(a.AgentName), gitRefs)
 	}

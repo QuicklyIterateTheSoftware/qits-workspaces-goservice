@@ -149,6 +149,7 @@ type Service struct {
 	Projects               Projects
 	Daemon                 Daemon
 	Tokens                 Tokens
+	WithoutProject         lifecycle.WithoutProject // which tokens name no project
 	AgentConfigs           lifecycle.AgentConfigurations
 	Bus                    lifecycle.Publisher
 	Waits                  Waits

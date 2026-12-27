@@ -30,12 +30,15 @@ func ToggleOptions(tokens toggles.TokenSource) toggles.Options {
 // made as before.
 func FillsFromMirror(c *toggles.Client) func(ctx context.Context, rowID int64) bool {
 	return func(ctx context.Context, rowID int64) bool {
-		// A chain of its own: qits-toggles gives one chain the same answer for an hour, and a pass of the
-		// scheduler or a request may have asked for another workspace.
-		origin := make([]byte, 16)
-		_, _ = rand.Read(origin)
-		ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
-		ctx = httpx.With(ctx, httpx.Incoming{OnBehalfOf: FillSubject(rowID), OriginTraceID: hex.EncodeToString(origin)})
-		return c.BoolOr(ctx, FillToggle, false)
+		return c.BoolOr(askedFor(ctx, FillSubject(rowID)), FillToggle, false)
 	}
+}
+
+// askedFor is ctx for a question about subject. It is a chain of its own: qits-toggles gives one chain the
+// same answer for an hour, and a pass of the scheduler or a request may have asked for another subject.
+func askedFor(ctx context.Context, subject string) context.Context {
+	origin := make([]byte, 16)
+	_, _ = rand.Read(origin)
+	ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+	return httpx.With(ctx, httpx.Incoming{OnBehalfOf: subject, OriginTraceID: hex.EncodeToString(origin)})
 }

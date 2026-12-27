@@ -88,13 +88,16 @@ func (c *TokenClient) CommissionStandingAgentWith(ctx context.Context, agentID, 
 var ProjectTokenKinds = []string{"desk-delivery", "desk-session", "named-agent", "refinement"}
 
 // CommissionProjectAgent mints a project agent's token as qits-projects did:
-// its context, the claims of its project, its id (agent_id) and, for a refinement session, of the
+// its context, the claims of its project (none for ""), its id (agent_id) and, for a refinement session, of the
 // work item it is of. It may push nothing.
 func (c *TokenClient) CommissionProjectAgent(ctx context.Context, agentID, kind, contextID, projectID, entityID string) (Token, error) {
 	if !slices.Contains(ProjectTokenKinds, kind) {
 		return Token{}, fmt.Errorf("%q is no token kind of a project agent", kind)
 	}
-	claims := map[string]string{"project": projectID, claimAgentID: agentID}
+	claims := map[string]string{claimAgentID: agentID}
+	if projectID != "" { // qits-idp refuses a blank claim
+		claims["project"] = projectID
+	}
 	if entityID != "" {
 		claims["entity"] = entityID
 	}
