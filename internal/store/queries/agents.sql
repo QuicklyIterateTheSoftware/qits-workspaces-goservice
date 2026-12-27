@@ -34,7 +34,8 @@ select * from agent_worktree where id = $1 for update;
 
 -- name: UpdateAgent :execrows
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
--- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too.
+-- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
+-- the end of a session (V0043), which AskEndSession and EndSession write.
 update agent_worktree set
   workspace_id = @workspace_id,
   work_id = @work_id,

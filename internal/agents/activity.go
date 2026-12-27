@@ -188,6 +188,21 @@ func (a *activity) stateOf(agent store.AgentWorktree) (string, bool) {
 	return e.state, true
 }
 
+// entryOf is all that the agent's last frame said.
+func (a *activity) entryOf(agent store.AgentWorktree) (agentEntry, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[keyOf(agent)]
+	return e, ok && !a.expired(e.activityEntry, a.now())
+}
+
+// forgetAgent forgets what the agent's harness said: it is gone, and the next one is new.
+func (a *activity) forgetAgent(agent store.AgentWorktree) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.byAgent, keyOf(agent))
+}
+
 // idleAt is when the agent's last IDLE frame came, zero when none is known.
 func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
 	a.mu.Lock()

@@ -124,6 +124,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.repairStaleIdle(ctx)
 	s.nudgeIdle(ctx)
 	s.renewProjects(ctx)
+	s.endSessions(ctx)
 	s.sendGoals(ctx)
 	s.driveRunning(ctx)
 	s.nameSessions(ctx)

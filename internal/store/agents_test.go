@@ -304,3 +304,68 @@ func TestAgentBranches(t *testing.T) {
 		t.Fatalf("the branches outlived their agent: %v %v", branches, err)
 	}
 }
+
+// A session is asked to end, and ends, only while the agent has it, and a write of the whole row leaves both alone (V0043).
+func TestTheEndOfASession(t *testing.T) {
+	q, ctx := store.New(testkit.Database(t)), context.Background()
+	slot, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "wrapper"})
+	must(t, "slot", err)
+	a, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "wrapper", ProjectSlug: ptr("qits"), AgentName: ptr("desk"),
+		Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr("p"), SessionID: ptr("s1"),
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: at(1), QueuedAt: ptr(at(1))})
+	must(t, "insert", err)
+	ask := func(session *string, want int64) {
+		t.Helper()
+		if n, err := q.AskEndSession(ctx, store.AskEndSessionParams{ID: a.ID, SessionID: session, AskedAt: ptr(at(5))}); err != nil || n != want {
+			t.Fatalf("asked to end %v: %d %v", session, n, err)
+		}
+	}
+	listed := func(want int) {
+		t.Helper()
+		if l, err := q.ListEndSessions(ctx); err != nil || len(l) != want {
+			t.Fatalf("%d agents, want %d, %v", len(l), want, err)
+		}
+	}
+	ask(nil, 0)
+	ask(ptr("another"), 0)
+	ask(ptr("s1"), 1)
+	listed(1)
+	ask(nil, 1)
+	listed(0)
+	ask(ptr("s1"), 1)
+
+	a, err = q.LockAgent(ctx, a.ID)
+	must(t, "read", err)
+	a.RunState, a.QueuedAt = apigen.AgentRunStateRunning.String(), nil
+	a.WorkspaceID, a.CommandID, a.StartedAt, a.WaitingSince, a.PendingText, a.CommissionedToken = &slot.ID, ptr("c"), ptr(at(2)), ptr(at(3)), ptr("a line"), ptr("tok")
+	stale := a
+	stale.EndSessionID, stale.EndSessionAskedAt = nil, nil
+	save(t, q, stale)
+	listed(1)
+
+	if n, err := q.EndSession(ctx, store.EndSessionParams{ID: a.ID, SessionID: "another"}); err != nil || n != 0 {
+		t.Fatalf("ended another session: %d %v", n, err)
+	}
+	if n, err := q.EndSession(ctx, store.EndSessionParams{ID: a.ID, SessionID: "s1"}); err != nil || n != 1 {
+		t.Fatalf("end: %d %v", n, err)
+	}
+	listed(0)
+	now, err := q.LockAgent(ctx, a.ID)
+	must(t, "read", err)
+	if now.SessionID != nil || now.CommandID != nil || now.StartedAt != nil || now.WaitingSince != nil || now.EndSessionID != nil || now.EndSessionAskedAt != nil ||
+		now.EndedSessionID == nil || *now.EndedSessionID != "s1" || now.PendingText == nil || now.CommissionedToken == nil ||
+		now.WorkspaceID == nil || now.RunState != a.RunState {
+		t.Fatalf("after the end: %+v", now)
+	}
+	save(t, q, a) // a write from before it
+	for session, want := range map[string]bool{"s1": true, "s2": false} {
+		if got, err := q.IsSessionEnded(ctx, session); err != nil || got != want {
+			t.Errorf("%s is ended: %v %v", session, got, err)
+		}
+	}
+
+	other := newAgent(t, q, "w1", 1)
+	if n, err := q.AskEndSession(ctx, store.AskEndSessionParams{ID: other.ID, SessionID: other.SessionID, AskedAt: ptr(at(5))}); err != nil || n != 0 {
+		t.Fatalf("a ticket agent was asked: %d %v", n, err)
+	}
+}

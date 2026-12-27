@@ -185,6 +185,9 @@ type AgentWorktree struct {
 	RepositoryName           *string
 	RepositoryNamedAt        *time.Time
 	SaidHeldReason           *string
+	EndSessionID             *string
+	EndSessionAskedAt        *time.Time
+	EndedSessionID           *string
 }
 
 type BranchDeliveryNotice struct {

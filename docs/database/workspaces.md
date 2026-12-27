@@ -132,6 +132,9 @@ erDiagram
     timestamptz created_at "not null"
     text description
     timestamptz desk_asked_at
+    timestamptz end_session_asked_at
+    text end_session_id
+    text ended_session_id
     boolean entity_blocked
     text entity_id
     text entity_status
