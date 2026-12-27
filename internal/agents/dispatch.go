@@ -916,8 +916,17 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 
 // discard is Discard past its checks of who may.
 func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool, by string) error {
+	answer, err := s.mayDiscard(ctx, a, force)
+	if err != nil {
+		return err
+	}
+	s.discardNow(ctx, a, answer, by)
+	return nil
+}
+
+// mayDiscard asks the daemon what the agent leaves, and refuses, without force, what would be lost.
+func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force bool) (cleanupAnswer, error) {
 	id := a.ID
-	harnessStopped := false
 	if a.WorkspaceID != nil && s.Daemon != nil {
 		whole := ptr(false) // with force only whether the daemon knows the agent counts
 		if !force {
@@ -927,29 +936,46 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 		if !force {
 			switch {
 			case answer.unread:
-				return conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
+				return answer, conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
 					". Discard with force to remove the agent anyway.")
 			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
-				return conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
+				return answer, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
-				return conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
+				return answer, conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
 				where := "The agent's worktrees hold"
 				if answer.check.whole {
 					where = "The agent's worktrees, or the rest of the workspace, which ends with this agent, hold"
 				}
-				return conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
+				return answer, conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")
+			case isWorker(a) && !answer.check.whole:
+				return answer, conflict(CodeUnreachable, "It is not known what the rest of the worker's workspace holds, which ends with it: "+
+					notWhole(answer)+". End it by force to remove it anyway.")
 			}
 		}
-		if answer.found || answer.unread {
-			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
-		}
+		return answer, nil
+	}
+	return cleanupAnswer{}, nil
+}
+
+// notWhole says why the answer to a check of the whole workspace, which found nothing left, does not tell of all of it.
+func notWhole(answer cleanupAnswer) string {
+	if answer.unknownAgent {
+		return "its daemon does not know the worker"
+	}
+	return "its daemon is of a version that looks at the agent's own worktrees alone" // before qits-5499
+}
+
+// discardNow removes the agent, whatever it leaves. answer is mayDiscard's.
+func (s *Service) discardNow(ctx context.Context, a store.AgentWorktree, answer cleanupAnswer, by string) {
+	id, harnessStopped := a.ID, false
+	if answer.found || answer.unread {
+		harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
 	}
 	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
 	s.Kick()
-	return nil
 }
 
 // leftOnAStoppedSlot: an OBSOLETE agent whose slot is down, which nothing

@@ -688,7 +688,9 @@ back from ENDING, and an ended row stays. `tendWorkers` takes each one step on i
    the item: its successor has nothing but the items. A harness that was started again since is told again. A STOPPED
    worker that holds items is started for it.
 2. Once it is idle after that, its agent is discarded as any other is, after the check for work that never reached the
-   git host. Leftover work keeps it: it is told once what there is, and `heldBecause` says it.
+   git host, in its whole workspace. Leftover work keeps it: it is told once what there is, and `heldBecause` says it.
+   So does an answer that is not of the whole workspace, which a daemon from before qits-5499 gives. The check runs
+   beside the scheduler's pass, since a daemon may take 30 s for it.
 3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. It is kept in the row with the removal and
    published again until it is out (it may come twice). Only then its workspace is discarded, and the worker is ENDED.
 

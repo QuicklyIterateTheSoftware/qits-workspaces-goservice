@@ -243,6 +243,8 @@ type Service struct {
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
+	// checking are the ending workers whose leftovers are looked for now, outside of the pass (qits-5421).
+	checking map[uuid.UUID]bool
 	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
 	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
@@ -331,6 +333,7 @@ func New(s *Service) *Service {
 	s.firstStarts = map[uuid.UUID]backoff{}
 	s.worktreesIn = map[uuid.UUID][]string{}
 	s.crashes = map[uuid.UUID]backoff{}
+	s.checking = map[uuid.UUID]bool{}
 	s.cameUp = map[int64]bool{}
 	return s
 }

@@ -577,6 +577,9 @@ func (d *fakeDaemon) Do(ctx context.Context, row int64, r daemonhost.Request) (*
 		return &daemonhost.Answer{Status: 200, Body: []byte(`{"delivered":true,"state":"TAKEN"}`)}, nil
 	}
 	if strings.HasSuffix(r.Path, "/"+daemonhost.VerbCleanupCheck) {
+		if c.query == "whole=true" {
+			return &daemonhost.Answer{Status: 200, Body: []byte(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[],"whole":true}`)}, nil
+		}
 		return &daemonhost.Answer{Status: 200, Body: []byte(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[]}`)}, nil
 	}
 	return &daemonhost.Answer{Status: 200, Body: []byte(`{}`)}, nil

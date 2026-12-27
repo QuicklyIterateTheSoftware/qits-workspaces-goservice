@@ -279,14 +279,14 @@ func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
 	}
 	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
 	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true)); {
-	case !answer.found && answer.unknownAgent:
-		return ""
-	case !answer.found:
+	case !answer.found && !answer.unknownAgent:
 		return "It is not known what it left: " + answer.detail + "."
-	case answer.check.clean:
-		return ""
-	default:
+	case answer.found && !answer.check.clean:
 		return describe(answer.check)
+	case !answer.check.whole:
+		return "It is not known what it left: " + notWhole(answer) + "."
+	default:
+		return ""
 	}
 }
 
@@ -333,6 +333,9 @@ func (s *Service) tendWorkers(ctx context.Context) {
 }
 
 func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
+	if s.isChecking(w.AgentID) {
+		return nil // what the check finds decides
+	}
 	a, err := s.require(ctx, w.AgentID)
 	if err != nil {
 		return err
@@ -406,11 +409,45 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.CheckedAt = &now }); err != nil {
 		return err
 	}
-	// The discard of any agent, with all its rules of what may not be lost.
-	err = s.discard(ctx, a, false, by)
+	// The daemon may take 30 s to answer, and every other agent waits for the end of the pass.
+	s.mu.Lock()
+	s.checking[a.ID] = true
+	s.mu.Unlock()
+	base, st := s.background(), s.state()
+	st.starts.Add(1)
+	go func() {
+		defer st.starts.Add(-1)
+		defer s.Kick()
+		defer func() {
+			s.mu.Lock()
+			delete(s.checking, a.ID)
+			s.mu.Unlock()
+		}()
+		s.warn("workers", s.checkWorker(base, w, a, by))
+	}()
+	return nil
+}
+
+func (s *Service) isChecking(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checking[id]
+}
+
+// checkWorker ends the idle worker unless it leaves something. That is the discard of any agent, with all its rules of
+// what may not be lost.
+func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.AgentWorktree, by string) error {
+	answer, err := s.mayDiscard(ctx, a, false)
 	refused, isRefusal := lifecycle.AsRefusal(err)
 	switch {
 	case err == nil:
+		// The passes went on meanwhile, so it may have begun a turn, or been ended by force.
+		is, err := s.require(ctx, a.ID)
+		if err != nil || is.State != a.State || is.RunState != a.RunState || !sameTime(is.WaitingSince, a.WaitingSince) ||
+			is.PendingText != nil || is.SaidID != nil || is.RunState == apigen.AgentRunStateRunning.String() && !idleAfter(is, *w.ToldAt, s.now()) {
+			return err
+		}
+		s.discardNow(ctx, a, answer, by)
 		if a, err = s.require(ctx, a.ID); err != nil || a.State != apigen.AgentStateRemoved.String() {
 			return err
 		}
