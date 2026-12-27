@@ -928,11 +928,25 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force bool) (cleanupAnswer, error) {
 	id := a.ID
 	if a.WorkspaceID != nil && s.Daemon != nil {
-		whole := ptr(false) // with force only whether the daemon knows the agent counts
+		whole, shares := ptr(false), false // with force only whether the daemon knows the agent counts
 		if !force {
+			if isWorker(a) {
+				var err error
+				if shares, err = s.sharesWorkspace(ctx, a.ID, *a.WorkspaceID); err != nil {
+					return cleanupAnswer{}, err
+				}
+			}
 			whole = s.endsWith(ctx, a)
 		}
-		answer := s.checkCleanup(ctx, *a.WorkspaceID, id, whole)
+		var answer cleanupAnswer
+		if shares {
+			var err error
+			if answer, err = s.checkOwnPart(ctx, a); err != nil {
+				return answer, err
+			}
+		} else {
+			answer = s.checkCleanup(ctx, *a.WorkspaceID, id, whole)
+		}
 		if !force {
 			switch {
 			case answer.unread:
@@ -945,11 +959,16 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 				return answer, conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
 				where := "The agent's worktrees hold"
-				if answer.check.whole {
+				if answer.shared {
+					where = "The worktrees and branches of the worker's items hold"
+				} else if answer.check.whole {
 					where = "The agent's worktrees, or the rest of the workspace, which ends with this agent, hold"
 				}
 				return answer, conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")
+			case answer.shared && (!answer.check.whole || answer.check.cut):
+				return answer, conflict(CodeUnreachable, "It is not known what the worker leaves in the workspace that it shares: "+
+					notWhole(answer)+". End it by force to remove it anyway.")
 			case isWorker(a) && !answer.check.whole:
 				return answer, conflict(CodeUnreachable, "It is not known what the rest of the worker's workspace holds, which ends with it: "+
 					notWhole(answer)+". End it by force to remove it anyway.")
@@ -965,12 +984,20 @@ func notWhole(answer cleanupAnswer) string {
 	if answer.unknownAgent {
 		return "its daemon does not know the worker"
 	}
+	if answer.check.cut {
+		return "its daemon found too much to read all of it"
+	}
 	return "its daemon is of a version that looks at the agent's own worktrees alone" // before qits-5499
 }
 
 // discardNow removes the agent, whatever it leaves. answer is mayDiscard's.
 func (s *Service) discardNow(ctx context.Context, a store.AgentWorktree, answer cleanupAnswer, by string) {
 	id, harnessStopped := a.ID, false
+	if answer.shared { // closeWorker stops its harness, once it is certain that others go on there
+		s.markRemovedWhen(ctx, id, RemovedDiscarded, false, "discarded by a person", by, s.othersGoOn)
+		s.Kick()
+		return
+	}
 	if answer.found || answer.unread {
 		harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
 	}
@@ -993,16 +1020,28 @@ func (s *Service) leftOnAStoppedSlot(ctx context.Context, a store.AgentWorktree)
 
 // markRemoved makes the agent REMOVED: its token, drafts and attachments go.
 func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, harnessStopped bool, detail, by string) {
+	s.markRemovedWhen(ctx, id, reason, harnessStopped, detail, by, nil)
+}
+
+// markRemovedWhen is markRemoved, but nothing happens when may, asked in its transaction, says no.
+func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason string, harnessStopped bool, detail, by string,
+	may func(context.Context, *store.Queries, store.AgentWorktree) (bool, error)) {
 	var event *Removed
 	var repository, work string
 	var token string
-	var relay, worker bool
+	var relay, worker, stays bool
 	var sessionID *string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() {
 			return err
+		}
+		if may != nil {
+			if ok, err := may(ctx, q, a); err != nil || !ok {
+				stays = true
+				return err
+			}
 		}
 		token = deref(a.CommissionedTokenID)
 		subject := deref(a.CommissionedTokenSubject)
@@ -1042,6 +1081,10 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		}
 		return update(ctx, q, a)
 	})
+	if stays {
+		s.warn("remove", err)
+		return
+	}
 	s.mu.Lock()
 	delete(s.started, id)
 	delete(s.pendingSince, id)

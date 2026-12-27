@@ -72,8 +72,9 @@ func (s *Service) heldBy(ctx context.Context, a store.AgentWorktree) ([]WorkItem
 type Worker = apigen.Worker
 
 // CreateWorker makes a worker, which is placed and started after that. prompt is its first turn. key, when it is
-// not "", names the request: sent again, it is answered with the worker that it made.
-func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Worker, error) {
+// not "", names the request: sent again, it is answered with the worker that it made. perWorkspace is how many workers
+// may share a workspace (shared_workers.go).
+func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int) (Worker, error) {
 	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 		return w, err
 	}
@@ -96,13 +97,10 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Wor
 	if wrapper.Key() == "" {
 		return Worker{}, projectsUnread("the project " + desk.PlatformProject + " has no wrapper repository")
 	}
-	if err := s.workerFits(ctx, wrapper.Key()); err != nil {
-		return Worker{}, err
-	}
 	project, name := wrapper.Names()
 	var w store.Worker
 	now := s.now().Truncate(time.Microsecond)
-	err = s.tx(ctx, func(q *store.Queries) error {
+	insert := func(q *store.Queries) error {
 		a, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: wrapper.RepositoryID,
 			RepositoryProject: project, RepositoryName: name, Surface: ptr(DefaultStandingSurface), Description: ptr(workerDescription),
 			Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
@@ -111,7 +109,14 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Wor
 		}
 		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{AgentID: a.ID, CreatedAt: now, CreatedBy: by, RequestKey: trimmed(&key)})
 		return err
-	})
+	}
+	joined, err := s.joinWorkspace(ctx, perWorkspace, insert, func() uuid.UUID { return w.AgentID })
+	if err == nil && !joined {
+		if err := s.workerFits(ctx, wrapper.Key()); err != nil {
+			return Worker{}, err
+		}
+		err = s.tx(ctx, insert)
+	}
 	if uniqueViolation(err) { // another instance of this service had the request at the same time
 		if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 			return w, err
@@ -120,8 +125,13 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Wor
 	if err != nil {
 		return Worker{}, err
 	}
-	s.log().Info("a worker was created", "agent", w.AgentID, "by", by)
+	s.log().Info("a worker was created", "agent", w.AgentID, "by", by, "shares", joined)
 	s.Kick()
+	if joined {
+		if w, err = s.q.GetWorker(ctx, w.AgentID); err != nil {
+			return Worker{}, err
+		}
+	}
 	return s.workerView(ctx, w)
 }
 
@@ -277,13 +287,25 @@ func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
 	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
 		return ""
 	}
+	shares, err := s.sharesWorkspace(ctx, a.ID, *a.WorkspaceID)
+	if err != nil {
+		return "It is not known what it left: " + err.Error() + "."
+	}
 	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
-	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true)); {
+	var answer cleanupAnswer
+	if shares {
+		if answer, err = s.checkOwnPart(ctx, a); err != nil {
+			return "It is not known what it left: " + err.Error() + "."
+		}
+	} else {
+		answer = s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true))
+	}
+	switch {
 	case !answer.found && !answer.unknownAgent:
 		return "It is not known what it left: " + answer.detail + "."
 	case answer.found && !answer.check.clean:
 		return describe(answer.check)
-	case !answer.check.whole:
+	case !answer.check.whole || (shares && answer.check.cut):
 		return "It is not known what it left: " + notWhole(answer) + "."
 	default:
 		return ""
@@ -341,7 +363,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		return err
 	}
 	if a.State == apigen.AgentStateRemoved.String() {
-		return s.closeWorker(ctx, w)
+		return s.closeRemoved(ctx, w, a)
 	}
 	if w.WorkingAt == nil && a.StartedAt != nil {
 		if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.WorkingAt = a.StartedAt }); err != nil {
@@ -409,9 +431,15 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.CheckedAt = &now }); err != nil {
 		return err
 	}
-	// The daemon may take 30 s to answer, and every other agent waits for the end of the pass.
+	s.besideThePass(a.ID, func(ctx context.Context) error { return s.checkWorker(ctx, w, a, by) })
+	return nil
+}
+
+// besideThePass does what asks the worker's daemon, which may take 30 s to answer: every other agent waits for the end
+// of the pass. Until it is done tendWorker leaves the worker alone.
+func (s *Service) besideThePass(id uuid.UUID, do func(ctx context.Context) error) {
 	s.mu.Lock()
-	s.checking[a.ID] = true
+	s.checking[id] = true
 	s.mu.Unlock()
 	base, st := s.background(), s.state()
 	st.starts.Add(1)
@@ -420,12 +448,11 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		defer s.Kick()
 		defer func() {
 			s.mu.Lock()
-			delete(s.checking, a.ID)
+			delete(s.checking, id)
 			s.mu.Unlock()
 		}()
-		s.warn("workers", s.checkWorker(base, w, a, by))
+		s.warn("workers", do(base))
 	}()
-	return nil
 }
 
 func (s *Service) isChecking(id uuid.UUID) bool {
@@ -497,7 +524,8 @@ func (s *Service) tellWorker(ctx context.Context, w store.Worker, text string, l
 	})
 }
 
-// closeWorker: the worker's agent is removed; once that is published its workspace goes, and then it is ENDED.
+// closeWorker: the worker's agent is removed; once that is published its workspace goes, unless others go on in it, and
+// then it is ENDED.
 func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 	a, err := s.require(ctx, w.AgentID)
 	if err != nil {
@@ -507,8 +535,8 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 		return s.holdWorker(ctx, w, "Its removal could not be published, by which its items go back: "+err.Error())
 	}
 	// The agent's own too, should it be in another one.
-	for _, id := range []*int64{w.WorkspaceID, a.WorkspaceID} {
-		if id == nil {
+	for i, id := range []*int64{w.WorkspaceID, a.WorkspaceID} {
+		if id == nil || (i > 0 && sameInt(id, w.WorkspaceID)) {
 			continue
 		}
 		row, err := s.activeWorkspace(ctx, *id)
@@ -516,6 +544,15 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 			return err
 		}
 		if row != nil {
+			// Once none goes on there, none can join it any more: ListWorkerPlaces.
+			if others, err := s.sharesWorkspace(ctx, a.ID, row.ID); err != nil {
+				return err
+			} else if others {
+				if why := s.stopLeaving(ctx, a, *row); why != "" {
+					return s.holdWorker(ctx, w, why)
+				}
+				continue
+			}
 			if err := s.Lifecycle.Discard(ctx, row.ID, workerEndedResult(w)); err != nil {
 				return s.holdWorker(ctx, w, "Its workspace could not be discarded: "+err.Error())
 			}
@@ -528,6 +565,9 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 		}
 		w.EndedAt, w.HeldBecause = &now, nil
 	})
+	s.mu.Lock()
+	delete(s.leaving, w.AgentID)
+	s.mu.Unlock()
 	if err == nil {
 		s.log().Info("a worker ended", "agent", w.AgentID, "workspace", deref(idOf(w.WorkspaceID)))
 	}
@@ -634,6 +674,9 @@ func (s *Service) workerSlotFor(ctx context.Context, a store.AgentWorktree) *int
 	if row != nil {
 		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || mayHoldWorktree(a, row.ID) {
 			return &row.ID
+		}
+		if s.othersWorkedIn(ctx, a.ID, row.ID) {
+			return nil // it is started again for them, and this one waits for it
 		}
 		if err := s.Lifecycle.Discard(ctx, row.ID, "It failed to start; its worker gets another workspace."); err != nil {
 			s.log().Warn("a worker's failed workspace could not be discarded; the worker stays queued", "agent", a.ID, "workspace", row.ID, "error", err)

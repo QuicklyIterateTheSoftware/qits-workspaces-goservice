@@ -2612,6 +2612,11 @@ type CreateWorkerRequest struct {
 	// Names the request, for ever. Sent again with it, the request is answered with the worker
 	// that it made the first time, also an ended one, and makes none.
 	RequestKey *string `json:"requestKey"`
+	// How many workers may share one workspace, and its memory (qits-5553). Without it 1: the
+	// worker gets a workspace of its own. With more it joins the oldest worker workspace that has
+	// a free place, and gets one of its own when there is none. Only that needs room on a node. A
+	// lower number than before ends nobody.
+	WorkersPerWorkspace *int32 `json:"workersPerWorkspace"`
 }
 
 // EndWorkerRequest is the document's schema.

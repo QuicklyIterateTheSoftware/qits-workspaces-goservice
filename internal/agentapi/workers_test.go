@@ -55,6 +55,15 @@ func TestTheWorkersDoors(t *testing.T) {
 			t.Errorf("%.60s: %d %s", body, code, raw)
 		}
 	}
+	for n, want := range map[string]int{"0": 400, "11": 400, "1.5": 400, `"2"`: 400, "null": 200, "1": 200, "2": 200} {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","workersPerWorkspace":`+n+`}`)); code != want {
+			t.Errorf("%s workers in a workspace: %d %s", n, code, raw)
+		}
+	}
+	var second apigen.Worker // the last of those may have had a place, or not: with 2 this one or that shares one
+	if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","workersPerWorkspace":2}`)); code != 200 || json.Unmarshal(raw, &second) != nil || second.WorkspaceID == nil {
+		t.Errorf("it joined none: %d %s", code, raw)
+	}
 	keyed := func() (w apigen.Worker) {
 		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","requestKey":"queue-7"}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
 			t.Fatalf("%d %s", code, raw)

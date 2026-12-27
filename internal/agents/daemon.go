@@ -306,6 +306,7 @@ func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force
 type cleanupCheck struct {
 	clean, delivered, busy bool
 	whole                  bool // for all of the workspace
+	cut                    bool // it had more entries than were read
 	dirty                  []string
 	unpushed, inRelease    []leftover
 }
@@ -322,6 +323,8 @@ type cleanupAnswer struct {
 	unread bool
 	detail string
 	check  cleanupCheck
+	// shared: the check has only what is the worker's own in a workspace that others go on in (qits-5553).
+	shared bool
 }
 
 // wholeQuery tells a daemon what is known of the workspace; one from before qits-5499 ignores it.
@@ -403,6 +406,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 		return cleanupCheck{}, false
 	}
 	c := cleanupCheck{clean: *raw.Clean, busy: raw.Busy != nil && *raw.Busy, whole: raw.Whole}
+	c.cut = len(raw.Dirty) > maxListed || len(raw.Unpushed) > maxListed
 	c.delivered = c.clean
 	if raw.Delivered != nil {
 		c.delivered = *raw.Delivered
