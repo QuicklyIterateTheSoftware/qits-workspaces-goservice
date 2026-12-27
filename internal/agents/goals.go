@@ -23,6 +23,9 @@ import (
 // goal goes out only when an item is in a state it was not told of, so neither a restart of this service
 // nor a burst or a redelivery of events says one twice. A harness that is launched anew has lost its
 // subagents, so there everything counts as untold.
+//
+// agent_goal.sent is the brake for what this misses: a goal that names the same items in the same states as
+// the last one is not sent, whatever told says, unless the harness is a new one.
 
 const (
 	// goalRetry is how long a goal waits after the items could not be read.
@@ -84,12 +87,24 @@ func (s *Service) goalDue(ctx context.Context, a store.AgentWorktree, item worki
 	})
 }
 
+// goalFirst has a goal built for an agent that never had one, for items that waited before there were goals.
+func (s *Service) goalFirst(ctx context.Context, a store.AgentWorktree) error {
+	if !s.Settings.Goals || !getsGoals(a) {
+		return nil
+	}
+	due := s.now().Add(s.Settings.GoalSettle).Truncate(time.Microsecond)
+	return s.q.AgentGoalFirst(ctx, store.AgentGoalFirstParams{AgentID: a.ID, DueAt: &due})
+}
+
 // goalAnew: the agent's harness was launched anew, and what it had started is gone. A goal that is on its
 // way goes to the new one.
 func (s *Service) goalAnew(ctx context.Context, a store.AgentWorktree) {
 	if s.Settings.Goals && getsGoals(a) {
 		s.warn("goals", s.goalDueWith(ctx, a.ID, func(g *store.AgentGoal) bool {
 			g.Told = "{}"
+			if g.SaidID == nil {
+				g.Sent = nil
+			}
 			return true
 		}))
 	}
@@ -102,7 +117,7 @@ func (s *Service) goalDueWith(ctx context.Context, id uuid.UUID, change func(g *
 		if err != nil || !change(&g) {
 			return err
 		}
-		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold})
+		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold, Sent: g.Sent})
 	})
 }
 
@@ -179,7 +194,7 @@ func (s *Service) takesGoal(a store.AgentWorktree) bool {
 }
 
 func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.AgentGoal, now time.Time) error {
-	var text string
+	var text, sent string
 	var next *time.Time
 	told := map[string]goalTold{}
 	if getsGoals(a) {
@@ -196,8 +211,12 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		}
 		held = slices.DeleteFunc(slices.Clone(held), func(w WorkItem) bool { return slices.Contains(waits, w.QualifiedID) })
 		var rest bool
-		if text, told, rest = goalText(held, toldOf(g.Told), read); rest {
+		if text, told, sent, rest = goalText(held, toldOf(g.Told), read); rest {
 			next = ptr(now.Add(goalRetry))
+		}
+		if text != "" && sent == deref(g.Sent) {
+			s.log().Info("a goal is not sent: the last one named the same", "agent", a.ID, "items", sent)
+			text = ""
 		}
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
@@ -213,11 +232,17 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		row.PendingText = &text
 		beginMessage(&row, now)
 		if n, err := q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Next: next, SaidID: row.SaidID,
-			SaidTold: ptr(toldText(told))}); err != nil || n == 0 {
+			SaidTold: ptr(toldText(told)), Sent: &sent}); err != nil || n == 0 {
 			return err // an event came meanwhile
 		}
 		return update(ctx, q, row)
 	})
+}
+
+// goalTaken notes in q's transaction that the agent has taken the message id. goal is what it named, when it
+// was a goal. Whoever finds that a message was heard calls it, else its items count as untold for good.
+func goalTaken(ctx context.Context, q *store.Queries, agentID, id uuid.UUID) (goal []string, err error) {
+	return q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: agentID, SaidID: &id})
 }
 
 // goalDropped takes the goal id back that the daemon could not type and did not keep: until it can be
@@ -250,8 +275,9 @@ func (s *Service) goalDropped(ctx context.Context, agentID, id uuid.UUID) {
 }
 
 // goalText is the goal for an agent that holds held and was told of told, "" when it has heard of
-// everything that waits. next is what it has been told of then, and rest whether something new did not fit.
-func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text string, next map[string]goalTold, rest bool) {
+// everything that waits. next is what it has been told of then, sent the items it names with their states, and
+// rest whether something new did not fit.
+func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text string, next map[string]goalTold, sent string, rest bool) {
 	type named struct {
 		id, line string
 		needs    bool
@@ -284,14 +310,14 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 		next[w.QualifiedID] = n.told
 	}
 	if len(news) == 0 {
-		return "", next, false
+		return "", next, "", false
 	}
 	for _, l := range [][]named{news, known} {
 		slices.SortFunc(l, func(x, y named) int {
 			return cmp.Or(cmp.Compare(len(x.id), len(y.id)), strings.Compare(x.id, y.id))
 		})
 	}
-	var phases, needing []string
+	var phases, needing, all []string
 	size, more := 0, false
 	for i, n := range append(news, known...) {
 		if size += len(n.line) + 2; size > maxGoal-1300 {
@@ -299,6 +325,7 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 			continue
 		}
 		next[n.id] = n.told
+		all = append(all, n.id+" "+n.told.State)
 		if n.needs {
 			needing = append(needing, n.line)
 		} else {
@@ -321,7 +348,8 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 	b.WriteString("An item is also dealt with when you gave it back, when you set a need on it, or when you said in one line " +
 		"what it waits for. Your own word for that is enough. End with one line for each item named here: its subagent, or " +
 		"what you did instead.")
-	return b.String(), next, rest
+	slices.Sort(all)
+	return b.String(), next, strings.Join(all, ", "), rest
 }
 
 // unmetNeeds names what an item still waits for, "" when that is nothing.

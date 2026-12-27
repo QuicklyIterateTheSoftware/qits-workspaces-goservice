@@ -33,7 +33,7 @@ func TestAgentGoalQueries(t *testing.T) {
 
 	_, err = q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: &second})
 	must(t, "due again", err)
-	say := store.SayAgentGoalParams{AgentID: a.ID, DueAt: &first, SaidTold: ptr(`{"qits-1":1,"qits-2":2}`), SaidID: &said}
+	say := store.SayAgentGoalParams{AgentID: a.ID, DueAt: &first, SaidTold: ptr(`{"qits-1":1,"qits-2":2}`), SaidID: &said, Sent: ptr("both")}
 	n, err := q.SayAgentGoal(ctx, say)
 	must(t, "settle", err)
 	if n != 0 {
@@ -61,11 +61,11 @@ func TestAgentGoalQueries(t *testing.T) {
 	}
 
 	// Taken, it is what the agent was told of; a wait that ended takes its item out again.
-	for id, want := range map[*uuid.UUID]int64{&other: 0, &said: 1} {
+	for id, want := range map[*uuid.UUID]int{&other: 0, &said: 1} {
 		n, err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: id})
 		must(t, "taken", err)
-		if n != want {
-			t.Fatalf("%d taken, want %d", n, want)
+		if len(n) != want || (want > 0 && n[0] != "both") {
+			t.Fatalf("%q taken, want %d", n, want)
 		}
 	}
 	must(t, "after a wait", q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: &a.ID, QualifiedID: "qits-1", At: at(3)}))
@@ -73,7 +73,7 @@ func TestAgentGoalQueries(t *testing.T) {
 
 	// Dropped, nothing of it was told.
 	third := at(3)
-	n, err = q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: a.ID, DueAt: &third, SaidTold: ptr(`{}`), SaidID: &other})
+	n, err = q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: a.ID, DueAt: &third, SaidTold: ptr(`{}`), SaidID: &other, Sent: ptr("none")})
 	must(t, "say", err)
 	dropped, err := q.DropAgentGoal(ctx, store.DropAgentGoalParams{AgentID: a.ID, SaidID: &other, Later: at(4)})
 	must(t, "drop", err)
@@ -81,4 +81,7 @@ func TestAgentGoalQueries(t *testing.T) {
 		t.Fatalf("%d said, %d dropped", n, dropped)
 	}
 	row("dropped", `{"qits-2": 2}`, 4)
+	if got, err := q.ListDueAgentGoals(ctx, at(4)); err != nil || got[0].Sent == nil || *got[0].Sent != "both" {
+		t.Fatalf("the goal before the dropped one is the last one sent: %+v %v", got, err)
+	}
 }

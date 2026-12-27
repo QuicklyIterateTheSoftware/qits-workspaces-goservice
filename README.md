@@ -122,7 +122,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
-| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. 10 minutes or more are refused at the start, as the container watch gives the container up then. |
+| `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
@@ -262,6 +262,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
+  A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
   that finds another one's leaves the row, the events and the agents alone. A start that ends without a
   lease writes why on the row, FAILED or not. One that died with the service in between is found by the
@@ -358,8 +359,20 @@ is unchanged and stays the default.
   A row placed on leases (every row from before V0031) stays there until it ends or its container is
   deleted; a row placed on a node stays there whatever the list says, until its placement is given up.
   An ad-hoc workspace is never placed on a node, and its lease is kept here ("Ad-hoc agents").
+- **The registry login** (qits-5487, `internal/lifecycle/imagelogin.go`). A node that does not have the image pulls
+  it with the login of the request, so each request has one: the preparation, the filling, the cleaning of ended
+  directories and the workspace. It is a new token, commissioned at qits-idp with the kind `image-pull` and the
+  subject `tok-image-pull-…`; the preparation and the filling of one start share one, so that nodes-control pulls once
+  for both. qits-idp gives that kind no role, so it can pull and not push. As every valid token it reads the whole
+  registry and what else is open to any caller. It lasts 30 minutes; that of a preparation, a filling or a cleaning
+  is deleted when its containers have ended, and the commission reconcile deletes the others. A node has 9 minutes
+  to pull the image; a start whose pull takes longer fails. It is in no log, table, event or answer.
+  When none can be had within 5 seconds the request goes without, with a WARN: the node may have the image.
+  nodes-control keeps the login, sealed for the node, and uses it again when it starts a container by the old
+  request (`gone`, or a node that was away). When the image is gone by then too, that pull is refused; the row then
+  waits, and a new request with a new login follows by itself. After a reboot the same container starts, without a pull.
 - **Start.** Before each start a preparation container runs on the node (the workspace image, uid 1000,
-  `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT`): it makes the session files and directories
+  `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT` once the node has the image, 9 minutes with its pull): it makes the session files and directories
   in the project's session volume and the first-run keys of the credential volume, as the runner's
   helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
   container is requested, pinned to the node: the same image, user and environment as a lease's spec,
@@ -958,6 +971,12 @@ gone with the old one. An item with an open wait of the agent is not named. The 
 idle and has heard every other message, never to a stopped one, and only if an item is in a state the agent was
 not told of (`agent_goal.told`, written once the session took the goal). So a restart of this service, a
 redelivered event or a burst repeats nothing.
+
+As a brake, a goal that would name the same items in the same states as the last one sent (`agent_goal.sent`,
+V0038) is not sent, unless the harness is a new one. So an item that comes back to its state, or whose wait
+ends, is named again only in a goal that differs from the last. An agent that holds items and never had a goal
+gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent got
+a goal" with its items.
 
 The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
 older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not

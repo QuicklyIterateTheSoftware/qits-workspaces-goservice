@@ -115,7 +115,7 @@ type Lifecycle struct {
 	PrepareTimeout time.Duration
 	// FillMemoryMb and FillTimeout bound the filling container (QITS_WORKSPACES_FILL_MEMORY_MB, 1024;
 	// QITS_WORKSPACES_FILL_TIMEOUT, 8m: the filling waits up to 4 for its lock, and the renaming before it 1).
-	// Below the 10 minutes after which the container watch gives a container up that no row names.
+	// Below 10 minutes: with the 9 of a pull before it the container watch gives the container up at 20.
 	FillMemoryMb int
 	FillTimeout  time.Duration
 	// DirectorySweep is how often ended directories are renamed, and deleted once a week old
@@ -256,7 +256,7 @@ func loadLifecycle() (Lifecycle, error) {
 		}
 	}
 	if l.FillTimeout >= fillTimeoutLimit {
-		return l, fmt.Errorf("QITS_WORKSPACES_FILL_TIMEOUT: %s is not below %s, when the container watch gives the filling container up", l.FillTimeout, fillTimeoutLimit)
+		return l, fmt.Errorf("QITS_WORKSPACES_FILL_TIMEOUT: %s is not below %s: with the pull of its image the container watch would give the filling container up", l.FillTimeout, fillTimeoutLimit)
 	}
 	if l.LateDaemonGrace, err = durationOrZero("QITS_WORKSPACES_LATE_DAEMON_GRACE", 5*time.Minute); err != nil {
 		return l, err
@@ -264,7 +264,7 @@ func loadLifecycle() (Lifecycle, error) {
 	return l, nil
 }
 
-// fillTimeoutLimit is the lifecycle's containerOrphanAfter.
+// fillTimeoutLimit and the lifecycle's pullLimit are together below its containerOrphanAfter.
 const fillTimeoutLimit = 10 * time.Minute
 
 // onOff reads a setting that is true or false.

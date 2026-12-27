@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -326,6 +327,12 @@ type Tokens struct {
 	Fail error
 	// OnCommission, when set, runs once, while the next mint is under way.
 	OnCommission func()
+	// Pulls are the registry logins minted, PullsFor the request each was for, PullsDeleted the ids of
+	// those deleted since; PullFail answers the next ones.
+	Pulls        []lifecycle.Token
+	PullsFor     []string
+	PullsDeleted []string
+	PullFail     error
 	// Projects and Workspaces are what each mint claimed.
 	Projects, Workspaces []string
 }
@@ -351,12 +358,34 @@ func (f *Tokens) Commission(_ context.Context, rowID int64, project, workspace s
 	return t, nil
 }
 
+func (f *Tokens) CommissionImagePull(_ context.Context, reference string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.PullFail != nil {
+		return lifecycle.Token{}, f.PullFail
+	}
+	t := lifecycle.Token{ID: uuid.NewString(), Value: "qits_tok_pull_" + strconv.Itoa(len(f.Pulls)+1), Subject: "image-pull"}
+	f.Pulls, f.PullsFor = append(f.Pulls, t), append(f.PullsFor, reference)
+	return t, nil
+}
+
+// Snapshot reads fields under the lock.
+func (f *Tokens) Snapshot(fn func(f *Tokens)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
 func (f *Tokens) Delete(_ context.Context, id string) {
 	if id == "" {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if slices.ContainsFunc(f.Pulls, func(t lifecycle.Token) bool { return t.ID == id }) {
+		f.PullsDeleted = append(f.PullsDeleted, id)
+		return
+	}
 	f.Deleted = append(f.Deleted, id)
 }
 

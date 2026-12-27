@@ -58,13 +58,16 @@ const nodeAwayNote = "node away"
 const (
 	// prepareMemoryMb is what the preparation container may use: jq, and claude --version.
 	prepareMemoryMb = 512
+	// pullLimit is how long a start waits for the image on its node: the preparation has to end within it,
+	// the filling then has its own time.
+	pullLimit = 9 * time.Minute
 	// sharedMemoryMb is /dev/shm, as the runner gave a workspace (browsers need it).
 	sharedMemoryMb = 1024
 	// goneAgainWithin: a container gone again this soon after it was started again fails its row.
 	goneAgainWithin = 5 * time.Minute
 	// containerOrphanAfter is how old a container of this service may be that no row names before
-	// the watch gives it up: longer than a preparation container lives.
-	containerOrphanAfter = 10 * time.Minute
+	// the watch gives it up: longer than a filling container lives, pullLimit and then FillTimeout.
+	containerOrphanAfter = 20 * time.Minute
 	// answerWithin is how long the caller of a start waits for its outcome. The CLI gives up after 30 s, and
 	// the agent scheduler makes its starts one after the other.
 	answerWithin = 10 * time.Second
@@ -357,10 +360,11 @@ func prepareRequest(rowID int64, image, node string, v nodeVolumes) nodescontrol
 // prepare runs the preparation container on node and gives it up once it has ended: nil when it
 // exited 0. A refusal of the request itself (no-space, node-unfit) comes back as nodes-control's
 // *nodescontrol.Problem; any other failure as an error that says why, with the container's last lines.
-func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, v nodeVolumes) error {
+func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, v nodeVolumes, login *nodescontrol.RegistryLogin) error {
 	id := uuid.NewString()
 	timeout := cmp.Or(s.Settings.PrepareTimeout, 2*time.Minute)
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	limit := max(timeout, pullLimit)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	defer func() {
 		bg, done := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
@@ -376,17 +380,23 @@ func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, 
 		}
 		return fmt.Errorf("%s: the shared volumes on node %s could not be made ready (%s)", codePrepareFailed, node, why)
 	}
-	if _, _, err := s.Containers.PutContainer(ctx, id, prepareRequest(rowID, image, node, v)); err != nil {
+	req := prepareRequest(rowID, image, node, v)
+	req.RegistryLogin = login
+	if _, _, err := s.Containers.PutContainer(ctx, id, req); err != nil {
 		if p, ok := nodescontrol.AsProblem(err); ok && (p.Code == nodescontrol.CodeNoSpace || p.Code == nodescontrol.CodeNodeUnfit) {
 			return p
 		}
 		return fmt.Errorf("%s: the preparation container on node %s could not be requested: %w", codePrepareFailed, node, err)
 	}
+	until := time.Now().Add(timeout)
 	for {
 		select {
 		case <-ctx.Done():
-			return failed(s.notEnded(timeout))
+			return failed(s.notEnded(limit))
 		case <-time.After(s.pause):
+		}
+		if time.Now().After(until) {
+			return failed(s.notEnded(timeout))
 		}
 		c, found, err := s.Containers.GetContainer(ctx, id)
 		switch {
@@ -396,6 +406,8 @@ func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, 
 			return failed("nodes-control does not know it any more")
 		}
 		switch c.State {
+		case nodescontrol.StatePulling:
+			until = time.Now().Add(timeout) // the time is for the container, not for its image
 		case nodescontrol.StateExited:
 			if c.ExitCode != nil && *c.ExitCode == 0 {
 				return nil
@@ -755,6 +767,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		if process != nil {
 			process.AppendLine(segQueued, "Making the shared volumes ready on node "+node+".")
 		}
+		login, forgetLogin := s.imageLogin(ctx, workKey(row.ID)+" preparation", node, spec.Image)
 		// Both take seconds, so the directory is filled meanwhile.
 		prepared := make(chan error, 1)
 		go func() {
@@ -763,7 +776,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 					prepared <- errors.New(s.startBroke(row.ID, r))
 				}
 			}()
-			prepared <- s.prepare(ctx, row.ID, spec.Image, node, v)
+			prepared <- s.prepare(ctx, row.ID, spec.Image, node, v, login)
 		}()
 		var unfilled error
 		if filling {
@@ -771,11 +784,13 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 				process.AppendLine(segQueued, "Filling the workspace from the git mirror of node "+node+".")
 			}
 			var said string
-			if said, unfilled = s.fill(ctx, row.ID, spec, node, *dir); unfilled == nil && said != "" && process != nil {
+			if said, unfilled = s.fill(ctx, row.ID, spec, node, *dir, login); unfilled == nil && said != "" && process != nil {
 				process.AppendLine(segQueued, said)
 			}
 		}
-		if err := cmp.Or(<-prepared, unfilled); err != nil {
+		err := cmp.Or(<-prepared, unfilled)
+		forgetLogin() // both have ended
+		if err != nil {
 			if p, ok := nodescontrol.AsProblem(err); ok {
 				if process != nil {
 					process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
@@ -790,7 +805,11 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		if dir != nil {
 			mountDirectory(&request, dir.path)
 		}
+		request.RegistryLogin, forgetLogin = s.imageLogin(ctx, workKey(row.ID), node, spec.Image)
 		got, p, err := s.placeOn(ctx, row.ID, tokenID, id.String(), node, size, request)
+		if _, refused := nodescontrol.AsProblem(err); refused || p != nil || errors.Is(err, errOvertaken) {
+			forgetLogin() // nothing pulls with it
+		}
 		if errors.Is(err, errOvertaken) {
 			giveUp()
 			return s.leaveAlone(row, startOvertaken, err.Error(), process, narrate)

@@ -326,6 +326,22 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			},
 		},
+		// A node's login to pull an image with (qits-5487). The recording is of another kind, so the row says its own body.
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "a release step's token being commissioned to expire",
+			OperationID: "commissionToken", Variant: "(a registry login)", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
+			Body: mustJSON(t, map[string]any{"contextKind": "image-pull", "contextId": "ws-7 preparation", "gitRefs": []string{}, "expiresIn": 1800}), BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				_, err = c.CommissionImagePull(ctx, "ws-7 preparation")
+				return err
+			},
+		},
 		agentMinted(t, "(its branch)", "an agent's token being commissioned", "refs/heads/ticket/contract", "refs/heads/ticket/contract-*"),
 		agentMinted(t, "(no branch)", "an agent's token being commissioned to push nothing"),
 		// An admin agent's (qits-5065). The recording is of another kind, so the row says its own body.

@@ -2842,6 +2842,10 @@
             "init": true,
             "memoryMb": 2048,
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3006,6 +3010,10 @@
             "init": true,
             "memoryMb": 2048,
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3227,6 +3235,10 @@
             "memoryMb": 2048,
             "node": "laptop",
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3455,6 +3467,10 @@
             "init": true,
             "memoryMb": 2048,
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3619,6 +3635,10 @@
             "init": true,
             "memoryMb": 2048,
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3784,6 +3804,10 @@
             "init": true,
             "memoryMb": 2048,
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -3961,6 +3985,10 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "memoryMb": 1024,
             "reference": "ws-1 filling",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -4162,6 +4190,10 @@
             "memoryMb": 512,
             "node": "laptop",
             "reference": "ws-1 preparation",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },
@@ -4366,6 +4398,10 @@
             "memoryMb": 2048,
             "node": "laptop",
             "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
             "restart": {
               "policy": "no"
             },

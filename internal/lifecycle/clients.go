@@ -41,6 +41,8 @@ type commissionBody struct {
 	ContextID   string            `json:"contextId"`
 	Claims      map[string]string `json:"claims,omitempty"`
 	GitRefs     []string          `json:"gitRefs"`
+	// ExpiresIn is in seconds; 0: it lives until it is deleted.
+	ExpiresIn int64 `json:"expiresIn,omitempty"`
 }
 
 // Commission mints the token of row rowID's container: kind workspace, the
@@ -75,6 +77,12 @@ func (c *TokenClient) Commission(ctx context.Context, rowID int64, projectID, wo
 		case <-time.After(pause):
 		}
 	}
+}
+
+// CommissionImagePull mints a registry login (imagelogin.go): no claim, no Git ref, and a kind without a role.
+func (c *TokenClient) CommissionImagePull(ctx context.Context, reference string) (Token, error) {
+	return c.commissionPatiently(ctx, commissionBody{ContextKind: imagePullKind, ContextID: reference, GitRefs: []string{},
+		ExpiresIn: int64(imagePullLife / time.Second)})
 }
 
 func (c *TokenClient) commissionOnce(ctx context.Context, body []byte) (Token, bool, error) {

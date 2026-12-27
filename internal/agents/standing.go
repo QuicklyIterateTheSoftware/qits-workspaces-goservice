@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -509,6 +510,12 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			if err := s.goalDue(ctx, agent, workids.Ref{QualifiedID: qid}, now); err != nil { // its event was missed
 				return changed, err
 			}
+		}
+	}
+
+	if slices.ContainsFunc(items, func(w WorkItem) bool { return !isClosedClaimStatus(w.Status) }) {
+		if err := s.goalFirst(ctx, agent); err != nil {
+			return changed, err
 		}
 	}
 

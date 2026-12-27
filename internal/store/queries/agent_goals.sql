@@ -4,8 +4,12 @@ values (@agent_id, @due_at)
 on conflict (agent_id) do update set due_at = excluded.due_at
 returning *;
 
+-- name: AgentGoalFirst :exec
+-- A goal is due for an agent that never had one.
+insert into agent_goal (agent_id, due_at) values (@agent_id, @due_at) on conflict (agent_id) do nothing;
+
 -- name: SetAgentGoalTold :exec
-update agent_goal set told = @told, said_told = sqlc.narg(said_told) where agent_id = @agent_id;
+update agent_goal set told = @told, said_told = sqlc.narg(said_told), sent = sqlc.narg(sent) where agent_id = @agent_id;
 
 -- name: ListDueAgentGoals :many
 select * from agent_goal where due_at <= @now::timestamptz order by due_at, agent_id;
@@ -17,20 +21,21 @@ where agent_id = @agent_id and due_at = @due_at;
 
 -- name: SayAgentGoal :execrows
 -- SettleAgentGoal with a message to send: told waits until it is taken. next is when another is due, if any.
-update agent_goal set due_at = sqlc.narg(next), said_id = @said_id, said_told = @said_told
+update agent_goal set due_at = sqlc.narg(next), said_id = @said_id, said_told = @said_told, sent_before = sent, sent = @sent
 where agent_id = @agent_id and due_at = @due_at;
 
 -- name: PutOffAgentGoal :exec
 update agent_goal set due_at = @later where agent_id = @agent_id and due_at = @due_at;
 
--- name: TakeAgentGoal :execrows
--- The agent has taken the message, if it was a goal.
+-- name: TakeAgentGoal :many
+-- The agent has taken the message, if it was a goal: one row then, with what it named.
 update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null
-where agent_id = @agent_id and said_id = @said_id;
+where agent_id = @agent_id and said_id = @said_id
+returning coalesce(sent, '')::text;
 
 -- name: DropAgentGoal :execrows
 -- The message was a goal and is given up: a new one is due.
-update agent_goal set due_at = greatest(due_at, @later::timestamptz), said_id = null, said_told = null
+update agent_goal set due_at = greatest(due_at, @later::timestamptz), said_id = null, said_told = null, sent = sent_before
 where agent_id = @agent_id and said_id = @said_id;
 
 -- name: IsAgentGoal :one

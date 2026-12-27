@@ -171,7 +171,7 @@ func whyNoNode(refusals []*nodescontrol.Problem, unknown []string) string {
 // fill fills the row's directory on node, and first renames what ended there under the same name. lines
 // are what the command said, a submodule the mirror lacks for example. A node that cannot take the
 // container or has nothing to fill from comes back as a *nodescontrol.Problem.
-func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, node string, dir workspaceDirectory) (lines string, err error) {
+func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, node string, dir workspaceDirectory, login *nodescontrol.RegistryLogin) (lines string, err error) {
 	argv, err := workspacefill.Command(workKey(rowID), spec.Env["QITS_WORKSPACE_DAEMON_GIT_BASE_URL"], dir.fill)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", codeFillFailed, err)
@@ -186,8 +186,9 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 		return "", err
 	}
 	args, moved, _ := cleanArguments(unmoved, time.Time{})
-	exit, said, err := s.runOnNode(ctx, s.directoriesRequest(workKey(rowID)+fillingSuffix, s.Settings.FillMemoryMb, spec.Image, node, append(args, argv...)),
-		s.Settings.FillTimeout)
+	req := s.directoriesRequest(workKey(rowID)+fillingSuffix, s.Settings.FillMemoryMb, spec.Image, node, append(args, argv...))
+	req.RegistryLogin = login
+	exit, said, err := s.runOnNode(ctx, req, s.Settings.FillTimeout)
 	switch {
 	case err != nil:
 		if p, ok := nodescontrol.AsProblem(err); ok && (p.Code == nodescontrol.CodeNoSpace || p.Code == nodescontrol.CodeNodeUnfit) {
@@ -273,7 +274,11 @@ func (s *Service) SweepDirectories(ctx context.Context) {
 
 func (s *Service) cleanDirectories(ctx context.Context, node string, rows []store.WorkspaceDirectory, before time.Time) {
 	args, moved, deleted := cleanArguments(rows, before)
-	exit, said, err := s.runOnNode(ctx, s.directoriesRequest(cleaningReference, cleanMemoryMb, workspaceImage(s.Settings.Domain, s.Settings.ImageVersion), node, args), s.Settings.FillTimeout)
+	req := s.directoriesRequest(cleaningReference, cleanMemoryMb, workspaceImage(s.Settings.Domain, s.Settings.ImageVersion), node, args)
+	login, forgetLogin := s.imageLogin(ctx, cleaningReference, node, req.Image)
+	defer forgetLogin()
+	req.RegistryLogin = login
+	exit, said, err := s.runOnNode(ctx, req, s.Settings.FillTimeout)
 	if err == nil && (exit == nil || *exit != 0) {
 		err = errors.New(said)
 	}
@@ -360,10 +365,10 @@ func (s *Service) directoriesRequest(reference string, memoryMb int, image, node
 
 // runOnNode runs a container once and gives it up. exit is nil when it never ran, and said says why;
 // else said are its last lines. err is nodes-control's refusal of the request, or that the container
-// did not end in time.
+// did not end in time, which begins once the node has the image.
 func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeout time.Duration) (exit *int, said string, err error) {
 	id := uuid.NewString()
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, pullLimit+timeout)
 	defer cancel()
 	defer func() {
 		bg, done := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
@@ -375,11 +380,16 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 	if _, _, err := s.Containers.PutContainer(ctx, id, req); err != nil {
 		return nil, "", err
 	}
+	asked := time.Now()
+	until := asked.Add(timeout)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, "", fmt.Errorf("%s: %s", s.notEnded(timeout), s.lastLines(ctx, id))
 		case <-time.After(s.pause):
+		}
+		if time.Now().After(until) {
+			return nil, "", fmt.Errorf("%s: %s", s.notEnded(timeout), s.lastLines(ctx, id))
 		}
 		c, found, err := s.Containers.GetContainer(ctx, id)
 		switch {
@@ -389,6 +399,11 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 			return nil, "", errors.New("nodes-control does not know it any more")
 		}
 		switch c.State {
+		case nodescontrol.StatePulling:
+			if time.Since(asked) >= pullLimit {
+				return nil, "", errors.New("its image was not pulled within " + javaDuration(pullLimit))
+			}
+			until = time.Now().Add(timeout)
 		case nodescontrol.StateExited:
 			if c.ExitCode == nil {
 				return nil, "", errors.New("it ended without an exit code")

@@ -28,7 +28,7 @@ const tokenGrace = 10 * time.Minute
 // the workspaces', the agents' (workspace or workspace-admin, agent-<id>) and the standing
 // agents' (project-agent), and the project agents' (ProjectTokenKinds).
 var reapedKinds = func() map[string]bool {
-	kinds := map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true}
+	kinds := map[string]bool{"workspace": true, "workspace-admin": true, "project-agent": true, imagePullKind: true}
 	for _, k := range ProjectTokenKinds {
 		kinds[k] = true
 	}
@@ -452,13 +452,16 @@ func (s *Service) ReapTokens(ctx context.Context) int {
 	for _, id := range append(rows, agents...) {
 		claimed[id] = true
 	}
-	cutoff := s.now().Add(-tokenGrace)
+	cutoff, dead := s.now().Add(-tokenGrace), s.now().Add(-imagePullLife)
 	reaped := 0
 	for _, t := range held {
 		if !reapedKinds[t.ContextKind] || t.TokenID == "" || claimed[t.TokenID] {
 			continue
 		}
 		if t.CreatedAt == nil || t.CreatedAt.After(cutoff) { // undated, it may be young
+			continue
+		}
+		if t.ContextKind == imagePullKind && t.CreatedAt.After(dead) { // a node may still pull with it
 			continue
 		}
 		s.log().Info("deleting a token no live container or agent holds", "token", t.TokenID, "kind", t.ContextKind, "context", t.ContextID)
