@@ -9,7 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -635,19 +638,99 @@ func TestAWorkspaceWithNoSessionsAnswersAnEmptyList(t *testing.T) {
 func TestTheTranscriptAPIAnswersTheRawLines(t *testing.T) {
 	s := start(t)
 	states["a-resolved-workspace-slot-with-an-archived-agent-session"](t, s)
-	// A sidechain rides behind its marker; a blank line is left out.
+	// A sidechain is read on its own, below its marker; a blank line is left out.
 	if _, err := s.store.Append(agentID, sessionID, "subagents/agent-a1.jsonl", 0, "\n{\"type\":\"assistant\",\"x\":\"</script>\"}\n"); err != nil {
 		t.Fatal(err)
 	}
-	code, out := s.as(t, http.MethodGet, "/workspaces/api/history/1/agent-sessions/"+sessionID+"/transcript", nil)
-	var got struct{ Lines []string }
-	if code != http.StatusOK || json.Unmarshal([]byte(out), &got) != nil || len(got.Lines) != 4 ||
-		got.Lines[2] != `{"type":"qits_agent_meta","agentId":"a1"}` || got.Lines[3] != `{"type":"assistant","x":"</script>"}` {
-		t.Fatalf("%d %s", code, out)
+	path := "/workspaces/api/history/1/agent-sessions/" + sessionID + "/transcript"
+	if p := s.part(t, path); len(p.Lines) != 2 || !strings.Contains(p.Lines[0], "Fix the rounding") || p.Older != nil || p.Size == 0 {
+		t.Fatalf("%+v", p)
+	}
+	if p := s.part(t, path+"?subagent=a1"); len(p.Lines) != 2 || p.Older != nil ||
+		p.Lines[0] != `{"type":"qits_agent_meta","agentId":"a1"}` || p.Lines[1] != `{"type":"assistant","x":"</script>"}` {
+		t.Fatalf("%+v", p)
 	}
 	code, list := s.as(t, http.MethodGet, "/workspaces/api/agents/"+agentID.String()+"/sessions", nil)
 	if code != http.StatusOK || !strings.Contains(list, `"subagents":[{"agentId":"a1","agentType":null,"description":null,"messageCount":0}]`) {
 		t.Fatalf("%d %s", code, list)
+	}
+}
+
+// part reads a part of a transcript. Its answer is never larger than what the call may ask for and 16 KiB.
+func (s *server) part(t *testing.T, path string) apigen.TranscriptPart {
+	t.Helper()
+	code, out := s.as(t, http.MethodGet, path, nil)
+	most := 256 << 10
+	if u, err := url.Parse(path); err != nil {
+		t.Fatal(err)
+	} else if n, err := strconv.Atoi(u.Query().Get("bytes")); err == nil {
+		most = n
+	}
+	var p apigen.TranscriptPart
+	if code != http.StatusOK || json.Unmarshal([]byte(out), &p) != nil || len(out) > most+16<<10 {
+		t.Fatalf("GET %s: %d, %d bytes: %.300s", path, code, len(out), out)
+	}
+	return p
+}
+
+// No call gets a whole long session, and a client that does not know of parts is told that there is more.
+func TestALongSessionIsReadInParts(t *testing.T) {
+	s := start(t)
+	w := s.slot(t)
+	s.env.Agent(t, agentID, w.ID, entity, true)
+	// The longest answers: a sign that is six bytes in an answer, and labels of nothing else.
+	var held int64
+	add := func(file string, at int64, data string) int64 {
+		t.Helper()
+		a, err := s.store.Append(agentID, sessionID, file, at, data)
+		if err != nil || !a.Appended {
+			t.Fatalf("%+v %v", a, err)
+		}
+		return a.Size
+	}
+	const n = 5000
+	for i := range n {
+		held = add("main", held, fmt.Sprintf(`{"type":"user","n":%d,"x":"%s"}`+"\n", i, strings.Repeat("<\x01", 1000)))
+	}
+	for _, path := range sessionPaths(agentID, w.ID, sessionID) {
+		if !strings.HasSuffix(path, "/transcript") {
+			continue
+		}
+		old := s.part(t, path)
+		if first := old.Lines[0]; old.Older == nil || old.Size != held || !strings.Contains(first, `"type":"result"`) || !strings.Contains(first, "only the newest lines") ||
+			!strings.Contains(old.Lines[len(old.Lines)-1], fmt.Sprintf(`"n":%d,`, n-1)) {
+			t.Errorf("an old client: %.300s, older %v, size %d", first, old.Older, old.Size)
+		}
+		next := n - 1
+		for query := "?bytes=3145728&limit=2000"; ; {
+			p := s.part(t, path+query)
+			for _, line := range slices.Backward(p.Lines) {
+				if !strings.HasPrefix(line, fmt.Sprintf(`{"type":"user","n":%d,`, next)) {
+					t.Fatalf("line %d is %.100q", next, line)
+				}
+				next--
+			}
+			if p.Older == nil {
+				break
+			}
+			query = "?bytes=3145728&before=" + *p.Older
+		}
+		if next != -1 {
+			t.Errorf("%d lines are missing", next+1)
+		}
+		if p := s.part(t, path+"?limit=3"); len(p.Lines) != 3 || p.Older == nil {
+			t.Errorf("%d lines", len(p.Lines))
+		}
+		for query, want := range map[string]string{"limit=0": "from 1 to 2000", "limit=2001": "from 1 to 2000", "limit=x": "from 1 to 2000", "limit=": "from 1 to 2000",
+			"bytes=16383": "from 16384 to 3145728", "bytes=3145729": "from 16384 to 3145728", "bytes=99999999999": "from 16384",
+			"before=": "before is not", "before=5": "before is not", "before=x": "before is not", "before=99999999999999999999": "before is not"} {
+			if code, out := s.as(t, http.MethodGet, path+"?"+query, nil); code != http.StatusBadRequest || !strings.Contains(out, want) {
+				t.Errorf("%s: %d %.200s", query, code, out)
+			}
+		}
+		if code, out := s.as(t, http.MethodGet, path+"?subagent=a1", nil); code != http.StatusNotFound || !strings.Contains(out, "no subagent a1") {
+			t.Errorf("%d %s", code, out)
+		}
 	}
 }
 

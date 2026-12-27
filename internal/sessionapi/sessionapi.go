@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -112,19 +113,17 @@ func (a API) listAgentSessions(ctx context.Context, call apigen.ListAgentSession
 	return apigen.ListAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, id.String(), "")
 }
 
-// GetAgentTranscript answers GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript.
-func (a API) GetAgentTranscript(w http.ResponseWriter, r *http.Request) {
-	id, err := a.readableAgent(r.Context(), r.PathValue("id"))
-	var archive transcripthost.Archive
-	if err == nil {
-		archive, err = a.reads().AgentArchive(r.Context(), id)
-		err = known(err, id.String(), "")
-	}
+func (a API) getAgentTranscript(ctx context.Context, call apigen.GetAgentTranscriptCall) (none apigen.GetAgentTranscriptAnswer, _ error) {
+	id, err := a.readableAgent(ctx, call.ID())
 	if err != nil {
-		a.fail(w, r, err)
-		return
+		return none, err
 	}
-	a.transcript(w, r, archive)
+	archive, err := a.reads().AgentArchive(ctx, id)
+	if err != nil {
+		return none, known(err, id.String(), "")
+	}
+	part, err := transcript(archive, call)
+	return apigen.GetAgentTranscript200(part), err
 }
 
 func (a API) listWorkspaceAgentSessions(ctx context.Context, call apigen.ListWorkspaceAgentSessionsCall) (none apigen.ListWorkspaceAgentSessionsAnswer, _ error) {
@@ -140,25 +139,21 @@ func (a API) listWorkspaceAgentSessions(ctx context.Context, call apigen.ListWor
 	return apigen.ListWorkspaceAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, "", "")
 }
 
-// GetWorkspaceAgentTranscript answers
-// GET /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript.
-func (a API) GetWorkspaceAgentTranscript(w http.ResponseWriter, r *http.Request) {
-	raw := r.PathValue("id")
-	id, err := strconv.ParseInt(raw, 10, 64)
+func (a API) getWorkspaceAgentTranscript(ctx context.Context, call apigen.GetWorkspaceAgentTranscriptCall) (none apigen.GetWorkspaceAgentTranscriptAnswer, _ error) {
+	id, err := call.ID()
 	if err != nil {
-		a.fail(w, r, notFound("Workspace not found: "+cut(raw)))
-		return
+		return none, calls.NoWorkspace(err)
 	}
-	agents, err := a.readableAgents(r.Context(), id)
-	var archive transcripthost.Archive
-	if err == nil {
-		archive, err = a.reads().ArchiveHolding(agents, r.PathValue("sessionId"))
-	}
+	agents, err := a.readableAgents(ctx, id)
 	if err != nil {
-		a.fail(w, r, known(err, "", r.PathValue("sessionId")))
-		return
+		return none, err
 	}
-	a.transcript(w, r, archive)
+	archive, err := a.reads().ArchiveHolding(agents, call.SessionID())
+	if err != nil {
+		return none, known(err, "", call.SessionID())
+	}
+	part, err := transcript(archive, call)
+	return apigen.GetWorkspaceAgentTranscript200(part), err
 }
 
 // getProjectAgentLastAnswer is a project agent's last answer (qits-4851). Its text and time are
@@ -192,37 +187,73 @@ func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProje
 	return apigen.GetProjectAgentLastAnswer200(out), nil
 }
 
-// transcript answers GetAgentTranscriptRequest.Response, {"lines": [...]}, streamed line by
-// line. A session the archive does not hold, or one with no line, is 404: the session id is
-// matched against the archive and never reaches a path.
-func (a API) transcript(w http.ResponseWriter, r *http.Request, archive transcripthost.Archive) {
-	session := r.PathValue("sessionId")
-	started := false
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	err := archive.Lines(session, func(line string) error {
-		if !started {
-			started = true
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			if _, err := io.WriteString(w, `{"lines":[`); err != nil {
-				return err
-			}
-		} else if _, err := io.WriteString(w, ","); err != nil {
-			return err
-		}
-		return enc.Encode(line)
-	})
-	switch {
-	case errors.Is(err, transcripthost.ErrNoSession) || (err == nil && !started):
-		a.fail(w, r, notFound("Agent session not found: "+cut(session)))
-	case err != nil && !started:
-		a.fail(w, r, known(err, "", session))
-	case err != nil:
-		a.log().Debug("a transcript answer stopped", "error", err)
-	default:
-		_, _ = io.WriteString(w, "]}")
+// How much of a transcript one answer holds. The most stays below the 4 MiB the qits MCP server
+// takes of an answer.
+const (
+	defaultLines, mostLines             = 200, 2000
+	leastBytes, defaultBytes, mostBytes = 16 << 10, 256 << 10, 3 << 20
+)
+
+// partCall is a call that reads a part of a transcript.
+type partCall interface {
+	SessionID() string
+	Limit() (*int32, error)
+	Bytes() (*int32, error)
+	Before() string
+	HasBefore() bool
+	Subagent() string
+	HasSubagent() bool
+}
+
+// transcript reads the part of a session that call asks for. No call gets a whole long session:
+// one without any of the parameters is an older client's, and gets the newest part, below a line
+// that says so.
+func transcript(archive transcripthost.Archive, call partCall) (none apigen.TranscriptPart, _ error) {
+	limit, err := call.Limit()
+	lines, ok := within(limit, err, 1, defaultLines, mostLines)
+	if !ok {
+		return none, badRequest(fmt.Sprintf("limit is a number from 1 to %d", mostLines))
 	}
+	size, err := call.Bytes()
+	bytes, ok := within(size, err, leastBytes, defaultBytes, mostBytes)
+	if !ok {
+		return none, badRequest(fmt.Sprintf("bytes is a number from %d to %d", leastBytes, mostBytes))
+	}
+	wanted := transcripthost.Wanted{Subagent: call.Subagent(), Lines: lines, Bytes: bytes}
+	noPart := badRequest("before is not the `older` of a part of this transcript: " + cut(call.Before()))
+	if call.HasBefore() {
+		at, err := strconv.ParseInt(call.Before(), 10, 64)
+		if err != nil {
+			return none, noPart
+		}
+		wanted.Before = &at
+	}
+	part, err := archive.Part(call.SessionID(), wanted)
+	switch {
+	case errors.Is(err, transcripthost.ErrBefore):
+		return none, noPart
+	case errors.Is(err, transcripthost.ErrNoSubagent):
+		return none, notFound("The session has no subagent " + cut(call.Subagent()))
+	case err != nil:
+		return none, known(err, "", call.SessionID())
+	}
+	out := apigen.TranscriptPart{Lines: part.Lines, Older: nil, Size: part.Size}
+	if part.Older != nil {
+		older := strconv.FormatInt(*part.Older, 10)
+		out.Older = &older
+		if limit == nil && size == nil && !call.HasBefore() && !call.HasSubagent() {
+			out.Lines = slices.Insert(out.Lines, 0, part.OlderLeftOut())
+		}
+	}
+	return out, nil
+}
+
+// within is the parameter v, or usual when the call lacks it; false when it is not from least to most.
+func within(v *int32, err error, least, usual, most int) (int, bool) {
+	if v == nil {
+		return usual, err == nil
+	}
+	return int(*v), err == nil && int(*v) >= least && int(*v) <= most
 }
 
 // utc answers the instants in UTC, as Java's Instant reads.

@@ -4,6 +4,41 @@
 ---
 openapi: 3.1.0
 components:
+  parameters:
+    TranscriptLimit:
+      name: limit
+      description: "The most lines of the transcript to read, 1 to 2000."
+      in: query
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 2000
+        default: 200
+    TranscriptBytes:
+      name: bytes
+      description: "The most bytes of lines to answer, counted as they are written in the answer, 16384 to
+        3145728. The answer is at most 16 KiB longer."
+      in: query
+      schema:
+        type: integer
+        format: int32
+        minimum: 16384
+        maximum: 3145728
+        default: 262144
+    TranscriptBefore:
+      name: before
+      description: "Read the part that ends here: `older` of the part read before. Without it, the newest part."
+      in: query
+      schema:
+        type: string
+    TranscriptSubagent:
+      name: subagent
+      description: "Read this subagent's transcript instead of the session's own: an `agentId` of the session's
+        `subagents`. Its first line is its `qits_agent_meta` line."
+      in: query
+      schema:
+        type: string
   schemas:
     AddAttachmentRequest:
       type: object
@@ -1611,14 +1646,26 @@ components:
           type: string
         result:
           type: string
-    Response:
+    TranscriptPart:
+      description: "One part of a session's transcript, or of one of its subagents'."
       type: object
-      required: [lines]
+      required: [lines, older, size]
       properties:
         lines:
           type: array
+          description: "The part's lines, oldest first, each the harness's own JSON line. A line that does
+            not fit in `bytes` on its own stands as `{\"type\":\"qits_line_cut\",\"bytes\":<its
+            length>,\"start\":<its first 512 bytes>}`. May be empty while `older` is set."
           items:
             type: string
+        older:
+          type: [string, "null"]
+          description: "What to send as `before` for the next older part; null when this part reaches the
+            start. It stays valid while the session grows."
+        size:
+          type: integer
+          format: int64
+          description: "How long the whole transcript is now, in bytes."
     Response1:
       type: object
       required: [sessions]
@@ -4905,9 +4952,12 @@ paths:
         - qits:agent
   /workspaces/api/agents/{id}/sessions/{sessionId}/transcript:
     get:
-      summary: "One of the agent's sessions, raw"
+      summary: "One of the agent's sessions, raw, in parts from the end"
+      description: "Without `before`, the newest part. Go on with `older` as `before` until it is null: each
+        line comes once, also while the session grows. No answer holds a whole long session. A call with none of
+        the four parameters is from a client that does not know of parts: when older lines are left out, its
+        first line is a `result` line that says so."
       operationId: getAgentTranscript
-      x-qits-raw: "a transcript is written line by line, never held whole"
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as
@@ -4921,16 +4971,27 @@ paths:
         required: true
         schema:
           type: string
+      - $ref: "#/components/parameters/TranscriptLimit"
+      - $ref: "#/components/parameters/TranscriptBytes"
+      - $ref: "#/components/parameters/TranscriptBefore"
+      - $ref: "#/components/parameters/TranscriptSubagent"
       responses:
         "200":
-          description: The session's raw JSONL lines.
+          description: A part of the session's raw JSONL lines.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Response"
+                $ref: "#/components/schemas/TranscriptPart"
+        "400":
+          description: "A `limit` or `bytes` out of its range, or a `before` that is not the `older` of a part of
+            this transcript."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "404":
           description: "No such agent, or a session that is not this agent's: answered\
-            \ exactly as one that never existed."
+            \ exactly as one that never existed. Or no such subagent."
           content:
             application/json:
               schema:
@@ -5832,8 +5893,11 @@ paths:
         - qits:agent
   /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript:
     get:
+      description: "Without `before`, the newest part. Go on with `older` as `before` until it is null: each
+        line comes once, also while the session grows. No answer holds a whole long session. A call with none of
+        the four parameters is from a client that does not know of parts: when older lines are left out, its
+        first line is a `result` line that says so."
       operationId: getWorkspaceAgentTranscript
-      x-qits-raw: "a transcript is written line by line, never held whole"
       parameters:
       - name: id
         in: path
@@ -5846,19 +5910,30 @@ paths:
         required: true
         schema:
           type: string
+      - $ref: "#/components/parameters/TranscriptLimit"
+      - $ref: "#/components/parameters/TranscriptBytes"
+      - $ref: "#/components/parameters/TranscriptBefore"
+      - $ref: "#/components/parameters/TranscriptSubagent"
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Response"
+                $ref: "#/components/schemas/TranscriptPart"
         "401":
           description: Not Authorized
         "403":
           description: "Not Allowed. A `qits:agent` or `qits:desk-admin` caller reads only the
             sessions of its token's project, unless it is
             the platform's delivery desk or an agent whose token names no project."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "400":
+          description: "A `limit` or `bytes` out of its range, or a `before` that is not the `older` of a part of
+            this transcript."
           content:
             application/json:
               schema:

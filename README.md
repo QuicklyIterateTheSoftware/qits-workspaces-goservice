@@ -918,6 +918,16 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
   the listing and the transcript read its steps as the Claude envelopes a live session shows (qits-5300).
+- **A transcript is read in parts, newest first** (qits-5529, `Archive.Part`), because a long session has
+  gigabytes. `limit` (lines, 200) and `bytes` (256 KiB, at most 3 MiB) bound a part, and `older` of its
+  answer is the `before` of the next one. It is the offset of the part's first line, which stays: a
+  transcript only grows. The file is read backwards from there, so neither memory nor time depends on the
+  session's length. A line that does not fit in `bytes` on its own is a `qits_line_cut` line; a last line
+  without its newline counts once it is valid JSON. A subagent's transcript is read on its own, with
+  `subagent`. An Antigravity result names no call, so the 8 MiB before a part are read for the calls
+  that wait; for the marker of a subagent its whole session is, line by line. A call with none of the
+  parameters is an older client's: it gets the newest part too, below a `result` line that says so,
+  which an old `qits agents transcript` prints.
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon
   through `POST agent-worktrees/<agent>/session-files`. The agent start (qits-3344) calls it.
 - **The memory files** (qits-5408, `internal/projectmemory`): the Claude Code memory of a project's agents,

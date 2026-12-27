@@ -1854,9 +1854,17 @@ type ResolveReleasedBranchRequest struct {
 	Result string `json:"result,omitempty"`
 }
 
-// Response is the document's schema.
-type Response struct {
+// TranscriptPart: One part of a session's transcript, or of one of its subagents'.
+type TranscriptPart struct {
+	// The part's lines, oldest first, each the harness's own JSON line. A line that does not fit
+	// in `bytes` on its own stands as `{"type":"qits_line_cut","bytes":<its length>,"start":<its
+	// first 512 bytes>}`. May be empty while `older` is set.
 	Lines []string `json:"lines"`
+	// What to send as `before` for the next older part; null when this part reaches the start. It
+	// stays valid while the session grows.
+	Older *string `json:"older"`
+	// How long the whole transcript is now, in bytes.
+	Size int64 `json:"size"`
 }
 
 // Response1 is the document's schema.
@@ -4678,6 +4686,95 @@ func ListAgentSessions503(body APIError) ListAgentSessionsAnswer {
 // OpGetAgentTranscript is the operation getAgentTranscript.
 var OpGetAgentTranscript = apicall.Operation{ID: "getAgentTranscript", Pattern: "GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript"}
 
+// GetAgentTranscriptCall is a call of getAgentTranscript.
+type GetAgentTranscriptCall struct{ isGetAgentTranscriptCall apicall.Call }
+
+// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
+// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
+// none is HTTP 404.
+func (c GetAgentTranscriptCall) ID() string { return c.isGetAgentTranscriptCall.Text("path", "id") }
+
+// SessionID is the path parameter sessionId.
+func (c GetAgentTranscriptCall) SessionID() string {
+	return c.isGetAgentTranscriptCall.Text("path", "sessionId")
+}
+
+// Limit is the query parameter limit. The most lines of the transcript to read, 1 to 2000.
+func (c GetAgentTranscriptCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isGetAgentTranscriptCall, "query", "limit", apicall.Int32)
+}
+
+// Bytes is the query parameter bytes. The most bytes of lines to answer, counted as they are
+// written in the answer, 16384 to 3145728. The answer is at most 16 KiB longer.
+func (c GetAgentTranscriptCall) Bytes() (*int32, error) {
+	return apicall.Optional(c.isGetAgentTranscriptCall, "query", "bytes", apicall.Int32)
+}
+
+// Before is the query parameter before. Read the part that ends here: `older` of the part
+// read before. Without it, the newest part.
+func (c GetAgentTranscriptCall) Before() string {
+	return c.isGetAgentTranscriptCall.Text("query", "before")
+}
+
+// HasBefore reports whether the call has the parameter before, be it empty.
+func (c GetAgentTranscriptCall) HasBefore() bool {
+	return c.isGetAgentTranscriptCall.Given("query", "before")
+}
+
+// Subagent is the query parameter subagent. Read this subagent's transcript instead of the
+// session's own: an `agentId` of the session's `subagents`. Its first line is its
+// `qits_agent_meta` line.
+func (c GetAgentTranscriptCall) Subagent() string {
+	return c.isGetAgentTranscriptCall.Text("query", "subagent")
+}
+
+// HasSubagent reports whether the call has the parameter subagent, be it empty.
+func (c GetAgentTranscriptCall) HasSubagent() bool {
+	return c.isGetAgentTranscriptCall.Given("query", "subagent")
+}
+
+// GetAgentTranscriptAnswer is an answer of getAgentTranscript. Only the functions below make one.
+type GetAgentTranscriptAnswer struct{ isGetAgentTranscriptAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetAgentTranscriptAnswer) With(name, value string) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{a.isGetAgentTranscriptAnswer.With(name, value)}
+}
+
+// GetAgentTranscript200 answers 200. A part of the session's raw JSONL lines.
+func GetAgentTranscript200(body TranscriptPart) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.JSON(200, body)}
+}
+
+// GetAgentTranscript400 answers 400. A `limit` or `bytes` out of its range, or a `before`
+// that is not the `older` of a part of this transcript.
+func GetAgentTranscript400(body APIError) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.JSON(400, body)}
+}
+
+// GetAgentTranscript404 answers 404. No such agent, or a session that is not this agent's:
+// answered exactly as one that never existed. Or no such subagent.
+func GetAgentTranscript404(body APIError) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.JSON(404, body)}
+}
+
+// GetAgentTranscript401 answers 401. Not Authorized
+func GetAgentTranscript401() GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.Empty(401)}
+}
+
+// GetAgentTranscript403 answers 403. Not Allowed. A `qits:agent`, `qits:desk` or
+// `qits:desk-admin` caller reads only the sessions of its token's project, unless it is the
+// platform's delivery desk or an agent whose token names no project.
+func GetAgentTranscript403(body APIError) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.JSON(403, body)}
+}
+
+// GetAgentTranscript503 answers 503. A service this one needs is not there
+func GetAgentTranscript503(body APIError) GetAgentTranscriptAnswer {
+	return GetAgentTranscriptAnswer{apicall.JSON(503, body)}
+}
+
 // OpStopAgent is the operation stopAgent.
 var OpStopAgent = apicall.Operation{ID: "stopAgent", Pattern: "POST /workspaces/api/agents/{id}/stop"}
 
@@ -5437,6 +5534,89 @@ func ListWorkspaceAgentSessions404(body APIError) ListWorkspaceAgentSessionsAnsw
 
 // OpGetWorkspaceAgentTranscript is the operation getWorkspaceAgentTranscript.
 var OpGetWorkspaceAgentTranscript = apicall.Operation{ID: "getWorkspaceAgentTranscript", Pattern: "GET /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript"}
+
+// GetWorkspaceAgentTranscriptCall is a call of getWorkspaceAgentTranscript.
+type GetWorkspaceAgentTranscriptCall struct{ isGetWorkspaceAgentTranscriptCall apicall.Call }
+
+// ID is the path parameter id.
+func (c GetWorkspaceAgentTranscriptCall) ID() (int64, error) {
+	return apicall.Required(c.isGetWorkspaceAgentTranscriptCall, "path", "id", apicall.Int64)
+}
+
+// SessionID is the path parameter sessionId.
+func (c GetWorkspaceAgentTranscriptCall) SessionID() string {
+	return c.isGetWorkspaceAgentTranscriptCall.Text("path", "sessionId")
+}
+
+// Limit is the query parameter limit. The most lines of the transcript to read, 1 to 2000.
+func (c GetWorkspaceAgentTranscriptCall) Limit() (*int32, error) {
+	return apicall.Optional(c.isGetWorkspaceAgentTranscriptCall, "query", "limit", apicall.Int32)
+}
+
+// Bytes is the query parameter bytes. The most bytes of lines to answer, counted as they are
+// written in the answer, 16384 to 3145728. The answer is at most 16 KiB longer.
+func (c GetWorkspaceAgentTranscriptCall) Bytes() (*int32, error) {
+	return apicall.Optional(c.isGetWorkspaceAgentTranscriptCall, "query", "bytes", apicall.Int32)
+}
+
+// Before is the query parameter before. Read the part that ends here: `older` of the part
+// read before. Without it, the newest part.
+func (c GetWorkspaceAgentTranscriptCall) Before() string {
+	return c.isGetWorkspaceAgentTranscriptCall.Text("query", "before")
+}
+
+// HasBefore reports whether the call has the parameter before, be it empty.
+func (c GetWorkspaceAgentTranscriptCall) HasBefore() bool {
+	return c.isGetWorkspaceAgentTranscriptCall.Given("query", "before")
+}
+
+// Subagent is the query parameter subagent. Read this subagent's transcript instead of the
+// session's own: an `agentId` of the session's `subagents`. Its first line is its
+// `qits_agent_meta` line.
+func (c GetWorkspaceAgentTranscriptCall) Subagent() string {
+	return c.isGetWorkspaceAgentTranscriptCall.Text("query", "subagent")
+}
+
+// HasSubagent reports whether the call has the parameter subagent, be it empty.
+func (c GetWorkspaceAgentTranscriptCall) HasSubagent() bool {
+	return c.isGetWorkspaceAgentTranscriptCall.Given("query", "subagent")
+}
+
+// GetWorkspaceAgentTranscriptAnswer is an answer of getWorkspaceAgentTranscript. Only the functions below make one.
+type GetWorkspaceAgentTranscriptAnswer struct{ isGetWorkspaceAgentTranscriptAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetWorkspaceAgentTranscriptAnswer) With(name, value string) GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{a.isGetWorkspaceAgentTranscriptAnswer.With(name, value)}
+}
+
+// GetWorkspaceAgentTranscript200 answers 200. OK
+func GetWorkspaceAgentTranscript200(body TranscriptPart) GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{apicall.JSON(200, body)}
+}
+
+// GetWorkspaceAgentTranscript401 answers 401. Not Authorized
+func GetWorkspaceAgentTranscript401() GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{apicall.Empty(401)}
+}
+
+// GetWorkspaceAgentTranscript403 answers 403. Not Allowed. A `qits:agent` or
+// `qits:desk-admin` caller reads only the sessions of its token's project, unless it is the
+// platform's delivery desk or an agent whose token names no project.
+func GetWorkspaceAgentTranscript403(body APIError) GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{apicall.JSON(403, body)}
+}
+
+// GetWorkspaceAgentTranscript400 answers 400. A `limit` or `bytes` out of its range, or a
+// `before` that is not the `older` of a part of this transcript.
+func GetWorkspaceAgentTranscript400(body APIError) GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{apicall.JSON(400, body)}
+}
+
+// GetWorkspaceAgentTranscript404 answers 404. It is not there
+func GetWorkspaceAgentTranscript404(body APIError) GetWorkspaceAgentTranscriptAnswer {
+	return GetWorkspaceAgentTranscriptAnswer{apicall.JSON(404, body)}
+}
 
 // OpListLaunchPins is the operation listLaunchPins.
 var OpListLaunchPins = apicall.Operation{ID: "listLaunchPins", Pattern: "GET /workspaces/api/pins"}
@@ -6960,9 +7140,8 @@ type AgentControllerEndpoints interface {
 	// The agent's harness sessions
 	ListAgentSessions(ctx context.Context, call ListAgentSessionsCall) (ListAgentSessionsAnswer, error)
 	// GetAgentTranscript answers GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript.
-	// One of the agent's sessions, raw
-	// It is raw: a transcript is written line by line, never held whole
-	GetAgentTranscript(w http.ResponseWriter, r *http.Request)
+	// One of the agent's sessions, raw, in parts from the end
+	GetAgentTranscript(ctx context.Context, call GetAgentTranscriptCall) (GetAgentTranscriptAnswer, error)
 	// StopAgent answers POST /workspaces/api/agents/{id}/stop.
 	// Stop the agent
 	StopAgent(ctx context.Context, call StopAgentCall) (StopAgentAnswer, error)
@@ -7015,7 +7194,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 		a, err := h.ListAgentSessions(ctx, ListAgentSessionsCall{c})
 		return a.isListAgentSessionsAnswer, err
 	}, options...)))
-	mux.Handle(OpGetAgentTranscript.Pattern, gate(OpGetAgentTranscript, http.HandlerFunc(h.GetAgentTranscript)))
+	mux.Handle(OpGetAgentTranscript.Pattern, gate(OpGetAgentTranscript, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetAgentTranscript(ctx, GetAgentTranscriptCall{c})
+		return a.isGetAgentTranscriptAnswer, err
+	}, options...)))
 	mux.Handle(OpStopAgent.Pattern, gate(OpStopAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.StopAgent(ctx, StopAgentCall{c})
 		return a.isStopAgentAnswer, err
@@ -7251,8 +7433,7 @@ type WorkspaceHistoryControllerEndpoints interface {
 	ListWorkspaceAgentSessions(ctx context.Context, call ListWorkspaceAgentSessionsCall) (ListWorkspaceAgentSessionsAnswer, error)
 	// GetWorkspaceAgentTranscript answers GET /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript.
 	// Agent Transcript
-	// It is raw: a transcript is written line by line, never held whole
-	GetWorkspaceAgentTranscript(w http.ResponseWriter, r *http.Request)
+	GetWorkspaceAgentTranscript(ctx context.Context, call GetWorkspaceAgentTranscriptCall) (GetWorkspaceAgentTranscriptAnswer, error)
 }
 
 // RegisterWorkspaceHistoryController registers them on mux, each behind gate. fail is the body of a 500.
@@ -7274,7 +7455,10 @@ func RegisterWorkspaceHistoryController(mux apicall.Mux, h WorkspaceHistoryContr
 		a, err := h.ListWorkspaceAgentSessions(ctx, ListWorkspaceAgentSessionsCall{c})
 		return a.isListWorkspaceAgentSessionsAnswer, err
 	}, options...)))
-	mux.Handle(OpGetWorkspaceAgentTranscript.Pattern, gate(OpGetWorkspaceAgentTranscript, http.HandlerFunc(h.GetWorkspaceAgentTranscript)))
+	mux.Handle(OpGetWorkspaceAgentTranscript.Pattern, gate(OpGetWorkspaceAgentTranscript, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetWorkspaceAgentTranscript(ctx, GetWorkspaceAgentTranscriptCall{c})
+		return a.isGetWorkspaceAgentTranscriptAnswer, err
+	}, options...)))
 }
 
 // PinsControllerEndpoints are the operations of the tag Pins Controller.

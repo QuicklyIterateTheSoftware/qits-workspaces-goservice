@@ -14,9 +14,19 @@ func (a API) ListAgentSessions(ctx context.Context, call apigen.ListAgentSession
 	return calls.Refusals[apigen.ListAgentSessionsAnswer]{403: apigen.ListAgentSessions403, 404: apigen.ListAgentSessions404, 503: apigen.ListAgentSessions503}.Of(a.listAgentSessions(ctx, call))
 }
 
+// GetAgentTranscript answers GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript.
+func (a API) GetAgentTranscript(ctx context.Context, call apigen.GetAgentTranscriptCall) (apigen.GetAgentTranscriptAnswer, error) {
+	return calls.Refusals[apigen.GetAgentTranscriptAnswer]{400: apigen.GetAgentTranscript400, 403: apigen.GetAgentTranscript403, 404: apigen.GetAgentTranscript404, 503: apigen.GetAgentTranscript503}.Of(a.getAgentTranscript(ctx, call))
+}
+
 // ListWorkspaceAgentSessions answers GET /workspaces/api/history/{id}/agent-sessions.
 func (a API) ListWorkspaceAgentSessions(ctx context.Context, call apigen.ListWorkspaceAgentSessionsCall) (apigen.ListWorkspaceAgentSessionsAnswer, error) {
 	return calls.Refusals[apigen.ListWorkspaceAgentSessionsAnswer]{403: apigen.ListWorkspaceAgentSessions403, 404: apigen.ListWorkspaceAgentSessions404}.Of(a.listWorkspaceAgentSessions(ctx, call))
+}
+
+// GetWorkspaceAgentTranscript answers GET /workspaces/api/history/{id}/agent-sessions/{sessionId}/transcript.
+func (a API) GetWorkspaceAgentTranscript(ctx context.Context, call apigen.GetWorkspaceAgentTranscriptCall) (apigen.GetWorkspaceAgentTranscriptAnswer, error) {
+	return calls.Refusals[apigen.GetWorkspaceAgentTranscriptAnswer]{400: apigen.GetWorkspaceAgentTranscript400, 403: apigen.GetWorkspaceAgentTranscript403, 404: apigen.GetWorkspaceAgentTranscript404}.Of(a.getWorkspaceAgentTranscript(ctx, call))
 }
 
 // GetProjectAgentLastAnswer answers GET /workspaces/api/projects/{projectId}/agents/{name}/last-answer.
