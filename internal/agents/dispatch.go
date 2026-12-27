@@ -1127,7 +1127,7 @@ func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 		env[guideVariantEnv] = guideVariant
 	}
 	if isProject(a) && strings.HasPrefix(deref(a.TokenKind), "desk-") {
-		env[deskProjectEnv] = a.Project()
+		env[deskProjectEnv] = cmp.Or(deref(a.TokenContext), deref(a.ProjectSlug)) // a desk's context is its project
 	}
 	domain := "local"
 	if d := trimSpace(s.Domain); edgeConfigured(d) {

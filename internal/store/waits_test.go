@@ -165,37 +165,37 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)
 	q := store.New(pool)
-	project, otherProject := uuid.New(), uuid.New()
+	project := uuid.New()
 	item, otherItem := uuid.New(), uuid.New()
 
-	desk1 := insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), DeskProjectID: &project,
+	desk1 := insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), ProjectSlug: ptr("qits"),
 		Label: "desk 1", Selection: ptr("{}"), EventName: ptr("EntityCommented"), CreatedAt: at(1),
 		WaiterSubject: ptr("desk-subject")})
-	desk2 := insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), DeskProjectID: &project,
+	desk2 := insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), ProjectSlug: ptr("qits"),
 		Label: "desk 2", Selection: ptr("{}"), EventName: ptr("EntityCommented"), CreatedAt: at(2)})
-	insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), DeskProjectID: &otherProject,
+	insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), ProjectSlug: ptr("ledger"),
 		Label: "other desk", Selection: ptr("{}"), EventName: ptr("EntityCommented"), CreatedAt: at(3)})
 	pa := func(label string, work uuid.UUID, minute int) store.AgentWait {
 		return insertWait(t, q, store.InsertWaitParams{ID: uuid.New(),
-			ProjectAgentSubject: ptr("tok-project-agent-dev"), ProjectAgentProjectID: &project,
+			ProjectAgentSubject: ptr("tok-project-agent-dev"), ProjectSlug: ptr("qits"),
 			WorkID: &work, WorkQualifiedID: ptr("qits-1"), Label: label, Selection: ptr("{}"),
 			EventName: ptr("CiRunFinished"), CreatedAt: at(minute)})
 	}
 	pa1, pa2, pa3 := pa("pa 1", item, 4), pa("pa 2", item, 5), pa("pa 3", otherItem, 6)
 
-	if n, err := q.CountOpenWaitsOfDesk(ctx, store.CountOpenWaitsOfDeskParams{ProjectID: project}); err != nil || n != 2 {
+	if n, err := q.CountOpenWaitsOfDesk(ctx, "qits"); err != nil || n != 2 {
 		t.Fatalf("open of the desk: %d %v", n, err)
 	}
-	ofDesk, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectID: project})
+	ofDesk, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: "qits"})
 	must(t, "desk", err)
 	sameWaits(t, "desk, newest first", ofDesk, desk2, desk1)
 	if n, err := q.CountOpenWaitsOfProjectAgent(ctx, store.CountOpenWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", WorkID: &item}); err != nil || n != 2 {
 		t.Fatalf("open of the project agent on the item: %d %v", n, err)
 	}
-	ofPA, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project})
+	ofPA, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectSlug: "qits"})
 	must(t, "project agent", err)
 	sameWaits(t, "project agent, every item", ofPA, pa3, pa2, pa1)
-	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectID: project, ByWork: true, WorkID: &item, State: ptr(apigen.AgentWaitStateOpen.String())})
+	ofPA, err = q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok-project-agent-dev", ProjectSlug: "qits", ByWork: true, WorkID: &item, State: ptr(apigen.AgentWaitStateOpen.String())})
 	must(t, "project agent on an item", err)
 	sameWaits(t, "project agent on an item", ofPA, pa2, pa1)
 	onItem, err := q.ListOpenProjectAgentWaitsOnItem(ctx, store.ListOpenProjectAgentWaitsOnItemParams{WorkID: &item})
@@ -276,18 +276,18 @@ func TestWaitChecks(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testkit.Database(t))
 	a := newAgent(t, q, "w1", 1)
-	project, work := uuid.New(), uuid.New()
+	work := uuid.New()
 
 	none := agentWait(a.ID, "E", 1)
 	none.AgentID = nil
 	_, err := q.InsertWait(ctx, none)
 	refused(t, "no holder", err, checkViolation, "ck_agent_wait_holder")
 	two := agentWait(a.ID, "E", 1)
-	two.DeskProjectID = &project
+	two.ProjectAgentSubject, two.ProjectSlug, two.WorkQualifiedID = ptr("tok-pa"), ptr("qits"), ptr("qits-1")
 	_, err = q.InsertWait(ctx, two)
 	refused(t, "two holders", err, checkViolation, "ck_agent_wait_holder")
 	half := store.InsertWaitParams{ID: uuid.New(), ProjectAgentSubject: ptr("tok-pa"),
-		ProjectAgentProjectID: &project, WorkID: &work, Label: "x", CreatedAt: at(1)}
+		ProjectSlug: ptr("qits"), WorkID: &work, Label: "x", CreatedAt: at(1)}
 	_, err = q.InsertWait(ctx, half)
 	refused(t, "a project agent's wait with no qualified id", err, checkViolation, "ck_agent_wait_project_agent")
 	_, err = q.InsertWait(ctx, agentWait(uuid.New(), "E", 1))

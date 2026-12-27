@@ -86,7 +86,7 @@ func TestABranchLiveInAnotherRepositoryIsNoMatch(t *testing.T) {
 func TestADesksAndAProjectAgentsWaitAreReadPerGroupToo(t *testing.T) {
 	e, project := newEnv(t), uuid.New()
 	e.ledger("JOINED", gRow(gHere, "JOINED", 20*time.Minute), gRow(gThere, "LIVE", 10*time.Minute))
-	eq(t, must(e.s.CreateForDesk(e.ctx(), project, decl("x", ticketWait(t), nil), ""))(t).State, apigen.AgentWaitStateOpen.String())
+	eq(t, must(e.s.CreateForDesk(e.ctx(), of(project), decl("x", ticketWait(t), nil), ""))(t).State, apigen.AgentWaitStateOpen.String())
 	eq(t, must(e.paCreate(project, newItem("5117"), decl("x", ticketWait(t), nil)))(t).State, apigen.AgentWaitStateOpen.String())
 }
 

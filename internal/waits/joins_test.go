@@ -51,13 +51,13 @@ func joinedWait(t *testing.T) (*env, uuid.UUID, item, store.AgentWait) {
 }
 
 func TestAnotherBranchJoiningTellsTheProjectAgentOnceAndTheWaitStaysOpen(t *testing.T) {
-	e, project, it, w := joinedWait(t)
+	e, _, it, w := joinedWait(t)
 	e.add(t, "j-1", "ticket/qits-99", joinRequest, otherAdder)
 
 	notices := e.bus.of(NameProjectAgentWaitNotice, w.ID)
 	eq(t, len(notices), 1)
 	p := payloadOf[projectAgentWaitNotice](t, notices[0].Payload)
-	eq(t, p.ProjectID, project.String())
+	eq(t, p.ProjectID, "qits")
 	eq(t, p.AgentSubject, paSubject)
 	eq(t, p.WorkID, it.id.String())
 	eq(t, deref(p.WorkQualifiedID), it.qid)

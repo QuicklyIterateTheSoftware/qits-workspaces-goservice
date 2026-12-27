@@ -37,7 +37,7 @@ func TestADesksCloseSaysItsSubject(t *testing.T) {
 			if c.selection == nil {
 				d = decl("look", nil, minutes(60))
 			}
-			w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), d, ""))(t)
+			w := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), d, ""))(t)
 			e.expire(w.ID, DefaultTimeout)
 			e.s.Sweep(e.ctx())
 			e.exec("update agent_wait set announced_at = null where id = $1", w.ID)

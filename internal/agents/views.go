@@ -399,11 +399,8 @@ func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, 
 	}
 	nameItems(rows, workids.Ref{QualifiedID: in.QualifiedID, WorkID: in.WorkID})
 	if wanted := strings.TrimSpace(projectID); wanted != "" {
-		project, err := s.project(ctx, wanted, "")
+		project, err := s.projectNamed(ctx, projectRefOf(wanted, ""))
 		if err != nil {
-			return nil, err
-		}
-		if project, err = s.projectNamed(ctx, project.id, project.slug); err != nil {
 			s.log().Warn("the project's slug could not be read; the list leaves its agents out", "project", wanted, "error", err)
 		}
 		in := map[string]bool{}

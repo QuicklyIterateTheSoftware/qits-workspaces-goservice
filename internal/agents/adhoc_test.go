@@ -237,16 +237,16 @@ func TestAnAdhocAgentsItemIsOfAnyProjectByEitherID(t *testing.T) {
 				for _, item := range []string{"qits-101", adhocItem.ID} {
 					n++
 					a := e.adhoc(fmt.Sprintf("fox%d", n), func(r *agents.AdhocRequest) { r.ProjectID, r.WorkID = of, item })
-					if row := e.row(a.AgentID); deref(row.TicketID) != adhocItem.ID || deref(row.EntityID) != "qits-101" || deref(row.ProjectID) != projectID {
-						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), deref(row.ProjectID))
+					if row := e.row(a.AgentID); deref(row.TicketID) != adhocItem.ID || deref(row.EntityID) != "qits-101" || e.projectIDOf(row.ID) != projectID {
+						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), e.projectIDOf(row.ID))
 					}
 				}
 				for _, item := range []string{"other-101", elsewhere} {
 					n++
 					a := e.adhoc(fmt.Sprintf("fox%d", n), func(r *agents.AdhocRequest) { r.ProjectID, r.WorkID = of, item })
 					if row := e.row(a.AgentID); deref(row.TicketID) != elsewhere || deref(row.EntityID) != "other-101" ||
-						deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" {
-						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), deref(row.ProjectID))
+						e.projectIDOf(row.ID) != projectID || deref(row.ProjectSlug) != "qits" {
+						t.Errorf("%s %s: %v %v %v", of, item, deref(row.TicketID), deref(row.EntityID), e.projectIDOf(row.ID))
 					}
 				}
 			}
@@ -1014,8 +1014,8 @@ func TestAnAdhocAgentsProjectByEitherID(t *testing.T) {
 	e := newAdhocEnv(t)
 	for name, ref := range map[string]string{"fox": "QITS", "owl": strings.ToUpper(projectID)} {
 		a := e.adhoc(name, func(r *agents.AdhocRequest) { r.ProjectID = ref })
-		if row := e.row(a.AgentID); deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" {
-			t.Errorf("by %s: %q %q", ref, deref(row.ProjectID), deref(row.ProjectSlug))
+		if row := e.row(a.AgentID); e.projectIDOf(row.ID) != projectID || deref(row.ProjectSlug) != "qits" {
+			t.Errorf("by %s: %q %q", ref, e.projectIDOf(row.ID), deref(row.ProjectSlug))
 		}
 	}
 	create := func(ref string) error {
@@ -1027,8 +1027,10 @@ func TestAnAdhocAgentsProjectByEitherID(t *testing.T) {
 	e.projects.mu.Lock()
 	e.projects.slugsDown = true
 	e.projects.mu.Unlock()
-	for _, ref := range []string{"qits", projectID} {
-		refusal(t, create(ref), 503)
+	refusal(t, create(projectID), 503)
+	// Named by the slug it needs nobody; its row does without the UUID.
+	if row := e.row(e.adhoc("elk").AgentID); deref(row.ProjectSlug) != "qits" || e.projectIDOf(row.ID) != "" {
+		t.Errorf("away: %q %q", e.projectIDOf(row.ID), deref(row.ProjectSlug))
 	}
 }
 

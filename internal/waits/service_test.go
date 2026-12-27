@@ -42,8 +42,8 @@ func TestADesksLookedUpSubjectNamesTheDesk(t *testing.T) {
 	e := newEnv(t)
 	project, run := uuid.New(), uuid.NewString()
 	e.resolver.answer(run, Resolved{SubjectID: run, State: "RUNNING", StateAt: tp(time.Now())})
-	must(e.s.CreateForDesk(e.ctx(), project, decl("run r-1 ends", runEnds(t, run), nil), ""))(t)
-	contains(t, onlyLine(t, e, "a wait's subject moved (looked up)"), "holder=desk "+project.String()+" label=")
+	must(e.s.CreateForDesk(e.ctx(), of(project), decl("run r-1 ends", runEnds(t, run), nil), ""))(t)
+	contains(t, onlyLine(t, e, "a wait's subject moved (looked up)"), "holder=desk "+of(project).slug+" label=")
 }
 
 func TestAProjectAgentsSubjectFromAnEventNamesTheProjectAgent(t *testing.T) {
@@ -93,13 +93,13 @@ func TestTheListenerMatchesADesksWaitAndMarksItAnnounced(t *testing.T) {
 	e := newEnv(t)
 	project := uuid.New()
 	l := e.s.Listener()
-	w := must(e.s.CreateForDesk(e.ctx(), project, decl("desk ci run 8",
+	w := must(e.s.CreateForDesk(e.ctx(), of(project), decl("desk ci run 8",
 		sel(t, "DeskListenerBuildStatusChanged", group(exact("runId", "8"))), nil), ""))(t)
 	eq(t, l.Selects(frame("d-1", "DeskListenerBuildStatusChanged", "{}")), true)
 	if err := l.Handle(e.ctx(), nil, frame("d-1", "DeskListenerBuildStatusChanged", `{"runId":"8"}`)); err != nil {
 		t.Fatal(err)
 	}
-	m := must(e.s.GetForDesk(e.ctx(), project, w.ID))(t)
+	m := must(e.s.GetForDesk(e.ctx(), of(project), w.ID))(t)
 	eq(t, m.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(m.MatchedEventID), "d-1")
 	if m.ClosedEventID == nil || m.AnnouncedAt == nil {
@@ -138,7 +138,7 @@ func TestAMatchWakesTheAgentExactlyOnceAcrossARedeliveryAndARestart(t *testing.T
 
 func TestADesksCloseTheBusRefusedIsPublishedOnceByTheNextSweepAfterARestart(t *testing.T) {
 	e := newEnv(t)
-	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), deskRun(t, "9"), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), deskRun(t, "9"), ""))(t)
 	e.bus.failNext(1)
 	eq(t, must(e.s.OnEvent(e.ctx(), "m-1", "DeskTestBuildStatusChanged", nil, `{"runId":"9"}`))(t), 1)
 	eq(t, len(e.bus.of(NameDeskWaitClosed, w.ID)), 0, "the bus refused it")

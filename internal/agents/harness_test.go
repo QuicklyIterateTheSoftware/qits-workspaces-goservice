@@ -720,6 +720,15 @@ func (f *fakeTokens) deletedIDs() []string {
 	return append([]string(nil), f.deleted...)
 }
 
+// projectIDOf is the project's UUID that the agent's row keeps for the version before (qits-5404), "" for none.
+func (e *env) projectIDOf(agent uuid.UUID) (id string) {
+	e.t.Helper()
+	if err := e.db.QueryRow(e.t.Context(), `select coalesce(project_id, '') from agent_worktree where id = $1`, agent).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
 // fakeProjects is qits-projects.
 type fakeProjects struct {
 	mu      sync.Mutex

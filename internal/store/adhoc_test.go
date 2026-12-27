@@ -11,8 +11,8 @@ import (
 )
 
 func adhocAgent(workspace int64, project, name string, minute int) store.InsertAdhocAgentParams {
-	return store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &workspace, RepositoryID: "r1", ProjectID: &project,
-		ProjectSlug: ptr("qits"), AgentName: &name, WrapperBranch: ptr("external/" + name), Harness: apigen.AgentHarnessClaude.String(),
+	return store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &workspace, RepositoryID: "r1",
+		ProjectSlug: &project, AgentName: &name, WrapperBranch: ptr("external/" + name), Harness: apigen.AgentHarnessClaude.String(),
 		CreatedAt: at(minute), PlacedAt: ptr(at(minute))}
 }
 
@@ -123,15 +123,13 @@ func TestAdhocAgentQueries(t *testing.T) {
 	must(t, "owl", err)
 	// One name, two projects.
 	in = adhocAgent(theirs.ID, "p2", "fox", 3)
-	in.ProjectSlug = ptr("other")
 	other, err := q.InsertAdhocAgent(ctx, in)
 	must(t, "other fox", err)
 	// The name counts in any case, and beside the standing agents.
 	_, err = q.InsertAdhocAgent(ctx, adhocAgent(theirs.ID, "p1", "Fox", 4))
-	refused(t, "a taken name", err, "23505", "uq_agent_worktree_active_name")
-	_, err = q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"),
-		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), Surface: ptr("project.agent"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(5), QueuedAt: ptr(at(5))})
-	refused(t, "a standing agent of that name", err, "23505", "uq_agent_worktree_active_name")
+	refused(t, "a taken name", err, "23505", "uq_agent_worktree_active_slug_name")
+	_, err = q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("p1"), AgentName: ptr("fox"), Surface: ptr("project.agent"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(5), QueuedAt: ptr(at(5))})
+	refused(t, "a standing agent of that name", err, "23505", "uq_agent_worktree_active_slug_name")
 
 	all, err := q.ListActiveAdhocAgents(ctx)
 	must(t, "active", err)
@@ -139,7 +137,7 @@ func TestAdhocAgentQueries(t *testing.T) {
 	own, err := q.ListLiveAdhocAgentsByLeader(ctx, "alice")
 	must(t, "alice's", err)
 	sameAgents(t, "alice's, newest first", own, owl, fox)
-	named, err := q.ListActiveNamedAgentsByProject(ctx, store.ListActiveNamedAgentsByProjectParams{ProjectID: "p1"})
+	named, err := q.ListActiveNamedAgentsByProject(ctx, "p1")
 	must(t, "named", err)
 	if len(named) != 2 {
 		t.Fatalf("named %v", agentIDs(named))

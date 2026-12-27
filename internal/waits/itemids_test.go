@@ -57,7 +57,7 @@ func TestAWaitIsClosedByAnEventThatNamesItsItemByTheOtherID(t *testing.T) {
 				id := e.agent("w-ids")
 				moved := must(e.s.Create(e.ctx(), id, decl("moved", entityVerified(t, declared), nil)))(t)
 				said := must(e.s.Create(e.ctx(), id, decl("said", sel(t, EntityCommented, group(exact("entityId", declared))), nil)))(t)
-				desk := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("moved", entityVerified(t, declared), nil), ""))(t)
+				desk := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), decl("moved", entityVerified(t, declared), nil), ""))(t)
 				moves := func(it item, status string) string {
 					return `{"entities":[{"entityId":"` + uuid.NewString() + `","qualifiedId":"qits-8","status":"DONE"},` + event(it, `,"status":"`+status+`"`) + `]}`
 				}

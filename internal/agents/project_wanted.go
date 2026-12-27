@@ -243,13 +243,13 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	if id := store.RepositoryID(want.RepositoryID); id != "" {
 		want.repository.RepositoryID = id // as it was sent
 	}
-	projectID, want.ProjectSlug = strings.ToLower(projectID), strings.ToLower(strings.TrimSpace(want.ProjectSlug))
-	project := projectRef{slug: want.ProjectSlug, id: projectID}
-	rows, err := s.projectAgents(ctx, project)
-	if err != nil {
-		return nil, err
+	want.ProjectSlug = workids.Slug(want.ProjectSlug)
+	if want.ProjectSlug != of { // the agents are found by the slug: these would be another project's
+		return nil, badRequest("The project's slug is " + of + ", not " + cut(want.ProjectSlug, 100))
 	}
-	if err := s.slugIsOf(ctx, project, rows); err != nil {
+	project := projectRef{slug: of, id: strings.ToLower(projectID)}
+	rows, err := s.q.ListActiveProjectAgents(ctx, of)
+	if err != nil {
 		return nil, err
 	}
 	usable, err := s.usable(ctx, project, rows, want)
@@ -258,7 +258,7 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	}
 	s.projectLock.Lock()
 	defer s.projectLock.Unlock()
-	if rows, err = s.projectAgents(ctx, project); err != nil {
+	if rows, err = s.q.ListActiveProjectAgents(ctx, of); err != nil {
 		return nil, err
 	}
 	known := map[string]store.AgentWorktree{}
@@ -271,7 +271,7 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 		if a, ok := known[w.Name]; ok {
 			err = s.updateProjectAgent(ctx, project, a, want, w)
 		} else {
-			err = s.insertProjectAgent(ctx, projectID, want, w)
+			err = s.insertProjectAgent(ctx, project, want, w)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -312,35 +312,13 @@ func entrysFault(err error) bool {
 	return asPg(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23"))
 }
 
-func (s *Service) projectAgents(ctx context.Context, p projectRef) ([]store.AgentWorktree, error) {
-	return s.q.ListActiveProjectAgents(ctx, store.ListActiveProjectAgentsParams{ProjectSlug: p.slug, ProjectID: p.id})
-}
-
-// slugIsOf refuses a statement whose slug this service knows as another project's, or whose project it
-// knows by another slug: the agents are found by the slug, so it would remove the other project's.
-func (s *Service) slugIsOf(ctx context.Context, project projectRef, rows []store.AgentWorktree) error {
-	for _, a := range rows {
-		if a.ProjectID != nil && !strings.EqualFold(*a.ProjectID, project.id) {
-			return badRequest("The slug " + cut(project.slug, 100) + " is another project's")
-		}
-	}
-	held, err := s.q.FindProjectSlug(ctx, project.id)
-	if err != nil && !isNoRows(err) {
-		return err
-	}
-	if held != "" && held != project.slug {
-		return badRequest("The project's slug is " + held + ", not " + cut(project.slug, 100))
-	}
-	return nil
-}
-
 // ProjectAgentsOf are the project agents of the project named by either id.
 func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]ProjectAgentView, error) {
-	project, err := s.project(ctx, projectID, "")
+	project, err := s.projectNamed(ctx, projectRefOf(projectID, ""))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.projectAgents(ctx, project)
+	rows, err := s.q.ListActiveProjectAgents(ctx, project.slug)
 	if err != nil {
 		return nil, err
 	}
@@ -358,22 +336,28 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 	return out, nil
 }
 
-func (s *Service) insertProjectAgent(ctx context.Context, projectID string, want ProjectAgents, w ProjectAgent) error {
+func (s *Service) insertProjectAgent(ctx context.Context, project projectRef, want ProjectAgents, w ProjectAgent) error {
 	now := s.now()
 	repoProject, repoName := want.repository.Names()
-	a, err := s.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.repository.RepositoryID,
-		RepositoryProject: repoProject, RepositoryName: repoName, ProjectID: &projectID, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
+	in := store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.repository.RepositoryID,
+		RepositoryProject: repoProject, RepositoryName: repoName, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
 		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: apigen.AgentHarnessClaude.String(),
-		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now})
+		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now}
+	err := s.tx(ctx, func(q *store.Queries) error {
+		if _, err := q.InsertProjectAgent(ctx, in); err != nil {
+			return err
+		}
+		return q.KeepAgentProjectID(ctx, in.ID, project.id)
+	})
 	if uniqueViolation(err) {
 		return conflict(CodeNameTaken, "Another agent of the project is named "+w.Name)
 	}
 	if err != nil {
 		return err
 	}
-	s.log().Info("a project agent was created", "agent", a.ID, "project", want.ProjectSlug, "name", w.Name, "state", a.RunState)
+	s.log().Info("a project agent was created", "agent", in.ID, "project", want.ProjectSlug, "name", w.Name, "state", in.RunState)
 	return nil
 }
 

@@ -23,7 +23,7 @@ type item struct {
 func newItem(n string) item { return item{uuid.New(), "qits-" + n} }
 
 func (e *env) paCreate(project uuid.UUID, it item, d Declaration) (store.AgentWait, error) {
-	return e.s.CreateForProjectAgent(e.ctx(), paSubject, project, &it.id, it.qid, "qits", d)
+	return e.s.CreateForProjectAgent(e.ctx(), paSubject, inQits(project), &it.id, it.qid, d)
 }
 
 func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
@@ -31,12 +31,12 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("run 7 green", runEnds(t, "7"), nil)))(t)
 	eq(t, deref(w.ProjectAgentSubject), paSubject)
-	eq(t, *w.ProjectAgentProjectID, project)
+	eq(t, e.projectIDs(w.ID), [2]string{"", project.String()}, "for the version before")
 	eq(t, *w.WorkID, it.id)
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, deref(w.ProjectSlug), "qits")
 	eq(t, deref(w.WaiterSubject), paSubject)
-	if w.AgentID != nil || w.DeskProjectID != nil {
+	if w.AgentID != nil {
 		t.Fatal("one holder only")
 	}
 	r := e.reporter.last(t, it.id.String())
@@ -51,11 +51,11 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 
 	other := newItem("1")
 	must(e.paCreate(project, other, decl("x", runEnds(t, "8"), nil)))(t)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, nil))(t)), 3)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, &workids.Ref{WorkID: it.id.String()}, nil))(t)), 2)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, nil, ptr(apigen.AgentWaitStateMatched.String())))(t)), 0)
-	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), "tok-project-agent-other", project, nil, nil))(t)), 0)
-	_, err := e.s.GetForProjectAgent(e.ctx(), "tok-project-agent-other", project, w.ID)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, inQits(project), nil, nil))(t)), 3)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, inQits(project), &workids.Ref{WorkID: it.id.String()}, nil))(t)), 2)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, inQits(project), nil, ptr(apigen.AgentWaitStateMatched.String())))(t)), 0)
+	eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), "tok-project-agent-other", inQits(project), nil, nil))(t)), 0)
+	_, err := e.s.GetForProjectAgent(e.ctx(), "tok-project-agent-other", inQits(project), w.ID)
 	eq(t, status(err), 404)
 }
 
@@ -71,7 +71,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 	p := payloadOf[projectAgentWaitClosed](t, evs[0].Payload)
 	eq(t, evs[0].ID, row.ClosedEventID.String())
 	eq(t, evs[0].OccurredAt.Equal(*row.ClosedAt), true)
-	eq(t, p.ProjectID, project.String())
+	eq(t, p.ProjectID, "qits")
 	eq(t, p.AgentSubject, paSubject)
 	eq(t, p.WorkID, it.id.String())
 	eq(t, deref(p.WorkQualifiedID), it.qid)
@@ -142,12 +142,12 @@ func TestAProjectAgentCancelsOnlyItsOwnWaitAndOnce(t *testing.T) {
 	e := newEnv(t)
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)))(t)
-	_, err := e.s.CancelForProjectAgent(e.ctx(), "tok-project-agent-other", project, w.ID)
+	_, err := e.s.CancelForProjectAgent(e.ctx(), "tok-project-agent-other", inQits(project), w.ID)
 	eq(t, status(err), 404)
-	_, err = e.s.CancelForProjectAgent(e.ctx(), paSubject, uuid.New(), w.ID)
+	_, err = e.s.CancelForProjectAgent(e.ctx(), paSubject, of(uuid.New()), w.ID)
 	eq(t, status(err), 404)
-	must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, w.ID))(t)
-	c := must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, w.ID))(t)
+	must(e.s.CancelForProjectAgent(e.ctx(), paSubject, inQits(project), w.ID))(t)
+	c := must(e.s.CancelForProjectAgent(e.ctx(), paSubject, inQits(project), w.ID))(t)
 	eq(t, c.State, apigen.AgentWaitStateCancelled.String())
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
 	if e.wait(w.ID).AnnouncedAt == nil {

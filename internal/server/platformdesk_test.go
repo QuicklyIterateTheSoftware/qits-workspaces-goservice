@@ -92,9 +92,10 @@ func TestTheDeliveryDeskWithoutAProjectServesEveryProject(t *testing.T) {
 	f.want(desk, "GET", theirs+"/sessions", "", 200, `"sessions":[]`)
 	f.want(desk, "GET", theirs+"/waits", "", 200, `"waits":[]`)
 	f.want(desk, "POST", theirs+"/stop", "", 200, `"runState":"STOPPED"`)
-	// Whose waits are its own is not known now: it is not told that it has none.
-	for _, path := range []string{"/waits", "/desks/" + otherProject + "/waits", "/waits?desk=" + otherProject} {
-		f.want(desk, "GET", ws+path, "", 503, "The project qits, whose waits these are, cannot be looked up now")
+	f.want(desk, "GET", ws+"/waits", "", 200, `"waits":[]`)
+	// Which project a UUID is, is not known now: it is not told that there are none.
+	for _, path := range []string{"/desks/" + otherProject + "/waits", "/waits?desk=" + otherProject} {
+		f.want(desk, "GET", ws+path, "", 503, "The project "+otherProject+", whose waits these are, cannot be looked up now")
 	}
 	// They are those of the project qits, however it names it (qits-5427).
 	platform := uuid.NewString()
@@ -135,8 +136,8 @@ func TestAnAgentWithoutAProjectReadsEveryConversation(t *testing.T) {
 	f.want(agent, "GET", theirs+"/waits", "", 403, "only its own waits")
 }
 
-// A caller whose project cannot be looked up reaches nothing that is compared by the slug; its own desk,
-// named by the UUID as in its token, stays open to it (qits-4964).
+// A caller whose project cannot be looked up reaches nothing that is compared by the slug (qits-4964), and is
+// told to try its own desk again.
 func TestADeskWhoseProjectCannotBeLookedUpIsRefused(t *testing.T) {
 	f := startIDs(t)
 	platform := uuid.NewString()
@@ -150,7 +151,7 @@ func TestADeskWhoseProjectCannotBeLookedUpIsRefused(t *testing.T) {
 	for _, project := range []string{platform, otherProject, lt.ProjectID} {
 		f.want(desk(project), "POST", stop, "", 403, only)
 	}
-	f.want(desk(otherProject, api.DeskAdmin), "GET", ws+"/desks/"+otherProject+"/waits", "", 200, `"waits":[]`)
+	f.want(desk(otherProject, api.DeskAdmin), "GET", ws+"/desks/"+otherProject+"/waits", "", 503, "cannot be looked up now")
 	f.owners.down = false
 	// Only the UUID as qits-projects writes it names a project in a token.
 	for _, project := range []string{lt.ProjectID, uuid.NewString(), "ledger", "Twice", strings.ToUpper(otherProject), "*"} {

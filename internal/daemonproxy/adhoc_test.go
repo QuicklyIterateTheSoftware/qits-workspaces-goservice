@@ -33,7 +33,7 @@ func (f *fixture) adhocAgent(workspace int64, name, subject string) uuid.UUID {
 	id, now := uuid.New(), time.Now()
 	project, branch := "p-1", "external/"+name
 	if _, err := store.New(f.env.Deps.DB).InsertAdhocAgent(context.Background(), store.InsertAdhocAgentParams{ID: id,
-		WorkspaceID: &workspace, RepositoryID: "repo-1", ProjectID: &project, ProjectSlug: &project, AgentName: &name,
+		WorkspaceID: &workspace, RepositoryID: "repo-1", ProjectSlug: &project, AgentName: &name,
 		WrapperBranch: &branch, Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now}); err != nil {
 		f.t.Fatal(err)
 	}

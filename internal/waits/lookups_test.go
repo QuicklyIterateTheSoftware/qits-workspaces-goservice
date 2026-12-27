@@ -128,7 +128,7 @@ func TestACIStepRunIsLookedUpByItsNumber(t *testing.T) {
 	project := uuid.New()
 	run := "4242"
 	e.resolver.answer(run, Resolved{SubjectID: run, State: "RUNNING"})
-	w := must(e.s.CreateForDesk(e.ctx(), project, decl("run done", runEnds(t, run), nil), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(project), decl("run done", runEnds(t, run), nil), ""))(t)
 	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindCiRun.String())
 	got := e.resolver.lookupsOf(run)
 	eq(t, len(got), 1)
@@ -142,7 +142,7 @@ func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testin
 	finalized := at("2026-10-29T07:05:00Z")
 	e.resolver.answer(request, Resolved{SubjectID: uuid.NewString(), SubjectQualifiedID: request, State: "FINALIZED",
 		StateAt: &finalized})
-	w := must(e.s.CreateForDesk(e.ctx(), project, decl("rr ends", requestEnds(t, request), nil), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(project), decl("rr ends", requestEnds(t, request), nil), ""))(t)
 	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	if w.MatchedEventID != nil || w.ClosedEventID == nil {
 		t.Fatal("no matched event; an announcement recorded")
@@ -162,7 +162,7 @@ func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testin
 	if p.MatchedEventID != nil {
 		t.Fatal("no matched event")
 	}
-	eq(t, p.ProjectID, project.String())
+	eq(t, p.ProjectID, of(project).slug)
 	contains(t, deref(p.Turn), request+" is already FINALIZED since 07:05 UTC")
 	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 0, "a desk announces no agent wait event")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 0)
@@ -203,7 +203,7 @@ func TestADesksLookupIsNotRepeatedByAConcurrentSchedulerPass(t *testing.T) {
 	now := time.Now()
 	e.resolver.answer(request, Resolved{SubjectID: uuid.NewString(), SubjectQualifiedID: request, State: "FINALIZED", StateAt: &now})
 	pass := raceTheSchedulerOn(e, request)
-	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("rr ends", requestEnds(t, request), nil), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), decl("rr ends", requestEnds(t, request), nil), ""))(t)
 	pass.Wait()
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 	eq(t, len(e.resolver.lookupsOf(request)), 1, "one lookup")
@@ -251,7 +251,7 @@ func TestADeskWaitWhoseRequestIsStillOpenStaysOpen(t *testing.T) {
 	request := "qits-x-rr-" + uuid.NewString()
 	now := time.Now()
 	e.resolver.answer(request, Resolved{SubjectID: uuid.NewString(), SubjectQualifiedID: request, State: "PENDING", StateAt: &now})
-	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("", requestEnds(t, request), nil), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), decl("", requestEnds(t, request), nil), ""))(t)
 	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, deref(w.SubjectState), "PENDING")
 	eq(t, len(e.bus.all()), 0)
@@ -389,7 +389,7 @@ func TestADesksWaitBreaksAndItsAnnouncementCarriesTheTurn(t *testing.T) {
 	withdrawn := at("2026-11-08T07:05:00Z")
 	e.resolver.answer(request, Resolved{SubjectID: uuid.NewString(), SubjectQualifiedID: request, State: "WITHDRAWN",
 		StateAt: &withdrawn})
-	w := must(e.s.CreateForDesk(e.ctx(), uuid.New(), decl("rr final", requestFinalized(t, request), nil), ""))(t)
+	w := must(e.s.CreateForDesk(e.ctx(), of(uuid.New()), decl("rr final", requestFinalized(t, request), nil), ""))(t)
 	eq(t, w.State, apigen.AgentWaitStateBroken.String())
 	eq(t, deref(w.BrokenReason), request+" is WITHDRAWN since 07:05 UTC")
 	evs := e.bus.of(NameDeskWaitClosed, w.ID)
