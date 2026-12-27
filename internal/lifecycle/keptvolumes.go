@@ -14,11 +14,6 @@ import (
 // onLease tells whether the row's work volume is the one it uses.
 func onLease(row store.Workspace) bool { return row.LeaseID != nil || deref(row.Home) == homeLease }
 
-// leavesVolume tells whether a recreate of the row leaves its work volume behind.
-func (s *Service) leavesVolume(ctx context.Context, row store.Workspace) bool {
-	return !row.Adhoc && onLease(row) && s.PlacesOnNodes(ctx)
-}
-
 // purgeWorkVolume purges the row's work volume, unless it is one that is kept.
 func (s *Service) purgeWorkVolume(ctx context.Context, row store.Workspace) error {
 	if !onLease(row) {

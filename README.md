@@ -470,24 +470,42 @@ not move from one to the other. For that somebody else has to recreate it.
 `qits nodes containers list -o json | jq -r '.[] | select(.reference=="ws-1000400") | .id'`. The volume's name on the node is
 `nodes-<container id>-workspace`, or `VOLUME NAME` in `qits targets work-volumes list`.
 
-**To save some files** within the week, somebody with Docker and root on that node runs this. The files
-are then in `/workspace/old` of the workspace:
+Both ways below need somebody with Docker and root on that node. The variables are gone in a new shell: set `OLD`,
+`NEW` and `IMAGE` again there. The checks before each `docker run` are part of it, as Docker makes an empty volume for a
+name that it does not know.
+
+**To save some files** within the week. They are then in `/workspace/old` of the workspace, which has a directory:
 
 ```bash
-OLD=nodes-<old container id>-workspace
-IMAGE=$(docker inspect -f '{{.Config.Image}}' nodes-<new container id>)
-docker run --rm --user 0 --entrypoint cp -v $OLD:/old:ro -v /srv/qits/workspaces/ws-1000400:/new $IMAGE -a /old /new/
+OLD=nodes-<old container id>-workspace   # from a lease: VOLUME NAME of `qits targets work-volumes list`
+IMAGE=$(docker inspect -f '{{.Config.Image}}' nodes-<container id now>)
+docker volume inspect "$OLD" > /dev/null &&
+  docker run --rm --user 0 --entrypoint cp -v "$OLD":/old:ro \
+    --mount type=bind,source=/srv/qits/workspaces/ws-1000400,target=/new "$IMAGE" -a /old /new/
 ```
+
+If it says that the source path does not exist, the workspace got a volume after all. Do not make the directory by hand: a later
+filling would take it for a filled one.
+
+A git worktree among them does not work yet, as it and its repository name each other by the old path. In the
+workspace: `git -C /workspace/old/<repository> worktree repair /workspace/old/<worktree>`, for a submodule's worktree with the
+submodule as the repository.
 
 **To go back to the old state as a whole**, with the work in the directory pushed or saved:
 
 1. Take the workspace out of the toggle's rule, and `qits workspaces recreate 1000400`. It gets an empty volume, and
-   the directory stays for a week. When it runs: `qits workspaces stop 1000400`.
+   the directory stays for a week. When it runs: `qits workspaces stop 1000400`. **From here to step 3 no agent may be
+   sent to the workspace**, by a prompt or a dispatch: that starts it.
 2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
 
    ```bash
-   docker run --rm --user 0 --entrypoint bash -v $OLD:/old:ro -v nodes-<id now>-workspace:/new $IMAGE \
-     -c 'find /new -mindepth 1 -delete && cp -a /old/. /new/'
+   OLD=nodes-<old container id>-workspace   # from a lease: VOLUME NAME of `qits targets work-volumes list`
+   NEW=nodes-<container id now>-workspace
+   IMAGE=$(docker inspect -f '{{.Config.Image}}' "${NEW%-workspace}")
+   # This empties NEW. With NEW the same as OLD it would delete the old work.
+   [ "$OLD" != "$NEW" ] && docker volume inspect "$OLD" "$NEW" > /dev/null &&
+     docker run --rm --user 0 --entrypoint bash -v "$OLD":/old:ro -v "$NEW":/new "$IMAGE" \
+       -c 'find /new -mindepth 1 -delete && cp -a /old/. /new/'
    ```
 3. `qits workspaces start 1000400`: a stopped container keeps its volume.
 
