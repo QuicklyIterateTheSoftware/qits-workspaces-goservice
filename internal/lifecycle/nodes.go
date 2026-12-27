@@ -218,11 +218,16 @@ func (s *Service) onNodes(ctx context.Context, row store.Workspace) (bool, error
 // PlacesOnNodes tells whether a new workspace is placed through nodes-control now: placement_node
 // lists a node. The agent scheduler then does not hold a new workspace back for the slots of qits-system.
 func (s *Service) PlacesOnNodes(ctx context.Context) bool {
+	yes, err := s.placesOnNodes(ctx)
+	return err == nil && yes
+}
+
+func (s *Service) placesOnNodes(ctx context.Context) (bool, error) {
 	if s.Containers == nil {
-		return false
+		return false, nil
 	}
 	listed, err := s.q.ListPlacementNodes(ctx)
-	return err == nil && len(listed) > 0
+	return len(listed) > 0, err
 }
 
 // placedOnNodes: the row names a container that nodes-control took.

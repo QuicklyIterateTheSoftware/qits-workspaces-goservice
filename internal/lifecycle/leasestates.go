@@ -261,7 +261,7 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		}
 	}
 	if a.purge {
-		s.purgeQuietly(ctx, row.ID)
+		s.purgeQuietly(ctx, row)
 	}
 	if a.oomRise > 0 {
 		s.tellOOMRise(ctx, row, l, a.oomRise)
@@ -590,13 +590,13 @@ type heldToken struct {
 	since time.Time
 }
 
-// deadStartGrace is longer than a start of another process needs on one node, also one that fills its
-// workspace first (qits-5400).
-func (s *Service) deadStartGrace() time.Duration {
-	if s.Settings.FillFromMirror {
-		return max(s.Settings.LeaselessGrace, s.Settings.FillTimeout+s.Settings.PrepareTimeout)
+// deadStartGrace is grace, or longer for a row whose workspace is being filled (qits-5400): that is what a
+// start of another process needs on one node.
+func (s *Service) deadStartGrace(ctx context.Context, rowID int64, grace time.Duration) time.Duration {
+	if filling, err := s.q.IsWorkspaceBeingFilled(ctx, rowID); err != nil || filling {
+		return max(grace, s.Settings.FillTimeout+s.Settings.PrepareTimeout)
 	}
-	return s.Settings.LeaselessGrace
+	return grace
 }
 
 // endDeadStarts ends the starts that died between their token and their lease,
@@ -623,7 +623,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 			held = heldToken{id: id, since: now}
 		}
 		seen[row.ID] = held
-		if now.Before(held.since.Add(grace)) {
+		if now.Before(held.since.Add(grace)) || now.Before(held.since.Add(s.deadStartGrace(ctx, row.ID, grace))) {
 			continue
 		}
 		why := deref(row.RuntimeError)
@@ -665,9 +665,9 @@ func javaDuration(d time.Duration) string {
 	return out
 }
 
-func (s *Service) purgeQuietly(ctx context.Context, rowID int64) {
-	if _, _, err := s.Leases.PurgeWorkVolume(ctx, workKey(rowID)); err != nil {
-		s.log().Warn("could not purge the work volume of a resolved workspace", "volume", workKey(rowID), "workspace", rowID, "error", err)
+func (s *Service) purgeQuietly(ctx context.Context, row store.Workspace) {
+	if err := s.purgeWorkVolume(ctx, row); err != nil {
+		s.log().Warn("could not purge the work volume of a resolved workspace", "volume", workKey(row.ID), "workspace", row.ID, "error", err)
 	}
 }
 

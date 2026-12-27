@@ -12,6 +12,7 @@ require (
 	go.opentelemetry.io/otel v1.46.0
 	go.opentelemetry.io/otel/metric v1.46.0
 	go.opentelemetry.io/otel/sdk/log v0.22.0
+	go.opentelemetry.io/otel/trace v1.46.0
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
 	qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940
@@ -22,6 +23,7 @@ require (
 	qits.wohlben.eu/qits-release-golden-masters v0.20261226.235821
 	qits.wohlben.eu/qits-system-golden-masters v0.20261226.165930
 	qits.wohlben.eu/qits-system-golib v0.20261226.221115
+	qits.wohlben.eu/qits-toggles-golden-masters v0.20261226.230759
 	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261226.181428
 )
 
@@ -53,7 +55,6 @@ require (
 	go.opentelemetry.io/otel/log v0.22.0 // indirect
 	go.opentelemetry.io/otel/sdk v1.46.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.46.0 // indirect
-	go.opentelemetry.io/otel/trace v1.46.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect

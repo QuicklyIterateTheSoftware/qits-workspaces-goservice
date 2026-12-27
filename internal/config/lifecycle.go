@@ -113,12 +113,6 @@ type Lifecycle struct {
 	// PrepareTimeout bounds the container that makes the shared volumes ready before a start
 	// (QITS_WORKSPACES_PREPARE_TIMEOUT, 2m).
 	PrepareTimeout time.Duration
-	// FillFromMirror gives a new placement a directory of its node, filled from the node's git mirror,
-	// instead of a volume its daemon clones into (QITS_WORKSPACES_FILL_FROM_MIRROR, default false,
-	// qits-5400). It needs the mirror at /srv/qits, a nodes-control and node agents that mount
-	// directories, and a workspace image whose daemon knows the layout. Off, workspaces that have a
-	// directory keep it.
-	FillFromMirror bool
 	// FillMemoryMb and FillTimeout bound the filling container (QITS_WORKSPACES_FILL_MEMORY_MB, 1024;
 	// QITS_WORKSPACES_FILL_TIMEOUT, 8m: the filling waits up to 4 for its lock, and the renaming before it 1).
 	// Below the 10 minutes after which the container watch gives a container up that no row names.
@@ -222,9 +216,6 @@ func loadLifecycle() (Lifecycle, error) {
 		return l, err
 	}
 	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
-		return l, err
-	}
-	if l.FillFromMirror, err = onOff("QITS_WORKSPACES_FILL_FROM_MIRROR", "false"); err != nil {
 		return l, err
 	}
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {

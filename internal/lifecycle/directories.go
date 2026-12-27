@@ -19,13 +19,13 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// The directories of the workspaces (qits-5400). With QITS_WORKSPACES_FILL_FROM_MIRROR a new placement
+// The directories of the workspaces (qits-5400). With the toggle FillToggle a new placement
 // gets no volume at /workspace, but a directory of its node that a filling container linked from the
 // node's git mirror before: every project's wrapper with its submodules. nodes-control never deletes a
 // directory, so the table workspace_directory says which there are:
 //
 //	filled    its row is written first; a container has it once used_at is set
-//	stop      keeps it, and the next start needs neither the mirror nor the setting
+//	stop      keeps it, and the next start needs neither the mirror nor the toggle
 //	ended     by recreate, delete-container and the end of the workspace: renamed, deleted after a week
 //
 // A row placed with a volume before keeps that until it ends.
@@ -59,7 +59,7 @@ type workspaceDirectory struct {
 }
 
 // directoryFor is the row's directory, nil when it has a volume: it was placed with one before, the
-// setting is off, or its repository is no project's wrapper, and those are all that is linked. A
+// toggle is off, or its repository is no project's wrapper, and those are all that is linked. A
 // directory that was in use pins the row to its node.
 func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo RepositoryWithProject) (*workspaceDirectory, error) {
 	used, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID)
@@ -70,7 +70,8 @@ func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo R
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	if row.Node != nil || !s.Settings.FillFromMirror || s.FillProjects == nil {
+	// The toggle comes before the projects: with it off, a start does not depend on them.
+	if row.Node != nil || s.FillProjects == nil || s.FillFromMirror == nil || !s.FillFromMirror(ctx, row.ID) {
 		return nil, nil
 	}
 	projects, err := s.FillProjects(ctx)
@@ -130,9 +131,6 @@ func (s *Service) whyNotFilled(room measured, node nodescontrol.Node) *nodescont
 // isFilled tells whether the row's next start fills a directory. What cannot be read counts as no: the
 // start finds out itself, and says so.
 func (s *Service) isFilled(ctx context.Context, row store.Workspace) bool {
-	if !s.Settings.FillFromMirror {
-		return false
-	}
 	repo, err := s.requireRepositoryWithProject(ctx, row.Repository().Key())
 	if err != nil {
 		return false
@@ -244,11 +242,13 @@ func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID in
 func endedStamp(at time.Time) string { return at.Format("20060102T150405.000000Z") }
 
 // SweepDirectories renames the directories that have ended and deletes those that ended a week ago, with
-// one container per node. A node that is away is asked again on the next pass.
+// one container per node. A node that is away is asked again on the next pass. The work volumes that were
+// left behind go with them.
 func (s *Service) SweepDirectories(ctx context.Context) {
 	if s.Containers == nil || ctx.Err() != nil {
 		return
 	}
+	s.sweepKeptVolumes(ctx)
 	now := s.now().UTC()
 	if err := s.q.EndAbandonedWorkspaceDirectories(ctx, store.EndAbandonedWorkspaceDirectoriesParams{At: now, Stamp: endedStamp(now)}); err != nil {
 		s.log().Warn("could not end the directories of workspaces that are over", "error", err)
