@@ -111,25 +111,29 @@ type AgentDto struct {
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
 	// message is not held or no reason is known.
-	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
-	LastActivityAt    *time.Time  `json:"lastActivityAt"`
-	CreatedAt         Instant     `json:"createdAt"`
-	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
-	RemovedAt         *time.Time  `json:"removedAt"`
-	StartRefusal      *string     `json:"startRefusal"`
-	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
-	Waits             []WaitView  `json:"waits"`
-	Attention         *Attention  `json:"attention"`
-	BlockedAt         *time.Time  `json:"blockedAt"`
-	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
-	Phase             *AgentPhase `json:"phase"`
-	PhaseSince        *time.Time  `json:"phaseSince"`
-	PhaseDetail       *string     `json:"phaseDetail"`
-	Slot              AgentSlot   `json:"slot"`
-	Kind              AgentKind   `json:"kind,omitzero"`
-	Name              string      `json:"name,omitempty"`
-	ProjectSlug       string      `json:"projectSlug,omitempty"`
-	Surface           string      `json:"surface,omitempty"`
+	MessageHeldReason string `json:"messageHeldReason,omitempty"`
+	// Since when a goal is due for an agent that leads its own items: the platform's message that
+	// names the items to start a subagent for. It is built once the agent is idle, and is not
+	// sent when nothing is to be named then. Left out when none is due.
+	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
+	LastActivityAt *time.Time  `json:"lastActivityAt"`
+	CreatedAt      Instant     `json:"createdAt"`
+	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
+	RemovedAt      *time.Time  `json:"removedAt"`
+	StartRefusal   *string     `json:"startRefusal"`
+	StartRefusedAt *time.Time  `json:"startRefusedAt"`
+	Waits          []WaitView  `json:"waits"`
+	Attention      *Attention  `json:"attention"`
+	BlockedAt      *time.Time  `json:"blockedAt"`
+	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
+	Phase          *AgentPhase `json:"phase"`
+	PhaseSince     *time.Time  `json:"phaseSince"`
+	PhaseDetail    *string     `json:"phaseDetail"`
+	Slot           AgentSlot   `json:"slot"`
+	Kind           AgentKind   `json:"kind,omitzero"`
+	Name           string      `json:"name,omitempty"`
+	ProjectSlug    string      `json:"projectSlug,omitempty"`
+	Surface        string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -189,25 +193,29 @@ type AdhocAgentDto struct {
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
 	// message is not held or no reason is known.
-	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
-	LastActivityAt    *time.Time  `json:"lastActivityAt"`
-	CreatedAt         Instant     `json:"createdAt"`
-	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
-	RemovedAt         *time.Time  `json:"removedAt"`
-	StartRefusal      *string     `json:"startRefusal"`
-	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
-	Waits             []WaitView  `json:"waits"`
-	Attention         *Attention  `json:"attention"`
-	BlockedAt         *time.Time  `json:"blockedAt"`
-	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
-	Phase             *AgentPhase `json:"phase"`
-	PhaseSince        *time.Time  `json:"phaseSince"`
-	PhaseDetail       *string     `json:"phaseDetail"`
-	Slot              AgentSlot   `json:"slot"`
-	Kind              AgentKind   `json:"kind,omitzero"`
-	Name              string      `json:"name,omitempty"`
-	ProjectSlug       string      `json:"projectSlug,omitempty"`
-	Surface           string      `json:"surface,omitempty"`
+	MessageHeldReason string `json:"messageHeldReason,omitempty"`
+	// Since when a goal is due for an agent that leads its own items: the platform's message that
+	// names the items to start a subagent for. It is built once the agent is idle, and is not
+	// sent when nothing is to be named then. Left out when none is due.
+	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
+	LastActivityAt *time.Time  `json:"lastActivityAt"`
+	CreatedAt      Instant     `json:"createdAt"`
+	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
+	RemovedAt      *time.Time  `json:"removedAt"`
+	StartRefusal   *string     `json:"startRefusal"`
+	StartRefusedAt *time.Time  `json:"startRefusedAt"`
+	Waits          []WaitView  `json:"waits"`
+	Attention      *Attention  `json:"attention"`
+	BlockedAt      *time.Time  `json:"blockedAt"`
+	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
+	Phase          *AgentPhase `json:"phase"`
+	PhaseSince     *time.Time  `json:"phaseSince"`
+	PhaseDetail    *string     `json:"phaseDetail"`
+	Slot           AgentSlot   `json:"slot"`
+	Kind           AgentKind   `json:"kind,omitzero"`
+	Name           string      `json:"name,omitempty"`
+	ProjectSlug    string      `json:"projectSlug,omitempty"`
+	Surface        string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -1791,25 +1799,29 @@ type RenewedToken struct {
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
 	// message is not held or no reason is known.
-	MessageHeldReason string      `json:"messageHeldReason,omitempty"`
-	LastActivityAt    *time.Time  `json:"lastActivityAt"`
-	CreatedAt         Instant     `json:"createdAt"`
-	ObsoleteAt        *time.Time  `json:"obsoleteAt"`
-	RemovedAt         *time.Time  `json:"removedAt"`
-	StartRefusal      *string     `json:"startRefusal"`
-	StartRefusedAt    *time.Time  `json:"startRefusedAt"`
-	Waits             []WaitView  `json:"waits"`
-	Attention         *Attention  `json:"attention"`
-	BlockedAt         *time.Time  `json:"blockedAt"`
-	DeskAskedAt       *time.Time  `json:"deskAskedAt"`
-	Phase             *AgentPhase `json:"phase"`
-	PhaseSince        *time.Time  `json:"phaseSince"`
-	PhaseDetail       *string     `json:"phaseDetail"`
-	Slot              AgentSlot   `json:"slot"`
-	Kind              AgentKind   `json:"kind,omitzero"`
-	Name              string      `json:"name,omitempty"`
-	ProjectSlug       string      `json:"projectSlug,omitempty"`
-	Surface           string      `json:"surface,omitempty"`
+	MessageHeldReason string `json:"messageHeldReason,omitempty"`
+	// Since when a goal is due for an agent that leads its own items: the platform's message that
+	// names the items to start a subagent for. It is built once the agent is idle, and is not
+	// sent when nothing is to be named then. Left out when none is due.
+	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
+	LastActivityAt *time.Time  `json:"lastActivityAt"`
+	CreatedAt      Instant     `json:"createdAt"`
+	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
+	RemovedAt      *time.Time  `json:"removedAt"`
+	StartRefusal   *string     `json:"startRefusal"`
+	StartRefusedAt *time.Time  `json:"startRefusedAt"`
+	Waits          []WaitView  `json:"waits"`
+	Attention      *Attention  `json:"attention"`
+	BlockedAt      *time.Time  `json:"blockedAt"`
+	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
+	Phase          *AgentPhase `json:"phase"`
+	PhaseSince     *time.Time  `json:"phaseSince"`
+	PhaseDetail    *string     `json:"phaseDetail"`
+	Slot           AgentSlot   `json:"slot"`
+	Kind           AgentKind   `json:"kind,omitzero"`
+	Name           string      `json:"name,omitempty"`
+	ProjectSlug    string      `json:"projectSlug,omitempty"`
+	Surface        string      `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.

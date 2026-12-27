@@ -253,12 +253,140 @@
     {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentGoal",
       "table": "agent_goal",
-      "marking": "technical",
-      "reason": "When an agent's next goal is due, and which state of its items it was told of; nobody reads it back.",
+      "marking": "domain",
+      "reason": null,
       "projectionOf": null,
       "knownGap": null,
-      "dtos": [],
-      "operations": []
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "createAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "discardAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/discard",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "dispatchAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agent-dispatches",
+          "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgentDispatchReferences",
+          "method": "GET",
+          "path": "/workspaces/api/agent-dispatches/references",
+          "dto": "Response4",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "renewAgentToken",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "RenewedToken",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "restartAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAgent",
+          "method": "POST",
+          "path": "/workspaces/api/agents/{id}/stop",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment",
