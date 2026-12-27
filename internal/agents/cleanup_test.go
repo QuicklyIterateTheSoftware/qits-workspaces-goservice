@@ -880,7 +880,11 @@ func TestTheDaemonIsToldWhenTheLastAgentOfAWorkspaceGoes(t *testing.T) {
 	}
 	// The sweep says the same, with the check and with the removal.
 	e.cleanupAnswers(`{"clean":true,"delivered":true,"whole":true}`)
+	before := len(e.daemon.callsTo(http.MethodGet, id+"/cleanup-check"))
 	e.pass()
+	if checks := e.daemon.callsTo(http.MethodGet, id+"/cleanup-check")[before:]; len(checks) != 1 || checks[0].query != "whole=true" {
+		t.Fatalf("the sweep checked %+v", checks)
+	}
 	removals := e.daemon.callsTo(http.MethodDelete, id)
 	if e.row(id).State != apigen.AgentStateRemoved.String() || len(removals) != 1 || removals[0].query != "whole=true" {
 		t.Fatalf("the sweep: %s %+v", e.row(id).State, removals)
