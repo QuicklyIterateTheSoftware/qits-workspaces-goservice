@@ -6919,7 +6919,8 @@ func CreateWorker200(body Worker) CreateWorkerAnswer {
 	return CreateWorkerAnswer{apicall.JSON(200, body)}
 }
 
-// CreateWorker400 answers 400. The prompt is too long, or the body cannot be read.
+// CreateWorker400 answers 400. The prompt is too long, workersPerWorkspace is not 1 to 10, or
+// the body cannot be read.
 func CreateWorker400(body APIError) CreateWorkerAnswer {
 	return CreateWorkerAnswer{apicall.JSON(400, body)}
 }
