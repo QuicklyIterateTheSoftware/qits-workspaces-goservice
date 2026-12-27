@@ -230,7 +230,7 @@ func TestTheEventsQits3226FoundUncataloguedAreAdmitted(t *testing.T) {
 	cAdmitted(t, "EntityCreated", pEx("rootEntityId", "e"), pEx("changedByName", "developer"))
 	cAdmitted(t, "ProcessRunChanged", pEx("runId", "r"), pEx("status", "SUCCEEDED"))
 	cAdmitted(t, "ProcessRunChanged", pEx("dryRun", "true"), cHas("finishedAt"))
-	cAdmitted(t, "ProcessRunStepChanged", pEx("stepId", "build"), pEx("kind", "k"))
+	cRefused(t, "ProcessRunStepChanged", pEx("stepId", "build"), pEx("kind", "k")) // ended with qits-5566
 	cAdmitted(t, "TargetDeleted", pEx("targetName", "w"))
 	cAdmitted(t, "TargetDeleted", pEx("targetId", "t"))
 	cAdmitted(t, "ApplicationRollbackRequested", pEx("applicationName", "qits-ci"), cHas("projectId"))
