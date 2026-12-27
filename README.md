@@ -703,18 +703,21 @@ to 10, is how many may share one. Without it 1: each has its own. It is not stor
 full workspace just gets no further worker.
 
 - **Who joins where:** the new worker joins the workspace of the oldest worker that has a free place, else it gets one of
-  its own. Only that needs room. Nobody joins one that failed, that runs without its daemon, or whose workers are all
-  ending. The place is counted under a lock of the workspace and taken with the worker's row, so neither a request sent
+  its own. Only that needs room. Nobody joins one that failed, that runs without its daemon or with one from before
+  capability 15 (which pushes with one worker's token alone), or whose workers are all ending. The daemon of one that is
+  not up yet is not known; it comes with the pinned image. The place is counted under a lock of the workspace and taken with the worker's row, so neither a request sent
   again nor a second instance puts more there than allowed. An ending worker keeps its place until it is ENDED.
 - **Shared:** the base clones, the ports and the memory of one workspace. When its container is killed for memory, all
   of them are interrupted, started again on their sessions, and told of it. Their worktrees are one folder for each item.
   Token, Git refs, items, goals, messages and session are each agent's own. The daemon tries the token of each for
   an item's branch.
 - **The end of one** leaves the others and the workspace. It is held only by what is its own: `worktrees/<item>/` and
-  the branches of the items that it holds, or held last there. Its harness is stopped before its place is free; the files stay.
+  the branches of the items that it holds, or held last there, and any branch checked out in those worktrees. Its harness is stopped before its place is free; the files stay.
 - **The last one** is checked for all of the workspace, also for what the others left, which then goes. Of two that end at
-  once, the second is not removed after a check of its own part, but checked again.
-- A workspace that failed before anybody worked in it, or is gone, is replaced by one for all of its workers.
+  once, also by force, the second is not removed after a check of its own part, but checked again. A worker that was never
+  started there is not checked, so beside such ones alone a worker is checked as the last one.
+- A workspace that failed before anybody worked in it, or is gone, is replaced by one for all of its workers. In one
+  that failed and has the work of another worker, a new one waits, and its `startRefusal` says so.
 - **The way back:** a version before this one discards a workspace with the first worker that ends. So set the number to
   1 and end the workers that share before a rollback.
 

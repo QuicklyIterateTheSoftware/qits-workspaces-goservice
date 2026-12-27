@@ -52,6 +52,12 @@ join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'
 where w.agent_id <> @agent_id and w.ended_at is null
   and (w.workspace_id = @workspace_id::bigint or a.workspace_id = @workspace_id::bigint);
 
+-- name: CountOtherStartedWorkers :one
+-- Those of CountOtherWorkers that were started in the workspace. Only they are checked at their end.
+select count(*) from worker w
+join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'
+where w.agent_id <> @agent_id and w.ended_at is null and a.started_workspace_id = @workspace_id::bigint;
+
 -- name: ListClaimsLeftToWorker :many
 -- Every claim that the worker has or had, but for those of an item that another worker of the workspace holds, or
 -- held after it.

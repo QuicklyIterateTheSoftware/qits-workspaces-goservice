@@ -234,6 +234,11 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		if row != nil {
 			v.Node, v.RuntimeStatus = row.Node, enum.Ptr(apigen.ParseWorkspaceRuntimeStatus, &row.RuntimeStatus)
 			v.Connected = s.daemonLive(row.ID)
+			if a.State == apigen.AgentStateActive.String() && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() &&
+				!mayHoldWorktree(a, row.ID) && s.othersWorkedIn(ctx, a.ID, row.ID) { // see workerSlotFor
+				v.StartRefusal = ptr("Its workspace failed to start" + inBrackets(row.RuntimeError) + ". It holds the work of another worker, so it is not " +
+					"replaced: this worker waits until the other one is started again or has ended.")
+			}
 		}
 	}
 	if state, ok := s.activity.reportedOf(a); ok {
@@ -273,54 +278,67 @@ func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (stor
 	if err != nil || a.State == apigen.AgentStateRemoved.String() {
 		return w, err
 	}
-	if left := s.leftBy(ctx, a); left != "" {
-		if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
+	for {
+		left, ownPart := s.leftBy(ctx, a)
+		if left != "" {
+			if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
+				return w, err
+			}
+			s.log().Warn("a worker is ended by force and leaves work behind", "agent", a.ID, "workspace", deref(idOf(w.WorkspaceID)), "left", left)
+		}
+		var may mayRemove
+		if ownPart {
+			may = s.othersGoOn
+		}
+		// Refused when the others were ended meanwhile: then it answers for the whole workspace.
+		if refused, err := s.removeWorker(ctx, a.ID, "a worker was ended by force", by, may); err != nil || !refused {
 			return w, err
 		}
-		s.log().Warn("a worker is ended by force and leaves work behind", "agent", a.ID, "workspace", deref(idOf(w.WorkspaceID)), "left", left)
 	}
-	return w, s.removeWorker(ctx, a.ID, "a worker was ended by force", by)
 }
 
-// leftBy is what the worktrees of the agent hold that never reached the git host, "" when that is nothing.
-func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
+// leftBy is what the worktrees of the agent hold that never reached the git host, "" when that is nothing. ownPart: only
+// its own was looked at, as others answer for the rest of the workspace.
+func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) (left string, ownPart bool) {
 	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
-		return ""
+		return "", false
 	}
-	shares, err := s.sharesWorkspace(ctx, a.ID, *a.WorkspaceID)
+	shares, err := s.othersAnswer(ctx, s.q, a.ID, *a.WorkspaceID)
 	if err != nil {
-		return "It is not known what it left: " + err.Error() + "."
+		return "It is not known what it left: " + err.Error() + ".", false
 	}
 	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
 	var answer cleanupAnswer
 	if shares {
 		if answer, err = s.checkOwnPart(ctx, a); err != nil {
-			return "It is not known what it left: " + err.Error() + "."
+			return "It is not known what it left: " + err.Error() + ".", true
 		}
 	} else {
 		answer = s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true))
 	}
 	switch {
 	case !answer.found && !answer.unknownAgent:
-		return "It is not known what it left: " + answer.detail + "."
+		return "It is not known what it left: " + answer.detail + ".", shares
 	case answer.found && !answer.check.clean:
-		return describe(answer.check)
+		return describe(answer.check), shares
 	case !answer.check.whole || (shares && answer.check.cut):
-		return "It is not known what it left: " + notWhole(answer) + "."
+		return "It is not known what it left: " + notWhole(answer) + ".", shares
 	default:
-		return ""
+		return "", shares
 	}
 }
 
 // removeWorker is markRemoved, which qits-projects hears as the discard of any agent and takes the open items
-// back. An error when the agent is still there.
-func (s *Service) removeWorker(ctx context.Context, id uuid.UUID, detail, by string) error {
-	s.markRemoved(ctx, id, RemovedDiscarded, false, detail, by)
+// back. An error when the agent is still there, unless may refused.
+func (s *Service) removeWorker(ctx context.Context, id uuid.UUID, detail, by string, may mayRemove) (refused bool, err error) {
+	if s.markRemovedWhen(ctx, id, RemovedDiscarded, false, detail, by, may) {
+		return true, nil
+	}
 	a, err := s.require(ctx, id)
 	if err == nil && a.State != apigen.AgentStateRemoved.String() {
 		err = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "The worker could not be removed. Try again."}
 	}
-	return err
+	return false, err
 }
 
 // changeWorker changes the worker's row, locked.
@@ -375,7 +393,8 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	}
 	now, by := s.now().Truncate(time.Microsecond), deref(w.EndingBy)
 	if w.WorkingAt == nil && a.StartedWorkspaceID == nil {
-		if err := s.removeWorker(ctx, a.ID, "a worker was ended before it ever ran", by); err != nil {
+		// It has nothing to answer for: whoever left the workspace before it was checked for all of it (othersAnswer).
+		if refused, err := s.removeWorker(ctx, a.ID, "a worker was ended before it ever ran", by, neverStarted); err != nil || refused {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -390,7 +409,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		}); err != nil {
 			return err
 		}
-		if err := s.removeWorker(ctx, a.ID, "a worker was ended whose workspace is gone", by); err != nil {
+		if _, err := s.removeWorker(ctx, a.ID, "a worker was ended whose workspace is gone", by, nil); err != nil {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -450,6 +469,11 @@ func (s *Service) besideThePass(id uuid.UUID, do func(ctx context.Context) error
 			s.mu.Lock()
 			delete(s.checking, id)
 			s.mu.Unlock()
+		}()
+		defer func() { // the pass, which recovers for its steps, does not cover this one
+			if r := recover(); r != nil {
+				s.log().Warn("the check of a worker failed", "agent", id, "panic", r)
+			}
 		}()
 		s.warn("workers", do(base))
 	}()

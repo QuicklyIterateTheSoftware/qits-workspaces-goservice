@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const countOtherStartedWorkers = `-- name: CountOtherStartedWorkers :one
+select count(*) from worker w
+join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'
+where w.agent_id <> $1 and w.ended_at is null and a.started_workspace_id = $2::bigint
+`
+
+type CountOtherStartedWorkersParams struct {
+	AgentID     uuid.UUID
+	WorkspaceID int64
+}
+
+// Those of CountOtherWorkers that were started in the workspace. Only they are checked at their end.
+func (q *Queries) CountOtherStartedWorkers(ctx context.Context, arg CountOtherStartedWorkersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherStartedWorkers, arg.AgentID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOtherWorkers = `-- name: CountOtherWorkers :one
 select count(*) from worker w
 join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'

@@ -44,11 +44,18 @@ func (e *env) pair() (first, second string, slot int64) {
 		e.t.Fatalf("the second is in %d, the first in %d", other, slot)
 	}
 	e.up(slot)
+	e.connected(slot, 15)
 	e.pass()
 	e.turnOver(a.ID)
 	e.turnOver(b.ID)
 	e.pass()
 	return a.ID, b.ID, slot
+}
+
+// connected is a daemon's hello, of one that can have several workers unless its capability is an older one.
+func (e *env) connected(slot int64, capability int) {
+	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, CapabilityVersion: capability})
+	e.idle()
 }
 
 func (e *env) assign(held map[string][]agents.WorkItem) {
@@ -339,6 +346,7 @@ func TestWorkersMoveTogetherFromAWorkspaceThatNeverCameUp(t *testing.T) {
 func TestAFailedWorkspaceWithWorkInItStaysForItsWorker(t *testing.T) {
 	e := newWorkers(t)
 	first, slot := e.atWork()
+	e.connected(slot, 15)
 	second := e.shared(2)
 	if e.sharedSlot(second.ID) != slot {
 		t.Fatal("it did not join")
@@ -353,17 +361,25 @@ func TestAFailedWorkspaceWithWorkInItStaysForItsWorker(t *testing.T) {
 	if e.discarded(slot) || e.sharedSlot(first.ID) != slot || e.sharedSlot(second.ID) != slot {
 		t.Fatalf("discarded %v: %+v\n%+v", e.discarded(slot), e.worker(first.ID), e.worker(second.ID))
 	}
+	if why := deref(e.worker(second.ID).StartRefusal); !strings.Contains(why, "no result") || !strings.Contains(why, "another worker") {
+		t.Errorf("it waits because %q", why)
+	}
+	if why := deref(e.worker(first.ID).StartRefusal); strings.Contains(why, "another worker") {
+		t.Errorf("the one whose work it is waits because %q", why)
+	}
 }
 
 func TestAWorkspaceThatNobodyMayJoin(t *testing.T) {
 	for name, change := range map[string]func(e *env, id string, slot int64){
-		"its only worker ends": func(e *env, id string, _ int64) { e.endWorker(id, false) },
-		"it failed":            func(e *env, _ string, slot int64) { e.daemon.setLive(slot, false); e.fails(slot, "no result") },
-		"its node is away":     func(e *env, _ string, slot int64) { e.daemon.setLive(slot, false) },
+		"its only worker ends":  func(e *env, id string, _ int64) { e.endWorker(id, false) },
+		"it failed":             func(e *env, _ string, slot int64) { e.daemon.setLive(slot, false); e.fails(slot, "no result") },
+		"its daemon is too old": func(e *env, _ string, slot int64) { e.connected(slot, 14) },
+		"its node is away":      func(e *env, _ string, slot int64) { e.daemon.setLive(slot, false) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newWorkers(t)
 			w, slot := e.atWork()
+			e.connected(slot, 15)
 			change(e, w.ID, slot)
 			if next := e.shared(2); e.sharedSlot(next.ID) == slot {
 				t.Fatal("it was joined")
@@ -506,5 +522,143 @@ func TestWorkersThatShareHaveTheirOwnGoalsAndRefs(t *testing.T) {
 		if refs := deref(e.row(id).GitRefs); !strings.Contains(refs, items[0]) || strings.Contains(refs, items[1]) {
 			t.Errorf("%s may push %s", id, refs)
 		}
+	}
+}
+
+// neighbour is a worker at work, and one beside it that does not come to its start. A check of the workspace finds inTheBase.
+func (e *env) neighbour() (first, second string, slot int64) {
+	e.t.Helper()
+	w, slot := e.atWork()
+	e.connected(slot, 15)
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		switch {
+		case strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck):
+			return answer(200, inTheBase), nil
+		case c.method == http.MethodPost && c.body["agentId"] != nil && c.body["agentId"] != w.ID:
+			return nil, daemonhost.ErrNoTunnel
+		}
+		return nil, nil
+	})
+	second = e.shared(2).ID
+	e.pass()
+	if e.sharedSlot(second) != slot || e.row(second).StartedWorkspaceID != nil {
+		e.t.Fatalf("it was started: %v", e.row(second).StartedWorkspaceID)
+	}
+	return w.ID, second, slot
+}
+
+const inTheBase = `{"clean":false,"whole":true,"dirty":["/workspace/base"],"unpushed":[{"repository":"/workspace/base","branch":"fix-foo","commits":1}]}`
+
+// The one that never ran goes unchecked, and the workspace with it, so the other one answers for all of it.
+func TestAWorkerBesideOneThatNeverRanAnswersForTheWorkspace(t *testing.T) {
+	t.Run("ended", func(t *testing.T) {
+		e := newWorkers(t)
+		first, second, slot := e.neighbour()
+		e.endWorker(first, false)
+		e.pass()
+		e.turnOver(first)
+		e.pass()
+		if e.row(second).StartedWorkspaceID != nil {
+			t.Fatal("the second was started")
+		}
+		if got := e.worker(first); got.State != apigen.WorkerStateEnding || e.discarded(slot) || !strings.Contains(e.lastTold(), "fix-foo") {
+			t.Fatalf("%+v, told %q", got, e.lastTold())
+		}
+	})
+	t.Run("forced", func(t *testing.T) {
+		e := newWorkers(t)
+		first, second, slot := e.neighbour()
+		if got := e.endWorker(first, true); !strings.Contains(deref(got.LeftOver), "/workspace/base") || !strings.Contains(deref(got.LeftOver), "fix-foo") {
+			t.Fatalf("%q", deref(got.LeftOver))
+		}
+		e.endWorker(second, false)
+		e.pass()
+		e.pass()
+		if !e.workerGone(second, slot) {
+			t.Fatalf("%+v", e.worker(second))
+		}
+	})
+}
+
+// Each is looked at while the other is still there. One of them has to say what is nobody's.
+func TestOfTwoForcedAtOnceOneNamesWhatIsLeft(t *testing.T) {
+	for name, force := range map[string]bool{"both by force": true, "one of them not": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newWorkers(t)
+			first, second, slot := e.pair()
+			if !force { // it has handed over, and is checked when its turn ends
+				e.endWorker(second, false)
+				e.pass()
+				e.frame(slot, second, "BUSY", "UserPromptSubmit", ptr(false))
+			}
+			asked, release := e.slowCheck(`{"clean":false,"whole":true,"dirty":["/workspace/base"]}`)
+			var both sync.WaitGroup
+			both.Go(func() { e.endWorker(first, true) })
+			if force {
+				both.Go(func() { e.endWorker(second, true) })
+			} else {
+				e.sendFrame(slot, second, "IDLE", "Stop", true)
+			}
+			for range 2 {
+				select {
+				case <-asked:
+				case <-time.After(10 * time.Second):
+					t.Fatal("they are not looked at at once")
+				}
+			}
+			release()
+			both.Wait()
+			e.pass()
+			e.soon()
+			said := deref(e.worker(first).LeftOver) + deref(e.worker(second).LeftOver)
+			if !force && e.worker(second).State != apigen.WorkerStateEnded {
+				said += e.lastTold()
+			}
+			if strings.Count(said, "/workspace/base") != 1 {
+				t.Fatalf("it was said %q, the workspace is discarded: %v", said, e.discarded(slot))
+			}
+		})
+	}
+}
+
+// The daemon names the commits by the base clone and the branch, and by the worktree.
+func TestAWorkerIsHeldByAnyBranchInTheWorktreeOfItsItem(t *testing.T) {
+	e := newWorkers(t)
+	first, second, _ := e.pair()
+	e.assign(map[string][]agents.WorkItem{first: {item("qits-1", "IMPLEMENTING")}, second: {item("qits-2", "IMPLEMENTING")}})
+	e.checkSays(`{"clean":false,"whole":true,"unpushed":[
+		{"repository":"/workspace/base","branch":"fix-foo","commits":1,"worktree":"/workspace/base/worktrees/qits-1/qits-qits"},
+		{"repository":"/workspace/base","branch":"fix-bar","commits":1,"worktree":"/workspace/base/worktrees/qits-2/qits-qits"}]}`)
+	e.endWorker(first, false)
+	e.pass()
+	e.turnOver(first)
+	e.pass()
+	if got := e.worker(first); got.State != apigen.WorkerStateEnding || !strings.Contains(e.lastTold(), "/worktrees/qits-1/qits-qits on fix-foo") || strings.Contains(e.lastTold(), "fix-bar") {
+		t.Fatalf("%+v, told %q", got, e.lastTold())
+	}
+}
+
+// Outside of the pass nothing else recovers.
+func TestAPanicWhileAHarnessIsStoppedIsCaught(t *testing.T) {
+	e := newWorkers(t)
+	first, second, slot := e.pair()
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		if c.method == http.MethodDelete {
+			panic("no answer like that")
+		}
+		return nil, nil
+	})
+	e.endWorker(first, true)
+	e.pass()
+	e.pass()
+	if got := e.worker(first); got.State != apigen.WorkerStateEnding || e.removals(first) != 1 {
+		t.Fatalf("%+v, asked %d times", got, e.removals(first))
+	}
+	e.daemon.on(nil)
+	e.later(2 * time.Minute)
+	e.pass()
+	e.pass()
+	if got := e.worker(first); got.State != apigen.WorkerStateEnded || e.discarded(slot) || e.row(second).State != "ACTIVE" {
+		t.Fatalf("%+v", got)
 	}
 }

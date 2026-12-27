@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -33,8 +34,10 @@ func (s *Service) joinWorkspace(ctx context.Context, perWorkspace int, insert fu
 		if err != nil {
 			return false, err
 		}
-		// One that runs without its daemon is on a node that is away, for all that is known.
-		if row == nil || (row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && !s.daemonLive(id)) {
+		// One that runs without its daemon is on a node that is away, for all that is known. A daemon that is too old
+		// pushes with the token of one worker alone. One that is still to come is of the image that is pinned here.
+		if live := s.daemonLive(id); row == nil || (live && !s.daemonSeen(id).shares) ||
+			(!live && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()) {
 			continue
 		}
 		joined := false
@@ -84,13 +87,25 @@ func (s *Service) houseWorkers(ctx context.Context) error {
 	return nil
 }
 
-// sharesWorkspace tells whether other workers go on in the workspace without this one.
+// sharesWorkspace tells whether other workers go on in the workspace without this one, so that it stays.
 func (s *Service) sharesWorkspace(ctx context.Context, id uuid.UUID, rowID int64) (bool, error) {
 	n, err := s.q.CountOtherWorkers(ctx, store.CountOtherWorkersParams{AgentID: id, WorkspaceID: rowID})
 	return n > 0, err
 }
 
-// othersGoOn is sharesWorkspace for the removal of a worker that was checked for its own part alone. Of two that leave
+// othersAnswer tells whether another worker will answer for what is nobody's in the workspace: at its end that is checked
+// as a whole. One that was never started there is not checked, and the workspace can go with it, so it does not count.
+func (s *Service) othersAnswer(ctx context.Context, q *store.Queries, id uuid.UUID, rowID int64) (bool, error) {
+	n, err := q.CountOtherStartedWorkers(ctx, store.CountOtherStartedWorkersParams{AgentID: id, WorkspaceID: rowID})
+	return n > 0, err
+}
+
+// neverStarted holds for the removal of a worker that was not checked, as there was nothing to check.
+func neverStarted(_ context.Context, _ *store.Queries, a store.AgentWorktree) (bool, error) {
+	return a.StartedWorkspaceID == nil, nil
+}
+
+// othersGoOn is othersAnswer for the removal of a worker that was checked for its own part alone. Of two that leave
 // at once the second waits for the lock, and is not removed: it is the last one then, and answers for the whole workspace.
 func (s *Service) othersGoOn(ctx context.Context, q *store.Queries, a store.AgentWorktree) (bool, error) {
 	if a.WorkspaceID == nil {
@@ -99,8 +114,7 @@ func (s *Service) othersGoOn(ctx context.Context, q *store.Queries, a store.Agen
 	if _, err := q.LockWorkspace(ctx, *a.WorkspaceID); err != nil {
 		return false, err
 	}
-	n, err := q.CountOtherWorkers(ctx, store.CountOtherWorkersParams{AgentID: a.ID, WorkspaceID: *a.WorkspaceID})
-	return n > 0, err
+	return s.othersAnswer(ctx, q, a.ID, *a.WorkspaceID)
 }
 
 // othersWorkedIn: another live agent may have work in the workspace. Also when that cannot be read.
@@ -121,7 +135,12 @@ func (s *Service) checkOwnPart(ctx context.Context, a store.AgentWorktree) (clea
 	answer.shared = true
 	c := &answer.check
 	c.dirty = slices.DeleteFunc(c.dirty, func(entry string) bool { return !ofItems(claims, entry, nil) })
-	c.unpushed = slices.DeleteFunc(c.unpushed, func(l leftover) bool { return !ofItems(claims, l.repository, l.branch) })
+	c.unpushed = slices.DeleteFunc(c.unpushed, func(l leftover) bool {
+		return !ofItems(claims, l.repository, l.branch) && !ofItems(claims, l.worktree, nil)
+	})
+	for i, l := range c.unpushed { // it knows the commits by where it made them, not by the base clone
+		c.unpushed[i].repository = cmp.Or(l.worktree, l.repository)
+	}
 	if answer.found && c.whole {
 		c.clean = len(c.dirty)+len(c.unpushed) == 0
 	}
@@ -129,8 +148,8 @@ func (s *Service) checkOwnPart(ctx context.Context, a store.AgentWorktree) (clea
 }
 
 // ofItems tells whether what a check found at path, on branch, belongs to an item of the claims: `qits worktree` puts
-// its worktrees below worktrees/<item>/, and its branches are those that the claim lets the agent push. A commit of a
-// worktree's branch is named by the clone that the worktree is of.
+// its worktrees below worktrees/<item>/, and its branches are those that the claim lets the agent push. The
+// commits of a worktree's branch are named by the clone that the worktree is of, and by the worktree.
 func ofItems(claims []store.StandingAgentClaim, path string, branch *string) bool {
 	return slices.ContainsFunc(claims, func(c store.StandingAgentClaim) bool {
 		if strings.Contains(path, "/worktrees/"+c.QualifiedID+"/") {
@@ -160,6 +179,9 @@ func (s *Service) closeRemoved(ctx context.Context, w store.Worker, a store.Agen
 	}
 	s.mu.Lock()
 	pauses := s.leaving[a.ID].After(s.now())
+	if !pauses {
+		s.leaving[a.ID] = s.now().Add(workerCheckPause) // before it is known to fail: it may panic
+	}
 	s.mu.Unlock()
 	if !pauses {
 		s.besideThePass(a.ID, func(ctx context.Context) error { return s.closeWorker(ctx, w) })
@@ -181,4 +203,11 @@ func (s *Service) stopLeaving(ctx context.Context, a store.AgentWorktree, w stor
 	s.leaving[a.ID] = s.now().Add(workerCheckPause)
 	s.mu.Unlock()
 	return "Its harness may still run in the workspace that it shares: the daemon's answer to its removal was " + string(o) + "."
+}
+
+func inBrackets(why *string) string {
+	if nonBlank(why) == nil {
+		return ""
+	}
+	return " (" + *why + ")"
 }

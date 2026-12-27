@@ -315,6 +315,7 @@ type leftover struct {
 	repository string
 	branch     *string
 	commits    int
+	worktree   string // that has the branch checked out, "" when the daemon names none
 }
 
 type cleanupAnswer struct {
@@ -392,6 +393,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 		Repository string  `json:"repository"`
 		Branch     *string `json:"branch"`
 		Commits    *int    `json:"commits"`
+		Worktree   string  `json:"worktree"`
 	}
 	var raw struct {
 		Clean     *bool    `json:"clean"`
@@ -428,7 +430,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 			if e == nil {
 				continue
 			}
-			l := leftover{repository: cut(e.Repository, 500)}
+			l := leftover{repository: cut(e.Repository, 500), worktree: cut(e.Worktree, 500)}
 			if e.Branch != nil {
 				l.branch = ptr(cut(*e.Branch, 500))
 			}

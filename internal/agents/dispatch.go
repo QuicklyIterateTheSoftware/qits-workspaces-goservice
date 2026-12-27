@@ -932,7 +932,7 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 		if !force {
 			if isWorker(a) {
 				var err error
-				if shares, err = s.sharesWorkspace(ctx, a.ID, *a.WorkspaceID); err != nil {
+				if shares, err = s.othersAnswer(ctx, s.q, a.ID, *a.WorkspaceID); err != nil {
 					return cleanupAnswer{}, err
 				}
 			}
@@ -1023,9 +1023,12 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	s.markRemovedWhen(ctx, id, reason, harnessStopped, detail, by, nil)
 }
 
-// markRemovedWhen is markRemoved, but nothing happens when may, asked in its transaction, says no.
+// mayRemove is asked in the transaction of a removal, with the agent's row locked.
+type mayRemove func(ctx context.Context, q *store.Queries, a store.AgentWorktree) (bool, error)
+
+// markRemovedWhen is markRemoved, but nothing happens when may says no: refused.
 func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason string, harnessStopped bool, detail, by string,
-	may func(context.Context, *store.Queries, store.AgentWorktree) (bool, error)) {
+	may mayRemove) (refused bool) {
 	var event *Removed
 	var repository, work string
 	var token string
@@ -1083,7 +1086,7 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	})
 	if stays {
 		s.warn("remove", err)
-		return
+		return err == nil
 	}
 	s.mu.Lock()
 	delete(s.started, id)
@@ -1100,10 +1103,10 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	s.mu.Unlock()
 	if err != nil {
 		s.log().Warn("could not remove an agent", "agent", id, "error", err)
-		return
+		return false
 	}
 	if event == nil {
-		return
+		return false
 	}
 	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
 	if worker { // its items go back by the event, so a later pass repeats it until it is out
@@ -1119,6 +1122,7 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	if relay {
 		s.relayEnded(ctx, work, causeRemoved, sessionID, s.now())
 	}
+	return false
 }
 
 // workTokenKind is the kind of a dispatched or an ad-hoc agent's token.
