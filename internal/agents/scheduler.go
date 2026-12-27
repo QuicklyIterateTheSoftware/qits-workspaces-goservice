@@ -267,7 +267,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 				}
 			} else if isStanding(row) {
 				for _, o := range live {
-					if o.ID != row.ID {
+					if o.ID != row.ID && !(isWorker(row) && isWorker(o)) { // workerSlotFor names the workspace, shared or not
 						return nil
 					}
 				}

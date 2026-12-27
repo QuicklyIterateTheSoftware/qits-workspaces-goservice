@@ -12,14 +12,54 @@ import (
 	"github.com/google/uuid"
 )
 
-const countWorkersWithoutRoom = `-- name: CountWorkersWithoutRoom :one
+const countOtherStartedWorkers = `-- name: CountOtherStartedWorkers :one
 select count(*) from worker w
+join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'
+where w.agent_id <> $1 and w.ended_at is null and a.started_workspace_id = $2::bigint
+`
+
+type CountOtherStartedWorkersParams struct {
+	AgentID     uuid.UUID
+	WorkspaceID int64
+}
+
+// Those of CountOtherWorkers that were started in the workspace. Only they are checked at their end.
+func (q *Queries) CountOtherStartedWorkers(ctx context.Context, arg CountOtherStartedWorkersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherStartedWorkers, arg.AgentID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOtherWorkers = `-- name: CountOtherWorkers :one
+select count(*) from worker w
+join agent_worktree a on a.id = w.agent_id and a.state <> 'REMOVED'
+where w.agent_id <> $1 and w.ended_at is null
+  and (w.workspace_id = $2::bigint or a.workspace_id = $2::bigint)
+`
+
+type CountOtherWorkersParams struct {
+	AgentID     uuid.UUID
+	WorkspaceID int64
+}
+
+// The workers that go on in the workspace without this one.
+func (q *Queries) CountOtherWorkers(ctx context.Context, arg CountOtherWorkersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherWorkers, arg.AgentID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWorkersWithoutRoom = `-- name: CountWorkersWithoutRoom :one
+select count(distinct coalesce(w.workspace_id::text, w.agent_id::text)) from worker w
 left join workspace s on s.id = w.workspace_id and s.status = 'ACTIVE'
 where w.ended_at is null and w.ending_at is null
   and coalesce(s.runtime_status, 'STOPPED') not in ('PROVISIONING', 'RUNNING')
 `
 
-// The living workers whose container does not take its memory yet: the free room is theirs already.
+// The workspaces of living workers, made or still to be made, whose container does not take its memory yet: the free
+// room is theirs already. Those that share one count once.
 func (q *Queries) CountWorkersWithoutRoom(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countWorkersWithoutRoom)
 	var count int64
@@ -273,6 +313,55 @@ func (q *Queries) KeepWorkerRemoval(ctx context.Context, arg KeepWorkerRemovalPa
 	return err
 }
 
+const listClaimsLeftToWorker = `-- name: ListClaimsLeftToWorker :many
+select c.id, c.agent_id, c.entity_id, c.qualified_id, c.archetype, c.title, c.claimed_by, c.claimed_at, c.released_at, c.released_by, c.released_on from standing_agent_claim c
+where c.agent_id = $1 and not exists (
+  select 1 from standing_agent_claim o
+  join worker w on w.agent_id = o.agent_id and w.ended_at is null and w.workspace_id = $2::bigint
+  where o.agent_id <> c.agent_id and o.qualified_id = c.qualified_id
+    and (o.released_at is null or o.claimed_at > c.claimed_at))
+order by c.claimed_at, c.id
+`
+
+type ListClaimsLeftToWorkerParams struct {
+	AgentID     uuid.UUID
+	WorkspaceID int64
+}
+
+// Every claim that the worker has or had, but for those of an item that another worker of the workspace holds, or
+// held after it.
+func (q *Queries) ListClaimsLeftToWorker(ctx context.Context, arg ListClaimsLeftToWorkerParams) ([]StandingAgentClaim, error) {
+	rows, err := q.db.Query(ctx, listClaimsLeftToWorker, arg.AgentID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StandingAgentClaim
+	for rows.Next() {
+		var i StandingAgentClaim
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.EntityID,
+			&i.QualifiedID,
+			&i.Archetype,
+			&i.Title,
+			&i.ClaimedBy,
+			&i.ClaimedAt,
+			&i.ReleasedAt,
+			&i.ReleasedBy,
+			&i.ReleasedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveWorkers = `-- name: ListLiveWorkers :many
 select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker where ended_at is null order by created_at, agent_id
 `
@@ -308,6 +397,44 @@ func (q *Queries) ListLiveWorkers(ctx context.Context) ([]Worker, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerPlaces = `-- name: ListWorkerPlaces :many
+select s.id from worker w
+join agent_worktree a on a.id = w.agent_id
+join workspace s on s.id = w.workspace_id and s.status = 'ACTIVE' and s.runtime_status <> 'FAILED'
+where w.ended_at is null and s.id = coalesce($1::bigint, s.id)
+group by s.id
+having count(*) < $2::bigint and bool_or(w.ending_at is null and a.state = 'ACTIVE')
+order by min(w.created_at), s.id
+`
+
+type ListWorkerPlacesParams struct {
+	WorkspaceID *int64
+	Allowed     int64
+}
+
+// The workspaces that one more worker may join (qits-5553), that of the oldest worker first: with fewer than
+// @allowed workers, of which an ending one counts until it has ended, and with one that is not ending. So nobody
+// joins a workspace that goes with its last worker. With @workspace_id only that one.
+func (q *Queries) ListWorkerPlaces(ctx context.Context, arg ListWorkerPlacesParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listWorkerPlaces, arg.WorkspaceID, arg.Allowed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -387,6 +514,53 @@ func (q *Queries) LockWorker(ctx context.Context, agentID uuid.UUID) (Worker, er
 		&i.EndedAt,
 	)
 	return i, err
+}
+
+const lockWorkersMovingWith = `-- name: LockWorkersMovingWith :many
+select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at from worker w
+where w.agent_id = $1
+   or (w.ending_at is null and w.workspace_id = (select o.workspace_id from worker o where o.agent_id = $1))
+order by w.agent_id
+for update
+`
+
+// The worker, and those that share its workspace and go on, for a move to another one.
+func (q *Queries) LockWorkersMovingWith(ctx context.Context, agentID uuid.UUID) ([]Worker, error) {
+	rows, err := q.db.Query(ctx, lockWorkersMovingWith, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Worker
+	for rows.Next() {
+		var i Worker
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.WorkspaceID,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.RequestKey,
+			&i.WorkingAt,
+			&i.EndingAt,
+			&i.EndingBy,
+			&i.EndingReason,
+			&i.ToldAt,
+			&i.ToldLeft,
+			&i.CheckedAt,
+			&i.HeldBecause,
+			&i.LeftOver,
+			&i.RemovedEvent,
+			&i.AnnouncedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setWorkerWorkspace = `-- name: SetWorkerWorkspace :execrows

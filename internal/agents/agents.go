@@ -245,6 +245,9 @@ type Service struct {
 	worktreesIn map[uuid.UUID][]string
 	// checking are the ending workers whose leftovers are looked for now, outside of the pass (qits-5421).
 	checking map[uuid.UUID]bool
+	// leaving are the removed workers whose harness could not be stopped in a workspace that others go on in, and
+	// when that is tried again (qits-5553).
+	leaving map[uuid.UUID]time.Time
 	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
 	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
@@ -340,6 +343,7 @@ func New(s *Service) *Service {
 	s.worktreesIn = map[uuid.UUID][]string{}
 	s.crashes = map[uuid.UUID]backoff{}
 	s.checking = map[uuid.UUID]bool{}
+	s.leaving = map[uuid.UUID]time.Time{}
 	s.cameUp = map[int64]bool{}
 	s.changingSession = map[uuid.UUID]bool{}
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}

@@ -675,3 +675,35 @@ func TestAStartWithoutANewSessionDoesNotSayTheField(t *testing.T) {
 		t.Fatalf("%s %v", raw, err)
 	}
 }
+
+// The agents of a project share its container: another one goes on, also in the middle of a turn.
+func TestAnotherAgentOfTheWorkspaceGoesOn(t *testing.T) {
+	d := newDesk(t)
+	other := wantDesk()
+	other.Name, other.SessionID = "builder", "session-of-the-builder"
+	up := d.want(wantDesk(), other)
+	d.pass()
+	id := uuid.MustParse(up["builder"].AgentID)
+	d.sent(d.slot, daemonproto.AgentActivity{AgentID: ptr(id.String()), CommandID: ptr("cmd-of-the-builder"), SessionID: &other.SessionID,
+		State: ptr(apigen.AgentActivityStateBusy.String()), HookEvent: ptr("UserPromptSubmit"), AwaitingInput: ptr(false), At: time.Now().UnixMilli()})
+	before := d.agentRow(id)
+	if before.StartedAt == nil || *before.WorkspaceID != d.slot {
+		t.Fatalf("the other agent is not up: %+v", before)
+	}
+	end := wantDesk()
+	end.EndSession = &agents.EndSession{SessionID: oldSession, AskedAt: time.Now().Add(-time.Minute)}
+	d.want(end, other)
+	d.pass()
+	if a := d.agentRow(d.id); deref(a.SessionID) == oldSession || a.SessionID == nil || deref(a.EndedSessionID) != oldSession {
+		t.Fatalf("the desk: %+v", a)
+	}
+	now := d.agentRow(id)
+	if deref(now.SessionID) != other.SessionID || !sameTimes(now.StartedAt, before.StartedAt) || deref(now.CommandID) != deref(before.CommandID) || !d.svc.IsStarted(id) {
+		t.Fatalf("the other agent changed: %+v", now)
+	}
+	for _, c := range d.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYieldIdle) {
+		if strings.Contains(c.path, id.String()) {
+			t.Fatalf("called %s", c.path)
+		}
+	}
+}

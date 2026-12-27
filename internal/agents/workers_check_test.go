@@ -1,7 +1,9 @@
 package agents_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -179,5 +181,35 @@ func TestAWorkerThatHadATurnDuringItsCheckIsCheckedAgain(t *testing.T) {
 	e.pass()
 	if len(asked) != 1 || !e.workerGone(id, slot) {
 		t.Fatalf("checked %d more times: %+v", len(asked), e.worker(id))
+	}
+}
+
+// A panic outside of the pass would stop the service.
+func TestAPanicInTheCheckOfAWorkerIsCaught(t *testing.T) {
+	e := newWorkers(t)
+	var log bytes.Buffer
+	e.svc.Log = slog.New(slog.NewTextHandler(&log, nil))
+	checks := 0
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		if strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck) {
+			if checks++; checks == 1 {
+				panic("no answer like that")
+			}
+		}
+		return nil, nil
+	})
+	id, slot := e.handedOver()
+	e.pass()
+	if checks != 1 || e.row(id).State != "ACTIVE" || !strings.Contains(log.String(), "the check of a worker failed") || !strings.Contains(log.String(), "no answer like that") {
+		t.Fatalf("%d checks, %+v, logged %s", checks, e.worker(id), log.String())
+	}
+	// It is checked again after the pause between two checks.
+	if _, err := e.db.Exec(context.Background(), "update worker set checked_at = checked_at - interval '1 hour' where agent_id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	e.pass()
+	if checks != 2 || !e.workerGone(id, slot) {
+		t.Fatalf("%d checks, %+v", checks, e.worker(id))
 	}
 }

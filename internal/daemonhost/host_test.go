@@ -100,12 +100,12 @@ func TestHandshakeRegistersAndAcks(t *testing.T) {
 		t.Fatal("no ack")
 	}
 	reg := env.Deps.Daemons.Registry
-	eventually(t, "connected", func() bool { return rec.has(fmt.Sprintf("connected %d 14", id)) })
+	eventually(t, "connected", func() bool { return rec.has(fmt.Sprintf("connected %d 15", id)) })
 	info, ok := reg.Lookup(id)
 	if !ok || !reg.Live(id) {
 		t.Fatal("not live")
 	}
-	if info.Label != fmt.Sprintf("ws-%d", id) || info.RepoID != "repo-1" || info.CapabilityVersion != 14 ||
+	if info.Label != fmt.Sprintf("ws-%d", id) || info.RepoID != "repo-1" || info.CapabilityVersion != 15 ||
 		info.DaemonVersion != "2026.1207.54643" || info.DaemonBuildTime == nil ||
 		!info.DaemonBuildTime.Equal(time.Date(2026, 12, 7, 5, 46, 43, 0, time.UTC)) || info.ConnectedAt.IsZero() {
 		t.Errorf("info %+v", info)

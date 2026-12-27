@@ -74,6 +74,18 @@ type AgentPromptDraft struct {
 	UpdatedAt            time.Time
 }
 
+type AgentUsage struct {
+	AgentID             uuid.UUID
+	Model               string
+	Messages            int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheCreationTokens int64
+	CacheReadTokens     int64
+	CountedSince        time.Time
+	UpdatedAt           time.Time
+}
+
 type AgentWait struct {
 	ID                  uuid.UUID
 	AgentID             *uuid.UUID

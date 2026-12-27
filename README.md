@@ -681,7 +681,7 @@ lets workers be created. Turned off again, none is created, and the living ones 
 **The way back: end all workers first**, then turn it off, and only then roll back. A version before this one knows no
 agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.
 
-In all else it is a standing agent (`isStanding`): a workspace of its own, placed as the others are, its
+In all else it is a standing agent (`isStanding`): a workspace of its own, unless several may share one, placed as the others are, its
 session in `/workspace/base`, beside the filled checkouts of every project (its daemon makes a standing agent no
 worktrees; `qits worktree take <item>` makes them from the checkout of the item's project), its Git refs from the items it holds, notices, and one goal for all its items. What
 differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
@@ -697,6 +697,29 @@ Until qits-5431 its workspace is one of the repository `qits-qits`.
 - `POST /workspaces/api/workers/{id}/end` (`reason`, `force`) ends one. `agents discard` on a worker is the same.
 
 qits-projects decides when there is one more, when one ends, and who gets which item (qits-5422).
+
+**Several workers in one workspace** (qits-5553, `internal/agents/shared_workers.go`). `workersPerWorkspace` on the create, 1
+to 10, is how many may share one. Without it 1: each has its own. It is not stored, so a lower number ends nobody; a
+full workspace just gets no further worker.
+
+- **Who joins where:** the new worker joins the workspace of the oldest worker that has a free place, else it gets one of
+  its own. Only that needs room. Nobody joins one that failed, that runs without its daemon or with one from before
+  capability 15 (which pushes with one worker's token alone), or whose workers are all ending. The daemon of one that is
+  not up yet is not known; it comes with the pinned image. The place is counted under a lock of the workspace and taken with the worker's row, so neither a request sent
+  again nor a second instance puts more there than allowed. An ending worker keeps its place until it is ENDED.
+- **Shared:** the base clones, the ports and the memory of one workspace. When its container is killed for memory, all
+  of them are interrupted, started again on their sessions, and told of it. Their worktrees are one folder for each item.
+  Token, Git refs, items, goals, messages and session are each agent's own. The daemon tries the token of each for
+  an item's branch.
+- **The end of one** leaves the others and the workspace. It is held only by what is its own: `worktrees/<item>/` and
+  the branches of the items that it holds, or held last there, and any branch checked out in those worktrees. Its harness is stopped before its place is free; the files stay.
+- **The last one** is checked for all of the workspace, also for what the others left, which then goes. Of two that end at
+  once, also by force, the second is not removed after a check of its own part, but checked again. A worker that was never
+  started there is not checked, so beside such ones alone a worker is checked as the last one.
+- A workspace that failed before anybody worked in it, or is gone, is replaced by one for all of its workers. In one
+  that failed and has the work of another worker, a new one waits, and its `startRefusal` says so.
+- **The way back:** a version before this one discards a workspace with the first worker that ends. So set the number to
+  1 and end the workers that share before a rollback.
 
 The states are in the table `worker` (V0042): STARTED, WORKING once its harness ran, ENDING, ENDED. There is no way
 back from ENDING, and an ended row stays. `tendWorkers` takes each one step on in every scheduler pass:
@@ -893,7 +916,7 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
 ## Prompts and transcripts
 
 qits-3345: `internal/prompts` (drafts and images), `internal/transcripthost` (the store, the
-ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes).
+ingest, usage and the session restore) and `internal/sessionapi` (the 14 routes).
 
 - **A draft** is opaque JSON the compose UI owns. A save is refused 413 when its content and
   serialized prompt pass the limit, and 400 when the content is not one JSON document, before the
@@ -926,10 +949,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   daemon cut across two chunks is masked on both sides by `Append`. What was stored before is
   masked in place once, in the background at start-up (`Store.RedactHeld`); the marker
   `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
-- **Usage**: each assistant message, and each Antigravity step with token counts, is claimed once in `transcript_usage_message`; the newly
-  claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
-  twins (`workQualifiedId`, and the project's slug, in `projectSlug` and in `projectId`) come through `transcripthost.Twins`,
-  the waits' qits-projects client (qits-3499).
+- **Usage** (qits-5566): each assistant message, and each Antigravity step with token counts, is claimed once in
+  `transcript_usage_message` and, in the same transaction, added to its agent's sum for its model in `agent_usage`.
+  `GET /agents/{id}/usage` reads the sums, for whoever may read the agent's sessions; they stay when the agent is
+  removed. They start with the first message counted after V0043 (`countedSince`). No event tells them.
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
@@ -979,8 +1002,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 
 ## How long the events are kept (qits-5391)
 
-Each published event declares it (`internal/eventkeep`, which every publisher goes through):
-`AgentUsageRecorded` 10 days, every other one 30 days.
+Each published event declares it (`internal/eventkeep`, which every publisher goes through): 30 days.
+
+An event says that something happened that another part or a person acts on. Progress, measurements and
+settings are none: they are read from the service that has them (qits-5566).
 
 ## Waits (qits-3346)
 

@@ -305,7 +305,7 @@ func TestAgentBranches(t *testing.T) {
 	}
 }
 
-// A session is asked to end, and ends, only while the agent has it, and a write of the whole row leaves both alone (V0043).
+// A session is asked to end, and ends, only while the agent has it, and a write of the whole row leaves both alone (V0044).
 func TestTheEndOfASession(t *testing.T) {
 	q, ctx := store.New(testkit.Database(t)), context.Background()
 	slot, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "wrapper"})

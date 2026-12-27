@@ -40,7 +40,11 @@ type field struct {
 func (f *field) scalar() bool { return f.fields == nil && f.element == nil }
 
 // Catalog is the shipped catalogue of event payloads.
-type Catalog struct{ events map[string]*field }
+type Catalog struct {
+	events map[string]*field
+	// unsent are the events that are sent no more, each with what to do instead.
+	unsent map[string]string
+}
 
 var shipped = mustCatalog(catalogJSON)
 
@@ -75,6 +79,11 @@ func ParseCatalog(raw []byte) (*Catalog, error) {
 			return nil, err
 		}
 		c.events[name] = f
+	}
+	if raw := root["unsent"]; raw != nil {
+		if err := json.Unmarshal(raw, &c.unsent); err != nil {
+			return nil, fmt.Errorf("%s: unsent: %w", CatalogResource, err)
+		}
 	}
 	return c, c.readRetired(root["retired"])
 }
@@ -249,6 +258,9 @@ func (c *Catalog) retires(event, path string) bool {
 }
 
 func (c *Catalog) unknownEvent(event string) string {
+	if instead, ok := c.unsent[event]; ok {
+		return "'" + event + "' is not sent any more. " + instead
+	}
 	hint := "."
 	if javaLen(event) >= 3 {
 		if name, ok := closest(event, c.Events()); ok {
@@ -391,11 +403,12 @@ var witnessWindows = []time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Ho
 // FieldRefusal is Java LiveEventFields.refusal: the catalogue's refusal,
 // unless recent events of the name carry every condition it refuses (and, for
 // an uncatalogued event, one was published). A nil log or a zero window is
-// the catalogue alone. A retired field is refused whatever recent events carry.
+// the catalogue alone. A retired field, and an event that is sent no more, is refused whatever recent
+// events carry.
 func FieldRefusal(ctx context.Context, c *Catalog, log RecentEvents, window time.Duration, s selection.Selection,
 	now time.Time, logger *slog.Logger) string {
 	refused := c.Refusal(s)
-	if refused == "" || log == nil || window <= 0 {
+	if _, gone := c.unsent[s.Event]; gone || refused == "" || log == nil || window <= 0 {
 		return refused
 	}
 	if logger == nil {

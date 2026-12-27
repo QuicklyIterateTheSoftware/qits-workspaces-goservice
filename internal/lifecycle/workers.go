@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,10 +17,16 @@ import (
 // instance of this service that places the worker at the same time makes none (a start-first deploy has two).
 func (s *Service) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
 	return s.createSlot(ctx, repositoryID, "worker", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
-		row, err := q.LockWorker(ctx, worker)
+		// Those that shared the last one move along (qits-5553). All are locked in one order, by any instance.
+		moving, err := q.LockWorkersMovingWith(ctx, worker)
 		if err != nil {
 			return store.Workspace{}, err
 		}
+		i := slices.IndexFunc(moving, func(w store.Worker) bool { return w.AgentID == worker })
+		if i < 0 {
+			return store.Workspace{}, pgx.ErrNoRows
+		}
+		row := moving[i]
 		if row.EndingAt != nil {
 			return store.Workspace{}, errors.New("the worker is being ended")
 		}
@@ -35,8 +42,12 @@ func (s *Service) CreateWorkerSlot(ctx context.Context, repositoryID string, wor
 		if err != nil {
 			return w, err
 		}
-		_, err = q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: worker})
-		return w, err
+		for _, m := range moving {
+			if _, err := q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: m.AgentID}); err != nil {
+				return w, err
+			}
+		}
+		return w, nil
 	})
 }
 

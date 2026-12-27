@@ -2662,7 +2662,7 @@ type UpdateAgentParams struct {
 
 // Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 // does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
-// the end of a session (V0043), which AskEndSession and EndSession write.
+// the end of a session (V0044), which AskEndSession and EndSession write.
 func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateAgent,
 		arg.WorkspaceID,

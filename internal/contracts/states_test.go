@@ -356,6 +356,8 @@ var stateSetups = map[string]stateSetup{
 		if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, lines); err != nil || !a.Appended {
 			t.Fatalf("%+v %v", a, err)
 		}
+		b.exec(t, `insert into agent_usage values ($1, 'claude-opus-5-5', 2, 10, 20, 30, 40, '2026-01-01T00:06:00Z', '2026-01-01T00:07:00Z'),
+			($1, '', 1, 1, 2, 0, 0, '2026-01-01T00:07:00Z', '2026-01-01T00:07:00Z')`, agentActive)
 	}),
 	"an-agent-owning-a-released-branch": seed(func(t testing.TB, b *backend) {
 		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: apigen.WorkspaceStatusActive.String(), runtime: apigen.WorkspaceRuntimeStatusQueued.String()})

@@ -113,6 +113,38 @@ func (a API) listAgentSessions(ctx context.Context, call apigen.ListAgentSession
 	return apigen.ListAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, id.String(), "")
 }
 
+func (a API) getAgentUsage(ctx context.Context, call apigen.GetAgentUsageCall) (none apigen.GetAgentUsageAnswer, _ error) {
+	id, err := a.readableAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	q := store.New(a.DB)
+	if _, err := q.GetAgent(ctx, id); errors.Is(err, pgx.ErrNoRows) {
+		return none, known(transcripthost.ErrNoAgent, id.String(), "")
+	} else if err != nil {
+		return none, err
+	}
+	rows, err := q.ListAgentUsage(ctx, id)
+	if err != nil {
+		return none, err
+	}
+	var since *time.Time
+	models := []apigen.ModelUsageDto{}
+	for _, r := range rows {
+		if since == nil || r.CountedSince.Before(*since) {
+			at := r.CountedSince.UTC()
+			since = &at
+		}
+		var model *string
+		if r.Model != "" {
+			model = &r.Model
+		}
+		models = append(models, apigen.ModelUsageDto{Model: model, Messages: r.Messages, InputTokens: r.InputTokens,
+			OutputTokens: r.OutputTokens, CacheCreationTokens: r.CacheCreationTokens, CacheReadTokens: r.CacheReadTokens})
+	}
+	return apigen.GetAgentUsage200(apigen.AgentUsageDto{CountedSince: since, Models: models}), nil
+}
+
 func (a API) getAgentTranscript(ctx context.Context, call apigen.GetAgentTranscriptCall) (none apigen.GetAgentTranscriptAnswer, _ error) {
 	id, err := a.readableAgent(ctx, call.ID())
 	if err != nil {

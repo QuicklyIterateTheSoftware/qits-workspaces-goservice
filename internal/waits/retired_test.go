@@ -193,3 +193,19 @@ func TestABrokenRetiredListIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// An event that is sent no more is refused with what to do instead, also while qits-events still
+// keeps some that were sent before (qits-5566).
+func TestAnEventThatIsSentNoMoreIsRefused(t *testing.T) {
+	log := &fakeRecent{}
+	log.add("e1", "AgentUsageRecorded", lNow.Add(-5*time.Minute), `{"model":"m"}`)
+	want := "'AgentUsageRecorded' is not sent any more. What an agent used is summed up:" +
+		" GET /workspaces/api/agents/{id}/usage. To wait for the end of an agent's turn, name AgentActivityChanged."
+	pEq(t, lCheck(t, log, "AgentUsageRecorded"), want)
+	pEq(t, lCheck(t, log, "AgentUsageRecorded", pEx("model", "m")), want)
+	for name := range ShippedCatalog().unsent {
+		if ShippedCatalog().Knows(name) {
+			t.Errorf("%s is both catalogued and sent no more", name)
+		}
+	}
+}

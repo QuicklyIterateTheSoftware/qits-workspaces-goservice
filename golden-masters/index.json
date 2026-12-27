@@ -1069,6 +1069,22 @@
           }
         },
         {
+          "operationId": "getAgentUsage",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/usage",
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getAgentUsage.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.countedSince"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getWorkspaceAgentTranscript",
           "method": "GET",
           "path": "/workspaces/api/history/{workspaceId}/agent-sessions/{sessionId}/transcript",
