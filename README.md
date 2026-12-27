@@ -196,7 +196,8 @@ the service reaches the daemon's API through a reverse tunnel.
   names apart and stands in the answers and events, but gives no right of its own. The UUIDs `agent_worktree.project_id`,
   `agent_wait.desk_project_id` and `project_agent_project_id` find nothing any more; they only give a wait that the
   version before wrote its slug. `internal/store/project_ids.go` still writes them where they are known, for the version before; the next release drops them, and so this one
-  looks first whether they are there. sqlc does not see them (`internal/store/schema/project_ids.sql`).
+  looks first whether they are there. Once at the start a line says whether they can go: INFO when no living agent and no open
+  wait lacks its slug and the unique index on the slug is there, else WARN (`readableids.LogProjectSlugs`). sqlc does not see them (`internal/store/schema/project_ids.sql`).
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
   `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
