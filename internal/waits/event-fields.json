@@ -44,11 +44,13 @@
     "On 2026-12-25 (qits-4928): the release request's UUID is out of qits-workspaces' own ReleaseRequestThreadUnattended and ProjectAgentWaitNotice.",
     "On 2026-12-25 (qits-4928): the technical ids qits-release-service stops to send are in \"retired\", with the conditions to name",
     "instead. A wait may not name one, though events still carry it: the live check does not admit it either. A wait stored before",
-    "is not checked, and fires while the field is sent."
+    "is not checked, and fires while the field is sent.",
+    "On 2026-12-27 (qits-4928): the ids left in ReleaseRequestChanged, SourceMoved, StepChanged, ThreadResolved, Stalled, CheckoutChanged and AutomationChanged and ApprovalRequirementChanged's repoId are retired as well."
   ],
   "retired": {
     "ApprovalRequirementChanged": {
-      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
+      "repoId": ["repoName=qits-ci-service", "projectId=qits"]
     },
     "BranchDeliveryChanged": {
       "previousRequestId": ["previousQualifiedId=qits-ci-service-rr-12"],
@@ -56,16 +58,45 @@
       "repoId": ["repository=qits-ci-service", "projectSlug=qits"],
       "requestId": ["qualifiedId=qits-ci-service-rr-12"]
     },
+    "ReleaseRequestAutomationChanged": {
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
+    },
+    "ReleaseRequestChanged": {
+      "projectId": ["projectSlug=qits"],
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
+      "repoId": ["repoName=qits-ci-service", "projectSlug=qits"]
+    },
+    "ReleaseRequestCheckoutChanged": {
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
+    },
+    "ReleaseRequestSourceMoved": {
+      "fromRequestId": ["fromQualifiedId=qits-ci-service-rr-12"],
+      "projectId": ["projectSlug=qits"],
+      "repoId": ["repoName=qits-ci-service", "projectSlug=qits"],
+      "toRequestId": ["toQualifiedId=qits-ci-service-rr-12"]
+    },
     "ReleaseRequestStalled": {
       "projectId": ["projectSlug=qits"],
-      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
+      "repoId": ["repoName=qits-ci-service", "projectSlug=qits"]
     },
     "ReleaseRequestStateChanged": {
       "projectId": ["projectSlug=qits"],
       "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
       "repoId": ["repoName=qits-ci-service", "projectSlug=qits"]
     },
+    "ReleaseRequestStepChanged": {
+      "projectId": ["projectSlug=qits"],
+      "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
+      "repoId": ["repoName=qits-ci-service", "projectSlug=qits"],
+      "targetId": ["targetName=workstation"]
+    },
     "ReleaseRequestThreadCommented": {
+      "projectId": ["projectSlug=qits"],
+      "repoId": ["repoName=qits-ci-service", "projectSlug=qits"],
+      "requestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
+    },
+    "ReleaseRequestThreadResolved": {
       "projectId": ["projectSlug=qits"],
       "repoId": ["repoName=qits-ci-service", "projectSlug=qits"],
       "requestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"]
@@ -98,13 +129,10 @@
     },
     "ReleaseRequestThreadResolved": {
       "by": "scalar",
-      "projectId": "scalar",
       "projectSlug": "scalar",
       "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar",
       "requestEnded": "scalar",
-      "requestId": "scalar",
       "resolved": "scalar",
       "startedBy": "scalar",
       "threadId": "scalar"
@@ -129,17 +157,13 @@
       "oomKilled": "scalar",
       "phase": "scalar",
       "pipelineId": "scalar",
-      "projectId": "scalar",
       "projectSlug": "scalar",
-      "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar",
       "sha": "scalar",
       "state": "scalar",
       "step": "scalar",
       "stepRunId": "scalar",
-      "targetId": "scalar",
       "targetName": "scalar",
       "worktreeId": "scalar"
     },
@@ -243,28 +267,21 @@
       "mergedSha": "scalar",
       "preRun": "scalar",
       "priority": "scalar",
-      "projectId": "scalar",
       "projectSlug": "scalar",
-      "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar"
     },
     "ReleaseRequestSourceMoved": {
       "branch": "scalar",
       "fromQualifiedId": "scalar",
-      "fromRequestId": "scalar",
       "minted": "scalar",
       "movedAt": "scalar",
       "movedBy": "scalar",
       "movedByName": "scalar",
-      "projectId": "scalar",
       "projectSlug": "scalar",
       "reason": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar",
-      "toQualifiedId": "scalar",
-      "toRequestId": "scalar"
+      "toQualifiedId": "scalar"
     },
     "ApprovalRequirementChanged": {
       "admits": ["scalar"],
@@ -276,7 +293,6 @@
       "projectId": "scalar",
       "reason": "scalar",
       "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar",
       "requirementId": "scalar",
       "state": "scalar"
@@ -845,7 +861,6 @@
       "mergedSha": "scalar",
       "projectSlug": "scalar",
       "releaseRequestQualifiedId": "scalar",
-      "repoId": "scalar",
       "repoName": "scalar",
       "since": "scalar",
       "stalledAt": "scalar",
@@ -858,7 +873,6 @@
       "detail": "scalar",
       "generation": "scalar",
       "kind": "scalar",
-      "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "sha": "scalar",
       "state": "scalar",
@@ -872,7 +886,6 @@
       "detail": "scalar",
       "foldSha": "scalar",
       "kind": "scalar",
-      "releaseRequestId": "scalar",
       "releaseRequestQualifiedId": "scalar",
       "resultSha": "scalar",
       "state": "scalar"

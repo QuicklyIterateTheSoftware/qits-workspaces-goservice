@@ -54,9 +54,9 @@ func has(t *testing.T, s, part string) {
 
 func TestAnUnknownFieldIsRefusedWithTheClosestAndEveryField(t *testing.T) {
 	pEq(t, cRefused(t, "ReleaseRequestStepChanged", pEx("repositoryId", "x")),
-		"ReleaseRequestStepChanged carries no field 'repositoryId'; did you mean 'repoId'? Its fields:"+
-			" attempt, changedAt, detail, exitCode, generation, jobId, leaseId, memoryMb, oomKilled, phase, pipelineId, projectId,"+
-			" projectSlug, releaseRequestId, releaseRequestQualifiedId, repoId, repoName, sha, state, step, stepRunId, targetId, targetName, worktreeId.")
+		"ReleaseRequestStepChanged carries no field 'repositoryId'. Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits. Its fields:"+
+			" attempt, changedAt, detail, exitCode, generation, jobId, leaseId, memoryMb, oomKilled, phase, pipelineId,"+
+			" projectSlug, releaseRequestQualifiedId, repoName, sha, state, step, stepRunId, targetName, worktreeId.")
 }
 
 func TestTheHintPrefersACaseOnlyDifferenceThenTheSmallestEdit(t *testing.T) {
@@ -292,9 +292,9 @@ func lCheck(t *testing.T, log RecentEvents, event string, group ...selection.Con
 
 func TestAFieldTheCatalogueLacksIsAdmittedOnARecentPayloadCarryingIt(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoId":"r","freshField":"x"}`)
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoName":"r","freshField":"x"}`)
 	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("freshField", "x")), "")
-	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoId", "r"), cHas("freshField")), "")
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoName", "r"), cHas("freshField")), "")
 }
 
 func TestTheWindowsWidenUntilAWitnessIsFound(t *testing.T) {
@@ -314,7 +314,7 @@ func TestAPayloadOlderThanTheWindowWitnessesNothing(t *testing.T) {
 
 func TestAnUnwitnessedPathKeepsTheCataloguesRefusal(t *testing.T) {
 	log := &fakeRecent{}
-	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoId":"r"}`)
+	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-5*time.Minute), `{"repoName":"r"}`)
 	s := one1(t, "ReleaseRequestStepChanged", pEx("repositoryName", "r"))
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, lCap, s, lNow, nil), ShippedCatalog().Refusal(s))
 }
@@ -367,7 +367,7 @@ func TestAnUnreadableLogLeavesTheCataloguesRefusal(t *testing.T) {
 func TestNoLogIsTheCatalogueAlone(t *testing.T) {
 	s := one1(t, "ReleaseRequestStepChanged", cHas("freshField"))
 	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, s, lNow, nil), ShippedCatalog().Refusal(s))
-	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, one1(t, "ReleaseRequestStepChanged", pEx("repoId", "r")), lNow, nil), "")
+	pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), nil, lCap, one1(t, "ReleaseRequestStepChanged", pEx("repoName", "r")), lNow, nil), "")
 	// A zero window turns the live check off.
 	log := &fakeRecent{}
 	log.add("e1", "ReleaseRequestStepChanged", lNow.Add(-time.Minute), `{"freshField":"x"}`)
@@ -376,7 +376,7 @@ func TestNoLogIsTheCatalogueAlone(t *testing.T) {
 
 func TestAnAdmittedSelectionNeverReadsTheLog(t *testing.T) {
 	log := &fakeRecent{}
-	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoId", "r")), "")
+	pEq(t, lCheck(t, log, "ReleaseRequestStepChanged", pEx("repoName", "r")), "")
 	if len(log.askedAt) != 0 {
 		t.Fatal(log.askedAt)
 	}
