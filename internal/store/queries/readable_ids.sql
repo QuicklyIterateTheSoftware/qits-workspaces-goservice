@@ -221,7 +221,7 @@ select 'refinement_item', count(*), count(readable_id_unknown_at) from agent_wor
 where token_entity is not null and state <> 'REMOVED' and token_entity_qualified_id is null
 union all
 select 'agent_project', count(*), 0 from agent_worktree
-where kind <> 'WORK' and state <> 'REMOVED' and coalesce(project_slug, '') = ''
+where kind not in ('WORK', 'WORKER') and state <> 'REMOVED' and coalesce(project_slug, '') = ''
 union all
 select 'claim_item', count(*), 0 from standing_agent_claim c join agent_worktree a on a.id = c.agent_id
 where c.released_at is null and a.state <> 'REMOVED'

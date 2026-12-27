@@ -31,7 +31,10 @@ where agent_id = any(@agent_ids::uuid[]) and due_at is not null;
 update agent_goal set told = @told, said_told = sqlc.narg(said_told) where agent_id = @agent_id;
 
 -- name: ListDueAgentGoals :many
-select * from agent_goal where due_at <= @now::timestamptz order by due_at, agent_id;
+-- A worker that ends starts nothing new.
+select * from agent_goal g where g.due_at <= @now::timestamptz
+  and not exists (select 1 from worker w where w.agent_id = g.agent_id and w.ending_at is not null)
+order by g.due_at, g.agent_id;
 
 -- name: SettleAgentGoal :execrows
 -- Nothing is to be sent. Only while nothing moved since it was read.

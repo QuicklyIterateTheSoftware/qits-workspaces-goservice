@@ -477,12 +477,12 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 
 const listActiveNamedAgentsByName = `-- name: ListActiveNamedAgentsByName :many
 select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_id, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason from agent_worktree
-where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+where kind in ('STANDING', 'ADHOC', 'WORKER') and state = 'ACTIVE'
   and lower(trim(agent_name)) = lower($1::text)
 order by created_at, id
 `
 
-// The agents of that name in every project.
+// The agents of that name in every project, and the worker of that name, which is of none.
 func (q *Queries) ListActiveNamedAgentsByName(ctx context.Context, agentName string) ([]AgentWorktree, error) {
 	rows, err := q.db.Query(ctx, listActiveNamedAgentsByName, agentName)
 	if err != nil {

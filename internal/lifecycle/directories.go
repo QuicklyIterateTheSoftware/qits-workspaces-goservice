@@ -71,8 +71,11 @@ func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo R
 		return nil, err
 	}
 	// The toggle comes before the projects: with it off, a start does not depend on them.
-	if row.Node != nil || s.FillProjects == nil || s.FillFromMirror == nil || !s.FillFromMirror(ctx, row.ID) {
+	if row.Node != nil || s.FillProjects == nil {
 		return nil, nil
+	}
+	if fills, err := s.fills(ctx, row.ID); err != nil || !fills {
+		return nil, err
 	}
 	projects, err := s.FillProjects(ctx)
 	if err != nil {

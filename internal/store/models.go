@@ -282,6 +282,23 @@ type WaitNotice struct {
 	NoticedAt  time.Time
 }
 
+type Worker struct {
+	AgentID      uuid.UUID
+	WorkspaceID  *int64
+	CreatedAt    time.Time
+	CreatedBy    string
+	WorkingAt    *time.Time
+	EndingAt     *time.Time
+	EndingBy     *string
+	EndingReason *string
+	ToldAt       *time.Time
+	ToldLeft     *string
+	CheckedAt    *time.Time
+	HeldBecause  *string
+	LeftOver     *string
+	EndedAt      *time.Time
+}
+
 type Workspace struct {
 	ID                       int64
 	WorkspaceID              string
