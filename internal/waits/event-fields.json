@@ -69,6 +69,12 @@
         "values": ["ENDING", "LEASED", "STARTING"],
         "instead": "To wait for the end of the step, name state=SUCCEEDED or state=FAILED, each in a group (--when) of its own. How it runs now is read: qits release-request steps."
       }
+    },
+    "TargetLeaseChanged": {
+      "state": {
+        "values": ["ENDING", "GRANTED", "QUEUED", "RUNNING"],
+        "instead": "It is sent for the outcome of a lease: name state=EXITED, state=FAILED or state=ENDED, each in a group (--when) of its own. How it is now is read: qits targets leases show."
+      }
     }
   },
   "retired": {
