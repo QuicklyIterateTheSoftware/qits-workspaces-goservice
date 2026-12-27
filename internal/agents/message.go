@@ -336,6 +336,11 @@ func (s *Service) dropSaid(ctx context.Context, id uuid.UUID) {
 		if err != nil || !found || row.PendingText != nil {
 			return err
 		}
+		if row.SaidID != nil && row.SaidAt != nil {
+			if _, err := goalTaken(ctx, q, id, *row.SaidID); err != nil {
+				return err
+			}
+		}
 		clearSaid(&row)
 		return update(ctx, q, row)
 	}))
@@ -428,7 +433,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	s.mu.Unlock()
 	var row store.AgentWorktree
 	found, works, more := false, false, false
-	var goals int64 // 1: it was a goal
+	var goal []string
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, ok, err := lockAgent(ctx, q, agentID)
 		if err != nil || !ok || !sameUUID(a.SaidID, &id) {
@@ -443,7 +448,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 			a.WaitingSince, works = nil, true
 		}
 		heard(&a, at)
-		if goals, err = q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: agentID, SaidID: &id}); err != nil {
+		if goal, err = goalTaken(ctx, q, agentID, id); err != nil {
 			return err
 		}
 		row, found, more = a, true, a.PendingText != nil
@@ -453,10 +458,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 		s.warn("taken", err)
 		return
 	}
-	if goals > 0 {
-		s.log().Info("an agent got a goal: items of it wait for their next phase", "agent", agentID, "message", id)
-	}
-	s.messageGone(ctx, row, id)
+	s.messageGone(ctx, row, id, goal)
 	switch {
 	case works:
 		s.waitingMoved(ctx, row, false, hookPrompt, row.SessionID, now)
@@ -468,8 +470,11 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	}
 }
 
-// messageGone drops what is held in memory of the message id that the agent has heard.
-func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uuid.UUID) {
+// messageGone drops what is held in memory of the message id that the agent has heard. goal is as goalTaken says.
+func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uuid.UUID, goal []string) {
+	for _, items := range goal {
+		s.log().Info("an agent got a goal", "agent", a.ID, "name", deref(a.AgentName), "items", items, "message", id)
+	}
 	s.log().Info("an agent has heard its message", "agent", a.ID, "message", id)
 	s.mu.Lock()
 	delete(s.pendingSince, a.ID)

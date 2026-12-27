@@ -47,7 +47,7 @@ const agentGoalDue = `-- name: AgentGoalDue :one
 insert into agent_goal (agent_id, due_at)
 values ($1, $2)
 on conflict (agent_id) do update set due_at = excluded.due_at
-returning agent_id, due_at, told, said_id, said_told
+returning agent_id, due_at, told, said_id, said_told, sent, sent_before
 `
 
 type AgentGoalDueParams struct {
@@ -64,12 +64,29 @@ func (q *Queries) AgentGoalDue(ctx context.Context, arg AgentGoalDueParams) (Age
 		&i.Told,
 		&i.SaidID,
 		&i.SaidTold,
+		&i.Sent,
+		&i.SentBefore,
 	)
 	return i, err
 }
 
+const agentGoalFirst = `-- name: AgentGoalFirst :exec
+insert into agent_goal (agent_id, due_at) values ($1, $2) on conflict (agent_id) do nothing
+`
+
+type AgentGoalFirstParams struct {
+	AgentID uuid.UUID
+	DueAt   *time.Time
+}
+
+// A goal is due for an agent that never had one.
+func (q *Queries) AgentGoalFirst(ctx context.Context, arg AgentGoalFirstParams) error {
+	_, err := q.db.Exec(ctx, agentGoalFirst, arg.AgentID, arg.DueAt)
+	return err
+}
+
 const dropAgentGoal = `-- name: DropAgentGoal :execrows
-update agent_goal set due_at = greatest(due_at, $1::timestamptz), said_id = null, said_told = null
+update agent_goal set due_at = greatest(due_at, $1::timestamptz), said_id = null, said_told = null, sent = sent_before
 where agent_id = $2 and said_id = $3
 `
 
@@ -105,7 +122,7 @@ func (q *Queries) IsAgentGoal(ctx context.Context, arg IsAgentGoalParams) (bool,
 }
 
 const listDueAgentGoals = `-- name: ListDueAgentGoals :many
-select agent_id, due_at, told, said_id, said_told from agent_goal where due_at <= $1::timestamptz order by due_at, agent_id
+select agent_id, due_at, told, said_id, said_told, sent, sent_before from agent_goal where due_at <= $1::timestamptz order by due_at, agent_id
 `
 
 func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]AgentGoal, error) {
@@ -123,6 +140,8 @@ func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]Agent
 			&i.Told,
 			&i.SaidID,
 			&i.SaidTold,
+			&i.Sent,
+			&i.SentBefore,
 		); err != nil {
 			return nil, err
 		}
@@ -183,14 +202,15 @@ func (q *Queries) PutOffAgentGoal(ctx context.Context, arg PutOffAgentGoalParams
 }
 
 const sayAgentGoal = `-- name: SayAgentGoal :execrows
-update agent_goal set due_at = $1, said_id = $2, said_told = $3
-where agent_id = $4 and due_at = $5
+update agent_goal set due_at = $1, said_id = $2, said_told = $3, sent_before = sent, sent = $4
+where agent_id = $5 and due_at = $6
 `
 
 type SayAgentGoalParams struct {
 	Next     *time.Time
 	SaidID   *uuid.UUID
 	SaidTold *string
+	Sent     *string
 	AgentID  uuid.UUID
 	DueAt    *time.Time
 }
@@ -201,6 +221,7 @@ func (q *Queries) SayAgentGoal(ctx context.Context, arg SayAgentGoalParams) (int
 		arg.Next,
 		arg.SaidID,
 		arg.SaidTold,
+		arg.Sent,
 		arg.AgentID,
 		arg.DueAt,
 	)
@@ -211,17 +232,23 @@ func (q *Queries) SayAgentGoal(ctx context.Context, arg SayAgentGoalParams) (int
 }
 
 const setAgentGoalTold = `-- name: SetAgentGoalTold :exec
-update agent_goal set told = $1, said_told = $2 where agent_id = $3
+update agent_goal set told = $1, said_told = $2, sent = $3 where agent_id = $4
 `
 
 type SetAgentGoalToldParams struct {
 	Told     string
 	SaidTold *string
+	Sent     *string
 	AgentID  uuid.UUID
 }
 
 func (q *Queries) SetAgentGoalTold(ctx context.Context, arg SetAgentGoalToldParams) error {
-	_, err := q.db.Exec(ctx, setAgentGoalTold, arg.Told, arg.SaidTold, arg.AgentID)
+	_, err := q.db.Exec(ctx, setAgentGoalTold,
+		arg.Told,
+		arg.SaidTold,
+		arg.Sent,
+		arg.AgentID,
+	)
 	return err
 }
 
@@ -245,9 +272,10 @@ func (q *Queries) SettleAgentGoal(ctx context.Context, arg SettleAgentGoalParams
 	return result.RowsAffected(), nil
 }
 
-const takeAgentGoal = `-- name: TakeAgentGoal :execrows
+const takeAgentGoal = `-- name: TakeAgentGoal :many
 update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null
 where agent_id = $1 and said_id = $2
+returning coalesce(sent, '')::text
 `
 
 type TakeAgentGoalParams struct {
@@ -255,11 +283,23 @@ type TakeAgentGoalParams struct {
 	SaidID  *uuid.UUID
 }
 
-// The agent has taken the message, if it was a goal.
-func (q *Queries) TakeAgentGoal(ctx context.Context, arg TakeAgentGoalParams) (int64, error) {
-	result, err := q.db.Exec(ctx, takeAgentGoal, arg.AgentID, arg.SaidID)
+// The agent has taken the message, if it was a goal: one row then, with what it named.
+func (q *Queries) TakeAgentGoal(ctx context.Context, arg TakeAgentGoalParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, takeAgentGoal, arg.AgentID, arg.SaidID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var column_1 string
+		if err := rows.Scan(&column_1); err != nil {
+			return nil, err
+		}
+		items = append(items, column_1)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
