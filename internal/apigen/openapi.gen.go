@@ -3005,7 +3005,7 @@ func RemoveAdhocAgent409(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
-// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
+// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
 // ADHOC_NOT_LEADER: another person leads it.
 func RemoveAdhocAgent403(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(403, body)}
@@ -3111,7 +3111,7 @@ func StopAdhocAgent404(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(404, body)}
 }
 
-// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
+// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
 // ADHOC_NOT_LEADER: another person leads it.
 func StopAdhocAgent403(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(403, body)}
