@@ -1,0 +1,137 @@
+package agents_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// newEnvOnNodes is the agent machinery over the real lifecycle, which places workspaces on one node.
+func newEnvOnNodes(t *testing.T) (*env, *lt.Env) {
+	t.Helper()
+	l := lt.New(t, "")
+	l.WithNodes(t)
+	l.PlaceOn(t, lt.NodeNas)
+	settings := config.AgentDefaults()
+	settings.SweepInterval, settings.ActivitySweepInterval, settings.StandingReconcileInterval = time.Hour, time.Hour, time.Hour
+	settings.SettleBeforeTurn = 0
+	pool := l.Service.DB.(*db.Pool)
+	e := &env{t: t, db: pool, q: store.New(pool), bus: l.Bus, daemon: newDaemon(), tokens: &fakeTokens{}, projects: newProjects()}
+	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: l.Service,
+		Repositories: l.Repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	l.Service.Agents = e.svc.Port()
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	e.svc.Run(ctx)
+	t.Cleanup(func() {
+		cancel()
+		e.svc.Wait()
+	})
+	e.idle()
+	return e, l
+}
+
+func (e *env) until(what string, slot int64, is func(w store.Workspace) bool) {
+	e.t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if is(e.workspace(slot)) {
+			return
+		}
+	}
+	e.t.Fatalf("never %s: %+v", what, e.workspace(slot))
+}
+
+// Somebody stops a workspace that is STOPPED already, since no node has room for it or its start waits: an agent
+// that never ran is stopped with it, and nothing starts it again. An agent that ran, and one with a turn to hear, stay.
+func TestAPersonsStopHoldsForAWorkspaceThatIsStoppedAlready(t *testing.T) {
+	noRoom := func(l *lt.Env, none bool) {
+		l.Nodes.Snapshot(func(c *lt.NodesControl) {
+			c.NoSpace = nil
+			if none {
+				c.NoSpace = map[string]int{lt.NodeNas: 100}
+			}
+			c.StartNoSpace = none
+		})
+	}
+	stopped := func(w store.Workspace) bool {
+		return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.RuntimeError != nil
+	}
+	provisioning := func(w store.Workspace) bool {
+		return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()
+	}
+	for name, c := range map[string]struct {
+		waits       bool
+		instruction string
+		agent       func(a *store.AgentWorktree)
+		stays       bool
+	}{
+		"no node has room":        {},
+		"its start waits":         {waits: true},
+		"the agent ran":           {agent: func(a *store.AgentWorktree) { a.SessionID = ptr("session-1") }, stays: true},
+		"it has a turn to hear":   {instruction: "go", stays: true},
+		"it waits, the agent ran": {waits: true, agent: func(a *store.AgentWorktree) { a.SessionID = ptr("session-1") }, stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, l := newEnvOnNodes(t)
+			noRoom(l, !c.waits)
+			d := e.dispatch("w-1", c.instruction)
+			id, slot := d.Agent.AgentID, *d.Agent.WorkspaceRowID
+			if c.waits {
+				e.until("PROVISIONING", slot, provisioning)
+				if _, err := l.Service.Recreate(context.Background(), slot, "", "alice"); err != nil {
+					t.Fatal(err)
+				}
+				e.until("waiting", slot, func(w store.Workspace) bool { return w.QueuedAt != nil })
+			} else {
+				e.until("STOPPED for want of room", slot, stopped)
+			}
+			e.idle()
+			if c.agent != nil {
+				e.setAgent(id, c.agent)
+			}
+			told := len(e.payloads(lifecycle.EventWorkspaceStopped))
+			if err := l.Service.Stop(context.Background(), slot, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			e.idle()
+			if n := len(e.payloads(lifecycle.EventWorkspaceStopped)); n != told {
+				t.Fatal("a stop is announced that did not happen")
+			}
+			r := e.row(id)
+			if c.stays {
+				if r.RunState != apigen.AgentRunStateRunning.String() || len(e.payloads(agents.EventStopped)) != 0 {
+					t.Fatalf("the agent does not stay as it was: %+v", r)
+				}
+				return
+			}
+			noRoom(l, false)
+			for i := range 3 {
+				e.later(time.Duration(i+1) * time.Hour)
+				e.pass()
+			}
+			if w := e.workspace(slot); w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || w.QueuedAt != nil {
+				t.Fatalf("started again after alice stopped it: %+v", w)
+			}
+			if r = e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || !strings.Contains(deref(r.StartRefusal), "stopped by alice") {
+				t.Fatalf("not stopped with its workspace: %+v", r)
+			}
+			if _, err := e.svc.Restart(context.Background(), uuid.MustParse(id), "alice"); err != nil {
+				t.Fatal(err)
+			}
+			e.until("started by the restart", slot, func(w store.Workspace) bool { return provisioning(w) || w.QueuedAt != nil })
+		})
+	}
+}

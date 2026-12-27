@@ -68,6 +68,7 @@ func (s *Service) daemonConnected(i daemonhost.Info) {
 	defer s.mu.Unlock()
 	s.daemons[i.WorkspaceID] = daemonSeen{connectedAt: now, takesIDs: releasedSince(i.DaemonVersion, messageIDsSince),
 		version: strings.TrimSpace(i.DaemonVersion)}
+	s.cameUp[i.WorkspaceID] = true
 }
 
 func (s *Service) daemonGone(rowID int64) {

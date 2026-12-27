@@ -23,6 +23,8 @@ func (p port) ContainerStopped(ctx context.Context, rowID int64, repositoryID, b
 	p.s.containerStopped(ctx, rowID, repositoryID, by, reason)
 }
 
+func (p port) StopAsked(ctx context.Context, rowID int64, by string) { p.s.stopAsked(ctx, rowID, by) }
+
 // Deliver hands the platform's text (the OOM notice) to an agent as a turn.
 // The platform never wakes a STOPPED agent.
 func (p port) Deliver(ctx context.Context, agentID, text string) {

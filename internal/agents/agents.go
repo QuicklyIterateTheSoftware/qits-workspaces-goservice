@@ -230,6 +230,8 @@ type Service struct {
 	// again. A daemon that connects clears slotStarts but not this: the workspace may stop again before the
 	// agent started there.
 	firstStarts map[uuid.UUID]backoff
+	// cameUp are the workspaces whose daemon connected since they stopped last.
+	cameUp map[int64]bool
 }
 
 type backoff struct {
@@ -310,6 +312,7 @@ func New(s *Service) *Service {
 	s.inPlace = map[int64]int{}
 	s.gaveUp = map[uuid.UUID]int64{}
 	s.firstStarts = map[uuid.UUID]backoff{}
+	s.cameUp = map[int64]bool{}
 	return s
 }
 
@@ -454,18 +457,22 @@ func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {
 	return *a.StartedWorkspaceID == rowID
 }
 
-// neverRan: no daemon was ever seen to take a start of the agent, here or in another workspace. A start whose
-// answer could not be read counts as one that ran.
+// neverRan: nothing was ever seen of the agent running, here or in another workspace. started_workspace_id alone
+// is no sign of it in the agent's workspace: a start whose answer could not be read writes only that (startUnread).
+// A harness that ran there after all was heard of, since every frame of it writes last_activity_at.
 func neverRan(a store.AgentWorktree) bool {
-	return a.StartedWorkspaceID == nil && a.CommandID == nil && a.StartedAt == nil && nonBlank(a.SessionID) == nil
+	return (a.StartedWorkspaceID == nil || sameInt(a.StartedWorkspaceID, a.WorkspaceID)) && a.CommandID == nil &&
+		a.StartedAt == nil && nonBlank(a.SessionID) == nil && a.LastActivityAt == nil
 }
 
-// awaitsFirstStart: an ACTIVE work agent placed in a workspace that never ran, and has nothing to hear there
-// (qits-5463). Its workspace is started for it, but not once its item is closed.
-func awaitsFirstStart(a store.AgentWorktree) bool {
+// firstStartOpen: an ACTIVE work agent of an open item, placed in a workspace, that never ran (qits-5463).
+func firstStartOpen(a store.AgentWorktree) bool {
 	return a.State == apigen.AgentStateActive.String() && a.RunState == apigen.AgentRunStateRunning.String() && a.WorkspaceID != nil &&
-		!isAdhoc(a) && !alwaysPlaced(a) && a.PendingText == nil && !isClosed(a.EntityStatus) && neverRan(a)
+		!isAdhoc(a) && !alwaysPlaced(a) && !isClosed(a.EntityStatus) && neverRan(a)
 }
+
+// awaitsFirstStart: such an agent with nothing to hear. Its workspace is started for it all the same.
+func awaitsFirstStart(a store.AgentWorktree) bool { return firstStartOpen(a) && a.PendingText == nil }
 
 func unplaced(a *store.AgentWorktree) {
 	a.PlacedAt = nil

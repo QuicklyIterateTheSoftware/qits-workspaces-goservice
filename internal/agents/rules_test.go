@@ -168,7 +168,7 @@ func TestPhases(t *testing.T) {
 	stopped.QueuedAt = nil
 	is("the workspace is started for its first start", phaseOf(running(), stopped, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, ptr("no space available"))
 	ran := running()
-	ran.StartedWorkspaceID = ptr(int64(1))
+	ran.StartedWorkspaceID, ran.CommandID = ptr(int64(1)), ptr("cmd-1")
 	if r := phaseOf(ran, stopped, false, false, nil); r.phase != nil {
 		t.Errorf("an agent whose workspace stopped under it has a phase: %v", deref(r.phase))
 	}

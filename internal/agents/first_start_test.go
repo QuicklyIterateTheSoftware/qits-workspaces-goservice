@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -83,34 +84,256 @@ func TestAnAgentThatNeverRanGetsItsStoppedWorkspaceStarted(t *testing.T) {
 	}
 }
 
-// A workspace that no node takes is asked for with pauses, and the agent says why it waits.
+// A workspace that no node takes is asked for with pauses, however often, and the agent says why it waits. Also
+// when each start ends as a stop: no daemon connected, or the row says that there is no room.
 func TestTheFirstStartOfAnAgentIsAskedForWithPauses(t *testing.T) {
-	for name, comesUp := range map[string]bool{"it stays stopped": false, "it comes up and stops before the agent ran": true} {
+	for name, stops := range map[string]func(e *env, slot int64){
+		"it stays stopped":           func(*env, int64) {},
+		"it stops before its daemon": func(e *env, slot int64) { e.stops(slot, "") },
+		"there is no room for it again": func(e *env, slot int64) {
+			e.connects(slot)
+			e.stops(slot, "", "no space available: 100 MiB")
+		},
+	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
 			id, slot := e.besideStopped("w-pauses")
+			e.startAnswers(503, "")
+			seen := e.lifeStarts(slot)
 			for m := range 60 {
 				e.later(time.Duration(m) * time.Minute)
 				for range 3 {
 					e.pass()
-					if comesUp {
-						e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
-						e.svc.Listener().DaemonDisconnected(slot)
-						e.idle()
-						e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "", "the container ended")
-						e.idle()
+					if n := e.lifeStarts(slot); n != seen {
+						seen = n
+						stops(e, slot)
 					}
 				}
 			}
 			// At 0, 1, 2, 4, 8, 16 and 32 minutes, or a little later each.
-			if n := e.lifeStarts(slot); n < 5 || n > 7 {
-				t.Fatalf("%d starts in an hour", n)
+			if n := e.lifeStarts(slot); n < 5 || n > 7 || e.row(id).ProvisionFailures != 0 {
+				t.Fatalf("%d starts in an hour, %+v", n, e.row(id))
 			}
 			e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeError = ptr("no space available: 100 MiB") })
 			if a, _ := e.svc.Get(context.Background(), uuid.MustParse(id)); phase(a) != "PROVISIONING" || a.PhaseDetail == nil {
 				t.Fatalf("phase %q, %v", phase(a), a.PhaseDetail)
 			}
 		})
+	}
+}
+
+// connects brings the slot up, and its daemon.
+func (e *env) connects(slot int64) {
+	e.t.Helper()
+	e.up(slot)
+	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
+	e.pass()
+}
+
+// stops stops the slot's container, by "" by itself, with the row's error if any.
+func (e *env) stops(slot int64, by string, why ...string) {
+	e.t.Helper()
+	e.daemon.setLive(slot, false)
+	e.svc.Listener().DaemonDisconnected(slot)
+	e.idle()
+	e.stoppedRow(slot)
+	for _, w := range why {
+		e.setWorkspace(slot, func(r *store.Workspace) { r.RuntimeError = &w })
+	}
+	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, by, "the container exited with code 7")
+	e.idle()
+}
+
+// startAnswers makes every daemon answer a start with status and body.
+func (e *env) startAnswers(status int, body string) {
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		if c.method == http.MethodPost && c.path == daemonhost.AgentWorktrees {
+			return answer(status, body), nil
+		}
+		return nil, nil
+	})
+}
+
+// A workspace that comes up and stops again before its agent ran is started three times, with pauses. Then the
+// agent is STOPPED and its item blocked, as after other failed starts; a restart begins anew.
+func TestAWorkspaceThatStopsBeforeItsAgentRanIsNotStartedForEver(t *testing.T) {
+	for name, c := range map[string]struct {
+		status      int
+		body        string
+		instruction string
+		agents      int
+		restarts    bool // of the service, after each stop
+	}{
+		"its daemon answers 503":                 {status: 503, agents: 1},
+		"its daemon refuses the start":           {status: 409, body: `{"message":"not ready"}`, agents: 1},
+		"no answer to the start can be read":     {status: 200, body: "<html>", agents: 1},
+		"the agent has a turn to hear":           {status: 503, instruction: "go", agents: 1},
+		"the service is restarted between":       {status: 503, agents: 1, restarts: true},
+		"five agents wait there for their start": {status: 503, agents: 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			first, slot := e.placed("w-first", "go")
+			ids := []string{}
+			for i := range c.agents {
+				if _, err := e.svc.Stop(context.Background(), uuid.MustParse(first), "alice"); err != nil {
+					t.Fatal(err)
+				}
+				e.stoppedRow(slot)
+				d := e.dispatch("w-loop-"+string(rune('a'+i)), c.instruction)
+				if d.Agent.WorkspaceRowID == nil || *d.Agent.WorkspaceRowID != slot {
+					t.Fatalf("elsewhere: %+v", d.Agent)
+				}
+				first = d.Agent.AgentID
+				ids = append(ids, first)
+			}
+			for _, id := range ids {
+				e.setAgent(id, func(a *store.AgentWorktree) { a.RunState = apigen.AgentRunStateRunning.String() })
+			}
+			e.startAnswers(c.status, c.body)
+			// Nothing was asked for before this pass that still counts.
+			e.runtime(slot, apigen.WorkspaceRuntimeStatusProvisioning.String())
+			e.life.read(func(f *fakeLife) { f.starts = nil })
+			var at []int
+			e.connects(slot)
+			e.stops(slot, "")
+			seen := 0
+			for m := range 30 {
+				e.later(time.Duration(m) * time.Minute)
+				e.pass()
+				if n := e.lifeStarts(slot); n != seen {
+					at, seen = append(at, m), n
+					e.connects(slot)
+					e.stops(slot, "")
+					if c.restarts {
+						e.restarted()
+						e.later(time.Duration(m) * time.Minute)
+					}
+				}
+			}
+			e.later(9 * time.Hour)
+			e.pass()
+			if n := e.lifeStarts(slot); n != seen {
+				t.Fatalf("%d starts after the limit", n-seen)
+			}
+			if len(at) != 2 || !c.restarts && (seen != 2 || at[0] != 1 || at[1]-at[0] < 2) {
+				t.Fatalf("%d starts after the first, at minutes %v", seen, at)
+			}
+			for _, id := range ids {
+				if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || r.ProvisionFailures != 0 || r.StartRefusal == nil ||
+					!strings.Contains(*r.StartRefusal, "came up and stopped again 3 times in a row before the agent ran (the container exited with code 7)") {
+					t.Fatalf("not stopped with the reason: %+v, %q", r, deref(r.StartRefusal))
+				}
+			}
+			if n := len(e.projects.blocked()); n != c.agents {
+				t.Fatalf("%d items blocked", n)
+			}
+			e.daemon.on(nil)
+			if _, err := e.svc.Restart(context.Background(), uuid.MustParse(ids[0]), "alice"); err != nil {
+				t.Fatal(err)
+			}
+			e.idle()
+			if e.lifeStarts(slot) == seen {
+				t.Fatal("the restart does not start its workspace")
+			}
+			e.connects(slot)
+			if !e.svc.IsStarted(uuid.MustParse(ids[0])) || e.row(ids[0]).StartRefusal != nil {
+				t.Fatalf("not started: %+v", e.row(ids[0]))
+			}
+		})
+	}
+}
+
+// A daemon that is not ready yet right after it connected is no failure while the workspace stays up.
+func TestADaemonNotReadyYetIsNoFailedStart(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.besideStopped("w-not-ready")
+	e.startAnswers(503, "")
+	e.connects(slot)
+	for i := range 10 {
+		e.later(time.Duration(i) * time.Minute)
+		e.pass()
+	}
+	if r := e.row(id); r.ProvisionFailures != 0 || r.RunState != apigen.AgentRunStateRunning.String() {
+		t.Fatalf("counted: %+v", r)
+	}
+	e.stops(slot, "") // one stop, then it runs: the count begins anew
+	if r := e.row(id); r.ProvisionFailures != 1 {
+		t.Fatalf("not counted: %+v", r)
+	}
+	e.daemon.on(nil)
+	e.connects(slot)
+	if r := e.row(id); r.ProvisionFailures != 0 || !e.svc.IsStarted(uuid.MustParse(id)) {
+		t.Fatalf("not started: %+v", r)
+	}
+}
+
+// A start whose answer could not be read, in a workspace that then stops: with no sign of the agent it is started
+// again, with one it ran and waits for a turn.
+func TestAnUnreadStartInAWorkspaceThatStopped(t *testing.T) {
+	for name, c := range map[string]struct{ sign, failed bool }{
+		"nothing was heard of the agent":  {},
+		"its harness was heard of":        {sign: true},
+		"its workspace failed after that": {failed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id, slot := e.besideStopped("w-unread")
+			e.pass()
+			e.startAnswers(200, "<html>")
+			e.connects(slot)
+			if r := e.row(id); r.StartedWorkspaceID == nil || *r.StartedWorkspaceID != slot || r.LastActivityAt != nil {
+				t.Fatalf("not an unread start: %+v", r)
+			}
+			if c.sign {
+				e.setAgent(id, func(a *store.AgentWorktree) { a.LastActivityAt = ptr(time.Now()) })
+			}
+			e.stops(slot, "")
+			if c.failed {
+				e.fails(slot, cloneFailed)
+			}
+			before := e.lifeStarts(slot)
+			e.later(time.Hour)
+			e.pass()
+			if n := e.lifeStarts(slot) - before; (n == 1) == c.sign || n > 1 {
+				t.Fatalf("%d starts", n)
+			}
+			if c.sign {
+				return
+			}
+			e.daemon.on(nil)
+			e.connects(slot)
+			if !e.svc.IsStarted(uuid.MustParse(id)) {
+				t.Fatalf("not started: %+v", e.row(id))
+			}
+		})
+	}
+}
+
+// While its item is blocked by somebody else, the agent is not started; the end of the block starts it.
+func TestABlockedItemHoldsTheFirstStart(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.besideStopped("w-blocked")
+	mark := func(blocked bool, source, by *string) {
+		t.Helper()
+		if _, err := e.svc.MarkBlocked(context.Background(), "w-blocked", blocked, source, by); err != nil {
+			t.Fatal(err)
+		}
+		e.idle()
+	}
+	mark(true, ptr("EXPLICIT"), ptr("anna"))
+	before := e.lifeStarts(slot)
+	for i := range 5 {
+		e.later(time.Duration(i+1) * time.Hour)
+		e.pass()
+	}
+	if n := e.lifeStarts(slot) - before; n != 0 || e.phaseOf(id) != "" {
+		t.Fatalf("%d starts of a blocked item's workspace, phase %q", n, e.phaseOf(id))
+	}
+	mark(false, nil, nil)
+	e.pass()
+	if n := e.lifeStarts(slot) - before; n != 1 || e.phaseOf(id) != "PROVISIONING" {
+		t.Fatalf("%d starts once the block is lifted, phase %q", n, e.phaseOf(id))
 	}
 }
 
@@ -171,9 +394,10 @@ func TestWhoseStoppedWorkspaceIsNotStarted(t *testing.T) {
 		item  func(e *env)
 		phase string
 	}{
-		"it ran in another workspace": {agent: func(a *store.AgentWorktree) { a.StartedWorkspaceID = ptr(int64(1)) }},
+		"it ran in another workspace": {agent: func(a *store.AgentWorktree) { a.StartedWorkspaceID = ptr(int64(4711)) }},
 		"it has a session":            {agent: func(a *store.AgentWorktree) { a.SessionID = ptr("session-1") }},
 		"it has a command":            {agent: func(a *store.AgentWorktree) { a.CommandID = ptr("cmd-1") }},
+		"it was heard of":             {agent: func(a *store.AgentWorktree) { a.LastActivityAt = &now }},
 		"it is OBSOLETE": {agent: func(a *store.AgentWorktree) {
 			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
 		}},

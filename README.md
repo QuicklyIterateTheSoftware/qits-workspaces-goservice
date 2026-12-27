@@ -295,12 +295,23 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
     nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn, a restart or another dispatch.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
-    neither `started_workspace_id`, `command_id`, `session_id` nor `started_at`; its phase is PROVISIONING, with the
+    neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
+    workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the
     workspace's error as detail. The start is asked for as for a turn, so capacity, placement and the limits on
-    failed starts hold. Until it runs, the asks pause 1 minute and then twice as long each time, up to 30 minutes, also
-    when the workspace came up and stopped again before the agent started. No start while a user or another agent
-    holds its item by id, and none while the lifecycle starts the workspace by itself.
-  - *Somebody stops the workspace* (`stop-container`) of such an agent: the agent is STOPPED with it, and its
+    failed starts hold. Until it runs, the asks pause 1 minute and then twice as long each time, up to 30 minutes; for
+    want of room it waits so without an end. No start while a user or another agent holds its item by id, and none
+    while the lifecycle starts the workspace by itself.
+  - *Its item is blocked* by anybody but the agent, by the same rule as for nudges: no start, and no phase, until the
+    block is lifted. The block that this service sets after failed starts counts too, so lift it when you restart the
+    agent; a restart itself still starts the agent's workspace once.
+  - *The workspace comes up and stops by itself before the agent ran* (its daemon connected, and no start succeeded),
+    with or without a turn to hear: a failed start of the agent, counted on its row like the ones above. The next
+    start comes after 1 minute, then 2; at `QITS_WORKSPACES_AGENT_PROVISION_FAILURE_LIMIT` (3) in a row the agent is
+    STOPPED, its `startRefusal` says why, and its item is blocked. It stays in this workspace meanwhile. The
+    agents of one workspace count the same stop. A daemon that is not ready while its workspace stays up is no
+    failure, and neither is a workspace without room. The pauses, and that the daemon connected, are in memory.
+  - *Somebody stops the workspace* (`stop-container`) of an agent that never ran and has nothing to hear, also when it
+    is STOPPED already for want of room or while its start waits: the agent is STOPPED with it, and its
     `startRefusal` says who did it. A restart, a person's turn or another dispatch starts both. Every other agent
     stays as it is, and `delete-container` and a recreate stop no agent.
 - **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
