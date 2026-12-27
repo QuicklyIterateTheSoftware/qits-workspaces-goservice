@@ -337,6 +337,40 @@ func TestAnEndByForceSaysWhatIsLeftAndTouchesNothing(t *testing.T) {
 	}
 }
 
+// Its workspace ends with it, so what is left outside its worktrees counts too (qits-5499).
+func TestAWorkersEndChecksItsWholeWorkspace(t *testing.T) {
+	for name, force := range map[string]bool{"in order": false, "by force": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newWorkers(t)
+			w, slot := e.atWork()
+			// A daemon says what the base clones hold only when it is asked for the whole workspace.
+			e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+				switch {
+				case !strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck):
+					return nil, nil
+				case c.query == "whole=true":
+					return answer(200, `{"clean":false,"dirty":["/workspace/base/nodes"],"unpushed":[],"whole":true}`), nil
+				}
+				return answer(200, `{"clean":true,"delivered":true}`), nil
+			})
+			e.endWorker(w.ID, force)
+			e.pass()
+			if force {
+				if got := e.worker(w.ID); !e.workerGone(w.ID, slot) || !strings.Contains(deref(got.LeftOver), "/workspace/base/nodes") {
+					t.Fatalf("%+v", got)
+				}
+				return
+			}
+			e.turnOver(w.ID)
+			e.pass()
+			turns := e.daemon.turns()
+			if got := e.worker(w.ID); got.State != apigen.WorkerStateEnding || e.discarded(slot) || len(turns) != 2 || !strings.Contains(turns[1], "/workspace/base/nodes") {
+				t.Fatalf("%+v, told %q", got, turns)
+			}
+		})
+	}
+}
+
 func TestDiscardWithoutForceIsTheOrderlyEnd(t *testing.T) {
 	e := newWorkers(t)
 	w, _ := e.atWork()

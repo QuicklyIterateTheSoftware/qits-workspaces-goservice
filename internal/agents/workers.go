@@ -252,7 +252,7 @@ func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, forcedCheckWait)
 	defer cancel()
-	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID); {
+	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true)); {
 	case !answer.found && answer.unknownAgent:
 		return ""
 	case !answer.found:
