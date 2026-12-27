@@ -62,7 +62,7 @@ type apiServer struct {
 	q     *store.Queries
 	items *fakeItems
 	repos *lifecycletest.Repos
-	// projectsDown: qits-projects cannot tell the UUID of the platform's project.
+	// projectsDown: qits-projects cannot tell a project's other id.
 	projectsDown atomic.Bool
 }
 
@@ -73,7 +73,7 @@ func startAPI(t *testing.T) *apiServer {
 		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, MainBranch: "master"}}}
 	items := &fakeItems{}
 	s := &apiServer{items: items, repos: repos, q: store.New(pool)}
-	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items, ProjectID: s.projectID,
+	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items, ProjectID: s.projectID, ProjectSlug: s.projectSlug,
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
@@ -96,6 +96,13 @@ func (s *apiServer) projectID(_ context.Context, slug string) (string, bool, err
 		return "", false, nil
 	}
 	return lifecycletest.PlatformProjectID, true, nil
+}
+
+func (s *apiServer) projectSlug(_ context.Context, id string) (string, error) {
+	if s.projectsDown.Load() {
+		return "", errors.New("connection refused")
+	}
+	return lifecycletest.SlugOf(id), nil
 }
 
 // bearer is a token for subject (its preferred_username) with roles and more

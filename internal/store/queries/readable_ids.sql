@@ -44,34 +44,16 @@ where id in (
       or (a.token_entity = @item::text and a.token_entity_qualified_id is null))
   for update skip locked);
 
--- name: ListWaitProjectsWithoutSlug :many
--- The projects whose slug a wait of their desk or project agent lacks.
-select distinct coalesce(desk_project_id, project_agent_project_id)::uuid as project_id from agent_wait
-where agent_id is null and project_slug is null and project_unknown_at is null
-order by 1;
-
 -- name: FillWaitProjectSlug :execrows
--- At most max_rows of the project's waits, the OPEN ones first.
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = @project_id::uuid and w.project_slug is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit @max_rows
-  for update skip locked
-)
-update agent_wait set project_slug = @slug::text from picked where agent_wait.id = picked.id;
+-- The waits are those of Queries.WaitsWithoutSlug.
+update agent_wait set project_slug = @slug::text
+where id in (select w.id from agent_wait w where w.id = any(@ids::uuid[]) and w.project_slug is null for update skip locked);
 
 -- name: MarkWaitProjectUnknown :execrows
--- qits-projects lists no such project: at most max_rows of its waits are not asked for again.
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = @project_id::uuid
-    and w.project_slug is null and w.project_unknown_at is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit @max_rows
-  for update skip locked
-)
-update agent_wait set project_unknown_at = @at::timestamptz from picked where agent_wait.id = picked.id;
+-- qits-projects lists no such project: its waits are not asked for again.
+update agent_wait set project_unknown_at = @at::timestamptz
+where id in (select w.id from agent_wait w
+  where w.id = any(@ids::uuid[]) and w.project_slug is null and w.project_unknown_at is null for update skip locked);
 
 -- name: ListRepositoriesToName :many
 -- The repositories whose name a row lacks, those of living rows first, then those whose name was asked

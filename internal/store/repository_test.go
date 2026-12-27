@@ -140,7 +140,7 @@ func TestRowsWithoutUUIDs(t *testing.T) {
 	refused(t, "nobody's", wait("subject_kind", "'OTHER'"), "23514", "ck_agent_wait_holder")
 	refused(t, "a desk's and a project agent's", wait("desk_project_id, project_agent_subject, project_slug, work_qualified_id", "gen_random_uuid(), 'tok', 'qits', 'qits-1'"), "23514", "ck_agent_wait_holder")
 	q := store.New(pool)
-	if n, err := q.CountOpenWaitsOfDesk(ctx, store.CountOpenWaitsOfDeskParams{ProjectSlug: "qits", ProjectID: uuid.New()}); err != nil || n != 1 {
+	if n, err := q.CountOpenWaitsOfDesk(ctx, "qits"); err != nil || n != 1 {
 		t.Errorf("the desk has %d waits, %v", n, err)
 	}
 

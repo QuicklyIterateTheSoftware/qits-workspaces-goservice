@@ -34,13 +34,12 @@ const (
 // holder is whose waits a request is about, once the caller may act for it.
 type holder struct {
 	agent   uuid.UUID // of an agent
-	desk    uuid.UUID // of a project's desk
+	desk    project   // of a project's desk
 	subject string    // of a project's long-running agent, with its project
-	project uuid.UUID
-	// Of a long-running agent whose token names no project: the slug of its project, "" when its row
-	// has none.
-	slug string
+	project project
 }
+
+func (h holder) isDesk() bool { return h.desk != project{} }
 
 // holderOf is the named agent or desk, else the one of the caller's token,
 // once the caller may act for it. writes says that the call is no read.
@@ -54,8 +53,7 @@ func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool)
 			if !hasRole(ctx, roleDeskAdmin) {
 				return holder{}, forbidden(desksOnly)
 			}
-			id, err := s.platformProject(ctx)
-			return holder{desk: id}, err
+			return holder{desk: platformProject}, nil
 		}
 	}
 	switch {
@@ -67,8 +65,8 @@ func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool)
 		if !hasRole(ctx, roleAdmin, roleSystem, roleDeskAdmin) {
 			return holder{}, forbidden(desksOnly)
 		}
-		id, err := s.authorizedDesk(ctx, desk)
-		return holder{desk: id}, err
+		p, err := s.authorizedDesk(ctx, desk)
+		return holder{desk: p}, err
 	}
 	h, ok, err := s.projectAgent(ctx)
 	if err == nil && !ok {
@@ -161,7 +159,7 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 		return store.AgentWait{}, badRequest("a project agent's wait names its work item: work")
 	}
 	named, _ := scalar(b.Work)
-	if h.desk != uuid.Nil && !javaBlank(deref(named)) {
+	if h.isDesk() && !javaBlank(deref(named)) {
 		return store.AgentWait{}, badRequest(noDeskItem)
 	}
 	d, err := s.declaration(ctx, b)
@@ -185,8 +183,8 @@ func (s *Service) declareFor(ctx context.Context, h holder, b createBody, waiter
 		if err != nil {
 			return store.AgentWait{}, err
 		}
-		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, h.slugFor(work), d)
-	case h.desk != uuid.Nil:
+		return s.CreateForProjectAgent(ctx, h.subject, h.project, workID, work.QualifiedID, d)
+	case h.isDesk():
 		return s.CreateForDesk(ctx, h.desk, d, waiter)
 	}
 	if !javaBlank(deref(named)) {
@@ -210,15 +208,6 @@ func workOf(b createBody) string {
 		return itemNamedBy(*branch)
 	}
 	return ""
-}
-
-// slugFor is the slug of the project agent's project, "" when it is not known here. An item of that
-// project says it too; one of another project does not.
-func (h holder) slugFor(item WorkItem) string {
-	if h.slug == "" && strings.EqualFold(h.project.String(), item.ProjectID) {
-		return item.ProjectSlug
-	}
-	return h.slug
 }
 
 func (s *Service) workOfProjectAgent(ctx context.Context, ref string) (WorkItem, *uuid.UUID, error) {
@@ -407,7 +396,7 @@ func (s *Service) waitsOf(ctx context.Context, h holder, state, work string) ([]
 		rows = append(rows, asAgent...)
 		slices.SortStableFunc(rows, func(a, b store.AgentWait) int { return b.CreatedAt.Compare(a.CreatedAt) })
 		return rows, err
-	case h.desk != uuid.Nil:
+	case h.isDesk():
 		if !javaBlank(work) {
 			return nil, badRequest(noDeskItem)
 		}
@@ -441,7 +430,7 @@ func (a API) cancelWait(ctx context.Context, call apigen.CancelWaitCall) (none a
 	switch {
 	case h.subject != "":
 		cancelled, err = a.Service.CancelForProjectAgent(ctx, h.subject, h.project, id)
-	case h.desk != uuid.Nil:
+	case h.isDesk():
 		cancelled, err = a.Service.CancelForDesk(ctx, h.desk, id)
 	default:
 		cancelled, err = a.Service.Cancel(ctx, h.agent, id)

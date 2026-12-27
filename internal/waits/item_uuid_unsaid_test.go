@@ -61,8 +61,8 @@ func TestAProjectAgentsWaitsAreHeldWithoutTheItemsUUID(t *testing.T) {
 			eq(t, openOf(t, e, project, it), 2, "nothing is declared twice")
 			// Its waits are listed by either id, and the item hears of them by one it has.
 			for _, by := range []string{it.qid, it.id.String()} {
-				ref := must(e.s.itemOf(e.ctx(), holder{subject: paSubject, project: project}, by))(t)
-				eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, project, ref, nil))(t)), 2, by)
+				ref := must(e.s.itemOf(e.ctx(), holder{subject: paSubject, project: inQits(project)}, by))(t)
+				eq(t, len(must(e.s.ListForProjectAgent(e.ctx(), paSubject, inQits(project), ref, nil))(t)), 2, by)
 			}
 			named := it.qid
 			if first {
@@ -172,7 +172,7 @@ func TestTheQueriesOfWaitsWithoutTheItemsUUID(t *testing.T) {
 	must(e.s.Create(e.ctx(), e.agent("w-none"), decl("", runEnds(t, "1"), nil)))(t)
 	must(e.paCreate(project, it, decl("a", entityVerified(t, it.id.String()), nil)))(t)
 	missing(false)
-	must(e.s.CreateForProjectAgent(e.ctx(), paSubject, project, nil, it.qid, "qits", decl("b", entityVerified(t, it.qid), nil)))(t)
+	must(e.s.CreateForProjectAgent(e.ctx(), paSubject, inQits(project), nil, it.qid, decl("b", entityVerified(t, it.qid), nil)))(t)
 	missing(true)
 	eq(t, must(e.q.CountOpenWaitsOfProjectAgent(e.ctx(), store.CountOpenWaitsOfProjectAgentParams{Subject: paSubject, QualifiedID: it.qid}))(t), int64(2), "one cap")
 	eq(t, len(must(e.q.ListOpenWaitsNamingItems(e.ctx(), EntityTransitioned))(t)), 2)

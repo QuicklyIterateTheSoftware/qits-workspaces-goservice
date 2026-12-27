@@ -48,7 +48,7 @@ func TestAWaitOutlivesTheReplacementOfItsHoldersToken(t *testing.T) {
 		},
 		// qits-idp keeps its subject.
 		"a standing agent": func(t *testing.T, s *apiServer) holder {
-			id := s.standing(t, developer, ptr(qits), "qits")
+			id := s.standing(t, developer, "qits")
 			return holder{agent: id, event: waits.NameProjectAgentWaitClosed, token: func(t *testing.T, s *apiServer, project any, _ string) string {
 				return s.bearer(t, developer, map[string]any{"context_kind": "project-agent", "agent_id": id.String(), "project": project}, "qits:agent")
 			}}

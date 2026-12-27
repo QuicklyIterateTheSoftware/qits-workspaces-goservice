@@ -22,7 +22,7 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := e.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &slot.ID, RepositoryID: testRepo,
-		ProjectID: ptr(project.String()), ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now})
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 	if _, err := e.s.Create(ctx, a.ID, Declaration{Label: ptr("its own"), Timeout: &timeout}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.CreateForProjectAgent(ctx, "tok-fox", project, ptr(uuid.New()), "qits-77", "qits",
+	if _, err := e.s.CreateForProjectAgent(ctx, "tok-fox", inQits(project), ptr(uuid.New()), "qits-77",
 		Declaration{Label: ptr("by subject"), Timeout: &timeout}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,43 +1,31 @@
 -- Project agents (qits-4851): a project's desk, its named agents and its refinement sessions.
 --
--- A project is found by its slug (qits-4935). project_id, its UUID, decides only for a row without a slug
--- and for a caller that knows the UUID alone.
+-- A project is found by its slug (qits-4935, qits-5404). Its UUID stands in token_context, which every
+-- project agent but a refinement session has for its token's context.
 
 -- name: FindProjectSlug :one
--- The slug this service holds of a project, from its named agents or its waits.
-select s.slug::text as slug from (
-  select project_slug as slug from agent_worktree
-  where lower(project_id) = lower(@project_id::text) and project_slug <> ''
-  union all
-  select project_slug from agent_wait
-  where coalesce(desk_project_id, project_agent_project_id)::text = lower(@project_id::text) and project_slug <> ''
-) s
+-- The slug of the project with the UUID, as far as a project agent's row says it.
+select project_slug::text as slug from agent_worktree
+where kind = 'PROJECT' and token_kind <> 'refinement' and lower(token_context) = lower(@project_id::text) and project_slug <> ''
+order by created_at desc
 limit 1;
 
 -- name: FindProjectIDBySlug :one
--- The UUID this service holds of the project with the slug, from its named agents, else its waits: the
--- newest row's.
-select s.id::text as id from (
-  (select 1 as preferred, project_id as id from agent_worktree
-   where project_slug = @project_slug::text
-     and project_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-   order by created_at desc limit 1)
-  union all
-  (select 2, coalesce(desk_project_id, project_agent_project_id)::text from agent_wait
-   where project_slug = @project_slug::text and coalesce(desk_project_id, project_agent_project_id) is not null
-   order by created_at desc limit 1)
-) s
-order by s.preferred
+-- The UUID of the project with the slug, from the newest such row.
+select token_context::text as id from agent_worktree
+where kind = 'PROJECT' and token_kind <> 'refinement' and project_slug = @project_slug::text
+  and token_context ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+order by created_at desc
 limit 1;
 
 -- name: InsertProjectAgent :one
 insert into agent_worktree (
-  id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity,
+  id, repository_id, kind, project_slug, agent_name, surface, token_kind, token_context, token_entity,
   token_entity_qualified_id, description,
   session_id, harness, state, run_state, created_at, queued_at,
   repository_project, repository_name, repository_named_at
 ) values (
-  @id, nullif(@repository_id::text, ''), 'PROJECT', @project_id, @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
+  @id, nullif(@repository_id::text, ''), 'PROJECT', @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
   @token_entity_qualified_id, @description,
   @session_id, @harness, 'ACTIVE', @run_state, @created_at, @queued_at,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
@@ -48,15 +36,13 @@ returning *;
 -- name: ListActiveProjectAgents :many
 select * from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE'
-  and (project_slug = nullif(@project_slug::text, '')
-       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
+  and project_slug = nullif(@project_slug::text, '')
 order by created_at, agent_name;
 
 -- name: FindActiveProjectAgent :one
 select * from agent_worktree
 where kind = 'PROJECT' and state = 'ACTIVE' and agent_name = @agent_name::text
-  and (project_slug = nullif(@project_slug::text, '')
-       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
+  and project_slug = nullif(@project_slug::text, '')
 limit 1;
 
 -- name: UpdateProjectAgent :execrows

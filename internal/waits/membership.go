@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -233,11 +232,14 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 		return nil
 	}
 	workID, err1 := item.uuid()
-	projectID, err2 := uuid.Parse(item.ProjectID)
-	if err1 != nil || err2 != nil {
+	if err1 != nil {
 		return nil
 	}
-	open, err := s.ListForProjectAgent(ctx, addedBy, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
+	project, err := s.projectOfItem(ctx, item)
+	if err != nil {
+		return err
+	}
+	open, err := s.ListForProjectAgent(ctx, addedBy, project, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
 	if err != nil {
 		return err
 	}
@@ -247,7 +249,7 @@ func (s *Service) declareMembership(ctx context.Context, addedBy, branch string,
 	if s.namesNoProject(of, addedBy, branch) {
 		return nil
 	}
-	_, err = s.CreateForProjectAgent(ctx, addedBy, projectID, workID, item.QualifiedID, item.ProjectSlug, d)
+	_, err = s.CreateForProjectAgent(ctx, addedBy, project, workID, item.QualifiedID, d)
 	return s.declared(err, addedBy, branch, repository)
 }
 
@@ -317,7 +319,7 @@ func (s *Service) endMembershipOfItem(ctx context.Context, item workids.Ref) err
 	s.refreshNames(ctx)
 	for _, w := range closed {
 		s.log().Info("a dropped item's branch wait was cancelled", "work", item, "wait", w.ID)
-		s.announceClosed(ctx, projectAgentClosedEvent(w), w.ID)
+		s.announceWait(ctx, w)
 	}
 	s.relayItem(ctx, *closed[0].WorkQualifiedID, closed[0].Item(), CauseCancelled)
 	return nil

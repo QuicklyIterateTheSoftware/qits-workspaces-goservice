@@ -494,7 +494,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 				CreatedAt: time.Now(), ExpiresAt: &expires, WaiterSubject: subject, WorkQualifiedID: ptr("qits-1")}
 			if p.AgentID = &agentID; bySubject {
 				p.AgentID, p.ProjectAgentSubject, p.ProjectSlug = nil, subject, ptr("qits")
-				p.ProjectAgentProjectID, p.WorkID = ptr(uuid.MustParse(projectID)), ptr(uuid.New())
+				p.WorkID = ptr(uuid.New())
 			}
 			g.holds(item("qits-1", "READY_FOR_DEV"))
 			g.hears(g.moved("qits-1", "READY_FOR_DEV"))

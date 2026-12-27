@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 )
 
@@ -32,7 +33,7 @@ func agentService(cfg config.Config, pool *db.Pool, life *lifecycle.Service, tok
 		DB:           pool,
 		Lifecycle:    life,
 		Repositories: life.Repositories,
-		Projects:     &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens)},
+		Projects:     &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), Rows: store.New(pool)},
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		WithoutProject: life.WithoutProject,

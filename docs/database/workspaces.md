@@ -69,7 +69,7 @@ erDiagram
     text serialized_prompt
     timestamptz updated_at "not null"
   }
-  %% agent_wait: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWait (service)
+  %% agent_wait:  (service)
   agent_wait {
     uuid id PK "not null"
     uuid agent_id FK
@@ -108,7 +108,7 @@ erDiagram
     uuid work_id
     varchar work_qualified_id "length 64"
   }
-  %% agent_worktree: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWorktree (service)
+  %% agent_worktree:  (service)
   agent_worktree {
     uuid id PK "not null"
     boolean admin_agent "not null"

@@ -442,7 +442,7 @@ func TestTheRefsFollowTheItemAlthoughTheNewHoldersTurnFailed(t *testing.T) {
 	e, _, dev := holding(t)
 	ctx := context.Background()
 	row, err := e.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
-		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("architect"), Surface: ptr(agents.DefaultStandingSurface),
+		ProjectSlug: ptr("qits"), AgentName: ptr("architect"), Surface: ptr(agents.DefaultStandingSurface),
 		Description: ptr("a"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

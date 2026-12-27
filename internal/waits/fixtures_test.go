@@ -390,6 +390,12 @@ type env struct {
 	logs     *logRecorder
 }
 
+// of is the project with the UUID, with a slug of its own.
+func of(id uuid.UUID) project { return project{slug: "p-" + id.String()[:8], id: id} }
+
+// inQits is the project qits, by whichever UUID.
+func inQits(id uuid.UUID) project { return project{slug: "qits", id: id} }
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	pool := database(t)
@@ -411,6 +417,7 @@ func (e *env) service() *Service {
 	log = slog.New(teeHandler{log.Handler(), e.logs})
 	return New(&Service{DB: e.db, Bus: e.bus, Hints: e.hints, Repositories: e.repos, Agents: e.agents,
 		Reporter: e.reporter, WorkItems: &memberItems{}, Resolver: e.resolver, Recent: e.recent, Log: log,
+		ProjectSlug: func(_ context.Context, id string) (string, error) { return of(uuid.MustParse(id)).slug, nil },
 		// As the Java test profile: subject-retry-every PT0S, the look-back of 15 minutes.
 		Settings: Settings{Lookback: 15 * time.Minute, SubjectRetryEvery: 0, SweepInterval: time.Hour}})
 }
@@ -472,6 +479,16 @@ func (e *env) wait(id uuid.UUID) store.AgentWait {
 		e.t.Fatal(err)
 	}
 	return w
+}
+
+// projectIDs are the UUIDs the wait's row keeps: of its desk's and of its project agent's project.
+func (e *env) projectIDs(id uuid.UUID) (ids [2]string) {
+	e.t.Helper()
+	if err := e.db.QueryRow(e.ctx(), `select coalesce(desk_project_id::text, ''), coalesce(project_agent_project_id::text, '')
+		from agent_wait where id = $1`, id).Scan(&ids[0], &ids[1]); err != nil {
+		e.t.Fatal(err)
+	}
+	return ids
 }
 
 func (e *env) exec(sql string, args ...any) {

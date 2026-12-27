@@ -215,7 +215,6 @@
               "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createProjectAgentWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -262,7 +261,6 @@
               "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -312,7 +310,6 @@
               "file": "a-project-agent-with-an-open-wait/cancelProjectAgentWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -354,7 +351,6 @@
               "file": "a-project-agent-with-an-open-wait/cancelWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],

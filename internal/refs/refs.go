@@ -183,7 +183,7 @@ func (r *Resolver) asked(ctx context.Context, ref string) (agents.WorkItem, erro
 }
 
 // Project is the id of a project, by its slug, else its name, in any case: the handlers compare it with
-// the project a token names and with stored rows, which hold the UUID.
+// the project a token names, which is the UUID.
 func (r *Resolver) Project(ctx context.Context, ref string) (string, error) {
 	if isUUID(ref) || r.Projects == nil {
 		return ref, nil

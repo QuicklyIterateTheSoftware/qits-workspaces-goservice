@@ -2,19 +2,19 @@
 -- Java service, and the row reads and writes its services make through Hibernate.
 --
 -- The project of a desk or a project agent is found by its slug, and a work item by its qualified id
--- (qits-4935), which every wait held for an item has. The UUIDs decide only for a wait whose slug is not
--- filled yet, and for a caller that knows the UUID alone. A wait of neither an agent nor a project agent is
+-- (qits-4935), which every wait held for an item has. The item's UUID decides only for a caller that knows it
+-- alone. A wait of neither an agent nor a project agent is
 -- a desk's.
 
 -- name: InsertWait :one
 insert into agent_wait (
-  id, agent_id, desk_project_id, project_agent_subject, project_agent_project_id, work_id,
+  id, agent_id, project_agent_subject, work_id,
   work_qualified_id, label, selection, event_name, state, created_at, expires_at,
   expiry_is_ceiling, waiter_subject, subject_kind, subject_ref, subject_id, subject_qualified_id,
   target_states, subject_state, subject_state_at, subject_expected_by, causation_id, preset,
   project_slug
 ) values (
-  @id, @agent_id, @desk_project_id, @project_agent_subject, @project_agent_project_id, @work_id,
+  @id, @agent_id, @project_agent_subject, @work_id,
   @work_qualified_id, @label, @selection, @event_name, 'OPEN', @created_at, @expires_at,
   @expiry_is_ceiling, @waiter_subject, @subject_kind, @subject_ref, @subject_id,
   @subject_qualified_id, @target_states, @subject_state, @subject_state_at, @subject_expected_by,
@@ -83,25 +83,24 @@ select count(*) from agent_wait where agent_id = @agent_id::uuid and state = 'OP
 -- A project desk's waits, newest first; a null state is every state.
 select * from agent_wait
 where agent_id is null and project_agent_subject is null
-  and (project_slug = nullif(@project_slug::text, '')
-       or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)))
+  and project_slug = nullif(@project_slug::text, '')
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
 order by created_at desc;
 
 -- name: CountOpenWaitsOfDesk :one
 select count(*) from agent_wait
 where agent_id is null and project_agent_subject is null and state = 'OPEN'
-  and (project_slug = nullif(@project_slug::text, '')
-       or (desk_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)));
+  and project_slug = nullif(@project_slug::text, '');
 
 -- name: LockDesk :exec
 -- Serialises one project desk's declarations until the transaction ends, so two cannot both pass
 -- the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
--- The version before knows this lock alone, so it is taken first, and LockDeskBySlug after it.
+-- The version before takes this lock alone where it does not know the slug, so it is taken first where the
+-- UUID is known, and LockDeskBySlug after it.
 select pg_advisory_xact_lock(hashtextextended('desk:' || cast(sqlc.arg(project_id) as uuid)::text, 0));
 
 -- name: LockDeskBySlug :exec
--- LockDesk by the project's slug, which stays when the UUID goes. Always after LockDesk.
+-- LockDesk by the project's slug, which is always taken.
 select pg_advisory_xact_lock(hashtextextended('desk-of:' || @project_slug::text, 0));
 
 -- name: ListWaitsOfProjectAgent :many
@@ -109,8 +108,7 @@ select pg_advisory_xact_lock(hashtextextended('desk-of:' || @project_slug::text,
 -- state every state.
 select * from agent_wait
 where project_agent_subject = @subject::text
-  and (project_slug = nullif(@project_slug::text, '')
-       or (project_agent_project_id = @project_id::uuid and (@project_slug::text = '' or project_slug is null)))
+  and project_slug = nullif(@project_slug::text, '')
   and (not @by_work::boolean
        or work_qualified_id = nullif(@qualified_id::text, '') or (@qualified_id::text = '' and work_id = sqlc.narg(work_id)::uuid))
   and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)

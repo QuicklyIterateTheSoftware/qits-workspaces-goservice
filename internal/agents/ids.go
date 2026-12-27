@@ -36,7 +36,7 @@ func complete(ref string, w *WorkItem) error {
 	return nil
 }
 
-// ProjectID reads the project list. It is the one place that reads a project's
+// ProjectID asks the rows, then reads the project list. It is the one place that reads a project's
 // id: qits-idp's claims and qits-system's leases name a project by it, and of a
 // new project nobody else tells it (qits-4964).
 func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string, found bool, err error) {
@@ -46,21 +46,27 @@ func (c *ProjectsClient) ProjectID(ctx context.Context, slug string) (id string,
 	if found {
 		return id, true, nil
 	}
+	if c.Rows != nil {
+		if id, err := c.Rows.FindProjectIDBySlug(ctx, slug); err == nil && id != "" {
+			c.slugsMu.Lock()
+			defer c.slugsMu.Unlock()
+			c.know(id, slug)
+			return id, true, nil
+		}
+	}
 	all, err := listProjects[struct{ ID, Slug string }](ctx, c)
 	if err != nil {
 		return "", false, fmt.Errorf("the project %s could not be looked up: %w", cut(slug, 100), err)
 	}
-	read := make(map[string]string, len(all))
+	c.slugsMu.Lock()
+	defer c.slugsMu.Unlock()
 	for _, p := range all {
 		if trimSpace(p.ID) == "" || trimSpace(p.Slug) == "" {
 			return "", false, errors.New("qits-projects listed a project without its id or its slug")
 		}
-		read[p.Slug] = p.ID
+		c.know(p.ID, p.Slug)
 	}
-	c.slugsMu.Lock()
-	c.bySlug = read
-	c.slugsMu.Unlock()
-	id, found = read[slug]
+	id, found = c.bySlug[slug]
 	return id, found, nil
 }
 
@@ -141,8 +147,8 @@ func (s *Service) eventRefs(ctx context.Context, ids, qualifiedIDs []string) ([]
 	return s.workIDs.Refs(ctx, refs)
 }
 
-// projectRef is what the rows of a project are found by: its slug, and its UUID for a row without a slug
-// or when the slug is "".
+// projectRef names a project. Its rows are found by the slug alone; the UUID is for what has to name it by
+// that: a token's claim or context, and the lookup of the slug. Each may be "".
 type projectRef struct{ slug, id string }
 
 // projectRefOf reads a project's ids: id is either, and slug the readable one beside it, or "".
@@ -159,28 +165,6 @@ func projectRefOf(id, slug string) projectRef {
 
 func (p projectRef) isZero() bool { return p == projectRef{} }
 
-// has tells whether the project with this UUID and slug, each of which may be "", is p, as the queries do.
-func (p projectRef) has(id, slug string) bool {
-	if p.slug != "" && slug != "" {
-		return p.slug == slug
-	}
-	return p.id != "" && strings.EqualFold(p.id, id)
-}
-
-// project is projectRefOf, with the slug this service holds of a project named by its UUID alone.
-func (s *Service) project(ctx context.Context, id, slug string) (projectRef, error) {
-	p := projectRefOf(id, slug)
-	if p.slug != "" || p.id == "" {
-		return p, nil
-	}
-	held, err := s.q.FindProjectSlug(ctx, p.id)
-	if err != nil && !isNoRows(err) {
-		return p, err
-	}
-	p.slug = held
-	return p, nil
-}
-
 // projectID is the UUID of the project with this slug, "" when qits-projects lists none.
 func (s *Service) projectID(ctx context.Context, slug string) (string, error) {
 	if s.Projects == nil {
@@ -188,6 +172,19 @@ func (s *Service) projectID(ctx context.Context, slug string) (string, error) {
 	}
 	id, _, err := s.Projects.ProjectID(ctx, slug)
 	return id, err
+}
+
+// knownProjectID is the UUID to write beside the slug of p in a new row (store.KeepAgentProjectID), "" when
+// nobody tells it now: the row does without.
+func (s *Service) knownProjectID(ctx context.Context, p projectRef) string {
+	if p.id != "" {
+		return p.id
+	}
+	id, err := s.projectID(ctx, p.slug)
+	if err != nil {
+		s.log().Info("an agent's row gets no project UUID: it could not be read", "project", p.slug, "error", err)
+	}
+	return id
 }
 
 // projectSlug is the slug of the project with this UUID, "" when qits-projects has none.
@@ -198,14 +195,21 @@ func (s *Service) projectSlug(ctx context.Context, id string) (string, error) {
 	return s.Projects.ProjectSlug(ctx, id)
 }
 
-// projectNamed is project, with the slug asked of qits-projects when this service holds none.
-func (s *Service) projectNamed(ctx context.Context, id, slug string) (projectRef, error) {
-	p, err := s.project(ctx, id, slug)
-	if err == nil && p.slug == "" && p.id != "" && s.Projects != nil {
-		slug, err = s.Projects.ProjectSlug(ctx, p.id)
-		p.slug = workids.Slug(slug)
+// projectNamed is p with its slug, which is looked up when p has the UUID alone. It stays "" for a project
+// that is not there.
+func (s *Service) projectNamed(ctx context.Context, p projectRef) (projectRef, error) {
+	if p.slug != "" || p.id == "" {
+		return p, nil
 	}
+	slug, err := s.projectSlug(ctx, p.id)
+	p.slug = workids.Slug(slug)
 	return p, err
+}
+
+// isOfProject tells whether the agent's row names the project of the item; false while that cannot be read.
+func (s *Service) isOfProject(ctx context.Context, a store.AgentWorktree, item WorkItem) bool {
+	p, err := s.projectNamed(ctx, projectRefOf(item.ProjectID, item.ProjectSlug))
+	return err == nil && p.slug != "" && p.slug == deref(a.ProjectSlug)
 }
 
 // members are the agents of an item's project: only for them a name alone says who holds the item.
@@ -302,7 +306,11 @@ func (s *Service) mentioned(ctx context.Context, project projectRef, mentions []
 
 // namedAgents are the ACTIVE agents of the project that a work item's assignee may name.
 func (s *Service) namedAgents(ctx context.Context, p projectRef) ([]store.AgentWorktree, error) {
-	return s.q.ListActiveNamedAgentsByProject(ctx, store.ListActiveNamedAgentsByProjectParams{ProjectSlug: p.slug, ProjectID: p.id})
+	p, err := s.projectNamed(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return s.q.ListActiveNamedAgentsByProject(ctx, p.slug)
 }
 
 // FillProjects lists what a workspace is filled with on its node (qits-5400): each project with its

@@ -65,7 +65,7 @@ func (s *Service) heldBy(ctx context.Context, a store.AgentWorktree) ([]WorkItem
 	if isWorker(a) {
 		return s.Projects.ListHeldWork(ctx, a.ID)
 	}
-	return s.Projects.ListAssignedWork(ctx, a.Project(), a.ID, deref(a.AgentName))
+	return s.Projects.ListAssignedWork(ctx, deref(a.ProjectSlug), a.ID, deref(a.AgentName))
 }
 
 // Worker is one of GET /workspaces/api/workers.

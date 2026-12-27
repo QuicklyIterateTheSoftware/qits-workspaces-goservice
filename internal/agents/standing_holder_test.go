@@ -88,7 +88,7 @@ func (e *env) moves() func(from, to who) {
 		e.t.Helper()
 		n++
 		at = at.Add(time.Second)
-		body := map[string]any{"entityId": "01a250f3-0000-7000-8000-0000000e0001", "projectId": projectID, "number": 100, "qualifiedId": "qits-100",
+		body := map[string]any{"entityId": "01a250f3-0000-7000-8000-0000000e0001", "projectId": projectID, "projectSlug": "qits", "number": 100, "qualifiedId": "qits-100",
 			"archetype": "TICKET", "title": "Do thing", "changedBy": "alice", "changedByName": "Alice", "assignedAt": at}
 		for k, v := range from.fields("previousAssignee", "previousAssigneeType", "previousAssigneeId") {
 			body[k] = v

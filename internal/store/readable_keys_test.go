@@ -183,70 +183,16 @@ func TestTheAgentsOfANameAreFoundInEveryProject(t *testing.T) {
 		w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: project})
 		must(t, "slot", err)
 		a := adhocAgent(w.ID, project, "Fox", i+1)
-		a.ProjectSlug = ptr(project)
 		_, err = q.InsertAdhocAgent(ctx, a)
 		must(t, "agent", err)
 	}
-	_, err := pool.Exec(ctx, `update agent_worktree set state = 'REMOVED' where project_id = 'p3'`)
+	_, err := pool.Exec(ctx, `update agent_worktree set state = 'REMOVED' where project_slug = 'p3'`)
 	must(t, "removed", err)
 	for name, want := range map[string]int{"fox": 2, "FOX": 2, "owl": 0, "": 0} {
 		if got, err := q.ListActiveNamedAgentsByName(ctx, name); err != nil || len(got) != want {
 			t.Errorf("%q: %d agents %v, want %d", name, len(got), err, want)
 		}
 	}
-}
-
-// A project's agents and waits are found by its slug, and by its UUID when a row has none.
-func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
-	ctx := context.Background()
-	pool := testkit.Database(t)
-	q := store.New(pool)
-	project, other := uuid.New(), uuid.New()
-	named := func(p uuid.UUID, slug *string, name string) store.AgentWorktree {
-		a, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr(p.String()),
-			ProjectSlug: slug, AgentName: &name, Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr(p.String()),
-			Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
-		must(t, name, err)
-		return a
-	}
-	desk, unnamed := named(project, ptr("qits"), "desk"), named(project, nil, "lone")
-	named(other, ptr("ledger"), "desk")
-	wait := func(p uuid.UUID, slug *string) store.AgentWait {
-		return insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), DeskProjectID: &p, ProjectSlug: slug, Label: "w", CreatedAt: at(1)})
-	}
-	filled, old := wait(project, ptr("qits")), wait(project, nil)
-	wait(other, ptr("ledger"))
-	insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), ProjectAgentSubject: ptr("tok"), ProjectAgentProjectID: &project,
-		WorkID: ptr(uuid.New()), WorkQualifiedID: ptr("qits-1"), ProjectSlug: ptr("qits"), Label: "no desk's", CreatedAt: at(1)})
-
-	if slug, err := q.FindProjectSlug(ctx, project.String()); err != nil || slug != "qits" {
-		t.Errorf("the slug is %q %v", slug, err)
-	}
-	for _, slug := range []string{"qits", ""} {
-		rows, err := q.ListActiveProjectAgents(ctx, store.ListActiveProjectAgentsParams{ProjectSlug: slug, ProjectID: project.String()})
-		must(t, "agents", err)
-		if len(rows) != 2 {
-			t.Errorf("slug %q: %d agents", slug, len(rows))
-		}
-		for _, want := range []store.AgentWorktree{desk, unnamed} {
-			a, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, ProjectID: project.String(), AgentName: *want.AgentName})
-			if err != nil || a.ID != want.ID {
-				t.Errorf("slug %q: %s: %v", slug, *want.AgentName, err)
-			}
-		}
-		waits, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: slug, ProjectID: project})
-		must(t, "waits", err)
-		n, err := q.CountOpenWaitsOfDesk(ctx, store.CountOpenWaitsOfDeskParams{ProjectSlug: slug, ProjectID: project})
-		must(t, "count", err)
-		if len(waits) != 2 || n != 2 || !slices.ContainsFunc(waits, func(w store.AgentWait) bool { return w.ID == filled.ID }) ||
-			!slices.ContainsFunc(waits, func(w store.AgentWait) bool { return w.ID == old.ID }) {
-			t.Errorf("slug %q: %d waits, %d counted", slug, len(waits), n)
-		}
-	}
-	_, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr(uuid.NewString()),
-		ProjectSlug: ptr("qits"), AgentName: ptr("Desk"), Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr("c"),
-		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
-	refused(t, "one name twice", err, "23505", "uq_agent_worktree_active_slug_name")
 }
 
 // Rows that violate a new unique index do not stop the start: the index is left out and told of, and the
@@ -321,7 +267,7 @@ func TestWhichRowsHaveOneIDOfTheirItem(t *testing.T) {
 	want("in the UUID's place", false, true, true)
 	exec(`update agent_worktree set work_id = $1`, itemOne)
 
-	room, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectID: ptr("p1"), ProjectSlug: ptr("qits"),
+	room, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("qits"),
 		AgentName: ptr("room"), Surface: ptr("s"), TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntity: ptr(itemTwo),
 		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 	must(t, "room", err)

@@ -191,7 +191,7 @@ func deskClosedEvent(w store.AgentWait) eventstream.Event {
 		}
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameDeskWaitClosed, OccurredAt: closedAt,
-		Payload: deskWaitClosed{WaitID: w.ID.String(), ProjectID: w.HolderProject(), Label: w.Label,
+		Payload: deskWaitClosed{WaitID: w.ID.String(), ProjectID: deref(w.ProjectSlug), Label: w.Label,
 			State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Turn: w.ClosedTurn,
 			ClosedAt: javaInstant(closedAt), SubjectKind: kind, SubjectRef: ref, SubjectQualifiedID: qid}}
 }
@@ -211,7 +211,7 @@ func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
 		outcome = w.SubjectState
 	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameProjectAgentWaitClosed, OccurredAt: closedAt,
-		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: w.HolderProject(),
+		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: deref(w.ProjectSlug),
 			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
 			Label: w.Label, State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Reason: reason,
 			Outcome: outcome}}

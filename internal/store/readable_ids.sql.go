@@ -201,25 +201,18 @@ func (q *Queries) FillTokenEntityQualifiedID(ctx context.Context, arg FillTokenE
 }
 
 const fillWaitProjectSlug = `-- name: FillWaitProjectSlug :execrows
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = $2::uuid and w.project_slug is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit $3
-  for update skip locked
-)
-update agent_wait set project_slug = $1::text from picked where agent_wait.id = picked.id
+update agent_wait set project_slug = $1::text
+where id in (select w.id from agent_wait w where w.id = any($2::uuid[]) and w.project_slug is null for update skip locked)
 `
 
 type FillWaitProjectSlugParams struct {
-	Slug      string
-	ProjectID uuid.UUID
-	MaxRows   int32
+	Slug string
+	Ids  []uuid.UUID
 }
 
-// At most max_rows of the project's waits, the OPEN ones first.
+// The waits are those of Queries.WaitsWithoutSlug.
 func (q *Queries) FillWaitProjectSlug(ctx context.Context, arg FillWaitProjectSlugParams) (int64, error) {
-	result, err := q.db.Exec(ctx, fillWaitProjectSlug, arg.Slug, arg.ProjectID, arg.MaxRows)
+	result, err := q.db.Exec(ctx, fillWaitProjectSlug, arg.Slug, arg.Ids)
 	if err != nil {
 		return 0, err
 	}
@@ -393,33 +386,6 @@ func (q *Queries) ListRepositoriesToName(ctx context.Context, arg ListRepositori
 	return items, nil
 }
 
-const listWaitProjectsWithoutSlug = `-- name: ListWaitProjectsWithoutSlug :many
-select distinct coalesce(desk_project_id, project_agent_project_id)::uuid as project_id from agent_wait
-where agent_id is null and project_slug is null and project_unknown_at is null
-order by 1
-`
-
-// The projects whose slug a wait of their desk or project agent lacks.
-func (q *Queries) ListWaitProjectsWithoutSlug(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listWaitProjectsWithoutSlug)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var project_id uuid.UUID
-		if err := rows.Scan(&project_id); err != nil {
-			return nil, err
-		}
-		items = append(items, project_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const markItemUnknown = `-- name: MarkItemUnknown :execrows
 update agent_worktree set readable_id_unknown_at = $1::timestamptz
 where id in (
@@ -445,26 +411,19 @@ func (q *Queries) MarkItemUnknown(ctx context.Context, arg MarkItemUnknownParams
 }
 
 const markWaitProjectUnknown = `-- name: MarkWaitProjectUnknown :execrows
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = $2::uuid
-    and w.project_slug is null and w.project_unknown_at is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit $3
-  for update skip locked
-)
-update agent_wait set project_unknown_at = $1::timestamptz from picked where agent_wait.id = picked.id
+update agent_wait set project_unknown_at = $1::timestamptz
+where id in (select w.id from agent_wait w
+  where w.id = any($2::uuid[]) and w.project_slug is null and w.project_unknown_at is null for update skip locked)
 `
 
 type MarkWaitProjectUnknownParams struct {
-	At        time.Time
-	ProjectID uuid.UUID
-	MaxRows   int32
+	At  time.Time
+	Ids []uuid.UUID
 }
 
-// qits-projects lists no such project: at most max_rows of its waits are not asked for again.
+// qits-projects lists no such project: its waits are not asked for again.
 func (q *Queries) MarkWaitProjectUnknown(ctx context.Context, arg MarkWaitProjectUnknownParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markWaitProjectUnknown, arg.At, arg.ProjectID, arg.MaxRows)
+	result, err := q.db.Exec(ctx, markWaitProjectUnknown, arg.At, arg.Ids)
 	if err != nil {
 		return 0, err
 	}

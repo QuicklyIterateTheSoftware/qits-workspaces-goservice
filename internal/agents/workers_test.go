@@ -116,7 +116,7 @@ func TestAWorkerIsBoundToNoProjectAndNoItem(t *testing.T) {
 	e := newWorkers(t)
 	w := e.newWorker("Read the guide.")
 	a := e.row(w.ID)
-	if a.Kind != "WORKER" || a.ProjectID != nil || a.ProjectSlug != nil || a.Item() != "" || a.WrapperBranch != nil || !strings.HasPrefix(w.Name, "worker-") {
+	if a.Kind != "WORKER" || a.ProjectSlug != nil || a.Item() != "" || a.WrapperBranch != nil || !strings.HasPrefix(w.Name, "worker-") {
 		t.Fatalf("%+v", a)
 	}
 	slot := *a.WorkspaceID

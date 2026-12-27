@@ -268,11 +268,10 @@ func TestRowsWithNoTimeSortFirst(t *testing.T) {
 // Ported from Java WaitHolderTest.
 func TestEachHolderIsNamedByItsKindThenItsIDs(t *testing.T) {
 	agent := uuid.MustParse("5a1759ed-aede-4886-ab92-69a28f125a28")
-	project := uuid.MustParse("8273c743-e0bb-4d93-90d4-391aa10d9151")
 	subject := "tok-project-agent-qits-developer"
 	pEq(t, waitHolder(store.AgentWait{AgentID: &agent}), "agent "+agent.String())
-	pEq(t, waitHolder(store.AgentWait{DeskProjectID: &project}), "desk "+project.String())
-	pEq(t, waitHolder(store.AgentWait{ProjectAgentSubject: &subject, ProjectAgentProjectID: &project, WorkQualifiedID: ptr("qits-2573")}),
+	pEq(t, waitHolder(store.AgentWait{ProjectSlug: ptr("qits")}), "desk qits")
+	pEq(t, waitHolder(store.AgentWait{ProjectAgentSubject: &subject, ProjectSlug: ptr("qits"), WorkQualifiedID: ptr("qits-2573")}),
 		"project-agent "+subject+" for qits-2573")
 	pEq(t, waitHolder(store.AgentWait{ProjectAgentSubject: &subject}), "project-agent "+subject)
 }

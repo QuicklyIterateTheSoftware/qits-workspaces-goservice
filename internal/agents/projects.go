@@ -132,16 +132,26 @@ type ProjectsClient struct {
 	// HTTP sends the requests with the service's bearer (httpx.NewClient).
 	HTTP *http.Client
 
+	// Rows are this service's own rows, which say a project's ids while qits-projects cannot; nil: it is always
+	// asked.
+	Rows ProjectRows
+
 	absenceLogged atomic.Bool
 
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
 	slugsMu sync.Mutex
-	// bySlug holds the projects' UUIDs as last read, and byID their slugs. A slug never changes.
+	// bySlug holds the projects' UUIDs, and byID their slugs, as they were read. Neither ever changes.
 	bySlug, byID map[string]string
 	// unknown are the UUIDs without a project, by when that was said.
 	unknown map[string]time.Time
+}
+
+// ProjectRows tells one id of a project by the other, as far as a row holds both. *store.Queries is one.
+type ProjectRows interface {
+	FindProjectSlug(ctx context.Context, id string) (string, error)
+	FindProjectIDBySlug(ctx context.Context, slug string) (string, error)
 }
 
 // maxAnswer bounds what a client reads of an answer.
@@ -309,7 +319,7 @@ func (c *ProjectsClient) Repositories(ctx context.Context, project string) ([]li
 // unknownProjectFor is how long a UUID without a project is not asked for again.
 const unknownProjectFor = time.Minute
 
-// ProjectSlug reads GET /projects/api/projects/{id}. Only a 404 that names the
+// ProjectSlug asks the rows, then GET /projects/api/projects/{id}. Only a 404 that names the
 // project as missing says that there is none; any other is an error.
 func (c *ProjectsClient) ProjectSlug(ctx context.Context, id string) (string, error) {
 	if !uuidShaped.MatchString(id) {
@@ -325,6 +335,14 @@ func (c *ProjectsClient) ProjectSlug(ctx context.Context, id string) (string, er
 	c.slugsMu.Unlock()
 	if slug != "" || now().Before(at.Add(unknownProjectFor)) {
 		return slug, nil
+	}
+	if c.Rows != nil {
+		if slug, err := c.Rows.FindProjectSlug(ctx, id); err == nil && slug != "" {
+			c.slugsMu.Lock()
+			defer c.slugsMu.Unlock()
+			c.know(id, slug)
+			return slug, nil
+		}
 	}
 	var answer struct {
 		Project struct {
@@ -350,11 +368,19 @@ func (c *ProjectsClient) ProjectSlug(ctx context.Context, id string) (string, er
 		c.unknown[id] = now()
 		return "", nil
 	}
+	c.know(id, slug)
+	return slug, nil
+}
+
+// know keeps the ids of a project. slugsMu is held.
+func (c *ProjectsClient) know(id, slug string) {
 	if c.byID == nil {
 		c.byID = map[string]string{}
 	}
-	c.byID[id] = slug
-	return slug, nil
+	if c.bySlug == nil {
+		c.bySlug = map[string]string{}
+	}
+	c.byID[strings.ToLower(id)], c.bySlug[slug] = slug, id
 }
 
 // ListProjects lists every project and its declared standing agents (GET
