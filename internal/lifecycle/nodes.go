@@ -951,10 +951,7 @@ func (s *Service) follow(ctx context.Context, containerID string, rowID int64) {
 			row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			return
 		}
-		s.mu.Lock()
-		awaiting := s.awaiting[rowID]
-		s.mu.Unlock()
-		if awaiting {
+		if s.awaits(row) {
 			return
 		}
 		c, found, err := s.Containers.GetContainer(ctx, containerID)

@@ -304,8 +304,9 @@ func TestAFailedSelfProvisionFailsTheRow(t *testing.T) {
 	}
 }
 
-// A RUNNING lease this process did not start (a restart) is RUNNING at once.
-func TestAnUnexpectedRunningLeaseIsRunning(t *testing.T) {
+// A RUNNING lease this process did not start (a restart) says that the container runs, and nothing of the
+// checkout: the row is RUNNING once the daemon says so (qits-5566).
+func TestAnUnexpectedRunningLeaseWaitsForItsDaemon(t *testing.T) {
 	e := lt.New(t, "")
 	w := slot(t, e)
 	l := leases.Lease{ID: uuid.NewString(), OwnerApp: lifecycle.OwnerApp, OwnerRef: strconv.FormatInt(w.ID, 10),
@@ -319,9 +320,16 @@ func TestAnUnexpectedRunningLeaseIsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Service.ReconcileLeases(ctx)
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.QueuedAt != nil {
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.QueuedAt != nil {
 		t.Fatalf("row: %+v", got)
 	}
+	if slices.Contains(e.Names(), "WorkspaceStarted") {
+		t.Fatalf("events: %v", e.Names())
+	}
+	connect(e, e.Service, w.ID)
+	e.Service.Provisioned(w.ID, true, "")
+	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+	nothingWaits(t, e)
 	if !slices.Contains(e.Names(), "WorkspaceStarted") {
 		t.Fatalf("events: %v", e.Names())
 	}
