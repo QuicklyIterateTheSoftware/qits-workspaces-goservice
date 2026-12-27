@@ -262,6 +262,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
+  A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
   that finds another one's leaves the row, the events and the agents alone. A start that ends without a
   lease writes why on the row, FAILED or not. One that died with the service in between is found by the

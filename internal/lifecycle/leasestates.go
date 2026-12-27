@@ -387,6 +387,9 @@ func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) 
 // awaitDaemonOf is awaitDaemon for the row lock finds, under a lease or a container. adhocLease is the
 // lease ended when an ad-hoc workspace did not come up.
 func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(context.Context, *store.Queries) (store.Workspace, error), adhocLease string) {
+	s.mu.Lock()
+	process := s.starts[rowID] // of this start: a newer one of the row has its own
+	s.mu.Unlock()
 	slot, errText := s.awaitProvision(ctx, rowID)
 	then := func() { s.endWait(rowID, slot, false) }
 	defer func() { then() }()
@@ -397,9 +400,9 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 	to := apigen.WorkspaceRuntimeStatusRunning.String()
 	if errText != "" && !forgotten {
 		to = apigen.WorkspaceRuntimeStatusFailed.String()
-		s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	}
 	var written *store.Workspace
+	upAlready := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lock(ctx, q)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -408,7 +411,12 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		if err != nil {
 			return err
 		}
-		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() {
+			return nil
+		}
+		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+			// During a deploy the other process may have written it, and announced it (qits-5490).
+			upAlready = !forgotten && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()
 			return nil
 		}
 		if forgotten {
@@ -434,23 +442,29 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		s.log().Warn("waiting for the daemon of a target workspace failed", "workspace", rowID, "error", err)
 		return
 	}
+	if upAlready && slot.failed {
+		// The row stays the other process's (qits-5492), but this start is no success.
+		s.log().Warn("the checkout of a workspace that is RUNNING already failed", "workspace", rowID, "error", errText)
+		s.forgetStart(rowID, process)
+		if process != nil {
+			process.FailProvision(errText)
+		}
+		return
+	}
+	if upAlready {
+		s.startIsUp(rowID, process)
+		return
+	}
 	if written == nil {
 		return
 	}
 	s.changedHint(written.Repository().Key(), written.ID)
 	if errText == "" {
 		s.announceStarted(ctx, *written)
-		s.mu.Lock()
-		done := s.starts[rowID]
-		delete(s.starts, rowID)
-		s.mu.Unlock()
-		if done != nil {
-			done.SettleSegment(segClone, true)
-			done.FinishProvision(true)
-		}
-		s.Agents.Kick() // its agents wait for this (qits-5438)
+		s.startIsUp(rowID, process)
 		return
 	}
+	s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
 	if written.Adhoc && adhocLease != "" {
@@ -459,6 +473,16 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
 		}
 	}
+}
+
+// startIsUp finishes the narrated start process, nil when none is told, of a row that is RUNNING.
+func (s *Service) startIsUp(rowID int64, process *Process) {
+	s.forgetStart(rowID, process)
+	if process != nil {
+		process.SettleSegment(segClone, true)
+		process.FinishProvision(true)
+	}
+	s.Agents.Kick() // its agents wait for this (qits-5438)
 }
 
 // reconcile compares every row that names a lease with that lease, applies

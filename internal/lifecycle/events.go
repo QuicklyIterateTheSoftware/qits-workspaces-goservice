@@ -128,6 +128,8 @@ type provisionSlot struct {
 	result    chan provisionResult
 	// gone is closed once the slot is not the row's any more: nothing is said to it from then on.
 	gone chan struct{}
+	// failed: the daemon said its checkout failed. Of the wait's goroutine alone.
+	failed bool
 }
 
 type provisionResult struct {
@@ -198,6 +200,7 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSl
 		return slot, slotForgotten
 	case <-slot.connected:
 	case r := <-slot.result:
+		slot.failed = !r.ok
 		return slot, provisionError(r)
 	case <-time.After(connect):
 		return slot, noDaemonWithin(connect)
@@ -208,6 +211,7 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSl
 	case <-slot.gone:
 		return slot, slotForgotten
 	case r := <-slot.result:
+		slot.failed = !r.ok
 		return slot, provisionError(r)
 	case <-time.After(total):
 		return slot, fmt.Sprintf("workspace-daemon self-provision failed: no result within %dms", total.Milliseconds())
