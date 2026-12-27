@@ -2,6 +2,7 @@ package lifecycle_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,34 @@ func TestARecreateFromALeaseKeepsTheVolumeForAWeek(t *testing.T) {
 				t.Fatalf("purged after the week: %v", got)
 			}
 		})
+	}
+}
+
+// Whether the volume is kept hangs on the placement nodes: without them nothing ends.
+func TestARecreateIsRefusedWhenThePlacementNodesCannotBeRead(t *testing.T) {
+	e := onNodes(t)
+	w := slot(t, e)
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w = row(t, e, w.ID)
+	e.PlaceOn(t, lt.NodeLab)
+	rename := func(from, to string) {
+		if _, err := e.Service.DB.Exec(ctx, "alter table "+from+" rename to "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("placement_node", "away")
+	if _, err := e.Service.Recreate(ctx, w.ID, "", "alice"); err == nil || !strings.Contains(err.Error(), "the placement nodes could not be read") {
+		t.Fatalf("the recreate answers %v", err)
+	}
+	if got := row(t, e, w.ID); got.LeaseID == nil || *got.LeaseID != *w.LeaseID || len(e.System.EndsOf(w.LeaseID.String())) != 0 || len(purged(e)) != 0 {
+		t.Fatalf("lease %v, ended %v, purged %v", got.LeaseID, e.System.EndsOf(w.LeaseID.String()), purged(e))
+	}
+	rename("away", "placement_node")
+	recreate(t, e, w.ID)
+	if got := purged(e); len(got) != 0 {
+		t.Fatalf("purged: %v", got)
 	}
 }
 

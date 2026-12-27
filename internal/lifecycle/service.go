@@ -1101,15 +1101,23 @@ func (s *Service) Delete(ctx context.Context, id int64, by string) error {
 // (qits-5432), so that a restart of this service between the two does not lose it.
 func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why string, restart bool) error {
 	const verb = "delete its container"
+	placed := row.LeaseID == nil && row.ContainerID != nil
+	if restart && !placed {
+		// Before anything ends: whether the volume is kept or purged hangs on it.
+		var err error
+		if restart, err = s.placesOnNodes(ctx); err != nil {
+			return unavailable(row.ID, verb, "the placement nodes could not be read: "+err.Error())
+		}
+	}
 	s.beforeEnd(ctx, row)
-	if row.LeaseID == nil && row.ContainerID != nil {
+	if placed {
 		// On nodes, deleting the container is giving its placement up (qits-5341).
 		return s.giveUp(ctx, row, why, restart)
 	}
 	if err := s.retirePreviousLease(ctx, row.ID, verb, why); err != nil {
 		return err
 	}
-	keep := restart && s.leavesVolume(ctx, row)
+	keep := restart && !row.Adhoc && onLease(row) // left behind (keptvolumes.go)
 	var err error
 	if !keep {
 		err = s.purgeWorkVolume(ctx, row)
@@ -1120,7 +1128,6 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		}
 		return unavailable(row.ID, verb, refusalText(err))
 	}
-	restart = restart && s.PlacesOnNodes(ctx)
 	var token string
 	err = s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
