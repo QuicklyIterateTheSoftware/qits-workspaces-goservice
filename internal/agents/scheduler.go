@@ -194,6 +194,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 				if s.free(ctx, own.ID, agent) {
 					s.mu.Lock()
 					delete(s.slotStarts, own.ID)
+					delete(s.inPlace, own.ID)
 					s.mu.Unlock()
 					slot = &own.ID
 				}
@@ -297,10 +298,17 @@ func (s *Service) ownFailedSlot(ctx context.Context, a store.AgentWorktree) *sto
 	return w
 }
 
+// sameSlot: slot is the one where the agent's last provision failure was counted.
+func sameSlot(a store.AgentWorktree, slot int64) bool {
+	id, ok := lastSlot(a.ProvisionFailureSlots)
+	return ok && id == slot
+}
+
 // keptFor: whether the slot where the agent's last provision failure was
-// counted is kept for it to start over again in place.
+// counted is kept for it to start over again in place. Every row names its
+// repository, by its UUID or by its names (ck_workspace_repository).
 func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
-	if slot.Adhoc || slot.Status != apigen.WorkspaceStatusActive.String() || slot.RepositoryID != a.RepositoryID {
+	if slot.Adhoc || slot.Status != apigen.WorkspaceStatusActive.String() || !slot.Repository().Is(a.Repository()) {
 		return false
 	}
 	bound := int32(s.Settings.ProvisionFailureLimit)
@@ -311,19 +319,35 @@ func (s *Service) keptFor(a store.AgentWorktree, slot store.Workspace) bool {
 		return false
 	}
 	if slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
-		return true
+		// Its volume is on one node. Refused there, full or away, the agent goes where there is room:
+		// nothing of its work is in the volume (qits-5440).
+		return slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || slot.Node == nil || slot.QueuedAt != nil
 	}
 	if discardsVolume(slot.RuntimeError) {
 		return false
 	}
+	if s.startsNow(slot) {
+		return true
+	}
 	s.mu.Lock()
-	asked, ok := s.slotStarts[slot.ID]
-	s.mu.Unlock()
-	return !ok || asked.times < reuseAsksMax
+	defer s.mu.Unlock()
+	// The causes may differ each time, which begins ProvisionFailures anew: a volume that is broken for
+	// good is given up all the same.
+	if s.requeued[a.ID].times >= int(bound) {
+		return false
+	}
+	return s.inPlace[slot.ID] < reuseAsksMax || s.slotStarts[slot.ID].notBefore.After(s.now())
+}
+
+// startsNow tells whether a start of the slot is under way, which leaves a FAILED row FAILED until its
+// container is requested: filling its directory takes minutes.
+func (s *Service) startsNow(slot store.Workspace) bool {
+	l, ok := s.Lifecycle.(interface{ StartsNow(store.Workspace) bool })
+	return ok && l.StartsNow(slot)
 }
 
 func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
-	if s.awaitsLateDaemon(slot) {
+	if s.awaitsLateDaemon(slot) || s.startsNow(slot) {
 		return
 	}
 	now := s.now()
@@ -338,6 +362,7 @@ func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
 		next = again(asked, now)
 	}
 	s.slotStarts[slot.ID] = next
+	s.inPlace[slot.ID]++
 	s.mu.Unlock()
 	s.log().Info("an agent starts its failed workspace again in place, keeping its volume and the partial clone in it",
 		"agent", a.ID, "workspace", slot.ID, "failures", a.ProvisionFailures, "asks", next.times)
@@ -361,8 +386,12 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	return out
 }
 
+// emptySlotFor leaves out the agent's own failed slot, which ownFailedSlot decides on.
 func (s *Service) emptySlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
 	for _, w := range s.slotsOf(ctx, a) {
+		if sameSlot(a, w.ID) {
+			continue
+		}
 		live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
 		if err == nil && len(live) == 0 {
 			return &w.ID
@@ -406,7 +435,7 @@ func holdsBranchOf(live []store.AgentWorktree, a store.AgentWorktree) bool {
 		return false
 	}
 	for _, o := range live {
-		if o.ID != a.ID && o.State != apigen.AgentStateRemoved.String() && o.RepositoryID == a.RepositoryID && deref(o.WrapperBranch) == deref(a.WrapperBranch) {
+		if o.ID != a.ID && o.State != apigen.AgentStateRemoved.String() && o.Repository().Is(a.Repository()) && deref(o.WrapperBranch) == deref(a.WrapperBranch) {
 			return true
 		}
 	}

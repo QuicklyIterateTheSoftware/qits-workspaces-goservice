@@ -294,7 +294,7 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 	if n := len(e.daemon.starts()); n != 3 {
 		t.Fatalf("%d starts", n)
 	}
-	if e.row(one.AgentID).CommissionedTokenSubject == e.row(two.AgentID).CommissionedTokenSubject {
+	if *e.row(one.AgentID).CommissionedTokenSubject == *e.row(two.AgentID).CommissionedTokenSubject {
 		t.Fatal("one token for two agents")
 	}
 	// Another person's workspace is not theirs to use.

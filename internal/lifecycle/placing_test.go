@@ -154,3 +154,49 @@ func TestAPanicFailsTheStartAlone(t *testing.T) {
 		})
 	}
 }
+
+// The agent scheduler starts a workspace that failed to provision again in place (qits-5440): the row
+// stays FAILED while its volumes are made ready, keeps its container and node, and gets a new token. A
+// node that refuses it leaves it STOPPED there, with no start that waits.
+func TestAFailedWorkspaceIsStartedAgainInPlace(t *testing.T) {
+	e := onNodes(t, lt.NodeLab)
+	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
+	fail := func(id int64) store.Workspace {
+		t.Helper()
+		eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
+		e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
+		e.Service.DaemonConnected(id)
+		e.Service.Provisioned(id, false, "git clone exited 128")
+		eventually(t, "FAILED", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusFailed.String() })
+		return row(t, e, id)
+	}
+	w := slot(t, e)
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	failed := fail(w.ID)
+	if e.Service.StartsNow(failed) {
+		t.Fatal("a start that is over is under way")
+	}
+	end := make(chan struct{})
+	release := sync.OnceFunc(func() { close(end) })
+	defer release()
+	e.Nodes.BeforePrepare = func() { <-end }
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !e.Service.StartsNow(got) {
+		t.Fatalf("%s, under way: %v", got.RuntimeStatus, e.Service.StartsNow(got))
+	}
+	release()
+	again := fail(w.ID)
+	if *again.ContainerID != *failed.ContainerID || *again.Node != lt.NodeLab || str(again.CommissionedTokenID) == str(failed.CommissionedTokenID) {
+		t.Fatalf("before %+v, after %+v", failed, again)
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[lt.NodeLab] = true })
+	_, _ = e.Service.Start(ctx, w.ID)
+	eventually(t, "STOPPED", func() bool { return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusStopped.String() })
+	if got := row(t, e, w.ID); str(got.Node) != lt.NodeLab || got.QueuedAt != nil {
+		t.Fatalf("not left on its node: %+v", got)
+	}
+}

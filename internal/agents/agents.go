@@ -221,6 +221,9 @@ type Service struct {
 	renewed map[int64]string
 	// recreateWaits is why a requested recreate waits, as it was logged last.
 	recreateWaits map[int64]string
+	// inPlace is how often a FAILED slot was started again in place since its failure was counted. A
+	// daemon that connects clears slotStarts but not this: its provision may fail before a pass sees it.
+	inPlace map[int64]int
 }
 
 type backoff struct {
@@ -297,6 +300,7 @@ func New(s *Service) *Service {
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}
+	s.inPlace = map[int64]int{}
 	return s
 }
 
