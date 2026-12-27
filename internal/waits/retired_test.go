@@ -162,7 +162,7 @@ func TestAPresetStoredOnARequestsUUIDStillFires(t *testing.T) {
 	must(e.s.OnEvent(e.ctx(), "o-1", ReleaseRequestStateChanged, &now,
 		`{"releaseRequestId":"`+joinRequestID+`","releaseRequestQualifiedId":"`+presetRR+`","state":"FAILED"}`))(t)
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
-	contains(t, e.pending(id), "Outcome: release request "+presetRR+" is FAILED")
+	contains(t, e.pending(id), "Wait closed: "+presetRR+" is FAILED: ")
 }
 
 // Every selection a preset composes names catalogued fields only, so none that goes away.

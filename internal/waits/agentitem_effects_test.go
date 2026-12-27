@@ -35,7 +35,7 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 
 	must(e.s.OnEvent(e.ctx(), "ev-2", EntityTransitioned, nil, transitioned("e-1", "VERIFIED")))(t)
-	contains(t, e.pending(id), `Your wait "e-1 verified" for qits-77 matched: EntityTransitioned`)
+	contains(t, e.pending(id), `Wait closed: e-1 is VERIFIED. Your label: "e-1 verified" (qits-77)`)
 	eq(t, len(e.reporter.of(work.ID.String())), 0, "the close reports nothing on the item either")
 	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
 
@@ -53,11 +53,11 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 
 func TestTheTurnsNameTheItem(t *testing.T) {
 	w := store.AgentWait{Label: "l", AgentID: ptr(uuid.New()), WorkQualifiedID: ptr("qits-7"), SubjectKind: ptr(apigen.WaitSubjectKindTimer.String())}
-	contains(t, timedOutTurn(w), `Your timer "l" for qits-7 is up`)
+	eq(t, timedOutTurn(w), `Timer up: "l" (qits-7)`)
 	w.SubjectKind, w.EventName = nil, ptr("E")
-	contains(t, timedOutTurn(w), `Your wait "l" for qits-7 timed out`)
-	contains(t, brokenTurn(w, WhyFinal, "r"), `Your wait "l" for qits-7 can no longer`)
-	contains(t, lookedUpTurn(w, apigen.WaitSubjectKindWorkItem.String()), `Your wait "l" for qits-7 matched when`)
+	contains(t, timedOutTurn(w), `no E came. Your label: "l" (qits-7)`)
+	contains(t, brokenTurn(w, WhyFinal, "r"), `any more: r. Your label: "l" (qits-7)`)
+	contains(t, lookedUpTurn(w, apigen.WaitSubjectKindWorkItem.String(), place{}), `Your label: "l" (qits-7)`)
 	contains(t, joinedTurn(calledBy(w), joined{branch: "b", qualifiedID: "r-rr-1"}), `Your wait "l" for qits-7 is still open: b joined r-rr-1.`)
 }
 
@@ -71,7 +71,9 @@ func TestAJoinedBranchsWaitIsHeldForItsItem(t *testing.T) {
 	eq(t, len(open), 1)
 	eq(t, deref(open[0].WorkQualifiedID), it.qid)
 	e.step(t, "ticket/"+it.qid, "LIVE", "")
-	contains(t, e.pending(id), `Your wait "branch ticket/`+it.qid+` live in qits-ci-service" matched: BranchDeliveryChanged`)
+	turn := e.pending(id)
+	contains(t, turn, `Wait closed: ticket/`+it.qid+` in qits-ci-service is LIVE`)
+	contains(t, turn+"$", `Your label: "branch ticket/`+it.qid+` live in qits-ci-service"$`)
 }
 
 type hangingItems struct{}
