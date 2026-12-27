@@ -77,7 +77,7 @@ func TestABranchLiveInAnotherRepositoryIsNoMatch(t *testing.T) {
 	e.ledger("LIVE", gRow(gThere, "LIVE", 10*time.Minute), live)
 	row := e.lookAgain(w)
 	eq(t, row.State, apigen.AgentWaitStateMatched.String())
-	contains(t, e.pending(id), gBranch+" is already LIVE since "+hhmm(*live.ChangedAt)+" UTC, as looked up")
+	contains(t, e.pending(id), gBranch+" in "+gHere+" is LIVE since "+hhmm(*live.ChangedAt)+" UTC")
 	accounted := must(e.q.ListWaitDeliveries(e.ctx(), w.ID))(t)
 	eq(t, len(accounted), 1)
 	eq(t, accounted[0].Repository, gHere)

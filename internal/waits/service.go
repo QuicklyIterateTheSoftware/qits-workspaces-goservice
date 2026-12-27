@@ -995,7 +995,7 @@ func (s *Service) closeWith(ctx context.Context, q *store.Queries, w *store.Agen
 			c.deskClosed = append(c.deskClosed, *w)
 		} else {
 			c.projectAgentClosed = append(c.projectAgentClosed, *w)
-			if agent, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(*w), w.ClosedEventID); err != nil {
+			if agent, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, turn, w.ClosedEventID); err != nil {
 				return err
 			} else if agent != nil {
 				c.woken = append(c.woken, woken{agent.ID, agent.Item(), agent.SessionID, cause})
@@ -1156,7 +1156,7 @@ func (s *Service) Sweep(ctx context.Context) {
 					c.deskClosed = append(c.deskClosed, w)
 				} else {
 					c.projectAgentClosed = append(c.projectAgentClosed, w)
-					if a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentClosedTurn(w), w.ClosedEventID); err != nil {
+					if a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, turn, w.ClosedEventID); err != nil {
 						return err
 					} else if a != nil {
 						timedOut = append(timedOut, woken{a.ID, a.Item(), a.SessionID, CauseTimedOut})
@@ -1513,10 +1513,8 @@ func (s *Service) match(ctx context.Context, eventID, name string, occurredAt *t
 					return false, nil
 				}
 				s.log().Info("a wait matched", "holder", holderOf(w), "label", w.Label, "event", name, "id", eventID)
-				turn := matchedTurn(calledBy(w), *sel, eventID, occurredAt, tree)
-				if isPreset(w) {
-					turn = s.namedOutcome(&w, *sel, tree, turn)
-				}
+				recordOutcome(&w, *sel, tree)
+				turn := matchedTurn(w, *sel, tree)
 				if err := accountOutcome(ctx, q, w, *sel, occurredAt, tree); err != nil {
 					return false, err
 				}
@@ -1789,7 +1787,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if changed := s.applyResolution(&w, kind, read, now); changed != nil && w.AgentID != nil {
 			c.announced = append(c.announced, *changed)
 		}
-		reached, in := meets && reachedTarget(w, kind, read), ""
+		reached, in := meets && reachedTarget(w, kind, read), place{}
 		broke, err := deliveryOfJoin(ctx, q, w, sel, read.Branch)
 		if err != nil {
 			return err
@@ -1797,7 +1795,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if broke != nil && (reached || subjectOfWait(w).StatePath == pathEvery) {
 			// Everywhere never says a delivery broke, and another repository's may have broken too.
 			w.SubjectState, w.SubjectStateAt = &broke.Step, microsPtr(broke.ChangedAt)
-			reached, in = true, deliveryPlace(broke.Repository, broke.QualifiedID)
+			reached, in = true, place{broke.Repository, broke.QualifiedID}
 		} else {
 			broke = nil
 			reached = reached && !staleLookup(w, kind, before)
@@ -1810,10 +1808,7 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if reached {
 			s.log().Info("a wait matched on its lookup", "wait", w.ID, "label", w.Label, "kind", kind, "ref", ref,
 				"state", deref(w.SubjectState))
-			turn := lookedUpTurn(w, kind)
-			if isPreset(w) {
-				turn = withOutcome(turn, outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), in))
-			}
+			turn := lookedUpTurn(w, kind, in)
 			if err := accountLookup(ctx, q, w, met, broke); err != nil {
 				return err
 			}
@@ -2163,36 +2158,6 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 		return nil, err
 	}
 	return &a, nil
-}
-
-func projectAgentClosedTurn(w store.AgentWait) string {
-	item := deref(w.WorkQualifiedID)
-	if w.State == apigen.AgentWaitStateMatched.String() {
-		what := " matched on lookup"
-		if w.MatchedEventID != nil {
-			what = " matched " + deref(w.EventName) + " " + *w.MatchedEventID
-		}
-		tail := ")"
-		if isPreset(w) && w.SubjectState != nil {
-			out := strings.TrimSpace(*w.SubjectState)
-			if strings.HasPrefix(out, "Outcome:") {
-				tail = ") " + out
-			} else if out != "" {
-				tail = ": " + out + ")"
-			}
-		}
-		return `(wait "` + w.Label + `" for ` + item + what + tail
-	}
-	if w.State == apigen.AgentWaitStateTimedOut.String() {
-		if w.EventName == nil {
-			return `(timer "` + w.Label + `" for ` + item + ` is up)`
-		}
-		return `(wait "` + w.Label + `" for ` + item + ` timed out)`
-	}
-	if w.State == apigen.AgentWaitStateBroken.String() {
-		return `(wait "` + w.Label + `" for ` + item + ` broke: ` + deref(w.BrokenReason) + `)`
-	}
-	return ""
 }
 
 func projectAgentJoinedTurn(w store.AgentWait, j joined) string {

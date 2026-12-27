@@ -49,7 +49,7 @@ func TestAWorkerHoldsWaits(t *testing.T) {
 	if err != nil || a.PendingText == nil {
 		t.Fatalf("not woken: %v", err)
 	}
-	contains(t, *a.PendingText, `Your timer "look again" for `+first.QualifiedID+` is up`)
+	contains(t, *a.PendingText, `Timer up: "look again" (`+first.QualifiedID+`)`)
 	open := ids(t, s.do(t, http.MethodGet, anyWaits+"?state=OPEN", me, nil))
 	if len(open) != 1 {
 		t.Fatalf("%v", open)

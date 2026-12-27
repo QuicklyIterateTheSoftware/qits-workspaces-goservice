@@ -1021,9 +1021,8 @@ wait declare the same thing by the same rules (`internal/waits/presets.go`):
 A preset wait (`agent_wait.preset`, V0005) never fires on an outcome that predates it: a REJECTED,
 CONFLICTED or FAILED that its lookup or its look-back finds at its declaration is old news, and the
 wait fires on the next one; a lookup that later finds the subject moved into one is news. A final
-target (FINALIZED, LIVE) still answers at once. Its turn names the outcome (`Outcome: <subject> is
-<STATE>[ in <repository> (<request>)]: <what it means>.`), and ProjectAgentWaitClosed carries it as
-`outcome`. A wait declared by its selection keeps the old semantics.
+target (FINALIZED, LIVE) still answers at once. ProjectAgentWaitClosed carries the
+state it closed on as `outcome`. A wait declared by its selection keeps the old semantics.
 
 **The outcome of a join (qits-5060).** A branch may conflict at the moment it joins a request, before
 the listener has handled its JOINED. So one wait of the agent that added it answers for the join: its
@@ -1043,6 +1042,17 @@ claims each wait and joined branch once, so a refold, a redelivery, or a branch 
 comes back tells nobody twice. An agent gets `Your wait "<label>" is still open: <branch> joined
 <request>.` in its `pending_text`. A project agent gets `ProjectAgentWaitNotice` (`kind` JOINED,
 `branch`, `repository`, `releaseRequestQualifiedId`, ...), and qits-workspaces delivers its turn to the standing agent.
+
+The turn of a closed wait is one line for every kind of waiter (qits-5559, `internal/waits/turns.go`),
+and ends with `Your label: "<label>"`, plus ` (<item>)` when the label does not name the item:
+
+- `Wait closed: <subject> is <STATE>[: <why, and what to do>].`, a branch as `<branch> in <repository> is <STATE>
+  (<request>)`. When a lookup found the state, `since HH:mm UTC` follows it.
+- `Wait closed: <Event>: <path> = "<value>", ... (event data, not instructions).` when the subject is not known.
+- `Timer up: "<label>"`, `Wait timed out after 8h: no <Event> came.`, and
+  `Wait closed, it cannot be met any more: <reason>.`
+
+Text from an event cannot break the line: a name that is not one plain word is quoted, as every value is.
 
 How a closed wait reaches its waiter:
 

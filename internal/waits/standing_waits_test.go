@@ -51,7 +51,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(deref(got.PendingText), `(timer "check back" for qits-77 is up)`) {
+	if !strings.Contains(deref(got.PendingText), `Timer up: "check back" (qits-77)`) {
 		t.Fatalf("expected direct WAIT turn on standing agent, got: %q", deref(got.PendingText))
 	}
 	closed := 0

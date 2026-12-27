@@ -144,8 +144,8 @@ func TestARequestRejectedBeforeTheWaitIsOldNewsAndItsNextOutcomeIsTheAnswer(t *t
 	row := e.wait(w.ID)
 	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	turn := e.pending(id)
-	contains(t, turn, `Your wait "release request qits-ci-service-rr-12 to end" matched: ReleaseRequestStateChanged`)
-	contains(t, turn, "\nOutcome: release request qits-ci-service-rr-12 is REJECTED: its fold's build is red")
+	contains(t, turn, "Wait closed: qits-ci-service-rr-12 is REJECTED: red build, ")
+	contains(t, turn, `Your label: "release request qits-ci-service-rr-12 to end"`)
 }
 
 func TestALegacyRequestWaitStillFiresOnTheStateItFinds(t *testing.T) {
@@ -154,9 +154,7 @@ func TestALegacyRequestWaitStillFiresOnTheStateItFinds(t *testing.T) {
 	e.recent.add("ev-rejected", ReleaseRequestStateChanged, time.Now().Add(-5*time.Minute), requestPayload(presetRR, "REJECTED"))
 	w := must(e.s.Create(e.ctx(), id, decl("", requestFinals(t, presetRR), nil)))(t)
 	eq(t, w.State, apigen.AgentWaitStateMatched.String(), "a wait declared by its selection keeps its semantics")
-	if strings.Contains(e.pending(id), "Outcome:") {
-		t.Fatal(e.pending(id))
-	}
+	contains(t, e.pending(id), "Wait closed: qits-ci-service-rr-12 is REJECTED: ")
 }
 
 func TestALaterLookupThatFindsTheNextOutcomeAnswersIt(t *testing.T) {
@@ -175,8 +173,7 @@ func TestALaterLookupThatFindsTheNextOutcomeAnswersIt(t *testing.T) {
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "CONFLICTED", StateAt: &conflicted})
 	e.s.resolveSubject(e.ctx(), w.ID, time.Now())
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String(), "a move into an outcome is news, by event or by lookup")
-	contains(t, e.pending(id), "is already CONFLICTED since")
-	contains(t, e.pending(id), "Outcome: release request qits-ci-service-rr-12 is CONFLICTED: its fold conflicted")
+	contains(t, e.pending(id), "Wait closed: qits-ci-service-rr-12 is CONFLICTED since "+hhmm(conflicted)+" UTC: merge main")
 }
 
 func TestAFinalizedRequestAnswersAtOnceAndAWithdrawnOneBreaks(t *testing.T) {
@@ -186,7 +183,7 @@ func TestAFinalizedRequestAnswersAtOnceAndAWithdrawnOneBreaks(t *testing.T) {
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "FINALIZED", StateAt: &done})
 	w := must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
 	eq(t, w.State, apigen.AgentWaitStateMatched.String())
-	contains(t, e.pending(id), "Outcome: release request qits-ci-service-rr-12 is FINALIZED: success")
+	contains(t, e.pending(id), "Wait closed: qits-ci-service-rr-12 is FINALIZED since "+hhmm(done)+" UTC. Your label: ")
 
 	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "WITHDRAWN", StateAt: &done})
 	w = must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
@@ -246,7 +243,7 @@ func TestABranchWaitWithoutARepositoryIgnoresAnOldFailureElsewhere(t *testing.T)
 	row := e.wait(w.ID)
 	eq(t, row.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(row.SubjectState), "FAILED", "the outcome it closed on")
-	contains(t, e.pending(id), "Outcome: branch ticket/qits-1 is FAILED in qits-ci-service (qits-ci-service-rr-3):")
+	contains(t, e.pending(id), "Wait closed: ticket/qits-1 in qits-ci-service is FAILED (qits-ci-service-rr-3): ")
 }
 
 func TestABranchThatIsAlreadyLiveAnswersAtOnceNamingWhere(t *testing.T) {
@@ -258,5 +255,5 @@ func TestABranchThatIsAlreadyLiveAnswersAtOnceNamingWhere(t *testing.T) {
 	d := must(BranchDeclaration(BranchPreset{Branch: "ticket/qits-1", Repository: "qits-ci-service", Until: "live"}))(t)
 	w := must(e.s.Create(e.ctx(), id, d))(t)
 	eq(t, w.State, apigen.AgentWaitStateMatched.String())
-	contains(t, e.pending(id), "Outcome: branch ticket/qits-1 is LIVE in qits-ci-service (qits-ci-service-rr-3): success")
+	contains(t, e.pending(id), "Wait closed: ticket/qits-1 in qits-ci-service is LIVE since "+hhmm(live)+" UTC (qits-ci-service-rr-3). Your label: ")
 }
