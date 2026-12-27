@@ -229,8 +229,7 @@ func TestAStateThatIsSentNoMoreIsRefused(t *testing.T) {
 			"SUCCEEDED": false, "FAILED": false, "SKIPPED": false, "SUPERSEDED": false, "OWED": false},
 		"ReleaseRequestAutomationChanged": {"RUNNING": true, "SUPERSEDED": true, "WAITING": true, "DEFERRED": true, "NOT_APPLICABLE": true,
 			"REQUESTED": false, "FRESH": false, "COMMITTED": false, "FAILED": false},
-		// Not yet: its states in between are still sent.
-		"TargetLeaseChanged": {"QUEUED": false, "GRANTED": false, "RUNNING": false, "ENDING": false, "EXITED": false, "FAILED": false, "ENDED": false},
+		"TargetLeaseChanged": {"QUEUED": true, "GRANTED": true, "RUNNING": true, "ENDING": true, "EXITED": false, "FAILED": false, "ENDED": false},
 	} {
 		for state, refused := range states {
 			log := &fakeRecent{}
@@ -241,7 +240,8 @@ func TestAStateThatIsSentNoMoreIsRefused(t *testing.T) {
 				continue
 			}
 			has(t, r, event+" is not sent with state="+state+" any more. ")
-			has(t, r, "state=FAILED, each in a group (--when) of its own.")
+			has(t, r, "state=FAILED")
+			has(t, r, "each in a group (--when) of its own.")
 			// A good group beside it does not help: the other one would never match.
 			two := pSel(t, event, []selection.Condition{pEx("state", "FAILED")}, []selection.Condition{pEx("state", state)})
 			pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, lCap, *two, lNow, nil), r)
