@@ -38,9 +38,6 @@ var retiredFields = map[string]map[string]string{
 		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
 		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
 	},
-	"ReleaseRequestCheckoutChanged": {
-		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
-	},
 	"ReleaseRequestSourceMoved": {
 		"fromRequestId": "Name 'fromQualifiedId' instead, for example fromQualifiedId=qits-ci-service-rr-12.",
 		"projectId":     "Name 'projectSlug' instead, for example projectSlug=qits.",
@@ -206,6 +203,48 @@ func TestAnEventThatIsSentNoMoreIsRefused(t *testing.T) {
 	for name := range ShippedCatalog().unsent {
 		if ShippedCatalog().Knows(name) {
 			t.Errorf("%s is both catalogued and sent no more", name)
+		}
+	}
+}
+
+// qits-5566: what is no event any more, though qits-events still keeps some of them.
+func TestTheEventsQits5566EndedAreRefused(t *testing.T) {
+	for event, instead := range map[string]string{
+		"ProcessRunStepChanged":         "name ProcessRunChanged with its runId and status.",
+		"ReleaseRequestCheckoutChanged": "or for the request with ReleaseRequestStateChanged.",
+		"TargetUsageChanged":            "qits targets usage.",
+	} {
+		log := &fakeRecent{}
+		log.add("e1", event, lNow.Add(-5*time.Minute), `{"state":"x"}`)
+		for _, r := range []string{lCheck(t, log, event), lCheck(t, log, event, pEx("state", "x"))} {
+			has(t, r, "'"+event+"' is not sent any more. ")
+			has(t, r, instead)
+		}
+	}
+}
+
+func TestAStateThatIsSentNoMoreIsRefused(t *testing.T) {
+	for event, states := range map[string]map[string]bool{ // true: refused
+		"ReleaseRequestStepChanged": {"LEASED": true, "STARTING": true, "ENDING": true, "QUEUED": false, "RUNNING": false,
+			"SUCCEEDED": false, "FAILED": false, "SKIPPED": false, "SUPERSEDED": false, "OWED": false},
+		"ReleaseRequestAutomationChanged": {"RUNNING": true, "SUPERSEDED": true, "WAITING": true, "DEFERRED": true, "NOT_APPLICABLE": true,
+			"REQUESTED": false, "FRESH": false, "COMMITTED": false, "FAILED": false},
+		// Not yet: its states in between are still sent.
+		"TargetLeaseChanged": {"QUEUED": false, "GRANTED": false, "RUNNING": false, "ENDING": false, "EXITED": false, "FAILED": false, "ENDED": false},
+	} {
+		for state, refused := range states {
+			log := &fakeRecent{}
+			log.add("e1", event, lNow.Add(-5*time.Minute), fmt.Sprintf(`{"state":%q}`, state))
+			r := lCheck(t, log, event, pEx("state", state))
+			if !refused {
+				pEq(t, r, "")
+				continue
+			}
+			has(t, r, event+" is not sent with state="+state+" any more. ")
+			has(t, r, "state=FAILED, each in a group (--when) of its own.")
+			// A good group beside it does not help: the other one would never match.
+			two := pSel(t, event, []selection.Condition{pEx("state", "FAILED")}, []selection.Condition{pEx("state", state)})
+			pEq(t, FieldRefusal(t.Context(), ShippedCatalog(), log, lCap, *two, lNow, nil), r)
 		}
 	}
 }
