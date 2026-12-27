@@ -26,7 +26,7 @@ const (
 // open before. It fits a broken wait's reason (maxBrokenReason).
 const stepIsNotSent = `ReleaseRequestStepChanged is sent only when a step failed (state=FAILED) or step="build and test" succeeded.` +
 	" For the end of a phase name ReleaseRequestPhaseEnded with releaseRequestQualifiedId, phase (build, publish) and state (SUCCEEDED," +
-	" FAILED). A request can fail before the phase begins: `qits wait release-request` or `qits wait branch` hears that too." +
+	" FAILED). A request can fail before the phase begins: `qits wait release-request` or `qits wait branch` hears that." +
 	" The steps now: `qits release-request steps`."
 
 // stepRefusal is why a wait on steps can never match, or would hear of a
