@@ -52,7 +52,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 
 	var tok lifecycle.Token
 	var refs []string
-	standing := isStanding(a)
+	standing := isStanding(a) && !isWorker(a)
 	if standing {
 		if refs, err = s.standingRefs(ctx, id); err != nil {
 			return RenewedToken{}, err
@@ -68,7 +68,11 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
-		project, unknown := s.projectOf(ctx, a.Repository().Key())
+		var project string
+		var unknown error
+		if !isWorker(a) {
+			project, unknown = s.projectOf(ctx, a.Repository().Key())
+		}
 		if unknown != nil {
 			s.log().Warn("an agent's token was not renewed: its project could not be read; nothing changed", "agent", id, "error", unknown)
 			return RenewedToken{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,

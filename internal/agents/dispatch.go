@@ -893,6 +893,12 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if a.State == apigen.AgentStateRemoved.String() {
 		return s.view(ctx, a)
 	}
+	if isWorker(a) {
+		if _, err := s.EndWorker(ctx, id, "", force, by); err != nil {
+			return Agent{}, err
+		}
+		return s.Get(ctx, id)
+	}
 	if isStanding(a) && a.State == apigen.AgentStateActive.String() && !force {
 		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
@@ -1044,7 +1050,10 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 		named = ptr(string(raw))
 	}
 	// Never without the project for a failed read: the token would lack it for its whole life.
-	project, err := s.projectOf(ctx, a.Repository().Key())
+	project := ""
+	if !isWorker(a) { // a worker is of no project (qits-5427)
+		project, err = s.projectOf(ctx, a.Repository().Key())
+	}
 	var tok lifecycle.Token
 	if err == nil {
 		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)

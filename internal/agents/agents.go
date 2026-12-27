@@ -10,6 +10,7 @@
 //   - message.go: what an agent has to hear, until its session took it;
 //   - frames.go, activity.go: what the daemons report;
 //   - adhoc.go: the agents a person leads on their own machine;
+//   - workers.go: the agents bound to no project and no item;
 //   - attention.go: why an agent needs a person;
 //   - events.go: the Agent* events; views.go: the API's AgentDto;
 //   - daemon.go, projects.go, tokens.go: the calls to the daemon,
@@ -50,6 +51,10 @@ type Lifecycle interface {
 	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
+	// CreateWorkerSlot opens the worker's workspace and names it in its row (qits-5421).
+	CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error)
+	// Capacity is how many more workspaces can start now.
+	Capacity(ctx context.Context) (lifecycle.Capacity, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
@@ -186,6 +191,8 @@ type Service struct {
 	refsLock sync.Mutex
 	// adhocLock is held while an ad-hoc workspace or its agents are changed.
 	adhocLock sync.Mutex
+	// workerLock: one worker is created at a time (qits-5421).
+	workerLock sync.Mutex
 
 	activity *activity
 	sink     *sink

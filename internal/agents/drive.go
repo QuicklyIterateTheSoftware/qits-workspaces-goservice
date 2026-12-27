@@ -287,7 +287,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		return
 	}
 	if !holdsToken(fresh) {
-		if isStanding(fresh) {
+		if isStanding(fresh) && !isWorker(fresh) {
 			refs, _ := s.standingRefs(ctx, fresh.ID)
 			s.mintStandingToken(ctx, a.ID, refs)
 		} else if isProject(fresh) {
@@ -297,6 +297,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		}
 		if fresh, found, err = s.getAgent(ctx, a.ID); err != nil || !found {
 			return
+		}
+		if isWorker(fresh) && !holdsToken(fresh) && edgeConfigured(s.Domain) {
+			return // without its token it could not even see its items; a later pass starts it
 		}
 	}
 	var instruction *string
