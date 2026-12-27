@@ -122,7 +122,7 @@ func (a API) getAgentTranscript(ctx context.Context, call apigen.GetAgentTranscr
 	if err != nil {
 		return none, known(err, id.String(), "")
 	}
-	part, err := transcript(archive, call)
+	part, err := transcript(ctx, archive, call)
 	return apigen.GetAgentTranscript200(part), err
 }
 
@@ -135,7 +135,7 @@ func (a API) listWorkspaceAgentSessions(ctx context.Context, call apigen.ListWor
 	if err != nil {
 		return none, err
 	}
-	sessions, err := a.reads().SessionsOf(agents)
+	sessions, err := a.reads().SessionsOf(ctx, agents)
 	return apigen.ListWorkspaceAgentSessions200(apigen.Response1{Sessions: utc(sessions)}), known(err, "", "")
 }
 
@@ -152,7 +152,7 @@ func (a API) getWorkspaceAgentTranscript(ctx context.Context, call apigen.GetWor
 	if err != nil {
 		return none, known(err, "", call.SessionID())
 	}
-	part, err := transcript(archive, call)
+	part, err := transcript(ctx, archive, call)
 	return apigen.GetWorkspaceAgentTranscript200(part), err
 }
 
@@ -178,7 +178,7 @@ func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProje
 		if err != nil {
 			return none, known(err, name, "")
 		}
-		answer, err := archive.LastAnswer(*row.SessionID)
+		answer, err := archive.LastAnswer(ctx, *row.SessionID)
 		if err != nil {
 			return none, known(err, name, "")
 		}
@@ -208,7 +208,7 @@ type partCall interface {
 // transcript reads the part of a session that call asks for. No call gets a whole long session:
 // one without any of the parameters is an older client's, and gets the newest part, below a line
 // that says so.
-func transcript(archive transcripthost.Archive, call partCall) (none apigen.TranscriptPart, _ error) {
+func transcript(ctx context.Context, archive transcripthost.Archive, call partCall) (none apigen.TranscriptPart, _ error) {
 	limit, err := call.Limit()
 	lines, ok := within(limit, err, 1, defaultLines, mostLines)
 	if !ok {
@@ -228,7 +228,7 @@ func transcript(archive transcripthost.Archive, call partCall) (none apigen.Tran
 		}
 		wanted.Before = &at
 	}
-	part, err := archive.Part(call.SessionID(), wanted)
+	part, err := archive.Part(ctx, call.SessionID(), wanted)
 	switch {
 	case errors.Is(err, transcripthost.ErrBefore):
 		return none, noPart

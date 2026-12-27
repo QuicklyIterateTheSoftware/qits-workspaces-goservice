@@ -1,12 +1,12 @@
 package transcripthost
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -67,22 +67,22 @@ type stored struct {
 
 // Part reads backwards from the end of the transcript, or from w.Before, and holds no more than
 // the part: a transcript of gigabytes costs what a short one does. An offset stays the start of
-// its line, because a transcript only grows. Lines are read as Lines reads them; a line that does
+// its line, because a transcript only grows. An Antigravity step
+// reads as the envelopes agyReader makes of it, any other line as it is stored; a line that does
 // not fit in w.Bytes is a LineCutType line. The last line counts only once it is whole.
-func (a Archive) Part(sessionID string, w Wanted) (Part, error) {
+func (a Archive) Part(ctx context.Context, sessionID string, w Wanted) (Part, error) {
 	if !a.Holds(sessionID) {
 		return Part{}, ErrNoSession
 	}
-	path, reader := filepath.Join(a.dir, sessionID+jsonl), &agyReader{id: sessionID}
+	t := a.main(sessionID)
 	if w.Subagent != "" {
-		name := "agent-" + w.Subagent + jsonl
-		path = filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents, name)
-		reader = &agyReader{id: w.Subagent, sidechain: true}
-		if !daemonproto.ValidTranscriptFile(daemonproto.TranscriptSubagents+"/"+name) || !regular(path) {
+		t = a.subagent(sessionID, w.Subagent)
+		if !daemonproto.ValidTranscriptFile(daemonproto.TranscriptSubagents+"/agent-"+w.Subagent+jsonl) || !regular(t.path) {
 			return Part{}, ErrNoSubagent
 		}
 	}
-	f, err := openRead(path)
+	reader := &agyReader{id: t.id, sidechain: t.sidechain}
+	f, err := openRead(t.path)
 	if err != nil {
 		return Part{}, err
 	}
@@ -92,11 +92,11 @@ func (a Archive) Part(sessionID string, w Wanted) (Part, error) {
 		return Part{}, err
 	}
 	size := info.Size()
-	found, start, err := readBack(f, size, w)
+	found, start, err := readBack(ctx, f, size, w)
 	if err != nil {
 		return Part{}, err
 	}
-	if err := readAs(f, reader, found); err != nil {
+	if err := readAs(ctx, f, reader, found); err != nil {
 		return Part{}, err
 	}
 	kept, start := fitting(found, start, w.Bytes)
@@ -104,7 +104,7 @@ func (a Archive) Part(sessionID string, w Wanted) (Part, error) {
 	if start > 0 {
 		out.Older = &start
 	} else if w.Subagent != "" {
-		out.Lines = append(out.Lines, a.metaOf(sessionID, w.Subagent))
+		out.Lines = append(out.Lines, a.metaOf(ctx, sessionID, w.Subagent))
 	}
 	for _, s := range kept {
 		out.Lines = append(out.Lines, s.lines...)
@@ -113,7 +113,7 @@ func (a Archive) Part(sessionID string, w Wanted) (Part, error) {
 }
 
 // readBack finds the lines before w.Before, oldest first, and where they start.
-func readBack(f *os.File, size int64, w Wanted) (found []stored, pos int64, err error) {
+func readBack(ctx context.Context, f *os.File, size int64, w Wanted) (found []stored, pos int64, err error) {
 	pos = size
 	if w.Before != nil {
 		if pos = *w.Before; pos <= 0 || pos > size {
@@ -127,6 +127,9 @@ func readBack(f *os.File, size int64, w Wanted) (found []stored, pos int64, err 
 	}
 	from, held := pos, 0
 	for lines := 0; pos > 0 && lines < w.Lines && from-pos < scanMost; lines++ {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		whole, err := lineEnds(f, pos)
 		if err != nil {
 			return nil, 0, err
@@ -191,9 +194,9 @@ func cutLine(start string, length int64) string {
 }
 
 // readAs sets what each line reads as.
-func readAs(f io.ReaderAt, r *agyReader, found []stored) error {
+func readAs(ctx context.Context, f io.ReaderAt, r *agyReader, found []stored) error {
 	if slices.ContainsFunc(found, func(s stored) bool { _, agy := agyStepOf(s.text); return agy }) {
-		if err := warmUp(f, r, found[0].start); err != nil {
+		if err := warmUp(ctx, f, r, found[0].start); err != nil {
 			return err
 		}
 	}
@@ -204,17 +207,18 @@ func readAs(f io.ReaderAt, r *agyReader, found []stored) error {
 }
 
 // warmUp shows r the lines before the offset end.
-func warmUp(f io.ReaderAt, r *agyReader, end int64) error {
+func warmUp(ctx context.Context, f io.ReaderAt, r *agyReader, end int64) error {
 	from := max(0, end-agyWarmUp)
 	part := io.NewSectionReader(f, from, end-from)
 	whole := from == 0
-	return eachLine(part, func(line string) bool {
+	err := eachLine(part, func(line string) bool {
 		if whole {
 			r.lines(line)
 		}
 		whole = true // the first line may lack its start
-		return true
+		return ctx.Err() == nil
 	})
+	return errors.Join(err, ctx.Err())
 }
 
 // fitting are the newest of found that take at most most bytes, and where they start. A line that
@@ -245,17 +249,21 @@ func written(lines []string) int {
 	return n
 }
 
-// metaOf is the marker line of a sidechain.
-func (a Archive) metaOf(sessionID, id string) string {
-	for _, s := range a.sidechains(sessionID, false) {
-		if s.AgentID == id {
-			if s.toolUseID != nil && len(*s.toolUseID) > anchorMax {
-				s.toolUseID = nil
-			}
-			return metaLine(s)
-		}
+// metaOf is the marker line of a subagent. Only of an Antigravity one the other transcripts of the
+// session are asked, for its call.
+func (a Archive) metaOf(ctx context.Context, sessionID, id string) string {
+	var spawned map[string]marker
+	var none int64
+	if main, ok := numbersOf(ctx, a.main(sessionID), 1, &none); ok && !main.Other {
+		left := int64(countMost)
+		main, _ = numbersOf(ctx, a.main(sessionID), 0, &left)
+		_, spawned = a.countSubagents(ctx, sessionID, a.subagentIDs(sessionID), main, &left)
 	}
-	return metaLine(sidechain{Subagent: Subagent{AgentID: id, AgentType: nil, Description: nil, MessageCount: 0}})
+	m := a.markerOf(sessionID, id, spawned)
+	if m.ToolUseID != nil && len(*m.ToolUseID) > anchorMax {
+		m.ToolUseID = nil
+	}
+	return metaLine(m)
 }
 
 // OlderLeftOut is the line that tells a reader which does not know of parts that p is one. It

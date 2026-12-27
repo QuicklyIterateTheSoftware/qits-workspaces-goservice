@@ -738,7 +738,7 @@ components:
           type: [string, "null"]
         text:
           type: [string, "null"]
-          description: "What it said since its last prompt; null while there is nothing"
+          description: "What it said since its last prompt; null while there is nothing. Of a very long answer the newest part, below a line that says so"
         at:
           type: [string, "null"]
           description: When the last of it came
@@ -838,6 +838,7 @@ components:
           type: [string, "null"]
           format: date-time
         messageCount:
+          description: "Its messages. For a while after a release that counts anew, those counted so far."
           type: integer
           format: int32
         subagents:

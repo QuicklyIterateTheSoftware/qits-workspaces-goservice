@@ -120,6 +120,12 @@ func (i *Ingest) Accept(ctx context.Context, workspaceID int64, c daemonproto.Tr
 		return nil
 	}
 	if appended.Appended {
+		if strings.Contains(c.Data, "\n") {
+			if err := i.Store.countNew(ctx, agent.ID, session, file); err != nil {
+				i.log().Warn("could not count the lines of a transcript chunk", "workspace", workspaceID,
+					"agent", agent.ID, "session", session, "file", file, "error", err)
+			}
+		}
 		if i.Usage != nil {
 			if _, err := i.Usage.RecordAppended(ctx, agent, session, file, c.Offset, appended.Size); err != nil {
 				i.log().Warn("could not count the usage in a transcript chunk", "workspace", workspaceID,

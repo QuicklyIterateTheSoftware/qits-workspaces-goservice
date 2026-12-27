@@ -1,8 +1,8 @@
 package transcripthost
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 )
@@ -40,44 +40,97 @@ func (l answerLine) blocks() []contentBlock {
 	return out
 }
 
+const (
+	// answerBack is how far back from the end the texts of an answer are looked for. Only while
+	// there is none it goes on: no answer is not "too far back".
+	answerBack = 64 << 20
+	// answerMost ends an answer at the text that fills it.
+	answerMost = 1 << 20
+	// answerCut opens an answer whose start was left out for one of the two.
+	answerCut = "[Older parts of this answer are left out.]"
+)
+
 // LastAnswer reads the session's last answer as the desk's daemon does (AnswerOf in
 // qits-workspace-godaemon): a prompt starts a new one, a tool's result does not, and what a
-// subagent said is no part of it. A session that is not in the archive has none.
-func (a Archive) LastAnswer(sessionID string) (Answer, error) {
-	var texts []string
-	var at *string
-	err := a.Lines(sessionID, func(raw string) error {
-		var l answerLine
-		if json.Unmarshal([]byte(raw), &l) != nil || l.IsSidechain {
-			return nil
+// subagent said is no part of it. A session that is not in the archive has none. It reads
+// backwards from the end to that prompt, so what was before it costs nothing.
+func (a Archive) LastAnswer(ctx context.Context, sessionID string) (Answer, error) {
+	if !a.Holds(sessionID) {
+		return Answer{}, nil
+	}
+	f, err := openRead(a.main(sessionID).path)
+	if err != nil {
+		return Answer{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Answer{}, err
+	}
+	size := info.Size()
+	var back saidBack
+	for w := (Wanted{Subagent: "", Before: nil, Lines: 64, Bytes: maxLine}); size > 0; {
+		found, start, err := readBack(ctx, f, size, w)
+		if err != nil {
+			return Answer{}, err
 		}
-		blocks := l.blocks()
-		switch l.Type {
-		case "user":
-			prompt := slices.ContainsFunc(blocks, func(b contentBlock) bool {
-				return b.Type != "tool_result" && (b.Type != "text" || strings.TrimSpace(b.Text) != "")
-			})
-			if prompt && !l.IsMeta {
-				texts, at = nil, nil
-			}
-		case "assistant":
-			for _, b := range blocks {
-				if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-					texts = append(texts, b.Text)
-					if l.Timestamp != "" {
-						at = &l.Timestamp
-					}
+		for _, s := range slices.Backward(found) {
+			// An Antigravity result does not find its call here, and need not.
+			for _, line := range slices.Backward((&agyReader{id: sessionID}).lines(s.text)) {
+				if back.line(line) {
+					return back.answer(), nil
 				}
 			}
 		}
-		return nil
-	})
-	if errors.Is(err, ErrNoSession) {
-		return Answer{}, nil
+		if start == 0 {
+			break
+		}
+		if len(back.texts) > 0 && (size-start >= answerBack || back.size >= answerMost) {
+			back.texts = append(back.texts, answerCut)
+			break
+		}
+		w.Before = &start
 	}
-	if err != nil || len(texts) == 0 {
-		return Answer{}, err
+	return back.answer(), nil
+}
+
+// saidBack collects what was said, newest first.
+type saidBack struct {
+	texts []string
+	size  int
+	at    *string
+}
+
+// line takes the line before the last one taken; true when it is the prompt.
+func (s *saidBack) line(raw string) bool {
+	var l answerLine
+	if json.Unmarshal([]byte(raw), &l) != nil || l.IsSidechain {
+		return false
 	}
-	text := strings.Join(texts, "\n\n")
-	return Answer{Text: &text, At: at}, nil
+	switch l.Type {
+	case "user":
+		return !l.IsMeta && slices.ContainsFunc(l.blocks(), func(b contentBlock) bool {
+			return b.Type != "tool_result" && (b.Type != "text" || strings.TrimSpace(b.Text) != "")
+		})
+	case "assistant":
+		for _, b := range slices.Backward(l.blocks()) {
+			if b.Type != "text" || strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			s.texts, s.size = append(s.texts, b.Text), s.size+len(b.Text)
+			if s.at == nil && l.Timestamp != "" {
+				s.at = &l.Timestamp
+			}
+		}
+	}
+	return false
+}
+
+func (s *saidBack) answer() Answer {
+	if len(s.texts) == 0 {
+		return Answer{}
+	}
+	slices.Reverse(s.texts)
+	text := strings.Join(s.texts, "\n\n")
+	return Answer{Text: &text, At: s.at}
 }

@@ -177,7 +177,7 @@ func TestALinkInTheStoreIsNotFollowed(t *testing.T) {
 	if files, _ := s.Files(agent, session); len(files) != 0 {
 		t.Fatalf("a link is held: %v", files)
 	}
-	if ArchiveOf(dir).Holds(session) || len(ArchiveOf(dir).Sessions()) != 0 {
+	if ArchiveOf(dir).Holds(session) || len(sessionsOf(ArchiveOf(dir))) != 0 {
 		t.Fatal("the archive lists a link")
 	}
 }

@@ -739,7 +739,8 @@ type ProjectAgentView struct {
 type ProjectAgentAnswer struct {
 	AgentID   string  `json:"agentId"`
 	SessionID *string `json:"sessionId"`
-	// What it said since its last prompt; null while there is nothing
+	// What it said since its last prompt; null while there is nothing. Of a very long answer the
+	// newest part, below a line that says so
 	Text *string `json:"text"`
 	// When the last of it came
 	At *string `json:"at"`
@@ -1125,9 +1126,10 @@ type APIError struct {
 
 // ArchivedSessionDto is the document's schema.
 type ArchivedSessionDto struct {
-	SessionID    string                `json:"sessionId"`
-	StartedAt    *time.Time            `json:"startedAt"`
-	EndedAt      *time.Time            `json:"endedAt"`
+	SessionID string     `json:"sessionId"`
+	StartedAt *time.Time `json:"startedAt"`
+	EndedAt   *time.Time `json:"endedAt"`
+	// Its messages. For a while after a release that counts anew, those counted so far.
 	MessageCount int32                 `json:"messageCount"`
 	Subagents    []ArchivedSubagentDto `json:"subagents"`
 }
