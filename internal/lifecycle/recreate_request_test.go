@@ -218,3 +218,55 @@ func TestARequestedRecreateOutlivesOtherWrites(t *testing.T) {
 		t.Fatalf("ends %v", ends)
 	}
 }
+
+// A recreate from outside deletes all of the workspace, so work in its base clones and in the directories of agents that
+// this service forgot refuses it too, once, however many agents are there (qits-5499).
+func TestARecreateLooksForWorkInTheWholeWorkspace(t *testing.T) {
+	e := lt.New(t, "")
+	w, _ := started(t, e)
+	desk, subject := e.ProjectAgent(t, w.ID, "desk")
+	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+	whole := func(c lifecycle.CleanupCheck) { // either of them can be asked first
+		c.Whole = true
+		e.Daemons.WholeAnswers = map[string]lifecycle.CleanupAnswer{}
+		for _, id := range []uuid.UUID{desk, builder} {
+			e.Daemons.WholeAnswers[id.String()] = lifecycle.CleanupAnswer{Found: true, Check: c}
+		}
+	}
+	whole(lifecycle.CleanupCheck{Dirty: []string{"/workspace/base/nodes", "billing (agent " + desk.String() + ")", "billing (agent " + builder.String() + ")", "billing (agent gone)"},
+		Unpushed: []lifecycle.Unpushed{{Repository: "/workspace/base/qits", Branch: "main", Commits: 2}}})
+	_, err := e.Service.Recreate(ctx, w.ID, "alice", "alice")
+	r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK")
+	if want := "— outside of them: uncommitted changes in /workspace/base/nodes, billing (agent gone); 2 unpushed commit(s) in /workspace/base/qits on main. "; !strings.Contains(r.Message, want) {
+		t.Fatalf("message %q, want %q", r.Message, want)
+	}
+
+	// The desk's own only replaces the container: the base clones stay (qits-5215).
+	if asked, err := e.Service.Recreate(ctx, w.ID, subject, "desk"); err != nil || asked.RequestedAt == nil {
+		t.Fatalf("%+v %v", asked, err)
+	}
+
+	whole(lifecycle.CleanupCheck{Clean: true})
+	log := logging(e)
+	if done, err := e.Service.Recreate(ctx, w.ID, "alice", "alice"); err != nil || done.ProcessID == "" {
+		t.Fatalf("a clean one: %+v %v", done, err)
+	}
+	if strings.Contains(log.String(), "qits-5499") {
+		t.Fatalf("logged: %s", log)
+	}
+}
+
+// A daemon from before the parameter answers as ever; the log says what nobody looked at.
+func TestARecreateWithAnOlderDaemonIsServedAndSaidInTheLog(t *testing.T) {
+	e := lt.New(t, "")
+	w, _ := started(t, e)
+	e.ProjectAgent(t, w.ID, "desk")
+	e.ProjectAgent(t, w.ID, "ui-builder")
+	log := logging(e)
+	if done, err := e.Service.Recreate(ctx, w.ID, "alice", "alice"); err != nil || done.ProcessID == "" {
+		t.Fatalf("%+v %v", done, err)
+	}
+	if n := strings.Count(log.String(), "the workspace's daemon is from before qits-5499"); n != 1 {
+		t.Fatalf("said %d times: %s", n, log)
+	}
+}

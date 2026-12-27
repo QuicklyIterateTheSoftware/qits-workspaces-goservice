@@ -3172,7 +3172,12 @@
           }
         },
         "method": "GET",
-        "path": "/workspaces/container/1/agent-worktrees/00000000-0000-4000-8000-0000000000a1/cleanup-check"
+        "path": "/workspaces/container/1/agent-worktrees/00000000-0000-4000-8000-0000000000a1/cleanup-check",
+        "query": {
+          "whole": [
+            "true"
+          ]
+        }
       },
       "response": {
         "body": {
@@ -3260,7 +3265,12 @@
           }
         },
         "method": "GET",
-        "path": "/workspaces/container/1/agent-worktrees/00000000-0000-4000-8000-0000000000a1/cleanup-check"
+        "path": "/workspaces/container/1/agent-worktrees/00000000-0000-4000-8000-0000000000a1/cleanup-check",
+        "query": {
+          "whole": [
+            "true"
+          ]
+        }
       },
       "response": {
         "body": {

@@ -1158,7 +1158,7 @@ func TestACleanupCheckOverTheLimitIsUnanswered(t *testing.T) {
 		API: http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { _, _ = rw.Write(body) })}
 	d.Connect(t)
 	d.Next(t)
-	a := lifecycle.DaemonWire{Host: env.Deps.Daemons}.CleanupCheck(t.Context(), w.ID, uuid.NewString())
+	a := lifecycle.DaemonWire{Host: env.Deps.Daemons}.CleanupCheck(t.Context(), w.ID, uuid.NewString(), true)
 	if a.Found || a.UnknownAgent || !strings.Contains(a.Detail, "over the limit of 16777216 bytes") {
 		t.Fatalf("%+v", a)
 	}

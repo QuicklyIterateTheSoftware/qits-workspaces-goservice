@@ -312,7 +312,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 	if !mayHoldWorktree(a, w.ID) {
 		stopped := false
 		if s.daemonLive(w.ID) {
-			stopped = s.removeOn(ctx, w.ID, a.ID, false) == outcomeOK
+			stopped = s.removeOn(ctx, w.ID, a.ID, false, nil) == outcomeOK
 		}
 		s.markRemoved(ctx, a.ID, RemovedObsoleteNeverStarted, stopped,
 			"obsolete, and never started on workspace "+itoa(w.ID)+" ("+w.RuntimeStatus+")", "")
@@ -341,7 +341,8 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		s.deferIdle(ctx, a, idleBefore, DeferredDaemonNotConnected, "workspace "+itoa(w.ID)+"'s daemon is not connected ("+w.RuntimeStatus+")", false)
 		return
 	}
-	answer := s.checkCleanup(ctx, w.ID, a.ID)
+	whole := s.endsWith(ctx, a)
+	answer := s.checkCleanup(ctx, w.ID, a.ID, whole)
 	if answer.unknownAgent {
 		s.markRemoved(ctx, a.ID, RemovedUnknownToDaemon, false, "its daemon no longer knows it", "")
 		return
@@ -361,7 +362,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		return
 	}
 	if check.clean {
-		removed := s.removeOn(ctx, w.ID, a.ID, false)
+		removed := s.removeOn(ctx, w.ID, a.ID, false, whole)
 		switch removed {
 		case outcomeOK, outcomeUnknownAgent:
 			reason, detail := RemovedReleasedIdleClean, "released, idle and clean"

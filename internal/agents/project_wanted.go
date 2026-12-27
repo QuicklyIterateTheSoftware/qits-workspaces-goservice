@@ -419,7 +419,7 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 func (s *Service) removeProjectAgent(ctx context.Context, a store.AgentWorktree) {
 	stopped := false
 	if a.WorkspaceID != nil && a.RunState == apigen.AgentRunStateRunning.String() {
-		stopped = s.removeOn(ctx, *a.WorkspaceID, a.ID, true) == outcomeOK
+		stopped = s.removeOn(ctx, *a.WorkspaceID, a.ID, true, nil) == outcomeOK
 	}
 	s.markRemoved(ctx, a.ID, RemovedNotWanted, stopped, "its project does not want it any more", projectWantedBy)
 }

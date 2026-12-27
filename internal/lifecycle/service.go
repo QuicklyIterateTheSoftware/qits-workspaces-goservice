@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1464,18 +1465,35 @@ func refusalText(err error) string {
 
 // refusal is Java's AgentWorktreeGuard.refusal: what an operation on the
 // slot would lose, as a 400 naming the agents; nil when nothing. With later
-// the operation waits for the agents to rest, so a busy one refuses nothing.
+// the operation waits for the agents to rest, so a busy one refuses nothing,
+// and it keeps the files, so work in the base clones is not lost (qits-5215).
+// Otherwise all of the workspace goes: the first agent's check is for all of
+// it, and names what is left of agents that this service forgot (qits-5499).
 func (s *Service) refusal(ctx context.Context, rowID int64, label, operation string, later bool) *Refusal {
 	agents, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil || len(agents) == 0 {
 		return nil
 	}
 	var leftover, busy, unchecked []string
+	wholeAsked := later
+	var asked []string
+	var rest CleanupCheck
 	for _, a := range agents {
 		if !mayHoldWorktree(a, rowID) {
 			continue
 		}
-		answer := s.check(ctx, rowID, a.ID.String())
+		answer := s.check(ctx, rowID, a.ID.String(), !wholeAsked)
+		if answer.Found {
+			asked = append(asked, "(agent "+a.ID.String()+")")
+			if !wholeAsked && !answer.Check.Whole && !answer.Check.Busy {
+				s.log().Info("the workspace's daemon is from before qits-5499: work in its base clones that never reached the git host is not looked for",
+					"workspace", rowID, "operation", operation)
+			}
+			wholeAsked = true
+		}
+		if answer.Check.Whole {
+			answer.Check, rest = split(answer.Check)
+		}
 		switch {
 		case answer.UnknownAgent:
 		case !answer.Found:
@@ -1485,6 +1503,11 @@ func (s *Service) refusal(ctx context.Context, rowID int64, label, operation str
 		case !answer.Check.Clean:
 			leftover = append(leftover, agentName(a)+": "+describe(answer.Check))
 		}
+	}
+	// What the agents said themselves is not said twice.
+	rest = without(rest, asked)
+	if len(rest.Dirty)+len(rest.Unpushed) > 0 {
+		leftover = append(leftover, "outside of them: "+describe(rest))
 	}
 	subject := "Cannot " + operation + " workspace " + label
 	switch {
@@ -1519,7 +1542,7 @@ func (s *Service) notIdle(ctx context.Context, rowID int64) string {
 		if !mayHoldWorktree(a, rowID) {
 			continue
 		}
-		answer := s.check(ctx, rowID, a.ID.String())
+		answer := s.check(ctx, rowID, a.ID.String(), false) // only whether it is busy
 		switch {
 		case answer.UnknownAgent:
 		case !answer.Found:
@@ -1531,11 +1554,47 @@ func (s *Service) notIdle(ctx context.Context, rowID int64) string {
 	return strings.Join(reasons, "; ")
 }
 
-func (s *Service) check(ctx context.Context, rowID int64, agentID string) CleanupAnswer {
+func (s *Service) check(ctx context.Context, rowID int64, agentID string, whole bool) CleanupAnswer {
 	if !s.Registry.Connected(rowID) {
 		return CleanupAnswer{Detail: "the daemon is not connected"}
 	}
-	return s.AgentDaemons.CleanupCheck(ctx, rowID, agentID)
+	return s.AgentDaemons.CleanupCheck(ctx, rowID, agentID, whole)
+}
+
+// ofAnother is how an entry ends that a check of the whole workspace has of another agent than the one asked about.
+var ofAnother = regexp.MustCompile(`\(agent [^() ]+\)$`)
+
+// split parts a check of the whole workspace: what is in the worktrees of the agent asked about, and the rest, which is in
+// the base clones, by path, or another agent's.
+func split(c CleanupCheck) (own, rest CleanupCheck) {
+	own = CleanupCheck{Busy: c.Busy, Whole: c.Whole}
+	isRest := func(entry string) bool { return strings.HasPrefix(entry, "/") || ofAnother.MatchString(entry) }
+	for _, d := range c.Dirty {
+		if isRest(d) {
+			rest.Dirty = append(rest.Dirty, d)
+		} else {
+			own.Dirty = append(own.Dirty, d)
+		}
+	}
+	for _, u := range c.Unpushed {
+		if isRest(u.Repository) {
+			rest.Unpushed = append(rest.Unpushed, u)
+		} else {
+			own.Unpushed = append(own.Unpushed, u)
+		}
+	}
+	own.Clean = c.Clean || len(own.Dirty)+len(own.Unpushed) == 0 && len(rest.Dirty)+len(rest.Unpushed) > 0
+	return own, rest
+}
+
+// without is c without the entries that end in one of the marks.
+func without(c CleanupCheck, marks []string) CleanupCheck {
+	marked := func(entry string) bool {
+		return slices.ContainsFunc(marks, func(mark string) bool { return strings.HasSuffix(entry, mark) })
+	}
+	c.Dirty = slices.DeleteFunc(c.Dirty, marked)
+	c.Unpushed = slices.DeleteFunc(c.Unpushed, func(u Unpushed) bool { return marked(u.Repository) })
+	return c
 }
 
 func mayHoldWorktree(a store.AgentWorktree, rowID int64) bool {

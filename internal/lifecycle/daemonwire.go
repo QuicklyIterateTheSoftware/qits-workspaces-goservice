@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -77,7 +78,7 @@ const noSuchEndpoint = "No such endpoint"
 // CleanupCheck asks the daemon about an agent's worktrees
 // (GET agent-worktrees/<agent>/cleanup-check), as Java's
 // DaemonAgentClient.cleanupCheck does.
-func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID string) CleanupAnswer {
+func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID string, whole bool) CleanupAnswer {
 	id, err := uuid.Parse(agentID)
 	if err != nil {
 		return CleanupAnswer{Detail: "the agent id is not a UUID"}
@@ -86,7 +87,7 @@ func (w DaemonWire) CleanupCheck(ctx context.Context, rowID int64, agentID strin
 		return CleanupAnswer{Detail: "the daemon is not connected"}
 	}
 	a, err := w.Host.Client.Do(ctx, rowID, daemonhost.Request{Method: http.MethodGet,
-		Path: daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck)})
+		Path: daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck), Query: url.Values{"whole": {strconv.FormatBool(whole)}}})
 	var unread *daemonhost.Unread
 	if errors.As(err, &unread) {
 		return CleanupAnswer{Detail: err.Error()}
@@ -118,6 +119,7 @@ func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
 	var c struct {
 		Clean    *bool    `json:"clean"`
 		Busy     bool     `json:"busy"`
+		Whole    bool     `json:"whole"`
 		Dirty    []string `json:"dirty"`
 		Unpushed []struct {
 			Repository string `json:"repository"`
@@ -128,7 +130,7 @@ func cleanupAnswerOf(status int, body []byte) CleanupAnswer {
 	if json.Unmarshal(body, &c) != nil || c.Clean == nil {
 		return CleanupAnswer{Detail: "the daemon's answer is no cleanup check"}
 	}
-	check := CleanupCheck{Clean: *c.Clean, Busy: c.Busy, Dirty: c.Dirty}
+	check := CleanupCheck{Clean: *c.Clean, Busy: c.Busy, Whole: c.Whole, Dirty: c.Dirty}
 	for _, u := range c.Unpushed {
 		check.Unpushed = append(check.Unpushed, Unpushed{Repository: truncate(u.Repository), Branch: truncate(u.Branch), Commits: u.Commits})
 	}

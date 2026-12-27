@@ -468,10 +468,11 @@ func SlugOf(projectID string) string {
 
 // Daemons is a fake daemon registry and agent daemon.
 type Daemons struct {
-	mu      sync.Mutex
-	Live    map[int64]lifecycle.DaemonInfo
-	Answers map[string]lifecycle.CleanupAnswer
-	Dropped []int64
+	mu           sync.Mutex
+	Live         map[int64]lifecycle.DaemonInfo
+	Answers      map[string]lifecycle.CleanupAnswer
+	WholeAnswers map[string]lifecycle.CleanupAnswer // to a check of the whole workspace; without one that is Answers's
+	Dropped      []int64
 }
 
 func (d *Daemons) Drop(rowID int64) {
@@ -520,9 +521,12 @@ func (d *Daemons) All() []lifecycle.DaemonInfo {
 	return out
 }
 
-func (d *Daemons) CleanupCheck(_ context.Context, _ int64, agentID string) lifecycle.CleanupAnswer {
+func (d *Daemons) CleanupCheck(_ context.Context, _ int64, agentID string, whole bool) lifecycle.CleanupAnswer {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if a, ok := d.WholeAnswers[agentID]; ok && whole {
+		return a
+	}
 	if a, ok := d.Answers[agentID]; ok {
 		return a
 	}

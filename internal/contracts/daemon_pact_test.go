@@ -67,6 +67,8 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 	// The 404 of an agent the daemon does not know, read by its code (qits-4385): NO_SUCH_AGENT from a
 	// cleanup check and a removal, AGENT_NOT_STARTED from a turn and an entity.
 	unknown, byCode := []string{"code", "message"}, []string{"code"}
+	// What the lifecycle adds to the recorded cleanup check (qits-5499); a daemon from before it ignores it.
+	whole := map[string]string{"whole": "true"}
 	start := func(sessionID *string) agents.StartRequest {
 		return agents.StartRequest{AgentID: "00000000-0000-4000-8000-0000000000a1", WorkID: "00000000-0000-4000-8000-000000000001",
 			EntityID: ptr("contract-00000001-10"), WrapperBranch: "ticket/contract-00000001-10", Harness: "CLAUDE",
@@ -244,20 +246,20 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		cleanup(agentRunning, true, false, true, false),
 		cleanup(uncommittedWork, true, false, false, false),
 		contracts.GoldenRow{Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: uncommittedWork,
-			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Consumes: cleanupCheck,
+			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Query: whole, Consumes: cleanupCheck,
 			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
 				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
-				a := lifecycle.DaemonWire{Host: host}.CleanupCheck(ctx, row, rec.Params["agentId"])
+				a := lifecycle.DaemonWire{Host: host}.CleanupCheck(ctx, row, rec.Params["agentId"], true)
 				if !a.Found || a.Check.Clean {
 					return fmt.Errorf("the cleanup check read %+v", a)
 				}
 				return nil
 			}},
 		contracts.GoldenRow{Trigger: contracts.OnOperation("deleteWorkspaceContainer"), State: signedIn,
-			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Consumes: unknown, Exact: byCode,
+			OperationID: "agentCleanupCheck", Variant: "(lifecycle)", Client: daemonClient, Query: whole, Consumes: unknown, Exact: byCode,
 			Call: func(ctx context.Context, base string, rec contracts.Operation) error {
 				host, row := daemonAt(t, base, rec.Params["workspaceRowId"])
-				if a := (lifecycle.DaemonWire{Host: host}).CleanupCheck(ctx, row, rec.Params["agentId"]); !a.UnknownAgent {
+				if a := (lifecycle.DaemonWire{Host: host}).CleanupCheck(ctx, row, rec.Params["agentId"], true); !a.UnknownAgent {
 					return fmt.Errorf("the cleanup check of an unknown agent read %+v", a)
 				}
 				return nil

@@ -145,8 +145,11 @@ type DaemonEvents interface {
 
 // CleanupCheck is a daemon's answer about one agent's worktrees.
 type CleanupCheck struct {
-	Clean    bool
-	Busy     bool
+	Clean bool
+	Busy  bool
+	// Whole: the check is for all of the workspace, as asked. A daemon from before qits-5499 checks only the agent's
+	// worktrees and never says it.
+	Whole    bool
 	Dirty    []string
 	Unpushed []Unpushed
 }
@@ -174,7 +177,9 @@ type CleanupAnswer struct {
 // DaemonWire asks through the daemon's tunnel; NoDaemons, without one, reads
 // every agent as not checkable.
 type AgentDaemons interface {
-	CleanupCheck(ctx context.Context, rowID int64, agentID string) CleanupAnswer
+	// CleanupCheck with whole true is also for the base clones and every other agent directory, as all of the workspace
+	// is deleted; with false it leaves the base clones out, as they stay.
+	CleanupCheck(ctx context.Context, rowID int64, agentID string, whole bool) CleanupAnswer
 }
 
 // Agents is what the lifecycle tells the agent machinery (qits-3344). Until
@@ -229,7 +234,7 @@ func (NoDaemons) Connected(int64) bool          { return false }
 func (NoDaemons) Info(int64) (DaemonInfo, bool) { return DaemonInfo{}, false }
 func (NoDaemons) All() []DaemonInfo             { return nil }
 func (NoDaemons) Drop(int64)                    {}
-func (NoDaemons) CleanupCheck(context.Context, int64, string) CleanupAnswer {
+func (NoDaemons) CleanupCheck(context.Context, int64, string, bool) CleanupAnswer {
 	return CleanupAnswer{Detail: "the daemon is not connected"}
 }
 
