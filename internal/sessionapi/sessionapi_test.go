@@ -225,6 +225,8 @@ var states = map[string]func(t *testing.T, s *server){
 		if a, err := s.store.Append(agentID, sessionID, "main", 0, lines); err != nil || !a.Appended {
 			t.Fatalf("%+v %v", a, err)
 		}
+		s.exec(t, `insert into agent_usage values ($1, 'claude-opus-5-5', 2, 10, 20, 30, 40, '2026-01-01T00:06:00Z', '2026-01-01T00:07:00Z'),
+			($1, '', 1, 1, 2, 0, 0, '2026-01-01T00:07:00Z', '2026-01-01T00:07:00Z')`, agentID)
 	},
 }
 
@@ -259,8 +261,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
-	if n != 13 {
-		t.Fatalf("%d built routes, want 13", n)
+	if n != 14 {
+		t.Fatalf("%d built routes, want 14", n)
 	}
 }
 
@@ -734,6 +736,23 @@ func TestALongSessionIsReadInParts(t *testing.T) {
 	}
 }
 
+// The sums are read model by model, also of a removed agent; an agent with none has an empty list.
+func TestAnAgentsUsageIsRead(t *testing.T) {
+	s := start(t)
+	states["a-resolved-workspace-slot-with-an-archived-agent-session"](t, s)
+	other := s.agent(t, uuid.New())
+	for id, want := range map[uuid.UUID]string{
+		agentID: `{"countedSince":"2026-01-01T00:06:00Z","models":[` +
+			`{"model":null,"messages":1,"inputTokens":1,"outputTokens":2,"cacheCreationTokens":0,"cacheReadTokens":0},` +
+			`{"model":"claude-opus-5-5","messages":2,"inputTokens":10,"outputTokens":20,"cacheCreationTokens":30,"cacheReadTokens":40}]}`,
+		other: `{"countedSince":null,"models":[]}`,
+	} {
+		if code, out := s.as(t, http.MethodGet, "/workspaces/api/agents/"+id.String()+"/usage", nil); code != http.StatusOK || strings.TrimSpace(out) != want {
+			t.Errorf("%d %s\nwant %s", code, out, want)
+		}
+	}
+}
+
 func TestASessionThisWorkspaceOrAgentDoesNotOwnIsNotFound(t *testing.T) {
 	s := start(t)
 	states["a-resolved-workspace-slot-with-an-archived-agent-session"](t, s)
@@ -758,6 +777,7 @@ func TestAnUnknownWorkspaceOrAgentIsNotFound(t *testing.T) {
 		"/workspaces/api/history/abc/agent-sessions":                             "Workspace not found: abc",
 		"/workspaces/api/history/77/agent-sessions/" + sessionID + "/transcript": "Workspace not found: 77",
 		"/workspaces/api/agents/" + agentID.String() + "/sessions":               "Agent not found: " + agentID.String(),
+		"/workspaces/api/agents/" + agentID.String() + "/usage":                  "Agent not found: " + agentID.String(),
 		"/workspaces/api/agents/nope/sessions":                                   "Agent not found: nope",
 		"/workspaces/api/agents/" + agentID.String() + "/sessions/x/transcript":  "Agent not found: " + agentID.String(),
 	} {

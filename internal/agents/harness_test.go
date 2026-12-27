@@ -377,8 +377,14 @@ func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (
 
 func (f *fakeLife) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
 	w, err := f.CreateStandingSlot(ctx, repositoryID)
-	if err == nil {
-		_, err = f.q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: worker})
+	if err != nil {
+		return w, err
+	}
+	moving, err := f.q.LockWorkersMovingWith(ctx, worker)
+	for _, m := range moving {
+		if err == nil {
+			_, err = f.q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: m.AgentID})
+		}
 	}
 	return w, err
 }

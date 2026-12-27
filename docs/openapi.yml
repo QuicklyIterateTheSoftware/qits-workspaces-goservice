@@ -1667,6 +1667,41 @@ components:
           type: integer
           format: int64
           description: "How long the whole transcript is now, in bytes."
+    AgentUsageDto:
+      type: object
+      required: [countedSince, models]
+      properties:
+        countedSince:
+          type: [string, "null"]
+          format: date-time
+          description: When the first message was counted. Null when none was.
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelUsageDto"
+    ModelUsageDto:
+      type: object
+      required: [model, messages, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens]
+      properties:
+        model:
+          type: [string, "null"]
+          description: Null for the messages that name no model.
+        messages:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+          description: Without the tokens written to and read from the cache.
+        outputTokens:
+          type: integer
+          format: int64
+        cacheCreationTokens:
+          type: integer
+          format: int64
+        cacheReadTokens:
+          type: integer
+          format: int64
     Response1:
       type: object
       required: [sessions]
@@ -2507,6 +2542,12 @@ components:
           type: [string, "null"]
           maxLength: 200
           description: "Names the request, for ever. Sent again with it, the request is answered with the worker that it made the first time, also an ended one, and makes none."
+        workersPerWorkspace:
+          type: [integer, "null"]
+          format: int32
+          minimum: 1
+          maximum: 10
+          description: "How many workers may share one workspace, and its memory (qits-5553). Without it 1: the worker gets a workspace of its own. With more it joins the oldest worker workspace that has a free place, and gets one of its own when there is none. Only that needs room on a node. A lower number than before ends nobody."
     EndWorkerRequest:
       type: object
       properties:
@@ -4881,6 +4922,74 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/agents/{id}/usage:
+    get:
+      summary: The tokens the agent used
+      operationId: getAgentUsage
+      x-qits-action:
+        version: 1
+        command: agents usage
+        summary: "The tokens the agent used, summed per model: a removed agent's too."
+        notes:
+        - "Each message counts once. Messages from before countedSince are not in the sums."
+        - "qits:admin, qits:admin-agent, qits:system, the platform's delivery desk and an agent whose
+          token names no project read any agent's; every other agent and desk only those of their own
+          project (else HTTP 403)."
+        examples:
+        - qits agents usage 00000000-0000-4000-8000-0000000000a1
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          rows: models
+          columns: [model, messages, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens]
+      parameters:
+      - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent's sums, one entry per model, by the model's name. No entry when
+            nothing was counted yet. They answer for a REMOVED agent too."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentUsageDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
+            only the agents of its token's project, unless it is
+            the platform's delivery desk or an agent whose token names no project."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
   /workspaces/api/agents/{id}/sessions:
     get:
       summary: The agent's harness sessions
@@ -8281,7 +8390,7 @@ paths:
         - qits:agent
     post:
       summary: Create a worker
-      description: "Creates an agent bound to no project and no item, in a workspace of its own (qits-5421). It works on what is assigned to its id, in any project, until it is ended. It answers at once; the workspace and the harness start after that."
+      description: "Creates an agent bound to no project and no item, in a workspace of its own, or in that of other workers when several may share one (qits-5421, qits-5553). It works on what is assigned to its id, in any project, until it is ended. It answers at once; the workspace and the harness start after that."
       operationId: createWorker
       requestBody:
         content:
@@ -8297,7 +8406,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Worker"
         "400":
-          description: "The prompt is too long, or the body cannot be read."
+          description: "The prompt is too long, workersPerWorkspace is not 1 to 10, or the body cannot be read."
           content:
             application/json:
               schema:
@@ -8339,7 +8448,7 @@ paths:
   /workspaces/api/workers/{id}/end:
     post:
       summary: End a worker
-      description: "Asks for the end of a worker (qits-5421), and answers at once. It is told to push and to write the state of its items on them, and once it is done and its worktrees hold nothing that never reached the git host, its agent is discarded, as AgentRemoved tells, and its workspace too. Until then heldBecause says what it waits for. With force it is discarded now, and leftOver says what it left; its directory stays on the node for a week. An ending worker can still be ended by force; an ended one is answered as it is."
+      description: "Asks for the end of a worker (qits-5421), and answers at once. It is told to push and to write the state of its items on them, and once it is done and its worktrees hold nothing that never reached the git host, its agent is discarded, as AgentRemoved tells, and its workspace too, unless other workers go on in it. Until then heldBecause says what it waits for. With force it is discarded now, and leftOver says what it left; its directory stays on the node for a week. An ending worker can still be ended by force; an ended one is answered as it is."
       operationId: endWorker
       parameters:
       - name: id

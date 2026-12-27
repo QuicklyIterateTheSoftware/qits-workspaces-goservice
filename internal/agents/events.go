@@ -14,7 +14,6 @@ import (
 // The Agent* events of the Java workspaces-events module, their fields in
 // the records' order. A null field is left out, as the Java library's
 // canonical JSON does; eventId and occurredAt are the frame's.
-// AgentUsageRecorded is qits-3345's.
 
 // The event names.
 const (

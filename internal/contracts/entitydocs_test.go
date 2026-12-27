@@ -73,6 +73,7 @@ var entityDocs = entitydocs.Options{
 			"is purged a week later (qits-5400); bookkeeping no API hands out"),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
+		"agent_usage": entitydocs.Domain("getAgentUsage").Through(apigen.ModelUsageDto{}),
 		"transcript_usage_message": entitydocs.Technical("The assistant messages already counted " +
 			"as usage, so each counts once per session; bookkeeping no API hands out"),
 		"branch_delivery_notice": entitydocs.Technical("The branch-delivery notices each branch's agent " +
