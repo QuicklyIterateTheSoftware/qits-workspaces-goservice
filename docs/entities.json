@@ -805,6 +805,12 @@
           "kind": "declared",
           "via": null,
           "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Worker",
+          "kind": "declared",
+          "via": null,
+          "site": null
         }
       ],
       "operations": [
@@ -873,6 +879,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers",
+          "dto": "Worker",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "deliverAgentTurn",
           "method": "POST",
           "path": "/workspaces/api/agent-dispatches/delivery",
@@ -893,6 +907,14 @@
           "method": "POST",
           "path": "/workspaces/api/agent-dispatches",
           "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "endWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers/{id}/end",
+          "dto": "Worker",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1021,6 +1043,14 @@
           "method": "GET",
           "path": "/workspaces/api/work/{workRef}/workspaces",
           "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "dto": "WorkerList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1219,6 +1249,12 @@
           "kind": "declared",
           "via": null,
           "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Worker",
+          "kind": "declared",
+          "via": null,
+          "site": null
         }
       ],
       "operations": [
@@ -1227,6 +1263,22 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "createWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers",
+          "dto": "Worker",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "endWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers/{id}/end",
+          "dto": "Worker",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1243,6 +1295,14 @@
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "dto": "WorkerList",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1315,6 +1375,48 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Worker",
+      "table": "worker",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Worker",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "createWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers",
+          "dto": "Worker",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "endWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers/{id}/end",
+          "dto": "Worker",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "dto": "WorkerList",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace",
       "table": "workspace",
       "marking": "domain",
@@ -1360,6 +1462,12 @@
         },
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkItemWorkspaceDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Worker",
           "kind": "declared",
           "via": null,
           "site": null
@@ -1433,6 +1541,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "createWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers",
+          "dto": "Worker",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "deleteWorkspaceContainer",
           "method": "POST",
           "path": "/workspaces/api/workspaces/{id}/delete-container",
@@ -1453,6 +1569,14 @@
           "method": "POST",
           "path": "/workspaces/api/agent-dispatches",
           "dto": "Dispatch",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "endWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers/{id}/end",
+          "dto": "Worker",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1573,6 +1697,14 @@
           "method": "GET",
           "path": "/workspaces/api/work/{workRef}/workspaces",
           "dto": "WorkItemWorkspaces",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "dto": "WorkerList",
           "kind": "schema",
           "cardinality": "single"
         },

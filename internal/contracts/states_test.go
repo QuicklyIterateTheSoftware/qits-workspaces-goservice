@@ -207,6 +207,10 @@ var stateSetups = map[string]stateSetup{
 		b.life.Nodes.Add(nodescontrol.Container{ID: "00000000-0000-4000-8000-0000000000c9", Consumer: lifecycle.Consumer, Reference: &ref,
 			Node: nodescontrol.NodeRef{Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning, MemoryUsedBytes: &used})
 	}),
+	// The workers (qits-5421).
+	"a-platform-with-room-for-a-worker": seed(func(t testing.TB, b *backend) { b.mayHaveWorkers() }),
+	"a-worker-at-work":                  seed(aWorkerAtWork),
+
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),

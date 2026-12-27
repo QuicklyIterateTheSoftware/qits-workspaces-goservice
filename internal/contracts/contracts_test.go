@@ -130,6 +130,9 @@ func TestRoles(t *testing.T) {
 			"reportAdhocLease qits:agent":   "only the lease's holder reports on it, with their own sign-in",
 			"sweepBranches qits:desk":       "the desk may only rehearse the sweep, and the recorded one deletes",
 			"sweepBranches qits:desk-admin": "the desk may only rehearse the sweep, and the recorded one deletes",
+			// The workers are the whole platform's (qits-5421).
+			"createWorker qits:desk-admin": "only the platform's delivery desk creates one, not the desk of another project",
+			"endWorker qits:desk-admin":    "only the platform's delivery desk ends one, not the desk of another project",
 			// The placement nodes are the whole platform's (qits-5341).
 			"putPlacementNodes qits:desk-admin": "only the platform's delivery desk may change them, not the desk of another project",
 		},
@@ -358,6 +361,23 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				}
 				c.IdpURL = base + "/idp"
 				_, err = c.CommissionAgent(ctx, agentActive, projectID, nil, true)
+				return err
+			},
+		},
+		// A worker's, which is of no project (qits-5421).
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("createWorker"), State: "an agent's token being commissioned to push nothing",
+			OperationID: "commissionToken", Variant: "(a worker's)", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
+			Body: mustJSON(t, map[string]any{"contextKind": "workspace", "contextId": "agent-" + agentActive,
+				"claims": map[string]any{"agent": agentActive, "agent_id": agentActive}, "gitRefs": []string{}}), BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				_, err = c.CommissionAgent(ctx, agentActive, "", nil, false)
 				return err
 			},
 		},
