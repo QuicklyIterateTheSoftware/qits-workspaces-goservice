@@ -208,7 +208,7 @@ var stateSetups = map[string]stateSetup{
 			Node: nodescontrol.NodeRef{Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning, MemoryUsedBytes: &used})
 	}),
 	// The workers (qits-5421).
-	"a-platform-with-room-for-a-worker": seed(func(t testing.TB, b *backend) { b.mayHaveWorkers() }),
+	"a-platform-with-room-for-a-worker": seed(func(t testing.TB, b *backend) { b.mayHaveWorkers(t) }),
 	"a-worker-at-work":                  seed(aWorkerAtWork),
 
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),

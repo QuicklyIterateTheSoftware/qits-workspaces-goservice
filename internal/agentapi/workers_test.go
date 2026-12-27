@@ -50,8 +50,22 @@ func TestTheWorkersDoors(t *testing.T) {
 	if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"`+strings.Repeat("x", 65537)+`"}`)); code != 400 {
 		t.Errorf("a long prompt: %d %s", code, raw)
 	}
+	for _, body := range []string{`{}`, `{"prompt":null}`, `{"prompt":"  "}`, `{"prompt":"go","requestKey":"` + strings.Repeat("x", 201) + `"}`} {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(body)); code != 400 {
+			t.Errorf("%.60s: %d %s", body, code, raw)
+		}
+	}
+	keyed := func() (w apigen.Worker) {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","requestKey":"queue-7"}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
+			t.Fatalf("%d %s", code, raw)
+		}
+		return w
+	}
+	if a, b := keyed(), keyed(); a.ID != b.ID {
+		t.Errorf("a request sent again made a second worker: %s and %s", a.ID, b.ID)
+	}
 	s.svc.Settings.Workers = false
-	if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{}`)); code != 409 || !strings.Contains(string(raw), "WORKERS_OFF") {
+	if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go"}`)); code != 409 || !strings.Contains(string(raw), "WORKERS_OFF") {
 		t.Errorf("switched off: %d %s", code, raw)
 	}
 	if code, raw = s.do(http.MethodPost, workersPath+"/"+w.ID+"/end", s.platform(), []byte(`{"force":true}`)); code != 200 {
@@ -72,7 +86,7 @@ func TestOnlyThePlatformsDeskHasWorkers(t *testing.T) {
 		"a desk of no project": {desk(nil), 200},
 		"a project's desk":     {desk(otherProjectID), 403},
 	} {
-		if code, raw := s.do(http.MethodPost, workersPath, c.bearer, []byte(`{}`)); code != c.want {
+		if code, raw := s.do(http.MethodPost, workersPath, c.bearer, []byte(`{"prompt":"go"}`)); code != c.want {
 			t.Errorf("%s creates: %d %s", name, code, raw)
 		}
 	}

@@ -2448,11 +2448,17 @@ components:
       - ABANDONED
     CreateWorkerRequest:
       type: object
+      required: [prompt]
       properties:
         prompt:
-          type: [string, "null"]
+          type: string
+          minLength: 1
           maxLength: 65536
-          description: "What it is told first. Without it, the configured first prompt of its surface."
+          description: "What it is told first."
+        requestKey:
+          type: [string, "null"]
+          maxLength: 200
+          description: "Names the request, for ever. Sent again with it, the request is answered with the worker that it made the first time, also an ended one, and makes none."
     EndWorkerRequest:
       type: object
       properties:
@@ -8229,7 +8235,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "WORKERS_OFF: this service creates no workers. NO_SPACE_AVAILABLE: no node has room for another workspace."
+          description: "WORKERS_OFF: this service creates no workers. NO_SPACE_AVAILABLE: no node has room for another workspace. WORKER_NOT_FILLED: no node could fill its workspace with every project."
           content:
             application/json:
               schema:

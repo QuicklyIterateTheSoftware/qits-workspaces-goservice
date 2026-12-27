@@ -303,8 +303,8 @@ func (f *fakeLife) CreateWorkerSlot(ctx context.Context, repositoryID string, wo
 	return w, err
 }
 
-func (f *fakeLife) Capacity(context.Context) (lifecycle.Capacity, error) {
-	return lifecycle.Capacity{Grantable: 10}, nil
+func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
+	return 10, nil
 }
 
 // StartAdhoc is Start's; a slot whose lease lives keeps it.

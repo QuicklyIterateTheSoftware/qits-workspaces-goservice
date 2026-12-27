@@ -120,6 +120,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_NODES_URL` | nodes-control's origin (qits-5341). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither, there is no nodes-control and every workspace gets a lease. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
+| `QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB` | The same for a worker's workspace (qits-5421). Default: `QITS_WORKSPACES_CONTAINER_MEMORY_MB`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
@@ -621,14 +622,20 @@ A worker is an agent of the kind WORKER that the platform creates and ends. It i
 item: it works on what is assigned to its id, in any project. **Off by default**: `QITS_WORKSPACES_WORKERS_ENABLED=true`
 lets workers be created. Turned off again, none is created, and the living ones go on and can be ended.
 
-In all else it is a standing agent (`isStanding`): a workspace of its own, with the ordinary size and placement, its
-session in `/workspace/base`, its Git refs from the items it holds, notices, and one goal for all its items. What
+**The way back: end all workers first**, then turn it off, and only then roll back. A version before this one knows no
+agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.
+
+In all else it is a standing agent (`isStanding`): a workspace of its own, placed as the others are, its
+session in `/workspace/base`, where it works in the filled checkouts of every project (its daemon makes a standing
+agent no worktrees), its Git refs from the items it holds, notices, and one goal for all its items. What
 differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
 workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
 Until qits-5431 its workspace is one of the repository `qits-qits`.
 
-- `POST /workspaces/api/workers` (`prompt`, its first turn) creates one. Refused with `NO_SPACE_AVAILABLE` when the
-  capacity has no room beyond the workers whose container is not up yet.
+- `POST /workspaces/api/workers` creates one. `prompt`, its first turn, is required. `requestKey` names the request:
+  sent again with it, the request is answered with the worker it made, also an ended one. Refused with
+  `NO_SPACE_AVAILABLE` when the nodes have no room beyond the workers whose container is not up yet, and with
+  `WORKER_NOT_FILLED` when no placement node could fill its workspace: a worker without every project is of no use.
 - `GET /workspaces/api/workers` lists them with their state and `openItems`, the open claims. A claim stays open at
   VERIFIED, so the exact number of open items is qits-projects'.
 - `POST /workspaces/api/workers/{id}/end` (`reason`, `force`) ends one. `agents discard` on a worker is the same.
@@ -639,16 +646,21 @@ The states are in the table `worker` (V0042): STARTED, WORKING once its harness 
 back from ENDING, and an ended row stays. `tendWorkers` takes each one step on in every scheduler pass:
 
 1. An ending worker gets no more goals, and one turn that has it push everything and write the state of each item on
-   the item: its successor has nothing but the items.
+   the item: its successor has nothing but the items. A harness that was started again since is told again. A STOPPED
+   worker that holds items is started for it.
 2. Once it is idle after that, its agent is discarded as any other is, after the check for work that never reached the
    git host. Leftover work keeps it: it is told once what there is, and `heldBecause` says it.
-3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. Then its workspace is discarded.
+3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. It is kept in the row with the removal and
+   published again until it is out (it may come twice). Only then its workspace is discarded, and the worker is ENDED.
 
-A worker that never ran ends without 1 and 2. One that does not answer is ended with `force`: its agent goes at once,
-`leftOver` says what it left as far as its daemon still says it (15s), and its worktrees are not touched; in a filled
+A worker that never ran, or whose workspace is gone, ends without 1 and 2; `leftOver` says of the second that it is not
+known what it left. One that does not answer is ended with `force`: its agent goes at once,
+`leftOver` says what it left as far as its daemon still says it (up to 30s, so a caller has to wait longer), and its worktrees are not touched; in a filled
 directory they stay on the node for a week.
 
-A harness or container that crashes is started again on its session, and a restart of this service goes on from the
+A harness or container that crashes is started again on its session: a harness at once, and when it dies again within
+`QITS_WORKSPACES_AGENT_UNASKED_EXIT_REQUEUE_WINDOW` after a pause of 1 minute, then 2, 4 and so on up to 30; `startRefusal` says
+so. And a restart of this service goes on from the
 rows. A workspace that failed before the worker ran there is discarded for another. A lost node ends nothing: end the
 worker by force.
 

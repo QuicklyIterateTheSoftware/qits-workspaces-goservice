@@ -1,7 +1,9 @@
 package agents
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -39,8 +41,6 @@ const (
 	// workerQuiet is how long after its last sign of life a waiting worker counts as idle, though that sign
 	// is newer than its last turn's end: what it was told may have begun a turn that is not reported yet.
 	workerQuiet = time.Minute
-	// forcedCheckWait bounds the look at what a worker leaves that is ended by force.
-	forcedCheckWait = 15 * time.Second
 )
 
 // WorkerHandoverText is the last turn of a worker: whoever takes its items on has nothing but them.
@@ -71,17 +71,20 @@ func (s *Service) heldBy(ctx context.Context, a store.AgentWorktree) ([]WorkItem
 // Worker is one of GET /workspaces/api/workers.
 type Worker = apigen.Worker
 
-// CreateWorker makes a worker, which is placed and started after that. prompt is its first turn; "" is the
-// configured one of its surface.
-func (s *Service) CreateWorker(ctx context.Context, prompt, by string) (Worker, error) {
+// CreateWorker makes a worker, which is placed and started after that. prompt is its first turn. key, when it is
+// not "", names the request: sent again, it is answered with the worker that it made.
+func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Worker, error) {
+	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
+		return w, err
+	}
 	if !s.Settings.Workers {
 		return Worker{}, conflict(CodeWorkersOff, "This service creates no workers: QITS_WORKSPACES_WORKERS_ENABLED is off.")
 	}
 	// One at a time: the next one counts this one's room.
 	s.workerLock.Lock()
 	defer s.workerLock.Unlock()
-	if err := s.workerFits(ctx); err != nil {
-		return Worker{}, err
+	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
+		return w, err // it came twice at once
 	}
 	if s.Projects == nil {
 		return Worker{}, projectsUnread("this service has no qits-projects")
@@ -93,6 +96,9 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, by string) (Worker, 
 	if wrapper.Key() == "" {
 		return Worker{}, projectsUnread("the project " + desk.PlatformProject + " has no wrapper repository")
 	}
+	if err := s.workerFits(ctx, wrapper.Key()); err != nil {
+		return Worker{}, err
+	}
 	project, name := wrapper.Names()
 	var w store.Worker
 	now := s.now().Truncate(time.Microsecond)
@@ -103,9 +109,14 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, by string) (Worker, 
 		if err != nil {
 			return err
 		}
-		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{AgentID: a.ID, CreatedAt: now, CreatedBy: by})
+		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{AgentID: a.ID, CreatedAt: now, CreatedBy: by, RequestKey: trimmed(&key)})
 		return err
 	})
+	if uniqueViolation(err) { // another instance of this service had the request at the same time
+		if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
+			return w, err
+		}
+	}
 	if err != nil {
 		return Worker{}, err
 	}
@@ -114,14 +125,30 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, by string) (Worker, 
 	return s.workerView(ctx, w)
 }
 
+// requestedWorker is the worker that the request made.
+func (s *Service) requestedWorker(ctx context.Context, key string) (v Worker, found bool, _ error) {
+	if trimmed(&key) == nil {
+		return v, false, nil
+	}
+	w, err := s.q.GetWorkerByRequestKey(ctx, strings.TrimSpace(key))
+	if isNoRows(err) {
+		return v, false, nil
+	}
+	if err == nil {
+		v, err = s.workerView(ctx, w)
+	}
+	return v, err == nil, err
+}
+
 func projectsUnread(why string) error {
 	return &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
 		Message: "The platform's wrapper repository could not be read (" + why + "); no worker was created. Try again."}
 }
 
-// workerFits refuses a worker that no node has room for. The room of those that are not up yet is taken.
-func (s *Service) workerFits(ctx context.Context) error {
-	room, err := s.Lifecycle.Capacity(ctx)
+// workerFits refuses a worker that no node has room for, or whose workspace would not be filled. The room of those
+// that are not up yet is taken.
+func (s *Service) workerFits(ctx context.Context, repositoryID string) error {
+	room, err := s.Lifecycle.WorkerRoom(ctx, repositoryID)
 	if _, refused := lifecycle.AsRefusal(err); refused {
 		return err
 	}
@@ -133,8 +160,8 @@ func (s *Service) workerFits(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if int64(room.Grantable) <= coming {
-		return conflict(codeNoSpace, "No node has room for another worker: "+itoa(int64(room.Grantable))+" more workspace(s) can start, and "+
+	if int64(room) <= coming {
+		return conflict(codeNoSpace, "No node has room for another worker: "+itoa(int64(room))+" more can start, and "+
 			itoa(coming)+" worker(s) wait for one.")
 	}
 	return nil
@@ -250,8 +277,7 @@ func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
 	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, forcedCheckWait)
-	defer cancel()
+	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
 	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true)); {
 	case !answer.found && answer.unknownAgent:
 		return ""
@@ -290,7 +316,7 @@ func (s *Service) changeWorker(ctx context.Context, id uuid.UUID, change func(w 
 func writeWorker(ctx context.Context, q *store.Queries, w store.Worker) error {
 	_, err := q.UpdateWorker(ctx, store.UpdateWorkerParams{AgentID: w.AgentID, WorkspaceID: w.WorkspaceID, WorkingAt: w.WorkingAt,
 		EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, ToldAt: w.ToldAt, ToldLeft: w.ToldLeft,
-		CheckedAt: w.CheckedAt, HeldBecause: w.HeldBecause, LeftOver: w.LeftOver, EndedAt: w.EndedAt})
+		CheckedAt: w.CheckedAt, HeldBecause: w.HeldBecause, LeftOver: w.LeftOver, AnnouncedAt: w.AnnouncedAt, EndedAt: w.EndedAt})
 	return err
 }
 
@@ -329,22 +355,51 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		}
 		return s.closeWorker(ctx, w)
 	}
+	own, err := s.workspaceOf(ctx, w)
+	if err != nil {
+		return err
+	}
+	if own == nil { // no new one only to hear of its end
+		if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) {
+			w.LeftOver = ptr("Its workspace was gone before its end, so it is not known what it left there, nor did it hand its items over.")
+		}); err != nil {
+			return err
+		}
+		if err := s.removeWorker(ctx, a.ID, "a worker was ended whose workspace is gone", by); err != nil {
+			return err
+		}
+		return s.closeWorker(ctx, w)
+	}
 	switch a.RunState {
+	case apigen.AgentRunStateStopped.String():
+		holds, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		if len(holds) > 0 { // its successor has nothing but the items, so it has to write on them
+			if _, err := s.Restart(ctx, a.ID, by); err != nil {
+				return s.holdWorker(ctx, w, "It is stopped, and could not be started to hand its items over: "+err.Error())
+			}
+			return s.holdWorker(ctx, w, "It was stopped, and is started to hand its items over.")
+		}
 	case apigen.AgentRunStateQueued.String():
 		return s.holdWorker(ctx, w, "It waits for a workspace, to hear of its end there.")
 	case apigen.AgentRunStateRunning.String():
 		switch {
 		case a.WorkspaceID == nil || !s.daemonLive(*a.WorkspaceID):
 			return s.holdWorker(ctx, w, "Its workspace's daemon is not connected.")
+		case !s.isStarted(a.ID) && (w.ToldAt == nil || !idleAfter(a, *w.ToldAt, now)):
+			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "Its harness is not started."))
 		case a.PendingText != nil || a.SaidID != nil:
 			return s.holdWorker(ctx, w, "It has not taken yet what it was told last.")
-		case w.ToldAt == nil:
+		case w.ToldAt == nil || (a.StartedAt != nil && a.StartedAt.After(*w.ToldAt)):
+			// Also when its harness was started again since: a turn that died with the last one is not taken up.
 			return s.tellWorker(ctx, w, WorkerHandoverText, nil, "It was told to hand its items over.")
 		case !idleAfter(a, *w.ToldAt, now):
 			return s.holdWorker(ctx, w, "It is still at work on what it was told for its end.")
 		}
 	}
-	// A STOPPED one hears nothing: what it left decides.
+	// A STOPPED one that holds nothing has nothing to hand over: what it left decides.
 	if w.CheckedAt != nil && w.CheckedAt.Add(workerCheckPause).After(now) && (a.WaitingSince == nil || !a.WaitingSince.After(*w.CheckedAt)) {
 		return nil
 	}
@@ -388,12 +443,12 @@ func (s *Service) holdWorker(ctx context.Context, w store.Worker, why string) er
 // tellWorker gives the ending worker its next turn, unless it has one by now. left is the leftover work it is about.
 func (s *Service) tellWorker(ctx context.Context, w store.Worker, text string, left *string, held string) error {
 	return s.tx(ctx, func(q *store.Queries) error {
-		row, err := q.LockWorker(ctx, w.AgentID)
-		if err != nil {
+		a, found, err := lockAgent(ctx, q, w.AgentID) // before the worker, as markRemoved does
+		if err != nil || !found || a.State != apigen.AgentStateActive.String() || a.PendingText != nil || a.SaidID != nil {
 			return err
 		}
-		a, found, err := lockAgent(ctx, q, w.AgentID)
-		if err != nil || !found || a.State != apigen.AgentStateActive.String() || a.PendingText != nil || a.SaidID != nil {
+		row, err := q.LockWorker(ctx, w.AgentID)
+		if err != nil || !sameTime(row.ToldAt, w.ToldAt) { // another instance of this service told it
 			return err
 		}
 		a.PendingText = &text
@@ -405,10 +460,21 @@ func (s *Service) tellWorker(ctx context.Context, w store.Worker, text string, l
 	})
 }
 
-// closeWorker: the worker's agent is removed; its workspace goes, and then it is ENDED.
+// closeWorker: the worker's agent is removed; once that is published its workspace goes, and then it is ENDED.
 func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
-	if w.WorkspaceID != nil {
-		row, err := s.activeWorkspace(ctx, *w.WorkspaceID)
+	a, err := s.require(ctx, w.AgentID)
+	if err != nil {
+		return err
+	}
+	if err := s.announceRemoval(ctx, w.AgentID); err != nil {
+		return s.holdWorker(ctx, w, "Its removal could not be published, by which its items go back: "+err.Error())
+	}
+	// The agent's own too, should it be in another one.
+	for _, id := range []*int64{w.WorkspaceID, a.WorkspaceID} {
+		if id == nil {
+			continue
+		}
+		row, err := s.activeWorkspace(ctx, *id)
 		if err != nil {
 			return err
 		}
@@ -418,7 +484,7 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 			}
 		}
 	}
-	_, err := s.changeWorker(ctx, w.AgentID, func(w *store.Worker) {
+	_, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) {
 		now := s.now()
 		if w.EndingAt == nil { // removed by another way than its end
 			w.EndingAt, w.EndingBy = &now, ptr(provisionFailedBy)
@@ -429,6 +495,80 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 		s.log().Info("a worker ended", "agent", w.AgentID, "workspace", deref(idOf(w.WorkspaceID)))
 	}
 	return err
+}
+
+// keepRemoval keeps the worker's AgentRemoved with its removal, until announceRemoval has published it.
+func keepRemoval(ctx context.Context, q *store.Queries, id uuid.UUID, event *Removed) error {
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	return q.KeepWorkerRemoval(ctx, store.KeepWorkerRemovalParams{AgentID: id, RemovedEvent: string(raw)})
+}
+
+// announceRemoval publishes the AgentRemoved of a removed worker, unless it is out. Two instances of this service
+// may both do it: whoever hears it twice finds nothing left to take back.
+func (s *Service) announceRemoval(ctx context.Context, id uuid.UUID) error {
+	w, err := s.q.GetWorker(ctx, id)
+	if err != nil || w.AnnouncedAt != nil {
+		return err
+	}
+	a, err := s.require(ctx, id)
+	if err != nil {
+		return err
+	}
+	event := &Removed{AgentID: id.String(), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), Reason: RemovedDiscarded,
+		DiscardedBy: deref(w.EndingBy)}
+	if w.RemovedEvent != nil {
+		if err := json.Unmarshal([]byte(*w.RemovedEvent), event); err != nil {
+			return err
+		}
+	}
+	at := s.now()
+	if a.RemovedAt != nil {
+		at = *a.RemovedAt
+	}
+	if err := s.publish(ctx, EventRemoved, at, a.Repository().Key(), "", event); err != nil {
+		return err
+	}
+	_, err = s.changeWorker(context.WithoutCancel(ctx), id, func(w *store.Worker) { w.AnnouncedAt = ptr(s.now()) })
+	return err
+}
+
+// workspaceOf is the worker's workspace, nil when it has none any more.
+func (s *Service) workspaceOf(ctx context.Context, w store.Worker) (*store.Workspace, error) {
+	if w.WorkspaceID == nil {
+		return nil, nil
+	}
+	return s.activeWorkspace(ctx, *w.WorkspaceID)
+}
+
+// workerCrashed counts a harness of the worker that died unasked. The first is started again at once, each further
+// one after a longer pause (again), until one lived for UnaskedExitWindow.
+func (s *Service) workerCrashed(a store.AgentWorktree, now time.Time) backoff {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, crashed := s.crashes[a.ID]
+	next := backoff{times: 1, notBefore: now}
+	if crashed && (a.StartedAt == nil || a.StartedAt.Add(s.Settings.UnaskedExitWindow).After(now)) {
+		next = again(before, now)
+	}
+	s.crashes[a.ID] = next
+	return next
+}
+
+func (s *Service) pausesAfterCrash(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.crashes[id].notBefore.After(s.now())
+}
+
+func crashText(pause backoff, stoppedBy string, exitCode *int) string {
+	how := stoppedBy
+	if exitCode != nil {
+		how += ", exit code " + itoa(int64(*exitCode))
+	}
+	return "Its harness died " + itoa(int64(pause.times)) + " times in a row (" + how + "); it is started again after " + instant(pause.notBefore) + "."
 }
 
 func workerEndedResult(w store.Worker) string {
@@ -446,20 +586,21 @@ func (s *Service) workerSlotFor(ctx context.Context, a store.AgentWorktree) *int
 		s.warn("place", err)
 		return nil
 	}
-	if w.WorkspaceID != nil {
-		row, err := s.activeWorkspace(ctx, *w.WorkspaceID)
-		if err != nil {
-			s.warn("place", err)
-			return nil
+	row, err := s.workspaceOf(ctx, w)
+	if err != nil {
+		s.warn("place", err)
+		return nil
+	}
+	if row == nil && w.EndingAt != nil {
+		return nil // tendWorkers closes it
+	}
+	if row != nil {
+		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || mayHoldWorktree(a, row.ID) {
+			return &row.ID
 		}
-		if row != nil {
-			if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || mayHoldWorktree(a, row.ID) {
-				return &row.ID
-			}
-			if err := s.Lifecycle.Discard(ctx, row.ID, "It failed to start; its worker gets another workspace."); err != nil {
-				s.log().Warn("a worker's failed workspace could not be discarded; the worker stays queued", "agent", a.ID, "workspace", row.ID, "error", err)
-				return nil
-			}
+		if err := s.Lifecycle.Discard(ctx, row.ID, "It failed to start; its worker gets another workspace."); err != nil {
+			s.log().Warn("a worker's failed workspace could not be discarded; the worker stays queued", "agent", a.ID, "workspace", row.ID, "error", err)
+			return nil
 		}
 	}
 	made, err := s.Lifecycle.CreateWorkerSlot(ctx, a.Repository().Key(), a.ID)
@@ -483,8 +624,7 @@ func (s *Service) reconcileWorkerClaims(ctx context.Context) {
 			s.warn("worker claims", err)
 			continue
 		}
-		changed, err := s.settleStandingClaims(ctx, a, "", "")
-		if err != nil {
+		if _, err := s.settleStandingClaims(ctx, a, "", ""); err != nil {
 			s.log().Warn("a worker's claims could not be settled", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue
 		}
@@ -493,9 +633,6 @@ func (s *Service) reconcileWorkerClaims(ctx context.Context) {
 			s.warn("worker claims", err)
 		} else if !sameGitRefsJSON(a.GitRefs, refs) {
 			s.syncStandingAgentByID(ctx, a.ID) // nothing while it holds no token
-		}
-		if changed {
-			s.bringWorktrees(ctx, a.ID, nil)
 		}
 	}
 	if len(workers) > 0 {

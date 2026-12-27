@@ -53,8 +53,8 @@ type Lifecycle interface {
 	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	// CreateWorkerSlot opens the worker's workspace and names it in its row (qits-5421).
 	CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error)
-	// Capacity is how many more workspaces can start now.
-	Capacity(ctx context.Context) (lifecycle.Capacity, error)
+	// WorkerRoom is how many more workers can start now, a refusal when none could be filled.
+	WorkerRoom(ctx context.Context, repositoryID string) (int, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
@@ -242,6 +242,8 @@ type Service struct {
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
+	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
+	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
 }
@@ -327,6 +329,7 @@ func New(s *Service) *Service {
 	s.gaveUp = map[uuid.UUID]int64{}
 	s.firstStarts = map[uuid.UUID]backoff{}
 	s.worktreesIn = map[uuid.UUID][]string{}
+	s.crashes = map[uuid.UUID]backoff{}
 	s.cameUp = map[int64]bool{}
 	return s
 }

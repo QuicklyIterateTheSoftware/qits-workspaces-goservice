@@ -282,20 +282,26 @@ func (e *StartRefused) twin(t twinValues) {
 func (e *Started) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 func (e *Stopped) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 
-// announce publishes an event with its twins. A failed lookup costs the
-// twin, never the event; a failed publish is logged.
+// announce is publish, whose failure is logged.
 func (s *Service) announce(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) {
+	if err := s.publish(ctx, name, at, repositoryID, workID, payload); err != nil {
+		s.log().Warn("an agent event was not published", "event", name, "error", err)
+	}
+}
+
+// publish publishes an event with its twins. A failed lookup costs the
+// twin, never the event.
+func (s *Service) publish(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) error {
 	payload.twin(twinValues{
 		repoName:        s.twins.lookup(ctx, "repo:"+repositoryID, repositoryID, s.repositoryTwin).value,
 		workQualifiedID: s.twins.lookup(ctx, "work:"+workID, workID, s.workQualifiedID).value,
 		slug:            func(id string) string { return s.twins.slug(ctx, id) },
 	})
 	if s.Bus == nil {
-		return
+		return nil
 	}
-	if _, err := s.Bus.Publish(context.WithoutCancel(ctx), eventstream.Event{Name: name, OccurredAt: at, Payload: payload}); err != nil {
-		s.log().Warn("an agent event was not published", "event", name, "error", err)
-	}
+	_, err := s.Bus.Publish(context.WithoutCancel(ctx), eventstream.Event{Name: name, OccurredAt: at, Payload: payload})
+	return err
 }
 
 func (s *Service) repositoryTwin(ctx context.Context, id string) (twin, bool, error) {

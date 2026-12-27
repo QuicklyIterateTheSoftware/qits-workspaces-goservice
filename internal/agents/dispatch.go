@@ -578,6 +578,9 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	case apigen.AgentRunStateQueued.String():
 		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
 	case apigen.AgentRunStateRunning.String():
+		s.mu.Lock()
+		delete(s.crashes, id) // whoever asks does not wait for the pause
+		s.mu.Unlock()
 		if err := s.restartRunning(ctx, a, by); err != nil {
 			return Agent{}, err
 		}
@@ -967,7 +970,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	var event *Removed
 	var repository, work string
 	var token string
-	var relay bool
+	var relay, worker bool
 	var sessionID *string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -1006,6 +1009,11 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		repository, work = a.Repository().Key(), a.Item()
 		event = &Removed{AgentID: id.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID),
 			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by, TokenSubject: subject}
+		if worker = isWorker(a); worker {
+			if err := keepRemoval(ctx, q, id, event); err != nil {
+				return err
+			}
+		}
 		return update(ctx, q, a)
 	})
 	s.mu.Lock()
@@ -1019,6 +1027,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	delete(s.labelled, id)
 	delete(s.unheardRaised, id)
 	delete(s.worktreesIn, id)
+	delete(s.crashes, id)
 	s.mu.Unlock()
 	if err != nil {
 		s.log().Warn("could not remove an agent", "agent", id, "error", err)
@@ -1028,7 +1037,13 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		return
 	}
 	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
-	s.announce(ctx, EventRemoved, now, repository, work, event)
+	if worker { // its items go back by the event, so a later pass repeats it until it is out
+		if err := s.announceRemoval(ctx, id); err != nil {
+			s.log().Warn("the removal of a worker was not published yet", "agent", id, "error", err)
+		}
+	} else {
+		s.announce(ctx, EventRemoved, now, repository, work, event)
+	}
 	if token != "" && s.Tokens != nil {
 		s.Tokens.Delete(context.WithoutCancel(ctx), token)
 	}

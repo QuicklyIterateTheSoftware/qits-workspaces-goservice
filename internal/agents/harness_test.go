@@ -311,7 +311,7 @@ type fakeLife struct {
 	// The ad-hoc verbs' calls; startErr is what StartAdhoc answers, stopErr StopAdhoc and Stop.
 	adhocStarts, adhocStops, adhocDiscards []int64
 	startErr, stopErr                      error
-	room                                   int // what Capacity answers, with roomErr
+	room                                   int // what WorkerRoom answers, with roomErr
 	roomErr, discardErr                    error
 	late                                   bool // what AwaitsLateDaemon answers of a FAILED row
 }
@@ -383,10 +383,10 @@ func (f *fakeLife) CreateWorkerSlot(ctx context.Context, repositoryID string, wo
 	return w, err
 }
 
-func (f *fakeLife) Capacity(context.Context) (lifecycle.Capacity, error) {
+func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return lifecycle.Capacity{Grantable: f.room}, f.roomErr
+	return f.room, f.roomErr
 }
 
 func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
@@ -515,6 +515,7 @@ type call struct {
 	path   string
 	query  string
 	body   map[string]any
+	within time.Duration // the time the caller gave it, 0 without a limit
 }
 
 // fakeDaemon is the workspace daemons: which are connected, and what they
@@ -541,8 +542,11 @@ func (d *fakeDaemon) Live(row int64) bool {
 	return d.live[row]
 }
 
-func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*daemonhost.Answer, error) {
+func (d *fakeDaemon) Do(ctx context.Context, row int64, r daemonhost.Request) (*daemonhost.Answer, error) {
 	c := call{row: row, method: r.Method, path: r.Path, query: r.Query.Encode()}
+	if at, ok := ctx.Deadline(); ok {
+		c.within = time.Until(at)
+	}
 	if r.Body != nil {
 		raw, _ := json.Marshal(r.Body)
 		_ = json.Unmarshal(raw, &c.body)

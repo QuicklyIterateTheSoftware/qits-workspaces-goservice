@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -18,10 +17,13 @@ const (
 	workerID        = "00000000-0000-4000-8000-0000000000a7"
 )
 
-// mayHaveWorkers turns the workers on, with room for one in the platform's wrapper.
-func (b *backend) mayHaveWorkers() {
+// mayHaveWorkers turns the workers on, with room for one in the platform's wrapper, on a node with a mirror.
+func (b *backend) mayHaveWorkers(t testing.TB) {
+	t.Helper()
+	b.life.WithNodes(t)
+	b.life.PlaceOn(t, lt.NodeLab)
+	b.life.FillFromMirror(lt.NodeLab)
 	b.agents.Settings.Workers = true
-	b.system.Capacity = leases.Capacity{Grantable: 1, Targets: []leases.TargetCapacity{{Name: lt.NodeLab, Grantable: 1}}}
 	b.life.Repos.Byid[platformWrapper] = lifecycle.RepositoryWithProject{Repository: lifecycle.Repository{ID: platformWrapper,
 		Name: "qits-qits", MainBranch: "main", ProjectSlug: "qits"}, ProjectID: lt.PlatformProjectID}
 }
@@ -29,7 +31,7 @@ func (b *backend) mayHaveWorkers() {
 // aWorkerAtWork holds the ticket and is idle.
 func aWorkerAtWork(t testing.TB, b *backend) {
 	ctx, at := context.Background(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	b.mayHaveWorkers()
+	b.mayHaveWorkers(t)
 	id := uuid.MustParse(workerID)
 	if _, err := b.q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: id, RepositoryID: platformWrapper, Surface: ptr("project.agent"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at}); err != nil {

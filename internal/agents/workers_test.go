@@ -29,7 +29,7 @@ func newWorkers(t *testing.T, change ...func(*config.Agents)) *env {
 
 func (e *env) newWorker(prompt string) agents.Worker {
 	e.t.Helper()
-	w, err := e.svc.CreateWorker(context.Background(), prompt, "alice")
+	w, err := e.svc.CreateWorker(context.Background(), prompt, "", "alice")
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestNoWorkerIsMadeWhileTheSwitchIsOff(t *testing.T) {
 		t.Fatal("workers are on by default")
 	}
 	e := newWorkers(t, func(a *config.Agents) { a.Workers = false })
-	_, err := e.svc.CreateWorker(context.Background(), "go", "alice")
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeWorkersOff {
 		t.Fatalf("%+v", r)
 	}
@@ -188,14 +188,14 @@ func TestAWorkerNeedsRoom(t *testing.T) {
 	e := newWorkers(t)
 	e.life.read(func(f *fakeLife) { f.room = 1 })
 	first := e.newWorker("go")
-	_, err := e.svc.CreateWorker(context.Background(), "go", "alice")
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice")
 	if r := refusal(t, err, 409); r.Code != "NO_SPACE_AVAILABLE" {
 		t.Fatalf("%+v", r)
 	}
 	e.up(*e.row(first.ID).WorkspaceID) // now the capacity counts it itself
 	e.newWorker("go")
 	e.life.read(func(f *fakeLife) { f.roomErr = errors.New("away") })
-	_, err = e.svc.CreateWorker(context.Background(), "go", "alice")
+	_, err = e.svc.CreateWorker(context.Background(), "go", "", "alice")
 	refusal(t, err, 503)
 }
 
@@ -460,10 +460,6 @@ func TestAWorkersItemsAreReadByItsIDAlone(t *testing.T) {
 	e.idle()
 	if got := e.worker(w.ID).OpenItems; !slices.Equal(got, []string{"ledger-4"}) {
 		t.Fatalf("it holds %q", got)
-	}
-	// It works in the platform's checkout, so its daemon makes a worktree in the item's project.
-	if puts := e.daemon.callsTo(http.MethodPut, "/"+daemonhost.VerbProjects); len(puts) != 1 {
-		t.Fatalf("%+v", puts)
 	}
 }
 

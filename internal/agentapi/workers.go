@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/calls"
@@ -16,6 +17,7 @@ const (
 	platformDeskOnly = "The workers are the platform's: a project's own desk creates and ends none."
 	maxWorkerPrompt  = 65536
 	maxWorkerReason  = 1000
+	maxRequestKey    = 200
 )
 
 func requirePlatform(ctx context.Context) error {
@@ -48,11 +50,16 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 	if err != nil {
 		return none, err
 	}
-	prompt := enum.Or(b.Prompt)
-	if len(prompt) > maxWorkerPrompt {
+	key := enum.Or(b.RequestKey)
+	switch {
+	case strings.TrimSpace(b.Prompt) == "":
+		return none, badRequest("prompt is required")
+	case len(b.Prompt) > maxWorkerPrompt:
 		return none, badRequest("prompt is too long")
+	case len(key) > maxRequestKey:
+		return none, badRequest("requestKey is too long")
 	}
-	w, err := a.Service.CreateWorker(ctx, prompt, principal(ctx))
+	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx))
 	return apigen.CreateWorker200(w), err
 }
 

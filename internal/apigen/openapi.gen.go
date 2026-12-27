@@ -2599,8 +2599,11 @@ func (e *WorkspaceStatus) UnmarshalText(text []byte) (err error) {
 
 // CreateWorkerRequest is the document's schema.
 type CreateWorkerRequest struct {
-	// What it is told first. Without it, the configured first prompt of its surface.
-	Prompt *string `json:"prompt"`
+	// What it is told first.
+	Prompt string `json:"prompt"`
+	// Names the request, for ever. Sent again with it, the request is answered with the worker
+	// that it made the first time, also an ended one, and makes none.
+	RequestKey *string `json:"requestKey"`
 }
 
 // EndWorkerRequest is the document's schema.
@@ -6745,7 +6748,8 @@ func CreateWorker403(body APIError) CreateWorkerAnswer {
 }
 
 // CreateWorker409 answers 409. WORKERS_OFF: this service creates no workers.
-// NO_SPACE_AVAILABLE: no node has room for another workspace.
+// NO_SPACE_AVAILABLE: no node has room for another workspace. WORKER_NOT_FILLED: no node
+// could fill its workspace with every project.
 func CreateWorker409(body APIError) CreateWorkerAnswer {
 	return CreateWorkerAnswer{apicall.JSON(409, body)}
 }

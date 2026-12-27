@@ -68,6 +68,9 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			return // the daemon would refuse it; RUNNING brings the next pass (qits-5438)
 		}
+		if s.pausesAfterCrash(a.ID) {
+			return
+		}
 		s.start(ctx, a, *w, true)
 		return
 	}
