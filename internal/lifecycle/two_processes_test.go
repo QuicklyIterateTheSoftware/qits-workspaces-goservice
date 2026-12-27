@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -47,6 +48,22 @@ func waitsFor(t *testing.T, e *lt.Env) (store.Workspace, *lifecycle.Process) {
 		t.Fatal("the start has no process")
 	}
 	return w, p
+}
+
+// reconciles compares the rows with their leases and their containers.
+func reconciles(s *lifecycle.Service) {
+	s.ReconcileLeases(ctx)
+	s.ReconcileContainers(ctx)
+}
+
+// wroteRunning is what the reconcile of a process of a release before qits-5566 does to the row of a lease
+// that is RUNNING: it waits for no daemon.
+func wroteRunning(t *testing.T, e *lt.Env, id int64) {
+	t.Helper()
+	if _, err := e.Service.DB.Exec(ctx, "update workspace set runtime_status = 'RUNNING', runtime_error = null where id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	e.Service.Bus.Publish(ctx, eventstream.Event{Name: "WorkspaceStarted", OccurredAt: time.Now(), Payload: map[string]any{}})
 }
 
 func kicks(e *lt.Env) (n int) {
@@ -118,8 +135,7 @@ func failedOnce(t *testing.T, e *lt.Env, id int64, p *lifecycle.Process, why str
 	}
 }
 
-// The daemon says its result to the other process first. On a lease that one does not wait, and the
-// daemon says it again once it is connected to the one that does; on a node it waits too (qits-5492).
+// The daemon says its result to the other process first, which waits too (qits-5492, qits-5566).
 func TestAResultSaidToTheOtherProcessFirst(t *testing.T) {
 	for name, nodes := range homes {
 		t.Run(name, func(t *testing.T) {
@@ -130,27 +146,19 @@ func TestAResultSaidToTheOtherProcessFirst(t *testing.T) {
 			other := otherProcess(t, e)
 			other.DaemonConnected(w.ID, daemonVersion)
 			other.Provisioned(w.ID, true, "")
-			if nodes == nil {
-				keepsNothing(t, other)
-				isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-				connect(e, e.Service, w.ID)
-				e.Service.Provisioned(w.ID, true, "")
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-			} else {
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-				keepsNothing(t, other)
-				before := kicks(e)
-				e.Service.ReconcileContainers(ctx)
-				if kicks(e) == before {
-					t.Error("the agents were not asked for a pass")
-				}
+			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+			keepsNothing(t, other)
+			before := kicks(e)
+			reconciles(e.Service)
+			if kicks(e) == before {
+				t.Error("the agents were not asked for a pass")
 			}
 			cameUpOnce(t, e, w.ID, p, log)
 		})
 	}
 }
 
-// The other process's reconcile writes the row of a lease RUNNING while its start still waits here.
+// An older release's reconcile writes the row of a lease RUNNING while its start still waits here.
 func TestAStartWhoseRowTheOtherProcessWroteRunning(t *testing.T) {
 	for name, end := range map[string]func(*lt.Env, int64){
 		"the result is repeated": func(e *lt.Env, id int64) {
@@ -166,8 +174,7 @@ func TestAStartWhoseRowTheOtherProcessWroteRunning(t *testing.T) {
 			e.Service.Settings.ProvisionTimeout = 300 * time.Millisecond
 			log := logging(e)
 			w, p := waitsFor(t, e)
-			otherProcess(t, e).ReconcileLeases(ctx)
-			isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+			wroteRunning(t, e, w.ID)
 			if done, _ := p.Done(); done {
 				t.Fatal("the start did not wait any more")
 			}
@@ -181,34 +188,38 @@ func TestAStartWhoseRowTheOtherProcessWroteRunning(t *testing.T) {
 	}
 }
 
-// On a node the other process waits as well: a workspace is RUNNING after its checkout, whichever
-// process sees its container (qits-5492).
+// The other process waits as well: a workspace is RUNNING after its checkout, whichever process sees its
+// container (qits-5492, qits-5566).
 func TestTheOtherProcessWaitsForTheCheckoutToo(t *testing.T) {
-	e := lateEnv(t, lt.NodeLab)
-	e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-	log := logging(e)
-	w, p := waitsFor(t, e)
-	other := otherProcess(t, e)
-	other.ReconcileContainers(ctx)
-	waitsToo(t, other)
-	staysProvisioning(t, e, w.ID, 200*time.Millisecond)
-	connect(e, e.Service, w.ID)
-	e.Service.Provisioned(w.ID, true, "")
-	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-	other.ReconcileContainers(ctx)
-	keepsNothing(t, other)
-	cameUpOnce(t, e, w.ID, p, log)
+	for name, nodes := range homes {
+		t.Run(name, func(t *testing.T) {
+			e := lateEnv(t, nodes...)
+			e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
+			log := logging(e)
+			w, p := waitsFor(t, e)
+			other := otherProcess(t, e)
+			reconciles(other)
+			waitsToo(t, other)
+			staysProvisioning(t, e, w.ID, 200*time.Millisecond)
+			connect(e, e.Service, w.ID)
+			e.Service.Provisioned(w.ID, true, "")
+			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+			reconciles(other)
+			keepsNothing(t, other)
+			cameUpOnce(t, e, w.ID, p, log)
+		})
+	}
 }
 
-// A checkout that failed is no success. On a lease the other process wrote the row RUNNING before; on a
-// node it waits too, and the row is FAILED (qits-5492).
+// A checkout that failed is no success. The other process waits too, and the row is FAILED (qits-5492,
+// qits-5566); one of an older release wrote the row of a lease RUNNING before.
 func TestAFailedCheckoutOfARowTheOtherProcessSees(t *testing.T) {
-	t.Run("lease", func(t *testing.T) {
+	t.Run("lease, older release", func(t *testing.T) {
 		e := lateEnv(t)
 		e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
 		log := logging(e)
 		w, p := waitsFor(t, e)
-		otherProcess(t, e).ReconcileLeases(ctx)
+		wroteRunning(t, e, w.ID)
 		connect(e, e.Service, w.ID)
 		e.Service.Provisioned(w.ID, false, "clone failed")
 		nothingWaits(t, e)
@@ -220,20 +231,22 @@ func TestAFailedCheckoutOfARowTheOtherProcessSees(t *testing.T) {
 			t.Errorf("logged: %s", out)
 		}
 	})
-	t.Run("node", func(t *testing.T) {
-		e := lateEnv(t, lt.NodeLab)
-		e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-		w, p := waitsFor(t, e)
-		other := otherProcess(t, e)
-		other.ReconcileContainers(ctx)
-		waitsToo(t, other)
-		connect(e, e.Service, w.ID)
-		e.Service.Provisioned(w.ID, false, "clone failed")
-		becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-		other.ReconcileContainers(ctx)
-		keepsNothing(t, other)
-		failedOnce(t, e, w.ID, p, "clone failed")
-	})
+	for name, nodes := range homes {
+		t.Run(name, func(t *testing.T) {
+			e := lateEnv(t, nodes...)
+			e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
+			w, p := waitsFor(t, e)
+			other := otherProcess(t, e)
+			reconciles(other)
+			waitsToo(t, other)
+			connect(e, e.Service, w.ID)
+			e.Service.Provisioned(w.ID, false, "clone failed")
+			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+			reconciles(other)
+			keepsNothing(t, other)
+			failedOnce(t, e, w.ID, p, "clone failed")
+		})
+	}
 }
 
 // A daemon that connects, says its result, and a watch that sees its container, all at once: one of them
@@ -305,28 +318,32 @@ func TestAConnectionLeavesTheWatchItsSlot(t *testing.T) {
 // The daemon is connected to the other process, and its checkout takes longer than this one waits for a
 // connection (qits-5492).
 func TestADaemonConnectedToTheOtherProcessIsNotMissing(t *testing.T) {
-	for name, good := range map[string]bool{"good": true, "failed": false} {
-		t.Run(name, func(t *testing.T) {
-			e := lateEnv(t, lt.NodeLab)
-			e.Service.Settings.ProvisionConnectTimeout = time.Second
-			log := logging(e)
-			w, p := waitsFor(t, e)
-			other := otherProcess(t, e)
-			other.DaemonConnected(w.ID, daemonVersion)
-			staysProvisioning(t, e, w.ID, 1500*time.Millisecond)
-			waitsToo(t, e.Service)
-			other.Provisioned(w.ID, good, "clone failed")
-			if good {
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-			} else {
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-			}
-			e.Service.ReconcileContainers(ctx)
-			keepsNothing(t, other)
-			if good {
-				cameUpOnce(t, e, w.ID, p, log)
-			} else {
-				failedOnce(t, e, w.ID, p, "clone failed")
+	for home, nodes := range homes {
+		t.Run(home, func(t *testing.T) {
+			for name, good := range map[string]bool{"good": true, "failed": false} {
+				t.Run(name, func(t *testing.T) {
+					e := lateEnv(t, nodes...)
+					e.Service.Settings.ProvisionConnectTimeout = time.Second
+					log := logging(e)
+					w, p := waitsFor(t, e)
+					other := otherProcess(t, e)
+					other.DaemonConnected(w.ID, daemonVersion)
+					staysProvisioning(t, e, w.ID, 1500*time.Millisecond)
+					waitsToo(t, e.Service)
+					other.Provisioned(w.ID, good, "clone failed")
+					if good {
+						becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+					} else {
+						becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+					}
+					reconciles(e.Service)
+					keepsNothing(t, other)
+					if good {
+						cameUpOnce(t, e, w.ID, p, log)
+					} else {
+						failedOnce(t, e, w.ID, p, "clone failed")
+					}
+				})
 			}
 		})
 	}
@@ -334,46 +351,56 @@ func TestADaemonConnectedToTheOtherProcessIsNotMissing(t *testing.T) {
 
 // No daemon connects to either process: both wait, and one of them says so (qits-5492).
 func TestAStartWithoutADaemonFailsOnceWithTwoProcesses(t *testing.T) {
-	e := lateEnv(t, lt.NodeLab)
-	e.Service.Settings.ProvisionConnectTimeout = time.Second
-	w, p := waitsFor(t, e)
-	other := otherProcess(t, e)
-	other.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
-	other.ReconcileContainers(ctx)
-	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-	keepsNothing(t, other)
-	failedOnce(t, e, w.ID, p, "no workspace-daemon dialed home within 300ms")
-	// It may still connect late, to the process that did not write the row.
-	connect(e, e.Service, w.ID)
-	e.Service.Provisioned(w.ID, true, "")
-	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-	nothingWaits(t, e)
+	for home, nodes := range homes {
+		t.Run(home, func(t *testing.T) {
+			e := lateEnv(t, nodes...)
+			e.Service.Settings.ProvisionConnectTimeout = time.Second
+			w, p := waitsFor(t, e)
+			other := otherProcess(t, e)
+			other.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
+			lifecycle.SetClock(other, func() time.Time { return time.Now().Add(lifecycle.Overlap) }) // the overlap is over
+			reconciles(other)
+			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+			keepsNothing(t, other)
+			failedOnce(t, e, w.ID, p, "no workspace-daemon dialed home within 300ms")
+			// It may still connect late, to the process that did not write the row.
+			connect(e, e.Service, w.ID)
+			e.Service.Provisioned(w.ID, true, "")
+			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+			nothingWaits(t, e)
+		})
+	}
 }
 
 // The other process gave the daemon up while this one still waits: it connects here, and the start goes on.
 func TestADaemonTheOtherProcessGaveUpIsTakenOver(t *testing.T) {
-	for name, atOnce := range map[string]bool{"the result comes at once": true, "the result comes later": false} {
-		t.Run(name, func(t *testing.T) {
-			e := lateEnv(t, lt.NodeLab)
-			e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-			w, p := waitsFor(t, e)
-			other := otherProcess(t, e)
-			other.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
-			other.ReconcileContainers(ctx)
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-			keepsNothing(t, other)
-			e.Service.ReconcileContainers(ctx)
-			waitsToo(t, e.Service)
-			connect(e, e.Service, w.ID)
-			if !atOnce {
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-			}
-			e.Service.Provisioned(w.ID, true, "")
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-			nothingWaits(t, e)
-			eventually(t, "the end of the start's process", func() bool { done, ok := p.Done(); return done && ok })
-			if n := count(e.Names(), "WorkspaceStarted"); n != 1 {
-				t.Fatalf("%d WorkspaceStarted", n)
+	for home, nodes := range homes {
+		t.Run(home, func(t *testing.T) {
+			for name, atOnce := range map[string]bool{"the result comes at once": true, "the result comes later": false} {
+				t.Run(name, func(t *testing.T) {
+					e := lateEnv(t, nodes...)
+					e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
+					w, p := waitsFor(t, e)
+					other := otherProcess(t, e)
+					other.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
+					lifecycle.SetClock(other, func() time.Time { return time.Now().Add(lifecycle.Overlap) }) // the overlap is over
+					reconciles(other)
+					becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+					keepsNothing(t, other)
+					reconciles(e.Service)
+					waitsToo(t, e.Service)
+					connect(e, e.Service, w.ID)
+					if !atOnce {
+						becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+					}
+					e.Service.Provisioned(w.ID, true, "")
+					becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+					nothingWaits(t, e)
+					eventually(t, "the end of the start's process", func() bool { done, ok := p.Done(); return done && ok })
+					if n := count(e.Names(), "WorkspaceStarted"); n != 1 {
+						t.Fatalf("%d WorkspaceStarted", n)
+					}
+				})
 			}
 		})
 	}
@@ -381,34 +408,39 @@ func TestADaemonTheOtherProcessGaveUpIsTakenOver(t *testing.T) {
 
 // The service is started again in the middle of a start (qits-5492).
 func TestARestartDuringAStart(t *testing.T) {
-	for name, connects := range map[string]bool{"the result is repeated": true, "no daemon connects": false} {
-		t.Run(name, func(t *testing.T) {
-			e := lateEnv(t, lt.NodeLab)
-			e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-			back, stop := context.WithCancel(ctx)
-			defer stop()
-			e.Service.SetBackground(back)
-			w, _ := waitsFor(t, e)
-			stop()
-			e.Service.Wait()
-			again := otherProcess(t, e)
-			again.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
-			if connects {
-				again.DaemonConnected(w.ID, daemonVersion) // before its first reconcile
-				again.Provisioned(w.ID, true, "")
-				again.ReconcileContainers(ctx)
-				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-				keepsNothing(t, again)
-				if names := e.Names(); count(names, "WorkspaceStarted") != 1 || slices.Contains(names, "WorkspaceFailed") {
-					t.Fatalf("events: %v", names)
-				}
-				return
+	for home, nodes := range homes {
+		t.Run(home, func(t *testing.T) {
+			for name, connects := range map[string]bool{"the result is repeated": true, "no daemon connects": false} {
+				t.Run(name, func(t *testing.T) {
+					e := lateEnv(t, nodes...)
+					e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
+					back, stop := context.WithCancel(ctx)
+					defer stop()
+					e.Service.SetBackground(back)
+					w, _ := waitsFor(t, e)
+					stop()
+					e.Service.Wait()
+					again := otherProcess(t, e)
+					again.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
+					if connects {
+						again.DaemonConnected(w.ID, daemonVersion) // before its first reconcile
+						again.Provisioned(w.ID, true, "")
+						reconciles(again)
+						becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+						keepsNothing(t, again)
+						if names := e.Names(); count(names, "WorkspaceStarted") != 1 || slices.Contains(names, "WorkspaceFailed") {
+							t.Fatalf("events: %v", names)
+						}
+						return
+					}
+					lifecycle.SetClock(again, func() time.Time { return time.Now().Add(lifecycle.Overlap) }) // the overlap is over
+					reconciles(again)
+					isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+					becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+					keepsNothing(t, again)
+					failedOnce(t, e, w.ID, nil, "no workspace-daemon dialed home")
+				})
 			}
-			again.ReconcileContainers(ctx)
-			isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-			keepsNothing(t, again)
-			failedOnce(t, e, w.ID, nil, "no workspace-daemon dialed home")
 		})
 	}
 }
@@ -416,38 +448,42 @@ func TestARestartDuringAStart(t *testing.T) {
 // A daemon too old to repeat its result may have said it to the process that started the workspace: for
 // another one its connection is the result. The one that started it waits as before (qits-5492).
 func TestADaemonTooOldToRepeatItsResult(t *testing.T) {
-	for _, version := range []string{"2026.1227.100224", "", "dev"} {
-		t.Run("version "+version, func(t *testing.T) {
-			e := lateEnv(t, lt.NodeLab)
-			e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-			log := logging(e)
-			w, p := waitsFor(t, e)
-			e.Service.DaemonConnected(w.ID, version)
-			eventually(t, "the connection is kept", func() bool { return row(t, e, w.ID).DaemonConnectedAt != nil })
-			staysProvisioning(t, e, w.ID, 200*time.Millisecond)
-			other := otherProcess(t, e)
-			other.DaemonConnected(w.ID, version)
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-			keepsNothing(t, other)
-			e.Service.ReconcileContainers(ctx)
-			cameUpOnce(t, e, w.ID, p, log)
-			// It connects again after a deploy, and nothing happens.
-			otherProcess(t, e).DaemonConnected(w.ID, version)
-			e.Service.DaemonConnected(w.ID, version)
-			cameUpOnce(t, e, w.ID, p, log)
+	for home, nodes := range homes {
+		t.Run(home, func(t *testing.T) {
+			for _, version := range []string{"2026.1227.100224", "", "dev"} {
+				t.Run("version "+version, func(t *testing.T) {
+					e := lateEnv(t, nodes...)
+					e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
+					log := logging(e)
+					w, p := waitsFor(t, e)
+					e.Service.DaemonConnected(w.ID, version)
+					eventually(t, "the connection is kept", func() bool { return row(t, e, w.ID).DaemonConnectedAt != nil })
+					staysProvisioning(t, e, w.ID, 200*time.Millisecond)
+					other := otherProcess(t, e)
+					other.DaemonConnected(w.ID, version)
+					becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+					keepsNothing(t, other)
+					reconciles(e.Service)
+					cameUpOnce(t, e, w.ID, p, log)
+					// It connects again after a deploy, and nothing happens.
+					otherProcess(t, e).DaemonConnected(w.ID, version)
+					e.Service.DaemonConnected(w.ID, version)
+					cameUpOnce(t, e, w.ID, p, log)
+				})
+			}
+			t.Run("connects late to the process that started it", func(t *testing.T) {
+				e := lateEnv(t, nodes...)
+				w := tooLate(t, e)
+				e.Service.DaemonConnected(w.ID, "")
+				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+				time.Sleep(200 * time.Millisecond)
+				isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+				e.Service.Provisioned(w.ID, false, "clone failed")
+				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
+				nothingWaits(t, e)
+			})
 		})
 	}
-	t.Run("connects late to the process that started it", func(t *testing.T) {
-		e := lateEnv(t, lt.NodeLab)
-		w := tooLate(t, e)
-		e.Service.DaemonConnected(w.ID, "")
-		becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-		time.Sleep(200 * time.Millisecond)
-		isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-		e.Service.Provisioned(w.ID, false, "clone failed")
-		becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusFailed)
-		nothingWaits(t, e)
-	})
 }
 
 // Before its hello is read a connection has no version, and says nothing of the daemon's age (qits-5492).

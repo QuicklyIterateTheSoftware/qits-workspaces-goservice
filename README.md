@@ -275,16 +275,18 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
   A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
-- **Two processes, and a restart during a start** (qits-5492), on a node: every process waits for the daemon,
-  whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
+- **Two processes, and a restart during a start** (qits-5492, on a lease qits-5566): every process that sees the
+  container run waits for the daemon, whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
   them and repeats its result on every connection; `daemon_connected_at` tells the other one that it is not
   missing. The process that is overtaken ends its narrated start at its watch's next pass. A daemon before
   `2026.1227.100225` does not repeat its result: a process that did not start the workspace takes its
-  connection as the result. On a lease only the process that asked for it waits, as before.
+  connection as the result. On a lease, a process that did not ask for it calls the daemon missing only once it
+  has run for two minutes itself: the other one may be of a release that does not write `daemon_connected_at`.
+  A start whose daemon was connected and says no result ends after `QITS_WORKSPACES_PROVISION_TIMEOUT`.
 - **The leases live** (qits-5566, `internal/lifecycle/livefeed.go`): `QUEUED`, `GRANTED` and `RUNNING` come over
   qits-system's `GET /system/api/live`. During a deploy both processes hear them, so the one that asked for a
-  lease follows it; another one does only two minutes after its own start and the lease's request, and leaves it
-  to the reconcile before. An outcome of the stream waits 5s, so that its event is applied first; it counts where
+  lease follows it; another one does only two minutes after its own start and the lease's request. Before,
+  the daemon's connection to it, or the reconcile, moves the row. An outcome of the stream waits 5s, so that its event is applied first; it counts where
   the event was missed. A state that comes twice or late changes nothing. Without the stream (an older
   qits-system, a lost connection) the events and the reconcile move the rows.
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start

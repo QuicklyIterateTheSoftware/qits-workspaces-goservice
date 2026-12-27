@@ -96,9 +96,9 @@ func (s *Service) apply(ctx context.Context, l leases.Lease) {
 }
 
 // follows tells whether this process moves the row by the lease's states in between. Every process hears
-// them all, unlike an event, which one of them takes. The workspace's daemon connects to one process, and
-// another that waited for it would write the row FAILED after the connect limit. So the process that asked
-// for the lease follows it, and another only when that one is gone. Until then the reconcile sees to it.
+// them all, unlike an event, which one of them takes. The workspace's daemon connects to one process, so
+// the one that asked for the lease follows it, and another only when that one is gone. Until then the other
+// one moves the row when the daemon connects to it, or by the reconcile, and waits for the daemon as well.
 func (s *Service) follows(l leases.Lease) bool {
 	s.mu.Lock()
 	asked := s.asked[l.ID]

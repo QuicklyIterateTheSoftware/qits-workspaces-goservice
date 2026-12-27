@@ -133,6 +133,8 @@ type provisionSlot struct {
 	failed bool
 	// started: a start of this process made the slot. Under s.mu.
 	started bool
+	// waited: a wait for the daemon has the slot. Under s.mu.
+	waited bool
 }
 
 type provisionResult struct {
@@ -179,7 +181,7 @@ func (s *Service) forgetProvision(rowID int64) {
 const slotForgotten = "the provision is not waited for any more"
 
 // awaitProvision waits for row rowID's daemon to connect within the connect
-// timeout and report its self-provision within the provision timeout. It
+// timeout, or after a lease another process asked for until the overlap is over, and report its self-provision within the provision timeout. It
 // answers "" on success, else the runtime error, and the slot, which stays the
 // row's until endWait: a daemon may connect before the error is written.
 func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSlot, string) {
@@ -189,10 +191,19 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSl
 		slot = newProvisionSlot()
 		s.provisions[rowID] = slot
 	}
+	slot.waited = true
+	started := slot.started
 	s.mu.Unlock()
 	connect, total := s.Settings.ProvisionConnectTimeout, s.Settings.ProvisionTimeout
-	if row, err := s.q.GetWorkspace(ctx, rowID); err == nil && row.Adhoc && s.Settings.AdhocConnectTimeout > 0 {
-		connect = s.Settings.AdhocConnectTimeout
+	if row, err := s.q.GetWorkspace(ctx, rowID); err == nil {
+		if row.Adhoc && s.Settings.AdhocConnectTimeout > 0 {
+			connect = s.Settings.AdhocConnectTimeout
+		}
+		if row.LeaseID != nil && !started {
+			// The process that asked for the lease may live yet, with the daemon connected to it. One of a
+			// release before qits-5566 does not write that down (daemon_connected_at).
+			connect = max(connect, s.began.Add(overlap).Sub(s.now()))
+		}
 	}
 	if s.Registry.Connected(rowID) {
 		slot.once.Do(func() { close(slot.connected) })

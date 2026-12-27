@@ -120,9 +120,8 @@ type Service struct {
 
 	mu             sync.Mutex
 	starts         map[int64]*Process
-	expected       map[string]bool
 	asked          map[string]bool // the leases this process asked qits-system for (livefeed.go)
-	awaiting       map[int64]bool
+	awaiting       map[int64]home  // the home whose daemon this process waits for, by row
 	provisions     map[int64]*provisionSlot
 	late           map[int64]lateRow // the rows FAILED for the connect limit (latedaemon.go)
 	leaselessSince map[int64]time.Time
@@ -171,9 +170,9 @@ func New(s *Service) *Service {
 	s.reportable = s.now()
 	s.base = context.Background()
 	s.starts = map[int64]*Process{}
-	s.expected, s.asked = map[string]bool{}, map[string]bool{}
+	s.asked = map[string]bool{}
 	s.began, s.outcomeAfter = s.now(), outcomeAfter
-	s.awaiting = map[int64]bool{}
+	s.awaiting = map[int64]home{}
 	s.provisions = map[int64]*provisionSlot{}
 	s.late = map[int64]lateRow{}
 	s.leaselessSince = map[int64]time.Time{}
@@ -666,12 +665,11 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		s.noteNoStart(ctx, row, tokenID, codeTargetUnavailable+": qits-system named no lease")
 		return "", unavailable(row.ID, "start", "qits-system named no lease")
 	}
-	s.mu.Lock()
-	s.expected[l.ID] = true
 	if !row.Adhoc {
+		s.mu.Lock()
 		s.asked[l.ID] = true
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	now := s.now().UTC()
 	n, err := s.q.RecordLease(ctx, store.RecordLeaseParams{ID: row.ID, LeaseID: *leaseID, TargetID: parseUUID(l.TargetID),
 		Detail: truncated(strings.TrimSpace(l.Detail)), QueuedAt: &now, TokenID: tokenID,

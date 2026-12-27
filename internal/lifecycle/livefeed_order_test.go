@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,42 @@ import (
 
 // The process that asked for the lease ends before it is granted; the new one hears GRANTED and RUNNING
 // between two of its reconciles. How: "live" is qits-system after this change, "events" before it.
+func TestAStartWhoseProcessEnds(t *testing.T) {
+	for _, how := range []string{"events", "live"} {
+		t.Run(how, func(t *testing.T) {
+			e := lt.New(t, "")
+			e.System.Live(true)
+			other := otherProcess(t, e)
+			other.ReconcileLeases(ctx) // before the start
+			w, l := asks(t, e)
+			// e.Service is gone from here on: nothing is given to it.
+			was := e.Service
+			e.Service = other
+			follow(t, other)
+			followed(t, e, 1)
+			for _, state := range []leases.LeaseState{leases.StateGranted, leases.StateRunning} {
+				tells(e, l.ID, state, onTarget)
+				if how == "events" {
+					says(t, e, l.ID, state)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			other.ReconcileLeases(ctx)
+			t.Logf("after the reconcile, with no daemon ever: %s, events %v", status(t, e, w.ID), e.Names())
+			connect(e, other, w.ID)
+			other.Provisioned(w.ID, false, "clone failed")
+			time.Sleep(500 * time.Millisecond)
+			got := row(t, e, w.ID)
+			t.Logf("after the checkout failed: %s %s, events %v", got.RuntimeStatus, str(got.RuntimeError), e.Names())
+			if got.RuntimeStatus != "FAILED" {
+				t.Errorf("a workspace with no checkout is %s", got.RuntimeStatus)
+			}
+			e.Service = was
+		})
+	}
+}
+
+// flakyDB fails the next commits.
 type flakyDB struct {
 	lifecycle.DB
 	fail atomic.Int32
@@ -217,6 +254,43 @@ func TestAStuckWaitOutlivesAStop(t *testing.T) {
 
 // Both processes live, the daemon is connected to the one that asked and its checkout takes longer than the
 // connect limit. What the reconcile of the other one does, whether it saw GRANTED or not.
+func TestTheOthersReconcileDuringACheckout(t *testing.T) {
+	for _, sawGranted := range []bool{false, true} {
+		for _, long := range []bool{false, true} { // the other process has run for longer than a deploy takes
+			t.Run(fmt.Sprintf("saw GRANTED %v, long %v", sawGranted, long), func(t *testing.T) {
+				e := lateEnv(t)
+				e.System.Live(true)
+				other := otherProcess(t, e)
+				if long {
+					lifecycle.SetClock(other, func() time.Time { return time.Now().Add(lifecycle.Overlap + time.Minute) })
+				}
+				follow(t, e.Service)
+				follow(t, other)
+				followed(t, e, 2)
+				w, l := asks(t, e)
+				tells(e, l.ID, leases.StateGranted, onTarget)
+				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+				if sawGranted {
+					other.ReconcileLeases(ctx)
+				}
+				connect(e, e.Service, w.ID)
+				tells(e, l.ID, leases.StateRunning)
+				time.Sleep(100 * time.Millisecond)
+				other.ReconcileLeases(ctx)
+				staysProvisioning(t, e, w.ID, 700*time.Millisecond)
+				e.Service.Provisioned(w.ID, true, "")
+				becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+				nothingWaits(t, e)
+				other.ReconcileLeases(ctx)
+				keepsNothing(t, other)
+				if names := e.Names(); count(names, "WorkspaceStarted") != 1 || slices.Contains(names, "WorkspaceFailed") {
+					t.Errorf("events: %v", names)
+				}
+			})
+		}
+	}
+}
+
 // A process that is new leaves a lease alone that waited long: the old process may still wait for its daemon.
 func TestANewProcessLeavesAnOldLeaseAlone(t *testing.T) {
 	e := lt.New(t, "")
@@ -244,3 +318,27 @@ func TestAnOldProcessLeavesAYoungLeaseAlone(t *testing.T) {
 
 // As TestAStartWhoseProcessEnds, but the daemon said its good result to the new process before the reconcile
 // saw RUNNING. A fix that only waits for the daemon there waits for a result that was said already.
+func TestADaemonThatWasFasterThanTheReconcile(t *testing.T) {
+	e := lt.New(t, "")
+	e.System.Live(true)
+	other := otherProcess(t, e)
+	other.Settings.ProvisionTimeout = 500 * time.Millisecond
+	w, l := asks(t, e)
+	was := e.Service
+	e.Service = other
+	defer func() { e.Service = was }()
+	other.Registry = e.Daemons
+	follow(t, other)
+	followed(t, e, 1)
+	tells(e, l.ID, leases.StateGranted, onTarget)
+	tells(e, l.ID, leases.StateRunning, onTarget)
+	time.Sleep(50 * time.Millisecond)
+	connect(e, other, w.ID)
+	other.Provisioned(w.ID, true, "")
+	time.Sleep(50 * time.Millisecond)
+	other.ReconcileLeases(ctx)
+	time.Sleep(900 * time.Millisecond)
+	if got := row(t, e, w.ID); got.RuntimeStatus != "RUNNING" {
+		t.Errorf("%s: %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+}
