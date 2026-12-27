@@ -60,9 +60,19 @@ func TestTheWorkersDoors(t *testing.T) {
 			t.Errorf("%s workers in a workspace: %d %s", n, code, raw)
 		}
 	}
-	var second apigen.Worker // the last of those may have had a place, or not: with 2 this one or that shares one
-	if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","workersPerWorkspace":2}`)); code != 200 || json.Unmarshal(raw, &second) != nil || second.WorkspaceID == nil {
-		t.Errorf("it joined none: %d %s", code, raw)
+	create := func(more string) (w apigen.Worker) {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go"`+more+`}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
+			t.Fatalf("%d %s", code, raw)
+		}
+		return w
+	}
+	for range 2 { // the second finds a free place at the latest: beside the first
+		if alone := create(""); alone.WorkspaceID != nil {
+			t.Errorf("without the number it joined the workspace %d", *alone.WorkspaceID)
+		}
+	}
+	if joined := create(`,"workersPerWorkspace":2`); joined.WorkspaceID == nil {
+		t.Error("with 2 it joined none")
 	}
 	keyed := func() (w apigen.Worker) {
 		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","requestKey":"queue-7"}`)); code != 200 || json.Unmarshal(raw, &w) != nil {

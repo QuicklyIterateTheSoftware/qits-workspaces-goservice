@@ -415,6 +415,53 @@ func TestTwoInstancesNeverPutMoreWorkersInAWorkspaceThanAllowed(t *testing.T) {
 	}
 }
 
+// The other instance has taken the last place, and has not committed it yet.
+func TestAPlaceThatAnotherInstanceIsTakingIsNotTakenToo(t *testing.T) {
+	e := newWorkers(t)
+	first, second := e.shared(2), e.shared(1)
+	slot := e.sharedSlot(first.ID)
+	ctx := context.Background()
+	tx, err := e.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = store.New(tx).LockWorkspace(ctx, slot); err == nil {
+		_, err = tx.Exec(ctx, "update worker set workspace_id = $1 where agent_id = $2", slot, second.ID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		w   agents.Worker
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		w, err := e.svc.CreateWorker(ctx, "go", "", "alice", 2)
+		got <- answer{w, err}
+	}()
+	for waits, until := 0, time.Now().Add(10*time.Second); waits == 0; time.Sleep(10 * time.Millisecond) {
+		if err := e.db.QueryRow(ctx, "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'").Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(until) {
+			t.Fatal("it does not wait for the other one")
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	third := <-got
+	if third.err != nil {
+		t.Fatal(third.err)
+	}
+	e.idle()
+	if e.sharedSlot(third.w.ID) == slot {
+		t.Fatal("three are in a workspace for two")
+	}
+}
+
 func TestARequestSentAgainTakesNoSecondPlace(t *testing.T) {
 	e := newWorkers(t)
 	create := func(key string) agents.Worker {

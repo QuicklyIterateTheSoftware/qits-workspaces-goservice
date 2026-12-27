@@ -8302,7 +8302,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Worker"
         "400":
-          description: "The prompt is too long, or the body cannot be read."
+          description: "The prompt is too long, workersPerWorkspace is not 1 to 10, or the body cannot be read."
           content:
             application/json:
               schema:
