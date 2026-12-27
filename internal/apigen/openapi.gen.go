@@ -1869,6 +1869,25 @@ type TranscriptPart struct {
 	Size int64 `json:"size"`
 }
 
+// AgentUsageDto is the document's schema.
+type AgentUsageDto struct {
+	// When the first message was counted. Null when none was.
+	CountedSince *time.Time      `json:"countedSince"`
+	Models       []ModelUsageDto `json:"models"`
+}
+
+// ModelUsageDto is the document's schema.
+type ModelUsageDto struct {
+	// Null for the messages that name no model.
+	Model    *string `json:"model"`
+	Messages int64   `json:"messages"`
+	// Without the tokens written to and read from the cache.
+	InputTokens         int64 `json:"inputTokens"`
+	OutputTokens        int64 `json:"outputTokens"`
+	CacheCreationTokens int64 `json:"cacheCreationTokens"`
+	CacheReadTokens     int64 `json:"cacheReadTokens"`
+}
+
 // Response1 is the document's schema.
 type Response1 struct {
 	Sessions []ArchivedSessionDto `json:"sessions"`
@@ -4637,6 +4656,51 @@ func RenewAgentToken413(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(413, body)}
 }
 
+// OpGetAgentUsage is the operation getAgentUsage.
+var OpGetAgentUsage = apicall.Operation{ID: "getAgentUsage", Pattern: "GET /workspaces/api/agents/{id}/usage"}
+
+// GetAgentUsageCall is a call of getAgentUsage.
+type GetAgentUsageCall struct{ isGetAgentUsageCall apicall.Call }
+
+// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
+// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
+// none is HTTP 404.
+func (c GetAgentUsageCall) ID() string { return c.isGetAgentUsageCall.Text("path", "id") }
+
+// GetAgentUsageAnswer is an answer of getAgentUsage. Only the functions below make one.
+type GetAgentUsageAnswer struct{ isGetAgentUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetAgentUsageAnswer) With(name, value string) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{a.isGetAgentUsageAnswer.With(name, value)}
+}
+
+// GetAgentUsage200 answers 200. The agent's sums, one entry per model, by the model's name.
+// No entry when nothing was counted yet. They answer for a REMOVED agent too.
+func GetAgentUsage200(body AgentUsageDto) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(200, body)}
+}
+
+// GetAgentUsage404 answers 404. No such agent.
+func GetAgentUsage404(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(404, body)}
+}
+
+// GetAgentUsage401 answers 401. Not Authorized
+func GetAgentUsage401() GetAgentUsageAnswer { return GetAgentUsageAnswer{apicall.Empty(401)} }
+
+// GetAgentUsage403 answers 403. Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin`
+// caller reads only the agents of its token's project, unless it is the platform's delivery
+// desk or an agent whose token names no project.
+func GetAgentUsage403(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(403, body)}
+}
+
+// GetAgentUsage503 answers 503. A service this one needs is not there
+func GetAgentUsage503(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(503, body)}
+}
+
 // OpListAgentSessions is the operation listAgentSessions.
 var OpListAgentSessions = apicall.Operation{ID: "listAgentSessions", Pattern: "GET /workspaces/api/agents/{id}/sessions"}
 
@@ -7138,6 +7202,9 @@ type AgentControllerEndpoints interface {
 	// RenewAgentToken answers POST /workspaces/api/agents/{id}/renew-token.
 	// Renew the agent's qits-idp token
 	RenewAgentToken(ctx context.Context, call RenewAgentTokenCall) (RenewAgentTokenAnswer, error)
+	// GetAgentUsage answers GET /workspaces/api/agents/{id}/usage.
+	// The tokens the agent used
+	GetAgentUsage(ctx context.Context, call GetAgentUsageCall) (GetAgentUsageAnswer, error)
 	// ListAgentSessions answers GET /workspaces/api/agents/{id}/sessions.
 	// The agent's harness sessions
 	ListAgentSessions(ctx context.Context, call ListAgentSessionsCall) (ListAgentSessionsAnswer, error)
@@ -7191,6 +7258,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpRenewAgentToken.Pattern, gate(OpRenewAgentToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RenewAgentToken(ctx, RenewAgentTokenCall{c})
 		return a.isRenewAgentTokenAnswer, err
+	}, options...)))
+	mux.Handle(OpGetAgentUsage.Pattern, gate(OpGetAgentUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetAgentUsage(ctx, GetAgentUsageCall{c})
+		return a.isGetAgentUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpListAgentSessions.Pattern, gate(OpListAgentSessions, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListAgentSessions(ctx, ListAgentSessionsCall{c})

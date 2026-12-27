@@ -1,7 +1,7 @@
 // Package transcripthost keeps the agent transcripts workspace daemons ship over the control
 // socket (Java transcripthost and daemonhost.TranscriptIngest, qits-1752): the store on this
 // service's own volume, the read side the session APIs answer from, the usage each new line
-// records (AgentUsageRecorded, qits-2675), and the restore of a held session to a daemon
+// records (summed per agent, qits-5566), and the restore of a held session to a daemon
 // (qits-2088).
 //
 // Nothing from the wire becomes a path unchecked: the agent is a UUID, and a session id or file

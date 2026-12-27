@@ -102,3 +102,11 @@ func TestBus(t *testing.T) {
 		t.Error("an unknown name was published")
 	}
 }
+
+// The tokens of each message are a measurement, not an event (qits-5566).
+func TestTheTokensOfAMessageAreNoEvent(t *testing.T) {
+	inner := &testkit.Bus{}
+	if _, err := (Bus{Inner: inner}).Publish(t.Context(), eventstream.Event{Name: "AgentUsageRecorded"}); err == nil || len(inner.Snapshot()) != 0 {
+		t.Errorf("AgentUsageRecorded was published (%v)", err)
+	}
+}

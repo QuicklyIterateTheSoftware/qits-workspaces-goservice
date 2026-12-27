@@ -1153,6 +1153,32 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentUsage",
+      "table": "agent_usage",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ModelUsageDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "getAgentUsage",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}/usage",
+          "dto": "AgentUsageDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.BranchDeliveryNotice",
       "table": "branch_delivery_notice",
       "marking": "technical",

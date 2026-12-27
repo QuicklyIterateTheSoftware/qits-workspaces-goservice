@@ -12,6 +12,45 @@ import (
 	"github.com/google/uuid"
 )
 
+const addAgentUsage = `-- name: AddAgentUsage :exec
+insert into agent_usage (agent_id, model, messages, input_tokens, output_tokens, cache_creation_tokens,
+  cache_read_tokens, counted_since, updated_at)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+on conflict (agent_id, model) do update set
+  messages = agent_usage.messages + excluded.messages,
+  input_tokens = agent_usage.input_tokens + excluded.input_tokens,
+  output_tokens = agent_usage.output_tokens + excluded.output_tokens,
+  cache_creation_tokens = agent_usage.cache_creation_tokens + excluded.cache_creation_tokens,
+  cache_read_tokens = agent_usage.cache_read_tokens + excluded.cache_read_tokens,
+  updated_at = excluded.updated_at
+`
+
+type AddAgentUsageParams struct {
+	AgentID             uuid.UUID
+	Model               string
+	Messages            int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheCreationTokens int64
+	CacheReadTokens     int64
+	At                  time.Time
+}
+
+// Adds newly counted messages to an agent's sum for their model, in the transaction that claimed them.
+func (q *Queries) AddAgentUsage(ctx context.Context, arg AddAgentUsageParams) error {
+	_, err := q.db.Exec(ctx, addAgentUsage,
+		arg.AgentID,
+		arg.Model,
+		arg.Messages,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheCreationTokens,
+		arg.CacheReadTokens,
+		arg.At,
+	)
+	return err
+}
+
 const claimUsageMessage = `-- name: ClaimUsageMessage :execrows
 
 insert into transcript_usage_message (session_id, message_id, agent_id, recorded_at)
@@ -26,8 +65,8 @@ type ClaimUsageMessageParams struct {
 	RecordedAt time.Time
 }
 
-// The assistant messages already counted as usage: TranscriptUsageMessageRepository of the Java
-// service.
+// The assistant messages already counted as usage (TranscriptUsageMessageRepository of the Java
+// service), and the sum of what each agent used.
 // Records that a session's message is counted, in the caller's transaction. Answers 1 when this
 // call recorded it, 0 when it was counted before.
 func (q *Queries) ClaimUsageMessage(ctx context.Context, arg ClaimUsageMessageParams) (int64, error) {
@@ -41,4 +80,39 @@ func (q *Queries) ClaimUsageMessage(ctx context.Context, arg ClaimUsageMessagePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listAgentUsage = `-- name: ListAgentUsage :many
+select agent_id, model, messages, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, counted_since, updated_at from agent_usage where agent_id = $1 order by model
+`
+
+// An agent's sums, model by model.
+func (q *Queries) ListAgentUsage(ctx context.Context, agentID uuid.UUID) ([]AgentUsage, error) {
+	rows, err := q.db.Query(ctx, listAgentUsage, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentUsage
+	for rows.Next() {
+		var i AgentUsage
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Model,
+			&i.Messages,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheCreationTokens,
+			&i.CacheReadTokens,
+			&i.CountedSince,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

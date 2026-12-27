@@ -1667,6 +1667,41 @@ components:
           type: integer
           format: int64
           description: "How long the whole transcript is now, in bytes."
+    AgentUsageDto:
+      type: object
+      required: [countedSince, models]
+      properties:
+        countedSince:
+          type: [string, "null"]
+          format: date-time
+          description: When the first message was counted. Null when none was.
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelUsageDto"
+    ModelUsageDto:
+      type: object
+      required: [model, messages, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens]
+      properties:
+        model:
+          type: [string, "null"]
+          description: Null for the messages that name no model.
+        messages:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+          description: Without the tokens written to and read from the cache.
+        outputTokens:
+          type: integer
+          format: int64
+        cacheCreationTokens:
+          type: integer
+          format: int64
+        cacheReadTokens:
+          type: integer
+          format: int64
     Response1:
       type: object
       required: [sessions]
@@ -4881,6 +4916,74 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/agents/{id}/usage:
+    get:
+      summary: The tokens the agent used
+      operationId: getAgentUsage
+      x-qits-action:
+        version: 1
+        command: agents usage
+        summary: "The tokens the agent used, summed per model: a removed agent's too."
+        notes:
+        - "Each message counts once. Messages from before countedSince are not in the sums."
+        - "qits:admin, qits:admin-agent, qits:system, the platform's delivery desk and an agent whose
+          token names no project read any agent's; every other agent and desk only those of their own
+          project (else HTTP 403)."
+        examples:
+        - qits agents usage 00000000-0000-4000-8000-0000000000a1
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          rows: models
+          columns: [model, messages, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens]
+      parameters:
+      - name: id
+        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
+          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent's sums, one entry per model, by the model's name. No entry when
+            nothing was counted yet. They answer for a REMOVED agent too."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentUsageDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin` caller reads
+            only the agents of its token's project, unless it is
+            the platform's delivery desk or an agent whose token names no project."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
   /workspaces/api/agents/{id}/sessions:
     get:
       summary: The agent's harness sessions

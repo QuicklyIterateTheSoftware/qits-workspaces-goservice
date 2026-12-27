@@ -46,8 +46,13 @@
     "instead. A wait may not name one, though events still carry it: the live check does not admit it either. A wait stored before",
     "is not checked, and fires while the field is sent.",
     "On 2026-12-27 (qits-4928): the ids left in ReleaseRequestChanged, SourceMoved, StepChanged, ThreadResolved, Stalled, CheckoutChanged and AutomationChanged and ApprovalRequirementChanged's repoId are retired as well.",
-    "On 2026-12-27 (qits-5450): qits-workspaces' own DeskWaitClosed subjectKind, subjectRef and subjectQualifiedId."
+    "On 2026-12-27 (qits-5450): qits-workspaces' own DeskWaitClosed subjectKind, subjectRef and subjectQualifiedId.",
+    "On 2026-12-27 (qits-5566): an event that is sent no more is in \"unsent\", with what to do instead. A wait may not name it, though",
+    "qits-events still keeps some that were sent before."
   ],
+  "unsent": {
+    "AgentUsageRecorded": "What an agent used is summed up: GET /workspaces/api/agents/{id}/usage. To wait for the end of an agent's turn, name AgentActivityChanged."
+  },
   "retired": {
     "ApprovalRequirementChanged": {
       "releaseRequestId": ["releaseRequestQualifiedId=qits-ci-service-rr-12"],
@@ -759,13 +764,6 @@
       "agentSubject": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
       "outcome": "scalar", "projectId": "scalar", "projectSlug": "scalar", "reason": "scalar", "state": "scalar", "waitId": "scalar",
       "workId": "scalar", "workQualifiedId": "scalar"
-    },
-    "AgentUsageRecorded": {
-      "agentId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "cacheCreationTokens": "scalar", "cacheReadTokens": "scalar", "inputTokens": "scalar",
-      "messages": "scalar", "model": "scalar", "outputTokens": "scalar", "projectId": "scalar", "projectSlug": "scalar",
-      "sessionId": "scalar",
-      "workQualifiedId": "scalar"
     },
     "RefinementRoomChanged": {
       "changedAt": "scalar",

@@ -151,7 +151,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
 		return err
 	}
-	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, kept, life.Repositories, declared.Twins, d.Daemons)
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, d.Daemons)
 	if err != nil {
 		return err
 	}

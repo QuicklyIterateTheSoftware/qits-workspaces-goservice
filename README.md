@@ -877,7 +877,7 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
 ## Prompts and transcripts
 
 qits-3345: `internal/prompts` (drafts and images), `internal/transcripthost` (the store, the
-ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes).
+ingest, usage and the session restore) and `internal/sessionapi` (the 14 routes).
 
 - **A draft** is opaque JSON the compose UI owns. A save is refused 413 when its content and
   serialized prompt pass the limit, and 400 when the content is not one JSON document, before the
@@ -910,10 +910,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   daemon cut across two chunks is masked on both sides by `Append`. What was stored before is
   masked in place once, in the background at start-up (`Store.RedactHeld`); the marker
   `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
-- **Usage**: each assistant message, and each Antigravity step with token counts, is claimed once in `transcript_usage_message`; the newly
-  claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
-  twins (`workQualifiedId`, and the project's slug, in `projectSlug` and in `projectId`) come through `transcripthost.Twins`,
-  the waits' qits-projects client (qits-3499).
+- **Usage** (qits-5566): each assistant message, and each Antigravity step with token counts, is claimed once in
+  `transcript_usage_message` and, in the same transaction, added to its agent's sum for its model in `agent_usage`.
+  `GET /agents/{id}/usage` reads the sums, for whoever may read the agent's sessions; they stay when the agent is
+  removed. They start with the first message counted after V0043 (`countedSince`). No event tells them.
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
@@ -963,8 +963,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 
 ## How long the events are kept (qits-5391)
 
-Each published event declares it (`internal/eventkeep`, which every publisher goes through):
-`AgentUsageRecorded` 10 days, every other one 30 days.
+Each published event declares it (`internal/eventkeep`, which every publisher goes through): 30 days.
+
+An event says that something happened that another part or a person acts on. Progress, measurements and
+settings are none: they are read from the service that has them (qits-5566).
 
 ## Waits (qits-3346)
 
