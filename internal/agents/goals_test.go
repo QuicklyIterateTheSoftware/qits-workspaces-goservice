@@ -566,25 +566,29 @@ func TestANewHarnessIsToldAgain(t *testing.T) {
 	g.holds(item("qits-1", "READY_FOR_DEV"))
 	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
 	g.want(1)
-	notice := func(text string, restarted bool) {
-		t.Helper()
-		g.h.set(func(h *harness) {
-			h.fail = func() (*daemonhostAnswer, error, bool) {
-				return answer(200, fmt.Sprintf(`{"delivered":true,"state":"TAKEN","restarted":%t}`, restarted)), nil, true
-			}
-		})
-		if _, err := g.svc.Deliver(context.Background(), uuid.MustParse(g.id), text, false, ""); err != nil {
-			t.Fatal(err)
-		}
-		g.pass()
-		g.h.set(func(h *harness) { h.fail = nil })
-		g.pass()
-		g.pass()
-	}
-	notice("a", false)
+	g.notice("a", false)
+	g.pass()
+	g.pass()
 	g.want(1)
-	notice("b", true)
+	g.notice("b", true)
+	g.pass()
+	g.pass()
 	g.want(2, "qits-1 (implement)")
+}
+
+// notice says text to the agent, for which its daemon launches the harness anew if restarted.
+func (g *goals) notice(text string, restarted bool) {
+	g.t.Helper()
+	g.h.set(func(h *harness) {
+		h.fail = func() (*daemonhostAnswer, error, bool) {
+			return answer(200, fmt.Sprintf(`{"delivered":true,"state":"TAKEN","restarted":%t}`, restarted)), nil, true
+		}
+	})
+	if _, err := g.svc.Deliver(context.Background(), uuid.MustParse(g.id), text, false, ""); err != nil {
+		g.t.Fatal(err)
+	}
+	g.idle()
+	g.h.set(func(h *harness) { h.fail = nil })
 }
 
 // The start of a harness makes the first goal due, for what the agent holds already.

@@ -393,6 +393,13 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.mu.Lock()
 		s.started[a.ID] = w.ID
 		s.mu.Unlock()
+		// A start that is not recorded, and a harness the row does not name: an earlier start launched it, and
+		// its answer was lost.
+		if answer.launched || (row.StartedAt == nil && answer.commandID != nil && !sameString(answer.commandID, row.CommandID)) {
+			if err := s.goalAnew(ctx, q, row); err != nil {
+				return err
+			}
+		}
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		given = withTurn && answer.launched
 		if message != nil && sameUUID(row.SaidID, message.SaidID) {
@@ -425,9 +432,6 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
-	}
-	if answer.launched {
-		s.goalAnew(ctx, fresh)
 	}
 	if message != nil {
 		s.learnDaemon(w.ID, answer.instructionState != "")

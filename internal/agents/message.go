@@ -205,7 +205,7 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 	id := *a.SaidID
 	t := s.tell(ctx, rowID, a.ID, id, *a.SaidText, goal)
 	if t.restarted {
-		s.goalAnew(ctx, a)
+		s.warn("goals", s.goalAnew(ctx, s.q, a))
 	}
 	if t.outcome == outcomeUnknownAgent {
 		// A daemon restart the socket did not show: it is started again, with the text as its turn.

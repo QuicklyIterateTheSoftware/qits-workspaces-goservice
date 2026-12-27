@@ -22,7 +22,8 @@ import (
 // agent_goal.told keeps the state the agent was told of for each item, once its session took the goal. A
 // goal goes out only when an item is in a state it was not told of, so neither a restart of this service
 // nor a burst or a redelivery of events says one twice. A harness that is launched anew has lost its
-// subagents, so there everything counts as untold.
+// subagents, so there everything counts as untold. agent_goal.anew says so until a goal that names everything
+// was taken there: it also names the items whose phase was running (qits-5509).
 //
 // agent_goal.sent is the brake for what this misses: a goal that names the same items in the same states as
 // the last one is not sent, whatever told says, unless the harness is a new one.
@@ -43,11 +44,18 @@ const (
 )
 
 // goalPhases are the phases that wait to be started, by the status they start from. While one runs, the
-// item has another status. Only refining has none.
+// item has another status (goalRunning). Only refining has none.
 var goalPhases = map[string]string{
 	"REPORTED":      "refine",
 	"READY_FOR_DEV": "implement",
 	"IMPLEMENTED":   "verify, by a subagent that did not implement it",
+}
+
+// goalRunning are the phases that run, by the status they have meanwhile. A goal names them only to a new
+// harness, since their subagents ended with the one before.
+var goalRunning = map[string]string{
+	"IMPLEMENTING": goalPhases["READY_FOR_DEV"],
+	"VERIFYING":    goalPhases["IMPLEMENTED"],
 }
 
 // goalTold is the state of an item that the agent was told of, as it was read at At, when the item had last
@@ -92,32 +100,34 @@ func (s *Service) goalFirst(ctx context.Context, a store.AgentWorktree) error {
 	if !s.Settings.Goals || !getsGoals(a) {
 		return nil
 	}
-	due := s.now().Add(s.Settings.GoalSettle).Truncate(time.Microsecond)
-	return s.q.AgentGoalFirst(ctx, store.AgentGoalFirstParams{AgentID: a.ID, DueAt: &due})
+	due, since := s.goalTimes()
+	return s.q.AgentGoalFirst(ctx, store.AgentGoalFirstParams{AgentID: a.ID, DueAt: due, Since: since})
 }
 
-// goalAnew: the agent's harness was launched anew, and what it had started is gone. A goal that is on its
-// way goes to the new one.
-func (s *Service) goalAnew(ctx context.Context, a store.AgentWorktree) {
-	if s.Settings.Goals && getsGoals(a) {
-		s.warn("goals", s.goalDueWith(ctx, a.ID, func(g *store.AgentGoal) bool {
-			g.Told = "{}"
-			if g.SaidID == nil {
-				g.Sent = nil
-			}
-			return true
-		}))
+// goalAnew: the agent's harness was launched anew, also when it resumed its session, and what it had started is
+// gone. A goal that is on its way goes to the new one.
+func (s *Service) goalAnew(ctx context.Context, q *store.Queries, a store.AgentWorktree) error {
+	if !s.Settings.Goals || !getsGoals(a) {
+		return nil
 	}
+	due, since := s.goalTimes()
+	return q.AgentGoalAnew(ctx, store.AgentGoalAnewParams{AgentID: a.ID, DueAt: due, Since: since})
+}
+
+// goalTimes: a goal that is due since now is built at due.
+func (s *Service) goalTimes() (due, since time.Time) {
+	since = s.now().Truncate(time.Microsecond)
+	return since.Add(s.Settings.GoalSettle).Truncate(time.Microsecond), since
 }
 
 func (s *Service) goalDueWith(ctx context.Context, id uuid.UUID, change func(g *store.AgentGoal) bool) error {
-	due := s.now().Add(s.Settings.GoalSettle).Truncate(time.Microsecond)
+	due, since := s.goalTimes()
 	return s.tx(ctx, func(q *store.Queries) error {
-		g, err := q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: id, DueAt: &due})
+		g, err := q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: id, DueAt: due, Since: since})
 		if err != nil || !change(&g) {
 			return err
 		}
-		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold, Sent: g.Sent})
+		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold})
 	})
 }
 
@@ -211,7 +221,7 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		}
 		held = slices.DeleteFunc(slices.Clone(held), func(w WorkItem) bool { return slices.Contains(waits, w.QualifiedID) })
 		var rest bool
-		if text, told, sent, rest = goalText(held, toldOf(g.Told), read); rest {
+		if text, told, sent, rest = goalText(held, toldOf(g.Told), g.Anew, read); rest {
 			next = ptr(now.Add(goalRetry))
 		}
 		if text != "" && sent == deref(g.Sent) {
@@ -275,32 +285,41 @@ func (s *Service) goalDropped(ctx context.Context, agentID, id uuid.UUID) {
 }
 
 // goalText is the goal for an agent that holds held and was told of told, "" when it has heard of
-// everything that waits. next is what it has been told of then, sent the items it names with their states, and
+// everything that waits. anew: its harness is a new one, so a phase that runs and that it was not told of has
+// no subagent any more. next is what it has been told of then, sent the items it names with their states, and
 // rest whether something new did not fit.
-func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text string, next map[string]goalTold, sent string, rest bool) {
+func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Time) (text string, next map[string]goalTold, sent string, rest bool) {
 	type named struct {
 		id, line string
 		needs    bool
+		runs     bool
 		told     goalTold
 	}
 	var news, known []named
 	next = map[string]goalTold{}
 	for _, w := range held {
 		status := strings.ToUpper(strings.TrimSpace(w.Status))
-		phase := goalPhases[status]
+		phase, runs := goalPhases[status], false
+		if phase == "" && anew {
+			phase, runs = goalRunning[status], true
+		}
 		if phase == "" || w.QualifiedID == "" || (w.Archetype != "TICKET" && w.Archetype != "EPIC") ||
 			slices.Contains(w.Tags, tagReserved) || slices.Contains(w.Tags, tagCondition) ||
 			(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting) {
 			continue
 		}
-		n := named{id: w.QualifiedID, line: w.QualifiedID + " (" + phase + ")", told: goalTold{State: status, At: now, Updated: w.UpdatedAt}}
+		n := named{id: w.QualifiedID, line: w.QualifiedID + " (" + phase + ")", runs: runs, told: goalTold{State: status, At: now, Updated: w.UpdatedAt}}
 		once := status == "REPORTED" // nothing shows that somebody refines it
 		if unmet := unmetNeeds(w.Needs); unmet != "" {
 			n.line, n.needs, once = w.QualifiedID+" (needs "+unmet+")", true, true
+			if runs {
+				n.line = w.QualifiedID + " (go on to " + phase + "; needs " + unmet + ")"
+			}
 			n.told.State += " NEEDS"
 		}
 		was, ok := told[w.QualifiedID]
 		switch {
+		case runs && ok: // the new harness was told of it, and started the phase
 		case !ok || was.State != n.told.State || (was.Moved && (w.UpdatedAt == "" || w.UpdatedAt != was.Updated)):
 			news = append(news, n)
 			continue
@@ -317,7 +336,7 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 			return cmp.Or(cmp.Compare(len(x.id), len(y.id)), strings.Compare(x.id, y.id))
 		})
 	}
-	var phases, needing, all []string
+	var phases, running, needing, all []string
 	size, more := 0, false
 	for i, n := range append(news, known...) {
 		if size += len(n.line) + 2; size > maxGoal-1300 {
@@ -328,6 +347,8 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 		all = append(all, n.id+" "+n.told.State)
 		if n.needs {
 			needing = append(needing, n.line)
+		} else if n.runs {
+			running = append(running, n.line)
 		} else {
 			phases = append(phases, n.line)
 		}
@@ -337,6 +358,11 @@ func goalText(held []WorkItem, told map[string]goalTold, now time.Time) (text st
 		b.WriteString("Each of these work items has a fresh subagent of its own, which you started for its next phase: " +
 			strings.Join(phases, ", ") + ". If you know of none, start one. Started is enough: do not wait for one to finish, " +
 			"and start no second one for a phase that has one. ")
+	}
+	if len(running) > 0 {
+		b.WriteString("These were in a phase when your harness ended, and their subagents ended with it: " + strings.Join(running, ", ") +
+			". Each has a fresh subagent, which you started since to go on with that phase from what the item's thread says, " +
+			"without starting over what is done. If you know of none, start one, and no second one. Started is enough here too. ")
 	}
 	if len(needing) > 0 {
 		b.WriteString("These items have a need that is not met: " + strings.Join(needing, ", ") +

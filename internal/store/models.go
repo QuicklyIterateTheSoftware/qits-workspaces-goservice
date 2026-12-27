@@ -48,6 +48,9 @@ type AgentGoal struct {
 	SaidTold   *string
 	Sent       *string
 	SentBefore *string
+	Anew       bool
+	AnewSaid   *uuid.UUID
+	DueSince   *time.Time
 }
 
 type AgentPromptAttachment struct {
