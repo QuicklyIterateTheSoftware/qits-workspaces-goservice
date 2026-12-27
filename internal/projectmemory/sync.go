@@ -61,7 +61,7 @@ func New(s *Service) *Service {
 // the memory files. A file that could not be synced does not stop the others; the error then says how
 // many there are. Bound it with ctx: what it did not get to, a later one does.
 func (s *Service) Sync(ctx context.Context, workspaceID int64) error {
-	project, ok, err := s.projectOf(ctx, workspaceID)
+	project, folder, ok, err := s.projectOf(ctx, workspaceID)
 	if err != nil || !ok {
 		return err
 	}
@@ -76,7 +76,7 @@ func (s *Service) Sync(ctx context.Context, workspaceID int64) error {
 		return err
 	}
 	defer unlock()
-	r := &run{Service: s, project: project, volume: Volume{s.Daemon, workspaceID}, conn: conn, q: store.New(conn)}
+	r := &run{Service: s, project: project, folder: folder, volume: Volume{s.Daemon, workspaceID}, conn: conn, q: store.New(conn)}
 	err = r.sync(ctx)
 	if errors.Is(err, ErrNoDoors) {
 		s.log().Debug("a workspace's daemon does not know the memory files; they are not synced", "workspace", workspaceID)
@@ -89,27 +89,41 @@ func (s *Service) Sync(ctx context.Context, workspaceID int64) error {
 	return err
 }
 
-// projectOf is the project of the workspace's repository, as its sessions volume is named by
-// (internal/lifecycle/nodes.go). The daemon is never asked. An ad-hoc workspace has none here: its
+// projectOf is the project of the workspace's repository. folder is the only one to sync when the workspace
+// may share its sessions volume with other projects (lifecycle.SharesSessions), "" for all. A container from
+// before the sharing has its project's own volume and is not told apart: its agents use that folder too.
+//
+// The daemon is never asked. An ad-hoc workspace has none here: its
 // container, on a person's machine, gets no sessions volume of the project, so its .claude/projects may
 // hold the sessions and memory of other projects.
-func (s *Service) projectOf(ctx context.Context, workspaceID int64) (none uuid.UUID, _ bool, _ error) {
+func (s *Service) projectOf(ctx context.Context, workspaceID int64) (none uuid.UUID, folder string, _ bool, _ error) {
 	row, err := store.New(s.DB).FindActiveWorkspace(ctx, workspaceID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && row.Adhoc {
-		return none, false, nil
+		return none, "", false, nil
 	}
 	if err != nil {
-		return none, false, fmt.Errorf("the workspace could not be read: %w", err)
+		return none, "", false, fmt.Errorf("the workspace could not be read: %w", err)
 	}
 	repo, found, err := s.Repositories.FindWithProject(ctx, row.Repository().Key())
 	if err != nil {
-		return none, false, fmt.Errorf("the workspace's project could not be looked up: %w", err)
+		return none, "", false, fmt.Errorf("the workspace's project could not be looked up: %w", err)
 	}
 	if !found {
-		return none, false, nil
+		return none, "", false, nil
 	}
 	id, err := uuid.Parse(strings.TrimSpace(repo.ProjectID))
-	return id, err == nil && id != uuid.Nil, nil
+	if err != nil || id == uuid.Nil {
+		return none, "", false, nil
+	}
+	// Its row is written before the container is requested, and outlives it.
+	filled, err := store.New(s.DB).WasWorkspaceFilled(ctx, workspaceID)
+	if err != nil {
+		return none, "", false, fmt.Errorf("the workspace's directory could not be read: %w", err)
+	}
+	if lifecycle.SharesSessions(row, repo.ProjectSlug, filled) {
+		folder = lifecycle.ClaudeFolder(repo.ProjectSlug)
+	}
+	return id, folder, true, nil
 }
 
 // lock waits for the project's turn in this process.
@@ -180,6 +194,7 @@ func (s *Service) log() *slog.Logger {
 type run struct {
 	*Service
 	project uuid.UUID
+	folder  string // the only one to sync, "" for all
 	volume  Volume
 	conn    *pgxpool.Conn
 	q       *store.Queries
@@ -222,7 +237,7 @@ func (r *run) sync(ctx context.Context) error {
 	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
-		if !skipped[p] {
+		if !skipped[p] && (r.folder == "" || strings.HasPrefix(p, r.folder+"/")) {
 			paths = append(paths, p)
 		}
 	}

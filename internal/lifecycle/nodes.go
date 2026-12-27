@@ -251,7 +251,7 @@ var secretEnv = map[string]bool{
 // own, so sign-in, caches and sessions are the same for both homes while the move runs.
 type nodeVolumes struct {
 	credential, m2, pnpm, nodeGit string
-	// sessions is the project's session volume, "" without a project.
+	// sessions is the session volume (sessions.go), "" without a project.
 	sessions string
 }
 
@@ -273,6 +273,7 @@ var projectName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // volumesOn are the shared volumes on node: the credential volume qits-system reports for its target,
 // the runner's defaults for the rest, and an operator's QITS_WORKSPACES_NODE_VOLUMES above both.
+// project is the one that names the session volume.
 func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[string]string, project string) nodeVolumes {
 	id := node.ID
 	if u := parseUUID(id); u != nil {
@@ -740,9 +741,10 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	}
 	memoryMb := containerMemoryMb(s.Settings, row)
 	size := int64(memoryMb) * mib
-	project := ""
-	if p := parseUUID(repo.ProjectID); p != nil {
-		project = p.String()
+	project, err := s.sessionsProject(ctx, current, repo, dir != nil)
+	if err != nil {
+		giveUp()
+		return s.failUnplaceable(ctx, row, tokenID, "the session volume could not be told: "+err.Error(), process, narrate)
 	}
 	var refusals []*nodescontrol.Problem
 	var placed *nodescontrol.Container

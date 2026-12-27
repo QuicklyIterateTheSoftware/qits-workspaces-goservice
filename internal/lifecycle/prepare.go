@@ -21,7 +21,7 @@ const (
 )
 
 // sessionFile is one path below /claude-home that a session writes, and the path of the same name in
-// a project's session volume.
+// the session volume.
 type sessionFile struct {
 	// Path is relative to /claude-home.
 	Path string

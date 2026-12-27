@@ -627,6 +627,9 @@ func (e *Env) FillFromMirror(nodes ...string) {
 	e.Service.FillProjects = func(context.Context) ([]workspacefill.Project, error) {
 		return []workspacefill.Project{{ID: PlatformProjectID, Slug: "qits", Wrapper: "qits-qits"}, {ID: ProjectID, Slug: "billing", Wrapper: "invoices"}}, nil
 	}
+	e.Service.ProjectID = func(_ context.Context, slug string) (string, bool, error) {
+		return PlatformProjectID, slug == lifecycle.PlatformProject, nil
+	}
 	e.Reserves.List = nil
 	for _, n := range nodes {
 		e.Reserves.List = append(e.Reserves.List, lifecycle.TargetReserve{Name: n, GitMirror: true})

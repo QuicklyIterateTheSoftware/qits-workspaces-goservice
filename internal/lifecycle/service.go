@@ -95,6 +95,9 @@ type Service struct {
 	// FillProjects, when set, lists every project's wrapper: what a new workspace is filled with on its
 	// node (qits-5400, directories.go).
 	FillProjects func(ctx context.Context) ([]workspacefill.Project, error)
+	// ProjectID is the UUID of the project with the slug, for the name of the session volume (sessions.go).
+	// With nil each project has its own.
+	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
 	// FillFromMirror, when set, tells whether a new placement of the row gets a directory filled from the
 	// node's git mirror (filltoggle.go), instead of a volume its daemon clones into.
 	FillFromMirror func(ctx context.Context, rowID int64) bool
@@ -575,10 +578,10 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	if err != nil {
 		return s.failUnplaceable(ctx, row, tokenID, "the lease spec could not be composed: "+err.Error(), nil, narrate)
 	}
-	// Without its project the container would see every project's session files (qits-4739).
+	// The daemon clones by the project's UUID and compares projects by it, and the session volume is named by one.
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
 		return s.failUnplaceable(ctx, row, tokenID, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
-			current.Repository().Key()+", and a workspace needs one for its session files", nil, narrate)
+			current.Repository().Key()+", and a workspace needs one for its checkout and its session files", nil, narrate)
 	}
 	var agentConfigJSON, unconfigured string // unconfigured: why the container starts without the document
 	if s.AgentConfigurations != nil {

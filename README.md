@@ -186,8 +186,8 @@ the service reaches the daemon's API through a reverse tunnel.
   qualified ids. The token of a refinement session needs the UUID in its claim `entity`, which
   qits-projects compares: without it the session is not started, and its start refusal says why.
 - **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
-  the claim `project` of a token (unless its kind goes without: "Tokens without a project") and a lease name a
-  project by it, and of a new project nobody else tells it. Everything else goes by the slug;
+  the claim `project` of a token (unless its kind goes without: "Tokens without a project"), the daemon's environment
+  and the name of the session volume have it, and of a new project nobody else tells it. Everything else goes by the slug;
   `ProjectsClient.ProjectSlug` reads the slug of a UUID that a token or a request names. Both keep what they
   read for good, and ask this service's own rows first: a desk's and a named agent's hold the UUID in
   `token_context`, beside the slug. So a project without such an agent cannot be looked up in a new process
@@ -403,7 +403,7 @@ is unchanged and stays the default.
   waits, and a new request with a new login follows by itself. After a reboot the same container starts, without a pull.
 - **Start.** Before each start a preparation container runs on the node (the workspace image, uid 1000,
   `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT` once the node has the image, 9 minutes with its pull): it makes the session files and directories
-  in the project's session volume and the first-run keys of the credential volume, as the runner's
+  in the session volume and the first-run keys of the credential volume, as the runner's
   helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
   container is requested, pinned to the node: the same image, user and environment as a lease's spec,
   `CLAUDE_CONFIG_DIR=/claude-home/.claude`, the tokens, trust anchors and agent configuration as
@@ -411,9 +411,25 @@ is unchanged and stays the default.
   `workspace` at `/workspace`, and the runner's shared volumes on that node by their Docker names:
   the credential volume qits-system reports for the target (else `qits-system-runner-dot-claude-<id8>`)
   at `/claude-home`, `…-m2-<id8>`, `…-pnpm-<id8>`, `…-node-git-<id8>` (read-only at `/run/qits-node`),
-  and for a project's workspace one `subpath` mount per session file of
-  `qits-system-runner-sessions-<project>-<id8>`. `<id8>` is the node's id, cut to 8. The row is
+  and one `subpath` mount per session file of the session volume,
+  `qits-system-runner-sessions-<UUID of a project>-<id8>`. `<id8>` is the node's id, cut to 8. The row is
   PROVISIONING, then RUNNING once the daemon provisioned, as on a lease.
+- **The session volume** (qits-5404, `internal/lifecycle/sessions.go`). Workspaces of every project share that of the
+  project `qits`, under the name it always had, so no conversation there moved. What an agent of any project said is
+  readable in all of them, by the owner's decision. Two kinds of another project's workspaces keep their own project's
+  volume, as Claude's memory of two projects would mix there (`SharesSessions`):
+  - One that is not filled from the mirror. Claude names its memory after the path of the base clone, and only
+    `/workspace/base/<slug>` names the project. A workspace on a lease is never filled, so `spec.project` is its own
+    project: the name of the volume and nothing else.
+  - That of the project's own agents. They start in the base clone, where the daemon copies the memory of the former
+    `/workspace` into the project's.
+
+  A container keeps the volume it was made with. When an agent's next one has another volume, a Claude session comes back
+  from the held copy (`transcripthost.Restore`); an agent of Kimi or Antigravity starts a new session, as after a move to
+  another node, and the old one stays readable here.
+  **Rolling back** below this version: first end the workspaces of other projects. The version before
+  syncs every folder, so with a container on the shared volume it copies the memory of `qits` into that project's rows, and
+  that project's files from before the filling into the volume.
 - **No space.** A node without the memory (`no-space`) or unfit (`node-unfit`) passes the start to the
   next. When none takes it the row stays STOPPED with `no space available: …` and the best free MiB, the
   start is 409 `NO_SPACE_AVAILABLE`, and nothing is queued: the agent scheduler does not hold workspaces
@@ -862,8 +878,9 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   an agent, for 30 s at most, after which the agent starts anyway with a WARN; and when the daemon says that
   the files changed (`workspaceChanged`, topic `memory`, which the event streams leave out); and, for 10 s
   at most, before a container is stopped, deleted or released on purpose (`lifecycle.Service.BeforeEnd`). One sync
-  of a project runs at a time, over all replicas. The project is that of the workspace's repository; a
-  workspace without one, and an ad-hoc one, is never synced, since its `.claude/projects` may hold other projects' files. Platform tokens are masked
+  of a project runs at a time, over all replicas. The project is that of the workspace's repository. In a
+  workspace that shares the session volume of `qits` only the project's own folder is synced, `-workspace-base-<slug>`. A
+  workspace without a project, and an ad-hoc one, is never synced, since its `.claude/projects` may hold other projects' files. Platform tokens are masked
   before hashing and storing. A daemon from before the doors (`memory-files`, 404) is skipped,
   and a file with a NUL byte is left alone. No route reads the files,
   and the container proxy refuses the doors to everybody (403).
