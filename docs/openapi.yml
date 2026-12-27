@@ -2842,7 +2842,7 @@ paths:
         - qits:desk
     delete:
       summary: Remove an ad-hoc agent
-      description: "Removes the agent and its worktree; the workspace goes with its last agent. Without force it is refused while work would be lost, or while that cannot be checked. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Removes the agent and its worktree; the workspace goes with its last agent. Without force it is refused while work would be lost, or while that cannot be checked. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
       operationId: removeAdhocAgent
       parameters:
       - name: id
@@ -2876,7 +2876,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
           content:
             application/json:
               schema:
@@ -2959,7 +2959,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}/stop:
     post:
       summary: Stop an ad-hoc agent
-      description: "Stops the agent's harness; its worktree and session stay. The workspace's lease ends with its last running agent. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Stops the agent's harness; its worktree and session stay. The workspace's lease ends with its last running agent. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
       operationId: stopAdhocAgent
       parameters:
       - name: id
@@ -2987,7 +2987,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
           content:
             application/json:
               schema:

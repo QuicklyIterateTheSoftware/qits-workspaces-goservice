@@ -757,7 +757,8 @@ A person runs a workspace container on their own machine and leads its agents fr
 the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and removes these agents
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
-token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
+offers them. The files of a workspace removed there stay on the leader's machine. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
