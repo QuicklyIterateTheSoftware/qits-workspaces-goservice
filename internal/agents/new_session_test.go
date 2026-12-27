@@ -493,6 +493,9 @@ func TestAnEndedSessionThatRunsAgainIsStopped(t *testing.T) {
 		!strings.Contains(deref(a.StartRefusal), "WORKING") {
 		t.Fatalf("with the old session running: %+v", a)
 	}
+	if a.SaidID != nil { // the daemon knows that id as heard, by the old session
+		t.Fatal("the message keeps the id under which the old session got it")
+	}
 	d.h.set(func(h *harnesses) { h.refuse = "" })
 	d.pass()
 	d.inNew("session-1")
