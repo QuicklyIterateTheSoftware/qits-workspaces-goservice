@@ -88,8 +88,8 @@ func principal(ctx context.Context) string {
 func (a API) listWorkspaces(ctx context.Context, call apigen.ListWorkspacesCall) (apigen.ListWorkspacesAnswer, error) {
 	var list []lifecycle.Workspace
 	var err error
-	if id := call.RepositoryID(); strings.TrimSpace(id) != "" {
-		list, err = a.Lifecycle.List(ctx, id)
+	if call.HasRepositoryID() { // a blank one names none, and is not "every repository"
+		list, err = a.Lifecycle.List(ctx, call.RepositoryID())
 	} else {
 		list, err = a.Lifecycle.ListAll(ctx, call.Project())
 	}

@@ -774,6 +774,47 @@
       ]
     },
     {
+      "name": "agents of two projects waiting",
+      "slug": "agents-of-two-projects-waiting",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "state": "ACTIVE"
+          },
+          "status": 200,
+          "file": "agents-of-two-projects-waiting/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId",
+              "$.agents[*].waits[*].id",
+              "$.agents[*].waits[*].agentId",
+              "$.agents[*].waits[*].selection.when[*][*].value",
+              "$.agents[*].waits[*].subjectRef",
+              "$.agents[*].attention.waitId"
+            ],
+            "instants": [
+              "$.agents[*].waitingOnSince",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].waits[*].createdAt",
+              "$.agents[*].waits[*].subjectStateAt",
+              "$.agents[*].attention.since"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a project with workspace slots hosting agents",
       "slug": "a-project-with-workspace-slots-hosting-agents",
       "params": {

@@ -1,0 +1,162 @@
+{
+  "agents": [
+    {
+      "agentId": "00000000-0000-4000-8000-0000000000c1",
+      "workspaceRowId": 1,
+      "repositoryName": "contract-qits",
+      "repositoryProjectSlug": "contract-qits",
+      "entityId": "contract-00000001-11",
+      "wrapperBranch": "ticket/contract-00000001-11",
+      "branches": [],
+      "state": "ACTIVE",
+      "runState": "RUNNING",
+      "admin": false,
+      "harness": "CLAUDE",
+      "sessionId": null,
+      "entityTitle": "Release request for billing-service is stuck",
+      "entityStatus": "IMPLEMENTING",
+      "entityBlocked": false,
+      "activity": null,
+      "waitingSince": null,
+      "waitingOn": "release request ledger-rr-7 to end",
+      "waitingOnSince": "2026-01-01T00:00:00Z",
+      "lastActivityAt": "2026-01-01T00:00:00Z",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "obsoleteAt": null,
+      "removedAt": null,
+      "startRefusal": null,
+      "startRefusedAt": null,
+      "waits": [
+        {
+          "id": "00000000-0000-4000-8000-0000000000c2",
+          "agentId": "00000000-0000-4000-8000-0000000000c1",
+          "label": "release request ledger-rr-7 to end",
+          "selection": {
+            "event": "ReleaseRequestStateChanged",
+            "when": [
+              [
+                {
+                  "path": "releaseRequestId",
+                  "op": "exact",
+                  "value": "00000000-0000-4000-8000-0000000000c3"
+                }
+              ]
+            ]
+          },
+          "state": "OPEN",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "expiresAt": null,
+          "matchedEventId": null,
+          "closedAt": null,
+          "subjectKind": "RELEASE_REQUEST",
+          "subjectRef": "00000000-0000-4000-8000-0000000000c3",
+          "subjectQualifiedId": "ledger-rr-7",
+          "subjectProjectSlug": "ledger",
+          "targetStates": [
+            "FINALIZED",
+            "REJECTED",
+            "FAILED",
+            "WITHDRAWN",
+            "OBSOLETE"
+          ],
+          "subjectState": "RELEASED",
+          "subjectStateAt": "2026-01-01T00:00:00Z",
+          "subjectExpectedBy": null,
+          "subjectError": null,
+          "brokenReason": null
+        }
+      ],
+      "attention": {
+        "code": "WAIT_OVERDUE",
+        "reason": "ledger-rr-7 RELEASED, unchanged for 3 h 5 min",
+        "since": "2026-01-01T00:00:00Z",
+        "waitId": "00000000-0000-4000-8000-0000000000c2"
+      },
+      "blockedAt": null,
+      "deskAskedAt": null,
+      "phase": "QUEUED",
+      "phaseSince": null,
+      "phaseDetail": null,
+      "slot": "QUEUED"
+    },
+    {
+      "agentId": "00000000-0000-4000-8000-0000000000c4",
+      "workspaceRowId": 2,
+      "repositoryName": "ledger",
+      "repositoryProjectSlug": "ledger",
+      "entityId": "ledger-3",
+      "wrapperBranch": "ticket/ledger-3",
+      "branches": [],
+      "state": "ACTIVE",
+      "runState": "RUNNING",
+      "admin": false,
+      "harness": "CLAUDE",
+      "sessionId": null,
+      "entityTitle": "Close the books of the quarter",
+      "entityStatus": "IMPLEMENTING",
+      "entityBlocked": false,
+      "activity": null,
+      "waitingSince": null,
+      "waitingOn": "release request contract-qits-rr-369 to end",
+      "waitingOnSince": "2026-01-01T00:00:00Z",
+      "lastActivityAt": "2026-01-01T00:00:00Z",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "obsoleteAt": null,
+      "removedAt": null,
+      "startRefusal": null,
+      "startRefusedAt": null,
+      "waits": [
+        {
+          "id": "00000000-0000-4000-8000-0000000000c5",
+          "agentId": "00000000-0000-4000-8000-0000000000c4",
+          "label": "release request contract-qits-rr-369 to end",
+          "selection": {
+            "event": "ReleaseRequestStateChanged",
+            "when": [
+              [
+                {
+                  "path": "releaseRequestId",
+                  "op": "exact",
+                  "value": "00000000-0000-4000-8000-0000000000c6"
+                }
+              ]
+            ]
+          },
+          "state": "OPEN",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "expiresAt": null,
+          "matchedEventId": null,
+          "closedAt": null,
+          "subjectKind": "RELEASE_REQUEST",
+          "subjectRef": "00000000-0000-4000-8000-0000000000c6",
+          "subjectQualifiedId": "contract-qits-rr-369",
+          "subjectProjectSlug": "contract-qits",
+          "targetStates": [
+            "FINALIZED",
+            "REJECTED",
+            "FAILED",
+            "WITHDRAWN",
+            "OBSOLETE"
+          ],
+          "subjectState": "RELEASED",
+          "subjectStateAt": "2026-01-01T00:00:00Z",
+          "subjectExpectedBy": null,
+          "subjectError": null,
+          "brokenReason": null
+        }
+      ],
+      "attention": {
+        "code": "WAIT_OVERDUE",
+        "reason": "contract-qits-rr-369 RELEASED, unchanged for 3 h 5 min",
+        "since": "2026-01-01T00:00:00Z",
+        "waitId": "00000000-0000-4000-8000-0000000000c5"
+      },
+      "blockedAt": null,
+      "deskAskedAt": null,
+      "phase": "QUEUED",
+      "phaseSince": null,
+      "phaseDetail": null,
+      "slot": "QUEUED"
+    }
+  ]
+}

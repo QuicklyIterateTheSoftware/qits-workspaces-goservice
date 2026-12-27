@@ -540,7 +540,10 @@ func TestTheWorkspacesOfAllProjects(t *testing.T) {
 		}
 	}
 	list(admin, "", "billing/invoices", "ledger/ledger")
-	list(admin, "?repositoryId=%20&project=", "billing/invoices", "ledger/ledger")
+	list(admin, "?project=", "billing/invoices", "ledger/ledger")
+	for _, blank := range []string{"?repositoryId=", "?repositoryId=%20", "?repositoryId=&project=ledger"} {
+		f.want(admin, "GET", ws+"/workspaces"+blank, "", 404, "Repository not found: ")
+	}
 	list(admin, "?project=ledger", "ledger/ledger")
 	list(admin, "?project=Billing", "billing/invoices")
 	list(admin, "?repositoryId=ledger", "ledger/ledger")

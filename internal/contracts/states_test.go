@@ -239,6 +239,7 @@ var stateSetups = map[string]stateSetup{
 	}),
 	"a-project-with-workspace-slots-hosting-agents": seed(slotsHostingAgents),
 	"a-workspace-slot-hosting-agents":               seed(slotsHostingAgents),
+	"agents-of-two-projects-waiting":                seed(agentsOfTwoProjectsWaiting),
 	"workspaces-of-two-projects":                    seed(workspacesOfTwoProjects),
 	"an-agent-whose-workspace-is-starting": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusProvisioning.String(), leased: true})
@@ -589,6 +590,31 @@ func (b *backend) openWait(t testing.TB) {
 	b.exec(t, `update agent_wait set selection = $1 where id = $2`,
 		`{"event":"ReleaseRequestStateChanged","when":[[{"path":"releaseRequestId","op":"exact","value":"`+releaseRequestID+
 			`"},{"path":"state","op":"exact","value":"FINALIZED"}]]}`, openWaitID)
+}
+
+// agentsOfTwoProjectsWaiting: the active agents of every project (qits-5418). Each waits on a request of the
+// other's project, which is overdue.
+func agentsOfTwoProjectsWaiting(t testing.TB, b *backend) {
+	now := time.Now()
+	for i, of := range []struct {
+		repo, agent, wait, ref, request, project string
+		it                                       item
+	}{
+		{attentionRepo, "00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2",
+			"00000000-0000-4000-8000-0000000000c3", "ledger-rr-7", "ledger", maintenance},
+		{otherRepo, "00000000-0000-4000-8000-0000000000c4", "00000000-0000-4000-8000-0000000000c5",
+			"00000000-0000-4000-8000-0000000000c6", "contract-qits-rr-369", "contract-qits",
+			item{"00000000-0000-4000-8000-0000000000c7", "ledger-3", false, "Close the books of the quarter"}},
+	} {
+		slot := b.slot(t, slotOf{repo: of.repo, label: fmt.Sprintf("ws-contract-%d", i+1), runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
+		b.agent(t, of.agent, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), of.it, of.repo,
+			now.Add(-time.Duration(i+1)*time.Minute))
+		b.wait(t, agentWait{id: of.wait, agent: of.agent, label: "release request " + of.request + " to end",
+			event: "ReleaseRequestStateChanged", path: "releaseRequestId", ref: of.ref, kind: "RELEASE_REQUEST", targets: rrTargets,
+			state: ptr("RELEASED"), stateAt: ptr(now.Add(-(3*time.Hour + 5*time.Minute + 5*time.Second))), created: now.Add(-4 * time.Hour),
+			subjectID: ptr(of.ref), qualified: ptr(of.request), project: ptr(of.project)})
+	}
+	b.agents.ReevaluateAll(context.Background())
 }
 
 // workspacesOfTwoProjects: the list of every repository (qits-5418) names each one's.
