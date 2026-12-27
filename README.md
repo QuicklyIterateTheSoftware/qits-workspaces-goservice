@@ -966,6 +966,12 @@ idle and has heard every other message, never to a stopped one, and only if an i
 not told of (`agent_goal.told`, written once the session took the goal). So a restart of this service, a
 redelivered event or a burst repeats nothing.
 
+As a brake, a goal that would name the same items in the same states as the last one sent (`agent_goal.sent`,
+V0038) is not sent, unless the harness is a new one. So an item that comes back to its state, or whose wait
+ends, is named again only in a goal that differs from the last. An agent that holds items and never had a goal
+gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent got
+a goal" with its items.
+
 The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
 older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not
 keep (`dropped`): the service takes it back, and builds a new one a minute later at the earliest. An older

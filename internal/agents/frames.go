@@ -171,6 +171,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	}
 	var row store.AgentWorktree
 	var said *uuid.UUID
+	var goal []string
 	moved, anew := false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
@@ -196,6 +197,9 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		if !asked && heardByFrame(a, hookEvent, commandID, when) {
 			said = a.SaidID
 			heard(&a, when)
+			if goal, err = goalTaken(ctx, q, id, *said); err != nil {
+				return err
+			}
 			anew = !moved && label != "" && a.WaitingSince != nil
 		}
 		row = a
@@ -206,7 +210,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		return
 	}
 	if said != nil {
-		s.messageGone(ctx, row, *said)
+		s.messageGone(ctx, row, *said, goal)
 	}
 	if moved {
 		s.waitingMoved(ctx, row, *awaitingInput, hookEvent, sessionID, when)

@@ -29,11 +29,38 @@ type goals struct {
 
 func newGoals(t *testing.T, change ...func(*config.Agents)) *goals {
 	t.Helper()
+	return newGoalsOf(t, false, false, change...)
+}
+
+// newGoalsOf is newGoals for a standing agent, developer, or with a daemon that knows no message ids.
+func newGoalsOf(t *testing.T, standing, old bool, change ...func(*config.Agents)) *goals {
+	t.Helper()
 	e := newAdhocEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.GoalSettle = 0 }}, change...)...)
-	g := &goals{env: e, at: map[string]string{}, h: &harness{seen: map[string]bool{}}, id: e.runningAdhoc("fox").AgentID}
+	g := &goals{env: e, at: map[string]string{}, h: &harness{old: old, seen: map[string]bool{}}}
+	if standing {
+		e.projects.set(func(f *fakeProjects) {
+			f.decls[0].StandingAgents = []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}
+		})
+		e.svc.ReconcileStandingAgents(context.Background())
+		e.pass()
+		a := e.onlyStanding()
+		g.id = a.ID.String()
+		e.up(*a.WorkspaceID)
+		e.pass()
+	} else {
+		g.id = e.runningAdhoc("fox").AgentID
+	}
 	e.daemon.on(g.h.answer)
-	g.on("Stop")
+	// Its version is unknown, which counts as old; an ad-hoc agent would be stopped by another connection.
+	g.turn()
 	return g
+}
+
+// turn: the agent takes what was typed, and its turn ends.
+func (g *goals) turn() {
+	g.t.Helper()
+	g.on("UserPromptSubmit")
+	g.on("Stop")
 }
 
 // on is a hook of the agent's harness: Stop ends its turn, UserPromptSubmit begins one.
@@ -194,15 +221,105 @@ func TestAGoalIsSentOncePerState(t *testing.T) {
 	g.hears(g.moved("qits-2", "IMPLEMENTED"))
 	g.want(3, "qits-2 (verify", "!qits-3")
 
-	// Both moves between two passes: the status is the one it was told of, but not the same one.
+	// Both moves between two passes, and the goal would be the last one again: it is not sent.
 	g.changes("qits-2")
 	g.holds(g.held...)
 	g.hears(g.moved("qits-2", "VERIFYING"), g.moved("qits-2", "IMPLEMENTED"))
-	g.want(4, "qits-2 (verify")
+	g.want(3)
+
+	// With another item in it, it is.
+	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"), item("qits-3", "IMPLEMENTED"))
+	g.hears(g.moved("qits-3", "IMPLEMENTED"))
+	g.want(4, "qits-2 (verify", "qits-3 (verify")
 
 	// The event of a move that the last reading had already, dated after it.
 	g.hears(g.moved("qits-2", "IMPLEMENTED"))
 	g.want(4)
+}
+
+// Whatever the daemon says of a message, a goal is sent once: events that bring nothing new give none, and a
+// new item gives one that names it.
+func TestAGoalIsSentOnceByEveryDaemon(t *testing.T) {
+	for _, standing := range []bool{false, true} {
+		for _, old := range []bool{false, true} {
+			t.Run(fmt.Sprintf("standing=%v old=%v", standing, old), func(t *testing.T) {
+				g := newGoalsOf(t, standing, old)
+				needy := item("qits-1", "READY_FOR_DEV")
+				needy.Needs = []agents.Need{{QualifiedID: ptr("qits-7"), Status: "VERIFIED"}}
+				other := item("qits-3", "IMPLEMENTING")
+				g.holds(needy, item("qits-2", "IMPLEMENTED"), other)
+				g.hears(g.moved("qits-2", "IMPLEMENTED"))
+				g.turn()
+				g.want(1, "qits-1 (needs qits-7", "qits-2 (verify")
+
+				for range 4 {
+					g.changes("qits-3")
+					g.holds(g.held...)
+					g.hears(g.moved("qits-3", "IMPLEMENTING"))
+					g.turn()
+				}
+				g.want(1)
+				var told string
+				if err := g.db.QueryRow(context.Background(), "select told from agent_goal where agent_id = $1", g.id).Scan(&told); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(told, "qits-1") || !strings.Contains(told, "qits-2") { // else only the brake held
+					t.Fatalf("told %s", told)
+				}
+
+				g.holds(needy, item("qits-2", "IMPLEMENTED"), other, item("qits-4", "READY_FOR_DEV"))
+				g.hears(g.moved("qits-4", "READY_FOR_DEV"))
+				g.turn()
+				g.want(2, "qits-4 (implement)", "!qits-1")
+				for range 3 {
+					g.hears(g.moved("qits-3", "IMPLEMENTING"))
+					g.turn()
+				}
+				g.want(2)
+			})
+		}
+	}
+}
+
+// The brake: even when what the agent was told of is lost, the same goal is not sent again.
+func TestTheSameGoalIsNotSentTwice(t *testing.T) {
+	g := newGoals(t)
+	g.holds(item("qits-1", "READY_FOR_DEV"), item("qits-2", "IMPLEMENTED"))
+	forget := func() {
+		t.Helper()
+		if _, err := g.db.Exec(context.Background(), "update agent_goal set told = '{}'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
+	g.want(1)
+	for range 3 {
+		forget()
+		g.hears(g.moved("qits-2", "IMPLEMENTED"))
+	}
+	g.want(1)
+
+	// Another phase is another goal. One that is given up was never sent, so the one before it still counts.
+	forget()
+	g.h.set(func(h *harness) { h.state, h.drops = "HELD", true })
+	g.holds(item("qits-1", "IMPLEMENTED"), item("qits-2", "IMPLEMENTED"))
+	g.hears(g.moved("qits-1", "IMPLEMENTED"))
+	g.want2(2, 1)
+	g.h.set(func(h *harness) { h.state = "" })
+	g.holds(item("qits-1", "READY_FOR_DEV"), item("qits-2", "IMPLEMENTED"))
+	g.dueNow()
+	g.want2(2, 1)
+	g.holds(item("qits-1", "IMPLEMENTED"), item("qits-2", "IMPLEMENTED"))
+	g.hears(g.moved("qits-1", "IMPLEMENTED"))
+	g.want2(3, 2)
+}
+
+// want2 checks how many goals the daemon was asked to type, and how many it typed.
+func (g *goals) want2(asked, typed int) {
+	g.t.Helper()
+	if a, n := len(g.goals()), len(g.h.said()); a != asked || n != typed {
+		g.t.Fatalf("%d asked and %d typed, want %d and %d", a, n, asked, typed)
+	}
 }
 
 func TestAnUnmetNeedIsNamedOnce(t *testing.T) {
@@ -491,4 +608,37 @@ func TestAClaimThatIsFoundMakesTheGoalDue(t *testing.T) {
 	g.pass()
 	g.pass()
 	g.want(1, "qits-1 (implement)")
+}
+
+// Items that waited before there were goals have no event: the reconciliation names them, once.
+func TestAHolderWithoutAGoalGetsItsFirst(t *testing.T) {
+	for _, standing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("standing=%v", standing), func(t *testing.T) {
+			g := newGoalsOf(t, standing, true)
+			reconcile := func() {
+				t.Helper()
+				g.svc.ReconcileStandingAgents(context.Background())
+				g.pass()
+				g.pass()
+				g.turn()
+			}
+			forget := func() {
+				t.Helper()
+				if _, err := g.db.Exec(context.Background(), "delete from agent_goal"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			forget()
+			reconcile()
+			if due, _ := g.q.ListDueAgentGoals(context.Background(), time.Now().Add(time.Hour)); len(due) != 0 {
+				t.Fatalf("it holds nothing: %+v", due)
+			}
+			g.holds(item("qits-1", "IMPLEMENTED"))
+			forget()
+			for range 4 {
+				reconcile()
+			}
+			g.want(1, "qits-1 (verify")
+		})
+	}
 }
