@@ -29,7 +29,7 @@ func (r Reads) AgentSessions(ctx context.Context, agentID uuid.UUID) ([]Session,
 	if err != nil {
 		return nil, err
 	}
-	return a.Sessions(), nil
+	return a.Sessions(ctx)
 }
 
 // AgentArchive is the agent's directory of the store. ErrNoAgent when there is no such agent.
@@ -57,14 +57,18 @@ func (r Reads) WorkspaceAgents(ctx context.Context, rowID int64) (store.Workspac
 }
 
 // SessionsOf are the sessions of the agents, agent by agent.
-func (r Reads) SessionsOf(agents []store.AgentWorktree) ([]Session, error) {
-	sessions := []Session{}
+func (r Reads) SessionsOf(ctx context.Context, agents []store.AgentWorktree) ([]Session, error) {
+	sessions, left := []Session{}, int64(countMost)
 	for _, a := range agents {
 		archive, err := r.archive(a.ID)
 		if err != nil {
 			return nil, err
 		}
-		sessions = append(sessions, archive.Sessions()...)
+		of, err := archive.sessions(ctx, &left)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, of...)
 	}
 	return sessions, nil
 }

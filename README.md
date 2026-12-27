@@ -918,6 +918,20 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
   the listing and the transcript read its steps as the Claude envelopes a live session shows (qits-5300).
+- **The list reads no transcript whole** (qits-5544, `numbers.go`). The span, the turns and the subagents an
+  Antigravity call started are counted once, up to an offset, and kept beside the transcript: `.<sessionId>.numbers`,
+  `subagents/.agent-<id>.numbers`. Everybody counts on from there: the ingest once 64 KiB are new, a list what is
+  left, at most 32 MiB in one request. The file is replaced in one step, never by numbers that go less far, and has a
+  hash of itself and one of the first and the last 512 bytes before its offset. When one does not fit (damaged,
+  another layout, a shorter or another transcript), the transcript is counted anew; deleting the file is harmless. A
+  version that does not know these files ignores them, and what it appends is counted later.
+- **At each start `Store.CountHeld` counts what is left**, in the background, one transcript after the other, the
+  last changed first, at 16 MiB a second. The first time that is the whole store. A session it has not reached is
+  listed with its right id and span, and with the `messageCount` of what was counted so far. It also removes the
+  numbers of a transcript that is gone.
+- **The last answer** is read backwards from the end to the last prompt (`Archive.LastAnswer`). An answer whose
+  texts take more than 64 MiB of transcript or 1 MiB of text has only the newest, below
+  `[Older parts of this answer are left out.]`. Every read stops when its request ends.
 - **A transcript is read in parts, newest first** (qits-5529, `Archive.Part`), because a long session has
   gigabytes. `limit` (lines, 200) and `bytes` (256 KiB, at most 3 MiB) bound a part, and `older` of its
   answer is the `before` of the next one. It is the offset of the part's first line, which stays: a
@@ -925,7 +939,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   session's length. A line that does not fit in `bytes` on its own is a `qits_line_cut` line; a last line
   without its newline counts once it is valid JSON. A subagent's transcript is read on its own, with
   `subagent`. An Antigravity result names no call, so the 8 MiB before a part are read for the calls
-  that wait; for the marker of a subagent its whole session is, line by line. A call with none of the
+  that wait; the marker of a subagent comes from the numbers. A call with none of the
   parameters is an older client's: it gets the newest part too, below a `result` line that says so,
   which an old `qits agents transcript` prints.
 - **Restore** (`transcripthost.Restore`, `DaemonUpload`): puts a held session back on a daemon

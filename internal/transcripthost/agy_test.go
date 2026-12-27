@@ -23,7 +23,7 @@ var agyTranscript = []string{
 func TestAnAntigravitySessionIsListedWithItsSpanAndTurns(t *testing.T) {
 	_, dir := archiveDir(t)
 	writeSession(t, dir, agySession, agyTranscript...)
-	s := ArchiveOf(dir).Sessions()
+	s := sessionsOf(ArchiveOf(dir))
 	if len(s) != 1 || s[0].MessageCount != 2 || s[0].StartedAt == nil || !s[0].StartedAt.Equal(at("2026-12-25T02:00:39Z")) ||
 		s[0].EndedAt == nil || !s[0].EndedAt.Equal(at("2026-12-25T02:00:45Z")) {
 		t.Fatalf("%+v", s)
@@ -100,7 +100,7 @@ func TestAnAntigravitySidechainIsMarkedAndNoPartOfTheAnswer(t *testing.T) {
 	if !side.IsSidechain || side.SessionID != "c1" {
 		t.Fatalf("%+v", side)
 	}
-	answer, err := ArchiveOf(dir).LastAnswer(agySession)
+	answer, err := ArchiveOf(dir).LastAnswer(t.Context(), agySession)
 	if err != nil || answer.Text == nil || *answer.Text != "Done." || *answer.At != "2026-12-25T02:00:45Z" {
 		t.Fatalf("%+v %v", answer, err)
 	}

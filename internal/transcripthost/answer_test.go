@@ -32,7 +32,7 @@ func TestTheLastAnswerIsWhatWasSaidSinceTheLastPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := ArchiveOf(dir).LastAnswer("s-1")
+		got, err := ArchiveOf(dir).LastAnswer(t.Context(), "s-1")
 		text, at := "", ""
 		if got.Text != nil {
 			text = *got.Text
@@ -43,7 +43,7 @@ func TestTheLastAnswerIsWhatWasSaidSinceTheLastPrompt(t *testing.T) {
 		if err != nil || text != c.text || at != c.at {
 			t.Errorf("%s: %q at %q (%v), want %q at %q", name, text, at, err, c.text, c.at)
 		}
-		if none, err := ArchiveOf(dir).LastAnswer("another"); err != nil || none.Text != nil {
+		if none, err := ArchiveOf(dir).LastAnswer(t.Context(), "another"); err != nil || none.Text != nil {
 			t.Errorf("%s: an unknown session answers %+v %v", name, none, err)
 		}
 	}

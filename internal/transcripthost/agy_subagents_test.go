@@ -31,7 +31,7 @@ func TestAnAntigravitySubagentIsListedAndAnchoredByItsCall(t *testing.T) {
 	writeSidechain(t, dir, agySession, agyChild, "", append([]string{agyTaskLine("run echo")}, spawns(agyGrandchild, "Helper")...)...)
 	writeSidechain(t, dir, agySession, agyGrandchild, "", agyTaskLine("help"))
 
-	subagents := ArchiveOf(dir).Sessions()[0].Subagents
+	subagents := sessionsOf(ArchiveOf(dir))[0].Subagents
 	if len(subagents) != 2 || *subagents[0].AgentType != "self" || *subagents[0].Description != "Command Runner" ||
 		subagents[0].MessageCount != 1 || *subagents[1].Description != "Helper" {
 		t.Fatalf("%+v", subagents)

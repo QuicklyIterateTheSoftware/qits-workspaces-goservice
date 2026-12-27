@@ -189,6 +189,27 @@ func TestAChunkForTheWorkspacesOwnAgentIsStoredAndAMismatchIsAnsweredWithAResync
 	}
 }
 
+// The list has the numbers of a session as it comes in, without a read of what came before (qits-5544).
+func TestTheIngestStoresTheNumbersOfASession(t *testing.T) {
+	s := started(t)
+	row := slot(t, s.env.Deps.DB)
+	a := agent(t, s.env.Deps.DB, row, "")
+	lines := strings.Repeat(`{"type":"user","message":{"content":"`+strings.Repeat("x", 900)+`"}}`+"\n", 100)
+	d := s.connect(t, row)
+	for _, file := range []string{"main", "subagents/agent-a1.jsonl"} {
+		d.Send(t, chunk(a.String(), "cmd-1", file, 0, lines))
+	}
+	dir := filepath.Join(s.store.Root(), a.String())
+	eventually(t, "counted", func() bool {
+		for _, kept := range []string{"." + session + ".numbers", filepath.Join(session, "subagents", ".agent-a1.numbers")} {
+			if raw, err := os.ReadFile(filepath.Join(dir, kept)); err != nil || !strings.Contains(string(raw), `"turns":100`) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // A token a tool printed is stored masked, at the source's length: the next chunk the daemon
 // sends at its own offset is appended, with no resync (qits-4720).
 func TestAChunkHoldingATokenIsStoredMaskedAtItsOwnLength(t *testing.T) {
@@ -487,7 +508,7 @@ func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {
 	if err != nil || len(agents) != 2 {
 		t.Fatalf("%+v %v", agents, err)
 	}
-	ws, err := reads.SessionsOf(agents)
+	ws, err := reads.SessionsOf(t.Context(), agents)
 	if err != nil || len(ws) != 1 {
 		t.Fatalf("%+v %v", ws, err)
 	}
@@ -502,7 +523,7 @@ func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {
 	if err != nil || len(none) != 0 {
 		t.Fatalf("%+v %v", none, err)
 	}
-	if s, err := reads.SessionsOf(none); err != nil || s == nil || len(s) != 0 {
+	if s, err := reads.SessionsOf(t.Context(), none); err != nil || s == nil || len(s) != 0 {
 		t.Fatalf("%+v %v", s, err)
 	}
 }
