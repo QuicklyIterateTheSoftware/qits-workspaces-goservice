@@ -165,7 +165,6 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)
 	q := store.New(pool)
-	project := uuid.New()
 	item, otherItem := uuid.New(), uuid.New()
 
 	desk1 := insertWait(t, q, store.InsertWaitParams{ID: uuid.New(), ProjectSlug: ptr("qits"),
@@ -205,7 +204,7 @@ func TestDeskAndProjectAgentWaits(t *testing.T) {
 	// The advisory locks serialise in a transaction and need no row.
 	tx, err := pool.Begin(ctx)
 	must(t, "begin", err)
-	must(t, "lock desk", q.WithTx(tx).LockDesk(ctx, project))
+	must(t, "lock desk", q.WithTx(tx).LockDeskBySlug(ctx, "qits"))
 	must(t, "lock project agent", q.WithTx(tx).LockProjectAgent(ctx, store.LockProjectAgentParams{Subject: "tok-project-agent-dev", WorkID: item}))
 	must(t, "rollback", tx.Rollback(ctx))
 

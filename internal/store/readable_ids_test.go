@@ -73,13 +73,13 @@ func TestTheReadableIDsMigrateADatabaseInUse(t *testing.T) {
 	_, err = reader.Exec(ctx, "select 1 from agent_worktree")
 	must(t, "read", err)
 	started := time.Now()
-	_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0043"), db.MigrateOptions{})
 	var pg *pgconn.PgError
 	if !errors.As(err, &pg) || pg.Code != "55P03" || time.Since(started) > 10*time.Second {
 		t.Fatalf("a held table: %v after %s", err, time.Since(started))
 	}
 	must(t, "rollback", reader.Rollback(ctx))
-	if n, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil || n < 2 {
+	if n, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0043"), db.MigrateOptions{}); err != nil || n < 2 {
 		t.Fatalf("migrated %d: %v", n, err)
 	}
 	if after := tuples(); !slices.Equal(before, after) {

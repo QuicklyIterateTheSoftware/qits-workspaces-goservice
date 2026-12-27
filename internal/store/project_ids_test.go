@@ -3,38 +3,60 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
-// The queries of the version before that name a project's UUID, as it sent them. $1 is the slug it knows, "" for
-// none, $2 the UUID.
+// V0043 drops the technical project ids (qits-5404). What the version before runs that this one does not, as it
+// sent it: it runs beside this one during the deployment, and is the way back.
 const (
-	oldSlugOf = `select slug from (
-		select project_slug as slug from agent_worktree where lower(project_id) = lower($1::text) and project_slug <> ''
-		union all
-		select project_slug from agent_wait where coalesce(desk_project_id, project_agent_project_id)::text = lower($1::text) and project_slug <> ''
-	) s limit 1`
-	oldAgents = `select count(*) from agent_worktree where kind = any($3) and state = 'ACTIVE' and (project_slug = nullif($1::text, '')
-		or (lower(project_id) = lower($2::text) and ($1::text = '' or coalesce(project_slug, '') = '')))`
-	oldDeskWaits = `select count(*) from agent_wait where agent_id is null and project_agent_subject is null and (project_slug = nullif($1::text, '')
-		or (desk_project_id = $2::uuid and ($1::text = '' or project_slug is null)))`
-	oldAgentWaits = `select count(*) from agent_wait where project_agent_subject = 'tok' and (project_slug = nullif($1::text, '')
-		or (project_agent_project_id = $2::uuid and ($1::text = '' or project_slug is null)))`
-	oldInsertStanding = `insert into agent_worktree (id, repository_id, kind, project_id, project_slug, agent_name, surface, harness, state, run_state, created_at, queued_at)
-		values (gen_random_uuid(), 'r1', 'STANDING', $1, $2, $3, 's', 'CLAUDE', 'ACTIVE', 'QUEUED', now(), now())`
-
-	dropProjectIDs = `alter table agent_worktree drop column project_id; alter table agent_wait drop column desk_project_id, drop column project_agent_project_id`
+	oldHasColumn = `select exists (select 1 from pg_attribute
+		where attrelid = to_regclass($1) and attname = $2 and not attisdropped)`
+	oldKeepAgent = `update agent_worktree set project_id = $2 where id = $1`
+	oldKeepWait  = `update agent_wait set
+		desk_project_id = case when project_agent_subject is null then $2::uuid end,
+		project_agent_project_id = case when project_agent_subject is not null then $2::uuid end
+		where id = $1`
+	oldFillWait = `update agent_wait set project_slug = 'qits'
+		where id in (select w.id from agent_wait w where w.id = any($1::uuid[]) and w.project_slug is null for update skip locked)`
+	oldMarkWait = `update agent_wait set project_unknown_at = now()
+		where id in (select w.id from agent_wait w
+		where w.id = any($1::uuid[]) and w.project_slug is null and w.project_unknown_at is null for update skip locked)`
+	oldCountMissing = `select count(*), count(project_unknown_at) from agent_wait
+		where state = 'OPEN' and agent_id is null and project_slug is null`
+	oldCanGo = `select
+		(select count(*) from agent_worktree where state = 'ACTIVE' and kind not in ('WORK', 'WORKER') and coalesce(project_slug, '') = '')::bigint
+		+ (select count(*) from agent_wait where state = 'OPEN' and agent_id is null and coalesce(project_slug, '') = '')::bigint,
+		(to_regclass('uq_agent_worktree_active_slug_name') is not null)::int::bigint`
 )
 
-// projectRows are rows of the project of every kind that names one, as this version writes them.
+// oldKeep writes the project's UUID to a new row as the version before does, in the transaction of the insert.
+func oldKeep(ctx context.Context, tx pgx.Tx, table string, id, project uuid.UUID) error {
+	column, update := "project_id", oldKeepAgent
+	if table == "agent_wait" {
+		column, update = "desk_project_id", oldKeepWait
+	}
+	var has bool
+	if err := tx.QueryRow(ctx, oldHasColumn, table, column).Scan(&has); err != nil || !has {
+		return err
+	}
+	_, err := tx.Exec(ctx, update, id, project.String())
+	return err
+}
+
+// projectRows are rows of the project of every kind that names one, as the version before writes them, with the
+// UUIDs where they have a column. Its inserts are this version's.
 func projectRows(t *testing.T, pool *db.Pool, project uuid.UUID, slug string) {
 	t.Helper()
 	ctx := context.Background()
@@ -48,7 +70,7 @@ func projectRows(t *testing.T, pool *db.Pool, project uuid.UUID, slug string) {
 			if err != nil {
 				return err
 			}
-			return store.New(tx).KeepAgentProjectID(ctx, a.ID, project.String())
+			return oldKeep(ctx, tx, "agent_worktree", a.ID, project)
 		}))
 	}
 	agent(func(q *store.Queries) (store.AgentWorktree, error) {
@@ -70,155 +92,317 @@ func projectRows(t *testing.T, pool *db.Pool, project uuid.UUID, slug string) {
 		{Label: "desk"}, {Label: "project agent", ProjectAgentSubject: ptr("tok"), WorkQualifiedID: ptr(slug + "-1")},
 	} {
 		p.ID, p.ProjectSlug, p.CreatedAt = uuid.New(), &slug, at(1)
-		insertWait(t, q, p)
-		must(t, "the wait's UUID", q.KeepWaitProjectID(ctx, p.ID, project))
+		must(t, p.Label, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := store.New(tx).InsertWait(ctx, p); err != nil {
+				return err
+			}
+			return oldKeep(ctx, tx, "agent_wait", p.ID, project)
+		}))
 	}
 }
 
-// A project's agents and waits are found by its slug, whether their UUIDs are there, are missing or have no
-// column any more, as the next release leaves them.
+// A project's agents and waits are found by its slug.
 func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 	ctx := context.Background()
-	for name, change := range map[string]string{
-		"with the UUIDs":      `select 1`,
-		"without":             `update agent_worktree set project_id = null; update agent_wait set desk_project_id = null, project_agent_project_id = null`,
-		"without the columns": dropProjectIDs,
-	} {
-		t.Run(name, func(t *testing.T) {
-			pool := testkit.Database(t)
-			q := store.New(pool)
-			projectRows(t, pool, uuid.New(), "ledger")
-			_, err := pool.Exec(ctx, change)
-			must(t, name, err)
-			project := uuid.New()
-			projectRows(t, pool, project, "qits") // the columns' absence stops no writing either
-
-			for what, want := range map[string]struct {
-				n    int
-				list func() (int, error)
-			}{
-				"desk, UI builder, room": {3, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, "qits"); return len(l), err }},
-				"developer and ad-hoc":   {2, func() (int, error) { l, err := q.ListActiveNamedAgentsByProject(ctx, "qits"); return len(l), err }},
-				"desk's waits": {1, func() (int, error) {
-					l, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: "qits"})
-					return len(l), err
-				}},
-				"desk's open waits": {1, func() (int, error) { n, err := q.CountOpenWaitsOfDesk(ctx, "qits"); return int(n), err }},
-				"project agent's waits": {1, func() (int, error) {
-					l, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok", ProjectSlug: "qits"})
-					return len(l), err
-				}},
-				"of no project": {0, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, ""); return len(l), err }},
-			} {
-				if n, err := want.list(); err != nil || n != want.n {
-					t.Errorf("%s: %d %v, want %d", what, n, err, want.n)
-				}
-			}
-			for _, agent := range []string{"desk-delivery", "named-agent", "refinement"} {
-				if a, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: agent}); err != nil || *a.ProjectSlug != "qits" {
-					t.Errorf("%s: %v", agent, err)
-				}
-			}
-			// The desk's row tells the two ids of its project; a room's context is no project.
-			if slug, err := q.FindProjectSlug(ctx, project.String()); err != nil || slug != "qits" {
-				t.Errorf("the slug is %q %v", slug, err)
-			}
-			if id, err := q.FindProjectIDBySlug(ctx, "qits"); err != nil || id != project.String() {
-				t.Errorf("the UUID is %q %v", id, err)
-			}
-			if slug, err := q.FindProjectSlug(ctx, "7"); !errors.Is(err, pgx.ErrNoRows) {
-				t.Errorf("a room is the project %q %v", slug, err)
-			}
-			if w, err := q.WaitsWithoutSlug(ctx, 10); err != nil || len(w) != 0 {
-				t.Errorf("without a slug: %v %v", w, err)
-			}
-		})
-	}
-}
-
-// The version before finds the rows of this one, by the slug and by the UUID alone.
-func TestTheVersionBeforeFindsWhatThisOneWrites(t *testing.T) {
-	ctx := context.Background()
 	pool := testkit.Database(t)
+	q := store.New(pool)
 	project := uuid.New()
 	projectRows(t, pool, uuid.New(), "ledger")
 	projectRows(t, pool, project, "qits")
-	// With a named agent or a wait alone, too.
-	for _, rows := range []string{"select 1", "delete from agent_worktree", "delete from agent_wait where project_agent_subject is null"} {
-		tx, err := pool.Begin(ctx)
-		must(t, "begin", err)
-		_, err = tx.Exec(ctx, rows)
-		must(t, rows, err)
-		var slug string
-		if err := tx.QueryRow(ctx, oldSlugOf, project).Scan(&slug); err != nil || slug != "qits" {
-			t.Errorf("%s: the slug is %q %v", rows, slug, err)
+	for what, want := range map[string]struct {
+		n    int
+		list func() (int, error)
+	}{
+		"desk, UI builder, room": {3, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, "qits"); return len(l), err }},
+		"developer and ad-hoc":   {2, func() (int, error) { l, err := q.ListActiveNamedAgentsByProject(ctx, "qits"); return len(l), err }},
+		"desk's waits": {1, func() (int, error) {
+			l, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: "qits"})
+			return len(l), err
+		}},
+		"desk's open waits": {1, func() (int, error) { n, err := q.CountOpenWaitsOfDesk(ctx, "qits"); return int(n), err }},
+		"project agent's waits": {1, func() (int, error) {
+			l, err := q.ListWaitsOfProjectAgent(ctx, store.ListWaitsOfProjectAgentParams{Subject: "tok", ProjectSlug: "qits"})
+			return len(l), err
+		}},
+		"of no project": {0, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, ""); return len(l), err }},
+	} {
+		if n, err := want.list(); err != nil || n != want.n {
+			t.Errorf("%s: %d %v, want %d", what, n, err, want.n)
 		}
-		must(t, "rollback", tx.Rollback(ctx))
 	}
-	count := func(what string, want int, sql string, args ...any) {
-		t.Helper()
-		var n int
-		if err := pool.QueryRow(ctx, sql, args...).Scan(&n); err != nil || n != want {
-			t.Errorf("%s of %q: %d %v, want %d", what, args[0], n, err, want)
+	for _, agent := range []string{"desk-delivery", "named-agent", "refinement"} {
+		if a, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: agent}); err != nil || *a.ProjectSlug != "qits" {
+			t.Errorf("%s: %v", agent, err)
 		}
 	}
-	for _, slug := range []string{"qits", ""} {
-		count("project agents", 3, oldAgents, slug, project, []string{"PROJECT"})
-		count("named agents", 2, oldAgents, slug, project, []string{"STANDING", "ADHOC"})
-		count("the desk's waits", 1, oldDeskWaits, slug, project)
-		count("the project agent's", 1, oldAgentWaits, slug, project)
+	// The desk's row tells the two ids of its project; a room's context is no project.
+	if slug, err := q.FindProjectSlug(ctx, project.String()); err != nil || slug != "qits" {
+		t.Errorf("the slug is %q %v", slug, err)
+	}
+	if id, err := q.FindProjectIDBySlug(ctx, "qits"); err != nil || id != project.String() {
+		t.Errorf("the UUID is %q %v", id, err)
+	}
+	if slug, err := q.FindProjectSlug(ctx, "7"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a room is the project %q %v", slug, err)
 	}
 }
 
-// One name is ACTIVE once in a project, whichever of the two versions writes first, and while the other's
-// transaction is still open.
-func TestTheTwoVersionsShareTheNamesOfAProject(t *testing.T) {
+// Rows of V0042 that no query of a version writes any more. $1 is the project's UUID.
+var oldRows = []string{
+	`insert into agent_worktree (id, repository_id, work_id, wrapper_branch, created_at) values (gen_random_uuid(), 'r1', 'w1', 'b', now()), (gen_random_uuid(), 'r1', 'w2', 'b', now())`,
+	`update agent_worktree set state = 'REMOVED' where work_id = 'w2'`,
+	`insert into agent_worktree (id, repository_id, kind, agent_name, created_at) values (gen_random_uuid(), 'r1', 'WORKER', 'worker-1', now())`,
+	`insert into agent_worktree (id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, created_at)
+		values (gen_random_uuid(), 'r1', 'PROJECT', $1::text, 'qits', 'session', 's', 'desk-session', $1::text, now())`,
+	`insert into agent_wait (id, agent_id, label, created_at) select gen_random_uuid(), id, 'an agent', now() from agent_worktree where work_id = 'w1'`,
+	// Ended, and their project was never known by a slug; one has an empty one.
+	`insert into agent_worktree (id, repository_id, kind, state, project_id, agent_name, wrapper_branch, created_at)
+		values (gen_random_uuid(), 'r1', 'ADHOC', 'REMOVED', $1::text, 'fox', 'b', now())`,
+	`insert into agent_worktree (id, repository_id, kind, state, agent_name, created_at) values (gen_random_uuid(), 'r1', 'STANDING', 'REMOVED', 'old', now())`,
+	`insert into agent_worktree (id, repository_id, kind, state, project_id, agent_name, surface, token_kind, token_context, token_entity, created_at)
+		select gen_random_uuid(), 'r1', 'PROJECT', s, $1::text, 'lost', 's', k, $1::text, case when k = 'refinement' then 'w9' end, now()
+		from unnest(array['desk-delivery', 'desk-session', 'named-agent', 'refinement']) k, unnest(array['OBSOLETE', 'REMOVED']) s`,
+	`insert into agent_wait (id, desk_project_id, label, state, closed_at, project_unknown_at, created_at)
+		select gen_random_uuid(), $1::text::uuid, 'desk', s, now(), now(), now() from unnest(array['MATCHED', 'TIMED_OUT', 'BROKEN', 'CANCELLED']) s`,
+	`insert into agent_wait (id, project_agent_subject, project_agent_project_id, work_qualified_id, label, state, closed_at, created_at)
+		values (gen_random_uuid(), 'tok', $1::text::uuid, 'qits-1', 'agent', 'MATCHED', now(), now())`,
+	`insert into agent_wait (id, project_slug, label, state, closed_at, created_at) values (gen_random_uuid(), '', 'desk', 'MATCHED', now(), now())`,
+}
+
+// databaseInUse is a database at V0042 with rows of every kind, ended and not. The UUID of lost is known by no slug.
+func databaseInUse(t *testing.T, lost uuid.UUID) *db.Pool {
+	t.Helper()
 	ctx := context.Background()
-	project := uuid.New()
-	oldInsert := func(slug string) func(tx pgx.Tx) error {
-		return func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, oldInsertStanding, project.String(), slug, "Developer")
-			return err
+	pool := testkit.EmptyDatabase(t)
+	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0043"), db.MigrateOptions{})
+	must(t, "migrate to V0042", err)
+	projectRows(t, pool, uuid.New(), "qits")
+	for _, sql := range oldRows {
+		var args []any
+		if strings.Contains(sql, "$1") {
+			args = []any{lost.String()}
+		}
+		_, err := pool.Exec(ctx, sql, args...)
+		must(t, sql, err)
+	}
+	return pool
+}
+
+func lines(t *testing.T, pool *db.Pool, sql string) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), sql)
+	must(t, sql, err)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	must(t, sql, err)
+	return out
+}
+
+// schemaOf is all that hangs on the tables of the schema, a line each.
+func schemaOf(t *testing.T, pool *db.Pool) []string {
+	return lines(t, pool, `with r as (select oid, relname, relkind from pg_class where relnamespace = current_schema()::regnamespace)
+		select 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) from pg_constraint where connamespace = current_schema()::regnamespace
+		union all select 'index ' || indexname || ' ' || indexdef from pg_indexes where schemaname = current_schema()
+		union all select 'column ' || r.relname || '.' || attname || ' ' || format_type(atttypid, atttypmod) || ' ' || attnotnull || ' '
+			|| coalesce(pg_get_expr(adbin, adrelid), '') from r join pg_attribute on attrelid = r.oid and attnum > 0 and not attisdropped
+			left join pg_attrdef on adrelid = r.oid and adnum = attnum where relkind = 'r'
+		union all select 'relation ' || relname || ' ' || relkind::text from r
+		union all select 'trigger ' || tgname from pg_trigger join r on r.oid = tgrelid where not tgisinternal
+		union all select 'function ' || proname from pg_proc where pronamespace = current_schema()::regnamespace
+		order by 1`)
+}
+
+// rowsOf are the rows without the dropped columns, each with its place in the table: a row that was written has another.
+func rowsOf(t *testing.T, pool *db.Pool) []string {
+	return lines(t, pool, `select 'agent ' || xmin || ctid::text || (to_jsonb(a) - 'project_id')::text from agent_worktree a
+		union all select 'wait ' || xmin || ctid::text || (to_jsonb(w) - 'desk_project_id' - 'project_agent_project_id')::text from agent_wait w order by 1`)
+}
+
+func without(all, those []string) (out []string) {
+	for _, s := range all {
+		if !slices.Contains(those, s) {
+			out = append(out, s)
 		}
 	}
-	newInsert := func(tx pgx.Tx) error {
-		q := store.New(tx)
-		a, err := q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("qits"),
-			AgentName: ptr("developer"), Surface: ptr("project.agent"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(1), QueuedAt: ptr(at(1))})
-		if err != nil {
-			return err
+	return out
+}
+
+// Only what names the columns goes, each check and index of it has its successor on the slug, and no row is touched.
+func TestTheProjectIDsAreDroppedAndNothingElse(t *testing.T) {
+	ctx := context.Background()
+	lost := uuid.New()
+	pool := databaseInUse(t, lost)
+	schema, rows := schemaOf(t, pool), rowsOf(t, pool)
+	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	must(t, "migrate", err)
+	after := schemaOf(t, pool)
+
+	names := func(lines []string) (out []string) {
+		for _, l := range lines {
+			f := strings.Fields(l)
+			out = append(out, f[0]+" "+f[1])
 		}
-		return q.KeepAgentProjectID(ctx, a.ID, project.String())
+		return out
 	}
-	for name, c := range map[string]struct {
-		first, second func(pgx.Tx) error
-		index         string
-	}{
-		"the old one first":                {oldInsert("qits"), newInsert, "uq_agent_worktree_active_slug_name"},
-		"the new one first":                {newInsert, oldInsert("qits"), "uq_agent_worktree_active_name"},
-		"the old one's row has no slug":    {oldInsert(""), newInsert, "uq_agent_worktree_active_name"},
-		"the old one's second has no slug": {newInsert, oldInsert(""), "uq_agent_worktree_active_name"},
+	checks := []string{"constraint ck_agent_wait_holder", "constraint ck_agent_wait_project_agent", "constraint ck_agent_worktree_work_fields"}
+	gone := append(slices.Clone(checks), "column agent_wait.desk_project_id", "column agent_wait.project_agent_project_id", "column agent_worktree.project_id",
+		"index ix_agent_wait_desk", "index uq_agent_worktree_active_name", "relation ix_agent_wait_desk", "relation uq_agent_worktree_active_name")
+	slices.Sort(gone)
+	if got := names(without(schema, after)); !slices.Equal(got, gone) {
+		t.Errorf("gone or changed are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(gone, "\n"))
+	}
+	if got := names(without(after, schema)); !slices.Equal(got, checks) {
+		t.Errorf("new are %q, want %q", got, checks)
+	}
+	for _, successor := range []string{"uq_agent_worktree_active_slug_name", "ix_agent_wait_project"} {
+		if !slices.Contains(names(after), "index "+successor) {
+			t.Errorf("no index %s", successor)
+		}
+	}
+	if got := rowsOf(t, pool); !slices.Equal(got, rows) {
+		t.Errorf("the rows are\n%s\nbefore\n%s", strings.Join(got, "\n"), strings.Join(rows, "\n"))
+	}
+	// The project of the ended rows has no slug, and above all not its UUID.
+	if slug, err := store.New(pool).FindProjectSlug(ctx, lost.String()); err != nil || slug != "qits" {
+		t.Errorf("the slug is %q %v", slug, err)
+	}
+	_, err = pool.Exec(ctx, "delete from agent_worktree where agent_name = 'session'")
+	must(t, "delete", err)
+	if slug, err := store.New(pool).FindProjectSlug(ctx, lost.String()); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a project nobody knows has the slug %q %v", slug, err)
+	}
+}
+
+// What a living row without a slug, or a slug without the index, stops: nothing is changed then.
+func TestTheProjectIDsStayWhileTheyAreNeeded(t *testing.T) {
+	const agent = `insert into agent_worktree (id, repository_id, kind, project_id, project_slug, agent_name, wrapper_branch, surface, token_kind, created_at) values `
+	for name, c := range map[string]struct{ change, says string }{
+		"an ad-hoc agent":  {agent + `(gen_random_uuid(), 'r1', 'ADHOC', 'p', null, 'x', 'b', null, null, now())`, "1 ACTIVE agents and 0 OPEN waits have no project_slug, and the unique index on the slug is there"},
+		"a standing agent": {agent + `(gen_random_uuid(), 'r1', 'STANDING', 'p', '', 'x', null, null, null, now())`, "1 ACTIVE agents and 0 OPEN waits"},
+		"two project agents and a desk's wait": {agent + `(gen_random_uuid(), 'r1', 'PROJECT', 'p', null, 'x', null, 's', 'desk-session', now()), (gen_random_uuid(), 'r1', 'PROJECT', 'p', null, 'y', null, 's', 'named-agent', now());
+			insert into agent_wait (id, desk_project_id, label, created_at) values (gen_random_uuid(), gen_random_uuid(), 'w', now())`, "2 ACTIVE agents and 1 OPEN waits"},
+		"a project agent's wait":           {`insert into agent_wait (id, project_agent_subject, project_agent_project_id, work_qualified_id, label, created_at) values (gen_random_uuid(), 'tok', gen_random_uuid(), 'qits-1', 'w', now())`, "0 ACTIVE agents and 1 OPEN waits"},
+		"a desk's wait with an empty slug": {`insert into agent_wait (id, desk_project_id, project_slug, label, created_at) values (gen_random_uuid(), gen_random_uuid(), '', 'w', now())`, "0 ACTIVE agents and 1 OPEN waits"},
+		"no index":                         {`drop index uq_agent_worktree_active_slug_name`, "0 ACTIVE agents and 0 OPEN waits have no project_slug, and the unique index on the slug is missing"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			pool := testkit.Database(t)
-			tx, err := pool.Begin(ctx)
-			must(t, "begin", err)
-			defer func() { _ = tx.Rollback(ctx) }() // or the pool never closes after a failure
-			must(t, "first", c.first(tx))
-			second := make(chan error, 1)
-			go func() { second <- pgx.BeginFunc(ctx, pool, c.second) }()
-			select {
-			case err := <-second:
-				t.Errorf("did not wait for the first: %v", err)
-			case <-time.After(200 * time.Millisecond):
+			ctx := context.Background()
+			pool := databaseInUse(t, uuid.New())
+			_, err := pool.Exec(ctx, c.change)
+			must(t, "change", err)
+			const ids = `select concat_ws('|', id, project_id) from agent_worktree union all select concat_ws('|', id, desk_project_id, project_agent_project_id) from agent_wait order by 1`
+			schema, rows, uuids := schemaOf(t, pool), rowsOf(t, pool), lines(t, pool, ids)
+			_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("migrated with %v, want %q", err, c.says)
 			}
-			must(t, "commit", tx.Commit(ctx))
-			select {
-			case err := <-second:
-				refused(t, name, err, "23505", c.index)
-			case <-time.After(20 * time.Second):
-				t.Fatal("never answered")
+			if !slices.Equal(schemaOf(t, pool), schema) || !slices.Equal(rowsOf(t, pool), rows) || !slices.Equal(lines(t, pool, ids), uuids) {
+				t.Error("something was changed")
+			}
+			if n := lines(t, pool, `select version::text from schema_migrations where version = 43`); len(n) != 0 {
+				t.Error("the migration counts as applied")
 			}
 		})
 	}
+}
+
+// The new checks ask of a living row what the old ones asked, with the slug for either id.
+func TestALivingRowNamesItsProjectByTheSlug(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	for name, c := range map[string]struct{ sql, constraint string }{
+		"an ad-hoc agent":        {`insert into agent_worktree (id, repository_id, kind, agent_name, wrapper_branch, created_at) values (gen_random_uuid(), 'r1', 'ADHOC', 'x', 'b', now())`, "ck_agent_worktree_work_fields"},
+		"a worker of a project":  {`insert into agent_worktree (id, repository_id, kind, agent_name, project_slug, created_at) values (gen_random_uuid(), 'r1', 'WORKER', 'x', 'qits', now())`, "ck_agent_worktree_work_fields"},
+		"a project agent's wait": {`insert into agent_wait (id, project_agent_subject, work_qualified_id, label, created_at) values (gen_random_uuid(), 'tok', 'qits-1', 'w', now())`, "ck_agent_wait_project_agent"},
+		"a desk's wait":          {`insert into agent_wait (id, label, created_at) values (gen_random_uuid(), 'w', now())`, "ck_agent_wait_holder"},
+	} {
+		_, err := pool.Exec(ctx, c.sql)
+		refused(t, name, err, checkViolation, c.constraint)
+	}
+}
+
+// The version before goes on beside this one: it writes its rows, fills and counts, and is refused a name twice.
+func TestTheVersionBeforeRunsWithoutTheProjectIDs(t *testing.T) {
+	ctx := context.Background()
+	pool := databaseInUse(t, uuid.New())
+	// Its connections know the statements from the schema before.
+	for _, sql := range []string{oldCountMissing, oldCanGo} {
+		var a, b int64
+		must(t, sql, pool.QueryRow(ctx, sql).Scan(&a, &b))
+	}
+	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	must(t, "migrate", err)
+	projectRows(t, pool, uuid.New(), "ledger")
+
+	var missing, unknown, lack, index int64
+	must(t, "count", pool.QueryRow(ctx, oldCountMissing).Scan(&missing, &unknown))
+	must(t, "can they go", pool.QueryRow(ctx, oldCanGo).Scan(&lack, &index))
+	if missing != 0 || lack != 0 || index != 1 {
+		t.Errorf("%d waits and %d rows lack a slug, index %d", missing, lack, index)
+	}
+	var has bool
+	must(t, "column", pool.QueryRow(ctx, oldHasColumn, "agent_wait", "desk_project_id").Scan(&has))
+	if has { // it reads the waits without a slug only then
+		t.Error("the column is there")
+	}
+	for _, sql := range []string{oldMarkWait, oldFillWait} { // with rows it read before
+		_, err := pool.Exec(ctx, sql, lines(t, pool, `select id::text from agent_wait where project_slug is null and agent_id is null`))
+		must(t, sql, err)
+	}
+	_, err = store.New(pool).InsertStandingAgent(ctx, store.InsertStandingAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("ledger"),
+		AgentName: ptr("Developer"), Surface: ptr("s"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: at(1)})
+	refused(t, "a name twice", err, uniqueViolation, "uq_agent_worktree_active_slug_name")
+}
+
+// The migration ends no transaction of the service, whichever table that locked first; and one that does not end
+// makes the start fail, with nothing changed.
+func TestDroppingTheProjectIDsGivesWay(t *testing.T) {
+	ctx := context.Background()
+	migrate := func(pool *db.Pool) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+			done <- err
+		}()
+		return done
+	}
+	const agents, waits = `update agent_worktree set nudge_count = 1`, `update agent_wait set subject_error = 'x'`
+	for name, order := range map[string][2]string{"waits first": {waits, agents}, "agents first": {agents, waits}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := databaseInUse(t, uuid.New())
+			tx, err := pool.Begin(ctx)
+			must(t, "begin", err)
+			defer func() { _ = tx.Rollback(ctx) }()
+			_, err = tx.Exec(ctx, order[0])
+			must(t, "first", err)
+			done := migrate(pool)
+			// While it waits for the table of the first; it may hold the other one by then.
+			for len(lines(t, pool, `select 'waits' from pg_locks where not granted and relation in ('agent_wait'::regclass, 'agent_worktree'::regclass)`)) == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			_, err = tx.Exec(ctx, order[1])
+			must(t, "second", err)
+			must(t, "commit", tx.Commit(ctx))
+			must(t, "migrate", <-done)
+		})
+	}
+	t.Run("never", func(t *testing.T) {
+		t.Parallel()
+		pool := databaseInUse(t, uuid.New())
+		schema := schemaOf(t, pool)
+		tx, err := pool.Begin(ctx)
+		must(t, "begin", err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, waits)
+		must(t, "hold", err)
+		started := time.Now()
+		var pg *pgconn.PgError
+		if err := <-migrate(pool); !errors.As(err, &pg) || pg.Code != "55P03" || time.Since(started) > 15*time.Second {
+			t.Errorf("a held table: %v after %s", err, time.Since(started))
+		}
+		must(t, "rollback", tx.Rollback(ctx))
+		if !slices.Equal(schemaOf(t, pool), schema) {
+			t.Error("something was changed")
+		}
+	})
 }
