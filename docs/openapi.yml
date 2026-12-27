@@ -112,6 +112,12 @@ components:
           description: "Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT,
             LINE_BUSY, WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when
             the message is not held or no reason is known."
+        goalDueSince:
+          type: string
+          format: date-time
+          description: "Since when a goal is due for an agent that leads its own items: the platform's message that
+            names the items to start a subagent for. It is built once the agent is idle, and is not sent when
+            nothing is to be named then. Left out when none is due."
         lastActivityAt:
           type: [string, "null"]
           format: date-time
@@ -3700,7 +3706,7 @@ paths:
         output:
           columns: [agentId, entityId, name, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
-            sessionId, activity, waitingOn, messageHeldReason, attention.reason, createdAt, lastActivityAt]
+            sessionId, activity, waitingOn, messageHeldReason, goalDueSince, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
         description: "The agent: the work item it works on (qits-123), or the agent's own id, as

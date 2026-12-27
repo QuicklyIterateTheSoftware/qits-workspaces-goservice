@@ -75,8 +75,9 @@ var entityDocs = entitydocs.Options{
 			"as usage, so each counts once per session; bookkeeping no API hands out"),
 		"branch_delivery_notice": entitydocs.Technical("The branch-delivery notices each branch's agent " +
 			"was given, so each is given once (qits-4036); bookkeeping no API hands out"),
-		"agent_goal": entitydocs.Technical("When an agent's next goal is due, and which state of its items it " +
-			"was told of; nobody reads it back."),
+		"agent_goal": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",
+			"createAgent", "discardAgent", "dispatchAgent", "getAgent", "listAgentDispatchReferences", "listAgents",
+			"listWorkspaceAgents", "renewAgentToken", "restartAgent", "stopAgent").Through(agents.Agent{}),
 		"thread_notice": entitydocs.Technical("The review-thread comment revisions each agent was told " +
 			"of, so it is told once (qits-3639); bookkeeping no API hands out"),
 		"wait_delivery": entitydocs.Technical("How far each branch wait has accounted for its branch's " +

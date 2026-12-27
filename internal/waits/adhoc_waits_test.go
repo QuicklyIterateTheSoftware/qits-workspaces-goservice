@@ -44,7 +44,7 @@ func TestAnAdhocAgentHearsOfItsWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the agent was told of the items it waited for counts no more once the waits end (qits-5415).
-	if _, err := e.q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: &now}); err != nil {
+	if _, err := e.q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: now, Since: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: a.ID, Told: `{"qits-77":1,"qits-78":2,"qits-79":3}`}); err != nil {
