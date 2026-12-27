@@ -70,13 +70,13 @@ func (c DaemonClient) Interrupt(ctx context.Context, rowID int64, id uuid.UUID) 
 
 // Remove removes the agent's worktrees; force removes them with unpushed work.
 func (c DaemonClient) Remove(ctx context.Context, rowID int64, id uuid.UUID, force bool) daemonhost.Outcome {
-	return c.s.removeOn(ctx, rowID, id, force)
+	return c.s.removeOn(ctx, rowID, id, force, nil)
 }
 
 // CleanupCheck asks the daemon about the agent's worktrees: whether it answered a check, whether
 // it does not know the agent, and whether the check says clean and busy.
 func (c DaemonClient) CleanupCheck(ctx context.Context, rowID int64, id uuid.UUID) (found, unknownAgent, clean, busy bool) {
-	a := c.s.checkCleanup(ctx, rowID, id)
+	a := c.s.checkCleanup(ctx, rowID, id, nil)
 	return a.found, a.unknownAgent, a.check.clean, a.check.busy
 }
 

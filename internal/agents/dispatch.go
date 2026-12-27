@@ -910,7 +910,11 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 	id := a.ID
 	harnessStopped := false
 	if a.WorkspaceID != nil && s.Daemon != nil {
-		answer := s.checkCleanup(ctx, *a.WorkspaceID, id)
+		whole := ptr(false) // with force only whether the daemon knows the agent counts
+		if !force {
+			whole = s.endsWith(ctx, a)
+		}
+		answer := s.checkCleanup(ctx, *a.WorkspaceID, id, whole)
 		if !force {
 			switch {
 			case answer.unread:
@@ -922,12 +926,16 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 			case answer.found && answer.check.busy:
 				return conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
-				return conflict(CodeLeftoverWork, "The agent's worktrees hold work that never reached the git host: "+
+				where := "The agent's worktrees hold"
+				if answer.check.whole {
+					where = "The agent's worktrees, or the rest of the workspace, which ends with this agent, hold"
+				}
+				return conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")
 			}
 		}
 		if answer.found || answer.unread {
-			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true) == outcomeOK
+			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
 		}
 	}
 	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)

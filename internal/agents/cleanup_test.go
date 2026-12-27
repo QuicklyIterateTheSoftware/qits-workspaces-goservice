@@ -855,3 +855,34 @@ func TestACleanupCheckThatCannotBeReadLeavesTheAgent(t *testing.T) {
 		t.Fatalf("not removed: %+v", row)
 	}
 }
+
+// The daemon goes by its agent directories, and one that this service forgot would hide the last agent (qits-5499).
+func TestTheDaemonIsToldWhenTheLastAgentOfAWorkspaceGoes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	other, _ := e.placed("w-other", "go")
+	id, slot := e.obsoleteRunningIn("w-last", `{"clean":true,"delivered":true}`)
+	e.setAgent(other, func(a *store.AgentWorktree) { a.WorkspaceID, a.StartedWorkspaceID = &slot, &slot })
+	e.cleanupAnswers(`{"clean":false,"dirty":["/workspace/base/nodes","qits (agent gone)"],"whole":true}`)
+	discard := func() (string, error) {
+		_, err := e.svc.Discard(ctx, uuid.MustParse(id), false, "alice")
+		calls := e.daemon.callsTo(http.MethodGet, id+"/cleanup-check")
+		return calls[len(calls)-1].query, err
+	}
+	if query, err := discard(); err == nil || query != "" {
+		t.Fatalf("with another agent there the daemon was asked %q: %v", query, err)
+	}
+	e.setAgent(other, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
+	query, err := discard()
+	if r := refusal(t, err, http.StatusConflict); query != "whole=true" || r.Code != agents.CodeLeftoverWork ||
+		!strings.Contains(r.Message, "or the rest of the workspace, which ends with this agent, hold work that never reached the git host: uncommitted changes in /workspace/base/nodes, qits (agent gone)") {
+		t.Fatalf("the last one, asked %q: %+v", query, r)
+	}
+	// The sweep says the same, with the check and with the removal.
+	e.cleanupAnswers(`{"clean":true,"delivered":true,"whole":true}`)
+	e.pass()
+	removals := e.daemon.callsTo(http.MethodDelete, id)
+	if e.row(id).State != apigen.AgentStateRemoved.String() || len(removals) != 1 || removals[0].query != "whole=true" {
+		t.Fatalf("the sweep: %s %+v", e.row(id).State, removals)
+	}
+}

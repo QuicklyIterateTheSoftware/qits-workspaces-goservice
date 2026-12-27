@@ -6,10 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // The per-agent calls into a workspace daemon, as Java's DaemonAgentClient
@@ -274,9 +277,9 @@ func (s *Service) interruptOn(ctx context.Context, rowID int64, id uuid.UUID) (o
 // removeOn removes the agent's worktrees; a 409 that says the harness is
 // busy is outcomeBusy. outcomeUnknownAgent is an agent the daemon holds
 // nothing of; one it has only not started may have worktrees, so its removal
-// is unanswered.
-func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force bool) outcome {
-	var q url.Values
+// is unanswered. whole is as for checkCleanup.
+func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force bool, whole *bool) outcome {
+	q := wholeQuery(whole)
 	if force {
 		q = url.Values{"force": {"true"}}
 	}
@@ -296,6 +299,7 @@ func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force
 // cleanupCheck is a daemon's account of an agent's worktrees.
 type cleanupCheck struct {
 	clean, delivered, busy bool
+	whole                  bool // for all of the workspace
 	dirty                  []string
 	unpushed, inRelease    []leftover
 }
@@ -314,9 +318,37 @@ type cleanupAnswer struct {
 	check  cleanupCheck
 }
 
-// checkCleanup asks the daemon about the agent's worktrees.
-func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID) cleanupAnswer {
-	a, err := s.call(ctx, rowID, http.MethodGet, daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck), nil, nil)
+// wholeQuery tells a daemon what is known of the workspace; one from before qits-5499 ignores it.
+func wholeQuery(whole *bool) url.Values {
+	if whole == nil {
+		return nil
+	}
+	return url.Values{"whole": {strconv.FormatBool(*whole)}}
+}
+
+// endsWith tells the daemon that the workspace ends with the agent, when no other agent of it is left here. The
+// daemon tells by its agent directories, where one can be that this service forgot (qits-5499). nil leaves it to the
+// daemon: others are left, or the workspace stays without agents.
+func (s *Service) endsWith(ctx context.Context, a store.AgentWorktree) *bool {
+	if a.WorkspaceID == nil {
+		return nil
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || w.Standing || w.Adhoc || w.ProjectAgents {
+		return nil
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+	if err != nil || slices.ContainsFunc(live, func(o store.AgentWorktree) bool { return o.ID != a.ID && mayHoldWorktree(o, w.ID) }) {
+		return nil
+	}
+	return ptr(true)
+}
+
+// checkCleanup asks the daemon about the agent's worktrees. whole true: all of the workspace is deleted, so the
+// check is also for its base clones and for every other agent directory. false: the base clones do not matter. nil: the
+// daemon looks at the base clones when it knows no other agent.
+func (s *Service) checkCleanup(ctx context.Context, rowID int64, id uuid.UUID, whole *bool) cleanupAnswer {
+	a, err := s.call(ctx, rowID, http.MethodGet, daemonhost.AgentPath(id, daemonhost.VerbCleanupCheck), wholeQuery(whole), nil)
 	if err == daemonhost.ErrNoTunnel {
 		return cleanupAnswer{detail: "the daemon is not connected"}
 	}
@@ -359,11 +391,12 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 		InRelease []*entry `json:"inRelease"`
 		Delivered *bool    `json:"delivered"`
 		Busy      *bool    `json:"busy"`
+		Whole     bool     `json:"whole"`
 	}
 	if json.Unmarshal(body, &raw) != nil || raw.Clean == nil {
 		return cleanupCheck{}, false
 	}
-	c := cleanupCheck{clean: *raw.Clean, busy: raw.Busy != nil && *raw.Busy}
+	c := cleanupCheck{clean: *raw.Clean, busy: raw.Busy != nil && *raw.Busy, whole: raw.Whole}
 	c.delivered = c.clean
 	if raw.Delivered != nil {
 		c.delivered = *raw.Delivered

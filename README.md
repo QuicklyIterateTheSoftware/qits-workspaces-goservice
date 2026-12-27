@@ -333,6 +333,19 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   (`renewProjects`): it ends the lease, keeps the work volume, and the agents go on with their sessions
   in the new container, also on the same image. Whatever ends the container clears the request. Every
   other caller is served or refused at once. **Discard** abandons the row and lets the lease go.
+- **Work in the base clones** (qits-5499). `/workspace/base` goes with the workspace, so work there that never reached
+  the git host counts like that in an agent's worktrees. The daemon looks for it, and this service tells it what it
+  knows, with `whole` on the cleanup check:
+  - *A recreate that gives the workspace a new `/workspace`* asks for all of it (`whole=true`), however many agents are
+    there: the base clones, and agent directories that this service forgot. The refusal names them "outside of them".
+  - *The last agent goes* (a discard, or the cleanup sweep): `whole=true` when no other live agent is left here. While
+    others are, the parameter is left out, and the daemon goes by its agent directories.
+  - *The recreate that a project's own agent asks for* keeps the volume or directory, so only work in the agents'
+    worktrees refuses it (`whole=false`), as when only being busy is asked for.
+  - *A daemon from before that* ignores the parameter. A recreate is then served or refused by the agents' worktrees
+    alone, as before, and the log says so.
+  - *Not covered*: a recreate of a workspace whose daemon knows no agent; its old `/workspace` stays for a week, or is
+    purged as below. **Delete-container** and **discard** of a workspace, and every `force`, check nothing.
 - **Sweeps**: the lease reconcile with the lease-less stop (30s), the sign-ins of the targets (5m),
   the stale-resolver refresh (5m), the token reconcile (1h and at start).
 - **Telemetry of a workspace** (qits-5124): the token of the container (its `QITS_TOKEN`, not an

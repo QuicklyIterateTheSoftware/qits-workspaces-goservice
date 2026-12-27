@@ -174,6 +174,6 @@ func (s *Service) turnRunning(ctx context.Context, a store.AgentWorktree) bool {
 	if a.WorkspaceID == nil || s.Daemon == nil {
 		return false
 	}
-	answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID)
+	answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(false)) // only whether it is busy
 	return answer.found && answer.check.busy
 }
