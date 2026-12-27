@@ -110,6 +110,9 @@ type Service struct {
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
 	clock atomic.Pointer[func() time.Time]
+	// began is when this process began; outcomeAfter is the constant, or a test's.
+	began        time.Time
+	outcomeAfter time.Duration
 
 	q    *store.Queries
 	base context.Context
@@ -118,6 +121,7 @@ type Service struct {
 	mu             sync.Mutex
 	starts         map[int64]*Process
 	expected       map[string]bool
+	asked          map[string]bool // the leases this process asked qits-system for (livefeed.go)
 	awaiting       map[int64]bool
 	provisions     map[int64]*provisionSlot
 	late           map[int64]lateRow // the rows FAILED for the connect limit (latedaemon.go)
@@ -167,7 +171,8 @@ func New(s *Service) *Service {
 	s.reportable = s.now()
 	s.base = context.Background()
 	s.starts = map[int64]*Process{}
-	s.expected = map[string]bool{}
+	s.expected, s.asked = map[string]bool{}, map[string]bool{}
+	s.began, s.outcomeAfter = s.now(), outcomeAfter
 	s.awaiting = map[int64]bool{}
 	s.provisions = map[int64]*provisionSlot{}
 	s.late = map[int64]lateRow{}
@@ -663,6 +668,9 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	s.mu.Lock()
 	s.expected[l.ID] = true
+	if !row.Adhoc {
+		s.asked[l.ID] = true
+	}
 	s.mu.Unlock()
 	now := s.now().UTC()
 	n, err := s.q.RecordLease(ctx, store.RecordLeaseParams{ID: row.ID, LeaseID: *leaseID, TargetID: parseUUID(l.TargetID),

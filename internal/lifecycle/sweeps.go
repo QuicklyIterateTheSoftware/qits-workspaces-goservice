@@ -263,6 +263,7 @@ func (s *Service) Run(ctx context.Context) {
 		}()
 	}
 	every(s.Settings.LeaseReconcile, s.ReconcileLeases)
+	wg.Go(func() { s.followLeases(ctx) })
 	if s.Containers != nil && s.Settings.ContainerReconcile > 0 {
 		every(s.Settings.ContainerReconcile, s.ReconcileContainers)
 		wg.Add(1)
