@@ -5180,6 +5180,7 @@
           "frozen": {
             "ids": [
               "$.matchedEventId",
+              "$.subjectRef",
               "$.waitId"
             ],
             "instants": [

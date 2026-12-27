@@ -828,7 +828,10 @@ How a closed wait reaches its waiter:
 
 - **An agent**: the closing transaction adds the turn to the agent's `pending_text`. After the
   commit, the service kicks the agent scheduler, which says the turn to the agent (qits-3344).
-- **A desk**: `DeskWaitClosed`, with the turn. qits-projects gives the turn to the desk.
+- **A desk**: `DeskWaitClosed`, with the turn. qits-projects gives the turn to the desk. It also
+  says the wait's subject (`subjectKind`, `subjectRef`, `subjectQualifiedId`), each left out when
+  unknown. A wait on the steps of one release request is `OTHER` on its row; the event says
+  `RELEASE_REQUEST` and the request.
 - **A project agent**: `ProjectAgentWaitClosed`, with the turn (delivered directly by qits-workspaces to the standing agent, qits-4213).
 
 The two announcements are an outbox: the event id is fixed on the row when the wait closes, and

@@ -137,6 +137,32 @@ func ParseSubject(s *selection.Selection) Subject {
 	return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets, StatePath: path, Repository: repo, Project: project}
 }
 
+// StepWaitRequest is the release request of a wait on its steps: the one
+// every group names, exactly; "" otherwise. It only tells what an announced
+// wait was about: ParseSubject, and so the lookup and the breaks, do not use it.
+func StepWaitRequest(s *selection.Selection) string {
+	if s == nil || s.Event != ReleaseRequestStepChanged {
+		return ""
+	}
+	request := ""
+	for _, group := range s.When {
+		named := false
+		for _, c := range group {
+			if c.Path != "releaseRequestQualifiedId" {
+				continue
+			}
+			if c.Op != selection.Exact || c.Value == "" || (request != "" && request != c.Value) {
+				return ""
+			}
+			request, named = c.Value, true
+		}
+		if !named {
+			return ""
+		}
+	}
+	return request
+}
+
 func samePtr(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == b

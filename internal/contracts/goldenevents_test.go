@@ -100,7 +100,10 @@ func scenarios(t *testing.T, p *front) []contracts.EventScenario {
 		// The waits: a desk's and an agent's matched by the event they wait for, an agent's past
 		// its time, and one whose request was withdrawn, the only close that says a label and a
 		// reason.
-		p.scenario(t, "desk-wait-matched", "a project desk with an open wait", func(_ testing.TB, b *backend) publishing {
+		p.scenario(t, "desk-wait-matched", "a project desk with an open wait", func(t testing.TB, b *backend) publishing {
+			// The state's row has no subject, and the recording needs one (qits-5450).
+			b.exec(t, `update agent_wait set subject_kind = $1, subject_ref = $2, subject_qualified_id = $3 where id = $4`,
+				apigen.WaitSubjectKindReleaseRequest.String(), releaseRequestID, releaseRequestQualified, deskWaitID)
 			return finalized(b)
 		}, waits.NameDeskWaitClosed),
 		p.scenario(t, "agent-wait-matched", "an agent with an open wait", func(_ testing.TB, b *backend) publishing {

@@ -80,15 +80,18 @@ type agentWaitClosed struct {
 // the desk. Its id is the row's closed_event_id, so a re-publish is the same
 // event.
 type deskWaitClosed struct {
-	WaitID         string  `json:"waitId"`
-	ProjectID      string  `json:"projectId"`
-	ProjectSlug    string  `json:"projectSlug,omitempty"`
-	Label          string  `json:"label"`
-	State          string  `json:"state"`
-	EventName      *string `json:"eventName,omitempty"`
-	MatchedEventID *string `json:"matchedEventId,omitempty"`
-	Turn           *string `json:"turn,omitempty"`
-	ClosedAt       string  `json:"closedAt"`
+	WaitID             string  `json:"waitId"`
+	ProjectID          string  `json:"projectId"`
+	ProjectSlug        string  `json:"projectSlug,omitempty"`
+	Label              string  `json:"label"`
+	State              string  `json:"state"`
+	EventName          *string `json:"eventName,omitempty"`
+	MatchedEventID     *string `json:"matchedEventId,omitempty"`
+	Turn               *string `json:"turn,omitempty"`
+	ClosedAt           string  `json:"closedAt"`
+	SubjectKind        *string `json:"subjectKind,omitempty"`
+	SubjectRef         *string `json:"subjectRef,omitempty"`
+	SubjectQualifiedID *string `json:"subjectQualifiedId,omitempty"`
 }
 
 // projectAgentWaitClosed is a project agent's close (qits-2596, folded into
@@ -180,10 +183,17 @@ func deskClosedEvent(w store.AgentWait) eventstream.Event {
 	if w.ClosedAt != nil {
 		closedAt = *w.ClosedAt
 	}
+	kind, ref, qid := w.SubjectKind, w.SubjectRef, w.SubjectQualifiedID
+	if deref(kind) == apigen.WaitSubjectKindOther.String() {
+		sel, _ := storedSelection(w.Selection)
+		if request := StepWaitRequest(sel); request != "" {
+			kind, ref, qid = ptr(apigen.WaitSubjectKindReleaseRequest.String()), &request, &request
+		}
+	}
 	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameDeskWaitClosed, OccurredAt: closedAt,
 		Payload: deskWaitClosed{WaitID: w.ID.String(), ProjectID: w.HolderProject(), Label: w.Label,
 			State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Turn: w.ClosedTurn,
-			ClosedAt: javaInstant(closedAt)}}
+			ClosedAt: javaInstant(closedAt), SubjectKind: kind, SubjectRef: ref, SubjectQualifiedID: qid}}
 }
 
 // projectAgentClosedEvent is the ProjectAgentWaitClosed a closed project-agent

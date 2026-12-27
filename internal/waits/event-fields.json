@@ -45,7 +45,8 @@
     "On 2026-12-25 (qits-4928): the technical ids qits-release-service stops to send are in \"retired\", with the conditions to name",
     "instead. A wait may not name one, though events still carry it: the live check does not admit it either. A wait stored before",
     "is not checked, and fires while the field is sent.",
-    "On 2026-12-27 (qits-4928): the ids left in ReleaseRequestChanged, SourceMoved, StepChanged, ThreadResolved, Stalled, CheckoutChanged and AutomationChanged and ApprovalRequirementChanged's repoId are retired as well."
+    "On 2026-12-27 (qits-4928): the ids left in ReleaseRequestChanged, SourceMoved, StepChanged, ThreadResolved, Stalled, CheckoutChanged and AutomationChanged and ApprovalRequirementChanged's repoId are retired as well.",
+    "On 2026-12-27 (qits-5450): qits-workspaces' own DeskWaitClosed subjectKind, subjectRef and subjectQualifiedId."
   ],
   "retired": {
     "ApprovalRequirementChanged": {
@@ -746,7 +747,8 @@
     },
     "DeskWaitClosed": {
       "closedAt": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
-      "projectId": "scalar", "projectSlug": "scalar", "state": "scalar", "turn": "scalar", "waitId": "scalar"
+      "projectId": "scalar", "projectSlug": "scalar", "state": "scalar", "subjectKind": "scalar",
+      "subjectQualifiedId": "scalar", "subjectRef": "scalar", "turn": "scalar", "waitId": "scalar"
     },
     "ProjectAgentWaitNotice": {
       "agentSubject": "scalar", "branch": "scalar", "kind": "scalar", "label": "scalar", "matchedEventId": "scalar",
