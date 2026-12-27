@@ -125,7 +125,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
-| `QITS_WORKSPACES_WORKERS_ENABLED` | `true` lets workers be created (qits-5421), see "Workers". Default `false`. |
+| `QITS_WORKSPACES_WORKERS_ENABLED` | `false` lets no worker be created (qits-5421), see "Workers". Default `true`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -683,8 +683,8 @@ as far as the service knows. A message counts as heard only when the agent's ses
 ## Workers (qits-5421)
 
 A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work
-item: it works on what is assigned to its id, in any project. **Off by default**: `QITS_WORKSPACES_WORKERS_ENABLED=true`
-lets workers be created. Turned off again, none is created, and the living ones go on and can be ended.
+item: it works on what is assigned to its id, in any project. This service creates none by itself: qits-projects' queue
+or an admin asks for each. `QITS_WORKSPACES_WORKERS_ENABLED=false` lets none be created; the living ones go on and can be ended.
 
 **The way back: end all workers first**, then turn it off, and only then roll back. A version before this one knows no
 agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.

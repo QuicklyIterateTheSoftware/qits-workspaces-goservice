@@ -40,7 +40,7 @@ type Agents struct {
 	StandingReconcileInterval time.Duration // QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL, 2m
 	Goals                     bool          // QITS_WORKSPACES_AGENT_GOALS, true
 	GoalSettle                time.Duration // QITS_WORKSPACES_AGENT_GOAL_SETTLE, 10s
-	Workers                   bool          // QITS_WORKSPACES_WORKERS_ENABLED, false: workers can be created (qits-5421)
+	Workers                   bool          // QITS_WORKSPACES_WORKERS_ENABLED, true: workers can be created (qits-5421)
 }
 
 // AgentDefaults are the Java defaults.
@@ -53,7 +53,7 @@ func AgentDefaults() Agents {
 		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, SettleBeforeTurn: 2 * time.Second, UnheardAfter: 5 * time.Minute, RequestTimeout: 30 * time.Second,
 		ActivityEndedTTL: 30 * time.Minute, ActivitySweepInterval: 60 * time.Second,
 		AttentionIdleAfter: 30 * time.Minute, AttentionBlockedAfter: 30 * time.Minute, AttentionRequestOverdue: 3 * time.Hour,
-		StandingReconcileInterval: 2 * time.Minute, Goals: true, GoalSettle: 10 * time.Second,
+		StandingReconcileInterval: 2 * time.Minute, Goals: true, GoalSettle: 10 * time.Second, Workers: true,
 	}
 }
 
