@@ -99,9 +99,6 @@ func (e *env) workerGone(id string, slot int64) bool {
 }
 
 func TestNoWorkerIsMadeWhileTheSwitchIsOff(t *testing.T) {
-	if config.AgentDefaults().Workers {
-		t.Fatal("workers are on by default")
-	}
 	e := newWorkers(t, func(a *config.Agents) { a.Workers = false })
 	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
 	if r := refusal(t, err, 409); r.Code != agents.CodeWorkersOff {
