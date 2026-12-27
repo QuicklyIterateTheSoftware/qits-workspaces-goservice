@@ -86,6 +86,29 @@ func (q *Queries) CountRepositoryRowsBehind(ctx context.Context, arg CountReposi
 	return rows_behind, err
 }
 
+const countWithoutProjectSlug = `-- name: CountWithoutProjectSlug :one
+select
+  (select count(*) from agent_worktree where state = 'ACTIVE' and kind not in ('WORK', 'WORKER') and coalesce(project_slug, '') = '')::bigint as agents,
+  (select count(*) from agent_wait where state = 'OPEN' and agent_id is null and coalesce(project_slug, '') = '')::bigint as waits,
+  (to_regclass('uq_agent_worktree_active_slug_name') is not null)::boolean as unique_names
+`
+
+type CountWithoutProjectSlugRow struct {
+	Agents      int64
+	Waits       int64
+	UniqueNames bool
+}
+
+// What has to be 0, 0 and true before the technical project ids are dropped (qits-5404): the living agents
+// and the open waits that only such an id names the project of, and the unique index that takes their place.
+// An agent of an item and a worker have no project of their own.
+func (q *Queries) CountWithoutProjectSlug(ctx context.Context) (CountWithoutProjectSlugRow, error) {
+	row := q.db.QueryRow(ctx, countWithoutProjectSlug)
+	var i CountWithoutProjectSlugRow
+	err := row.Scan(&i.Agents, &i.Waits, &i.UniqueNames)
+	return i, err
+}
+
 const countWithoutReadableID = `-- name: CountWithoutReadableID :many
 select 'agent_item'::text as what, count(*) as missing, count(readable_id_unknown_at) as unknown from agent_worktree
 where kind = 'WORK' and state <> 'REMOVED' and work_qualified_id is null

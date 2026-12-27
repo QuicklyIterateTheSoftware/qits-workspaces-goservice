@@ -84,6 +84,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if _, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil {
 		return err
 	}
+	go readableids.LogProjectSlugs(ctx, pool, logs.Logger("readableids"))
 
 	esCfg, err := db.ConfigFromPrefix("QITS_RESOURCE_EVENTSTREAM")
 	if err != nil {

@@ -58,9 +58,9 @@ const envDaemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 // the limits. HOME, CLAUDE_CONFIG_DIR and BUILDKIT_HOST are qits-system's
 // policy and never sent.
 //
-// Project gives the container the session files of its own project only
-// (qits-4739). The caller refuses a repository without one, and an ad-hoc
-// lease does without: its machine has no session files of other projects.
+// Project names the session volume of a lease and nothing else (qits-5404).
+// It is the row's own project's: a workspace on a lease is never filled
+// (SharesSessions). An ad-hoc lease does without.
 //
 // anchors is the platform CA bundle held now (QITS_TRUST_ANCHORS), left out
 // when blank. The container's qits-trust-init installs it in every trust
@@ -119,11 +119,10 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryW
 	adj := s.OOMScoreAdj
 	limits.OOMScoreAdj = &adj
 	return leases.LeaseSpec{
-		Image:  workspaceImage(p.domain, s.ImageVersion),
-		Env:    env,
-		User:   "1000",
-		Limits: limits,
-		// The same id a desk's lease names, so both see one project's sessions.
+		Image:   workspaceImage(p.domain, s.ImageVersion),
+		Env:     env,
+		User:    "1000",
+		Limits:  limits,
 		Project: repo.ProjectID,
 	}
 }

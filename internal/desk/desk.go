@@ -34,7 +34,7 @@ const (
 var unbound = []string{auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem}
 
 // PlatformProject is the slug of the platform's own project.
-const PlatformProject = "qits"
+const PlatformProject = lifecycle.PlatformProject
 
 // The context_kinds that a rule here names.
 const (

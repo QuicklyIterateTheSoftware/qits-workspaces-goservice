@@ -161,7 +161,7 @@ func TestStartAsksForALease(t *testing.T) {
 	e.System.Snapshot(func(s *lt.System) { req = s.Created[0] })
 	id := strconv.FormatInt(w.ID, 10)
 	if req.SlotType != leases.SlotWorkspace || req.OwnerRef != id || req.WorkKey != "ws-"+id ||
-		req.ProjectID != lt.ProjectID || req.Priority != 0 {
+		req.ProjectID != "" || req.Priority != 0 {
 		t.Fatalf("request: %+v", req)
 	}
 	env := req.Spec.Env
