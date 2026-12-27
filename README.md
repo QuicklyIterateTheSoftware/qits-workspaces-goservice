@@ -665,8 +665,8 @@ lets workers be created. Turned off again, none is created, and the living ones 
 agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.
 
 In all else it is a standing agent (`isStanding`): a workspace of its own, placed as the others are, its
-session in `/workspace/base`, where it works in the filled checkouts of every project (its daemon makes a standing
-agent no worktrees), its Git refs from the items it holds, notices, and one goal for all its items. What
+session in `/workspace/base`, beside the filled checkouts of every project (its daemon makes a standing agent no
+worktrees; `qits worktree take <item>` makes them from the checkout of the item's project), its Git refs from the items it holds, notices, and one goal for all its items. What
 differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
 workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
 Until qits-5431 its workspace is one of the repository `qits-qits`.

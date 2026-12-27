@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,7 +70,9 @@ func (e *env) slowCheck(body string) (asked chan struct{}, release func()) {
 		}
 		return nil, nil
 	})
-	return asked, func() { close(let) }
+	release = sync.OnceFunc(func() { close(let) })
+	e.t.Cleanup(release) // a test that failed must not wait for it
+	return asked, release
 }
 
 // inTime is a pass that must not wait for the daemon's answer.
@@ -154,5 +157,27 @@ func TestAWorkerThatBeganATurnDuringItsCheckIsNotEnded(t *testing.T) {
 	e.pass()
 	if !e.workerGone(id, slot) {
 		t.Fatalf("%+v", e.worker(id))
+	}
+}
+
+// What the turn left is not in the answer to the check that began before it.
+func TestAWorkerThatHadATurnDuringItsCheckIsCheckedAgain(t *testing.T) {
+	e := newWorkers(t)
+	id, slot, asked, release := e.inCheck()
+	before := e.row(id).WaitingSince
+	e.sendFrame(slot, id, "BUSY", "UserPromptSubmit", false)
+	eventually(t, "the turn is known", func() bool { return e.row(id).WaitingSince == nil })
+	e.sendFrame(slot, id, "IDLE", "Stop", true)
+	eventually(t, "its end is known", func() bool { at := e.row(id).WaitingSince; return at != nil && at.After(*before) })
+	e.inTime()
+	time.Sleep(100 * time.Millisecond)
+	if len(asked) != 0 {
+		t.Error("a second check began beside the first")
+	}
+	release()
+	e.idle()
+	e.pass()
+	if len(asked) != 1 || !e.workerGone(id, slot) {
+		t.Fatalf("checked %d more times: %+v", len(asked), e.worker(id))
 	}
 }

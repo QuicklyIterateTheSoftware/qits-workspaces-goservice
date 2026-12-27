@@ -444,7 +444,7 @@ func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.Agent
 		// The passes went on meanwhile, so it may have begun a turn, or been ended by force.
 		is, err := s.require(ctx, a.ID)
 		if err != nil || is.State != a.State || is.RunState != a.RunState || !sameTime(is.WaitingSince, a.WaitingSince) ||
-			is.PendingText != nil || is.SaidID != nil || is.RunState == apigen.AgentRunStateRunning.String() && !idleAfter(is, *w.ToldAt, s.now()) {
+			is.PendingText != nil || is.SaidID != nil {
 			return err
 		}
 		s.discardNow(ctx, a, answer, by)
