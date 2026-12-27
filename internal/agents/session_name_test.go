@@ -142,7 +142,7 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	one := workItem("201", "READY")
 	e.holds(a, one)
 	e.assigned(one, nil, &a)
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()

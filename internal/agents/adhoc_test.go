@@ -309,14 +309,14 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 
 	// The workspace stops with the last one that runs.
 	for i, name := range []string{"fox", "owl"} {
-		if a, err := e.svc.StopAdhoc(ctx, alice, name, "alice"); err != nil || a.RunState.String() != apigen.AgentRunStateStopped.String() || a.CommandID != nil {
+		if a, err := e.svc.StopAdhoc(ctx, alice, name, "", "alice"); err != nil || a.RunState.String() != apigen.AgentRunStateStopped.String() || a.CommandID != nil {
 			t.Fatalf("stop %+v %v", a, err)
 		}
 		if len(e.life.adhocStops) != 0 {
 			t.Fatalf("the workspace stopped after %d of 3", i+1)
 		}
 	}
-	a, err := e.svc.StopAdhoc(ctx, alice, "crane", "alice")
+	a, err := e.svc.StopAdhoc(ctx, alice, "crane", "", "alice")
 	if err != nil || a.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusStopped.String() || a.Workspace.LeaseID != nil {
 		t.Fatalf("stop %+v %v", a, err)
 	}
@@ -337,7 +337,7 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 		t.Fatalf("%d starts", n)
 	}
 	first := *a.Workspace.LeaseID
-	if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.daemon.setLive(a.Workspace.ID, false)
@@ -357,6 +357,54 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 	}
 }
 
+// A stop that names a run ends that run or none: not the next one, nor one that only begins (qits-5470).
+func TestAStopIsForItsRun(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+	a := e.runningAdhoc("fox")
+	first := *e.adhocOf("fox").CommandID
+	stop := func(command string) error { return errOf(e.svc.StopAdhoc(ctx, alice, "fox", command, "alice")) }
+	goesOn := func(when string) {
+		t.Helper()
+		if r := refusal(t, stop(first), 409); r.Code != agents.CodeAdhocOtherRun {
+			t.Fatalf("%s: %+v", when, r)
+		}
+		if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || len(e.life.adhocStops) != 1 {
+			t.Fatalf("%s: row %+v, stops %v", when, row, e.life.adhocStops)
+		}
+	}
+	for range 2 { // the second time nothing runs
+		if err := stop(first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.daemon.setLive(a.Workspace.ID, false)
+	e.pass()
+	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	e.idle()
+	goesOn("it starts")
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if c.method == http.MethodPost && strings.HasSuffix(c.path, "agent-worktrees") {
+			return answer(200, `{"commandId":"the-next","sessionId":"s","launched":true}`), nil
+		}
+		return nil, nil
+	})
+	e.claimed(a.Workspace.ID)
+	e.pass()
+	if next := e.adhocOf("fox").CommandID; next == nil || *next != "the-next" {
+		t.Fatalf("the next run: %v", next)
+	}
+	goesOn("it runs")
+	if err := stop("the-next"); err != nil {
+		t.Fatal(err)
+	}
+	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() || len(e.life.adhocStops) != 2 {
+		t.Fatalf("row %+v, stops %v", row, e.life.adhocStops)
+	}
+}
+
 func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
@@ -364,7 +412,7 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 	verbs := map[string]func(leader, ref string) error{
 		"get":    func(l, r string) error { _, err := e.svc.AdhocAgent(ctx, l, r); return err },
 		"start":  func(l, r string) error { _, err := e.svc.StartAdhoc(ctx, l, r, l); return err },
-		"stop":   func(l, r string) error { _, err := e.svc.StopAdhoc(ctx, l, r, l); return err },
+		"stop":   func(l, r string) error { _, err := e.svc.StopAdhoc(ctx, l, r, "", l); return err },
 		"remove": func(l, r string) error { _, err := e.svc.RemoveAdhoc(ctx, l, r, true, l); return err },
 	}
 	work, _ := e.placed("work-1", "do it")
@@ -541,7 +589,7 @@ func TestATurnThatWaitedIsSaidOnTheNextStart(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
 	a := e.runningAdhoc("fox")
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Deliver(ctx, uuid.MustParse(a.AgentID), "the build is green", false, ""); err != nil {
@@ -736,7 +784,7 @@ func TestAnAdhocAgentFollowsTheWorkAssignedToItsName(t *testing.T) {
 		}
 	}
 	// The next start names the only item assigned.
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
@@ -892,7 +940,7 @@ func TestEveryTokenOfAnAdminAgentHasTheRole(t *testing.T) {
 			if e.mintedAdmin(a.AgentID) != admin {
 				t.Error("the start of the harness")
 			}
-			if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "alice"); err != nil {
+			if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			lost()

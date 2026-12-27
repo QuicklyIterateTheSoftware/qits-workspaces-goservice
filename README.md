@@ -604,6 +604,9 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
 - **An old CLI**: create, start and replace refuse a `qits` older than 2026.1226.21308, which would claim
   at qits-system (426 `CLI_TOO_OLD`), by its `User-Agent: qits/<version>`; the older ones send none of
   their own. A build from source (`qits/dev`) counts as new. List, stop and remove work with any CLI.
+- **A stop names its run** (qits-5470): `POST …/{id}/stop?command=<commandId>` stops the agent only while it
+  runs with that command. When it was started again meanwhile, the answer is 409 `ADHOC_OTHER_RUN` and nothing
+  is stopped; when it does not run, 200. An older CLI sends no `command`, and stops whatever runs.
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,

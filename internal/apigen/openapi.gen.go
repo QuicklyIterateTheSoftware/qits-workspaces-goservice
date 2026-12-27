@@ -2834,6 +2834,16 @@ type StopAdhocAgentCall struct{ isStopAdhocAgentCall apicall.Call }
 // ID is the path parameter id. The agent, by its id or its name.
 func (c StopAdhocAgentCall) ID() string { return c.isStopAdhocAgentCall.Text("path", "id") }
 
+// Command is the query parameter command. The run to stop, by its commandId. When the agent
+// runs with another one by now, or starts again, nothing is stopped (409 ADHOC_OTHER_RUN).
+// Without it, whatever runs is stopped.
+func (c StopAdhocAgentCall) Command() string { return c.isStopAdhocAgentCall.Text("query", "command") }
+
+// HasCommand reports whether the call has the parameter command, be it empty.
+func (c StopAdhocAgentCall) HasCommand() bool {
+	return c.isStopAdhocAgentCall.Given("query", "command")
+}
+
 // StopAdhocAgentAnswer is an answer of stopAdhocAgent. Only the functions below make one.
 type StopAdhocAgentAnswer struct{ isStopAdhocAgentAnswer apicall.Answer }
 
@@ -2861,7 +2871,9 @@ func StopAdhocAgent403(body APIError) StopAdhocAgentAnswer {
 // StopAdhocAgent401 answers 401. Not Authorized
 func StopAdhocAgent401() StopAdhocAgentAnswer { return StopAdhocAgentAnswer{apicall.Empty(401)} }
 
-// StopAdhocAgent409 answers 409. It cannot be done now, or the name names several
+// StopAdhocAgent409 answers 409. ADHOC_OTHER_RUN: the run that command names is over, and the
+// agent was started again; nothing is stopped. Else it cannot be done now, or the name names
+// several.
 func StopAdhocAgent409(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(409, body)}
 }

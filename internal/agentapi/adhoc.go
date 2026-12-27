@@ -167,7 +167,7 @@ func (a API) stopAdhocAgent(ctx context.Context, call apigen.StopAdhocAgentCall)
 	if err != nil {
 		return none, err
 	}
-	v, err := a.Service.StopAdhoc(ctx, p, call.ID(), principal(ctx))
+	v, err := a.Service.StopAdhoc(ctx, p, call.ID(), call.Command(), principal(ctx))
 	return apigen.StopAdhocAgent200(v), err
 }
 

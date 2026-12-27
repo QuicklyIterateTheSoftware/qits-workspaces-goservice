@@ -2717,6 +2717,11 @@ paths:
         required: true
         schema:
           type: string
+      - name: command
+        description: "The run to stop, by its commandId. When the agent runs with another one by now, or starts again, nothing is stopped (409 ADHOC_OTHER_RUN). Without it, whatever runs is stopped."
+        in: query
+        schema:
+          type: string
       responses:
         "200":
           description: "The agent is stopped."
@@ -2739,7 +2744,7 @@ paths:
         "401":
           description: Not Authorized
         "409":
-          description: "It cannot be done now, or the name names several"
+          description: "ADHOC_OTHER_RUN: the run that command names is over, and the agent was started again; nothing is stopped. Else it cannot be done now, or the name names several."
           content:
             application/json:
               schema:

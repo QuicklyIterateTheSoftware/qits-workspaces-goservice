@@ -186,7 +186,7 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	for _, a := range []agents.AdhocAgent{fox, owl, crane} {
 		e.says(e.adhocOf(a.AgentID), apigen.AgentActivityStateIdle.String())
 	}
-	if _, err := e.svc.StopAdhoc(ctx, alice, "crane", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, "crane", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	row := fox.Workspace.ID
@@ -458,7 +458,7 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 	e.says(named["owl"], apigen.AgentActivityStateBusy.String())
 	e.notice(row, uuid.MustParse(named["crane"].AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), ptr(true))
 	e.says(named["heron"], apigen.AgentActivityStateBusy.String())
-	if _, err := e.svc.StopAdhoc(ctx, alice, "heron", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, alice, "heron", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	// The mole rests, but its own background work runs.

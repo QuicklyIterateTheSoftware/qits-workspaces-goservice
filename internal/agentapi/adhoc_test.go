@@ -103,6 +103,10 @@ func TestTheAdhocAPIFromCreateToRemove(t *testing.T) {
 		t.Errorf("bob's view: %d %s", code, raw)
 	}
 
+	// It runs, but not with this command (qits-5470).
+	if code, g, raw := s.adhoc("POST", adhocPath+"/red-fox/stop?command=another", alice, ""); code != 409 || g.Code != agents.CodeAdhocOtherRun {
+		t.Fatalf("stop of another run: %d %s", code, raw)
+	}
 	if code, g, raw := s.adhoc("POST", adhocPath+"/red-fox/stop", alice, ""); code != 200 || g.RunState != "STOPPED" {
 		t.Fatalf("stop: %d %s", code, raw)
 	}

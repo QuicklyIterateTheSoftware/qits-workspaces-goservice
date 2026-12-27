@@ -41,6 +41,8 @@ const (
 	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
 	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
+	// CodeAdhocOtherRun: the stop is for a run of the agent that is over, and another one runs.
+	CodeAdhocOtherRun = "ADHOC_OTHER_RUN"
 )
 
 // adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
@@ -498,16 +500,23 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 }
 
 // StopAdhoc stops an agent's harness; its worktree and session stay. The
-// workspace stops with its last running agent.
-func (s *Service) StopAdhoc(ctx context.Context, leader, ref, by string) (AdhocAgent, error) {
+// workspace stops with its last running agent. command names the run that the
+// stop is for, "" any: a stop that comes late does not end the next run (qits-5470).
+func (s *Service) StopAdhoc(ctx context.Context, leader, ref, command, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
 	a, w, err := s.ownAdhoc(ctx, leader, ref)
 	if err != nil {
 		return AdhocAgent{}, err
 	}
-	if _, err := s.stopWhen(ctx, a.ID, by, nil); err != nil {
+	stopped, err := s.stopWhen(ctx, a.ID, by, func(row store.AgentWorktree) bool {
+		return command == "" || row.RunState != apigen.AgentRunStateRunning.String() || row.StartedAt != nil && deref(row.CommandID) == command
+	})
+	if err != nil {
 		return AdhocAgent{}, err
+	}
+	if !stopped {
+		return AdhocAgent{}, conflict(CodeAdhocOtherRun, "The agent "+deref(a.AgentName)+" was started again, and that run goes on: the one this stop is for is over.")
 	}
 	if err := s.endAdhocWhenQuiet(ctx, w.ID, by); err != nil {
 		return AdhocAgent{}, err
