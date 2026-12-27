@@ -124,6 +124,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
+| `QITS_WORKSPACES_WORKERS_ENABLED` | `true` lets workers be created (qits-5421), see "Workers". Default `false`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -599,6 +600,43 @@ as far as the service knows. A message counts as heard only when the agent's ses
   person. With a dialog open it waits for a person.
 - **The alarm**: after `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (5m, `0` turns it off) the agent gets the
   attention `MESSAGE_UNHEARD`, and one ERROR is logged per message.
+
+## Workers (qits-5421)
+
+A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work
+item: it works on what is assigned to its id, in any project. **Off by default**: `QITS_WORKSPACES_WORKERS_ENABLED=true`
+lets workers be created. Turned off again, none is created, and the living ones go on and can be ended.
+
+In all else it is a standing agent (`isStanding`): a workspace of its own, with the ordinary size and placement, its
+session in `/workspace/base`, its Git refs from the items it holds, notices, and one goal for all its items. What
+differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
+workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
+Until qits-5431 its workspace is one of the repository `qits-qits`.
+
+- `POST /workspaces/api/workers` (`prompt`, its first turn) creates one. Refused with `NO_SPACE_AVAILABLE` when the
+  capacity has no room beyond the workers whose container is not up yet.
+- `GET /workspaces/api/workers` lists them with their state and `openItems`, the open claims. A claim stays open at
+  VERIFIED, so the exact number of open items is qits-projects'.
+- `POST /workspaces/api/workers/{id}/end` (`reason`, `force`) ends one. `agents discard` on a worker is the same.
+
+qits-projects decides when there is one more, when one ends, and who gets which item (qits-5422).
+
+The states are in the table `worker` (V0042): STARTED, WORKING once its harness ran, ENDING, ENDED. There is no way
+back from ENDING, and an ended row stays. `tendWorkers` takes each one step on in every scheduler pass:
+
+1. An ending worker gets no more goals, and one turn that has it push everything and write the state of each item on
+   the item: its successor has nothing but the items.
+2. Once it is idle after that, its agent is discarded as any other is, after the check for work that never reached the
+   git host. Leftover work keeps it: it is told once what there is, and `heldBecause` says it.
+3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. Then its workspace is discarded.
+
+A worker that never ran ends without 1 and 2. One that does not answer is ended with `force`: its agent goes at once,
+`leftOver` says what it left as far as its daemon still says it (15s), and its worktrees are not touched; in a filled
+directory they stay on the node for a week.
+
+A harness or container that crashes is started again on its session, and a restart of this service goes on from the
+rows. A workspace that failed before the worker ran there is discarded for another. A lost node ends nothing: end the
+worker by force.
 
 ## Ad-hoc agents (qits-4755)
 
