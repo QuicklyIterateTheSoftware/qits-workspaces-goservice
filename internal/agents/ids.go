@@ -174,19 +174,6 @@ func (s *Service) projectID(ctx context.Context, slug string) (string, error) {
 	return id, err
 }
 
-// knownProjectID is the UUID to write beside the slug of p in a new row (store.KeepAgentProjectID), "" when
-// nobody tells it now: the row does without.
-func (s *Service) knownProjectID(ctx context.Context, p projectRef) string {
-	if p.id != "" {
-		return p.id
-	}
-	id, err := s.projectID(ctx, p.slug)
-	if err != nil {
-		s.log().Info("an agent's row gets no project UUID: it could not be read", "project", p.slug, "error", err)
-	}
-	return id
-}
-
 // projectSlug is the slug of the project with this UUID, "" when qits-projects has none.
 func (s *Service) projectSlug(ctx context.Context, id string) (string, error) {
 	if s.Projects == nil {

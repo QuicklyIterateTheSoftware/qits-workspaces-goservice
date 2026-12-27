@@ -92,15 +92,10 @@ select count(*) from agent_wait
 where agent_id is null and project_agent_subject is null and state = 'OPEN'
   and project_slug = nullif(@project_slug::text, '');
 
--- name: LockDesk :exec
+-- name: LockDeskBySlug :exec
 -- Serialises one project desk's declarations until the transaction ends, so two cannot both pass
 -- the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
--- The version before takes this lock alone where it does not know the slug, so it is taken first where the
--- UUID is known, and LockDeskBySlug after it.
-select pg_advisory_xact_lock(hashtextextended('desk:' || cast(sqlc.arg(project_id) as uuid)::text, 0));
-
--- name: LockDeskBySlug :exec
--- LockDesk by the project's slug, which is always taken.
+-- The version before takes it too, after one by the project's UUID, so the cap holds while both run.
 select pg_advisory_xact_lock(hashtextextended('desk-of:' || @project_slug::text, 0));
 
 -- name: ListWaitsOfProjectAgent :many
@@ -137,7 +132,7 @@ select selection, subject_id, subject_qualified_id from agent_wait
 where state = 'OPEN' and event_name = @event_name::text and selection is not null;
 
 -- name: LockProjectAgent :exec
--- LockDesk for one project agent on one item, and as there LockProjectAgentByItem comes after it.
+-- LockDeskBySlug for one project agent on one item. LockProjectAgentByItem comes after it.
 select pg_advisory_xact_lock(
   hashtextextended('project-agent:' || cast(sqlc.arg(subject) as text) || ':'
     || cast(sqlc.arg(work_id) as uuid)::text, 0));

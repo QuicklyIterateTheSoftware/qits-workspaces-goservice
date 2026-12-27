@@ -336,13 +336,7 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			CreatedAt:         now,
 			QueuedAt:          &now,
 		}
-		projectID := s.knownProjectID(ctx, projectRef{slug: proj.Slug})
-		err = s.tx(ctx, func(q *store.Queries) error {
-			if row, err = q.InsertStandingAgent(ctx, in); err != nil {
-				return err
-			}
-			return q.KeepAgentProjectID(ctx, id, projectID)
-		})
+		row, err = s.q.InsertStandingAgent(ctx, in)
 		if err != nil {
 			if uniqueViolation(err) {
 				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{

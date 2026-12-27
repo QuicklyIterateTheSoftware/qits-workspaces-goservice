@@ -75,11 +75,11 @@ func TestAProjectAgentsWaitsAreHeldWithoutTheItemsUUID(t *testing.T) {
 
 // The item an agent names with its wait, and a declaration for a status of it.
 func TestAnAgentsWaitNamesItsItemWithoutTheUUID(t *testing.T) {
-	e, project, it := memberEnv(t)
+	e, _, it := memberEnv(t)
 	unsaid(e, it, true)
 	e.s.Lifecycles = oneLifecycle{}
 	id := e.agent("w-item")
-	e.exec(`update agent_worktree set project_id = $2, project_slug = 'qits' where id = $1`, id, project.String())
+	e.exec(`update agent_worktree set project_slug = 'qits' where id = $1`, id)
 	held := must(e.s.workOfAgent(e.ctx(), id, it.qid))(t)
 	eq(t, held.QualifiedID, it.qid)
 	var d Declaration

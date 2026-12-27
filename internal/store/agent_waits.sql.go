@@ -772,24 +772,13 @@ func (q *Queries) ListWaitsOfProjectAgent(ctx context.Context, arg ListWaitsOfPr
 	return items, nil
 }
 
-const lockDesk = `-- name: LockDesk :exec
-select pg_advisory_xact_lock(hashtextextended('desk:' || cast($1 as uuid)::text, 0))
-`
-
-// Serialises one project desk's declarations until the transaction ends, so two cannot both pass
-// the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
-// The version before takes this lock alone where it does not know the slug, so it is taken first where the
-// UUID is known, and LockDeskBySlug after it.
-func (q *Queries) LockDesk(ctx context.Context, projectID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockDesk, projectID)
-	return err
-}
-
 const lockDeskBySlug = `-- name: LockDeskBySlug :exec
 select pg_advisory_xact_lock(hashtextextended('desk-of:' || $1::text, 0))
 `
 
-// LockDesk by the project's slug, which is always taken.
+// Serialises one project desk's declarations until the transaction ends, so two cannot both pass
+// the cap. A desk has no row to lock: a transaction-scoped advisory lock keyed on the project.
+// The version before takes it too, after one by the project's UUID, so the cap holds while both run.
 func (q *Queries) LockDeskBySlug(ctx context.Context, projectSlug string) error {
 	_, err := q.db.Exec(ctx, lockDeskBySlug, projectSlug)
 	return err
@@ -996,7 +985,7 @@ type LockProjectAgentParams struct {
 	WorkID  uuid.UUID
 }
 
-// LockDesk for one project agent on one item, and as there LockProjectAgentByItem comes after it.
+// LockDeskBySlug for one project agent on one item. LockProjectAgentByItem comes after it.
 func (q *Queries) LockProjectAgent(ctx context.Context, arg LockProjectAgentParams) error {
 	_, err := q.db.Exec(ctx, lockProjectAgent, arg.Subject, arg.WorkID)
 	return err

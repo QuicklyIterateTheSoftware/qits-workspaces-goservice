@@ -30,7 +30,7 @@ var forms = map[string]string{
 		update workspace set repository_project = 'qits', repository_name = 'invoices'`,
 	"the version after, without UUIDs": `update workspace set repository_id = null, repository_project = 'qits', repository_name = 'invoices';
 		update agent_worktree set repository_id = null, repository_project = 'qits', repository_name = 'invoices',
-			work_id = null, project_id = null, token_entity = null,
+			work_id = null, token_entity = null,
 			token_context = case when token_kind = 'refinement' then token_context end;
 		update standing_agent_claim set entity_id = null`,
 }

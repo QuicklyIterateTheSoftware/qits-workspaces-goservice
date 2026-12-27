@@ -35,7 +35,6 @@ type projects struct {
 	down  bool
 	ids   map[string]string // what is answered for the UUID, in place of the one asked for
 	asked []string
-	slugs []string // the projects asked for
 	// answering, when set, runs before each answer.
 	answering func()
 }
@@ -58,19 +57,6 @@ func (p *projects) WorkItem(_ context.Context, ref string) (agents.WorkItem, boo
 		return agents.WorkItem{ID: id, QualifiedID: q, ProjectSlug: "qits"}, true, nil
 	}
 	return agents.WorkItem{ID: ref, QualifiedID: q, ProjectID: project}, true, nil
-}
-
-func (p *projects) ProjectSlug(_ context.Context, id string) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.slugs = append(p.slugs, id)
-	if p.down || p.fails[id] {
-		return "", errors.New("qits-projects did not answer")
-	}
-	if id == project {
-		return "qits", nil
-	}
-	return "", nil
 }
 
 type env struct {
@@ -119,21 +105,8 @@ func (e *env) agent(work, state string) uuid.UUID {
 func (e *env) session(work, state string) uuid.UUID {
 	e.Helper()
 	id := uuid.New()
-	e.exec(`insert into agent_worktree (id, repository_id, kind, project_id, project_slug, agent_name, surface, token_kind, token_context, token_entity, state, created_at)
-		values ($1, 'r', 'PROJECT', $2, 'qits', $3, 's', 'refinement', '7', $4, $5, now())`, id, project, "room-"+id.String(), work, state)
-	return id
-}
-
-func (e *env) wait(desk, projectAgent, state string) uuid.UUID {
-	e.Helper()
-	id := uuid.New()
-	if desk != "" {
-		e.exec(`insert into agent_wait (id, desk_project_id, label, state, created_at, closed_at) values ($1, $2, 'w', $3::text, now(), case when $3::text <> 'OPEN' then now() end)`,
-			id, desk, state)
-	} else {
-		e.exec(`insert into agent_wait (id, project_agent_subject, project_agent_project_id, work_id, work_qualified_id, label, state, created_at, closed_at)
-			values ($1, 'tok', $2, $3, 'qits-1', 'w', $4::text, now(), case when $4::text <> 'OPEN' then now() end)`, id, projectAgent, item(1), state)
-	}
+	e.exec(`insert into agent_worktree (id, repository_id, kind, project_slug, agent_name, surface, token_kind, token_context, token_entity, state, created_at)
+		values ($1, 'r', 'PROJECT', 'qits', $2, 's', 'refinement', '7', $3, $4, now())`, id, "room-"+id.String(), work, state)
 	return id
 }
 
@@ -172,15 +145,13 @@ func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 	e.p.names[item(1)], e.p.names[item(2)] = "qits-1", "qits-2"
 	active, removed := e.agent(item(1), apigen.AgentStateActive.String()), e.agent(item(1), apigen.AgentStateRemoved.String())
 	lost, session, ended := e.agent(item(9), apigen.AgentStateObsolete.String()), e.session(item(2), apigen.AgentStateActive.String()), e.session(item(3), apigen.AgentStateRemoved.String())
-	desk, held, closed := e.wait(project, "", "OPEN"), e.wait("", project, "OPEN"), e.wait("", project, "MATCHED")
-	strange := e.wait(gone, "", "OPEN")
 	own := uuid.New()
 	e.exec(`insert into agent_wait (id, agent_id, label, created_at, subject_kind, subject_ref) values ($1, $2, 'w', now(), 'WORK_ITEM', $3)`, own, active, item(1))
 	e.exec(`insert into standing_agent_claim (id, agent_id, entity_id, qualified_id, archetype) values ($1, $2, $3, 'qits-1', 'TICKET'), ($4, $2, $5, $5, 'TICKET')`,
 		uuid.New(), session, item(1), uuid.New(), item(2))
 
 	f := e.filler()
-	want := map[string][2]int64{"agent_repository": {3, 0}, "agent_item": {2, 0}, "refinement_item": {1, 0}, "claim_item": {1, 0}, "wait_project": {3, 0}, "wait_subject": {1, 0}}
+	want := map[string][2]int64{"agent_repository": {3, 0}, "agent_item": {2, 0}, "refinement_item": {1, 0}, "claim_item": {1, 0}, "wait_subject": {1, 0}}
 	got := e.count(f)
 	for what, n := range want {
 		if got[what] != n || len(got) != len(want) {
@@ -198,19 +169,15 @@ func TestOldRowsOfEveryKindAreFilled(t *testing.T) {
 	e.want("agent_worktree", "readable_id_unknown_at is not null", lost, "true")
 	e.want("agent_worktree", "token_entity_qualified_id", session, "qits-2")
 	e.want("agent_worktree", "token_entity_qualified_id", ended, "")
-	for _, id := range []uuid.UUID{desk, held, closed} {
-		e.want("agent_wait", "project_slug", id, "qits")
-	}
-	e.want("agent_wait", "project_slug", strange, "")
 	e.want("agent_wait", "project_slug", own, "")
-	if got := e.count(f); got["agent_item"] != [2]int64{1, 1} || got["wait_project"] != [2]int64{1, 1} || got["refinement_item"] != [2]int64{} {
+	if got := e.count(f); got["agent_item"] != [2]int64{1, 1} || got["refinement_item"] != [2]int64{} {
 		t.Errorf("after: %v", got)
 	}
 
 	e.pass(f)
 	e.pass(e.filler())
-	if len(e.p.asked) != 3 || len(e.p.slugs) != 2 {
-		t.Errorf("asked for %v and the projects %v; want three items and two projects", e.p.asked, e.p.slugs)
+	if len(e.p.asked) != 3 {
+		t.Errorf("asked for %v; want three items", e.p.asked)
 	}
 	if n := strings.Count(e.log.String(), "does not know"); n != 1 {
 		t.Errorf("the unknown item was logged %d times:\n%s", n, &e.log)
@@ -261,7 +228,6 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 		e.p.names[item(n)] = "qits-" + strconv.Itoa(n+1)
 		rows = append(rows, e.agent(item(n), apigen.AgentStateActive.String()))
 	}
-	desk := e.wait(project, "", "OPEN")
 	f := e.filler()
 	for range 5 {
 		if e.pass(f) {
@@ -272,11 +238,10 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 	if n := strings.Count(e.log.String(), "\n"); n != 1 || len(e.p.asked) > 15 {
 		t.Errorf("%d questions, and logged:\n%s", len(e.p.asked), &e.log)
 	}
-	if got := e.count(f); got["agent_item"] != [2]int64{10, 0} || got["wait_project"] != [2]int64{1, 0} {
+	if got := e.count(f); got["agent_item"] != [2]int64{10, 0} {
 		t.Errorf("away: %v", got)
 	}
-	other := e.wait(gone, "", "OPEN")
-	e.p.down, e.p.fails[item(0)], e.p.fails[gone] = false, true, true
+	e.p.down, e.p.fails[item(0)] = false, true
 	for range 7 {
 		e.clock = e.clock.Add(time.Minute)
 		e.pass(f)
@@ -285,8 +250,6 @@ func TestQitsProjectsAwayAndBack(t *testing.T) {
 		e.want("agent_worktree", "work_qualified_id", id, "qits-"+strconv.Itoa(n+2))
 	}
 	e.want("agent_worktree", "work_qualified_id", rows[0], "")
-	e.want("agent_wait", "project_slug", desk, "qits")
-	e.want("agent_wait", "project_unknown_at is not null", other, "false") // not told is not unknown
 	if n := strings.Count(e.log.String(), "level=WARN"); n > 1 || !strings.Contains(e.log.String(), "again") {
 		t.Errorf("logged:\n%s", &e.log)
 	}

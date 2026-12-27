@@ -201,7 +201,7 @@ func TestARoomOfAnotherProjectsItemRunsHereOnATokenOfThatProject(t *testing.T) {
 			up, slot := e.wantedUp(wantDesk(), own, room)
 			row := e.row(up[room.Name].AgentID)
 			if row.WorkspaceID == nil || *row.WorkspaceID != slot || row.RunState != apigen.AgentRunStateRunning.String() ||
-				e.projectIDOf(row.ID) != projectID || deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
+				deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
 				t.Errorf("the room reads %+v", row)
 			}
 			want := [][]string{{"refinement", "7", projectID, "qits-9"}, {"refinement", "8", nodesProject, entity}}

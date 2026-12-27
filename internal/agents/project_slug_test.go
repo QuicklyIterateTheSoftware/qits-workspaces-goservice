@@ -106,7 +106,7 @@ func (p *coldProjects) ProjectID(ctx context.Context, slug string) (string, bool
 }
 
 // A process that starts while qits-projects is away knows a project's two ids from the row of its desk or of a
-// named agent: tokens are renewed as before, agents are listed and made, with no UUID in any other column. Without such a row
+// named agent: tokens are renewed as before, agents are listed and made. Without such a row
 // a token with the claim waits for qits-projects, and one without it does not.
 func TestAProcessStartedWhileQitsProjectsIsAwayKnowsTheProject(t *testing.T) {
 	away := httptest.NewServer(http.NotFoundHandler())
@@ -122,7 +122,6 @@ func TestAProcessStartedWhileQitsProjectsIsAwayKnowsTheProject(t *testing.T) {
 			for id := range kinds {
 				first[id], _ = c.renewed(id)
 			}
-			c.exec(`update agent_worktree set project_id = null`)
 			if !desk {
 				c.exec(`update agent_worktree set token_context = 'x' where kind = 'PROJECT' and token_kind <> 'refinement'`)
 			}
@@ -152,25 +151,5 @@ func TestAProcessStartedWhileQitsProjectsIsAwayKnowsTheProject(t *testing.T) {
 				t.Errorf("listed by the slug: %d %v", len(list), err)
 			}
 		})
-	}
-}
-
-// A new agent's row keeps the project's UUID for the version before, and is made without it while nobody tells it.
-func TestAnAgentIsMadeWithoutItsProjectsUUID(t *testing.T) {
-	for _, down := range []bool{false, true} {
-		sp := &standingProjects{fakeProjects: newProjects(),
-			projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
-			repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}}}
-		sp.slugsDown = down
-		e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
-		e.svc.ReconcileStandingAgents(t.Context())
-		e.idle()
-		want := projectID
-		if down {
-			want = ""
-		}
-		if a := e.onlyStanding(); deref(a.ProjectSlug) != "qits" || e.projectIDOf(a.ID) != want {
-			t.Errorf("down %v: of %q with the UUID %q", down, deref(a.ProjectSlug), e.projectIDOf(a.ID))
-		}
 	}
 }

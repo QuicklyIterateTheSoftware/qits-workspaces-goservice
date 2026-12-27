@@ -4,6 +4,7 @@ package waits
 // outbox of their DeskWaitClosed (qits-1867).
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -25,7 +26,6 @@ func TestADeskDeclaresListsAndCancelsItsWaits(t *testing.T) {
 	w := must(e.s.CreateForDesk(e.ctx(), of(project), deskRun(t, "1"), "tok-desk"))(t)
 	eq(t, w.State, apigen.AgentWaitStateOpen.String())
 	eq(t, deref(w.ProjectSlug), of(project).slug)
-	eq(t, e.projectIDs(w.ID), [2]string{project.String(), ""}, "for the version before")
 	if w.AgentID != nil {
 		t.Fatal("a desk wait has no agent")
 	}
@@ -203,9 +203,8 @@ func jsonOf(t *testing.T, v any) string {
 	return string(b)
 }
 
-// Each of the two locks holds a declaration back: the UUID's, which the version before takes alone, and
-// the readable one.
-func TestADeclarationTakesBothLocksOfItsHolder(t *testing.T) {
+// Each lock of its holder holds a declaration back.
+func TestADeclarationTakesTheLocksOfItsHolder(t *testing.T) {
 	project, it := uuid.New(), newItem("9")
 	desk := func(e *env) error {
 		_, err := e.s.CreateForDesk(e.ctx(), inQits(project), deskRun(t, "1"), "")
@@ -216,8 +215,7 @@ func TestADeclarationTakesBothLocksOfItsHolder(t *testing.T) {
 		declare func(*env) error
 		lock    func(*env, *store.Queries) error
 	}{
-		"a desk by the UUID": {desk, func(e *env, q *store.Queries) error { return q.LockDesk(e.ctx(), project) }},
-		"a desk by the slug": {desk, func(e *env, q *store.Queries) error { return q.LockDeskBySlug(e.ctx(), "qits") }},
+		"a desk": {desk, func(e *env, q *store.Queries) error { return q.LockDeskBySlug(e.ctx(), "qits") }},
 		"an agent by the UUID": {agent, func(e *env, q *store.Queries) error {
 			return q.LockProjectAgent(e.ctx(), store.LockProjectAgentParams{Subject: paSubject, WorkID: it.id})
 		}},
@@ -254,4 +252,39 @@ func TestADeclarationTakesBothLocksOfItsHolder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The version before runs beside this one: it takes a lock by the project's UUID and then the one by the slug,
+// this one that alone. No desk gets more waits than it may have.
+func TestADesksCapHoldsBesideTheVersionBefore(t *testing.T) {
+	e := newEnv(t)
+	project := inQits(uuid.New())
+	for range MaxOpen - 1 {
+		must(e.s.CreateForDesk(e.ctx(), project, deskRun(t, "1"), ""))(t)
+	}
+	tx, err := e.db.Begin(e.ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	for _, sql := range []string{
+		`select pg_advisory_xact_lock(hashtextextended('desk:' || '` + project.id.String() + `', 0))`,
+		`select pg_advisory_xact_lock(hashtextextended('desk-of:' || 'qits', 0))`,
+		`insert into agent_wait (id, project_slug, label, created_at) values (gen_random_uuid(), 'qits', 'the last', now())`,
+	} {
+		if _, err := tx.Exec(e.ctx(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { _, err := e.s.CreateForDesk(e.ctx(), project, deskRun(t, "2"), ""); done <- err }()
+	select {
+	case err := <-done:
+		t.Errorf("did not wait for the version before: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(e.ctx()); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, status(<-done), 409)
 }

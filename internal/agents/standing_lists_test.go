@@ -177,14 +177,13 @@ func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
 	}{
 		"away":                                 {"qits", declared, true, known},
 		"unknown to qits-projects by its UUID": {"qits", declared, false, nil},
-		"there, the row without a slug":        {nil, declared, false, known},
 		"not declared, away, without a slug":   {nil, undeclared, true, known},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, sp, svc := start(t)
 			svc.ReconcileStandingAgents(t.Context())
 			dev := e.onlyStanding()
-			if e.projectIDOf(dev.ID) != projectID || deref(dev.ProjectSlug) != "qits" || dev.CommissionedTokenID == nil {
+			if deref(dev.ProjectSlug) != "qits" || dev.CommissionedTokenID == nil {
 				t.Fatalf("the agent: %+v", dev)
 			}
 			e.exec(`update agent_worktree set project_slug = $2 where id = $1`, dev.ID, c.slug)
@@ -215,7 +214,7 @@ func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
 		for _, down := range []bool{true, false} {
 			set(sp, declared, down, nil)
 			svc.ReconcileStandingAgents(t.Context())
-			if dev := e.onlyStanding(); e.projectIDOf(dev.ID) != "" || len(e.tokens.projects) != 0 {
+			if dev := e.onlyStanding(); len(e.tokens.projects) != 0 {
 				t.Fatalf("without its project's UUID: %+v, tokens %q", dev, e.tokens.projects)
 			}
 		}

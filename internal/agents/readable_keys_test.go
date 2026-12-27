@@ -29,7 +29,7 @@ func (e *env) exec(sql string, args ...any) {
 // rows are every agent's row, as text, without what a pass touches by itself.
 func (e *env) rows() []string {
 	e.t.Helper()
-	r, err := e.db.Query(context.Background(), `select concat_ws('|', id, kind, state, run_state, work_id, project_id, project_slug, agent_name, token_kind,
+	r, err := e.db.Query(context.Background(), `select concat_ws('|', id, kind, state, run_state, work_id, project_slug, agent_name, token_kind,
 		token_context, token_entity, commissioned_token_id, command_id, session_id, workspace_id, started_at) from agent_worktree order by id`)
 	if err != nil {
 		e.t.Fatal(err)
@@ -55,9 +55,8 @@ func TestNoStatementOfTheSameAgentsStartsOneAgain(t *testing.T) {
 		return []agents.ProjectAgent{session, delivery, named, room}
 	}
 	for name, lost := range map[string]string{
-		"the rows of the version before":  "",
-		"rows without a readable id":      `update agent_worktree set token_entity_qualified_id = null`,
-		"rows without the project's UUID": `update agent_worktree set project_id = null, token_entity_qualified_id = null`,
+		"the rows of the version before": "",
+		"rows without a readable id":     `update agent_worktree set token_entity_qualified_id = null`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -126,71 +125,50 @@ func TestAStatementWithAnotherProjectsSlugIsRefused(t *testing.T) {
 	}
 }
 
-// A standing agent is the declared one by its project's slug, with the project's UUID in its row or without:
-// neither it nor a claim in either form is new, retired or released.
+// A standing agent is the declared one by its project's slug: neither it nor a claim in either form is new, retired or released.
 func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
-	for name, id := range map[string]any{"with the UUID": projectID, "without it": nil} {
-		t.Run(name, func(t *testing.T) {
-			sp := &standingProjects{fakeProjects: newProjects(),
-				projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
-				repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}},
-				assigned: map[string][]agents.WorkItem{"qits:developer": {
-					{ID: eventItem, QualifiedID: "qits-100", Status: "IMPLEMENTING", Archetype: "TICKET"},
-					{ID: eventNeed, QualifiedID: "qits-50", Status: "IMPLEMENTING", Archetype: "TICKET"}}}}
-			e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
-			dev := e.onlyStandingOr(func() store.AgentWorktree { return e.developer() })
-			e.exec(`update agent_worktree set project_id = $2 where id = $1`, dev.ID, id)
-			e.svc.ReconcileStandingAgents(t.Context())
-			e.idle()
-			token := deref(e.row(dev.ID.String()).CommissionedTokenID)
-			claims := func() (out []string) {
-				open, err := e.q.ListOpenStandingClaimsByAgent(t.Context(), dev.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, c := range open {
-					out = append(out, c.ID.String())
-				}
-				slices.Sort(out)
-				return out
-			}
-			before := claims()
-			if len(before) != 2 {
-				t.Fatalf("%d claims", len(before))
-			}
-			e.exec(`update standing_agent_claim set qualified_id = entity_id where entity_id = $1`, eventNeed) // made without one
-			e.svc.ReconcileStandingAgents(t.Context())
-			e.idle()
-			if a := e.onlyStanding(); a.ID != dev.ID || deref(a.CommissionedTokenID) != token || token == "" || deref(a.ProjectSlug) != "qits" {
-				t.Errorf("the agent is %s with token %q, slug %q; was %s with %q", a.ID, deref(a.CommissionedTokenID), deref(a.ProjectSlug), dev.ID, token)
-			}
-			if after := claims(); !slices.Equal(before, after) {
-				t.Errorf("the claims are %v, were %v", after, before)
-			}
-			// Closed at qits-projects, both are released; the other is not touched when only one is.
-			sp.mu.Lock()
-			sp.assigned["qits:developer"][1].Status = "DONE"
-			sp.mu.Unlock()
-			e.svc.ReconcileStandingAgents(t.Context())
-			if got := e.held(dev.ID); !slices.Equal(got, []string{eventItem}) {
-				t.Errorf("held are %v", got)
-			}
-		})
-	}
-}
-
-// A standing agent whose row names no project is nobody's to retire, and no second one is made beside it.
-func TestAStandingAgentWithoutASlugIsKept(t *testing.T) {
 	sp := &standingProjects{fakeProjects: newProjects(),
 		projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
-		repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}}}
+		repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}},
+		assigned: map[string][]agents.WorkItem{"qits:developer": {
+			{ID: eventItem, QualifiedID: "qits-100", Status: "IMPLEMENTING", Archetype: "TICKET"},
+			{ID: eventNeed, QualifiedID: "qits-50", Status: "IMPLEMENTING", Archetype: "TICKET"}}}}
 	e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
 	dev := e.onlyStandingOr(func() store.AgentWorktree { return e.developer() })
-	e.exec(`update agent_worktree set project_slug = null, project_id = $2 where id = $1`, dev.ID, projectID)
 	e.svc.ReconcileStandingAgents(t.Context())
 	e.idle()
-	if a := e.onlyStanding(); a.ID != dev.ID || a.State != apigen.AgentStateActive.String() {
-		t.Errorf("the agent is %s %s, was %s", a.ID, a.State, dev.ID)
+	token := deref(e.row(dev.ID.String()).CommissionedTokenID)
+	claims := func() (out []string) {
+		open, err := e.q.ListOpenStandingClaimsByAgent(t.Context(), dev.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range open {
+			out = append(out, c.ID.String())
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := claims()
+	if len(before) != 2 {
+		t.Fatalf("%d claims", len(before))
+	}
+	e.exec(`update standing_agent_claim set qualified_id = entity_id where entity_id = $1`, eventNeed) // made without one
+	e.svc.ReconcileStandingAgents(t.Context())
+	e.idle()
+	if a := e.onlyStanding(); a.ID != dev.ID || deref(a.CommissionedTokenID) != token || token == "" || deref(a.ProjectSlug) != "qits" {
+		t.Errorf("the agent is %s with token %q, slug %q; was %s with %q", a.ID, deref(a.CommissionedTokenID), deref(a.ProjectSlug), dev.ID, token)
+	}
+	if after := claims(); !slices.Equal(before, after) {
+		t.Errorf("the claims are %v, were %v", after, before)
+	}
+	// Closed at qits-projects, both are released; the other is not touched when only one is.
+	sp.mu.Lock()
+	sp.assigned["qits:developer"][1].Status = "DONE"
+	sp.mu.Unlock()
+	e.svc.ReconcileStandingAgents(t.Context())
+	if got := e.held(dev.ID); !slices.Equal(got, []string{eventItem}) {
+		t.Errorf("held are %v", got)
 	}
 }
 

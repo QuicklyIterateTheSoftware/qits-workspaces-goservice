@@ -481,16 +481,6 @@ func (e *env) wait(id uuid.UUID) store.AgentWait {
 	return w
 }
 
-// projectIDs are the UUIDs the wait's row keeps: of its desk's and of its project agent's project.
-func (e *env) projectIDs(id uuid.UUID) (ids [2]string) {
-	e.t.Helper()
-	if err := e.db.QueryRow(e.ctx(), `select coalesce(desk_project_id::text, ''), coalesce(project_agent_project_id::text, '')
-		from agent_wait where id = $1`, id).Scan(&ids[0], &ids[1]); err != nil {
-		e.t.Fatal(err)
-	}
-	return ids
-}
-
 func (e *env) exec(sql string, args ...any) {
 	e.t.Helper()
 	if _, err := e.db.Exec(e.ctx(), sql, args...); err != nil {
