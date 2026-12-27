@@ -358,8 +358,18 @@ is unchanged and stays the default.
   A row placed on leases (every row from before V0031) stays there until it ends or its container is
   deleted; a row placed on a node stays there whatever the list says, until its placement is given up.
   An ad-hoc workspace is never placed on a node, and its lease is kept here ("Ad-hoc agents").
+- **The registry login** (qits-5487, `internal/lifecycle/imagelogin.go`). A node that does not have the image pulls
+  it with the login of the request, so each request has one: the preparation, the filling, the cleaning of ended
+  directories and the workspace. It is a token of its own for each, commissioned at qits-idp with the kind
+  `image-pull` and the subject `tok-image-pull-…`. qits-idp gives that kind no role, so it can pull, as every valid
+  token can, and not push. It lasts 30 minutes; that of a preparation, a filling or a cleaning is deleted when its
+  container has ended, and the commission reconcile deletes the others. It is in no log, table, event or answer.
+  When none can be had within 5 seconds the request goes without, with a WARN: the node may have the image.
+  nodes-control keeps the login, sealed for the node, and uses it again when it starts a container by the old
+  request (`gone`, or a node that was away). When the image is gone by then too, that pull is refused; the row then
+  waits, and a new request with a new login follows by itself. After a reboot the same container starts, without a pull.
 - **Start.** Before each start a preparation container runs on the node (the workspace image, uid 1000,
-  `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT`): it makes the session files and directories
+  `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT` once the node has the image, 9 minutes with its pull): it makes the session files and directories
   in the project's session volume and the first-run keys of the credential volume, as the runner's
   helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
   container is requested, pinned to the node: the same image, user and environment as a lease's spec,

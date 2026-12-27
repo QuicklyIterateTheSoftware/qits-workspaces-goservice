@@ -32,6 +32,9 @@ func nodesOf(base string, op contracts.Operation) *nodescontrol.Client {
 	return nodescontrol.New(base, stateBearer(op.Params["authorization"]))
 }
 
+// pullLogin is what each request pulls its image with (qits-5487).
+var pullLogin = &nodescontrol.RegistryLogin{Username: "token", Password: "qits_tok_contract"}
+
 // workspaceRequest is a workspace container's request as the lifecycle makes it (containerRequest in
 // internal/lifecycle/nodes.go), pinned to node unless it is "": the provider's states answer by the
 // container, and only the shape is this service's promise. 2048 MiB, as the states record, so a node
@@ -39,7 +42,7 @@ func nodesOf(base string, op contracts.Operation) *nodescontrol.Client {
 func workspaceRequest(node string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: lifecycle.Consumer, Reference: "ws-1", MemoryMb: 2048, Node: node,
-		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", User: "1000",
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, User: "1000",
 		Environment: map[string]string{"CLAUDE_CONFIG_DIR": "/claude-home/.claude", "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"},
 		Secrets:     map[string]string{"QITS_TOKEN": "qits_tok_contract"},
 		Restart:     &nodescontrol.Restart{Policy: "no"}, Init: true, SharedMemoryMb: 1024,
@@ -58,7 +61,7 @@ func workspaceRequest(node string) nodescontrol.Request {
 func prepareRequest(node string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: lifecycle.Consumer, Reference: "ws-1 preparation", MemoryMb: 512, Node: node,
-		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", Entrypoint: []string{"bash"},
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, Entrypoint: []string{"bash"},
 		Command: []string{"-c", "set -u", "qits-prepare", ".claude/projects"}, User: "1000",
 		Environment: map[string]string{"HOME": "/claude-home", "CLAUDE_CONFIG_DIR": "/claude-home/.claude"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
@@ -80,7 +83,7 @@ func inDirectory(r nodescontrol.Request, source string) nodescontrol.Request {
 func directoriesRequest(reference string, args ...string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: lifecycle.Consumer, Reference: reference, MemoryMb: 1024,
-		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", Entrypoint: []string{"bash"},
+		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, Entrypoint: []string{"bash"},
 		Command: append([]string{"-c", "set -u"}, args...), User: "0", Environment: map[string]string{"HOME": "/root"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
 		Directories: []nodescontrol.Directory{{Source: "/srv/qits", Path: "/srv/qits"}},

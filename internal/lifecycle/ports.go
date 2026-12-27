@@ -93,6 +93,9 @@ type Tokens interface {
 	// Commission mints the token of row rowID's next container, claiming
 	// projectID and workspace where they are not empty.
 	Commission(ctx context.Context, rowID int64, projectID, workspace string) (Token, error)
+	// CommissionImagePull mints a token that can do nothing but pull images, for the container request
+	// reference. It ends by itself after imagePullLife.
+	CommissionImagePull(ctx context.Context, reference string) (Token, error)
 	// Delete deletes a token. An unknown token is no failure; any other
 	// failure is logged, and the commission reconcile deletes it later.
 	Delete(ctx context.Context, tokenID string)

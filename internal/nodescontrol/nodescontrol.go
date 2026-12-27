@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -116,14 +117,29 @@ type Restart struct {
 	Policy string `json:"policy"`
 }
 
+// RegistryLogin is what a node pulls the image with (ContainerRegistryLogin). It is as secret as Secrets,
+// and prints as ***.
+type RegistryLogin struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// Format is for every verb of fmt.
+func (RegistryLogin) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "***") }
+
+// LogValue is for slog, whose JSON would else have the fields.
+func (RegistryLogin) LogValue() slog.Value { return slog.StringValue("***") }
+
 // Request is what a container is to be (ContainerRequest). Only the fields
 // this service sends are here.
 type Request struct {
-	Consumer       string            `json:"consumer"`
-	Reference      string            `json:"reference,omitempty"`
-	MemoryMb       int               `json:"memoryMb"`
-	Node           string            `json:"node,omitempty"`
-	Image          string            `json:"image"`
+	Consumer  string `json:"consumer"`
+	Reference string `json:"reference,omitempty"`
+	MemoryMb  int    `json:"memoryMb"`
+	Node      string `json:"node,omitempty"`
+	Image     string `json:"image"`
+	// RegistryLogin alone makes no other request: a container that runs stays.
+	RegistryLogin  *RegistryLogin    `json:"registryLogin,omitempty"`
 	Entrypoint     []string          `json:"entrypoint,omitempty"`
 	Command        []string          `json:"command,omitempty"`
 	User           string            `json:"user,omitempty"`

@@ -372,6 +372,7 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 			s.log().Warn("could not give a container up; the container watch will", "container", id, "reference", req.Reference, "error", err)
 		}
 	}()
+	defer s.withImageLogin(ctx, &req)()
 	if _, _, err := s.Containers.PutContainer(ctx, id, req); err != nil {
 		return nil, "", err
 	}

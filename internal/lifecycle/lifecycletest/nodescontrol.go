@@ -65,6 +65,11 @@ type NodesControl struct {
 	FillsLong  bool
 	Unfillable map[string]bool
 	CleanExit  int
+	// ImageMissing: no node has the image, so a container starts only with a registry login that Pulls takes.
+	ImageMissing bool
+	Pulls        func(login nodescontrol.RegistryLogin) bool
+	// PullsFor is how many reads show a preparation container pulling before it ends.
+	PullsFor int
 	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
 	// fake's lock: a test holds starts there until they have all come.
 	BeforePrepare func()
@@ -104,7 +109,14 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("PUT /nodes/api/containers/{id}", n.put)
 	mux.HandleFunc("GET /nodes/api/containers", n.list)
 	mux.HandleFunc("GET /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
-		n.with(w, r, func(c *fakeContainer) { answer(w, 200, c.c) })
+		n.with(w, r, func(c *fakeContainer) {
+			seen := c.c
+			if n.PullsFor > 0 && strings.HasSuffix(c.req.Reference, " preparation") {
+				n.PullsFor--
+				seen.State, seen.ExitCode = nodescontrol.StatePulling, nil
+			}
+			answer(w, 200, seen)
+		})
 	})
 	mux.HandleFunc("POST /nodes/api/containers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
@@ -118,6 +130,7 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			}
 			c.c.Generation++
 			c.c.Wanted, c.c.State = "running", nodescontrol.StateRunning
+			n.pull(c)
 			answer(w, 200, c.c)
 		})
 	})
@@ -231,13 +244,17 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if c, ok := n.containers[id]; ok {
-		same, _ := json.Marshal(req)
-		before, _ := json.Marshal(c.req)
+		// A new login alone is no other request.
+		old, now := c.req, req
+		old.RegistryLogin, now.RegistryLogin = nil, nil
+		same, _ := json.Marshal(now)
+		before, _ := json.Marshal(old)
 		if string(same) != string(before) || c.c.Wanted != "running" {
 			c.c.Generation++
 		}
 		c.req = req
-		c.c.Wanted, c.c.State, c.c.ExitCode = "running", state, exit
+		c.c.Wanted, c.c.State, c.c.ExitCode, c.c.Problem, c.c.RequestedAt = "running", state, exit, why, time.Now().UTC()
+		n.pull(c)
 		answer(w, 200, c.c)
 		return
 	}
@@ -245,9 +262,19 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	c := &fakeContainer{req: req, c: nodescontrol.Container{ID: id, Consumer: req.Consumer, Reference: &ref,
 		Node: nodescontrol.NodeRef{ID: nodeID, Target: node}, MemoryMb: req.MemoryMb, Generation: 1, Wanted: "running",
 		State: state, ExitCode: exit, Problem: why, StateSince: now, RequestedAt: now}}
+	n.pull(c)
 	n.containers[id] = c
 	n.order = append(n.order, id)
 	answer(w, 201, c.c)
+}
+
+// pull fails the container when no node has the image and its login does not open the registry.
+func (n *NodesControl) pull(c *fakeContainer) {
+	if !n.ImageMissing || c.req.RegistryLogin != nil && n.Pulls(*c.req.RegistryLogin) {
+		return
+	}
+	why := "the image " + c.req.Image + " could not be pulled: unauthorized: client credentials required"
+	c.c.State, c.c.ExitCode, c.c.Problem = nodescontrol.StateFailed, nil, &why
 }
 
 func (n *NodesControl) list(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@ import (
 //
 //	running    the row runs (after its daemon dialed home, for a start of this process)
 //	exited     STOPPED, as a lease's EXITED; stopped too. By itself before the row ran: FAILED (beforeItRan)
-//	failed     FAILED, with nodes-control's problem
+//	failed     FAILED, with nodes-control's problem; started anew when only its registry login had ended
 //	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED
 //	node-away  left alone, the row says "node away"
 //
@@ -160,6 +160,11 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 		if isLive {
 			a.token = clearToken(&row)
 			clearRecreate(&row)
+			if s.pulledTooLate(c) {
+				s.setWaiting(&row, nil, waitingText+": node "+c.Node.Target+" does not have the image any more, and the registry login of the container had ended")
+				a.follow = followStopped
+				break
+			}
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
 			row.RuntimeError = truncated(cmp.Or(deref(c.Problem), "nodes-control could not start the container"))
 			a.follow = followFailed
@@ -252,9 +257,14 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 		why := "the container stopped"
 		if c.State == nodescontrol.StateExited {
 			why = exitedText(c.ExitCode)
+		} else if c.State == nodescontrol.StateFailed {
+			why = "the node does not have its image any more; it is started again"
 		}
 		s.abandonStart(row.ID, upperFirst(why)+".", true)
 		s.containerStopped(ctx, row.ID, row.Repository().Key(), "", why)
+		if waitsToStart(row) {
+			s.wakeWaiting()
+		}
 	case followFailed:
 		s.announceFailed(ctx, row)
 		s.abandonStart(row.ID, deref(row.RuntimeError), true)
