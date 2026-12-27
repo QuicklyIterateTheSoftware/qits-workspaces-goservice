@@ -671,7 +671,41 @@ components:
           $ref: "#/components/schemas/ProjectAgentToken"
         sessionId:
           type: string
-          description: The session a new agent resumes. A known agent keeps its own
+          description: "The session a new agent resumes. A known agent keeps its own, and one that was ended by `endSession` is never resumed"
+        endSession:
+          $ref: "#/components/schemas/EndSession"
+    EndSession:
+      type: object
+      description: "Asks for a new, empty conversation of the agent: this session ends at a safe moment, and the same agent starts again without one. State it again until it is done; left out, a request that was not carried out is withdrawn. For an agent that has another session, or none, there is nothing to do"
+      required:
+      - sessionId
+      - askedAt
+      properties:
+        sessionId:
+          type: string
+          description: The session to end
+        askedAt:
+          # An agent with another value is skipped, not the whole body refused.
+          x-qits-raw: true
+          type: string
+          format: date-time
+          description: "When it was asked for first. From 3 hours after it on, the first idle moment is taken; before, the agent must have been idle for 5 minutes"
+    EndSessionWait:
+      type: string
+      description: "Why a session that shall end has not ended yet: a turn, background work, an open dialog, a half-typed prompt, a message the agent has not taken, idle for less than 5 minutes, the harness starts, the agent is not running, the daemon runs another session, a key or a command is on its way to the prompt, the daemon does not answer, the daemon is too old for it"
+      enum:
+      - WORKING
+      - BACKGROUND_WORK
+      - DIALOG
+      - DRAFT
+      - UNHEARD_MESSAGE
+      - NOT_QUIET_YET
+      - STARTING
+      - NOT_RUNNING
+      - OTHER_SESSION
+      - LINE_BUSY
+      - DAEMON_UNREACHABLE
+      - DAEMON_TOO_OLD
     ProjectAgents:
       type: object
       required:
@@ -695,7 +729,7 @@ components:
     ProjectAgentView:
       type: object
       required: [agentId, name, surface, runState, sessionId, commandId, tokenSubject,
-        workspaceRowId, activity, waitingSince, messageUnheard, startRefusal]
+        workspaceRowId, activity, waitingSince, messageUnheard, startRefusal, endSessionWaitsFor]
       properties:
         agentId:
           type: string
@@ -728,6 +762,11 @@ components:
           description: Its session has not taken everything it was told yet
         startRefusal:
           type: [string, "null"]
+        endSessionWaitsFor:
+          description: "What the session that `endSession` names still waits for; null when nothing is asked for, or it is done"
+          oneOf:
+          - $ref: "#/components/schemas/EndSessionWait"
+          - type: "null"
     ProjectAgentAnswer:
       type: object
       required: [agentId, sessionId, text, at]
@@ -6298,7 +6337,7 @@ paths:
         - qits:system
     put:
       summary: "State every project agent a project wants"
-      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace. The work item of a refinement session may be of any project, which its token then names. An agent of the body that cannot be applied (a wrong name, state or token, a name given twice, a work item that is not there or cannot be looked up now) is skipped and logged, and the others are applied: a known agent of that name stays exactly as it is, and a new one is missing from the answer."
+      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace. The work item of a refinement session may be of any project, which its token then names. An agent of the body that cannot be applied (a wrong name, state or token, a name given twice, a work item that is not there or cannot be looked up now) is skipped and logged, and the others are applied: a known agent of that name stays exactly as it is, and a new one is missing from the answer. With `endSession` an agent gets a new, empty conversation; it stays the same agent, with its token, its waits, its memory and what it still has to hear (qits-5513)."
       operationId: putProjectAgents
       parameters:
       - name: projectId

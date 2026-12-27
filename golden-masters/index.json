@@ -4542,6 +4542,76 @@
       ]
     },
     {
+      "name": "a project with a running desk whose session shall end",
+      "slug": "a-project-with-a-running-desk-whose-session-shall-end",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-00000000000e",
+        "repositoryId": "00000000-0000-4000-8000-000000000013"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putProjectAgents",
+          "method": "PUT",
+          "path": "/workspaces/api/projects/{projectId}/agents",
+          "body": {
+            "projectSlug": "contract-qits",
+            "repositoryId": "{repositoryId}",
+            "agents": [
+              {
+                "name": "desk",
+                "surface": "project.work",
+                "state": "RUNNING",
+                "token": {
+                  "kind": "desk-delivery",
+                  "context": "{projectId}"
+                },
+                "endSession": {
+                  "sessionId": "00000000-0000-4000-8000-0000000000d1",
+                  "askedAt": "2026-01-01T00:00:00Z"
+                }
+              }
+            ]
+          },
+          "status": 200,
+          "file": "a-project-with-a-running-desk-whose-session-shall-end/putProjectAgents.json",
+          "frozen": {
+            "ids": [
+              "$[*].agentId",
+              "$[*].sessionId",
+              "$[*].commandId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [
+              "$[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listProjectAgents",
+          "method": "GET",
+          "path": "/workspaces/api/projects/{projectId}/agents",
+          "status": 200,
+          "file": "a-project-with-a-running-desk-whose-session-shall-end/listProjectAgents.json",
+          "frozen": {
+            "ids": [
+              "$[*].agentId",
+              "$[*].sessionId",
+              "$[*].commandId"
+            ],
+            "instants": [],
+            "strings": [],
+            "numbers": [
+              "$[*].workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a workspace slot on a target qits-system has named",
       "slug": "a-workspace-slot-on-a-target-qits-system-has-named",
       "params": {

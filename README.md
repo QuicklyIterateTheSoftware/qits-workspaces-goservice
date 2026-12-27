@@ -830,6 +830,22 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   `project` the item's, by the slug in the qualified id (`Service.tokenProject`); while that project cannot
   be told no token is minted, and the next start tries again. A token without that claim does not wait for it.
   A token that is held stays.
+- **A new conversation** (qits-5513, `internal/agents/new_session.go`). With `endSession` (`sessionId`, `askedAt`) the
+  statement asks to end that session of an agent; it is stated again until it is done, and left out it is withdrawn.
+  - *The same agent goes on without a session*: its row, id, token, waits, memory, volume and what it still has to hear
+    (`pending_text`) stay, and so does the transcript of the ended session. The start says `newSession: true`, so
+    the daemon falls back to no session it remembers. From then on the new session is resumed as any other.
+  - *When*: the scheduler, between `renewProjects` and the starts. The agent runs, has no turn, no background work however
+    long that runs, no open dialog and nothing to hear, and has been idle for 5 minutes. From 3 hours after `askedAt` on
+    the first idle moment will do. Then the daemon looks last (`POST agent-worktrees/{agentId}/yield-idle`): it alone sees
+    a half-typed prompt, and it stops the harness in the same step or changes nothing.
+  - *What it waits for* is `endSessionWaitsFor` in the answer; null when nothing is asked for, or it is done. Only the
+    process that holds the daemon's connection acts; another one answers `DAEMON_UNREACHABLE`. While the harness
+    is stopped `commandId` is null.
+  - *After a crash* before the row is written the session is resumed, and the request still stands.
+  - *The ended session does not come back* (`agent_worktree.ended_session_id`): a late frame of it is ignored, a start that
+    answers it is not recorded, the harness is stopped again before the new session begins, and a new agent does not
+    resume it. So `/resume` of it in the agent's terminal is not recorded either.
 - **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
   reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
   cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every

@@ -252,6 +252,12 @@ type Service struct {
 	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
+	// changingSession are the agents whose harness is stopped now for a new session (new_session.go).
+	changingSession map[uuid.UUID]bool
+	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
+	sessionEndHeld map[uuid.UUID]heldSessionEnd
+	// endedSessions are the sessions this process ended last.
+	endedSessions map[uuid.UUID]string
 }
 
 type backoff struct {
@@ -339,6 +345,9 @@ func New(s *Service) *Service {
 	s.checking = map[uuid.UUID]bool{}
 	s.leaving = map[uuid.UUID]time.Time{}
 	s.cameUp = map[int64]bool{}
+	s.changingSession = map[uuid.UUID]bool{}
+	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
+	s.endedSessions = map[uuid.UUID]string{}
 	return s
 }
 
