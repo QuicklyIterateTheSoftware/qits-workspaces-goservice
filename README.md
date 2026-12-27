@@ -649,6 +649,17 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
   `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes
   its new facts on. The row keeps none of them, so the item stays no item of the agent's.
+- **The statement of a project's agents** (`PUT /projects/{projectId}/agents`, qits-4851,
+  `internal/agents/project_wanted.go`) is the whole list: an agent it leaves out is removed, and an empty
+  one stops the workspace. The refinement sessions of every project run in one workspace (qits-5404), so a
+  session's item may be of any project. Its row names the workspace's project, and its token's claim
+  `project` the item's, by the slug in the qualified id (`Service.tokenProject`); while that project cannot
+  be told no token is minted, and the next start tries again. A token that is held stays.
+- **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
+  reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
+  cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every
+  entry was skipped. Only what is wrong with the statement itself (`projectSlug`, the repository) refuses
+  it, and an outage of the database is an error.
 - **An item that moves away** (qits-5035) gives its previous holder a turn, once: `(<who> has assigned
   <item> to <holder>: stop working on it, and say on the item what you have not pushed)`, or `(<who> has
   unassigned <item> from you: …)`. That goes for standing and ad-hoc agents and for the agent that was
@@ -736,9 +747,11 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   `qits:agent`, no desk role, and a `context_kind` of `workspace`, `workspace-admin`, `project-agent`,
   `named-agent`, `refinement` or `desk-session`. Everybody else, an agent and the desk, reads only those
   of its token's `project`, else 403. An
-  agent's project is the one its row names (`project_id`), else its repository's. Any other token without a
+  agent's project is that of its item for a refinement session (qits-5404), else the one its row names
+  (`project_id`), else its repository's. Any other token without a
   project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
-  workspace's repository, then leave out an agent of another project. The platform's delivery desk
+  workspace's repository, then leave out an agent of another project; of another project's workspace they
+  show a caller the refinement sessions of its own project's items. The platform's delivery desk
   reads those of every project (qits-5058).
 - **The transcript store** is on the service's volume: `<root>/<agentId>/<sessionId>.jsonl` and
   `<root>/<agentId>/<sessionId>/subagents/agent-<id>.jsonl`. A daemon's `TranscriptChunk` is

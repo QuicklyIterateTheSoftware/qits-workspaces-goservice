@@ -2,7 +2,9 @@ package agents_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -152,28 +154,306 @@ func TestAProjectAgentIsTheSameByEitherIDOfItsProjectAndItem(t *testing.T) {
 	}
 }
 
-// A refinement's item is one of the project, or the statement is refused and nothing is changed.
-func TestARefinementOfAnItemThatCannotBeToldIsRefused(t *testing.T) {
-	e := newEnv(t)
-	e.projects.items["qits-9"] = agents.WorkItem{ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}
-	e.projects.items["other-9"] = agents.WorkItem{ID: "01a250f3-0000-7000-8000-000000000008", QualifiedID: "other-9", ProjectID: "another"}
-	e.want(wantDesk(), wantRoom())
-	refused := func(ref string, status int) {
-		t.Helper()
-		room := wantRoom()
-		room.Token.Entity = ref
-		_, err := e.svc.WantProjectAgents(t.Context(), projectID, agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID,
-			Agents: []agents.ProjectAgent{room}})
-		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != status {
-			t.Errorf("%s: %v", ref, err)
+// nodes is another project, whose item nodes-12 has a refinement session in the workspace of qits.
+const (
+	nodesProject = "00000000-0000-4000-8000-0000000000d0"
+	nodesItem    = "01a250f3-0000-7000-8000-000000000012"
+	nodesRepo    = "00000000-0000-4000-8000-0000000000d1"
+)
+
+func (e *env) knowsNodes() {
+	e.projects.set(func(f *fakeProjects) {
+		f.slugs[nodesProject] = "nodes"
+		item := agents.WorkItem{ID: nodesItem, QualifiedID: "nodes-12", ProjectID: nodesProject, ProjectSlug: "nodes"}
+		f.items["nodes-12"], f.items[nodesItem] = item, item
+		f.items["qits-9"] = f.items[roomItem]
+	})
+	e.repos.Byid[nodesRepo] = lifecycle.RepositoryWithProject{ID: nodesRepo, Name: "nodes-nodes", ProjectID: nodesProject, ProjectSlug: "nodes", MainBranch: "main"}
+}
+
+func wantNodesRoom() agents.ProjectAgent {
+	return agents.ProjectAgent{Name: "refinement-nodes-12", Surface: "epic.chat", State: "RUNNING",
+		Token: agents.ProjectAgentToken{Kind: "refinement", Context: "8", Entity: "nodes-12"}}
+}
+
+// asks are the commissions of the refinement sessions' tokens.
+func (e *env) asks() (out [][]string) {
+	e.tokens.mu.Lock()
+	defer e.tokens.mu.Unlock()
+	for _, ask := range e.tokens.projectAsks {
+		if ask[0] == "refinement" {
+			out = append(out, ask)
 		}
 	}
-	refused("qits-99", http.StatusBadRequest)
-	refused("other-9", http.StatusBadRequest)
-	e.projects.down = true
-	refused("qits-9", http.StatusServiceUnavailable)
-	if got := e.want(wantDesk(), wantRoom()); len(got) != 2 {
-		t.Errorf("left are %+v", got)
+	return out
+}
+
+// The refinement sessions of every project run in one workspace (qits-5404). The token names the item's
+// project, also where the row says the item by its UUID alone, and also when it is renewed; the row names
+// the workspace's.
+func TestARoomOfAnotherProjectsItemRunsHereOnATokenOfThatProject(t *testing.T) {
+	for name, entity := range map[string]string{"by the qualified id": "nodes-12", "by the UUID": nodesItem} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.knowsNodes()
+			room, own := wantNodesRoom(), wantRoom()
+			room.Token.Entity, own.Token.Entity = entity, "qits-9"
+			up, slot := e.wantedUp(wantDesk(), own, room)
+			row := e.row(up[room.Name].AgentID)
+			if row.WorkspaceID == nil || *row.WorkspaceID != slot || row.RunState != apigen.AgentRunStateRunning.String() ||
+				deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
+				t.Errorf("the room reads %+v", row)
+			}
+			want := [][]string{{"refinement", "7", projectID, "qits-9"}, {"refinement", "8", nodesProject, entity}}
+			if got := e.asks(); !sameAsks(got, want) {
+				t.Errorf("minted with %q, want %q", got, want)
+			}
+			// Said again nothing is new.
+			before := e.ids()
+			e.want(wantDesk(), own, room)
+			e.pass()
+			if after := e.ids(); after != before || len(e.asks()) != 2 {
+				t.Errorf("%d tokens minted:\n%s\nbefore:\n%s", len(e.asks())-2, after, before)
+			}
+			if _, err := e.svc.RenewToken(t.Context(), row.ID, true, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.asks(); len(got) != 3 || !slices.Equal(got[2], want[1]) {
+				t.Errorf("renewed with %q", got)
+			}
+		})
+	}
+}
+
+// While the item's project cannot be told no token is minted, least of all one of the workspace's project.
+func TestARoomWhoseItemsProjectCannotBeToldGetsNoToken(t *testing.T) {
+	for name, c := range map[string]struct {
+		entity     string
+		away, back func(f *fakeProjects)
+	}{
+		"the project is not listed": {"nodes-12", func(f *fakeProjects) { delete(f.slugs, nodesProject) }, func(f *fakeProjects) { f.slugs[nodesProject] = "nodes" }},
+		"the projects are away":     {"nodes-12", func(f *fakeProjects) { f.slugsDown = true }, func(f *fakeProjects) { f.slugsDown = false }},
+		"the item is away":          {nodesItem, func(f *fakeProjects) { f.down = true }, func(f *fakeProjects) { f.down = false }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.knowsNodes()
+			room := wantNodesRoom()
+			room.Token.Entity = c.entity
+			id := e.want(room)[room.Name].AgentID
+			e.projects.set(c.away)
+			e.pass()
+			e.up(*e.row(id).WorkspaceID)
+			e.pass()
+			if got := e.asks(); len(got) != 0 || e.row(id).CommissionedTokenID != nil {
+				t.Fatalf("minted with %q", got)
+			}
+			e.projects.set(c.back)
+			e.svc.Restart(t.Context(), uuid.MustParse(id), "alice")
+			e.pass()
+			if got := e.asks(); len(got) != 1 || got[0][2] != nodesProject {
+				t.Errorf("minted with %q", got)
+			}
+		})
+	}
+}
+
+// An entry that cannot be applied is skipped alone: the agent of its name stays as it is, a new one is not
+// made, and the other entries are applied (qits-5404).
+func TestABadEntryIsSkippedAlone(t *testing.T) {
+	e := newEnvWith(t, func(s *agents.Service) { s.Projects = oneAway{s.Projects, "qits-77"} })
+	e.knowsNodes()
+	e.exec(`create function refuse_entry() returns trigger language plpgsql as $$
+		begin raise exception 'refused' using errcode = '23514'; end $$;
+		create trigger refuse_entry before insert or update on agent_worktree for each row
+		when (new.description = 'refused') execute function refuse_entry()`)
+	room := wantRoom()
+	room.Token.Entity = "qits-9"
+	up, slot := e.wantedUp(wantDesk(), room)
+	odd := e.projectAgent("Odd_1", "project.agent", "named-agent", projectID, "")
+	e.pass()
+	other := agents.ProjectAgent{Name: "ui-builder", Surface: "project.ui-builder", State: "STOPPED",
+		Token: agents.ProjectAgentToken{Kind: "named-agent", Context: "qits"}}
+	rows := func() []store.AgentWorktree {
+		return []store.AgentWorktree{e.row(up["desk"].AgentID), e.row(up[room.Name].AgentID), e.row(odd.String())}
+	}
+	// Each is bad in one thing, and says another description, which must not be taken either.
+	for i, c := range []struct {
+		name   string
+		of     agents.ProjectAgent
+		change func(a *agents.ProjectAgent)
+	}{
+		{"an unusable name", wantDesk(), func(a *agents.ProjectAgent) { a.Name = "Odd_1" }},
+		{"no surface", wantDesk(), func(a *agents.ProjectAgent) { a.Surface = " " }},
+		{"no state", wantDesk(), func(a *agents.ProjectAgent) { a.State = "" }},
+		{"an unknown state", wantDesk(), func(a *agents.ProjectAgent) { a.State = "ASLEEP" }},
+		{"a token kind of nobody here", wantDesk(), func(a *agents.ProjectAgent) { a.Token.Kind = "workspace-admin" }},
+		{"no context", wantDesk(), func(a *agents.ProjectAgent) { a.Token.Context = "" }},
+		{"a desk with a work item", wantDesk(), func(a *agents.ProjectAgent) { a.Token.Entity = "qits-9" }},
+		{"a room without one", room, func(a *agents.ProjectAgent) { a.Token.Entity = "" }},
+		{"an item that is not there", room, func(a *agents.ProjectAgent) { a.Token.Entity = "qits-99" }},
+		{"an item that is away", room, func(a *agents.ProjectAgent) { a.Token.Entity = "qits-77" }},
+		{"a write that is refused", wantDesk(), func(a *agents.ProjectAgent) { a.Description = "refused" }},
+	} {
+		bad, fresh := c.of, c.of
+		bad.Description, fresh.Description = "changed", "changed"
+		c.change(&bad)
+		c.change(&fresh)
+		if fresh.Name = "fresh"; bad.Name == "Odd_1" {
+			fresh.Name = "Fresh_1"
+		}
+		statement := []agents.ProjectAgent{bad, fresh}
+		for _, a := range []agents.ProjectAgent{wantDesk(), room, {Name: "Odd_1"}} {
+			if a.Name != bad.Name {
+				statement = append(statement, a)
+			}
+		}
+		other.Description = c.name
+		before, ids := rows(), len(e.rows())
+		got := e.want(append(statement, other)...)
+		if i == 0 {
+			ids++ // the ui-builder
+		}
+		if after := rows(); !reflect.DeepEqual(after, before) {
+			t.Errorf("%s:\n%+v\nbefore:\n%+v", c.name, after, before)
+		}
+		if len(got) != 4 || len(e.rows()) != ids {
+			t.Errorf("%s: %d agents answered, %d rows, want %d", c.name, len(got), len(e.rows()), ids)
+		} else if d := deref(e.row(got["ui-builder"].AgentID).Description); d != c.name {
+			t.Errorf("%s: the other entry was not applied: %q", c.name, d)
+		}
+	}
+	// Of one name twice the first counts.
+	first, second := wantDesk(), wantDesk()
+	first.Description, second.Description, second.State = "first", "second", "STOPPED"
+	e.want(first, second, room, agents.ProjectAgent{Name: "Odd_1"})
+	if now := e.row(up["desk"].AgentID); deref(now.Description) != "first" || now.RunState != apigen.AgentRunStateRunning.String() {
+		t.Errorf("named twice, the desk is %s, %q", now.RunState, deref(now.Description))
+	}
+	// Every entry skipped is no empty statement, and one left out goes.
+	if got := e.want(agents.ProjectAgent{Name: "desk"}, agents.ProjectAgent{Name: "Odd_1"}); len(got) != 2 || slices.Contains(e.life.stops, slot) {
+		t.Errorf("left are %+v, stopped %v", got, e.life.stops)
+	}
+	if gone := e.row(up[room.Name].AgentID); gone.State != apigen.AgentStateRemoved.String() {
+		t.Errorf("the room that was left out is %s", gone.State)
+	}
+	if e.want(); !slices.Contains(e.life.stops, slot) {
+		t.Error("an empty statement did not stop the workspace")
+	}
+}
+
+// qits-projects cannot answer for any item: nobody is removed, stopped or changed for it.
+func TestAnOutageOfTheItemLookupRemovesNobody(t *testing.T) {
+	e := newEnv(t)
+	e.knowsNodes()
+	room := wantNodesRoom()
+	e.wantedUp(wantDesk(), wantRoom(), room)
+	e.exec(`update agent_worktree set token_entity_qualified_id = null`) // so every item has to be asked for
+	before := e.ids()
+	e.projects.set(func(f *fakeProjects) { f.down = true })
+	own, fresh := wantRoom(), wantNodesRoom()
+	own.Token.Entity, fresh.Name, fresh.Token.Entity = "qits-9", "refinement-nodes-13", "nodes-13"
+	for _, list := range [][]agents.ProjectAgent{{wantDesk(), own, room, fresh}, {wantDesk(), own, room}} {
+		if got := e.want(list...); len(got) != 3 {
+			t.Errorf("answered %+v", got)
+		}
+		e.pass()
+		if after := e.ids(); after != before {
+			t.Errorf("after:\n%s\nbefore:\n%s", after, before)
+		}
+	}
+}
+
+// A database that takes no write, and a caller that is gone, are errors and not a success without effect.
+func TestAnOutageOfTheDatabaseIsAnError(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`create function no_writes() returns trigger language plpgsql as $$
+		begin raise exception 'the disk is full' using errcode = '53100'; end $$;
+		create trigger no_writes before insert on agent_worktree for each row execute function no_writes()`)
+	statement := agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID, Agents: []agents.ProjectAgent{wantDesk(), wantRoom()}}
+	if got, err := e.svc.WantProjectAgents(t.Context(), projectID, statement); err == nil {
+		t.Errorf("answered %+v", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := e.svc.WantProjectAgents(ctx, projectID, statement); err == nil {
+		t.Errorf("cancelled, answered %+v", got)
+	}
+}
+
+// today is the statement of qits-projects as it is sent before qits-5404.
+func today() agents.ProjectAgents {
+	desk, room := wantDesk(), wantRoom()
+	desk.Token.Kind, desk.Token.Context, room.Token.Entity = "desk-delivery", "qits", "qits-9"
+	builder := agents.ProjectAgent{Name: "ui-builder", Surface: "project.ui-builder", State: "STOPPED",
+		Token: agents.ProjectAgentToken{Kind: "named-agent", Context: "qits"}}
+	return agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: byName, Agents: []agents.ProjectAgent{desk, builder, room}}
+}
+
+// everything is every agent's whole row, with what a start, a stop and a token leave behind.
+func (e *env) everything() string {
+	e.t.Helper()
+	var rows string
+	if err := e.db.QueryRow(context.Background(), `select string_agg(to_jsonb(a)::text, E'\n' order by id) from agent_worktree a`).Scan(&rows); err != nil {
+		e.t.Fatal(err)
+	}
+	return fmt.Sprintf("%s\n%s\n%d minted", rows, e.ids(), len(e.tokens.projectAsks))
+}
+
+// liveToday brings today's statement up: the desk and the room run, the ui-builder is stopped.
+func liveToday(t *testing.T) (*env, int64) {
+	t.Helper()
+	e := newEnv(t)
+	e.knowsNodes()
+	up, slot := e.wantedUp(today().Agents...)
+	desk, room := e.row(up["desk"].AgentID), e.row(up["refinement-qits-9"].AgentID)
+	for _, a := range []store.AgentWorktree{desk, room} {
+		if a.RunState != apigen.AgentRunStateRunning.String() || a.SessionID == nil || a.CommandID == nil || a.CommissionedTokenID == nil {
+			t.Fatalf("%s is not up: %+v", deref(a.AgentName), a)
+		}
+	}
+	if up["ui-builder"].RunState != apigen.AgentRunStateStopped {
+		t.Fatalf("the ui-builder is %s", up["ui-builder"].RunState)
+	}
+	return e, slot
+}
+
+func TestTodaysStatementChangesNothingOfWhatRuns(t *testing.T) {
+	e, _ := liveToday(t)
+	e.exec(forms["this version"])
+	e.pass()
+	before := e.everything()
+	for i := range 2 {
+		if got, err := e.svc.WantProjectAgents(t.Context(), projectID, today()); err != nil || len(got) != 3 {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		e.pass()
+		if after := e.everything(); after != before {
+			t.Errorf("said %d times:\n%s\nbefore:\n%s", i+1, after, before)
+		}
+	}
+}
+
+// A statement for nodes, an empty one too, is about nodes' own agents: none in the workspace of qits ends,
+// the room of nodes' item neither.
+func TestAStatementOfAnotherProjectEndsNobodyHere(t *testing.T) {
+	e, slot := liveToday(t)
+	all := append(today().Agents, wantNodesRoom())
+	e.want(all...)
+	e.pass()
+	if got := e.want(all...)["refinement-nodes-12"]; got.RunState != apigen.AgentRunStateRunning || got.TokenSubject == nil {
+		t.Fatalf("the room of nodes-12 reads %+v", got)
+	}
+	before := e.everything()
+	for range 2 {
+		got, err := e.svc.WantProjectAgents(t.Context(), nodesProject, agents.ProjectAgents{ProjectSlug: "nodes", RepositoryID: nodesRepo})
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		e.pass()
+		if after := e.everything(); after != before || slices.Contains(e.life.stops, slot) {
+			t.Errorf("after, stopped %v:\n%s\nbefore:\n%s", e.life.stops, after, before)
+		}
 	}
 }
 
@@ -194,11 +474,10 @@ func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.want(wantDesk())
 	bad := map[string]func(*agents.ProjectAgents){
-		"a token kind of nobody here": func(p *agents.ProjectAgents) { p.Agents[0].Token.Kind = "workspace-admin" },
-		"a desk with a work item":     func(p *agents.ProjectAgents) { p.Agents[0].Token.Entity = "entity-9" },
-		"a name twice":                func(p *agents.ProjectAgents) { p.Agents = append(p.Agents, p.Agents[0]) },
-		"no state":                    func(p *agents.ProjectAgents) { p.Agents[0].State = "" },
-		"an unknown repository":       func(p *agents.ProjectAgents) { p.RepositoryID = "nowhere" },
+		"no slug":                func(p *agents.ProjectAgents) { p.ProjectSlug = " " },
+		"no repository":          func(p *agents.ProjectAgents) { p.RepositoryID = "" },
+		"another project's slug": func(p *agents.ProjectAgents) { p.ProjectSlug = "ledger" },
+		"an unknown repository":  func(p *agents.ProjectAgents) { p.RepositoryID = "nowhere" },
 	}
 	for name, change := range bad {
 		want := agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID, Agents: []agents.ProjectAgent{wantDesk()}}

@@ -53,7 +53,7 @@ func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
 		t.Fatalf("their workspace is not the project's: %+v", slot)
 	}
 	// One that comes later, a refinement session, joins them.
-	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "entity-9")
+	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "qits-9")
 	e.pass()
 	if c := e.agentRow(room); c.WorkspaceID == nil || *c.WorkspaceID != slot.ID {
 		t.Fatalf("the refinement session is in %v, want %d", c.WorkspaceID, slot.ID)
@@ -190,7 +190,7 @@ func nonBlank(s string) *string {
 func TestEachProjectAgentStartsOnATokenOfItsOwnKind(t *testing.T) {
 	e := newEnv(t)
 	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
-	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "entity-9")
+	room := e.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "qits-9")
 	e.pass()
 	e.up(*e.agentRow(desk).WorkspaceID)
 	e.pass()
@@ -204,7 +204,7 @@ func TestEachProjectAgentStartsOnATokenOfItsOwnKind(t *testing.T) {
 	}
 	want := map[string][]string{
 		"desk-delivery": {"desk-delivery", projectID, projectID, ""},
-		"refinement":    {"refinement", "7", projectID, "entity-9"},
+		"refinement":    {"refinement", "7", projectID, "qits-9"},
 	}
 	if len(e.tokens.projectAsks) != len(want) {
 		t.Fatalf("commissioned %v, want one token each", e.tokens.projectAsks)

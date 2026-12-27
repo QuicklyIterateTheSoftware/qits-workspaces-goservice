@@ -677,7 +677,8 @@ type ProjectAgentToken struct {
 	Kind json.RawMessage `json:"kind"`
 	// The context id at qits-idp
 	Context string `json:"context"`
-	// The work item of a refinement session, which must name one; no other agent may
+	// The work item of a refinement session, which must name one, of any project; no other agent
+	// may
 	Entity string `json:"entity,omitempty"`
 }
 
@@ -702,7 +703,8 @@ type ProjectAgents struct {
 	// The project's wrapper by its technical id. Give `repositoryName` instead; where both are
 	// given, this decides.
 	RepositoryID string `json:"repositoryId,omitempty"`
-	// Every project agent the project wants; one left out is removed
+	// Every project agent the project wants; one left out is removed. One that cannot be applied
+	// is skipped, which removes nobody
 	Agents []ProjectAgent `json:"agents"`
 }
 
@@ -5525,16 +5527,11 @@ func PutProjectAgents200(body []ProjectAgentView) PutProjectAgentsAnswer {
 	return PutProjectAgentsAnswer{apicall.JSON(200, body)}
 }
 
-// PutProjectAgents400 answers 400. A statement that cannot be right, or a repository that is
-// not the project's; nothing changed
+// PutProjectAgents400 answers 400. The statement as a whole cannot be right: no projectSlug
+// or no repository, a repository that is not the project's, or another project's slug;
+// nothing changed
 func PutProjectAgents400(body APIError) PutProjectAgentsAnswer {
 	return PutProjectAgentsAnswer{apicall.JSON(400, body)}
-}
-
-// PutProjectAgents409 answers 409. AGENT_NAME_TAKEN: another agent of the project has the
-// name
-func PutProjectAgents409(body APIError) PutProjectAgentsAnswer {
-	return PutProjectAgentsAnswer{apicall.JSON(409, body)}
 }
 
 // PutProjectAgents401 answers 401. Not Authorized

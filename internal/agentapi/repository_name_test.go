@@ -98,3 +98,38 @@ func TestAStatementNamesItsRepositoryByEitherForm(t *testing.T) {
 		t.Errorf("no repository: %d %s", code, body)
 	}
 }
+
+// A state or a token kind that is none, a text or not, is wrong with its agent alone (qits-5404).
+func TestAnUnknownStateOrKindSkipsItsAgentAlone(t *testing.T) {
+	s := start(t)
+	s.named()
+	put := func(state, kind string) string {
+		t.Helper()
+		agent := func(name, state, kind string) string {
+			return `{"name":"` + name + `","surface":"project.desk","state":` + state + `,"token":{"kind":` + kind + `,"context":"qits"}}`
+		}
+		code, body := s.do(http.MethodPut, "/workspaces/api/projects/"+projectID+"/agents", s.idp.Mint(t, "qits:system"),
+			[]byte(`{"projectSlug":"qits","repositoryName":"wrapper","agents":[`+agent("desk", state, kind)+`,`+agent("fox", `"STOPPED"`, `"named-agent"`)+`]}`))
+		var out []struct{ Name, RunState string }
+		if err := json.Unmarshal(body, &out); err != nil || code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", state, kind, code, body)
+		}
+		read := ""
+		for _, a := range out {
+			read += a.Name + " " + a.RunState + ";"
+		}
+		return read
+	}
+	bad := [][2]string{{`"ASLEEP"`, `"desk-session"`}, {`5`, `"desk-session"`}, {`null`, `"desk-session"`}, {`"STOPPED"`, `"root"`}, {`"STOPPED"`, `{}`}}
+	for _, c := range bad {
+		if got := put(c[0], c[1]); got != "fox STOPPED;" {
+			t.Errorf("a new desk of %v: %s", c, got)
+		}
+	}
+	put(`"STOPPED"`, `"desk-session"`)
+	for _, c := range bad {
+		if got := put(c[0], c[1]); got != "fox STOPPED;desk STOPPED;" {
+			t.Errorf("the known desk by %v: %s", c, got)
+		}
+	}
+}

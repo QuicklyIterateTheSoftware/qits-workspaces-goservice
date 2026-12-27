@@ -42,6 +42,16 @@ func Qualified(id string) string {
 	return strings.ToLower(id)
 }
 
+// ProjectOf is the slug of the project of the item with this qualified id, "" when it is none. A slug may
+// have a '-' of its own; the number has none.
+func ProjectOf(qualifiedID string) string {
+	q := Qualified(qualifiedID)
+	if q == "" {
+		return ""
+	}
+	return q[:strings.LastIndexByte(q, '-')]
+}
+
 // Slug is a project's slug as qits-projects writes it, "" for a UUID.
 func Slug(ref string) string {
 	if ref = strings.TrimSpace(ref); IsUUID(ref) {

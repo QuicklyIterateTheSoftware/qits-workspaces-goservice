@@ -162,3 +162,11 @@ func TestTheOtherIDIsFoundWithoutTheUUIDInTheAnswer(t *testing.T) {
 		t.Error("an item without its qualified id is no error")
 	}
 }
+
+func TestTheProjectOfAQualifiedID(t *testing.T) {
+	for id, want := range map[string]string{"nodes-12": "nodes", " My-App-12 ": "my-app", "app-2-7": "app-2", "nodes": "", "nodes-0": "", item: "", "": ""} {
+		if got := ProjectOf(id); got != want {
+			t.Errorf("%q: %q, want %q", id, got, want)
+		}
+	}
+}

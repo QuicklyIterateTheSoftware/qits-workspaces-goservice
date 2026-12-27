@@ -9,6 +9,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Project agents (qits-4851): a project's desk, its named agents and its
@@ -69,8 +70,42 @@ func (s *Service) projectUUID(ctx context.Context, a store.AgentWorktree) (strin
 	return id, err
 }
 
+// tokenProject is the UUID of the project the token of a project agent names: the agent's, but for a
+// refinement session that of its work item. The refinement sessions of every project share one workspace
+// (qits-5404), and qits-projects judges a token by the project it names. The item's qualified id says its
+// project; a row that has the UUID alone is asked for at qits-projects. What cannot be told is an error,
+// never the workspace's project.
+func (s *Service) tokenProject(ctx context.Context, a store.AgentWorktree) (string, error) {
+	if deref(a.TokenKind) != kindRefinement {
+		return s.projectUUID(ctx, a)
+	}
+	item := workids.RefOf(deref(a.TokenEntity), deref(a.TokenEntityQualifiedID))
+	if item.QualifiedID == "" {
+		if !workids.IsUUID(item.WorkID) {
+			return "", errors.New("the refinement session's work item has no id: " + cut(item.WorkID, 100))
+		}
+		name, err := s.workIDs.Name(ctx, item.WorkID)
+		if err != nil {
+			return "", err
+		}
+		if name == "" {
+			return "", errors.New("qits-projects has no work item " + item.WorkID)
+		}
+		item.QualifiedID = name
+	}
+	slug := workids.ProjectOf(item.QualifiedID)
+	if slug == deref(a.ProjectSlug) {
+		return s.projectUUID(ctx, a)
+	}
+	id, err := s.projectID(ctx, slug)
+	if err == nil && id == "" {
+		err = errors.New("qits-projects lists no project " + cut(slug, 100) + ", of the work item " + cut(item.QualifiedID, 100))
+	}
+	return id, err
+}
+
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
-	project, err := s.projectUUID(ctx, a)
+	project, err := s.tokenProject(ctx, a)
 	if err != nil {
 		return lifecycle.Token{}, err
 	}

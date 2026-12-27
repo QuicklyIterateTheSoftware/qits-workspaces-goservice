@@ -29,15 +29,10 @@ func (a API) putProjectAgents(ctx context.Context, call apigen.PutProjectAgentsC
 	}
 	want := agents.ProjectAgents{ProjectSlug: b.ProjectSlug, RepositoryID: b.RepositoryID}
 	for _, w := range b.Agents {
-		// The two enums are read as texts: the refusal of another value names the agent.
-		state, err := calls.Member[string](bodies, w.State, "ProjectAgent", "agents.state")
-		if err != nil {
-			return none, err
-		}
-		kind, err := calls.Member[string](bodies, w.Token.Kind, "ProjectAgentToken", "agents.token.kind")
-		if err != nil {
-			return none, err
-		}
+		// The two enums are read as texts: another value, or no text at all, is wrong with this agent
+		// alone, which the service skips.
+		state, _ := calls.Member[string](bodies, w.State, "ProjectAgent", "agents.state")
+		kind, _ := calls.Member[string](bodies, w.Token.Kind, "ProjectAgentToken", "agents.token.kind")
 		want.Agents = append(want.Agents, agents.ProjectAgent{Name: w.Name, Surface: w.Surface, Description: w.Description, State: enum.Or(state),
 			Token:     agents.ProjectAgentToken{Kind: enum.Or(kind), Context: w.Token.Context, Entity: w.Token.Entity},
 			SessionID: w.SessionID})

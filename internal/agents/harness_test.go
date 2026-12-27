@@ -740,7 +740,7 @@ type waitingReport struct {
 }
 
 func newProjects() *fakeProjects {
-	return &fakeProjects{items: map[string]agents.WorkItem{},
+	return &fakeProjects{items: map[string]agents.WorkItem{roomItem: {ID: roomItem, QualifiedID: "qits-9", ProjectID: projectID}},
 		slugs: map[string]string{projectID: "qits", "00000000-0000-4000-8000-0000000000ff": "ledger"}}
 }
 

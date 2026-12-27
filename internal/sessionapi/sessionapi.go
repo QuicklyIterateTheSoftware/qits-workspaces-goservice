@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // API is the operations of the drafts, the images and the sessions.
@@ -463,9 +465,26 @@ func (a API) projectOfRepository(ctx context.Context, id string) string {
 
 var errOtherSessions = calls.Refuse(http.StatusForbidden, "Agent sessions may be read only within the caller's own project.")
 
-// projectOf is the project an agent belongs to, as desk.InProject takes it: the one its row names, else
-// its repository's.
+// ofItem is the slug of the project of a refinement session's work item, "" when that is the project its row
+// names, or not known yet. The refinement sessions of every project share one workspace, and the row names
+// that one's project (qits-5404).
+func ofItem(a store.AgentWorktree) string {
+	if a.TokenEntityQualifiedID == nil {
+		return ""
+	}
+	slug := workids.ProjectOf(*a.TokenEntityQualifiedID)
+	if a.ProjectSlug != nil && *a.ProjectSlug == slug {
+		return ""
+	}
+	return slug
+}
+
+// projectOf is the project an agent belongs to, as desk.InProject takes it: that of a refinement session's
+// work item, else the one its row names, else its repository's.
 func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
+	if slug := ofItem(a); slug != "" {
+		return slug
+	}
 	if a.ProjectID != nil {
 		return *a.ProjectID
 	}
@@ -492,7 +511,8 @@ func (a API) readableAgent(ctx context.Context, raw string) (uuid.UUID, error) {
 
 // readableAgents are the agents of the history row id whose sessions the caller may read. The
 // row must be of the caller's project, and so must each agent: a repository can move to another
-// project, and an agent that names its own project stays with the old one.
+// project, and an agent that names its own project stays with the old one. Of a row of another project a
+// caller reads the refinement sessions of its own project's items alone.
 func (a API) readableAgents(ctx context.Context, id int64) ([]store.AgentWorktree, error) {
 	row, agents, err := a.reads().WorkspaceAgents(ctx, id)
 	if err != nil || desk.ReadsConversations(ctx) {
@@ -508,7 +528,14 @@ func (a API) readableAgents(ctx context.Context, id int64) ([]store.AgentWorktre
 		return project
 	}
 	if !desk.InProject(ctx, ofRepository(row.Repository().Key())) {
-		return nil, errOtherSessions
+		rooms := slices.DeleteFunc(agents, func(a store.AgentWorktree) bool {
+			slug := ofItem(a)
+			return slug == "" || !desk.InProject(ctx, slug)
+		})
+		if len(rooms) == 0 {
+			return nil, errOtherSessions
+		}
+		return rooms, nil
 	}
 	own := []store.AgentWorktree{}
 	for _, agent := range agents {
