@@ -280,7 +280,7 @@ func TestADesksCapHoldsBesideTheVersionBefore(t *testing.T) {
 	go func() { _, err := e.s.CreateForDesk(e.ctx(), project, deskRun(t, "2"), ""); done <- err }()
 	select {
 	case err := <-done:
-		t.Errorf("did not wait for the version before: %v", err)
+		t.Fatalf("did not wait for the version before: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	if err := tx.Commit(e.ctx()); err != nil {
