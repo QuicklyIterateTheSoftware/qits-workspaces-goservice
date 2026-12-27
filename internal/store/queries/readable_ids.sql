@@ -44,34 +44,16 @@ where id in (
       or (a.token_entity = @item::text and a.token_entity_qualified_id is null))
   for update skip locked);
 
--- name: ListWaitProjectsWithoutSlug :many
--- The projects whose slug a wait of their desk or project agent lacks.
-select distinct coalesce(desk_project_id, project_agent_project_id)::uuid as project_id from agent_wait
-where agent_id is null and project_slug is null and project_unknown_at is null
-order by 1;
-
 -- name: FillWaitProjectSlug :execrows
--- At most max_rows of the project's waits, the OPEN ones first.
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = @project_id::uuid and w.project_slug is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit @max_rows
-  for update skip locked
-)
-update agent_wait set project_slug = @slug::text from picked where agent_wait.id = picked.id;
+-- The waits are those of Queries.WaitsWithoutSlug.
+update agent_wait set project_slug = @slug::text
+where id in (select w.id from agent_wait w where w.id = any(@ids::uuid[]) and w.project_slug is null for update skip locked);
 
 -- name: MarkWaitProjectUnknown :execrows
--- qits-projects lists no such project: at most max_rows of its waits are not asked for again.
-with picked as (
-  select w.id from agent_wait w
-  where coalesce(w.desk_project_id, w.project_agent_project_id) = @project_id::uuid
-    and w.project_slug is null and w.project_unknown_at is null
-  order by (w.state = 'OPEN') desc, w.created_at desc
-  limit @max_rows
-  for update skip locked
-)
-update agent_wait set project_unknown_at = @at::timestamptz from picked where agent_wait.id = picked.id;
+-- qits-projects lists no such project: its waits are not asked for again.
+update agent_wait set project_unknown_at = @at::timestamptz
+where id in (select w.id from agent_wait w
+  where w.id = any(@ids::uuid[]) and w.project_slug is null and w.project_unknown_at is null for update skip locked);
 
 -- name: ListRepositoriesToName :many
 -- The repositories whose name a row lacks, those of living rows first, then those whose name was asked
@@ -221,7 +203,7 @@ select 'refinement_item', count(*), count(readable_id_unknown_at) from agent_wor
 where token_entity is not null and state <> 'REMOVED' and token_entity_qualified_id is null
 union all
 select 'agent_project', count(*), 0 from agent_worktree
-where kind <> 'WORK' and state <> 'REMOVED' and coalesce(project_slug, '') = ''
+where kind not in ('WORK', 'WORKER') and state <> 'REMOVED' and coalesce(project_slug, '') = ''
 union all
 select 'claim_item', count(*), 0 from standing_agent_claim c join agent_worktree a on a.id = c.agent_id
 where c.released_at is null and a.state <> 'REMOVED'
@@ -242,3 +224,12 @@ union all
 select 'branch_repository', count(*), count(b.repository_named_at) from agent_branch b
 join agent_worktree a on a.id = b.agent_id
 where a.state <> 'REMOVED' and b.repository_name is null;
+
+-- name: CountWithoutProjectSlug :one
+-- What has to be 0, 0 and true before the technical project ids are dropped (qits-5404): the living agents
+-- and the open waits that only such an id names the project of, and the unique index that takes their place.
+-- An agent of an item and a worker have no project of their own.
+select
+  (select count(*) from agent_worktree where state = 'ACTIVE' and kind not in ('WORK', 'WORKER') and coalesce(project_slug, '') = '')::bigint as agents,
+  (select count(*) from agent_wait where state = 'OPEN' and agent_id is null and coalesce(project_slug, '') = '')::bigint as waits,
+  (to_regclass('uq_agent_worktree_active_slug_name') is not null)::boolean as unique_names;

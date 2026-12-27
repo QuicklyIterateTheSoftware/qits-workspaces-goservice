@@ -48,6 +48,8 @@ type API struct {
 	Transcripts *transcripthost.Store
 	// Repositories names an agent's project, for the desk binding and the session reads.
 	Repositories lifecycle.Repositories
+	// ProjectSlug is the slug of the project with a UUID, "" when there is none.
+	ProjectSlug func(ctx context.Context, id string) (string, error)
 	// Log is where the operations that write their own answer say what failed; the default log
 	// when nil.
 	Log *slog.Logger
@@ -158,11 +160,12 @@ func (a API) getWorkspaceAgentTranscript(ctx context.Context, call apigen.GetWor
 // null while it has said nothing since its last prompt, or has no session.
 func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProjectAgentLastAnswerCall) (none apigen.GetProjectAgentLastAnswerAnswer, _ error) {
 	name := call.Name()
-	slug, err := a.q().FindProjectSlug(ctx, call.ProjectID())
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return none, err
+	slug, err := a.ProjectSlug(ctx, call.ProjectID())
+	if err != nil {
+		a.log().Warn("a project's slug could not be read", "project", call.ProjectID(), "error", err)
+		return none, calls.Refuse(http.StatusServiceUnavailable, "The project cannot be looked up now. Try again shortly.")
 	}
-	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, ProjectID: call.ProjectID(), AgentName: name})
+	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, AgentName: name})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return none, notFound("The project has no agent " + cut(name))
 	}
@@ -516,8 +519,8 @@ func projectOf(a store.AgentWorktree, ofRepository func(string) string) string {
 	if slug := ofItem(a); slug != "" {
 		return slug
 	}
-	if a.ProjectID != nil {
-		return *a.ProjectID
+	if a.ProjectSlug != nil && *a.ProjectSlug != "" {
+		return *a.ProjectSlug
 	}
 	return ofRepository(a.Repository().Key())
 }

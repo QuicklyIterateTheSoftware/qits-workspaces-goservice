@@ -241,3 +241,15 @@ func (q *Queries) UseWorkspaceDirectory(ctx context.Context, arg UseWorkspaceDir
 	_, err := q.db.Exec(ctx, useWorkspaceDirectory, arg.At, arg.WorkspaceID, arg.Node)
 	return err
 }
+
+const wasWorkspaceFilled = `-- name: WasWorkspaceFilled :one
+select exists (select 1 from workspace_directory where workspace_id = $1)
+`
+
+// Whether the workspace has a directory, or had one within the week that it is kept.
+func (q *Queries) WasWorkspaceFilled(ctx context.Context, workspaceID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, wasWorkspaceFilled, workspaceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}

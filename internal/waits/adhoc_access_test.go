@@ -22,7 +22,7 @@ func (s *apiServer) adhocAgent(t *testing.T) uuid.UUID {
 		t.Fatal(err)
 	}
 	a, err := s.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &slot.ID, RepositoryID: lifecycletest.RepoID,
-		ProjectID: ptr(lifecycletest.ProjectID), ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("fox"), WrapperBranch: ptr("external/fox"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now})
 	if err != nil {
 		t.Fatal(err)

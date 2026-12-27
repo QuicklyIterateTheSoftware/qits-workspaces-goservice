@@ -803,6 +803,7 @@ var (
 	AgentKindStanding = AgentKind{"STANDING"}
 	AgentKindAdhoc    = AgentKind{"ADHOC"}
 	AgentKindProject  = AgentKind{"PROJECT"}
+	AgentKindWorker   = AgentKind{"WORKER"}
 )
 
 // ParseAgentKind is the AgentKind that s names, or an *apicall.EnumError.
@@ -816,6 +817,8 @@ func ParseAgentKind(s string) (AgentKind, error) {
 		return AgentKindAdhoc, nil
 	case "PROJECT":
 		return AgentKindProject, nil
+	case "WORKER":
+		return AgentKindWorker, nil
 	}
 	return AgentKind{}, &apicall.EnumError{Enum: "AgentKind", Value: s}
 }
@@ -2600,6 +2603,113 @@ func (e WorkspaceStatus) MarshalText() ([]byte, error) {
 func (e *WorkspaceStatus) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseWorkspaceStatus(string(text))
 	return err
+}
+
+// CreateWorkerRequest is the document's schema.
+type CreateWorkerRequest struct {
+	// What it is told first.
+	Prompt string `json:"prompt"`
+	// Names the request, for ever. Sent again with it, the request is answered with the worker
+	// that it made the first time, also an ended one, and makes none.
+	RequestKey *string `json:"requestKey"`
+}
+
+// EndWorkerRequest is the document's schema.
+type EndWorkerRequest struct {
+	// Why it ends, for the people who read the list
+	Reason *string `json:"reason"`
+	// End it now, without its handover and whatever it left: for a worker that does not answer.
+	Force *bool `json:"force"`
+}
+
+// WorkerState: STARTED: its harness never ran yet. WORKING: it ran. ENDING: its end was asked
+// for, there is no way back. ENDED: it is removed, and its workspace is discarded.
+type WorkerState struct{ isWorkerState string }
+
+// The values of WorkerState. There are no others: the zero WorkerState is no value, and is not written.
+var (
+	WorkerStateStarted = WorkerState{"STARTED"}
+	WorkerStateWorking = WorkerState{"WORKING"}
+	WorkerStateEnding  = WorkerState{"ENDING"}
+	WorkerStateEnded   = WorkerState{"ENDED"}
+)
+
+// ParseWorkerState is the WorkerState that s names, or an *apicall.EnumError.
+func ParseWorkerState(s string) (WorkerState, error) {
+	switch s {
+	case "STARTED":
+		return WorkerStateStarted, nil
+	case "WORKING":
+		return WorkerStateWorking, nil
+	case "ENDING":
+		return WorkerStateEnding, nil
+	case "ENDED":
+		return WorkerStateEnded, nil
+	}
+	return WorkerState{}, &apicall.EnumError{Enum: "WorkerState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero WorkerState.
+func (e WorkerState) String() string { return e.isWorkerState }
+
+// IsZero reports whether e is no value.
+func (e WorkerState) IsZero() bool { return e == WorkerState{} }
+
+// MarshalText refuses the zero WorkerState.
+func (e WorkerState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "WorkerState"}
+	}
+	return []byte(e.isWorkerState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *WorkerState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseWorkerState(string(text))
+	return err
+}
+
+// Worker is the document's schema.
+type Worker struct {
+	// The agent's id: an item is assigned to the worker by it.
+	ID string `json:"id"`
+	// worker-<n>; no two workers ever have one name.
+	Name      string      `json:"name"`
+	State     WorkerState `json:"state"`
+	CreatedAt time.Time   `json:"createdAt"`
+	CreatedBy string      `json:"createdBy"`
+	// When its harness was first seen to run
+	WorkingAt    *time.Time `json:"workingAt"`
+	EndingAt     *time.Time `json:"endingAt"`
+	EndingBy     *string    `json:"endingBy"`
+	EndingReason *string    `json:"endingReason"`
+	// Why an ENDING worker has not ended yet, such as work that never reached the git host.
+	HeldBecause *string `json:"heldBecause"`
+	// What an end by force left behind, as far as its daemon could still say.
+	LeftOver *string    `json:"leftOver"`
+	EndedAt  *time.Time `json:"endedAt"`
+	// The items it holds, as this service knows them: those assigned to it that are not DONE or
+	// DROPPED. An item that is VERIFIED is still among them; qits-projects knows the statuses.
+	OpenItems   []string `json:"openItems"`
+	WorkspaceID *int64   `json:"workspaceId"`
+	Node        *string  `json:"node"`
+	// Its workspace's
+	RuntimeStatus *WorkspaceRuntimeStatus `json:"runtimeStatus"`
+	// Its workspace's daemon is connected to this service
+	Connected bool          `json:"connected"`
+	RunState  AgentRunState `json:"runState"`
+	// What its harness does, as its daemon reports it
+	Activity       *AgentActivityState `json:"activity"`
+	WaitingSince   *time.Time          `json:"waitingSince"`
+	LastActivityAt *time.Time          `json:"lastActivityAt"`
+	StartRefusal   *string             `json:"startRefusal"`
+}
+
+// WorkerList is the document's schema.
+type WorkerList struct {
+	// Workers can be created (QITS_WORKSPACES_WORKERS_ENABLED).
+	Enabled bool     `json:"enabled"`
+	Workers []Worker `json:"workers"`
 }
 
 // OpListAdhocAgents is the operation listAdhocAgents.
@@ -6747,6 +6857,137 @@ func StopWorkspaceContainer504(body APIError) StopWorkspaceContainerAnswer {
 	return StopWorkspaceContainerAnswer{apicall.JSON(504, body)}
 }
 
+// OpListWorkers is the operation listWorkers.
+var OpListWorkers = apicall.Operation{ID: "listWorkers", Pattern: "GET /workspaces/api/workers"}
+
+// ListWorkersCall is a call of listWorkers.
+type ListWorkersCall struct{ isListWorkersCall apicall.Call }
+
+// Ended is the query parameter ended. true: the ended ones too, 200 at most
+func (c ListWorkersCall) Ended() (*bool, error) {
+	return apicall.Optional(c.isListWorkersCall, "query", "ended", apicall.Bool)
+}
+
+// ListWorkersAnswer is an answer of listWorkers. Only the functions below make one.
+type ListWorkersAnswer struct{ isListWorkersAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListWorkersAnswer) With(name, value string) ListWorkersAnswer {
+	return ListWorkersAnswer{a.isListWorkersAnswer.With(name, value)}
+}
+
+// ListWorkers200 answers 200. The workers.
+func ListWorkers200(body WorkerList) ListWorkersAnswer {
+	return ListWorkersAnswer{apicall.JSON(200, body)}
+}
+
+// ListWorkers401 answers 401. Not Authorized
+func ListWorkers401() ListWorkersAnswer { return ListWorkersAnswer{apicall.Empty(401)} }
+
+// ListWorkers403 answers 403. Not Allowed
+func ListWorkers403() ListWorkersAnswer { return ListWorkersAnswer{apicall.Empty(403)} }
+
+// OpCreateWorker is the operation createWorker.
+var OpCreateWorker = apicall.Operation{ID: "createWorker", Pattern: "POST /workspaces/api/workers"}
+
+// CreateWorkerCall is a call of createWorker.
+type CreateWorkerCall struct{ isCreateWorkerCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c CreateWorkerCall) Body(limit int64) (CreateWorkerRequest, error) {
+	return apicall.Body[CreateWorkerRequest](c.isCreateWorkerCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c CreateWorkerCall) ContentType() string { return c.isCreateWorkerCall.ContentType() }
+
+// CreateWorkerAnswer is an answer of createWorker. Only the functions below make one.
+type CreateWorkerAnswer struct{ isCreateWorkerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CreateWorkerAnswer) With(name, value string) CreateWorkerAnswer {
+	return CreateWorkerAnswer{a.isCreateWorkerAnswer.With(name, value)}
+}
+
+// CreateWorker200 answers 200. The worker.
+func CreateWorker200(body Worker) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(200, body)}
+}
+
+// CreateWorker400 answers 400. The prompt is too long, or the body cannot be read.
+func CreateWorker400(body APIError) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(400, body)}
+}
+
+// CreateWorker401 answers 401. Not Authorized
+func CreateWorker401() CreateWorkerAnswer { return CreateWorkerAnswer{apicall.Empty(401)} }
+
+// CreateWorker403 answers 403. A project's own desk creates no worker.
+func CreateWorker403(body APIError) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(403, body)}
+}
+
+// CreateWorker409 answers 409. WORKERS_OFF: this service creates no workers.
+// NO_SPACE_AVAILABLE: no node has room for another workspace. WORKER_NOT_FILLED: no node
+// could fill its workspace with every project.
+func CreateWorker409(body APIError) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(409, body)}
+}
+
+// CreateWorker413 answers 413. The body is too large
+func CreateWorker413(body APIError) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(413, body)}
+}
+
+// CreateWorker503 answers 503. CAPACITY_UNKNOWN, or another service did not answer; nothing
+// was created. Try again.
+func CreateWorker503(body APIError) CreateWorkerAnswer {
+	return CreateWorkerAnswer{apicall.JSON(503, body)}
+}
+
+// OpEndWorker is the operation endWorker.
+var OpEndWorker = apicall.Operation{ID: "endWorker", Pattern: "POST /workspaces/api/workers/{id}/end"}
+
+// EndWorkerCall is a call of endWorker.
+type EndWorkerCall struct{ isEndWorkerCall apicall.Call }
+
+// ID is the path parameter id.
+func (c EndWorkerCall) ID() string { return c.isEndWorkerCall.Text("path", "id") }
+
+// Body is the call's body, of at most limit bytes.
+func (c EndWorkerCall) Body(limit int64) (EndWorkerRequest, error) {
+	return apicall.Body[EndWorkerRequest](c.isEndWorkerCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c EndWorkerCall) ContentType() string { return c.isEndWorkerCall.ContentType() }
+
+// EndWorkerAnswer is an answer of endWorker. Only the functions below make one.
+type EndWorkerAnswer struct{ isEndWorkerAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a EndWorkerAnswer) With(name, value string) EndWorkerAnswer {
+	return EndWorkerAnswer{a.isEndWorkerAnswer.With(name, value)}
+}
+
+// EndWorker200 answers 200. The worker.
+func EndWorker200(body Worker) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(200, body)} }
+
+// EndWorker400 answers 400. The reason is too long, or the body cannot be read.
+func EndWorker400(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(400, body)} }
+
+// EndWorker401 answers 401. Not Authorized
+func EndWorker401() EndWorkerAnswer { return EndWorkerAnswer{apicall.Empty(401)} }
+
+// EndWorker403 answers 403. A project's own desk ends no worker.
+func EndWorker403(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(403, body)} }
+
+// EndWorker404 answers 404. No such worker
+func EndWorker404(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(404, body)} }
+
+// EndWorker413 answers 413. The body is too large
+func EndWorker413(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(413, body)} }
+
 // AdhocControllerEndpoints are the operations of the tag Adhoc Controller.
 type AdhocControllerEndpoints interface {
 	// ListAdhocAgents answers GET /workspaces/api/adhoc/agents.
@@ -7469,4 +7710,34 @@ type WorkspaceEventsControllerEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterWorkspaceEventsController(mux apicall.Mux, h WorkspaceEventsControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpStreamWorkspaceEvents.Pattern, gate(OpStreamWorkspaceEvents, http.HandlerFunc(h.StreamWorkspaceEvents)))
+}
+
+// WorkerControllerEndpoints are the operations of the tag Worker Controller.
+type WorkerControllerEndpoints interface {
+	// ListWorkers answers GET /workspaces/api/workers.
+	// The platform's workers
+	ListWorkers(ctx context.Context, call ListWorkersCall) (ListWorkersAnswer, error)
+	// CreateWorker answers POST /workspaces/api/workers.
+	// Create a worker
+	CreateWorker(ctx context.Context, call CreateWorkerCall) (CreateWorkerAnswer, error)
+	// EndWorker answers POST /workspaces/api/workers/{id}/end.
+	// End a worker
+	EndWorker(ctx context.Context, call EndWorkerCall) (EndWorkerAnswer, error)
+}
+
+// RegisterWorkerController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterWorkerController(mux apicall.Mux, h WorkerControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListWorkers.Pattern, gate(OpListWorkers, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListWorkers(ctx, ListWorkersCall{c})
+		return a.isListWorkersAnswer, err
+	}, options...)))
+	mux.Handle(OpCreateWorker.Pattern, gate(OpCreateWorker, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CreateWorker(ctx, CreateWorkerCall{c})
+		return a.isCreateWorkerAnswer, err
+	}, options...)))
+	mux.Handle(OpEndWorker.Pattern, gate(OpEndWorker, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.EndWorker(ctx, EndWorkerCall{c})
+		return a.isEndWorkerAnswer, err
+	}, options...)))
 }

@@ -2,11 +2,11 @@
 
 -- name: InsertStandingAgent :one
 insert into agent_worktree (
-  id, repository_id, kind, project_id, project_slug, agent_name, surface, description,
+  id, repository_id, kind, project_slug, agent_name, surface, description,
   harness, state, run_state, created_at, queued_at,
   repository_project, repository_name, repository_named_at
 ) values (
-  @id, nullif(@repository_id::text, ''), 'STANDING', @project_id, @project_slug, @agent_name, @surface, @description,
+  @id, nullif(@repository_id::text, ''), 'STANDING', @project_slug, @agent_name, @surface, @description,
   @harness, 'ACTIVE', 'QUEUED', @created_at, @queued_at,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
   case when sqlc.narg(repository_name)::text is not null then now() end
@@ -22,22 +22,20 @@ order by project_slug, agent_name, created_at;
 -- The agents a work item's assignee may name: standing and ad-hoc ones.
 select * from agent_worktree
 where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
-  and (project_slug = nullif(@project_slug::text, '')
-       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
+  and project_slug = nullif(@project_slug::text, '')
 order by agent_name, created_at;
 
 -- name: ListActiveNamedAgentsByName :many
--- The agents of that name in every project.
+-- The agents of that name in every project, and the worker of that name, which is of none.
 select * from agent_worktree
-where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+where kind in ('STANDING', 'ADHOC', 'WORKER') and state = 'ACTIVE'
   and lower(trim(agent_name)) = lower(@agent_name::text)
 order by created_at, id;
 
 -- name: FindActiveStandingAgentByProjectAndName :one
 select * from agent_worktree
 where kind = 'STANDING' and state = 'ACTIVE'
-  and (project_slug = nullif(@project_slug::text, '')
-       or (lower(project_id) = lower(@project_id::text) and (@project_slug::text = '' or coalesce(project_slug, '') = '')))
+  and project_slug = nullif(@project_slug::text, '')
   and lower(agent_name) = lower(@agent_name::text)
 limit 1;
 

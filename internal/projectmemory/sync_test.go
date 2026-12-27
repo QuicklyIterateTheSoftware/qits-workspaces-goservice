@@ -962,3 +962,94 @@ func TestADaemonsFrameSyncs(t *testing.T) {
 		}
 	}
 }
+
+// slugged gives the projects a and b their slugs, a being the platform's own.
+func (e *env) slugged() {
+	for id, slug := range map[string]string{"a": lifecycle.PlatformProject, "b": "nodes"} {
+		r := e.repos.Byid[id]
+		r.ProjectSlug = slug
+		e.repos.Byid[id] = r
+	}
+}
+
+// fill gives the workspace a directory, as its start does before it requests a container.
+func (e *env) fill(id int64) int64 {
+	e.t.Helper()
+	if err := store.New(e.db).OpenWorkspaceDirectory(context.Background(), store.OpenWorkspaceDirectoryParams{ID: uuid.New(), WorkspaceID: id,
+		Node: "lab", Directory: "/srv/ws", CreatedAt: e.now}); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+const (
+	qitsNote  = "-workspace-base-qits/note.md"
+	nodesNote = "-workspace-base-nodes/note.md"
+	baseNote  = "-workspace-base/note.md" // from before the filling, when it was every project's folder
+)
+
+// Workspaces of two projects on one volume: each project's memory stays in its folder, and what the other one
+// held of the former folder does not get there.
+func TestTwoProjectsShareAVolume(t *testing.T) {
+	e := newEnv(t)
+	e.slugged()
+	// What nodes has from its own volume.
+	own := newVolume()
+	own.put(nodesNote, "nodes' new", e.now)
+	own.put(baseNote, "nodes' former", e.now)
+	own.put(qitsNote, "what nodes noted in a checkout of qits", e.now)
+	e.sync(e.on("b", own))
+
+	shared := newVolume()
+	shared.put(qitsNote, "qits' new", e.now)
+	shared.put(baseNote, "qits' former", e.now)
+	qits, nodes := e.fill(e.on("a", shared)), e.fill(e.on("b", shared))
+	want := map[string]string{qitsNote: "qits' new", baseNote: "qits' former", nodesNote: "nodes' new"}
+	for range 2 {
+		e.sync(nodes)
+		e.sync(qits)
+		same(t, "the shared volume", shared.texts(), want)
+	}
+	for path, text := range map[string]string{baseNote: "nodes' former", qitsNote: "what nodes noted in a checkout of qits"} {
+		if got := string(e.held(projectB, path).Content); got != text {
+			t.Errorf("held for nodes at %s: %q", path, got)
+		}
+	}
+	e.settled(nodes, shared)
+	e.settled(qits, shared)
+
+	// On another node both arrive, whoever is first; and a deletion there stays one.
+	other := newVolume()
+	qits2, nodes2 := e.fill(e.on("a", other)), e.fill(e.on("b", other))
+	e.sync(nodes2)
+	same(t, "the other node, after nodes", other.texts(), map[string]string{nodesNote: "nodes' new"})
+	e.sync(qits2)
+	same(t, "the other node", other.texts(), want)
+	other.remove(nodesNote)
+	delete(want, nodesNote)
+	e.sync(nodes2)
+	for range 2 {
+		for _, w := range []int64{qits, nodes, qits2, nodes2} {
+			e.sync(w)
+		}
+	}
+	same(t, "the shared volume after the deletion", shared.texts(), want)
+	same(t, "the other node after the deletion", other.texts(), want)
+}
+
+// Without the sharing every folder is synced, as before.
+func TestAWorkspaceWithItsProjectsVolumeSyncsEveryFolder(t *testing.T) {
+	e := newEnv(t)
+	e.slugged()
+	own := e.fill(e.on("b", nil))
+	if _, err := e.db.Exec(context.Background(), "update workspace set project_agents = true where id = $1", own); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []int64{e.on("b", nil), own} {
+		v := newVolume()
+		e.volumes[w] = v
+		v.put(fmt.Sprintf("-workspace-base/%d.md", w), "x", e.now)
+		e.sync(w)
+		e.held(projectB, fmt.Sprintf("-workspace-base/%d.md", w))
+	}
+}

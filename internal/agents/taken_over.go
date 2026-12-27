@@ -60,7 +60,7 @@ func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store
 		case err != nil:
 			s.log().Warn("a work item could not be read; its previous holder is told by the event alone", "entity", e.EntityID, "agent", agent.ID, "error", err)
 		case found && (atAnEnd(now.Status) || standingMatchesAssignee(agent, now.holder()) && (!now.holder().nameAlone() || !isNamed(agent) ||
-			projectRefOf(now.ProjectID, now.ProjectSlug).has(deref(agent.ProjectID), deref(agent.ProjectSlug)))):
+			s.isOfProject(ctx, agent, now))):
 			return nil
 		}
 	}

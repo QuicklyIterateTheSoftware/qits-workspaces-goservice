@@ -28,7 +28,7 @@ func (e *env) standingOf(project, slug, name string) store.AgentWorktree {
 	e.t.Helper()
 	now := time.Now().Truncate(time.Microsecond)
 	a, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
-		ProjectID: &project, ProjectSlug: &slug, AgentName: &name, Surface: ptr(agents.DefaultStandingSurface), Description: ptr("x"),
+		ProjectSlug: &slug, AgentName: &name, Surface: ptr(agents.DefaultStandingSurface), Description: ptr("x"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now})
 	if err != nil {
 		e.t.Fatal(err)
@@ -217,7 +217,7 @@ func TestAFilerHearsOfItsItemInAnotherProject(t *testing.T) {
 
 // An event that says no readable id builds none from the agent's project.
 func TestAnItemIsNamedByItsOwnProject(t *testing.T) {
-	e := quietEnv(t)
+	e := newEnv(t)
 	dev := e.standingOf(projectID, "qits", "developer")
 	assigned := func(more map[string]any) {
 		t.Helper()

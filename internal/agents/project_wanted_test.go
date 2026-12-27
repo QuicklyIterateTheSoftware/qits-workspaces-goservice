@@ -201,7 +201,7 @@ func TestARoomOfAnotherProjectsItemRunsHereOnATokenOfThatProject(t *testing.T) {
 			up, slot := e.wantedUp(wantDesk(), own, room)
 			row := e.row(up[room.Name].AgentID)
 			if row.WorkspaceID == nil || *row.WorkspaceID != slot || row.RunState != apigen.AgentRunStateRunning.String() ||
-				deref(row.ProjectID) != projectID || deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
+				e.projectIDOf(row.ID) != projectID || deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
 				t.Errorf("the room reads %+v", row)
 			}
 			want := [][]string{{"refinement", "7", projectID, "qits-9"}, {"refinement", "8", nodesProject, entity}}
@@ -504,7 +504,7 @@ func TestAStatementThatCannotBeRightChangesNothing(t *testing.T) {
 		agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: repoID}); err == nil {
 		t.Error("taken while qits-projects is away")
 	}
-	left, err := e.svc.ProjectAgentsOf(context.Background(), projectID)
+	left, err := e.svc.ProjectAgentsOf(context.Background(), "qits")
 	if err != nil || len(left) != 1 {
 		t.Fatalf("left are %+v (%v)", left, err)
 	}

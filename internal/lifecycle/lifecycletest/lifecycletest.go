@@ -627,6 +627,9 @@ func (e *Env) FillFromMirror(nodes ...string) {
 	e.Service.FillProjects = func(context.Context) ([]workspacefill.Project, error) {
 		return []workspacefill.Project{{ID: PlatformProjectID, Slug: "qits", Wrapper: "qits-qits"}, {ID: ProjectID, Slug: "billing", Wrapper: "invoices"}}, nil
 	}
+	e.Service.ProjectID = func(_ context.Context, slug string) (string, bool, error) {
+		return PlatformProjectID, slug == lifecycle.PlatformProject, nil
+	}
 	e.Reserves.List = nil
 	for _, n := range nodes {
 		e.Reserves.List = append(e.Reserves.List, lifecycle.TargetReserve{Name: n, GitMirror: true})
@@ -650,7 +653,7 @@ func Settings() config.Lifecycle {
 		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
 		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, LateDaemonGrace: 5 * time.Minute, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
-		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
+		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, WorkerContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 		FillMemoryMb: 1024, FillTimeout: 5 * time.Second, DirectorySweep: 10 * time.Minute,
 	}
 }
@@ -735,7 +738,7 @@ func (e *Env) ProjectAgent(t testing.TB, rowID int64, name string) (uuid.UUID, s
 	q := store.New(e.Service.DB)
 	project, slug, surface, kind := ProjectID, "billing", "project."+name, "named-agent"
 	a, err := q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: RepoID,
-		ProjectID: &project, ProjectSlug: &slug, AgentName: &name, Surface: &surface, TokenKind: &kind, TokenContext: &project,
+		ProjectSlug: &slug, AgentName: &name, Surface: &surface, TokenKind: &kind, TokenContext: &project,
 		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

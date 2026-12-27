@@ -133,7 +133,7 @@ func TestAWaitStoredOnARetiredFieldStillFires(t *testing.T) {
 			agent := e.agent("w-" + event + field)
 			project := uuid.New()
 			agents := must(e.s.Create(e.ctx(), agent, decl("", sel, nil)))(t)
-			desks := must(e.s.CreateForDesk(e.ctx(), project, decl("", sel, nil), ""))(t)
+			desks := must(e.s.CreateForDesk(e.ctx(), of(project), decl("", sel, nil), ""))(t)
 			contains(t, string(ViewOf(agents).Selection), field)
 			now := time.Now()
 			must(e.s.OnEvent(e.ctx(), uuid.NewString(), event, &now, fmt.Sprintf(`{%q:"another"}`, field)))(t)

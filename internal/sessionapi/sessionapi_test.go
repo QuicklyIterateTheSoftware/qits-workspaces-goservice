@@ -927,8 +927,9 @@ func TestAProjectAgentsOwnProjectDecides(t *testing.T) {
 	text := func(v string) *string { return &v }
 	add := func(id uuid.UUID, project, name, session, line string) {
 		t.Helper()
+		slug := lt.SlugOf(project)
 		if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: id, RepositoryID: otherRepo,
-			ProjectID: &project, ProjectSlug: text("p"), AgentName: &name, Surface: text("project.agent"), TokenKind: text("named-agent"),
+			ProjectSlug: &slug, AgentName: &name, Surface: text("project.agent"), TokenKind: text("named-agent"),
 			TokenContext: &name, Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
@@ -960,7 +961,7 @@ func TestAProjectAgentsOwnProjectDecides(t *testing.T) {
 	s.reads(t, "the registry is down", own, http.StatusOK, paths[:2]...)
 	s.reads(t, "the registry is down", own, http.StatusForbidden, paths[2:]...)
 	s.env.Repos.Down = false
-	s.exec(t, `update agent_worktree set project_id = ' ' where id = $1`, agentID)
+	s.exec(t, `update agent_worktree set project_slug = ' ' where id = $1`, agentID)
 	s.reads(t, "a blank project", own, http.StatusForbidden, paths...)
 	s.reads(t, "a blank project, a blank claim", s.of(t, " ", api.Agent), http.StatusForbidden, paths...)
 }
@@ -986,11 +987,11 @@ func TestARefinementSessionIsOfItsItemsProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := func(v string) *string { return &v }
-	project, slug := lt.ProjectID, lt.SlugOf(lt.ProjectID)
+	slug := lt.SlugOf(lt.ProjectID)
 	add := func(id uuid.UUID, item, session string) {
 		t.Helper()
 		if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: id, RepositoryID: lt.RepoID,
-			ProjectID: &project, ProjectSlug: &slug, AgentName: text("refinement-" + item), Surface: text("epic.chat"), TokenKind: text("refinement"),
+			ProjectSlug: &slug, AgentName: text("refinement-" + item), Surface: text("epic.chat"), TokenKind: text("refinement"),
 			TokenContext: text(item), TokenEntityQualifiedID: &item, Harness: apigen.AgentHarnessClaude.String(),
 			RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)

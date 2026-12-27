@@ -578,6 +578,9 @@ func (s *Service) Restart(ctx context.Context, id uuid.UUID, by string) (Agent, 
 	case apigen.AgentRunStateQueued.String():
 		return Agent{}, conflict(CodeNotStarted, "The agent is not started yet; there is nothing to restart.")
 	case apigen.AgentRunStateRunning.String():
+		s.mu.Lock()
+		delete(s.crashes, id) // whoever asks does not wait for the pause
+		s.mu.Unlock()
 		if err := s.restartRunning(ctx, a, by); err != nil {
 			return Agent{}, err
 		}
@@ -893,6 +896,12 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if a.State == apigen.AgentStateRemoved.String() {
 		return s.view(ctx, a)
 	}
+	if isWorker(a) {
+		if _, err := s.EndWorker(ctx, id, "", force, by); err != nil {
+			return Agent{}, err
+		}
+		return s.Get(ctx, id)
+	}
 	if isStanding(a) && a.State == apigen.AgentStateActive.String() && !force {
 		return Agent{}, conflict(CodeStandingAgent, "Cannot discard an active standing agent without force=true.")
 	}
@@ -907,8 +916,17 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 
 // discard is Discard past its checks of who may.
 func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool, by string) error {
+	answer, err := s.mayDiscard(ctx, a, force)
+	if err != nil {
+		return err
+	}
+	s.discardNow(ctx, a, answer, by)
+	return nil
+}
+
+// mayDiscard asks the daemon what the agent leaves, and refuses, without force, what would be lost.
+func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force bool) (cleanupAnswer, error) {
 	id := a.ID
-	harnessStopped := false
 	if a.WorkspaceID != nil && s.Daemon != nil {
 		whole := ptr(false) // with force only whether the daemon knows the agent counts
 		if !force {
@@ -918,29 +936,46 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 		if !force {
 			switch {
 			case answer.unread:
-				return conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
+				return answer, conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
 					". Discard with force to remove the agent anyway.")
 			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
-				return conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
+				return answer, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
 					"checked; discard with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
-				return conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
+				return answer, conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
 				where := "The agent's worktrees hold"
 				if answer.check.whole {
 					where = "The agent's worktrees, or the rest of the workspace, which ends with this agent, hold"
 				}
-				return conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
+				return answer, conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
 					describe(answer.check)+". Discard with force to throw it away.")
+			case isWorker(a) && !answer.check.whole:
+				return answer, conflict(CodeUnreachable, "It is not known what the rest of the worker's workspace holds, which ends with it: "+
+					notWhole(answer)+". End it by force to remove it anyway.")
 			}
 		}
-		if answer.found || answer.unread {
-			harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
-		}
+		return answer, nil
+	}
+	return cleanupAnswer{}, nil
+}
+
+// notWhole says why the answer to a check of the whole workspace, which found nothing left, does not tell of all of it.
+func notWhole(answer cleanupAnswer) string {
+	if answer.unknownAgent {
+		return "its daemon does not know the worker"
+	}
+	return "its daemon is of a version that looks at the agent's own worktrees alone" // before qits-5499
+}
+
+// discardNow removes the agent, whatever it leaves. answer is mayDiscard's.
+func (s *Service) discardNow(ctx context.Context, a store.AgentWorktree, answer cleanupAnswer, by string) {
+	id, harnessStopped := a.ID, false
+	if answer.found || answer.unread {
+		harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
 	}
 	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
 	s.Kick()
-	return nil
 }
 
 // leftOnAStoppedSlot: an OBSOLETE agent whose slot is down, which nothing
@@ -961,7 +996,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	var event *Removed
 	var repository, work string
 	var token string
-	var relay bool
+	var relay, worker bool
 	var sessionID *string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -1000,6 +1035,11 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		repository, work = a.Repository().Key(), a.Item()
 		event = &Removed{AgentID: id.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID),
 			Reason: reason, HarnessStopped: harnessStopped, Detail: detail, DiscardedBy: by, TokenSubject: subject}
+		if worker = isWorker(a); worker {
+			if err := keepRemoval(ctx, q, id, event); err != nil {
+				return err
+			}
+		}
 		return update(ctx, q, a)
 	})
 	s.mu.Lock()
@@ -1013,6 +1053,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	delete(s.labelled, id)
 	delete(s.unheardRaised, id)
 	delete(s.worktreesIn, id)
+	delete(s.crashes, id)
 	s.mu.Unlock()
 	if err != nil {
 		s.log().Warn("could not remove an agent", "agent", id, "error", err)
@@ -1022,7 +1063,13 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 		return
 	}
 	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
-	s.announce(ctx, EventRemoved, now, repository, work, event)
+	if worker { // its items go back by the event, so a later pass repeats it until it is out
+		if err := s.announceRemoval(ctx, id); err != nil {
+			s.log().Warn("the removal of a worker was not published yet", "agent", id, "error", err)
+		}
+	} else {
+		s.announce(ctx, EventRemoved, now, repository, work, event)
+	}
 	if token != "" && s.Tokens != nil {
 		s.Tokens.Delete(context.WithoutCancel(ctx), token)
 	}
@@ -1037,6 +1084,12 @@ func workTokenKind(a store.AgentWorktree) string {
 		return lifecycle.TokenAdhoc
 	}
 	return lifecycle.TokenWork
+}
+
+// namesNoProject: the token of a dispatched or an ad-hoc agent, or of a worker, that is minted now has no claim
+// project. A worker is of none, whatever the toggle says (qits-5421).
+func (s *Service) namesNoProject(ctx context.Context, a store.AgentWorktree) bool {
+	return isWorker(a) || s.WithoutProject.For(ctx, workTokenKind(a))
 }
 
 // mintToken commissions the agent's own token at qits-idp: its project, its
@@ -1061,7 +1114,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	}
 	// Never without the project for a failed read: the token would lack it for its whole life.
 	project := ""
-	if !s.WithoutProject.For(ctx, workTokenKind(a)) {
+	if !s.namesNoProject(ctx, a) {
 		project, err = s.projectOf(ctx, a.Repository().Key())
 	}
 	var tok lifecycle.Token
@@ -1127,7 +1180,7 @@ func (s *Service) agentEnv(a store.AgentWorktree) map[string]string {
 		env[guideVariantEnv] = guideVariant
 	}
 	if isProject(a) && strings.HasPrefix(deref(a.TokenKind), "desk-") {
-		env[deskProjectEnv] = a.Project()
+		env[deskProjectEnv] = cmp.Or(deref(a.TokenContext), deref(a.ProjectSlug)) // a desk's context is its project
 	}
 	domain := "local"
 	if d := trimSpace(s.Domain); edgeConfigured(d) {

@@ -442,7 +442,7 @@ func (e *env) insertStanding() store.AgentWorktree {
 	now := time.Now().Truncate(time.Microsecond)
 	a, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
-		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
@@ -523,7 +523,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 	now := time.Now().Truncate(time.Microsecond)
 	sa, err := e.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID,
-		ProjectID: ptr(projectID), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})

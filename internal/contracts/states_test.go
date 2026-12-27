@@ -99,7 +99,7 @@ func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed
 
 // stateSetups are the states by their slug.
 var stateSetups = map[string]stateSetup{
-	"a-project-with-no-agents-of-its-own": seed(func(testing.TB, *backend) {}),
+	"a-project-with-no-agents-of-its-own": seed(func(_ testing.TB, b *backend) { b.projectIs("contract") }),
 	"a-project-with-a-running-desk":       seed(aRunningDesk),
 	// What qits-projects asks by a readable id (qits-4935).
 	"a-project-with-a-running-desk-named-by-its-slug":       seed(aRunningDesk),
@@ -133,7 +133,6 @@ var stateSetups = map[string]stateSetup{
 		a, err := b.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
 			ID:           id,
 			RepositoryID: wrapperRepo,
-			ProjectID:    ptr(projectAgentProject),
 			ProjectSlug:  ptr("qits"),
 			AgentName:    ptr("developer"),
 			Surface:      ptr("project.agent"),
@@ -207,6 +206,10 @@ var stateSetups = map[string]stateSetup{
 		b.life.Nodes.Add(nodescontrol.Container{ID: "00000000-0000-4000-8000-0000000000c9", Consumer: lifecycle.Consumer, Reference: &ref,
 			Node: nodescontrol.NodeRef{Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning, MemoryUsedBytes: &used})
 	}),
+	// The workers (qits-5421).
+	"a-platform-with-room-for-a-worker": seed(func(t testing.TB, b *backend) { b.mayHaveWorkers(t) }),
+	"a-worker-at-work":                  seed(aWorkerAtWork),
+
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),
@@ -379,7 +382,7 @@ var stateSetups = map[string]stateSetup{
 	"an-agent-declaring-a-timer":                     seed(func(t testing.TB, b *backend) { b.waitingAgent(t) }),
 	"a-project-desk-with-an-open-wait": seed(func(t testing.TB, b *backend) {
 		sel := releaseRequestSelection(t, releaseRequestID)
-		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(deskWaitID), DeskProjectID: ptr(uuid.MustParse(projectID)),
+		b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(deskWaitID), ProjectSlug: ptr("contract-qits"),
 			WaiterSubject: ptr(contractCaller), Label: "release-request " + releaseRequestID, Selection: &sel,
 			EventName: ptr("ReleaseRequestStateChanged")})
 	}),
@@ -421,6 +424,17 @@ func (b *backend) knowsTheTicket() {
 	b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 }
 
+// projectIs gives the project the slug that the interactions of the state name it by.
+func (b *backend) projectIs(slug string) {
+	b.items.slug = slug
+	for id, r := range b.life.Repos.Byid {
+		if r.ProjectID == projectID {
+			r.ProjectSlug = slug
+			b.life.Repos.Byid[id] = r
+		}
+	}
+}
+
 // aRunningDesk is a project whose desk runs and has said something.
 func aRunningDesk(t testing.TB, b *backend) {
 	ctx := context.Background()
@@ -431,7 +445,7 @@ func aRunningDesk(t testing.TB, b *backend) {
 	b.exec(t, `update workspace set runtime_status = 'RUNNING' where id = $1`, slot.ID)
 	b.rowIDs = append(b.rowIDs, slot.ID)
 	if _, err := b.q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{
-		ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract"),
+		ID: uuid.MustParse(agentActive), RepositoryID: wrapperRepo, ProjectSlug: &b.items.slug,
 		AgentName: ptr("desk"), Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr(projectID),
 		SessionID: ptr(sessionID), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: time.Now(),
 	}); err != nil {
@@ -882,7 +896,7 @@ func projectAgentWait(t testing.TB, b *backend, open bool) {
 	}
 	sel := releaseRequestSelection(t, releaseRequestID)
 	b.seedWait(t, store.InsertWaitParams{ID: uuid.MustParse(projectWaitID), ProjectAgentSubject: ptr(projectAgentSubject),
-		ProjectAgentProjectID: ptr(uuid.MustParse(projectAgentProject)), WorkID: ptr(uuid.MustParse(projectWorkID)),
+		ProjectSlug: ptr("qits"), WorkID: ptr(uuid.MustParse(projectWorkID)),
 		WorkQualifiedID: ptr(projectWork), WaiterSubject: ptr(projectAgentSubject), Label: "release-request " + releaseRequestID,
 		Selection: &sel, EventName: ptr("ReleaseRequestStateChanged"), SubjectKind: ptr(apigen.WaitSubjectKindReleaseRequest.String()),
 		SubjectRef: ptr(releaseRequestID), TargetStates: ptr(`["FINALIZED"]`)})
@@ -932,7 +946,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	}
 	now := time.Now()
 	if _, err := b.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.MustParse(agentActive), WorkspaceID: &w.ID,
-		RepositoryID: adhocRepo, ProjectID: ptr(projectID), ProjectSlug: ptr("contract-qits"), AgentName: ptr("fox"),
+		RepositoryID: adhocRepo, ProjectSlug: ptr("contract-qits"), AgentName: ptr("fox"),
 		WrapperBranch: ptr("external/fox"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now}); err != nil {
 		t.Fatal(err)
 	}

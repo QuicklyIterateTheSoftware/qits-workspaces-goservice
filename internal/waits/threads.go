@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -125,18 +124,21 @@ func (s *Service) declareThreadWait(ctx context.Context, obj map[string]any) err
 		return nil
 	}
 	workID, err1 := item.uuid()
-	projectID, err2 := uuid.Parse(item.ProjectID)
-	if err1 != nil || err2 != nil {
+	if err1 != nil {
 		return nil
 	}
-	open, err := s.ListForProjectAgent(ctx, starter, projectID, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
+	project, err := s.projectOfItem(ctx, item)
+	if err != nil {
+		return err
+	}
+	open, err := s.ListForProjectAgent(ctx, starter, project, &workids.Ref{QualifiedID: item.QualifiedID, WorkID: item.ID}, ptr(apigen.AgentWaitStateOpen.String()))
 	if err != nil {
 		return err
 	}
 	if coversThread(open, threadID) {
 		return nil
 	}
-	_, err = s.CreateForProjectAgent(ctx, starter, projectID, workID, item.QualifiedID, item.ProjectSlug, d)
+	_, err = s.CreateForProjectAgent(ctx, starter, project, workID, item.QualifiedID, d)
 	return s.threadDeclared(err, starter, threadID, request)
 }
 

@@ -18,7 +18,7 @@ func (e *env) projectAgent(name, surface, tokenKind, tokenContext, tokenEntity s
 	e.t.Helper()
 	now := time.Now()
 	a, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
-		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+		ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectSlug: ptr("qits"),
 		AgentName: ptr(name), Surface: ptr(surface), TokenKind: ptr(tokenKind), TokenContext: ptr(tokenContext),
 		TokenEntity: nonBlank(tokenEntity), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(),
 		CreatedAt: now, QueuedAt: &now,
@@ -229,7 +229,7 @@ func TestAProjectAgentHasNoOtherKindOfToken(t *testing.T) {
 		{"desk-delivery", "item"}, // and nobody else is
 	} {
 		_, err := e.q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{
-			ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+			ID: uuid.Must(uuid.NewV7()), RepositoryID: repoID, ProjectSlug: ptr("qits"),
 			AgentName: ptr("x"), Surface: ptr("project.work"), TokenKind: ptr(c.kind), TokenContext: ptr("c"),
 			TokenEntity: nonBlank(c.entity), Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: now, QueuedAt: &now,
 		})

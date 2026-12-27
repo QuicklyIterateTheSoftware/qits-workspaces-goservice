@@ -35,7 +35,7 @@ var lifecycleSettings = []string{
 	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
 	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
 	// nodes-control (qits-5341).
-	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_NODE_VOLUMES",
+	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_NODE_VOLUMES",
 	"QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", "QITS_WORKSPACES_PREPARE_TIMEOUT",
 	"QITS_WORKSPACES_FILL_MEMORY_MB", "QITS_WORKSPACES_FILL_TIMEOUT", "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL",
 }
@@ -158,7 +158,7 @@ func TestNodesControlSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := c.Lifecycle
-	if l.NodesURL != "https://nodes.example.test" || l.ContainerMemoryMb != 6144 || l.ProjectContainerMemoryMb != 3072 || len(l.NodeVolumes) != 0 ||
+	if l.NodesURL != "https://nodes.example.test" || l.ContainerMemoryMb != 6144 || l.ProjectContainerMemoryMb != 3072 || l.WorkerContainerMemoryMb != 6144 || len(l.NodeVolumes) != 0 ||
 		l.ContainerReconcile != 10*time.Second || l.PrepareTimeout != 2*time.Minute {
 		t.Fatalf("defaults: %+v", l)
 	}
@@ -170,12 +170,13 @@ func TestNodesControlSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := c.Lifecycle.NodeVolumes["ws-proof"]
-	if c.Lifecycle.NodesURL != "http://nodes.internal:8080" || c.Lifecycle.ContainerMemoryMb != 8192 || c.Lifecycle.ProjectContainerMemoryMb != 4096 || v.M2 != "maven_cache" || v.Pnpm != "pnpm_cache" || v.Credential != "" {
+	if c.Lifecycle.NodesURL != "http://nodes.internal:8080" || c.Lifecycle.ContainerMemoryMb != 8192 || c.Lifecycle.ProjectContainerMemoryMb != 4096 || c.Lifecycle.WorkerContainerMemoryMb != 8192 || v.M2 != "maven_cache" || v.Pnpm != "pnpm_cache" || v.Credential != "" {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 	for name, value := range map[string]string{
 		"QITS_WORKSPACES_CONTAINER_MEMORY_MB":         "8",
 		"QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB": "3g",
+		"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB":  "none",
 		"QITS_WORKSPACES_NODE_VOLUMES":                `{"ws-proof":{"cache":"x"}}`,
 		"QITS_WORKSPACES_NODES_URL":                   "ftp://nodes",
 	} {

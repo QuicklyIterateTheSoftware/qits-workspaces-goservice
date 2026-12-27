@@ -120,10 +120,12 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_NODES_URL` | nodes-control's origin (qits-5341). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither, there is no nodes-control and every workspace gets a lease. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
+| `QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB` | The same for a worker's workspace (qits-5421). Default: `QITS_WORKSPACES_CONTAINER_MEMORY_MB`. |
 | `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
+| `QITS_WORKSPACES_WORKERS_ENABLED` | `true` lets workers be created (qits-5421), see "Workers". Default `false`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -164,8 +166,8 @@ the service reaches the daemon's API through a reverse tunnel.
   In `references` an item nobody has matches no agent, so the others keep their answer.
 - **Two ids of one thing** (`internal/workids`, qits-4935): the service finds its agents, claims and
   waits by the readable ids, the item's qualified id and the project's slug, compared as qits-projects
-  writes them (lower case). The UUIDs are written too. They decide for a row without its readable id,
-  and for a caller that names a UUID alone; the queries say so themselves (`workids.Ref`). So an item
+  writes them (lower case). An item's UUID is written too. It decides for a row without its qualified id,
+  and for a caller that names the UUID alone; the queries say so themselves (`workids.Ref`). So an item
   named by its qualified id is looked up only while such a row exists, or where its UUID has to be
   written. What cannot be looked up then is an error (503, or the event stays owed), never "no such
   agent". A wait's selection may name an item at `entityId` by either id: the event is read both
@@ -186,9 +188,18 @@ the service reaches the daemon's API through a reverse tunnel.
   qualified ids. The token of a refinement session needs the UUID in its claim `entity`, which
   qits-projects compares: without it the session is not started, and its start refusal says why.
 - **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
-  the claim `project` of a token (unless its kind goes without: "Tokens without a project"), a lease and a new row name a project by it, and of a new project
-  nobody else tells it. Everything else goes by the slug; `ProjectsClient.ProjectSlug` reads the slug of
-  a UUID that a token, a request or a row names, and keeps it for good.
+  the claim `project` of a token (unless its kind goes without: "Tokens without a project"), the daemon's environment
+  and the name of the session volume have it, and of a new project nobody else tells it. Everything else goes by the slug;
+  `ProjectsClient.ProjectSlug` reads the slug of a UUID that a token or a request names. Both keep what they
+  read for good, and ask this service's own rows first: a desk's and a named agent's hold the UUID in
+  `token_context`, beside the slug. So a project without such an agent cannot be looked up in a new process
+  while qits-projects is away.
+- **The project of an agent and of a wait** (qits-5404) is `project_slug`: who declared it. It finds them, keeps
+  names apart and stands in the answers and events, but gives no right of its own. The UUIDs `agent_worktree.project_id`,
+  `agent_wait.desk_project_id` and `project_agent_project_id` find nothing any more; they only give a wait that the
+  version before wrote its slug. `internal/store/project_ids.go` still writes them where they are known, for the version before; the next release drops them, and so this one
+  looks first whether they are there. Once at the start a line says whether they can go: INFO when no living agent and no open
+  wait lacks its slug and the unique index on the slug is there, else WARN (`readableids.LogProjectSlugs`). sqlc does not see them (`internal/store/schema/project_ids.sql`).
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
   `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
@@ -221,8 +232,7 @@ the service reaches the daemon's API through a reverse tunnel.
 - **A row without UUIDs** (V0021 to V0025, qits-4935) is allowed and read by every part of the service,
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
-  V0025. The service learns a project's slug from a row that holds the pair
-  (`FindProjectSlug`); while tokens name a project by its UUID, a desk's wait has to keep it.
+  V0025.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
@@ -395,7 +405,7 @@ is unchanged and stays the default.
   waits, and a new request with a new login follows by itself. After a reboot the same container starts, without a pull.
 - **Start.** Before each start a preparation container runs on the node (the workspace image, uid 1000,
   `restart: no`, at most `QITS_WORKSPACES_PREPARE_TIMEOUT` once the node has the image, 9 minutes with its pull): it makes the session files and directories
-  in the project's session volume and the first-run keys of the credential volume, as the runner's
+  in the session volume and the first-run keys of the credential volume, as the runner's
   helper does (`internal/lifecycle/prepare.go`). It fails the start with its last log lines. Then the
   container is requested, pinned to the node: the same image, user and environment as a lease's spec,
   `CLAUDE_CONFIG_DIR=/claude-home/.claude`, the tokens, trust anchors and agent configuration as
@@ -403,9 +413,25 @@ is unchanged and stays the default.
   `workspace` at `/workspace`, and the runner's shared volumes on that node by their Docker names:
   the credential volume qits-system reports for the target (else `qits-system-runner-dot-claude-<id8>`)
   at `/claude-home`, `…-m2-<id8>`, `…-pnpm-<id8>`, `…-node-git-<id8>` (read-only at `/run/qits-node`),
-  and for a project's workspace one `subpath` mount per session file of
-  `qits-system-runner-sessions-<project>-<id8>`. `<id8>` is the node's id, cut to 8. The row is
+  and one `subpath` mount per session file of the session volume,
+  `qits-system-runner-sessions-<UUID of a project>-<id8>`. `<id8>` is the node's id, cut to 8. The row is
   PROVISIONING, then RUNNING once the daemon provisioned, as on a lease.
+- **The session volume** (qits-5404, `internal/lifecycle/sessions.go`). Workspaces of every project share that of the
+  project `qits`, under the name it always had, so no conversation there moved. What an agent of any project said is
+  readable in all of them, by the owner's decision. Two kinds of another project's workspaces keep their own project's
+  volume, as Claude's memory of two projects would mix there (`SharesSessions`):
+  - One that is not filled from the mirror. Claude names its memory after the path of the base clone, and only
+    `/workspace/base/<slug>` names the project. A workspace on a lease is never filled, so `spec.project` is its own
+    project: the name of the volume and nothing else. The lease itself has no `projectId`.
+  - That of the project's own agents. They start in the base clone, where the daemon copies the memory of the former
+    `/workspace` into the project's.
+
+  A container keeps the volume it was made with. When an agent's next one has another volume, a Claude session comes back
+  from the held copy (`transcripthost.Restore`); an agent of Kimi or Antigravity starts a new session, as after a move to
+  another node, and the old one stays readable here.
+  **Rolling back** below this version: first end the workspaces of other projects. The version before
+  syncs every folder, so with a container on the shared volume it copies the memory of `qits` into that project's rows, and
+  that project's files from before the filling into the volume.
 - **No space.** A node without the memory (`no-space`) or unfit (`node-unfit`) passes the start to the
   next. When none takes it the row stays STOPPED with `no space available: …` and the best free MiB, the
   start is 409 `NO_SPACE_AVAILABLE`, and nothing is queued: the agent scheduler does not hold workspaces
@@ -646,6 +672,56 @@ as far as the service knows. A message counts as heard only when the agent's ses
 - **The alarm**: after `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (5m, `0` turns it off) the agent gets the
   attention `MESSAGE_UNHEARD`, and one ERROR is logged per message.
 
+## Workers (qits-5421)
+
+A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work
+item: it works on what is assigned to its id, in any project. **Off by default**: `QITS_WORKSPACES_WORKERS_ENABLED=true`
+lets workers be created. Turned off again, none is created, and the living ones go on and can be ended.
+
+**The way back: end all workers first**, then turn it off, and only then roll back. A version before this one knows no
+agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.
+
+In all else it is a standing agent (`isStanding`): a workspace of its own, placed as the others are, its
+session in `/workspace/base`, beside the filled checkouts of every project (its daemon makes a standing agent no
+worktrees; `qits worktree take <item>` makes them from the checkout of the item's project), its Git refs from the items it holds, notices, and one goal for all its items. What
+differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
+workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
+Until qits-5431 its workspace is one of the repository `qits-qits`.
+
+- `POST /workspaces/api/workers` creates one. `prompt`, its first turn, is required. `requestKey` names the request:
+  sent again with it, the request is answered with the worker it made, also an ended one. Refused with
+  `NO_SPACE_AVAILABLE` when the nodes have no room beyond the workers whose container is not up yet, and with
+  `WORKER_NOT_FILLED` when no placement node could fill its workspace: a worker without every project is of no use.
+- `GET /workspaces/api/workers` lists them with their state and `openItems`, the open claims. A claim stays open at
+  VERIFIED, so the exact number of open items is qits-projects'.
+- `POST /workspaces/api/workers/{id}/end` (`reason`, `force`) ends one. `agents discard` on a worker is the same.
+
+qits-projects decides when there is one more, when one ends, and who gets which item (qits-5422).
+
+The states are in the table `worker` (V0042): STARTED, WORKING once its harness ran, ENDING, ENDED. There is no way
+back from ENDING, and an ended row stays. `tendWorkers` takes each one step on in every scheduler pass:
+
+1. An ending worker gets no more goals, and one turn that has it push everything and write the state of each item on
+   the item: its successor has nothing but the items. A harness that was started again since is told again. A STOPPED
+   worker that holds items is started for it.
+2. Once it is idle after that, its agent is discarded as any other is, after the check for work that never reached the
+   git host, in its whole workspace. Leftover work keeps it: it is told once what there is, and `heldBecause` says it.
+   So does an answer that is not of the whole workspace, which a daemon from before qits-5499 gives. The check runs
+   beside the scheduler's pass, since a daemon may take 30 s for it.
+3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. It is kept in the row with the removal and
+   published again until it is out (it may come twice). Only then its workspace is discarded, and the worker is ENDED.
+
+A worker that never ran, or whose workspace is gone, ends without 1 and 2; `leftOver` says of the second that it is not
+known what it left. One that does not answer is ended with `force`: its agent goes at once,
+`leftOver` says what it left as far as its daemon still says it (up to 30s, so a caller has to wait longer), and its worktrees are not touched; in a filled
+directory they stay on the node for a week.
+
+A harness or container that crashes is started again on its session: a harness at once, and when it dies again within
+`QITS_WORKSPACES_AGENT_UNASKED_EXIT_REQUEUE_WINDOW` after a pause of 1 minute, then 2, 4 and so on up to 30; `startRefusal` says
+so. And a restart of this service goes on from the
+rows. A workspace that failed before the worker ran there is discarded for another. A lost node ends nothing: end the
+worker by force.
+
 ## Ad-hoc agents (qits-4755)
 
 A person runs a workspace container on their own machine and leads its agents from a terminal, with
@@ -794,7 +870,8 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   (`/desks/{projectId}/waits`) are those of the project its token names; without the claim they are those
   of the project `qits` (`desk.HoldsPlatformWaits`, qits-5427), so they stay the same when its token loses
   the claim. A `desk-session` token without the claim has them too, if it holds `qits:desk-admin`. The
-  project's UUID comes from the service's own rows, else from qits-projects; without either it is 503.
+  slug of a project named by its UUID comes from the service's own rows, else from qits-projects; without either
+  it is 503.
   Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
@@ -818,7 +895,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   `named-agent`, `refinement` or `desk-session`. Everybody else, an agent and the desk, reads only those
   of its token's `project`, else 403. An
   agent's project is that of its item for a refinement session (qits-5404), else the one its row names
-  (`project_id`), else its repository's. Any other token without a
+  (`project_slug`), else its repository's. Any other token without a
   project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
   workspace's repository, then leave out an agent of another project; of another project's workspace they
   show a caller the refinement sessions of its own project's items. The platform's delivery desk
@@ -863,8 +940,9 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   an agent, for 30 s at most, after which the agent starts anyway with a WARN; and when the daemon says that
   the files changed (`workspaceChanged`, topic `memory`, which the event streams leave out); and, for 10 s
   at most, before a container is stopped, deleted or released on purpose (`lifecycle.Service.BeforeEnd`). One sync
-  of a project runs at a time, over all replicas. The project is that of the workspace's repository; a
-  workspace without one, and an ad-hoc one, is never synced, since its `.claude/projects` may hold other projects' files. Platform tokens are masked
+  of a project runs at a time, over all replicas. The project is that of the workspace's repository. In a
+  workspace that shares the session volume of `qits` only the project's own folder is synced, `-workspace-base-<slug>`. A
+  workspace without a project, and an ad-hoc one, is never synced, since its `.claude/projects` may hold other projects' files. Platform tokens are masked
   before hashing and storing. A daemon from before the doors (`memory-files`, 404) is skipped,
   and a file with a NUL byte is left alone. No route reads the files,
   and the container proxy refuses the doors to everybody (403).

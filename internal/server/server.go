@@ -114,6 +114,9 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		sessions = sessionOps{DB: d.DB, Transcripts: d.Transcripts, Repositories: d.Lifecycle.Repositories, Log: d.Log,
 			Prompts: &prompts.Service{DB: d.DB, Hint: promptHint(d.Hints),
 				DraftMaxBytes: d.Config.Sessions.DraftMaxBytes, AttachmentMaxBytes: d.Config.Sessions.AttachmentMaxBytes}}
+		if ids.Projects != nil {
+			sessions.ProjectSlug = ids.Projects.ProjectSlug
+		}
 		workspaces := workspaceOps{Lifecycle: d.Lifecycle, Log: d.Log}
 		apigen.RegisterWorkspaceController(mux, struct {
 			workspaceOps
@@ -143,6 +146,7 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		apigen.RegisterProjectAgentController(mux, agents, gate, failed, wire)
 		apigen.RegisterAdhocController(mux, agentsAPI, gate, failed, wire)
 		apigen.RegisterAgentDispatchController(mux, agentsAPI, gate, failed, wire)
+		apigen.RegisterWorkerController(mux, agentsAPI, gate, failed, wire)
 	}
 	if d.Reads != nil {
 		failed := calls.Failed(d.Reads.Log, "a read failed")

@@ -22,7 +22,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	e.s.Now = func() time.Time { return now }
 	sa, err := e.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
 		ID: uuid.Must(uuid.NewV7()), RepositoryID: testRepo,
-		ProjectID: ptr(projID.String()), ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
+		ProjectSlug: ptr("qits"), AgentName: ptr("developer"),
 		Surface: ptr("project.agent"), Description: ptr("dev"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
@@ -39,7 +39,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	// Create a project-agent timer wait and let Sweep expire it.
 	workID := uuid.New()
 	timeout := fromDuration(10 * time.Second)
-	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, &workID, "qits-77", "qits",
+	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", inQits(projID), &workID, "qits-77",
 		Declaration{Label: ptr("check back"), Timeout: &timeout})
 	if err != nil {
 		t.Fatalf("CreateForProjectAgent: %v", err)
@@ -72,7 +72,7 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", projID, &workID, "qits-77", "qits", decl)
+	_, err = e.s.CreateForProjectAgent(ctx, "tok-project-agent-qits-developer", inQits(projID), &workID, "qits-77", decl)
 	if err != nil {
 		t.Fatalf("CreateForProjectAgent preset: %v", err)
 	}

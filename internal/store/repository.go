@@ -91,30 +91,8 @@ func (a AgentWorktree) ItemQualifiedID() *string {
 	return a.WorkQualifiedID
 }
 
-// Project names the project of a named or a project agent to a service that takes either id.
-func (a AgentWorktree) Project() string {
-	if id := text(a.ProjectID); id != "" {
-		return id
-	}
-	return text(a.ProjectSlug)
-}
-
 // IsDesk tells whether a desk holds the wait: neither an agent nor a project agent does.
-func (w AgentWait) IsDesk() bool {
-	return w.DeskProjectID != nil || (w.AgentID == nil && w.ProjectAgentSubject == nil && w.ProjectSlug != nil)
-}
-
-// HolderProject names the project of the desk or the project agent that holds the wait: its UUID, else
-// its slug.
-func (w AgentWait) HolderProject() string {
-	switch {
-	case w.DeskProjectID != nil:
-		return w.DeskProjectID.String()
-	case w.ProjectAgentProjectID != nil:
-		return w.ProjectAgentProjectID.String()
-	}
-	return text(w.ProjectSlug)
-}
+func (w AgentWait) IsDesk() bool { return w.AgentID == nil && w.ProjectAgentSubject == nil }
 
 // Item names the work item the wait is held for: its UUID, else its qualified id; "" without one.
 func (w AgentWait) Item() string {

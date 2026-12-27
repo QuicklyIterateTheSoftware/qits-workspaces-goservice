@@ -55,9 +55,9 @@ func TestNoStatementOfTheSameAgentsStartsOneAgain(t *testing.T) {
 		return []agents.ProjectAgent{session, delivery, named, room}
 	}
 	for name, lost := range map[string]string{
-		"the rows of the version before": "",
-		"rows without a readable id": `update agent_worktree set token_entity_qualified_id = null,
-			project_slug = case when kind = 'PROJECT' then null else project_slug end`,
+		"the rows of the version before":  "",
+		"rows without a readable id":      `update agent_worktree set token_entity_qualified_id = null`,
+		"rows without the project's UUID": `update agent_worktree set project_id = null, token_entity_qualified_id = null`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -108,7 +108,7 @@ func TestNoStatementOfTheSameAgentsStartsOneAgain(t *testing.T) {
 func TestAStatementWithAnotherProjectsSlugIsRefused(t *testing.T) {
 	e := newEnv(t)
 	e.want(wantDesk())
-	theirs, err := e.q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "other", ProjectID: ptr(uuid.NewString()),
+	theirs, err := e.q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "other",
 		ProjectSlug: ptr("ledger"), AgentName: ptr("desk"), Surface: ptr("s"), TokenKind: ptr("desk-session"), TokenContext: ptr("x"),
 		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()})
 	if err != nil {
@@ -126,10 +126,10 @@ func TestAStatementWithAnotherProjectsSlugIsRefused(t *testing.T) {
 	}
 }
 
-// A standing agent is the declared one by its project's slug, or by the UUID: neither a row without a slug
-// nor a claim in either form is new, retired or released.
+// A standing agent is the declared one by its project's slug, with the project's UUID in its row or without:
+// neither it nor a claim in either form is new, retired or released.
 func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
-	for name, slug := range map[string]any{"with its slug": "qits", "without a slug": nil, "with a blank one": ""} {
+	for name, id := range map[string]any{"with the UUID": projectID, "without it": nil} {
 		t.Run(name, func(t *testing.T) {
 			sp := &standingProjects{fakeProjects: newProjects(),
 				projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
@@ -139,7 +139,7 @@ func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
 					{ID: eventNeed, QualifiedID: "qits-50", Status: "IMPLEMENTING", Archetype: "TICKET"}}}}
 			e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
 			dev := e.onlyStandingOr(func() store.AgentWorktree { return e.developer() })
-			e.exec(`update agent_worktree set project_slug = $2 where id = $1`, dev.ID, slug)
+			e.exec(`update agent_worktree set project_id = $2 where id = $1`, dev.ID, id)
 			e.svc.ReconcileStandingAgents(t.Context())
 			e.idle()
 			token := deref(e.row(dev.ID.String()).CommissionedTokenID)
@@ -176,6 +176,21 @@ func TestTheReconcileKeepsAStandingAgentAndItsClaims(t *testing.T) {
 				t.Errorf("held are %v", got)
 			}
 		})
+	}
+}
+
+// A standing agent whose row names no project is nobody's to retire, and no second one is made beside it.
+func TestAStandingAgentWithoutASlugIsKept(t *testing.T) {
+	sp := &standingProjects{fakeProjects: newProjects(),
+		projects: []agents.ProjectDecl{{Slug: "qits", StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "dev"}}}},
+		repos:    map[string][]lifecycle.Repository{"qits": {{ID: repoID, Name: "qits-qits"}}}}
+	e := newEnvWith(t, func(s *agents.Service) { s.Projects = sp })
+	dev := e.onlyStandingOr(func() store.AgentWorktree { return e.developer() })
+	e.exec(`update agent_worktree set project_slug = null, project_id = $2 where id = $1`, dev.ID, projectID)
+	e.svc.ReconcileStandingAgents(t.Context())
+	e.idle()
+	if a := e.onlyStanding(); a.ID != dev.ID || a.State != apigen.AgentStateActive.String() {
+		t.Errorf("the agent is %s %s, was %s", a.ID, a.State, dev.ID)
 	}
 }
 

@@ -119,6 +119,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.retryPushes(ctx)
 	s.Waits.Sweep(ctx)
 	s.Waits.ResolveUnresolved(ctx)
+	s.tendWorkers(ctx)
 	s.placeQueued(ctx)
 	s.repairStaleIdle(ctx)
 	s.nudgeIdle(ctx)
@@ -178,6 +179,8 @@ func (s *Service) placeQueued(ctx context.Context) {
 		var waiting int64 = -1
 		if isProject(agent) {
 			slot = s.projectSlotFor(ctx, agent)
+		} else if isWorker(agent) {
+			slot = s.workerSlotFor(ctx, agent)
 		} else if isStanding(agent) {
 			slot = s.standingSlotFor(ctx, agent)
 			if slot == nil {

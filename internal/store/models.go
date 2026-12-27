@@ -75,42 +75,40 @@ type AgentPromptDraft struct {
 }
 
 type AgentWait struct {
-	ID                    uuid.UUID
-	AgentID               *uuid.UUID
-	DeskProjectID         *uuid.UUID
-	ProjectAgentSubject   *string
-	ProjectAgentProjectID *uuid.UUID
-	WorkID                *uuid.UUID
-	WorkQualifiedID       *string
-	Label                 string
-	Selection             *string
-	EventName             *string
-	State                 string
-	CreatedAt             time.Time
-	ExpiresAt             *time.Time
-	ExpiryIsCeiling       bool
-	MatchedEventID        *string
-	ClosedAt              *time.Time
-	BrokenReason          *string
-	ClosedEventID         *uuid.UUID
-	ClosedTurn            *string
-	AnnouncedAt           *time.Time
-	WaiterSubject         *string
-	SubjectKind           *string
-	SubjectRef            *string
-	SubjectID             *string
-	SubjectQualifiedID    *string
-	TargetStates          *string
-	SubjectState          *string
-	SubjectStateAt        *time.Time
-	SubjectExpectedBy     *time.Time
-	SubjectResolvedAt     *time.Time
-	SubjectError          *string
-	CausationID           *uuid.UUID
-	Preset                *string
-	ProjectSlug           *string
-	ProjectUnknownAt      *time.Time
-	SubjectProjectSlug    *string
+	ID                  uuid.UUID
+	AgentID             *uuid.UUID
+	ProjectAgentSubject *string
+	WorkID              *uuid.UUID
+	WorkQualifiedID     *string
+	Label               string
+	Selection           *string
+	EventName           *string
+	State               string
+	CreatedAt           time.Time
+	ExpiresAt           *time.Time
+	ExpiryIsCeiling     bool
+	MatchedEventID      *string
+	ClosedAt            *time.Time
+	BrokenReason        *string
+	ClosedEventID       *uuid.UUID
+	ClosedTurn          *string
+	AnnouncedAt         *time.Time
+	WaiterSubject       *string
+	SubjectKind         *string
+	SubjectRef          *string
+	SubjectID           *string
+	SubjectQualifiedID  *string
+	TargetStates        *string
+	SubjectState        *string
+	SubjectStateAt      *time.Time
+	SubjectExpectedBy   *time.Time
+	SubjectResolvedAt   *time.Time
+	SubjectError        *string
+	CausationID         *uuid.UUID
+	Preset              *string
+	ProjectSlug         *string
+	ProjectUnknownAt    *time.Time
+	SubjectProjectSlug  *string
 }
 
 type AgentWorktree struct {
@@ -166,7 +164,6 @@ type AgentWorktree struct {
 	RemovedAt                *time.Time
 	CausationID              *uuid.UUID
 	Kind                     string
-	ProjectID                *string
 	ProjectSlug              *string
 	AgentName                *string
 	Surface                  *string
@@ -280,6 +277,26 @@ type WaitNotice struct {
 	Branch     string
 	EventID    uuid.UUID
 	NoticedAt  time.Time
+}
+
+type Worker struct {
+	AgentID      uuid.UUID
+	WorkspaceID  *int64
+	CreatedAt    time.Time
+	CreatedBy    string
+	RequestKey   *string
+	WorkingAt    *time.Time
+	EndingAt     *time.Time
+	EndingBy     *string
+	EndingReason *string
+	ToldAt       *time.Time
+	ToldLeft     *string
+	CheckedAt    *time.Time
+	HeldBecause  *string
+	LeftOver     *string
+	RemovedEvent *string
+	AnnouncedAt  *time.Time
+	EndedAt      *time.Time
 }
 
 type Workspace struct {

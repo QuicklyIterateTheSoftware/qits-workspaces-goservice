@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -43,8 +42,10 @@ var closedClaimStatuses = map[string]bool{
 	"OBSOLETE": true,
 }
 
+// isStanding: a project's long-running agent, or a worker (isWorker), which is one in all but its project,
+// its token and its end.
 func isStanding(a store.AgentWorktree) bool {
-	return a.Kind == apigen.AgentKindStanding.String()
+	return a.Kind == apigen.AgentKindStanding.String() || isWorker(a)
 }
 
 func isClosedClaimStatus(status string) bool {
@@ -210,6 +211,7 @@ func (s *Service) ReconcileStandingAgents(ctx context.Context) {
 		s.releaseRetired(ctx, a)
 	}
 	s.reconcileWorkClaims(ctx) // outside the transaction: it asks qits-projects once per agent
+	s.reconcileWorkerClaims(ctx)
 	if changed || len(retired) > 0 {
 		s.Kick()
 	}
@@ -274,16 +276,9 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 		if declared[agentKey{strings.ToLower(deref(a.ProjectSlug)), name}] {
 			continue
 		}
-		// Its row may lack the slug, so its project is looked up by the UUID before it is retired.
-		if a.ProjectID != nil {
-			slug, err := s.Projects.ProjectSlug(ctx, *a.ProjectID)
-			if err != nil {
-				s.log().Warn("an undeclared standing agent is kept: its project could not be looked up", "agent", a.ID, "project", *a.ProjectID, "error", err)
-				continue
-			}
-			if declared[agentKey{strings.ToLower(slug), name}] {
-				continue
-			}
+		if deref(a.ProjectSlug) == "" { // no version writes such a row; nothing tells whose it is
+			s.log().Warn("a standing agent whose row names no project is kept", "agent", a.ID, "name", name)
+			continue
 		}
 		was, ok, err := s.markRetired(ctx, locked, a)
 		if err != nil {
@@ -325,30 +320,14 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		ProjectSlug: proj.Slug,
 		AgentName:   name,
 	})
-	projectID := ""
-	if isNoRows(err) {
-		// The row of an agent without the slug is found by the project's UUID, which a new row holds too.
-		if projectID, err = s.projectID(ctx, proj.Slug); err != nil {
-			return false, err
-		}
-		if projectID == "" {
-			return false, errors.New("qits-projects lists no project " + proj.Slug + " any more")
-		}
-		row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
-			ProjectSlug: proj.Slug,
-			ProjectID:   projectID,
-			AgentName:   name,
-		})
-	}
 	if isNoRows(err) {
 		id := uuid.Must(uuid.NewV7())
 		now := s.now()
-		row, err = s.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
+		in := store.InsertStandingAgentParams{
 			ID:                id,
 			RepositoryID:      wrapper.RepositoryID,
 			RepositoryProject: repoProject,
 			RepositoryName:    repoName,
-			ProjectID:         ptr(projectID),
 			ProjectSlug:       ptr(proj.Slug),
 			AgentName:         ptr(name),
 			Surface:           ptr(surface),
@@ -356,12 +335,18 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			Harness:           apigen.AgentHarnessClaude.String(),
 			CreatedAt:         now,
 			QueuedAt:          &now,
+		}
+		projectID := s.knownProjectID(ctx, projectRef{slug: proj.Slug})
+		err = s.tx(ctx, func(q *store.Queries) error {
+			if row, err = q.InsertStandingAgent(ctx, in); err != nil {
+				return err
+			}
+			return q.KeepAgentProjectID(ctx, id, projectID)
 		})
 		if err != nil {
 			if uniqueViolation(err) {
 				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
 					ProjectSlug: proj.Slug,
-					ProjectID:   projectID,
 					AgentName:   name,
 				})
 			}
@@ -446,7 +431,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 		return false, err
 	}
 	var items []WorkItem
-	if isWork(agent) {
+	if isWork(agent) || isWorker(agent) {
 		items, err = s.Projects.ListHeldWork(ctx, agent.ID)
 	} else {
 		items, err = s.Projects.ListAssignedWork(ctx, project, agent.ID, agentName)
@@ -720,6 +705,9 @@ func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *i
 	for _, w := range all {
 		if !w.Standing || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 			continue
+		}
+		if own, err := s.q.IsWorkerWorkspace(ctx, w.ID); err != nil || own {
+			continue // a worker's, also while it is not placed there
 		}
 		if s.standingSlotAvailable(ctx, w.ID, a.ID) {
 			return &w.ID

@@ -275,7 +275,7 @@ func TestReapTokensReapsOrphanProjectAgentTokensOnly(t *testing.T) {
 	q := store.New(e.Service.DB)
 	now := time.Now().Truncate(time.Microsecond)
 	held, err := q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
-		ID: uuid.Must(uuid.NewV7()), RepositoryID: lt.RepoID, ProjectID: ptrTo(lt.ProjectID), ProjectSlug: ptrTo("qits"),
+		ID: uuid.Must(uuid.NewV7()), RepositoryID: lt.RepoID, ProjectSlug: ptrTo("qits"),
 		AgentName: ptrTo("developer"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})
 	if err != nil {

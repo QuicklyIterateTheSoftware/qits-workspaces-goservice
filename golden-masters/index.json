@@ -215,7 +215,6 @@
               "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createProjectAgentWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -262,7 +261,6 @@
               "file": "a-project-agent-declaring-a-wait-on-a-live-branch/createWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -312,7 +310,6 @@
               "file": "a-project-agent-with-an-open-wait/cancelProjectAgentWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -354,7 +351,6 @@
               "file": "a-project-agent-with-an-open-wait/cancelWait.ProjectAgentWaitClosed.json",
               "frozen": {
                 "ids": [
-                  "$.projectId",
                   "$.waitId",
                   "$.workId"
                 ],
@@ -5096,6 +5092,78 @@
           "frozen": {
             "ids": [],
             "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a platform with room for a worker",
+      "slug": "a-platform-with-room-for-a-worker",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers",
+          "body": {
+            "prompt": "Run qits help guide first."
+          },
+          "status": 200,
+          "file": "a-platform-with-room-for-a-worker/createWorker.json",
+          "frozen": {
+            "ids": [
+              "$.id"
+            ],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a worker at work",
+      "slug": "a-worker-at-work",
+      "params": {
+        "workerId": "00000000-0000-4000-8000-0000000000a7"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "status": 200,
+          "file": "a-worker-at-work/listWorkers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "endWorker",
+          "method": "POST",
+          "path": "/workspaces/api/workers/{workerId}/end",
+          "body": {
+            "reason": "Its ten items are done."
+          },
+          "status": 200,
+          "file": "a-worker-at-work/endWorker.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.endingAt"
+            ],
             "strings": [],
             "numbers": [],
             "listFilteredTo": null

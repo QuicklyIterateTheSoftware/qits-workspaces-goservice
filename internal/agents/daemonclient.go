@@ -74,9 +74,9 @@ func (c DaemonClient) Remove(ctx context.Context, rowID int64, id uuid.UUID, for
 }
 
 // CleanupCheck asks the daemon about the agent's worktrees: whether it answered a check, whether
-// it does not know the agent, and whether the check says clean and busy.
-func (c DaemonClient) CleanupCheck(ctx context.Context, rowID int64, id uuid.UUID) (found, unknownAgent, clean, busy bool) {
-	a := c.s.checkCleanup(ctx, rowID, id, nil)
+// it does not know the agent, and whether the check says clean and busy. whole is as for checkCleanup.
+func (c DaemonClient) CleanupCheck(ctx context.Context, rowID int64, id uuid.UUID, whole *bool) (found, unknownAgent, clean, busy bool) {
+	a := c.s.checkCleanup(ctx, rowID, id, whole)
 	return a.found, a.unknownAgent, a.check.clean, a.check.busy
 }
 

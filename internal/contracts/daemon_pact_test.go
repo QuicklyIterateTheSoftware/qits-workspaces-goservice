@@ -101,12 +101,23 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		}
 		return call(reconcile, state, "agentCleanupCheck", "", consumes,
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
-				f, u, cl, b := c.CleanupCheck(ctx, row, agent)
+				f, u, cl, b := c.CleanupCheck(ctx, row, agent, nil)
 				if f != found || u != unknownAgent || (found && (cl != clean || b != busy)) {
 					return fmt.Errorf("the cleanup check read found %v, unknown %v, clean %v, busy %v", f, u, cl, b)
 				}
 				return nil
 			})
+	}
+	wholeCheck := func(state string, unknownAgent bool, consumes []string) contracts.GoldenRow {
+		row := call(contracts.OnOperation("endWorker"), state, "agentCleanupCheck", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				if found, u, clean, _ := c.CleanupCheck(ctx, row, agent, ptr(true)); found == unknownAgent || u != unknownAgent || clean {
+					return fmt.Errorf("the cleanup check read found %v, unknown %v, clean %v", found, u, clean)
+				}
+				return nil
+			})
+		row.Query = whole
+		return row
 	}
 	remove := func(trigger contracts.Trigger, state, variant string, force bool, outcome daemonhost.Outcome, consumes []string) contracts.GoldenRow {
 		return call(trigger, state, "removeAgentWorktree", variant, consumes,
@@ -264,6 +275,10 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return nil
 			}},
+
+		// A worker's, whose workspace ends with it (qits-5421).
+		wholeCheck(uncommittedWork, false, cleanupCheck),
+		wholeCheck(signedIn, true, unknown),
 
 		// An ad-hoc agent's harness, looked for after a new connection (qits-4755).
 		harness(agentRunning, daemonhost.OutcomeOK, []string{"harnessRunning", "commandId", "sessionId"}),
