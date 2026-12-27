@@ -38,6 +38,11 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		TrustAnchors:        anchors,
 		Log:                 log,
 	}
+	if asked, err := toggles.New(lifecycle.ProjectClaimOptions(tokens)); err != nil {
+		log.Warn("qits-toggles cannot be asked; every token names its project", "error", err)
+	} else {
+		svc.WithoutProject = lifecycle.TokensWithoutProject(asked, log)
+	}
 	if cfg.Lifecycle.NodesURL != "" {
 		// The second home of a workspace's container (qits-5341).
 		svc.Containers = nodescontrol.New(cfg.Lifecycle.NodesURL, tokens)

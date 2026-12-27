@@ -17,8 +17,8 @@ import (
 type RenewedToken = apigen.RenewedToken
 
 // RenewToken gives a live agent a new qits-idp token without ending it: a
-// token with the same claims and Git refs is minted and stored, the old one
-// is revoked, and a RUNNING agent's harness is started again on its session,
+// token with the same claims (project goes by WithoutProject) and Git refs is minted
+// and stored, the old one is revoked, and a RUNNING agent's harness is started again on its session,
 // so it reads the new QITS_TOKEN. A QUEUED or STOPPED agent is not started:
 // its next start carries the new token. Without force, an agent with a turn
 // running (or harness work in the background) is refused, as the restart
@@ -60,17 +60,19 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 		if refs == nil {
 			refs = []string{}
 		}
-		project, unknown := s.projectUUID(ctx, a)
-		if unknown != nil {
-			return RenewedToken{}, unknown
+		project := ""
+		if !s.WithoutProject.For(ctx, lifecycle.TokenDeveloper) {
+			if project, err = s.projectUUID(ctx, a); err != nil {
+				return RenewedToken{}, err
+			}
 		}
 		tok, err = s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), project, deref(a.AgentName), refs)
 	} else if isProject(a) {
 		tok, err = s.commissionProject(ctx, a)
 	} else {
-		var project string
+		project := ""
 		var unknown error
-		if !isWorker(a) {
+		if !s.namesNoProject(ctx, a) {
 			project, unknown = s.projectOf(ctx, a.Repository().Key())
 		}
 		if unknown != nil {

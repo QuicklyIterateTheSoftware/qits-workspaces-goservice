@@ -188,7 +188,7 @@ the service reaches the daemon's API through a reverse tunnel.
   qualified ids. The token of a refinement session needs the UUID in its claim `entity`, which
   qits-projects compares: without it the session is not started, and its start refusal says why.
 - **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
-  the claim `project` of a token, a lease and a new row name a project by it, and of a new project
+  the claim `project` of a token (unless its kind goes without: "Tokens without a project"), a lease and a new row name a project by it, and of a new project
   nobody else tells it. Everything else goes by the slug; `ProjectsClient.ProjectSlug` reads the slug of
   a UUID that a token, a request or a row names, and keeps it for good.
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
@@ -475,6 +475,38 @@ is unchanged and stays the default.
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
   STOPPED without it. The answer shows `home` and `node`.
 
+## Tokens without a project (qits-5404)
+
+With the toggle `workspaces-tokens-without-project` of qits-toggles on for a kind of token, a new token of that kind
+has no claim `project`; the rest of it is the same (`internal/lifecycle/projectclaimtoggle.go`). A USER rule names the kinds:
+
+| Subject | Tokens |
+|---|---|
+| `work` | dispatched agents |
+| `adhoc` | ad-hoc agents, admin ones too |
+| `room` | refinement sessions |
+| `ui-builder` | a project's named agent |
+| `developer` | every standing agent, whatever its name |
+| `container` | workspace containers |
+| `desk` | the delivery desk, and a desk session |
+
+- **It is asked at each mint**, and no answer is kept, so a change works at once, without a restart. Default off. When
+  qits-toggles refuses, does not know the toggle or does not answer within a second, the token has the claim, with a WARN.
+- **A token that is held stays as it is.** An agent gets a new one with `qits agents renew-token`, a container at its next
+  start. A renewal after switching off gives the claim back.
+- **qits-projects is not asked** for the project of such a token. The start of a workspace still needs it, for its lease.
+- **Without the claim a delivery desk serves every project**, and its waits and those of a desk session are the project
+  `qits`'s (`internal/desk`). Do not switch `desk` on while another project than `qits` has a desk.
+
+  ```bash
+  qits toggles show workspaces-tokens-without-project -o json | jq '{version, rules}'   # the version to send, and the kinds that are on
+  # desk and room on; the list is the whole list, so a kind that is left out is off
+  echo '{"version":0,"rules":[{"kind":"USER","value":true,"userSubjects":["room","desk"]},{"kind":"STATIC","value":false}]}' \
+    | qits toggles set-rules workspaces-tokens-without-project
+  # all off
+  echo '{"version":1,"rules":[{"kind":"STATIC","value":false}]}' | qits toggles set-rules workspaces-tokens-without-project
+  ```
+
 ## A workspace that is filled from the mirror (qits-5400)
 
 With the toggle `workspaces-fill-from-mirror` of qits-toggles on, a new placement on a node mounts a directory of
@@ -741,7 +773,8 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   one stops the workspace. The refinement sessions of every project run in one workspace (qits-5404), so a
   session's item may be of any project. Its row names the workspace's project, and its token's claim
   `project` the item's, by the slug in the qualified id (`Service.tokenProject`); while that project cannot
-  be told no token is minted, and the next start tries again. A token that is held stays.
+  be told no token is minted, and the next start tries again. A token without that claim does not wait for it.
+  A token that is held stays.
 - **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
   reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
   cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every
