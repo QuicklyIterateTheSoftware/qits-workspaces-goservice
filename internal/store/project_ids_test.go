@@ -203,6 +203,7 @@ func TestTheTwoVersionsShareTheNamesOfAProject(t *testing.T) {
 			pool := testkit.Database(t)
 			tx, err := pool.Begin(ctx)
 			must(t, "begin", err)
+			defer func() { _ = tx.Rollback(ctx) }() // or the pool never closes after a failure
 			must(t, "first", c.first(tx))
 			second := make(chan error, 1)
 			go func() { second <- pgx.BeginFunc(ctx, pool, c.second) }()
