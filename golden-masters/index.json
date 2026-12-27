@@ -1021,6 +1021,58 @@
           }
         },
         {
+          "operationId": "getAgentTranscript",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/sessions/{sessionId}/transcript",
+          "query": {
+            "limit": "200"
+          },
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getAgentTranscript-part.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentTranscript",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/sessions/{sessionId}/transcript",
+          "query": {
+            "limit": "1"
+          },
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getAgentTranscript-newest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getAgentTranscript",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}/sessions/{sessionId}/transcript",
+          "query": {
+            "limit": "1",
+            "before": "156"
+          },
+          "status": 200,
+          "file": "a-resolved-workspace-slot-with-an-archived-agent-session/getAgentTranscript-older.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "getWorkspaceAgentTranscript",
           "method": "GET",
           "path": "/workspaces/api/history/{workspaceId}/agent-sessions/{sessionId}/transcript",
