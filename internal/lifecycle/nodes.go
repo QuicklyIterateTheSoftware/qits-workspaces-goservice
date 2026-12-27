@@ -294,15 +294,6 @@ func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[strin
 	return v
 }
 
-// containerMemoryMb is what the row's container may use on a node: a project workspace, the desk's, needs
-// less than one that builds (qits-5402).
-func containerMemoryMb(s config.Lifecycle, row store.Workspace) int {
-	if row.ProjectAgents {
-		return s.ProjectContainerMemoryMb
-	}
-	return s.ContainerMemoryMb
-}
-
 // containerRequest is the request of a workspace's container on node, from the spec a lease would
 // carry: the same image, user and environment, the runner's CLAUDE_CONFIG_DIR, --init and /dev/shm,
 // the secrets sealed, its own volume at /workspace and the node's shared volumes.
@@ -739,7 +730,10 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			return unavailableNow(err)
 		}
 	}
-	memoryMb := containerMemoryMb(s.Settings, row)
+	memoryMb, err := s.containerMemoryMb(ctx, row)
+	if err != nil {
+		return unavailableNow(err)
+	}
 	size := int64(memoryMb) * mib
 	project, err := s.sessionsProject(ctx, current, repo, dir != nil)
 	if err != nil {

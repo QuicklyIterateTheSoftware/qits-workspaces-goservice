@@ -45,6 +45,8 @@ func TestTheSlugsAreCountedAtTheStart(t *testing.T) {
 		}
 	}
 	exec(insertStanding, project, "qits", "developer")
+	exec(`insert into agent_worktree (id, repository_id, kind, agent_name, surface, harness, state, run_state, created_at, queued_at)
+		values (gen_random_uuid(), 'r1', 'WORKER', 'worker-1', 's', 'CLAUDE', 'ACTIVE', 'QUEUED', now(), now())`) // of no project
 	says(slugLine(t, count), "level=INFO", "agentsWithoutSlug=0", "waitsWithoutSlug=0", "uniqueIndexOnSlug=true")
 
 	exec(insertStanding, project, nil, "old")

@@ -26,9 +26,9 @@ where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
 order by agent_name, created_at;
 
 -- name: ListActiveNamedAgentsByName :many
--- The agents of that name in every project.
+-- The agents of that name in every project, and the worker of that name, which is of none.
 select * from agent_worktree
-where kind in ('STANDING', 'ADHOC') and state = 'ACTIVE'
+where kind in ('STANDING', 'ADHOC', 'WORKER') and state = 'ACTIVE'
   and lower(trim(agent_name)) = lower(@agent_name::text)
 order by created_at, id;
 

@@ -33,7 +33,8 @@ var entityDocs = entitydocs.Options{
 			"listWorkspaceAgentSessions", "listWorkspaceAgents", "listWorkspaceHistory",
 			"listWorkspaces", "markAgentDispatchBlocked", "markAgentDispatchEntity", "mergeBranch",
 			"recreateWorkspaceContainer", "resolveReleasedBranch", "renewAgentToken", "restartAgent", "stopAgent",
-			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory").Through(agents.Agent{}, agents.AdhocAgent{}, agents.AdhocWorkspace{}, agents.AdhocRemoval{}, agents.Attention{}, agents.Branch{}, lifecycle.Workspace{},
+			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory",
+			"listWorkers", "createWorker", "endWorker").Through(agents.Agent{}, agents.Worker{}, agents.AdhocAgent{}, agents.AdhocWorkspace{}, agents.AdhocRemoval{}, agents.Attention{}, agents.Branch{}, lifecycle.Workspace{},
 			readapi.HistoryEntry{}, readapi.HistoryDetail{}, readapi.WorkItemWorkspace{}),
 		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
@@ -46,7 +47,8 @@ var entityDocs = entitydocs.Options{
 			"listAgentWaits", "listAgents", "listDeskWaits", "listOpenWorkspaces",
 			"listProjectAgentWaits", "listWorkItemWorkspaces", "listWorkspaceAgentSessions",
 			"listWorkspaceAgents", "markAgentDispatchBlocked", "markAgentDispatchEntity",
-			"promptAgent", "resolveReleasedBranch", "renewAgentToken", "restartAgent", "stopAgent").Through(agents.Agent{}, agents.AdhocAgent{}, agents.AdhocRemoval{}, agents.Delivery{}, agents.Dispatch{}, agents.EntityMark{},
+			"promptAgent", "resolveReleasedBranch", "renewAgentToken", "restartAgent", "stopAgent",
+			"listWorkers", "createWorker", "endWorker").Through(agents.Agent{}, agents.Worker{}, agents.AdhocAgent{}, agents.AdhocRemoval{}, agents.Delivery{}, agents.Dispatch{}, agents.EntityMark{},
 			agents.Interrupt{}, agents.MeView{}, agents.RenewedToken{}, agents.Resolution{}, agents.WaitView{}, waits.View{}, waits.ProjectAgentView{}),
 		"agent_branch": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait", "createAgent",
@@ -91,7 +93,9 @@ var entityDocs = entitydocs.Options{
 		"project_memory_version": entitydocs.Technical("The last contents of a memory file that lost a conflict or " +
 			"were deleted (qits-5408); no API hands them out"),
 		"standing_agent_claim": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents",
-			"startAdhocAgent", "stopAdhocAgent").Through(agents.AdhocWorkItem{}),
+			"startAdhocAgent", "stopAdhocAgent", "listWorkers", "createWorker", "endWorker").Through(agents.AdhocWorkItem{}, agents.Worker{}),
+		// The lives of the workers (qits-5421).
+		"worker": entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
 			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
 	},

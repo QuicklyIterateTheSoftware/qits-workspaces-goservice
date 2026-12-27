@@ -52,7 +52,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 
 	var tok lifecycle.Token
 	var refs []string
-	standing := isStanding(a)
+	standing := isStanding(a) && !isWorker(a)
 	if standing {
 		if refs, err = s.standingRefs(ctx, id); err != nil {
 			return RenewedToken{}, err
@@ -72,7 +72,7 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 	} else {
 		project := ""
 		var unknown error
-		if !s.WithoutProject.For(ctx, workTokenKind(a)) {
+		if !s.namesNoProject(ctx, a) {
 			project, unknown = s.projectOf(ctx, a.Repository().Key())
 		}
 		if unknown != nil {

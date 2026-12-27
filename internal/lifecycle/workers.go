@@ -1,0 +1,117 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// CreateWorkerSlot opens the workspace of the worker (qits-5421) and starts it, unnarrated: a dedicated slot,
+// as a standing agent's. The worker's row names it from the same transaction on, and is locked before: a second
+// instance of this service that places the worker at the same time makes none (a start-first deploy has two).
+func (s *Service) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
+	return s.createSlot(ctx, repositoryID, "worker", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
+		row, err := q.LockWorker(ctx, worker)
+		if err != nil {
+			return store.Workspace{}, err
+		}
+		if row.EndingAt != nil {
+			return store.Workspace{}, errors.New("the worker is being ended")
+		}
+		if row.WorkspaceID != nil {
+			if _, err := q.FindActiveWorkspace(ctx, *row.WorkspaceID); err == nil {
+				return store.Workspace{}, errors.New("the worker has a workspace by now")
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return store.Workspace{}, err
+			}
+		}
+		project, name := r.Names()
+		w, err := q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, CausationID: causation(ctx)})
+		if err != nil {
+			return w, err
+		}
+		_, err = q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: worker})
+		return w, err
+	})
+}
+
+// fills tells whether a new placement of the row is filled from the mirror: with the toggle on, and a
+// worker's always, since it needs every project.
+func (s *Service) fills(ctx context.Context, rowID int64) (bool, error) {
+	if s.FillFromMirror != nil && s.FillFromMirror(ctx, rowID) {
+		return true, nil
+	}
+	return s.q.IsWorkerWorkspace(ctx, rowID)
+}
+
+// CodeWorkerNotFilled refuses a worker whose workspace would not be filled.
+const CodeWorkerNotFilled = "WORKER_NOT_FILLED"
+
+func workerNotFilled(why string) error {
+	return &Refusal{Status: http.StatusConflict, Code: CodeWorkerNotFilled,
+		Message: "A worker needs every project, and its workspace could not be filled with them: " + why}
+}
+
+// WorkerRoom is how many more workers can start now, their workspaces in the repository: only the nodes count
+// that can fill one. A refusal when there is no such node.
+func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, error) {
+	onNodes, err := s.placesOnNodes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !onNodes || s.FillProjects == nil {
+		return 0, workerNotFilled("there are no placement nodes, and a lease of qits-system has no git mirror.")
+	}
+	repo, err := s.requireRepositoryWithProject(ctx, repositoryID)
+	if err != nil {
+		return 0, err
+	}
+	projects, err := s.FillProjects(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !hasWrapper(projects, repo) {
+		return 0, workerNotFilled("its repository " + repo.Name + " is no project's wrapper.")
+	}
+	nodes, unknown, err := s.candidates(ctx, store.Workspace{})
+	if err != nil {
+		return 0, err
+	}
+	m, err := s.measure(ctx, "")
+	if err == nil {
+		err = m.targetsErr // it tells which nodes have a mirror
+	}
+	if err != nil {
+		return 0, err
+	}
+	size, room := int64(max(s.Settings.WorkerContainerMemoryMb, 1))*mib, 0
+	var refusals []*nodescontrol.Problem
+	for _, c := range nodes {
+		if p := s.whyNotFilled(m, c.node); p != nil {
+			refusals = append(refusals, p)
+		} else if r := m.room(s, c.node.Target); r.unfit == "" && r.room != nil {
+			room += int(max(*r.room, 0) / size)
+		}
+	}
+	if len(refusals) == len(nodes) {
+		return 0, workerNotFilled(whyNoNode(refusals, unknown))
+	}
+	return room, nil
+}
+
+// containerMemoryMb is what the row's container may use on a node: a project workspace, the desk's, needs
+// less than one that builds (qits-5402), and a worker's has a setting of its own.
+func (s *Service) containerMemoryMb(ctx context.Context, row store.Workspace) (int, error) {
+	if row.ProjectAgents {
+		return s.Settings.ProjectContainerMemoryMb, nil
+	}
+	if worker, err := s.q.IsWorkerWorkspace(ctx, row.ID); err != nil || worker {
+		return s.Settings.WorkerContainerMemoryMb, err
+	}
+	return s.Settings.ContainerMemoryMb, nil
+}

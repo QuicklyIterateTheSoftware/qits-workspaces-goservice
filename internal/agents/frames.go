@@ -313,11 +313,20 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	now := s.now()
 	var row *store.AgentWorktree
 	wasWaiting := false
+	var pause backoff
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.RunState != apigen.AgentRunStateRunning.String() ||
 			a.WorkspaceID == nil || *a.WorkspaceID != rowID {
 			return err
+		}
+		if isWorker(a) {
+			pause = s.workerCrashed(a, now)
+			if a.WaitingSince != nil {
+				a.WaitingSince, wasWaiting = nil, true
+			}
+			row = &a
+			return update(ctx, q, a)
 		}
 		s.mu.Lock()
 		last, ok := s.unaskedExits[id]
@@ -340,6 +349,9 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 		return
 	}
 	s.forget(id)
+	if pause.notBefore.After(now) {
+		s.recordRefusal(ctx, rowID, *row, crashText(pause, stoppedBy, exitCode))
+	}
 	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", apigen.AgentRunStateRunning.String(), row.RunState)
 	if wasWaiting {
 		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)

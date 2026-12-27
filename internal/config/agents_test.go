@@ -15,6 +15,16 @@ func TestTheUnheardMessageSetting(t *testing.T) {
 	}
 }
 
+func TestWorkersAreOffUntilTheyAreTurnedOn(t *testing.T) {
+	if a, err := loadAgents(); err != nil || a.Workers {
+		t.Fatalf("%+v %v", a, err)
+	}
+	t.Setenv("QITS_WORKSPACES_WORKERS_ENABLED", "true")
+	if a, err := loadAgents(); err != nil || !a.Workers {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
 func TestTheGoalSettings(t *testing.T) {
 	if a, err := loadAgents(); err != nil || !a.Goals || a.GoalSettle != 10*time.Second || a.CompactBeforeTurn {
 		t.Fatalf("%+v %v", a, err)

@@ -88,7 +88,7 @@ func (q *Queries) CountRepositoryRowsBehind(ctx context.Context, arg CountReposi
 
 const countWithoutProjectSlug = `-- name: CountWithoutProjectSlug :one
 select
-  (select count(*) from agent_worktree where state = 'ACTIVE' and kind <> 'WORK' and coalesce(project_slug, '') = '')::bigint as agents,
+  (select count(*) from agent_worktree where state = 'ACTIVE' and kind not in ('WORK', 'WORKER') and coalesce(project_slug, '') = '')::bigint as agents,
   (select count(*) from agent_wait where state = 'OPEN' and agent_id is null and coalesce(project_slug, '') = '')::bigint as waits,
   (to_regclass('uq_agent_worktree_active_slug_name') is not null)::boolean as unique_names
 `
@@ -101,6 +101,7 @@ type CountWithoutProjectSlugRow struct {
 
 // What has to be 0, 0 and true before the technical project ids are dropped (qits-5404): the living agents
 // and the open waits that only such an id names the project of, and the unique index that takes their place.
+// An agent of an item and a worker have no project of their own.
 func (q *Queries) CountWithoutProjectSlug(ctx context.Context) (CountWithoutProjectSlugRow, error) {
 	row := q.db.QueryRow(ctx, countWithoutProjectSlug)
 	var i CountWithoutProjectSlugRow
@@ -116,7 +117,7 @@ select 'refinement_item', count(*), count(readable_id_unknown_at) from agent_wor
 where token_entity is not null and state <> 'REMOVED' and token_entity_qualified_id is null
 union all
 select 'agent_project', count(*), 0 from agent_worktree
-where kind <> 'WORK' and state <> 'REMOVED' and coalesce(project_slug, '') = ''
+where kind not in ('WORK', 'WORKER') and state <> 'REMOVED' and coalesce(project_slug, '') = ''
 union all
 select 'claim_item', count(*), 0 from standing_agent_claim c join agent_worktree a on a.id = c.agent_id
 where c.released_at is null and a.state <> 'REMOVED'

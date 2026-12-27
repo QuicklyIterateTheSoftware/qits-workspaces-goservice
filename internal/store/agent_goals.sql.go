@@ -185,9 +185,12 @@ func (q *Queries) ListAgentGoalsDue(ctx context.Context, agentIds []uuid.UUID) (
 }
 
 const listDueAgentGoals = `-- name: ListDueAgentGoals :many
-select agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since from agent_goal where due_at <= $1::timestamptz order by due_at, agent_id
+select agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since from agent_goal g where g.due_at <= $1::timestamptz
+  and not exists (select 1 from worker w where w.agent_id = g.agent_id and w.ending_at is not null)
+order by g.due_at, g.agent_id
 `
 
+// A worker that ends starts nothing new.
 func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]AgentGoal, error) {
 	rows, err := q.db.Query(ctx, listDueAgentGoals, now)
 	if err != nil {

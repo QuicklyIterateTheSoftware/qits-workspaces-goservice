@@ -10,6 +10,7 @@
 //   - message.go: what an agent has to hear, until its session took it;
 //   - frames.go, activity.go: what the daemons report;
 //   - adhoc.go: the agents a person leads on their own machine;
+//   - workers.go: the agents bound to no project and no item;
 //   - attention.go: why an agent needs a person;
 //   - events.go: the Agent* events; views.go: the API's AgentDto;
 //   - daemon.go, projects.go, tokens.go: the calls to the daemon,
@@ -50,6 +51,10 @@ type Lifecycle interface {
 	CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateStandingSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
 	CreateProjectSlot(ctx context.Context, repositoryID string) (store.Workspace, error)
+	// CreateWorkerSlot opens the worker's workspace and names it in its row (qits-5421).
+	CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error)
+	// WorkerRoom is how many more workers can start now, a refusal when none could be filled.
+	WorkerRoom(ctx context.Context, repositoryID string) (int, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
@@ -187,6 +192,8 @@ type Service struct {
 	refsLock sync.Mutex
 	// adhocLock is held while an ad-hoc workspace or its agents are changed.
 	adhocLock sync.Mutex
+	// workerLock: one worker is created at a time (qits-5421).
+	workerLock sync.Mutex
 
 	activity *activity
 	sink     *sink
@@ -236,6 +243,8 @@ type Service struct {
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
+	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
+	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
 }
@@ -321,6 +330,7 @@ func New(s *Service) *Service {
 	s.gaveUp = map[uuid.UUID]int64{}
 	s.firstStarts = map[uuid.UUID]backoff{}
 	s.worktreesIn = map[uuid.UUID][]string{}
+	s.crashes = map[uuid.UUID]backoff{}
 	s.cameUp = map[int64]bool{}
 	return s
 }

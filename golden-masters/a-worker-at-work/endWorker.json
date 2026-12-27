@@ -1,0 +1,26 @@
+{
+  "id": "00000000-0000-4000-8000-0000000000a7",
+  "name": "worker-1",
+  "state": "ENDING",
+  "createdAt": "2026-01-01T00:00:00Z",
+  "createdBy": "qits-projects",
+  "workingAt": "2026-01-01T00:00:00Z",
+  "endingAt": "2026-01-01T00:00:00Z",
+  "endingBy": "dev",
+  "endingReason": "Its ten items are done.",
+  "heldBecause": null,
+  "leftOver": null,
+  "endedAt": null,
+  "openItems": [
+    "contract-00000001-9"
+  ],
+  "workspaceId": 1,
+  "node": "lab",
+  "runtimeStatus": "RUNNING",
+  "connected": false,
+  "runState": "RUNNING",
+  "activity": null,
+  "waitingSince": "2026-01-01T00:00:00Z",
+  "lastActivityAt": "2026-01-01T00:00:00Z",
+  "startRefusal": null
+}
