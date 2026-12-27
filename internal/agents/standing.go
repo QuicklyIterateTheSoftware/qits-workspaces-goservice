@@ -178,7 +178,8 @@ func (s *Service) standingReconcileLoop(ctx context.Context) {
 // ReconcileStandingAgents aligns ACTIVE standing agent rows with project.yml
 // declarations from qits-projects, commissions missing project-agent tokens,
 // settles open claims against assigned work items, syncs dynamic git-refs to
-// qits-idp, and retires agents no longer declared.
+// qits-idp, and retires agents no longer declared. The claims of the ad-hoc and
+// the dispatched agents are settled with them.
 //
 // One pass runs at a time, in this process (standingLock) and across the two
 // of a start-first deploy (LockStandingReconcile): a pass waits for the one
@@ -208,6 +209,7 @@ func (s *Service) ReconcileStandingAgents(ctx context.Context) {
 	for _, a := range retired {
 		s.releaseRetired(ctx, a)
 	}
+	s.reconcileWorkClaims(ctx) // outside the transaction: it asks qits-projects once per agent
 	if changed || len(retired) > 0 {
 		s.Kick()
 	}
@@ -397,6 +399,10 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		s.log().Warn("standing agent claim settle failed", "agent", row.ID, "project", proj.Slug, "name", name, "error", err)
 	}
 
+	if claimsChanged {
+		s.bringWorktrees(ctx, row.ID, nil)
+	}
+
 	// Commission project-agent token if absent.
 	refs, err := s.standingRefs(ctx, row.ID)
 	if err != nil {
@@ -431,13 +437,20 @@ func sameGitRefsJSON(stored *string, refs []string) bool {
 	return true
 }
 
+// settleStandingClaims makes the agent's open claims those of the items qits-projects says it holds. The own
+// item of a dispatched agent is none of them.
 func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWorktree, project, agentName string) (bool, error) {
 	// Read before the list: a claim that an event opens while qits-projects answers is not judged by it.
 	existingOpen, err := s.q.ListOpenStandingClaimsByAgent(ctx, agent.ID)
 	if err != nil {
 		return false, err
 	}
-	items, err := s.Projects.ListAssignedWork(ctx, project, agent.ID, agentName)
+	var items []WorkItem
+	if isWork(agent) {
+		items, err = s.Projects.ListHeldWork(ctx, agent.ID)
+	} else {
+		items, err = s.Projects.ListAssignedWork(ctx, project, agent.ID, agentName)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -465,6 +478,12 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 	seenOpen := map[uuid.UUID]bool{}
 	changed := false
 	for i, item := range items {
+		if isOwnItem(agent, refs[i]) {
+			for _, c := range openOn(refs[i]) {
+				seenOpen[c.ID] = true
+			}
+			continue
+		}
 		if isClosedClaimStatus(item.Status) {
 			for _, open := range openOn(refs[i]) {
 				seenOpen[open.ID] = true // settled here
@@ -507,6 +526,12 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 				return changed, err
 			}
 			changed = true
+			if err == nil && isWork(agent) {
+				// Its event was missed, or comes later and finds the claim. A named agent hears by its goal.
+				if _, err := s.queueStandingTurn(ctx, agent.ID, "", assignedText("", qid)); err != nil {
+					return changed, err
+				}
+			}
 			if err := s.goalDue(ctx, agent, workids.Ref{QualifiedID: qid}, now); err != nil { // its event was missed
 				return changed, err
 			}
@@ -604,11 +629,13 @@ func (s *Service) syncStandingGitRefs(ctx context.Context, agent store.AgentWork
 }
 
 func (s *Service) syncStandingAgentByID(ctx context.Context, agentID uuid.UUID) {
+	s.refsLock.Lock()
+	defer s.refsLock.Unlock()
 	a, found, err := s.getAgent(ctx, agentID)
-	if err != nil || !found || !isNamed(a) || !holdsToken(a) {
+	if err != nil || !found || !holdsClaims(a) || !holdsToken(a) {
 		return
 	}
-	refs, err := s.namedRefs(ctx, a)
+	refs, err := s.agentRefs(ctx, a)
 	if err != nil {
 		s.log().Warn("could not list open claims for git-refs sync", "agent", agentID, "error", err)
 		return

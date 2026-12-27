@@ -259,7 +259,7 @@ func (s *Service) itemOwner(ctx context.Context, branch string) (uuid.UUID, bool
 		if err != nil {
 			return uuid.Nil, false, err
 		}
-		if found && isNamed(a) && a.State == apigen.AgentStateActive.String() {
+		if found && holdsClaims(a) && a.State == apigen.AgentStateActive.String() {
 			return a.ID, true, nil
 		}
 	}

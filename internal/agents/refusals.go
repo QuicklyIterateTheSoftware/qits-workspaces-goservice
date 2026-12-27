@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/redact"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
 // Refused pushes (qits-5113). The workspace's daemon pushes what an agent commits, and says once per
@@ -85,7 +86,15 @@ func (s *Service) onPushRefused(ctx context.Context, rowID int64, m daemonproto.
 			return
 		}
 		key := "PUSH:" + id.String() + ":" + repository + ":" + branch + ":" + sha
-		text := PushRefusedText(daemonproto.V(m.Kind), repository, branch, sha, daemonproto.V(m.Reason))
+		where := repository
+		if project := cut(workids.Slug(printable(daemonproto.V(m.ProjectSlug))), 100); project != "" {
+			// Only of another project, so that a daemon that begins to say the project repeats nothing.
+			if own, err := s.ownProject(ctx, a); err != nil || own != project {
+				key = "PUSH:" + id.String() + ":" + project + "/" + repository + ":" + branch + ":" + sha
+				where += " of the project " + project
+			}
+		}
+		text := PushRefusedText(daemonproto.V(m.Kind), where, branch, sha, daemonproto.V(m.Reason))
 		err = s.deliverBranchNotice(ctx, id, key, m.Type(), text, func(a store.AgentWorktree) bool { return a.State != apigen.AgentStateRemoved.String() })
 	}
 	if err != nil {

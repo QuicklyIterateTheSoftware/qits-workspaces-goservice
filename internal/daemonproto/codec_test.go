@@ -164,6 +164,39 @@ func TestAgentPushRefused(t *testing.T) {
 	}
 }
 
+// The project of a push is newer than the Java protocol (qits-5430): it is written last and only when it is
+// there, so the frames of an older daemon keep their bytes.
+func TestThePushFramesProject(t *testing.T) {
+	for _, frame := range []string{
+		`{"type":"agentBranchPushed","agentId":"a-1","repository":"nodes-nodes","branch":"ticket/nodes-34","sha":"cafebabe","projectSlug":"nodes"}`,
+		`{"type":"agentPushRefused","agentId":"a-1","repository":"nodes-nodes","branch":"ticket/nodes-34","sha":"cafebabe","kind":"REFUSED","reason":"no","projectSlug":"nodes"}`,
+	} {
+		for project, in := range map[string]string{"nodes": frame, "": strings.Replace(frame, `"projectSlug":"nodes"`, `"projectSlug":null`, 1)} {
+			m, err := Decode([]byte(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got *string
+			switch m := m.(type) {
+			case AgentBranchPushed:
+				got = m.ProjectSlug
+			case AgentPushRefused:
+				got = m.ProjectSlug
+			}
+			if V(got) != project || (project == "") != (got == nil) {
+				t.Errorf("%s: the project %v", in, got)
+			}
+			want := frame
+			if project == "" {
+				want = strings.Replace(frame, `,"projectSlug":"nodes"`, "", 1)
+			}
+			if b, err := Encode(m); err != nil || string(b) != want {
+				t.Errorf("encoded %s %v", b, err)
+			}
+		}
+	}
+}
+
 func jsonNumber(s string) json.Number { return json.Number(s) }
 
 // What the Java constructors refuse cannot be encoded either.

@@ -117,6 +117,8 @@ type Projects interface {
 	// (id or slug), the agent's own. A list that is not whole is an error: the
 	// claims on what it leaves out are released.
 	ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error)
+	// ListHeldWork is ListAssignedWork by the agent's id alone, for an agent without a name.
+	ListHeldWork(ctx context.Context, agentID uuid.UUID) ([]WorkItem, error)
 }
 
 // ProjectsClient calls qits-projects, as the Java HttpWorkItemLookup,
@@ -418,13 +420,12 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, a
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(name) == "" {
 		return nil, errors.New("the assigned work of agent " + agentID.String() + " cannot be read without its project and its name")
 	}
-	mine := func(w WorkItem) bool { return w.holder().isAgent(agentID) }
-	held, err := c.assignedWork(ctx, "/projects/api/work", url.Values{"assigneeId": {agentID.String()}}, mine)
+	held, err := c.ListHeldWork(ctx, agentID)
 	if err != nil {
 		return nil, err
 	}
 	named, err := c.assignedWork(ctx, "/projects/api/projects/"+url.PathEscape(project)+"/work", url.Values{"assignee": {name}}, func(w WorkItem) bool {
-		return w.holder().nameAlone() || mine(w)
+		return w.holder().nameAlone() || w.holder().isAgent(agentID)
 	})
 	if err != nil {
 		return nil, err
@@ -439,6 +440,12 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, a
 		}
 	}
 	return held, nil
+}
+
+// ListHeldWork reads the items of every project by the agent's id.
+func (c *ProjectsClient) ListHeldWork(ctx context.Context, agentID uuid.UUID) ([]WorkItem, error) {
+	return c.assignedWork(ctx, "/projects/api/work", url.Values{"assigneeId": {agentID.String()}},
+		func(w WorkItem) bool { return w.holder().isAgent(agentID) })
 }
 
 // assignedWork lists the work items at path that query asks for and keep

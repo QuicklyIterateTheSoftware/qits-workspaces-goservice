@@ -11,7 +11,8 @@
 // (2026.1207.54643): encode/ holds frames as Java encodes them, decode/ inputs with Java's
 // result. A Java String is a *string here, because null and "" are different frames.
 //
-// AgentPushRefused came after the Java protocol; the workspace daemon's codec has it too.
+// AgentPushRefused came after the Java protocol; the workspace daemon's codec has it too. So did the
+// ProjectSlug of the two push frames, which is written only when it is there.
 package daemonproto
 
 import (
@@ -150,8 +151,9 @@ type AgentActivity struct {
 	BackgroundWork *bool
 }
 
-// AgentBranchPushed reports a branch the daemon pushed for an agent.
-type AgentBranchPushed struct{ AgentID, Repository, Branch, SHA *string }
+// AgentBranchPushed reports a branch the daemon pushed for an agent. ProjectSlug is the project of the
+// repository (qits-5430), nil from an older daemon.
+type AgentBranchPushed struct{ AgentID, Repository, Branch, SHA, ProjectSlug *string }
 
 // The AgentPushRefused kinds.
 const (
@@ -162,8 +164,8 @@ const (
 )
 
 // AgentPushRefused reports, once per head, a branch whose push was refused for good. Reason is what
-// the git host and git wrote.
-type AgentPushRefused struct{ AgentID, Repository, Branch, SHA, Kind, Reason *string }
+// the git host and git wrote. ProjectSlug is as AgentBranchPushed's.
+type AgentPushRefused struct{ AgentID, Repository, Branch, SHA, Kind, Reason, ProjectSlug *string }
 
 // AgentHarnessExit reports an agent harness command that settled.
 type AgentHarnessExit struct {
