@@ -22,6 +22,7 @@ const goesAway = "' is an internal id that goes away, so a wait may not name it 
 var retiredFields = map[string]map[string]string{
 	"ApprovalRequirementChanged": {
 		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"repoId":           "Name 'repoName' and 'projectId' instead, for example repoName=qits-ci-service projectId=qits.",
 	},
 	"BranchDeliveryChanged": {
 		"previousRequestId": "Name 'previousQualifiedId' instead, for example previousQualifiedId=qits-ci-service-rr-12.",
@@ -29,16 +30,45 @@ var retiredFields = map[string]map[string]string{
 		"repoId":            "Name 'repository' and 'projectSlug' instead, for example repository=qits-ci-service projectSlug=qits.",
 		"requestId":         "Name 'qualifiedId' instead, for example qualifiedId=qits-ci-service-rr-12.",
 	},
+	"ReleaseRequestAutomationChanged": {
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"ReleaseRequestChanged": {
+		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+	},
+	"ReleaseRequestCheckoutChanged": {
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"ReleaseRequestSourceMoved": {
+		"fromRequestId": "Name 'fromQualifiedId' instead, for example fromQualifiedId=qits-ci-service-rr-12.",
+		"projectId":     "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":        "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+		"toRequestId":   "Name 'toQualifiedId' instead, for example toQualifiedId=qits-ci-service-rr-12.",
+	},
 	"ReleaseRequestStalled": {
 		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
 		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
-	},
-	"ReleaseRequestStateChanged": {
-		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
-		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
 		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
 	},
+	"ReleaseRequestStateChanged": {
+		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+	},
+	"ReleaseRequestStepChanged": {
+		"projectId":        "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"releaseRequestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+		"repoId":           "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+		"targetId":         "Name 'targetName' instead, for example targetName=workstation.",
+	},
 	"ReleaseRequestThreadCommented": {
+		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
+		"repoId":    "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
+		"requestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",
+	},
+	"ReleaseRequestThreadResolved": {
 		"projectId": "Name 'projectSlug' instead, for example projectSlug=qits.",
 		"repoId":    "Name 'repoName' and 'projectSlug' instead, for example repoName=qits-ci-service projectSlug=qits.",
 		"requestId": "Name 'releaseRequestQualifiedId' instead, for example releaseRequestQualifiedId=qits-ci-service-rr-12.",

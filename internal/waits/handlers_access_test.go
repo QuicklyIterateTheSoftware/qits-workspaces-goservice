@@ -227,7 +227,7 @@ func TestAPathTheEventNeverCarriesIsA400NamingTheClosestField(t *testing.T) {
 	r := a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("ReleaseRequestStepChanged", "repositoryId", "exact", "x")})
 	want(t, r, 400)
 	contains(t, r.message(t), "Invalid selection: ReleaseRequestStepChanged carries no field 'repositoryId'")
-	contains(t, r.message(t), "did you mean 'repoId'?")
+	contains(t, r.message(t), "Name 'repoName' and 'projectSlug' instead")
 	contains(t, r.message(t), "Its fields: attempt, changedAt,")
 	r = a.do(t, http.MethodPost, a.waits(), me, map[string]any{"selection": sel("EntityTransitioned", "entities.status", "exact", "DONE")})
 	want(t, r, 400)
@@ -522,7 +522,7 @@ func TestADeskPathTheEventNeverCarriesIsA400NamingTheClosestField(t *testing.T) 
 	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": sel("ReleaseRequestStepChanged", "repositoryId", "exact", "x")})
 	want(t, r, 400)
 	contains(t, r.message(t), "Invalid selection: ReleaseRequestStepChanged carries no field 'repositoryId'")
-	contains(t, r.message(t), "did you mean 'repoId'?")
+	contains(t, r.message(t), "Name 'repoName' and 'projectSlug' instead")
 	if l := s.do(t, http.MethodGet, deskWaits(project), desk, nil); len(l.waits(t)) != 0 {
 		t.Fatalf("%s", l.body)
 	}
