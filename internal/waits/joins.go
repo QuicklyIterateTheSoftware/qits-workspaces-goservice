@@ -212,7 +212,7 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 // projectAgentNoticeEvent is the ProjectAgentWaitNotice of a joined branch.
 func projectAgentNoticeEvent(w store.AgentWait, id uuid.UUID, at time.Time, j joined) eventstream.Event {
 	return eventstream.Event{ID: id.String(), Name: NameProjectAgentWaitNotice, OccurredAt: at,
-		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: w.HolderProject(),
+		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: deref(w.ProjectSlug),
 			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
 			Label: w.Label, Kind: NoticeJoined, Branch: j.branch, Repository: j.repository,
 			ReleaseRequestQualifiedID: j.qualifiedID, MatchedEventID: j.eventID}}

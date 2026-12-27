@@ -3,11 +3,11 @@
 -- name: InsertAdhocAgent :one
 -- Placed and RUNNING from the start: an ad-hoc agent never waits in the queue.
 insert into agent_worktree (
-  id, workspace_id, repository_id, kind, project_id, project_slug, agent_name, entity_id, ticket_id, epic_id,
+  id, workspace_id, repository_id, kind, project_slug, agent_name, entity_id, ticket_id, epic_id,
   wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id, admin_agent,
   repository_project, repository_name, repository_named_at
 ) values (
-  @id, @workspace_id, nullif(@repository_id::text, ''), 'ADHOC', @project_id, @project_slug, @agent_name, @entity_id, @ticket_id, @epic_id,
+  @id, @workspace_id, nullif(@repository_id::text, ''), 'ADHOC', @project_slug, @agent_name, @entity_id, @ticket_id, @epic_id,
   @wrapper_branch, @harness, 'ACTIVE', 'RUNNING', @created_at, @placed_at, @causation_id, @admin_agent,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
   case when sqlc.narg(repository_name)::text is not null then now() end

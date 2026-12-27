@@ -57,12 +57,8 @@ func onlyProjectAgents(live []store.AgentWorktree) bool {
 	return true
 }
 
-// projectUUID is the UUID of the agent's project, which a token's claims name it by: the row's, else the
-// one its slug has.
+// projectUUID is the UUID of the agent's project, which a token's claims name it by.
 func (s *Service) projectUUID(ctx context.Context, a store.AgentWorktree) (string, error) {
-	if a.ProjectID != nil {
-		return *a.ProjectID, nil
-	}
 	id, err := s.projectID(ctx, deref(a.ProjectSlug))
 	if err == nil && id == "" {
 		err = errors.New("qits-projects lists no project " + deref(a.ProjectSlug))

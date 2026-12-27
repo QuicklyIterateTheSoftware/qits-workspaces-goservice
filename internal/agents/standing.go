@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -274,16 +273,9 @@ func (s *Service) standingPass(ctx context.Context, locked *store.Queries) (anyC
 		if declared[agentKey{strings.ToLower(deref(a.ProjectSlug)), name}] {
 			continue
 		}
-		// Its row may lack the slug, so its project is looked up by the UUID before it is retired.
-		if a.ProjectID != nil {
-			slug, err := s.Projects.ProjectSlug(ctx, *a.ProjectID)
-			if err != nil {
-				s.log().Warn("an undeclared standing agent is kept: its project could not be looked up", "agent", a.ID, "project", *a.ProjectID, "error", err)
-				continue
-			}
-			if declared[agentKey{strings.ToLower(slug), name}] {
-				continue
-			}
+		if deref(a.ProjectSlug) == "" { // no version writes such a row; nothing tells whose it is
+			s.log().Warn("a standing agent whose row names no project is kept", "agent", a.ID, "name", name)
+			continue
 		}
 		was, ok, err := s.markRetired(ctx, locked, a)
 		if err != nil {
@@ -325,30 +317,14 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 		ProjectSlug: proj.Slug,
 		AgentName:   name,
 	})
-	projectID := ""
-	if isNoRows(err) {
-		// The row of an agent without the slug is found by the project's UUID, which a new row holds too.
-		if projectID, err = s.projectID(ctx, proj.Slug); err != nil {
-			return false, err
-		}
-		if projectID == "" {
-			return false, errors.New("qits-projects lists no project " + proj.Slug + " any more")
-		}
-		row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
-			ProjectSlug: proj.Slug,
-			ProjectID:   projectID,
-			AgentName:   name,
-		})
-	}
 	if isNoRows(err) {
 		id := uuid.Must(uuid.NewV7())
 		now := s.now()
-		row, err = s.q.InsertStandingAgent(ctx, store.InsertStandingAgentParams{
+		in := store.InsertStandingAgentParams{
 			ID:                id,
 			RepositoryID:      wrapper.RepositoryID,
 			RepositoryProject: repoProject,
 			RepositoryName:    repoName,
-			ProjectID:         ptr(projectID),
 			ProjectSlug:       ptr(proj.Slug),
 			AgentName:         ptr(name),
 			Surface:           ptr(surface),
@@ -356,12 +332,18 @@ func (s *Service) reconcileOneStanding(ctx context.Context, proj ProjectDecl, wr
 			Harness:           apigen.AgentHarnessClaude.String(),
 			CreatedAt:         now,
 			QueuedAt:          &now,
+		}
+		projectID := s.knownProjectID(ctx, projectRef{slug: proj.Slug})
+		err = s.tx(ctx, func(q *store.Queries) error {
+			if row, err = q.InsertStandingAgent(ctx, in); err != nil {
+				return err
+			}
+			return q.KeepAgentProjectID(ctx, id, projectID)
 		})
 		if err != nil {
 			if uniqueViolation(err) {
 				row, err = s.q.FindActiveStandingAgentByProjectAndName(ctx, store.FindActiveStandingAgentByProjectAndNameParams{
 					ProjectSlug: proj.Slug,
-					ProjectID:   projectID,
 					AgentName:   name,
 				})
 			}

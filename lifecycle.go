@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // lifecycleService builds the workspace lifecycle (qits-3341) over
@@ -24,7 +25,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 	if err != nil {
 		return nil, err
 	}
-	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens)}
+	projects := &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), Rows: store.New(pool)}
 	svc := &lifecycle.Service{
 		Settings: cfg.Lifecycle,
 		DB:       pool,

@@ -237,7 +237,7 @@ func javaStripSpace(r rune) bool { return javaWhitespace(r) }
 func waitHolder(w store.AgentWait) string {
 	switch {
 	case w.IsDesk():
-		return "desk " + w.HolderProject()
+		return "desk " + deref(w.ProjectSlug)
 	case w.ProjectAgentSubject != nil:
 		if w.WorkQualifiedID == nil {
 			return "project-agent " + *w.ProjectAgentSubject

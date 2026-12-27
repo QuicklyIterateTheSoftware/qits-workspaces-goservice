@@ -735,7 +735,7 @@ func (e *Env) ProjectAgent(t testing.TB, rowID int64, name string) (uuid.UUID, s
 	q := store.New(e.Service.DB)
 	project, slug, surface, kind := ProjectID, "billing", "project."+name, "named-agent"
 	a, err := q.InsertProjectAgent(context.Background(), store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: RepoID,
-		ProjectID: &project, ProjectSlug: &slug, AgentName: &name, Surface: &surface, TokenKind: &kind, TokenContext: &project,
+		ProjectSlug: &slug, AgentName: &name, Surface: &surface, TokenKind: &kind, TokenContext: &project,
 		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)

@@ -205,7 +205,7 @@ func (s *Service) branchOwner(ctx context.Context, branch string, project projec
 		return uuid.Nil, false, err
 	}
 	if len(candidates) > 0 {
-		if project, err = s.projectNamed(ctx, project.id, project.slug); err != nil {
+		if project, err = s.projectNamed(ctx, project); err != nil {
 			return uuid.Nil, false, err
 		}
 	}

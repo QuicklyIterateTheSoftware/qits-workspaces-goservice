@@ -213,7 +213,7 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		if err != nil {
 			return err
 		}
-		held, err := s.Projects.ListAssignedWork(ctx, a.Project(), a.ID, deref(a.AgentName))
+		held, err := s.Projects.ListAssignedWork(ctx, deref(a.ProjectSlug), a.ID, deref(a.AgentName))
 		if err != nil {
 			later := now.Add(goalRetry)
 			s.warn("goals", s.q.PutOffAgentGoal(ctx, store.PutOffAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Later: &later}))

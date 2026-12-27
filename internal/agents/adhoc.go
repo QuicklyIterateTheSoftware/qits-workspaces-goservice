@@ -297,7 +297,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	repoProject, repoName := repository.Names()
 	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repository.RepositoryID,
 		RepositoryProject: repoProject, RepositoryName: repoName,
-		ProjectID: &proj.id, ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
+		ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
 		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
 	if work := item.ref(); !work.IsZero() {
 		in.EntityID = &item.QualifiedID
@@ -309,7 +309,13 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 			in.EpicID = &id
 		}
 	}
-	a, err := s.q.InsertAdhocAgent(ctx, in)
+	var a store.AgentWorktree
+	err = s.tx(ctx, func(q *store.Queries) error {
+		if a, err = q.InsertAdhocAgent(ctx, in); err != nil {
+			return err
+		}
+		return q.KeepAgentProjectID(ctx, a.ID, proj.id)
+	})
 	if err != nil {
 		undo()
 		if uniqueViolation(err) {
@@ -349,19 +355,15 @@ func (s *Service) adhocProject(ctx context.Context, ref string) (none projectRef
 	if err != nil {
 		return none, nil, projectsAway(err)
 	}
-	p := projectRefOf(ref, "")
-	if p.id != "" {
-		p.slug, err = s.projectSlug(ctx, p.id)
-	} else {
-		p.id, err = s.projectID(ctx, p.slug)
-	}
+	p, err := s.projectNamed(ctx, projectRefOf(ref, ""))
 	if err != nil {
 		return none, nil, projectsAway(err)
 	}
 	i := slices.IndexFunc(all, func(d ProjectDecl) bool { return d.Slug == p.slug })
-	if p.id == "" || i < 0 {
+	if i < 0 {
 		return none, nil, notFound("Project not found: " + cut(ref, 100))
 	}
+	p.id = s.knownProjectID(ctx, p)
 	return p, all[i].StandingAgents, nil
 }
 
@@ -734,7 +736,7 @@ func (s *Service) reconcileAdhocClaims(ctx context.Context) {
 	}
 	for _, a := range rows {
 		s.sessionNameDue(a.ID) // makes good what a missed event or a failed read left
-		changed, err := s.settleStandingClaims(ctx, a, a.Project(), deref(a.AgentName))
+		changed, err := s.settleStandingClaims(ctx, a, deref(a.ProjectSlug), deref(a.AgentName))
 		if err != nil {
 			s.log().Warn("ad-hoc agent claim settle failed", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue
