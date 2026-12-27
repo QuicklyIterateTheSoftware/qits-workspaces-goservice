@@ -664,7 +664,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
 	if holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateRunning.String() ||
 		a.StartRefusal != nil || a.Item() == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
-		a.PendingText != nil || (explicitlyBlocked(a) && !selfBlocked(a)) || a.WaitingSince == nil || a.NudgeCount >= limit {
+		a.PendingText != nil || blockedByAnother(a) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false
 	}
 	quiet := *a.WaitingSince
@@ -694,6 +694,10 @@ func explicitlyBlocked(a store.AgentWorktree) bool {
 	src := a.BlockSource
 	return src == nil || *src == "EXPLICIT" || *src == "BOTH"
 }
+
+// blockedByAnother: somebody other than the agent blocked its item. Nothing nudges the agent then, nor starts
+// its workspace for its first start.
+func blockedByAnother(a store.AgentWorktree) bool { return explicitlyBlocked(a) && !selfBlocked(a) }
 
 // --- the slot starter --------------------------------------------------------------------------
 

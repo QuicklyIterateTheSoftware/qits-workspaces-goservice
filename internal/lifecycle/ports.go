@@ -179,6 +179,9 @@ type Agents interface {
 	// ContainerStopped says a live slot's container stopped: its RUNNING
 	// agents stay RUNNING until a turn restarts it. The lifecycle announces WorkspaceStopped itself.
 	ContainerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string)
+	// StopAsked says somebody stopped a slot that was STOPPED already, such as one whose start waits: no
+	// container stopped, and nothing else is announced.
+	StopAsked(ctx context.Context, rowID int64, by string)
 	// Deliver hands text to an agent as a turn (the OOM notice).
 	Deliver(ctx context.Context, agentID, text string)
 	// LoginsChanged says a target's harness sign-in changed: agents'
@@ -229,6 +232,7 @@ type NoAgents struct{}
 
 func (NoAgents) Kick()                                                           {}
 func (NoAgents) ContainerStopped(context.Context, int64, string, string, string) {}
+func (NoAgents) StopAsked(context.Context, int64, string)                        {}
 func (NoAgents) Deliver(context.Context, string, string)                         {}
 func (NoAgents) LoginsChanged()                                                  {}
 func (NoAgents) Unqueued(int64, string)                                          {}

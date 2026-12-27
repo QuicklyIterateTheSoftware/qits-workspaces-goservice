@@ -451,7 +451,8 @@ func TestWhyAWorkspaceIsGivenUpIsSaid(t *testing.T) {
 }
 
 // A container that is gone before its daemon connected is started again after the pause of any failed
-// start; one whose daemon was there, and one that a person stopped, at once as ever.
+// start; one whose daemon was there, and one that a person stopped, at once as ever. The agent has a turn to hear.
+// Had it never run, a stop after the daemon was there would be a failed start of it (qits-5463).
 func TestThePauseOfAWorkspaceThatNeverCameUpStays(t *testing.T) {
 	for name, c := range map[string]struct {
 		by        string
@@ -462,6 +463,9 @@ func TestThePauseOfAWorkspaceThatNeverCameUpStays(t *testing.T) {
 			e := newEnv(t)
 			d := e.dispatch("w-ends", "go")
 			slot := *d.Agent.WorkspaceRowID
+			if c.connected {
+				e.setAgent(d.Agent.AgentID, func(a *store.AgentWorktree) { a.SessionID = ptr("session-1") })
+			}
 			before := e.lifeStarts(slot) // the dispatch asked for one
 			for range 5 {                // the clock stands still
 				e.runtime(slot, apigen.WorkspaceRuntimeStatusProvisioning.String())

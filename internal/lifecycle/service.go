@@ -1015,6 +1015,10 @@ func (s *Service) beforeEnd(ctx context.Context, row store.Workspace) {
 
 func (s *Service) stop(ctx context.Context, row store.Workspace, by string) error {
 	s.beforeEnd(ctx, row)
+	if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() {
+		// Before its waiting start is taken off the row: from then on the agents' scheduler may start it.
+		s.Agents.StopAsked(ctx, row.ID, by)
+	}
 	if row.LeaseID == nil && placedOnNodes(row) && s.Containers != nil {
 		return s.stopOnNodes(ctx, row, by)
 	}
@@ -1080,10 +1084,20 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 	}
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
-	if was != "" && was != apigen.WorkspaceRuntimeStatusStopped.String() {
+	s.stoppedBy(ctx, row, was, by, why)
+	return nil
+}
+
+// stoppedBy tells the agents that by stopped the row, which was was before ("": the row had moved, and nothing
+// was written).
+func (s *Service) stoppedBy(ctx context.Context, row store.Workspace, was, by, why string) {
+	switch was {
+	case "":
+	case apigen.WorkspaceRuntimeStatusStopped.String():
+		s.Agents.StopAsked(ctx, row.ID, by) // it may have stopped since row was read
+	default:
 		s.containerStopped(ctx, row.ID, row.Repository().Key(), by, why)
 	}
-	return nil
 }
 
 // Delete deletes the row's container (delete-container): its lease is ended

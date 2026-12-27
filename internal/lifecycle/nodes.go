@@ -995,9 +995,7 @@ func (s *Service) stopOnNodes(ctx context.Context, row store.Workspace, by strin
 	s.Tokens.Delete(ctx, token)
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
-	if was != "" && was != apigen.WorkspaceRuntimeStatusStopped.String() {
-		s.containerStopped(ctx, row.ID, row.Repository().Key(), by, why)
-	}
+	s.stoppedBy(ctx, row, was, by, why)
 	return nil
 }
 

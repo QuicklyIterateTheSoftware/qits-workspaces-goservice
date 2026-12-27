@@ -715,3 +715,36 @@ func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
 	}
 	eventually(t, "the standing developer's request", func() bool { return slices.Equal(memory(standing.ID), []int{6144}) })
 }
+
+// A stop of a row that is STOPPED already tells the agents who asked for it, and announces no stop: nothing stopped.
+func TestAStopOfAStoppedWorkspaceIsAsked(t *testing.T) {
+	leased := lt.New(t, "")
+	onLease, _ := started(t, leased)
+	placed := onNodes(t, lt.NodeLab)
+	for name, c := range map[string]struct {
+		e *lt.Env
+		w store.Workspace
+	}{"on a lease": {leased, onLease}, "on a node": {placed, startedOnNodes(t, placed)}} {
+		t.Run(name, func(t *testing.T) {
+			for range 2 {
+				if err := c.e.Service.Stop(ctx, c.w.ID, "alice"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.e.Agents.Read(func(a *lt.Agents) {
+				if len(a.Stopped) != 1 || len(a.StopAsks) == 0 || a.StopAsks[0] != fmt.Sprintf("%d alice", c.w.ID) {
+					t.Fatalf("stopped %v, asked %v", a.Stopped, a.StopAsks)
+				}
+			})
+			n := 0
+			for _, ev := range c.e.Bus.Snapshot() {
+				if ev.Name == lifecycle.EventWorkspaceStopped {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("%d stops announced", n)
+			}
+		})
+	}
+}

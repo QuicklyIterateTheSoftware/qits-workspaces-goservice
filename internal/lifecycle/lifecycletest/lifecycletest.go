@@ -505,6 +505,7 @@ type Agents struct {
 	mu        sync.Mutex
 	Kicks     int
 	Stopped   []string
+	StopAsks  []string
 	Delivered map[string][]string
 	Logins    int
 	Unqueues  []string
@@ -516,6 +517,11 @@ func (a *Agents) ContainerStopped(_ context.Context, rowID int64, _, by, reason 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Stopped = append(a.Stopped, strconv.FormatInt(rowID, 10)+" "+by+": "+reason)
+}
+func (a *Agents) StopAsked(_ context.Context, rowID int64, by string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.StopAsks = append(a.StopAsks, strconv.FormatInt(rowID, 10)+" "+by)
 }
 func (a *Agents) Deliver(_ context.Context, agentID, text string) {
 	a.mu.Lock()
