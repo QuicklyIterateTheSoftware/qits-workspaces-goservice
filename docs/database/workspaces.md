@@ -41,6 +41,8 @@ erDiagram
     timestamptz due_at
     uuid said_id
     text said_told
+    text sent
+    text sent_before
     text told "not null"
   }
   %% agent_prompt_attachment: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentPromptAttachment (service)
