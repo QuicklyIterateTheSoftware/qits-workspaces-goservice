@@ -166,7 +166,10 @@ func TestPhases(t *testing.T) {
 	stopped := slot(apigen.WorkspaceRuntimeStatusStopped.String(), ptr("no space available"))
 	is("a start of its stopped workspace waits", phaseOf(running(), stopped, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, ptr("no space available"))
 	stopped.QueuedAt = nil
-	if r := phaseOf(running(), stopped, false, false, nil); r.phase != nil {
+	is("the workspace is started for its first start", phaseOf(running(), stopped, false, false, nil), apigen.AgentPhaseProvisioning.String(), &placed, ptr("no space available"))
+	ran := running()
+	ran.StartedWorkspaceID = ptr(int64(1))
+	if r := phaseOf(ran, stopped, false, false, nil); r.phase != nil {
 		t.Errorf("an agent whose workspace stopped under it has a phase: %v", deref(r.phase))
 	}
 	turn := running()
