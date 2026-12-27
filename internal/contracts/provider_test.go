@@ -445,6 +445,9 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }
+func (f *fakeProjects) ListHeldWork(context.Context, uuid.UUID) ([]agents.WorkItem, error) {
+	return nil, nil
+}
 
 // fakeTwins are the names beside the ids in the waits' events, as main has them: the project's
 // slug from the agents, the item's qualified id from qits-projects.

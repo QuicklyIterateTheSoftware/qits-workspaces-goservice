@@ -120,6 +120,8 @@ const (
 	VerbSessionName  = "session-name"
 	VerbTurn         = "turn"
 	VerbYield        = "yield"
+	// VerbProjects makes the agent's worktrees in further projects (qits-5430).
+	VerbProjects = "projects"
 )
 
 // AgentWorktrees is the daemon's collection of agent worktrees (POST starts one).

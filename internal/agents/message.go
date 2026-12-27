@@ -59,6 +59,8 @@ type daemonSeen struct {
 	takesIDs bool
 	// version is the daemon's release as its hello said, "" when it said none.
 	version string
+	// noProjects: it answered that it makes no worktrees in other projects (held_items.go).
+	noProjects bool
 }
 
 func (s *Service) daemonConnected(i daemonhost.Info) {

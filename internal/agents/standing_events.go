@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -276,11 +277,11 @@ func microsTime(t *time.Time, fallback time.Time) time.Time {
 	return time.Now().Truncate(time.Microsecond)
 }
 
-// queueStandingTurn appends text to a standing or ad-hoc agent's pending_text inside its
+// queueStandingTurn appends text to the pending_text of an agent that holds claims inside its
 // own transaction, claiming sourceEventID in standing_agent_notice so
 // redeliveries never duplicate turns. Never wakes a STOPPED agent.
 func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sourceEventID, text string) (bool, error) {
-	return s.queueNotice(ctx, agentID, sourceEventID, text, isNamed)
+	return s.queueNotice(ctx, agentID, sourceEventID, text, holdsClaims)
 }
 
 // queueNotice is queueStandingTurn for the agents that may takes.
@@ -402,9 +403,12 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	// A failure is returned only after the Git refs of the moved agents are
 	// synced: the next delivery finds their claims settled and syncs nothing.
 	var failed []error
-	var moved []uuid.UUID
+	var moved, gained []uuid.UUID
 	var losers []store.AgentWorktree
 	for _, agent := range roster {
+		if isOwnItem(agent, item) {
+			continue // the dispatch gave it the item, and dispatchedHolder tells it of the loss
+		}
 		was := of.holds(agent, e.previousHolder())
 		is := of.holds(agent, e.holder())
 		changed := false
@@ -425,6 +429,9 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 				failed = append(failed, err)
 			}
 			changed = opened
+			if opened {
+				gained = append(gained, agent.ID)
+			}
 			if err := s.goalDue(ctx, agent, item, at); err != nil {
 				failed = append(failed, err)
 			}
@@ -442,11 +449,14 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	for _, agentID := range moved {
 		s.syncStandingAgentByID(ctx, agentID)
 	}
+	for _, agentID := range gained {
+		s.bringWorktrees(ctx, agentID, nil)
+	}
 
 	agent, found, err := s.dispatchedHolder(ctx, item, e)
 	if err != nil {
 		failed = append(failed, err)
-	} else if found {
+	} else if found && !slices.ContainsFunc(losers, func(a store.AgentWorktree) bool { return a.ID == agent.ID }) {
 		losers = append(losers, agent)
 	}
 	for _, agent := range losers {
@@ -466,7 +476,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	who := standingActor(e.ChangedByName, e.ChangedBy)
 	for _, agentID := range order {
 		agent, found, err := s.getAgent(ctx, agentID)
-		if err != nil || !found || agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
+		if err != nil || !found || !hearsOf(agent, item) {
 			continue
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -575,8 +585,12 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 	if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
 		return true, "", nil
 	}
-	who := cmp.Or(standingActor(e.ChangedByName, e.ChangedBy), "Somebody")
-	return true, "(" + who + " has assigned " + qid + " to you)", nil
+	return true, assignedText(standingActor(e.ChangedByName, e.ChangedBy), qid), nil
+}
+
+// assignedText is `(<who> has assigned <item> to you)`; who is "" when that is not known.
+func assignedText(who, item string) string {
+	return "(" + cmp.Or(who, "Somebody") + " has assigned " + item + " to you)"
 }
 
 // OnStandingEntityTransitioned closes/reopens claims on DONE|DROPPED|RESOLVED|OBSOLETE,
@@ -587,7 +601,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 	}
 	at := microsTime(e.TransitionedAt, occurredAt)
 	movedSet := map[uuid.UUID]bool{}
-	var moved []uuid.UUID
+	var moved, gained []uuid.UUID
 	addMoved := func(id uuid.UUID) {
 		if !movedSet[id] {
 			movedSet[id] = true
@@ -646,7 +660,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 					store.FindLatestStandingClaimByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 				if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
 					agent, found, err := s.getAgent(ctx, last.AgentID)
-					if err == nil && found && agent.State == apigen.AgentStateActive.String() && isNamed(agent) {
+					if err == nil && found && hearsOf(agent, item) {
 						_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
 							ID:          uuid.Must(uuid.NewV7()),
 							AgentID:     last.AgentID,
@@ -659,6 +673,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 						})
 						if err == nil {
 							addMoved(last.AgentID)
+							gained = append(gained, last.AgentID)
 						}
 					}
 				}
@@ -677,7 +692,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 		who := standingActor(ent.ChangedByName, ent.ChangedBy)
 		for _, agentID := range order {
 			agent, found, err := s.getAgent(ctx, agentID)
-			if err != nil || !found || agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
+			if err != nil || !found || !hearsOf(agent, item) {
 				continue
 			}
 			if err := s.goalDue(ctx, agent, workids.Ref{}, at); err != nil { // its need may be met now
@@ -700,6 +715,9 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 
 	for _, agentID := range moved {
 		s.syncStandingAgentByID(ctx, agentID)
+	}
+	for _, agentID := range gained {
+		s.bringWorktrees(ctx, agentID, nil)
 	}
 	for _, agentID := range needOrder {
 		text := strings.Join(needLines[agentID], "\n")
@@ -731,7 +749,8 @@ func (s *Service) OnStandingEntityCommented(ctx context.Context, eventID string,
 	who := commentWho(e)
 	told := map[uuid.UUID]bool{}
 	tell := func(agent store.AgentWorktree, qid string) error {
-		if agent.State != apigen.AgentStateActive.String() || !isNamed(agent) || told[agent.ID] {
+		// qits-projects itself tells the agent that was dispatched on the root.
+		if !hearsOf(agent, root) || told[agent.ID] {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {
@@ -818,7 +837,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 		return err
 	}
 	tell := func(agent store.AgentWorktree, why string) error {
-		if agent.State != apigen.AgentStateActive.String() || !isNamed(agent) {
+		if !hearsOf(agent, item) {
 			return nil
 		}
 		if e.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *e.ChangedBy == *agent.CommissionedTokenSubject {

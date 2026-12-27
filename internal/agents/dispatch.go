@@ -1004,6 +1004,7 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	delete(s.told, id)
 	delete(s.labelled, id)
 	delete(s.unheardRaised, id)
+	delete(s.worktreesIn, id)
 	s.mu.Unlock()
 	if err != nil {
 		s.log().Warn("could not remove an agent", "agent", id, "error", err)
@@ -1032,12 +1033,13 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() {
 		return
 	}
-	refs, named := gitRefsOf(a), a.GitRefs
-	if isAdhoc(a) {
-		if refs, err = s.namedRefs(ctx, a); err != nil {
-			s.warn("mint", err)
-			return
-		}
+	refs, err := s.agentRefs(ctx, a)
+	if err != nil {
+		s.warn("mint", err)
+		return
+	}
+	named := a.GitRefs
+	if isAdhoc(a) || !sameGitRefsJSON(named, refs) {
 		raw, _ := json.Marshal(refs)
 		named = ptr(string(raw))
 	}
@@ -1064,6 +1066,8 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	})
 	if err != nil || !stored {
 		s.Tokens.Delete(context.WithoutCancel(ctx), tok.ID)
+	} else if isWork(a) {
+		s.settleWorkRefs(ctx, id) // an item assigned meanwhile found no token to add its refs to
 	}
 }
 

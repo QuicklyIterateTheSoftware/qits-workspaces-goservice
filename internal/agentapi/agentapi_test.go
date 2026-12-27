@@ -412,5 +412,8 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, string) ([]agents.WorkItem, error) {
 	return nil, nil
 }
+func (f *fakeProjects) ListHeldWork(context.Context, uuid.UUID) ([]agents.WorkItem, error) {
+	return nil, nil
+}
 
 func mustUUID(s string) uuid.UUID { return uuid.MustParse(s) }

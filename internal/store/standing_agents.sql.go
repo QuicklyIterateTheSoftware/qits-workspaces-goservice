@@ -910,6 +910,45 @@ func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, arg ListOp
 	return items, nil
 }
 
+const listStandingClaimsByAgent = `-- name: ListStandingClaimsByAgent :many
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+where agent_id = $1
+order by claimed_at, id
+`
+
+// Every claim the agent has or had.
+func (q *Queries) ListStandingClaimsByAgent(ctx context.Context, agentID uuid.UUID) ([]StandingAgentClaim, error) {
+	rows, err := q.db.Query(ctx, listStandingClaimsByAgent, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StandingAgentClaim
+	for rows.Next() {
+		var i StandingAgentClaim
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.EntityID,
+			&i.QualifiedID,
+			&i.Archetype,
+			&i.Title,
+			&i.ClaimedBy,
+			&i.ClaimedAt,
+			&i.ReleasedAt,
+			&i.ReleasedBy,
+			&i.ReleasedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockStandingReconcile = `-- name: LockStandingReconcile :exec
 select pg_advisory_xact_lock(hashtextextended('standing-reconcile:' || current_schema(), 0))
 `

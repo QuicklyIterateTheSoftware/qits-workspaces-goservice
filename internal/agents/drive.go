@@ -355,7 +355,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
-		EntityFacts: facts, BlockSource: blockSource}
+		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh)}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
@@ -392,6 +392,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		}
 		s.mu.Lock()
 		s.started[a.ID] = w.ID
+		delete(s.worktreesIn, a.ID)
 		s.mu.Unlock()
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		given = withTurn && answer.launched
@@ -429,6 +430,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if answer.launched {
 		s.goalAnew(ctx, fresh)
 	}
+	s.bringWorktrees(ctx, a.ID, req.Projects) // for an item that was assigned meanwhile
 	if message != nil {
 		s.learnDaemon(w.ID, answer.instructionState != "")
 		switch {
