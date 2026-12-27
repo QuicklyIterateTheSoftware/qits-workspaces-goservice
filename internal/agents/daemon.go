@@ -334,7 +334,7 @@ func (s *Service) endsWith(ctx context.Context, a store.AgentWorktree) *bool {
 		return nil
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
-	if err != nil || w == nil || w.Standing || w.Adhoc || w.ProjectAgents {
+	if err != nil || w == nil || w.Standing || w.ProjectAgents {
 		return nil
 	}
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)

@@ -338,8 +338,9 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   knows, with `whole` on the cleanup check:
   - *A recreate that gives the workspace a new `/workspace`* asks for all of it (`whole=true`), however many agents are
     there: the base clones, and agent directories that this service forgot. The refusal names them "outside of them".
-  - *The last agent goes* (a discard, or the cleanup sweep): `whole=true` when no other live agent is left here. While
-    others are, the parameter is left out, and the daemon goes by its agent directories.
+  - *The last agent goes* (a discard, an ad-hoc agent's removal, or the cleanup sweep): `whole=true` when no other live
+    agent here can have a worktree. While others can, and in a standing or project workspace, which stays, the parameter
+    is left out, and the daemon goes by its agent directories.
   - *The recreate that a project's own agent asks for* keeps the volume or directory, so only work in the agents'
     worktrees refuses it (`whole=false`), as when only being busy is asked for.
   - *A daemon from before that* ignores the parameter. A recreate is then served or refused by the agents' worktrees

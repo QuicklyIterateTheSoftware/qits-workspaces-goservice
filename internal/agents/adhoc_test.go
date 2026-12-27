@@ -478,6 +478,41 @@ func TestTwoAgentsOfOneNameInTwoProjects(t *testing.T) {
 	}
 }
 
+// The first agent's directory stays when its daemon was away, and the daemon still counts it (qits-5499).
+func TestTheLastAdhocAgentAnswersForTheWorkspaceDespiteAForgottenOne(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+	one := e.runningAdhoc("fox")
+	e.runningAdhoc("owl", inWorkspace(one.Workspace.WorkspaceID))
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		switch {
+		case !strings.HasSuffix(c.path, "/cleanup-check"):
+			return nil, nil
+		case c.query == "whole=true":
+			return answer(200, `{"clean":false,"dirty":["/workspace/base/nodes"],"unpushed":[],"whole":true}`), nil
+		}
+		return answer(200, `{"clean":true,"dirty":[],"unpushed":[]}`), nil // it knows another agent
+	})
+	e.daemon.setLive(one.Workspace.ID, false)
+	if out, err := e.svc.RemoveAdhoc(ctx, alice, "fox", true, "alice"); err != nil || out.WorkspaceRemoved {
+		t.Fatalf("%+v %v", out, err)
+	}
+	e.daemon.setLive(one.Workspace.ID, true)
+	out, err := e.svc.RemoveAdhoc(ctx, alice, "owl", false, "alice")
+	if err == nil {
+		t.Fatalf("the work in the base clones is not looked for: %+v", out)
+	}
+	if r := refusal(t, err, 409); r.Code != agents.CodeLeftoverWork || !strings.Contains(r.Message, "/workspace/base/nodes") {
+		t.Fatalf("%+v", r)
+	}
+	if w := e.workspace(one.Workspace.ID); w.Status != apigen.WorkspaceStatusActive.String() {
+		t.Fatalf("%+v", w)
+	}
+	if out, err := e.svc.RemoveAdhoc(ctx, alice, "owl", true, "alice"); err != nil || !out.WorkspaceRemoved {
+		t.Fatalf("by force: %+v %v", out, err)
+	}
+}
+
 func TestARemovedAdhocAgent(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
