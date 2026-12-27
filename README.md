@@ -286,6 +286,18 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     a restart of the service the next start comes without a pause, and one start in place may be made again.
   - An agent never joins a workspace where another live agent, a stopped one too, has the same wrapper branch
     checked out: it gets a workspace of its own and waits for nobody.
+- **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
+  - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
+    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn, a restart or another dispatch.
+  - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
+    neither `started_workspace_id`, `command_id`, `session_id` nor `started_at`; its phase is PROVISIONING, with the
+    workspace's error as detail. The start is asked for as for a turn, so capacity, placement and the limits on
+    failed starts hold. Until it runs, the asks pause 1 minute and then twice as long each time, up to 30 minutes, also
+    when the workspace came up and stopped again before the agent started. No start while a user or another agent
+    holds its item by id, and none while the lifecycle starts the workspace by itself.
+  - *Somebody stops the workspace* (`stop-container`) of such an agent: the agent is STOPPED with it, and its
+    `startRefusal` says who did it. A restart, a person's turn or another dispatch starts both. Every other agent
+    stays as it is, and `delete-container` and a recreate stop no agent.
 - **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
   STOPPED: a failed start, with its pause and limits. One that exits later, or that somebody stops, is STOPPED.
   An ad-hoc workspace is STOPPED in either case.

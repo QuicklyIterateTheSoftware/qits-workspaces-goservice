@@ -120,7 +120,7 @@ func (s *Service) heldByAnother(ctx context.Context, id uuid.UUID) bool {
 	}
 	item, found, err := s.Projects.WorkItem(ctx, a.Item())
 	if err != nil {
-		s.log().Warn("a work item could not be read; its idle agent is nudged whoever holds it", "work", a.Item(), "agent", id, "error", err)
+		s.log().Warn("a work item could not be read; its agent is nudged, or its workspace started, whoever holds it", "work", a.Item(), "agent", id, "error", err)
 		return false
 	}
 	h := item.holder()

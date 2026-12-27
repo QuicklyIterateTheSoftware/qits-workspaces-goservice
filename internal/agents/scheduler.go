@@ -284,6 +284,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 		s.mu.Lock()
 		delete(s.waitingForCapacity, agent.ID)
 		delete(s.gaveUp, agent.ID)
+		delete(s.firstStarts, agent.ID)
 		s.mu.Unlock()
 		s.log().Info("an agent was placed", "agent", agent.ID, "workspace", chosen)
 		s.announce(ctx, EventPlaced, s.now(), agent.Repository().Key(), agent.Item(), &Placed{AgentID: agent.ID.String(),

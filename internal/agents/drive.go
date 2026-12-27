@@ -379,6 +379,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	}
 	delete(s.lastRefusal, a.ID)
 	delete(s.requeued, a.ID)
+	delete(s.firstStarts, a.ID)
 	delete(s.slotStarts, w.ID)
 	s.mu.Unlock()
 	live, given := false, false // given: a harness was given the instruction
@@ -555,8 +556,8 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // startSlotForTurn: a slot with no daemon, whose RUNNING agent has a turn to
 // hear there, is started under the per-slot backoff (qits-2265). A stopped
 // slot's agent with nothing to hear stays RUNNING and lease-less until a turn
-// arrives (qits-4237); a standing agent (qits-4213) and a project agent restart
-// their slot regardless.
+// arrives (qits-4237), unless it never ran (startForFirst); a standing agent
+// (qits-4213) and a project agent restart their slot regardless.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
 	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.awaitsLateDaemon(w) {
@@ -564,7 +565,13 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)
 	if err != nil || !found || halted(fresh) || !sameInt(fresh.WorkspaceID, &w.ID) ||
-		fresh.RunState != apigen.AgentRunStateRunning.String() || (fresh.PendingText == nil && !alwaysPlaced(fresh)) {
+		fresh.RunState != apigen.AgentRunStateRunning.String() {
+		return
+	}
+	if fresh.PendingText == nil && !alwaysPlaced(fresh) {
+		if stopped && awaitsFirstStart(fresh) {
+			s.startForFirst(ctx, fresh, w)
+		}
 		return
 	}
 	if !s.askSlotStart(w.ID) {
@@ -573,6 +580,57 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	s.log().Info("an agent has a turn to hear or a start to make in a workspace with no daemon: starting it",
 		"agent", a.ID, "workspace", w.ID, "runtime", w.RuntimeStatus)
 	s.submitSlotStart(w.ID)
+}
+
+// startForFirst starts the stopped slot of an agent that never ran, though it has nothing to hear: its work is
+// still to be done, and nobody else brings the slot up (qits-5463). It asks as startSlotForTurn does, with a
+// pause that also holds when the slot came up and stopped before the agent started. Not while the lifecycle
+// starts the slot by itself, nor while somebody else holds the agent's item.
+func (s *Service) startForFirst(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	if w.QueuedAt != nil || s.startsNow(w) {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	asked, ok := s.firstStarts[a.ID]
+	s.mu.Unlock()
+	if ok && asked.notBefore.After(now) {
+		return
+	}
+	held := s.heldByAnother(ctx, a.ID)
+	if !held && !s.askSlotStart(w.ID) {
+		return
+	}
+	next := backoff{times: 1, notBefore: now.Add(requeueBackoff)}
+	if ok {
+		next = again(asked, now)
+	}
+	s.mu.Lock()
+	s.firstStarts[a.ID] = next
+	s.mu.Unlock()
+	if held {
+		s.log().Info("an agent never ran, and its workspace is not started: somebody else holds its item", "agent", a.ID,
+			"work", a.Item(), "workspace", w.ID)
+		return
+	}
+	s.log().Info("an agent never ran and its workspace is stopped: starting it for the agent's first start",
+		"agent", a.ID, "work", a.Item(), "workspace", w.ID, "asks", next.times)
+	s.submitSlotStart(w.ID)
+}
+
+// stopNeverRun writes an agent STOPPED whose workspace by stopped before it ever ran, with nothing to hear:
+// else the scheduler would start the workspace again for it (qits-5463). A restart, a person's turn or
+// another dispatch starts both.
+func (s *Service) stopNeverRun(ctx context.Context, a store.AgentWorktree, rowID int64, by string) {
+	stopped, err := s.stopWhen(ctx, a.ID, by, func(row store.AgentWorktree) bool {
+		return awaitsFirstStart(row) && sameInt(row.WorkspaceID, &rowID)
+	})
+	if err != nil || !stopped {
+		s.warn("stop never run", err)
+		return
+	}
+	s.recordRefusal(ctx, rowID, a, "Workspace "+itoa(rowID)+" was stopped by "+by+" before the agent ran, so the agent is stopped too. "+
+		"Restart the agent or dispatch its item again to start both.")
 }
 
 // askSlotStart counts an ask to start a slot under its backoff; false while
@@ -595,9 +653,10 @@ func (s *Service) askSlotStart(rowID int64) bool {
 
 // containerStopped: a live slot's container stopped; its RUNNING agents stay
 // RUNNING and are forgotten as started (qits-2265). A work agent waits there,
-// lease-less, until a turn restarts its slot; a standing or a project agent's
-// slot is restarted by the scheduler, which resumes its session (qits-4213,
-// qits-4237). The pause before the next start ends when somebody stopped it. One
+// lease-less, until a turn restarts its slot, or its first start; one that never
+// ran is STOPPED when somebody stopped the slot (qits-5463). A standing or a
+// project agent's slot is restarted by the scheduler, which resumes its session
+// (qits-4213, qits-4237). The pause before the next start ends when somebody stopped it. One
 // that ended by itself keeps the pause it has: its daemon ended that when it
 // connected, so only a workspace that never came up has one (qits-5440).
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string) {
@@ -616,7 +675,12 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		if isAdhoc(a) {
 			continue // the next pass writes it STOPPED
 		}
-		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn restarts it", "agent", a.ID, "workspace", rowID,
+		// provisionFailedBy gives back slots with STOPPED agents alone: an agent placed there meanwhile stays.
+		if by != "" && by != provisionFailedBy && awaitsFirstStart(a) {
+			s.stopNeverRun(ctx, a, rowID, by)
+			continue
+		}
+		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn or its first start restarts it", "agent", a.ID, "workspace", rowID,
 			"standing", alwaysPlaced(a), "reason", reason)
 	}
 	if by != "" {
