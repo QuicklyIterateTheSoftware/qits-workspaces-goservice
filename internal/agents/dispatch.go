@@ -1023,6 +1023,14 @@ func (s *Service) markRemoved(ctx context.Context, id uuid.UUID, reason string, 
 	}
 }
 
+// workTokenKind is the kind of a dispatched or an ad-hoc agent's token.
+func workTokenKind(a store.AgentWorktree) string {
+	if isAdhoc(a) {
+		return lifecycle.TokenAdhoc
+	}
+	return lifecycle.TokenWork
+}
+
 // mintToken commissions the agent's own token at qits-idp: its project, its
 // Git refs, agent-<id> as its context.
 func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
@@ -1044,7 +1052,10 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 		named = ptr(string(raw))
 	}
 	// Never without the project for a failed read: the token would lack it for its whole life.
-	project, err := s.projectOf(ctx, a.Repository().Key())
+	project := ""
+	if !s.WithoutProject.For(ctx, workTokenKind(a)) {
+		project, err = s.projectOf(ctx, a.Repository().Key())
+	}
 	var tok lifecycle.Token
 	if err == nil {
 		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
