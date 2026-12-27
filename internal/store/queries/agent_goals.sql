@@ -1,27 +1,48 @@
 -- name: AgentGoalDue :one
-insert into agent_goal (agent_id, due_at)
-values (@agent_id, @due_at)
-on conflict (agent_id) do update set due_at = excluded.due_at
+-- The agent is locked first, as everywhere: the row refers to it.
+with holder as materialized (select id from agent_worktree where id = @agent_id for key share)
+insert into agent_goal (agent_id, due_at, due_since)
+select id, @due_at::timestamptz, @since::timestamptz from holder
+on conflict (agent_id) do update set due_at = excluded.due_at,
+  due_since = case when agent_goal.due_at is null then excluded.due_since else coalesce(agent_goal.due_since, agent_goal.due_at) end
 returning *;
 
 -- name: AgentGoalFirst :exec
 -- A goal is due for an agent that never had one.
-insert into agent_goal (agent_id, due_at) values (@agent_id, @due_at) on conflict (agent_id) do nothing;
+with holder as materialized (select id from agent_worktree where id = @agent_id for key share)
+insert into agent_goal (agent_id, due_at, due_since)
+select id, @due_at::timestamptz, @since::timestamptz from holder
+on conflict (agent_id) do nothing;
+
+-- name: AgentGoalAnew :exec
+-- The agent's harness is a new one: it was told of nothing, and no goal was sent to it but one on its way.
+with holder as materialized (select id from agent_worktree where id = @agent_id for key share)
+insert into agent_goal (agent_id, due_at, due_since, anew)
+select id, @due_at::timestamptz, @since::timestamptz, true from holder
+on conflict (agent_id) do update set due_at = excluded.due_at, due_since = excluded.due_since, anew = true, anew_said = null,
+  told = '{}', sent = case when agent_goal.said_id is not null then agent_goal.sent end, sent_before = null;
+
+-- name: ListAgentGoalsDue :many
+-- Since when a goal is due for each of these agents that has one due.
+select agent_id, coalesce(due_since, due_at)::timestamptz as since from agent_goal
+where agent_id = any(@agent_ids::uuid[]) and due_at is not null;
 
 -- name: SetAgentGoalTold :exec
-update agent_goal set told = @told, said_told = sqlc.narg(said_told), sent = sqlc.narg(sent) where agent_id = @agent_id;
+update agent_goal set told = @told, said_told = sqlc.narg(said_told) where agent_id = @agent_id;
 
 -- name: ListDueAgentGoals :many
 select * from agent_goal where due_at <= @now::timestamptz order by due_at, agent_id;
 
 -- name: SettleAgentGoal :execrows
 -- Nothing is to be sent. Only while nothing moved since it was read.
-update agent_goal set due_at = null, told = @told
+update agent_goal set due_at = null, due_since = null, told = @told, anew = false
 where agent_id = @agent_id and due_at = @due_at;
 
 -- name: SayAgentGoal :execrows
--- SettleAgentGoal with a message to send: told waits until it is taken. next is when another is due, if any.
-update agent_goal set due_at = sqlc.narg(next), said_id = @said_id, said_told = @said_told, sent_before = sent, sent = @sent
+-- SettleAgentGoal with a message to send: told waits until it is taken. next is when another is due, if any: then
+-- the message does not name everything, and anew holds on.
+update agent_goal set due_at = sqlc.narg(next), said_id = sqlc.narg(said_id)::uuid, said_told = @said_told, sent_before = sent, sent = @sent,
+  anew_said = case when sqlc.narg(next)::timestamptz is null then sqlc.narg(said_id)::uuid end
 where agent_id = @agent_id and due_at = @due_at;
 
 -- name: PutOffAgentGoal :exec
@@ -29,7 +50,8 @@ update agent_goal set due_at = @later where agent_id = @agent_id and due_at = @d
 
 -- name: TakeAgentGoal :many
 -- The agent has taken the message, if it was a goal: one row then, with what it named.
-update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null
+update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null,
+  anew = anew and anew_said is distinct from said_id, due_since = case when due_at is not null then due_since end
 where agent_id = @agent_id and said_id = @said_id
 returning coalesce(sent, '')::text;
 
@@ -50,6 +72,7 @@ with holder as materialized (
   order by id for update
 )
 update agent_goal g set due_at = greatest(g.due_at, @at::timestamptz),
+  due_since = case when g.due_at is null then @at::timestamptz else coalesce(g.due_since, g.due_at) end,
   told = (g.told::jsonb - @qualified_id::text)::text,
   said_told = (g.said_told::jsonb - @qualified_id::text)::text
 from holder where g.agent_id = holder.id;

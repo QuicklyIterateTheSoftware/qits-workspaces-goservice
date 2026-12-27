@@ -259,6 +259,16 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			slots[ws[i].ID] = &ws[i]
 		}
 	}
+	goals := map[uuid.UUID]time.Time{}
+	if s.Settings.Goals {
+		due, err := s.q.ListAgentGoalsDue(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range due {
+			goals[g.AgentID] = g.Since
+		}
+	}
 	connected := map[int64]bool{}
 	for id := range slots {
 		connected[id] = s.daemonLive(id)
@@ -297,6 +307,9 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		}
 		if saidStands(a) {
 			v.MessageHeldReason = enum.Or(a.SaidHeldReason)
+		}
+		if since, due := goals[a.ID]; due && getsGoals(a) {
+			v.GoalDueSince = &since
 		}
 		if isAdhoc(a) {
 			v.Adhoc = enum.Set(true)

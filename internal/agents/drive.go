@@ -333,6 +333,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		entityID, facts, blockSource = s.roomFacts(ctx, fresh)
 	}
 	var name *string
+	project := roomProject(fresh, entityID)
 	connected := s.daemonSeen(w.ID).connectedAt
 	if isAdhoc(fresh) {
 		name = s.workOutSessionName(ctx, fresh)
@@ -355,7 +356,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
-		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh)}
+		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh), Project: project}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
@@ -394,6 +395,13 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		s.started[a.ID] = w.ID
 		delete(s.worktreesIn, a.ID)
 		s.mu.Unlock()
+		// A start that is not recorded, and a harness the row does not name: an earlier start launched it, and
+		// its answer was lost.
+		if answer.launched || (row.StartedAt == nil && answer.commandID != nil && !sameString(answer.commandID, row.CommandID)) {
+			if err := s.goalAnew(ctx, q, row); err != nil {
+				return err
+			}
+		}
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		given = withTurn && answer.launched
 		if message != nil && sameUUID(row.SaidID, message.SaidID) {
@@ -426,9 +434,6 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
-	}
-	if answer.launched {
-		s.goalAnew(ctx, fresh)
 	}
 	s.bringWorktrees(ctx, a.ID, req.Projects) // for an item that was assigned meanwhile
 	if message != nil {

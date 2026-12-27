@@ -39,6 +39,19 @@ func (s *Service) roomFacts(ctx context.Context, a store.AgentWorktree) (id *str
 	return id, FactsOf(&item.Title, &item.Status, item.Blocked), trimmed(item.BlockSource)
 }
 
+// roomProject is the slug of the project whose checkout the refinement session of item starts in, "" for
+// that of the workspace's own project and for every other agent (qits-5430).
+func roomProject(a store.AgentWorktree, item *string) string {
+	own := deref(a.ProjectSlug)
+	if !isProject(a) || deref(a.TokenKind) != kindRefinement || own == "" {
+		return ""
+	}
+	if of := workids.ProjectOf(workids.RefOf(deref(a.TokenEntity), deref(item)).QualifiedID); of != own {
+		return of
+	}
+	return ""
+}
+
 // tellRooms tells the running refinement sessions of an item its new facts. A daemon that does not
 // take them is told at the next start or mark.
 func (s *Service) tellRooms(ctx context.Context, item workids.Ref, f Facts, blockSource *string) {
