@@ -1012,8 +1012,9 @@ gets its first by the reconciliation of its claims. Each goal that an agent took
 a goal" with its items.
 
 The first goal of a harness that was launched anew, also with a resumed session, names the items in IMPLEMENTING
-and VERIFYING too: their subagents ended with the harness before (qits-5509). A fresh subagent goes on with each
-from what the item's thread says. `agent_goal.anew` (V0040) holds from the launch until the harness has taken a goal
+and VERIFYING too: their subagents may have ended with the harness before (qits-5509). Where none works any more, a
+fresh one goes on from what the item's thread says, only as many at a time as the workspace's memory allows.
+`agent_goal.anew` (V0040) holds from the launch until the harness has taken a goal
 that left nothing out, or nothing was to be named, so a goal that is dropped, put off or split, an event and a new
 service change nothing. Later goals name no running item, also when one was blocked or waited for at the first.
 

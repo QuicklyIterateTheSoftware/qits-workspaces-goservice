@@ -40,6 +40,7 @@ func (g *goals) waitsFor(qid string) {
 
 const (
 	goesOn  = "go on with that phase from what the item's thread says, without starting over what is done"
+	memory  = "start only as many at a time as the memory of the workspace allows, and the others after them: naming that order counts as dealt with"
 	verify4 = "qits-4 (verify, by a subagent that did not implement it)"
 )
 
@@ -60,7 +61,7 @@ func TestANewHarnessIsToldOfRunningPhases(t *testing.T) {
 
 	g.anew()
 	g.passes()
-	text := g.want(2, "next phase: qits-1 (implement).", "ended with it: qits-3 (implement), "+verify4+".", goesOn,
+	text := g.want(2, "next phase: qits-1 (implement).", "may have ended with the one before: qits-3 (implement), "+verify4+".", goesOn, memory,
 		"not met: qits-9 (go on to implement; needs qits-90 at VERIFIED).",
 		"!qits-5", "!qits-6", "!qits-7", "!qits-8", "!qits-10")
 	if strings.ContainsAny(text, "\n<>") {
@@ -71,7 +72,7 @@ func TestANewHarnessIsToldOfRunningPhases(t *testing.T) {
 	g.changes("qits-3")
 	g.holds(append(all, item("qits-11", "READY_FOR_DEV"), item("qits-12", "IMPLEMENTING"))...)
 	g.hears(g.moved("qits-3", "IMPLEMENTING"), g.moved("qits-12", "IMPLEMENTING"), g.moved("qits-11", "READY_FOR_DEV"))
-	g.want(3, "qits-11 (implement), qits-1 (implement)", "!qits-3", "!qits-4", "!qits-9", "!qits-12", "!"+goesOn)
+	g.want(3, "qits-11 (implement), qits-1 (implement)", "!qits-3", "!qits-4", "!qits-9", "!qits-12", "!"+goesOn, "!"+memory)
 }
 
 // Whatever comes between the launch and the goal, the new harness hears once what ran.
@@ -194,25 +195,34 @@ func TestAnItemThatMovesOnBeforeTheGoal(t *testing.T) {
 	g.want(0)
 	g.on("Stop")
 	g.passes()
-	g.want(1, "next phase: qits-3 (verify", "ended with it: qits-5 (implement).", "!qits-4")
+	g.want(1, "next phase: qits-3 (verify", "the one before: qits-5 (implement).", "!qits-4")
 }
 
 // A start that resumes the session, and one whose answer was lost, launched a new harness too.
 func TestAStartThatLaunchesIsANewHarness(t *testing.T) {
 	for name, c := range map[string]struct {
-		answers []string
-		goals   int
+		answers  []string
+		goals    int
+		recorded bool // the start of the harness that runs
 	}{
-		"resumed":         {[]string{`{"commandId":"cmd-new","sessionId":"session-1","launched":true,"resumed":true}`}, 1},
-		"its answer lost": {[]string{`{"commandId":7}`, `{"commandId":"cmd-new","sessionId":"session-1","launched":false}`}, 1},
-		"attached":        {[]string{`{"commandId":"cmd-old","sessionId":"session-1","launched":false}`}, 0},
+		"resumed":         {[]string{`{"commandId":"cmd-new","sessionId":"session-1","launched":true,"resumed":true}`}, 1, false},
+		"its answer lost": {[]string{`{"commandId":7}`, `{"commandId":"cmd-new","sessionId":"session-1","launched":false}`}, 1, false},
+		"attached":        {[]string{`{"commandId":"cmd-old","sessionId":"session-1","launched":false}`}, 0, false},
+		// A harness that was launched for a message has another command than the row, and was told already.
+		"connected again": {[]string{`{"commandId":"cmd-new","sessionId":"session-1","launched":false}`}, 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newGoalsOf(t, true, false)
 			g.holds(item("qits-3", "IMPLEMENTING"))
 			g.hears(g.moved("qits-3", "IMPLEMENTING"))
 			g.want(0)
-			g.setAgent(g.id, func(a *store.AgentWorktree) { a.CommandID, a.StartedAt = ptr("cmd-old"), nil })
+			g.setAgent(g.id, func(a *store.AgentWorktree) {
+				if a.CommandID = ptr("cmd-old"); !c.recorded {
+					a.StartedAt = nil
+				} else if a.StartedAt == nil {
+					t.Error("its start is not recorded")
+				}
+			})
 			n := 0
 			g.daemon.on(func(k call) (*daemonhostAnswer, error) {
 				if k.path == daemonhost.AgentWorktrees {

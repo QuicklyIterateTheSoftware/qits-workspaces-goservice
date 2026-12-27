@@ -337,7 +337,7 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 		})
 	}
 	var phases, running, needing, all []string
-	size, more := 0, false
+	size, more, runs := 0, false, false
 	for i, n := range append(news, known...) {
 		if size += len(n.line) + 2; size > maxGoal-1300 {
 			more, rest = true, rest || i < len(news)
@@ -345,6 +345,7 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 		}
 		next[n.id] = n.told
 		all = append(all, n.id+" "+n.told.State)
+		runs = runs || n.runs
 		if n.needs {
 			needing = append(needing, n.line)
 		} else if n.runs {
@@ -360,13 +361,20 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 			"and start no second one for a phase that has one. ")
 	}
 	if len(running) > 0 {
-		b.WriteString("These were in a phase when your harness ended, and their subagents ended with it: " + strings.Join(running, ", ") +
-			". Each has a fresh subagent, which you started since to go on with that phase from what the item's thread says, " +
-			"without starting over what is done. If you know of none, start one, and no second one. Started is enough here too. ")
+		// Not known: whether a phase began before the launch. UpdatedAt moves with every change of the item.
+		b.WriteString("These are in a phase, and your harness was launched anew, so their subagents may have ended with the one before: " +
+			strings.Join(running, ", ") + ". Each has a subagent that still works, or a fresh one, which you started to go on with that " +
+			"phase from what the item's thread says, without starting over what is done. If you know of none, start one, and no " +
+			"second one. Started is enough here too. ")
 	}
 	if len(needing) > 0 {
 		b.WriteString("These items have a need that is not met: " + strings.Join(needing, ", ") +
 			". Have a fresh subagent do the part that does not depend on it, or give the item back. ")
+	}
+	if runs {
+		// The harness may have ended for want of memory.
+		b.WriteString("Of all items named here, start only as many at a time as the memory of the workspace allows, and the others " +
+			"after them: naming that order counts as dealt with. ")
 	}
 	if more {
 		b.WriteString("You hold more items than are named here: see `qits work list --assigned-to-me`. ")
