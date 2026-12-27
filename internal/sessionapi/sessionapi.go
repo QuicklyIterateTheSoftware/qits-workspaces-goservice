@@ -234,7 +234,7 @@ func transcript(archive transcripthost.Archive, call partCall) (none apigen.Tran
 	case err != nil:
 		return none, known(err, "", call.SessionID())
 	}
-	out := apigen.TranscriptPart{Lines: part.Lines, Size: part.Size}
+	out := apigen.TranscriptPart{Lines: part.Lines, Older: nil, Size: part.Size}
 	if part.Older != nil {
 		older := strconv.FormatInt(*part.Older, 10)
 		out.Older = &older

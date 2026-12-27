@@ -255,7 +255,7 @@ func (a Archive) metaOf(sessionID, id string) string {
 			return metaLine(s)
 		}
 	}
-	return metaLine(sidechain{Subagent: Subagent{AgentID: id}})
+	return metaLine(sidechain{Subagent: Subagent{AgentID: id, AgentType: nil, Description: nil, MessageCount: 0}})
 }
 
 // OlderLeftOut is the line that tells a reader which does not know of parts that p is one. It
