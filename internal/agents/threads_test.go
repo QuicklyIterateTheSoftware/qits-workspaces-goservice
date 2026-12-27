@@ -225,7 +225,7 @@ func TestAProjectAgentsAnchorBranchIsAttended(t *testing.T) {
 		t.Fatal(err)
 	}
 	sa, err := e.q.InsertStandingAgent(context.Background(), store.InsertStandingAgentParams{
-		ID: uuid.New(), RepositoryID: repoID, ProjectID: ptr(projectID), ProjectSlug: ptr("qits"),
+		ID: uuid.New(), RepositoryID: repoID, ProjectSlug: ptr("qits"),
 		AgentName: ptr("developer"), Surface: ptr(agents.DefaultStandingSurface), Description: ptr("dev"),
 		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, QueuedAt: &now,
 	})

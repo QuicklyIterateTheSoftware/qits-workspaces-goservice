@@ -33,7 +33,7 @@ func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 	}
 	for _, project := range []string{"qits", projectID} {
 		if project == projectID {
-			e.exec(`update agent_worktree set project_id = $1, project_slug = 'qits' where id = $2`, projectID, id)
+			e.exec(`update agent_worktree set project_slug = 'qits' where id = $1`, id)
 		}
 		if list, err := e.svc.List(ctx, nil, nil, nil, project); err != nil || len(list) != 2 {
 			t.Errorf("the agents of %s: %+v %v", project, list, err)

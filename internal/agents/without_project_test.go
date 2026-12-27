@@ -27,7 +27,7 @@ type claims struct {
 	bodies []string
 }
 
-func newClaims(t *testing.T) *claims {
+func newClaims(t *testing.T, prepare ...func(*agents.Service)) *claims {
 	c := &claims{}
 	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
@@ -47,6 +47,9 @@ func newClaims(t *testing.T) *claims {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			return kind == c.on
+		}
+		for _, p := range prepare {
+			p(s)
 		}
 	})
 	return c
@@ -164,7 +167,6 @@ func TestTheKindAloneDecidesTheClaim(t *testing.T) {
 func TestATokenWithoutTheClaimIsRenewedWithoutQitsProjects(t *testing.T) {
 	c := newClaims(t)
 	kinds := c.everyKind()
-	c.exec(`update agent_worktree set project_id = null`) // else a row says it
 	c.repos.ProjectsDown = true
 	c.projects.set(func(f *fakeProjects) { f.slugsDown, f.down = true, true })
 	for id, kind := range kinds {
@@ -212,7 +214,6 @@ func TestAFirstTokenWithoutTheClaimNeedsNoQitsProjects(t *testing.T) {
 func TestAStandingAgentsFirstTokenWithoutTheClaim(t *testing.T) {
 	c := newClaims(t)
 	a := c.insertStanding()
-	c.exec(`update agent_worktree set project_id = null where id = $1`, a.ID)
 	c.projects.set(func(f *fakeProjects) { f.slugsDown = true })
 	c.turn(lifecycle.TokenDeveloper)
 	c.pass()

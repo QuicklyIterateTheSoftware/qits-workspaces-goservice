@@ -235,6 +235,37 @@ func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 	contains(t, string(raw), `"workQualifiedId":"`+foreign.QualifiedID+`"`)
 }
 
+// Which project declared a standing agent decides nothing of its waits (qits-5404): two alike but for
+// project_slug get the same answers for an item of either project, and of a third.
+func TestTheDeclaringProjectDecidesNothingOfAWait(t *testing.T) {
+	s := startAPI(t)
+	var items []waits.WorkItem
+	for _, project := range []string{lifecycletest.PlatformProjectID, lifecycletest.ProjectID, uuid.NewString()} {
+		items = append(items, item(s, project, "TICKET"), item(s, project, "EPIC"))
+	}
+	of := func(slug string) (got []int) {
+		subject := "tok-project-agent-" + slug
+		s.standing(t, subject, slug)
+		as := bareAgent(t, s, subject)
+		say := func(r answer) answer { got = append(got, r.status); return r }
+		for _, i := range items {
+			for _, door := range []string{anyWaits, projectAgentWaits} {
+				if r := say(s.do(t, http.MethodPost, door, as, paWait(i.QualifiedID))); r.status == 201 {
+					say(s.do(t, http.MethodDelete, door+"/"+r.json(t)["id"].(string), as, nil))
+				}
+			}
+			r := say(s.do(t, http.MethodGet, projectAgentWaits+"?work="+i.QualifiedID, as, nil))
+			got = append(got, len(ids(t, r)))
+		}
+		say(s.do(t, http.MethodGet, "/workspaces/api/desks/"+slug+"/waits", as, nil))
+		return got
+	}
+	ours, theirs := of("qits"), of("billing")
+	if !slices.Equal(ours, theirs) || !slices.Contains(ours, 201) || ours[len(ours)-1] != 403 {
+		t.Errorf("declared by qits %v, by billing %v", ours, theirs)
+	}
+}
+
 func TestWhoIsNoStandingAgentWithoutTheClaim(t *testing.T) {
 	const qits = lifecycletest.PlatformProjectID
 	s := startAPI(t)

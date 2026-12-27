@@ -207,7 +207,10 @@ func jsonOf(t *testing.T, v any) string {
 // the readable one.
 func TestADeclarationTakesBothLocksOfItsHolder(t *testing.T) {
 	project, it := uuid.New(), newItem("9")
-	desk := func(e *env) error { _, err := e.s.CreateForDesk(e.ctx(), inQits(project), deskRun(t, "1"), ""); return err }
+	desk := func(e *env) error {
+		_, err := e.s.CreateForDesk(e.ctx(), inQits(project), deskRun(t, "1"), "")
+		return err
+	}
 	agent := func(e *env) error { _, err := e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)); return err }
 	for name, c := range map[string]struct {
 		declare func(*env) error

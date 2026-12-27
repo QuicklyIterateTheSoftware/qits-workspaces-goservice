@@ -164,8 +164,8 @@ the service reaches the daemon's API through a reverse tunnel.
   In `references` an item nobody has matches no agent, so the others keep their answer.
 - **Two ids of one thing** (`internal/workids`, qits-4935): the service finds its agents, claims and
   waits by the readable ids, the item's qualified id and the project's slug, compared as qits-projects
-  writes them (lower case). The UUIDs are written too. They decide for a row without its readable id,
-  and for a caller that names a UUID alone; the queries say so themselves (`workids.Ref`). So an item
+  writes them (lower case). An item's UUID is written too. It decides for a row without its qualified id,
+  and for a caller that names the UUID alone; the queries say so themselves (`workids.Ref`). So an item
   named by its qualified id is looked up only while such a row exists, or where its UUID has to be
   written. What cannot be looked up then is an error (503, or the event stays owed), never "no such
   agent". A wait's selection may name an item at `entityId` by either id: the event is read both
@@ -186,9 +186,17 @@ the service reaches the daemon's API through a reverse tunnel.
   qualified ids. The token of a refinement session needs the UUID in its claim `entity`, which
   qits-projects compares: without it the session is not started, and its start refusal says why.
 - **A project's UUID** (qits-4964) is read from qits-projects in one place, `ProjectsClient.ProjectID`:
-  the claim `project` of a token (unless its kind goes without: "Tokens without a project"), a lease and a new row name a project by it, and of a new project
-  nobody else tells it. Everything else goes by the slug; `ProjectsClient.ProjectSlug` reads the slug of
-  a UUID that a token, a request or a row names, and keeps it for good.
+  the claim `project` of a token (unless its kind goes without: "Tokens without a project") and a lease name a
+  project by it, and of a new project nobody else tells it. Everything else goes by the slug;
+  `ProjectsClient.ProjectSlug` reads the slug of a UUID that a token or a request names. Both keep what they
+  read for good, and ask this service's own rows first: a desk's and a named agent's hold the UUID in
+  `token_context`, beside the slug. So a project without such an agent cannot be looked up in a new process
+  while qits-projects is away.
+- **The project of an agent and of a wait** (qits-5404) is `project_slug`: who declared it. It finds them, keeps
+  names apart and stands in the answers and events, but gives no right of its own. The UUIDs `agent_worktree.project_id`,
+  `agent_wait.desk_project_id` and `project_agent_project_id` find nothing any more; they only give a wait that the
+  version before wrote its slug. `internal/store/project_ids.go` still writes them where they are known, for the version before; the next release drops them, and so this one
+  looks first whether they are there. sqlc does not see them (`internal/store/schema/project_ids.sql`).
 - **The readable ids stored beside the UUIDs** (`internal/readableids`, qits-4935):
   `agent_worktree.work_qualified_id` and `token_entity_qualified_id`, `agent_wait.project_slug`. Each
   is what qits-projects says of the UUID beside it; `entity_id` of an old agent is only what its
@@ -221,8 +229,7 @@ the service reaches the daemon's API through a reverse tunnel.
 - **A row without UUIDs** (V0021 to V0025, qits-4935) is allowed and read by every part of the service,
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
-  V0025. The service learns a project's slug from a row that holds the pair
-  (`FindProjectSlug`); while tokens name a project by its UUID, a desk's wait has to keep it.
+  V0025.
 - **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
@@ -794,7 +801,8 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   (`/desks/{projectId}/waits`) are those of the project its token names; without the claim they are those
   of the project `qits` (`desk.HoldsPlatformWaits`, qits-5427), so they stay the same when its token loses
   the claim. A `desk-session` token without the claim has them too, if it holds `qits:desk-admin`. The
-  project's UUID comes from the service's own rows, else from qits-projects; without either it is 503.
+  slug of a project named by its UUID comes from the service's own rows, else from qits-projects; without either
+  it is 503.
   Java binds fewer of these (reads, the sweep's dry run, unknown repositories).
 
 ## Prompts and transcripts
@@ -818,7 +826,7 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   `named-agent`, `refinement` or `desk-session`. Everybody else, an agent and the desk, reads only those
   of its token's `project`, else 403. An
   agent's project is that of its item for a refinement session (qits-5404), else the one its row names
-  (`project_id`), else its repository's. Any other token without a
+  (`project_slug`), else its repository's. Any other token without a
   project (but the platform's desk's), or a project that cannot be looked up, is 403 too. The history's routes check the
   workspace's repository, then leave out an agent of another project; of another project's workspace they
   show a caller the refinement sessions of its own project's items. The platform's delivery desk
