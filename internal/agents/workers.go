@@ -423,6 +423,11 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 			delete(s.checking, a.ID)
 			s.mu.Unlock()
 		}()
+		defer func() { // the pass, which recovers for its steps, does not cover this one
+			if r := recover(); r != nil {
+				s.log().Warn("the check of a worker failed", "agent", a.ID, "panic", r)
+			}
+		}()
 		s.warn("workers", s.checkWorker(base, w, a, by))
 	}()
 	return nil
