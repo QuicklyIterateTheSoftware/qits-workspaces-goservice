@@ -87,7 +87,7 @@ func runningHere(t *testing.T, e *lt.Env) (store.Workspace, string) {
 	mustClaim(t, e, id)
 	mustReport(t, e, id, "RUNNING", "RUNNING")
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID), id
@@ -110,7 +110,7 @@ func TestAnAdhocWorkspaceWithItsLeaseHere(t *testing.T) {
 	}
 	mustReport(t, e, id, "RUNNING", "RUNNING")
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	e.Service.ReconcileLeases(ctx)

@@ -100,7 +100,7 @@ func started(t *testing.T, e *lt.Env) (store.Workspace, leases.Lease) {
 	e.System.Set(l.ID, leases.StateRunning, func(l *leases.Lease) { l.TargetID = target })
 	e.Service.ReconcileLeases(ctx)
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 	return row(t, e, w.ID), e.System.Lease(l.ID)
@@ -262,7 +262,7 @@ func TestALeaseRunsTheWorkspace(t *testing.T) {
 	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.RuntimeError != nil {
 		t.Fatalf("running, awaiting the daemon: %+v", got)
 	}
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.ProvisionLine(w.ID, "cloning")
 	e.Service.Provisioned(w.ID, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
@@ -296,7 +296,7 @@ func TestAFailedSelfProvisionFailsTheRow(t *testing.T) {
 	_, _ = e.Service.Start(ctx, w.ID)
 	e.System.Set(e.System.Last().ID, leases.StateRunning)
 	e.Service.ReconcileLeases(ctx)
-	e.Service.DaemonConnected(w.ID)
+	e.Service.DaemonConnected(w.ID, daemonVersion)
 	e.Service.Provisioned(w.ID, false, "clone failed")
 	eventually(t, "FAILED", func() bool { return row(t, e, w.ID).RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() })
 	if got := str(row(t, e, w.ID).RuntimeError); got != "workspace-daemon self-provision failed: clone failed" {

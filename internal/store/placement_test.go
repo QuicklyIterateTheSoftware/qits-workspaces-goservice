@@ -51,6 +51,21 @@ func TestWorkspaceContainerQueries(t *testing.T) {
 		got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 		t.Fatalf("recorded: %+v", got)
 	}
+	// Its daemon connected (qits-5492): a row read before does not take that back, the next start does.
+	if n, err := q.RecordDaemonConnected(ctx, w.ID); err != nil || n != 1 || got.DaemonConnectedAt != nil {
+		t.Fatalf("connected: %d %v, before %v", n, err, got.DaemonConnectedAt)
+	}
+	_, err = q.UpdateWorkspace(ctx, fullUpdate(got))
+	must(t, "update", err)
+	if after, err := q.GetWorkspace(ctx, w.ID); err != nil || after.DaemonConnectedAt == nil {
+		t.Fatalf("the connection was taken back: %v", err)
+	}
+	if n, err := q.RecordContainer(ctx, store.RecordContainerParams{ID: w.ID, ContainerID: id, Node: "lab", Generation: 2, TokenID: token}); err != nil || n != 1 {
+		t.Fatalf("record again: %d %v", n, err)
+	}
+	if after, err := q.GetWorkspace(ctx, w.ID); err != nil || after.DaemonConnectedAt != nil {
+		t.Fatalf("the new start has the old connection: %v", err)
+	}
 	with, err := q.ListWorkspacesWithContainer(ctx)
 	must(t, "with container", err)
 	sameIDs(t, "with a container", ids(with), w.ID)
@@ -68,6 +83,9 @@ func TestWorkspaceContainerQueries(t *testing.T) {
 	got.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 	_, err = q.UpdateWorkspace(ctx, fullUpdate(got))
 	must(t, "clear", err)
+	if n, err := q.RecordDaemonConnected(ctx, w.ID); err != nil || n != 0 {
+		t.Fatalf("a row that is not PROVISIONING took a connection: %d %v", n, err)
+	}
 	if n, err := q.RecordLease(ctx, store.RecordLeaseParams{ID: w.ID, LeaseID: uuid.New(), TokenID: token}); err != nil || n != 1 {
 		t.Fatalf("lease: %d %v", n, err)
 	}

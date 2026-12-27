@@ -263,6 +263,12 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
   A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
+- **Two processes, and a restart during a start** (qits-5492), on a node: every process waits for the daemon,
+  whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
+  them and repeats its result on every connection; `daemon_connected_at` tells the other one that it is not
+  missing. The process that is overtaken ends its narrated start at its watch's next pass. A daemon before
+  `2026.1227.100225` does not repeat its result: a process that did not start the workspace takes its
+  connection as the result. On a lease only the process that asked for it waits, as before.
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
   that finds another one's leaves the row, the events and the agents alone. A start that ends without a
   lease writes why on the row, FAILED or not. One that died with the service in between is found by the
@@ -445,7 +451,7 @@ is unchanged and stays the default.
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
   refused at once.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
-  running is RUNNING (or PROVISIONING until the daemon provisioned), exited or stopped STOPPED (exited
+  running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited
   before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
   that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is

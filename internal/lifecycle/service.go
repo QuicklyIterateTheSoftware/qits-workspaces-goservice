@@ -121,8 +121,6 @@ type Service struct {
 	refreshedTo    map[string]refreshed
 	names          map[string]heldName
 	logins         *Logins
-	// expectedContainers are the containers a start of this process requested, whose daemon it waits for.
-	expectedContainers map[string]bool
 	// waiting are the processes that narrate a start that waits (waitingstarts.go), by row; retryWaiting is
 	// when such a start is tried again, saidWaiting when its row says anew why it waits. wake runs the pass.
 	waiting                   map[int64]*Process
@@ -172,7 +170,6 @@ func New(s *Service) *Service {
 	s.refreshedTo = map[string]refreshed{}
 	s.names = map[string]heldName{}
 	s.logins = &Logins{byTarget: map[string]heldLogin{}}
-	s.expectedContainers = map[string]bool{}
 	s.waiting = map[int64]*Process{}
 	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
 	s.unfilled = map[string]unfilledNode{}

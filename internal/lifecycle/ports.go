@@ -134,7 +134,8 @@ type Registry interface {
 // the registry calls it as daemons connect, report their self-provision and
 // go.
 type DaemonEvents interface {
-	DaemonConnected(rowID int64)
+	// DaemonConnected runs once the daemon's hello was read; version is its release as the hello said.
+	DaemonConnected(rowID int64, version string)
 	DaemonDisconnected(rowID int64)
 	// ProvisionLine is one line of the daemon's self-provision output.
 	ProvisionLine(rowID int64, line string)

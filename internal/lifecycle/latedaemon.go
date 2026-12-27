@@ -37,14 +37,17 @@ func failedToConnect(w store.Workspace) bool {
 type lateRow struct {
 	token string
 	since time.Time
+	// started: a start of this process waited for the daemon.
+	started bool
 }
 
-// noteLate keeps since when the row is FAILED for the connect limit.
-func (s *Service) noteLate(w store.Workspace) {
+// noteLate keeps since when the row is FAILED for the connect limit, and whether slot, on which its
+// daemon was waited for, was of a start of this process.
+func (s *Service) noteLate(w store.Workspace, slot *provisionSlot) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.late[w.ID] = lateRow{token: deref(w.CommissionedTokenID), since: now}
+	s.late[w.ID] = lateRow{token: deref(w.CommissionedTokenID), since: now, started: slot.started}
 }
 
 // lateSince is since when a daemon of the row is late; false when none is to come, or when a new start
@@ -110,11 +113,33 @@ func (s *Service) endWait(rowID int64, slot *provisionSlot, late bool) bool {
 	return true
 }
 
-// takeOver puts a row that is FAILED for the connect limit back to PROVISIONING, since its daemon
-// connected, and waits for the provision's result as its start did. slot holds what the daemon says
-// meanwhile. waits is true when the caller holds the row's wait (s.awaiting) already.
-func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot, waits bool) {
-	var taken *store.Workspace
+// leaveWait gives the row's wait up before it began. The slot stays, for the wait that the watch begins.
+func (s *Service) leaveWait(rowID int64) {
+	s.mu.Lock()
+	delete(s.awaiting, rowID)
+	s.mu.Unlock()
+}
+
+// connection is what takeOver knows of a daemon that connected.
+type connection struct {
+	// waits: the caller holds the row's wait (s.awaiting) already.
+	waits bool
+	// expected: the slot was there before the daemon connected, so it is not takeOver's to drop.
+	expected bool
+	// tooOld: the daemon does not say its result again to a process it connects to later.
+	tooOld bool
+}
+
+// takeOver sees to a row whose daemon connected. A row that is FAILED for the connect limit goes back to
+// PROVISIONING. A row PROVISIONING in a container keeps when that was, for the other process
+// (daemon_connected_at). Then takeOver waits for the provision's result as a start does, unless this
+// process waits already: s.awaiting is taken while the row is locked, here and in containerToActive, so a
+// row has one wait. slot holds what the daemon says meanwhile. When the wait is another goroutine's the
+// slot stays, since that one waits on it, or is about to.
+func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot, by connection) {
+	var row *store.Workspace
+	var late bool
+	waits, keep := by.waits, by.expected
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, rowID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -123,44 +148,77 @@ func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot
 		if err != nil {
 			return err
 		}
-		if _, late := s.lateSince(w); !late {
+		inContainer := w.ContainerID != nil
+		if by.expected && !inContainer {
+			return nil // the wait of a lease sees to it alone
+		}
+		_, late = s.lateSince(w)
+		if !late && !(inContainer && w.Status == apigen.WorkspaceStatusActive.String() &&
+			w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()) {
 			return nil
 		}
 		if !waits {
 			s.mu.Lock()
-			other := s.awaiting[rowID]
+			waits = !s.awaiting[rowID]
 			s.awaiting[rowID] = true
 			s.mu.Unlock()
-			if other {
+			if !waits && !inContainer {
 				return nil
 			}
-			waits = true
+			keep = keep || !waits
 		}
-		w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil
-		taken = &w
-		_, err = q.UpdateWorkspace(ctx, updateOf(w))
-		return err
+		if late {
+			w.RuntimeStatus, w.RuntimeError = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil
+			if _, err := q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+				return err
+			}
+		}
+		if inContainer {
+			if _, err := q.RecordDaemonConnected(ctx, rowID); err != nil {
+				return err
+			}
+		}
+		row = &w
+		return nil
 	})
 	if err != nil && ctx.Err() == nil {
-		s.log().Warn("could not take over a workspace whose daemon connected late", "workspace", rowID, "error", err)
+		s.log().Warn("could not take over a workspace whose daemon connected", "workspace", rowID, "error", err)
 	}
-	if err != nil || taken == nil {
-		if waits {
+	if err != nil || row == nil {
+		switch {
+		case waits && keep:
+			s.leaveWait(rowID)
+		case waits:
 			s.endWait(rowID, slot, false)
-		} else {
+		case !keep:
 			s.forgetProvisionSlot(rowID, slot)
 		}
 		return
 	}
 	s.mu.Lock()
+	slot.started = slot.started || late && s.late[rowID].started
 	delete(s.late, rowID)
+	started, process := slot.started, s.starts[rowID]
 	s.mu.Unlock()
-	s.log().Info("a workspace's daemon connected after its start gave up waiting; the start goes on", "workspace", rowID)
-	s.changedHint(taken.Repository().Key(), rowID)
+	if late {
+		s.log().Info("a workspace's daemon connected after its start gave up waiting; the start goes on", "workspace", rowID)
+		s.changedHint(row.Repository().Key(), rowID)
+	}
+	if by.tooOld && !started && row.ContainerID != nil {
+		// It may have said its result to the process that started it, and does not say it again.
+		s.log().Info("a workspace's daemon is too old to repeat its result, so its connection counts as one", "workspace", rowID)
+		slot.say(provisionResult{ok: true})
+	}
+	if !waits {
+		return
+	}
+	if row.ContainerID != nil {
+		containerRuns(process, "The workspace's daemon connected.")
+	}
 	s.awaitDaemonOf(ctx, rowID, func(ctx context.Context, q *store.Queries) (store.Workspace, error) {
-		if taken.LeaseID != nil {
-			return q.LockWorkspaceByLease(ctx, *taken.LeaseID)
+		if row.LeaseID != nil {
+			return q.LockWorkspaceByLease(ctx, *row.LeaseID)
 		}
-		return q.LockWorkspaceByContainer(ctx, *taken.ContainerID)
+		return q.LockWorkspaceByContainer(ctx, *row.ContainerID)
 	}, "")
 }

@@ -870,9 +870,6 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		}
 		return "", nil
 	}
-	s.mu.Lock()
-	s.expectedContainers[id.String()] = true
-	s.mu.Unlock()
 	if process != nil {
 		process.SettleSegment(segQueued, true)
 		process.OpenSegment(segContainer)
