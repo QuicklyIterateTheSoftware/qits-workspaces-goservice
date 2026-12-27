@@ -18,7 +18,7 @@ var usual = Wanted{Lines: 200, Bytes: 256 << 10}
 
 func partOf(t *testing.T, a Archive, w Wanted) Part {
 	t.Helper()
-	p, err := a.Part(session, w)
+	p, err := a.Part(t.Context(), session, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestPartsOfAnEmptyOrUnknownSession(t *testing.T) {
 			t.Errorf("%q: %+v", content, p)
 		}
 	}
-	if _, err := ArchiveOf(dir).Part("../"+session, usual); !errors.Is(err, ErrNoSession) {
+	if _, err := ArchiveOf(dir).Part(t.Context(), "../"+session, usual); !errors.Is(err, ErrNoSession) {
 		t.Error(err)
 	}
 }
@@ -194,7 +194,7 @@ func TestAnOffsetAtWhichNoLineEndsIsRefused(t *testing.T) {
 	for _, at := range []int64{-1, 0, 1, end - 1, end + 1, 1 << 60} {
 		w := usual
 		w.Before = &at
-		if _, err := ArchiveOf(dir).Part(session, w); !errors.Is(err, ErrBefore) {
+		if _, err := ArchiveOf(dir).Part(t.Context(), session, w); !errors.Is(err, ErrBefore) {
 			t.Errorf("%d: %v", at, err)
 		}
 	}
@@ -218,7 +218,7 @@ func TestThePartsOfASubagent(t *testing.T) {
 	}
 	for _, unknown := range []string{"a2", "../a1", "a1/../a1", strings.Repeat("a", 300)} {
 		w.Subagent = unknown
-		if _, err := ArchiveOf(dir).Part(session, w); !errors.Is(err, ErrNoSubagent) {
+		if _, err := ArchiveOf(dir).Part(t.Context(), session, w); !errors.Is(err, ErrNoSubagent) {
 			t.Errorf("%s: %v", unknown, err)
 		}
 	}

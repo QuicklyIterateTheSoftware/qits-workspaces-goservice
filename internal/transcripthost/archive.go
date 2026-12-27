@@ -2,9 +2,11 @@ package transcripthost
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,12 +47,31 @@ type Archive struct{ dir string }
 // ArchiveOf is the archive over dir.
 func ArchiveOf(dir string) Archive { return Archive{dir: dir} }
 
+const (
+	// countMost is how much of transcripts not counted yet one request counts. A transcript is
+	// that only until CountHeld got to it: after the release that brought it, and after a version
+	// before it has run again. The ingest counts what comes in.
+	countMost = 32 << 20
+	// peekMost is how much of such a session is read at its start and at its end for its span.
+	peekMost = 64 << 10
+	// peekLines is how many lines that are at its end at most.
+	peekLines = 50
+)
+
 // Sessions are every session in the directory, oldest first (by start, a session with no
-// timestamp last, then by id).
-func (a Archive) Sessions() []Session {
+// timestamp last, then by id). They take no longer for a long session than for a short one. Of a
+// session that is not counted yet MessageCount is what was counted so far, and an Antigravity
+// subagent can lack its labels; the ids and the span are right. The only error is ctx's.
+func (a Archive) Sessions(ctx context.Context) ([]Session, error) {
+	left := int64(countMost)
+	return a.sessions(ctx, &left)
+}
+
+// sessions are Sessions, which count at most left bytes on.
+func (a Archive) sessions(ctx context.Context, left *int64) ([]Session, error) {
 	entries, err := os.ReadDir(a.dir)
 	if err != nil {
-		return []Session{}
+		return []Session{}, nil
 	}
 	sessions := []Session{}
 	for _, e := range entries {
@@ -58,12 +79,20 @@ func (a Archive) Sessions() []Session {
 		if !ok || !e.Type().IsRegular() || !daemonproto.ValidSessionID(id) {
 			continue
 		}
-		sc, ok := scanFile(filepath.Join(a.dir, e.Name()))
+		t := a.main(id)
+		main, ok := numbersOf(ctx, t, peekMost, left)
+		if ok && !main.whole {
+			peekEnd(ctx, t, &main.numbers)
+		}
+		subagents := a.subagents(ctx, id, main, left)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !ok {
 			continue
 		}
-		sessions = append(sessions, Session{SessionID: id, StartedAt: sc.first, EndedAt: sc.last,
-			MessageCount: int32(sc.turns), Subagents: listed(a.sidechains(id, true))})
+		sessions = append(sessions, Session{SessionID: id, StartedAt: main.First, EndedAt: main.Last,
+			MessageCount: int32(main.Turns), Subagents: subagents})
 	}
 	slices.SortStableFunc(sessions, func(x, y Session) int {
 		switch {
@@ -76,7 +105,47 @@ func (a Archive) Sessions() []Session {
 		}
 		return strings.Compare(x.SessionID, y.SessionID)
 	})
-	return sessions
+	return sessions, nil
+}
+
+// numbersOf are the numbers of t, counted on by at most left bytes, or least when less is left, and
+// by its last line, also while that has no newline yet. False when t cannot be read.
+func numbersOf(ctx context.Context, t transcript, least int64, left *int64) (counted, bool) {
+	most := max(least, *left)
+	c, err := count(ctx, t, most)
+	if err != nil && c.Offset == 0 {
+		return c, false
+	}
+	*left -= min(*left, c.read)
+	if json.Valid([]byte(c.tail)) { // else the daemon is still sending it
+		_ = eachLine(strings.NewReader(c.tail), func(l string) bool { c.take(l); return true })
+	}
+	return c, true
+}
+
+// peekEnd widens the span of n to the last lines of t.
+func peekEnd(ctx context.Context, t transcript, n *numbers) {
+	f, err := openRead(t.path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	last, _, err := readBack(ctx, f, info.Size(), Wanted{Subagent: "", Before: nil, Lines: peekLines, Bytes: peekMost})
+	if err != nil {
+		return
+	}
+	var end numbers
+	for _, s := range last {
+		if !s.cut {
+			end.take(s.text)
+		}
+	}
+	n.span(end.First)
+	n.span(end.Last)
 }
 
 // Holds tells whether sessionID is one of the directory's sessions. The id is matched against
@@ -85,94 +154,67 @@ func (a Archive) Holds(sessionID string) bool {
 	return daemonproto.ValidSessionID(sessionID) && regular(filepath.Join(a.dir, sessionID+jsonl))
 }
 
-// Lines calls emit with the session's JSONL: the main file's non-blank lines, then each sidechain
-// introduced by its AgentMetaType marker line. A line is served verbatim, but for an Antigravity
-// step, which reads as the envelopes agyReader makes of it. ErrNoSession when the directory
-// does not hold the session. emit's error stops the read and is returned.
-func (a Archive) Lines(sessionID string, emit func(line string) error) error {
-	if !a.Holds(sessionID) {
-		return ErrNoSession
-	}
-	if err := readLines(filepath.Join(a.dir, sessionID+jsonl), readable(&agyReader{id: sessionID}, emit)); err != nil {
-		return err
-	}
-	sub := filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents)
-	for _, s := range a.sidechains(sessionID, false) {
-		if err := emit(metaLine(s)); err != nil {
-			return err
-		}
-		if err := readLines(filepath.Join(sub, "agent-"+s.AgentID+jsonl),
-			readable(&agyReader{id: s.AgentID, sidechain: true}, emit)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// readable passes each line on to emit as r reads it.
-func readable(r *agyReader, emit func(string) error) func(string) error {
-	return func(line string) error {
-		for _, l := range r.lines(line) {
-			if err := emit(l); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-}
-
 // ErrNoSession is a session the archive does not hold.
 var ErrNoSession = errors.New("transcripthost: no such session")
 
-// sidechain is a subagent as it is listed, and the tool_use block that spawned it when the session
-// tells it (Antigravity).
-type sidechain struct {
-	Subagent
-	toolUseID *string
+// subagentIDs are the session's subagents by the name of their files, the order the library imports
+// them in.
+func (a Archive) subagentIDs(sessionID string) []string {
+	entries, err := os.ReadDir(filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && daemonproto.ValidTranscriptFile(daemonproto.TranscriptSubagents+"/"+e.Name()) {
+			ids = append(ids, strings.TrimSuffix(strings.TrimPrefix(e.Name(), "agent-"), jsonl))
+		}
+	}
+	return ids
 }
 
-func listed(chains []sidechain) []Subagent {
-	out := make([]Subagent, len(chains))
-	for i, c := range chains {
-		out[i] = c.Subagent
+// subagents are the session's subagents, whose own numbers are main.
+func (a Archive) subagents(ctx context.Context, sessionID string, main counted, left *int64) []Subagent {
+	ids := a.subagentIDs(sessionID)
+	turns, spawned := a.countSubagents(ctx, sessionID, ids, main, left)
+	out := make([]Subagent, len(ids))
+	for i, id := range ids {
+		m := a.markerOf(sessionID, id, spawned)
+		out[i] = Subagent{AgentID: id, AgentType: m.AgentType, Description: m.Description, MessageCount: int32(turns[i])}
 	}
 	return out
 }
 
-// sidechains are the session's sidechains by name, the order the library imports them in. count
-// scans each for its turns; the transcript needs only the names.
-func (a Archive) sidechains(sessionID string, count bool) []sidechain {
-	dir := filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+// countSubagents are the turns of the subagents ids, and the markers of those an Antigravity call
+// started: no meta file ships with them, but the call is in the transcript of the parent, the
+// session or another subagent.
+func (a Archive) countSubagents(ctx context.Context, sessionID string, ids []string, main counted, left *int64) ([]int, map[string]marker) {
+	turns, spawned := make([]int, len(ids)), map[string]marker{}
+	if !main.Other {
+		maps.Copy(spawned, main.Agy.Spawned)
 	}
-	var chains []sidechain
-	var ids []string
-	for _, e := range entries {
-		name := e.Name()
-		if !e.Type().IsRegular() || !daemonproto.ValidTranscriptFile(daemonproto.TranscriptSubagents+"/"+name) {
-			continue
-		}
-		id := strings.TrimSuffix(strings.TrimPrefix(name, "agent-"), jsonl)
-		turns := 0
-		if count {
-			if sc, ok := scanFile(filepath.Join(dir, name)); ok {
-				turns = sc.turns
+	for i, id := range ids {
+		if n, ok := numbersOf(ctx, a.subagent(sessionID, id), 0, left); ok {
+			turns[i] = n.Turns
+			if !main.Other {
+				maps.Copy(spawned, n.Agy.Spawned)
 			}
 		}
-		m := readMeta(dir, id)
-		ids = append(ids, id)
-		chains = append(chains, sidechain{Subagent: Subagent{AgentID: id, AgentType: clamp(m.text("agentType"), agentTypeMax),
-			Description: clamp(m.text("description"), descriptionMax), MessageCount: int32(turns)}, toolUseID: m.text("toolUseId")})
 	}
-	spawned := a.agySpawned(sessionID, dir, ids)
-	for i := range chains {
-		if s, ok := spawned[chains[i].AgentID]; ok {
-			chains[i].AgentType, chains[i].Description, chains[i].toolUseID = s.AgentType, s.Description, s.ToolUseID
-		}
+	return turns, spawned
+}
+
+// markerOf is what a subagent is labelled with and anchored to: by the call that spawned it, else
+// by its meta file.
+func (a Archive) markerOf(sessionID, id string, spawned map[string]marker) marker {
+	m, ok := spawned[id]
+	if !ok {
+		meta := readMeta(filepath.Join(a.dir, sessionID, daemonproto.TranscriptSubagents), id)
+		m = marker{AgentType: clamp(meta.text("agentType"), agentTypeMax),
+			Description: clamp(meta.text("description"), descriptionMax), ToolUseID: meta.text("toolUseId")}
 	}
-	return chains
+	m.Type, m.AgentID = AgentMetaType, id
+	return m
 }
 
 // marker is the sidechain marker line, in the library's key order. A label or anchor the meta
@@ -187,12 +229,11 @@ type marker struct {
 
 // metaLine is the marker before a sidechain. toolUseId anchors the sidechain to the tool_use
 // block that spawned it.
-func metaLine(s sidechain) string {
+func metaLine(m marker) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(marker{Type: AgentMetaType, AgentID: s.AgentID, AgentType: s.AgentType,
-		Description: s.Description, ToolUseID: s.toolUseID})
+	_ = enc.Encode(m)
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
@@ -270,44 +311,6 @@ func clamp(s *string, n int) *string {
 	return s
 }
 
-// scan is one pass over a transcript file: its span and its conversation turns.
-type scan struct {
-	first, last *time.Time
-	turns       int
-}
-
-func scanFile(path string) (scan, bool) {
-	f, err := openRead(path)
-	if err != nil {
-		return scan{}, false
-	}
-	defer f.Close()
-	var sc scan
-	err = eachLine(f, func(line string) bool {
-		var env envelope
-		if json.Unmarshal([]byte(line), &env) != nil {
-			return true
-		}
-		stamp, turn := env.Timestamp, env.turn()
-		if step, ok := agyStepOf(line); ok {
-			stamp, turn = env.CreatedAt, step.turn()
-		}
-		if ts := timestampOf(stamp); ts != nil {
-			if sc.first == nil || ts.Before(*sc.first) {
-				sc.first = ts
-			}
-			if sc.last == nil || ts.After(*sc.last) {
-				sc.last = ts
-			}
-		}
-		if turn {
-			sc.turns++
-		}
-		return true
-	})
-	return sc, err == nil
-}
-
 // envelope is the part of a transcript line the listing reads.
 type envelope struct {
 	Type      json.RawMessage `json:"type"`
@@ -364,24 +367,4 @@ func timestampOf(raw json.RawMessage) *time.Time {
 	}
 	t = t.UTC()
 	return &t
-}
-
-// readLines calls emit with every non-blank line of path. A file that cannot be opened has none.
-func readLines(path string, emit func(string) error) error {
-	f, err := openRead(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var stop error
-	err = eachLine(f, func(line string) bool {
-		if strings.TrimSpace(line) != "" {
-			stop = emit(line)
-		}
-		return stop == nil
-	})
-	if stop != nil {
-		return stop
-	}
-	return err
 }

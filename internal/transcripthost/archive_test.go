@@ -69,7 +69,7 @@ func TestASessionInTheDirectoryIsListed(t *testing.T) {
 	_, dir := archiveDir(t)
 	writeSession(t, dir, "11111111-1111-1111-1111-111111111111",
 		textLine("user", "2026-09-20T11:00:00Z", "do the thing"), textLine("assistant", "2026-09-20T11:00:05Z", "done"))
-	sessions := ArchiveOf(dir).Sessions()
+	sessions := sessionsOf(ArchiveOf(dir))
 	if len(sessions) != 1 {
 		t.Fatalf("%+v", sessions)
 	}
@@ -83,13 +83,13 @@ func TestASessionInTheDirectoryIsListed(t *testing.T) {
 func TestAMissingDirectoryIsEmptyAndRefusesATranscript(t *testing.T) {
 	_, dir := archiveDir(t)
 	absent := ArchiveOf(filepath.Join(dir, "never-shipped"))
-	if s := absent.Sessions(); s == nil || len(s) != 0 {
+	if s := sessionsOf(absent); s == nil || len(s) != 0 {
 		t.Fatalf("%+v", s)
 	}
 	if _, err := transcriptOf(absent, "any-session-at-all"); !errors.Is(err, ErrNoSession) {
 		t.Fatal(err)
 	}
-	if len(ArchiveOf(dir).Sessions()) != 0 {
+	if len(sessionsOf(ArchiveOf(dir))) != 0 {
 		t.Fatal("an empty directory lists sessions")
 	}
 }
@@ -166,7 +166,7 @@ func TestASubagentsLabelsRideTheListing(t *testing.T) {
 	writeSession(t, dir, id, textLine("user", "2026-09-20T12:00:00Z", "go"))
 	writeSidechain(t, dir, id, "a1", `{"agentType":"Explore","description":"sweep the repo"}`,
 		textLine("assistant", "2026-09-20T12:00:01Z", "swept"))
-	subs := ArchiveOf(dir).Sessions()[0].Subagents
+	subs := sessionsOf(ArchiveOf(dir))[0].Subagents
 	if len(subs) != 1 || subs[0].AgentID != "a1" || *subs[0].AgentType != "Explore" || *subs[0].Description != "sweep the repo" ||
 		subs[0].MessageCount != 1 {
 		t.Fatalf("%+v", subs)
@@ -180,7 +180,7 @@ func TestAMissingOrNullSubagentMetaGivesNullLabels(t *testing.T) {
 	writeSidechain(t, dir, id, "a1", "", textLine("assistant", "2026-09-20T12:00:01Z", "one"))
 	writeSidechain(t, dir, id, "a2", `{"agentType":null,"description":null}`, textLine("assistant", "2026-09-20T12:00:02Z", "two"))
 	writeSidechain(t, dir, id, "a3", `["not an object"]`, textLine("assistant", "2026-09-20T12:00:03Z", "three"))
-	subs := ArchiveOf(dir).Sessions()[0].Subagents
+	subs := sessionsOf(ArchiveOf(dir))[0].Subagents
 	if len(subs) != 3 {
 		t.Fatalf("%+v", subs)
 	}
@@ -198,7 +198,7 @@ func TestLabelsAreClamped(t *testing.T) {
 	writeSession(t, dir, id, textLine("user", "2026-09-20T12:00:00Z", "go"))
 	writeSidechain(t, dir, id, "a1", `{"agentType":"`+strings.Repeat("😀", 200)+`","description":`+"12"+`}`,
 		textLine("assistant", "2026-09-20T12:00:01Z", "x"))
-	s := ArchiveOf(dir).Sessions()[0].Subagents[0]
+	s := sessionsOf(ArchiveOf(dir))[0].Subagents[0]
 	if got := []rune(*s.AgentType); len(got) != 127 {
 		t.Fatalf("%d characters", len(got))
 	}
@@ -215,7 +215,7 @@ func TestTheMessageCountCountsTurnsAndNotLines(t *testing.T) {
 		`{"type":"user","isMeta":true,"timestamp":"2026-09-20T12:00:02Z","message":{"content":[{"type":"text","text":"system reminder"}]}}`,
 		`{"type":"summary","timestamp":"2026-09-20T12:00:03Z","summary":"a title"}`,
 		textLine("assistant", "2026-09-20T12:00:04Z", "the answer"))
-	s := ArchiveOf(dir).Sessions()[0]
+	s := sessionsOf(ArchiveOf(dir))[0]
 	if s.MessageCount != 2 || !s.EndedAt.Equal(at("2026-09-20T12:00:04Z")) {
 		t.Fatalf("%+v", s)
 	}
@@ -225,7 +225,7 @@ func TestATruncatedFinalLineDoesNotLoseTheSession(t *testing.T) {
 	_, dir := archiveDir(t)
 	writeSession(t, dir, "0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a",
 		textLine("user", "2026-09-20T12:00:00Z", "the turn that landed"), `{"type":"assistant","timestamp":"2026-09-20T12:00:0`)
-	s := ArchiveOf(dir).Sessions()
+	s := sessionsOf(ArchiveOf(dir))
 	if len(s) != 1 || s[0].MessageCount != 1 || !s[0].EndedAt.Equal(at("2026-09-20T12:00:00Z")) {
 		t.Fatalf("%+v", s)
 	}
@@ -237,7 +237,7 @@ func TestSessionsAreOldestFirst(t *testing.T) {
 	writeSession(t, dir, "0c0c0c0c-0c0c-0c0c-0c0c-0c0c0c0c0c0c", textLine("user", "2026-09-20T11:00:00Z", "earlier"))
 	writeSession(t, dir, "0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a", `{"type":"summary"}`)
 	var ids []string
-	for _, s := range ArchiveOf(dir).Sessions() {
+	for _, s := range sessionsOf(ArchiveOf(dir)) {
 		ids = append(ids, s.SessionID)
 	}
 	want := []string{"0c0c0c0c-0c0c-0c0c-0c0c-0c0c0c0c0c0c", "0b0b0b0b-0b0b-0b0b-0b0b-0b0b0b0b0b0b", "0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a"}
@@ -261,7 +261,7 @@ func TestStoredSessionsReadBackThroughTheArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions := ArchiveOf(dir).Sessions()
+	sessions := sessionsOf(ArchiveOf(dir))
 	if len(sessions) != 2 || sessions[0].SessionID != older || sessions[1].SessionID != session {
 		t.Fatalf("%+v", sessions)
 	}
@@ -275,7 +275,7 @@ func TestStoredSessionsReadBackThroughTheArchive(t *testing.T) {
 		t.Fatalf("%q %v", lines, err)
 	}
 	other, _ := s.AgentDir(agentOther)
-	if len(ArchiveOf(other).Sessions()) != 0 {
+	if len(sessionsOf(ArchiveOf(other))) != 0 {
 		t.Fatal("another agent's directory lists this agent's sessions")
 	}
 	if _, err := transcriptOf(ArchiveOf(dir), "../"+agent.String()+"/"+session); !errors.Is(err, ErrNoSession) {

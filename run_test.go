@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,7 +168,20 @@ func call(t *testing.T, method, url, bearer string) (int, string) {
 // way out.
 func TestRunServesAndStops(t *testing.T) {
 	idp, sink := environment(t)
+	// A transcript an earlier version stored: its numbers are counted beside the running service.
+	agent := filepath.Join(os.Getenv("QITS_WORKSPACES_DATA_DIR"), "transcripts", repositoryID)
+	if err := errors.Join(os.MkdirAll(agent, 0o750), os.WriteFile(filepath.Join(agent, "s-1.jsonl"), []byte("{}\n"), 0o640)); err != nil {
+		t.Fatal(err)
+	}
 	url, stop := serve(t)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(agent, ".s-1.numbers")); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the held transcript was not counted")
+		}
+	}
 	for _, probe := range []string{"live", "ready", "started"} {
 		if code, body := call(t, "GET", url+"/workspaces/q/health/"+probe, ""); code != http.StatusOK {
 			t.Fatalf("%s: %d %s", probe, code, body)
