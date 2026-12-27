@@ -189,6 +189,116 @@
       },
       "transport": "http",
       "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-toggles-service",
+            "operationId": "getToggleBoolean"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "call": "toggles.Client",
+            "kind": "call"
+          },
+          "qits-via": {
+            "artifact": "qits-integrations-golib",
+            "repository": "qits-integrations-golib",
+            "version": "v0.20261227.95558"
+          }
+        }
+      },
+      "description": "toggles.Client: getToggleBoolean (workspaces-tokens-without-project)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "toggle workspaces-tokens-without-project is declared",
+          "params": {
+            "authorization": "Bearer contract-qits-consumer",
+            "slug": "workspaces-tokens-without-project"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/toggles/api/toggle/${slug}/boolean",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-consumer"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/toggles/api/toggle/workspaces-tokens-without-project/boolean"
+      },
+      "response": {
+        "body": {
+          "content": false,
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
     }
   ],
   "metadata": {
