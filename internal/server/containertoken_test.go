@@ -39,7 +39,7 @@ func TestAContainersTokenChangesNothing(t *testing.T) {
 		switch {
 		case strings.HasPrefix(r.Path, ws+"/waits"): // finds no holder in the token
 			refused = got == 400
-		case strings.HasPrefix(r.Path, ws+"/adhoc/leases/"): // there is none; it takes its holder alone
+		case strings.HasPrefix(r.Path, ws+"/adhoc/leases/{leaseId}/"): // there is none; it takes its holder alone
 			refused = got == 404
 		case r.Path == ws+"/agents/me/quota": // no agent has this token
 			refused = got == 404
