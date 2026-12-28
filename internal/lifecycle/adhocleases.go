@@ -29,6 +29,8 @@ import (
 const (
 	leaseNameMax   = 255
 	leaseDetailMax = 2000
+	// maxRemovedLeases is how many leases one question for the removed ones may name.
+	maxRemovedLeases = 100
 	// keptAfterEnd is how long an ENDED lease stays, as in qits-system.
 	keptAfterEnd = 7 * 24 * time.Hour
 )
@@ -375,6 +377,32 @@ func reportDetail(said leases.LeaseState, given *string) *string {
 	return nullable(d)
 }
 
+// RemovedAdhocLeases are those of the leases whose workspace its leader, the calling person, removed. Nothing else
+// says that files on their machine may go: an ended or unknown lease does not (qits-5784).
+func (s *Service) RemovedAdhocLeases(ctx context.Context, holder string, in apigen.RemovedAdhocLeasesRequest) (none apigen.RemovedAdhocLeases, _ error) {
+	if !validLeaseName(in.Claimant) {
+		return none, leaseRefused(http.StatusBadRequest, "", "The question needs the claimant of the claims")
+	}
+	if len(in.LeaseIds) > maxRemovedLeases {
+		return none, leaseRefused(http.StatusBadRequest, "", "At most %d leases at once", maxRemovedLeases)
+	}
+	var ids []uuid.UUID
+	for _, id := range in.LeaseIds {
+		if one, err := uuid.Parse(id); err == nil {
+			ids = append(ids, one)
+		}
+	}
+	rows, err := s.q.ListRemovedAdhocLeases(ctx, store.ListRemovedAdhocLeasesParams{Ids: ids, Holder: holder, Claimant: in.Claimant})
+	if err != nil {
+		return none, err
+	}
+	out := apigen.RemovedAdhocLeases{Removed: []apigen.RemovedAdhocLease{}}
+	for _, r := range rows {
+		out.Removed = append(out.Removed, apigen.RemovedAdhocLease{LeaseID: r.ID.String(), WorkspaceID: r.WorkspaceID})
+	}
+	return out, nil
+}
+
 // --- the sweeps -----------------------------------------------------------------------------
 
 // endUnreported ends every claimed lease whose CLI did not report for
@@ -426,7 +454,7 @@ func (s *Service) endUnreported(ctx context.Context, now time.Time) {
 	}
 }
 
-// pruneKept deletes the leases that ended keptAfterEnd ago.
+// pruneKept deletes the leases that ended keptAfterEnd ago, but for those that a removal is told by.
 func (s *Service) pruneKept(ctx context.Context, now time.Time) {
 	if _, err := s.q.DeleteEndedAdhocLeases(ctx, now.Add(-keptAfterEnd)); err != nil {
 		s.log().Warn("could not delete the old ad-hoc leases; the next pass tries again", "error", err)

@@ -175,7 +175,7 @@ func databaseInUse(t *testing.T, lost uuid.UUID) *db.Pool {
 	pool := testkit.EmptyDatabase(t)
 	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
 	must(t, "migrate to V0044", err)
-	quotaColumns(t, pool)
+	laterColumns(t, pool)
 	projectRows(t, pool, uuid.New(), "qits")
 	for _, sql := range oldRows {
 		var args []any

@@ -540,3 +540,47 @@ func TestAnAdhocAgentIsCreatedForAnItemOfAnotherProject(t *testing.T) {
 		t.Fatalf("an unknown item: %d %s", code, raw)
 	}
 }
+
+// Only the leader's own CLI hears which workspaces the leader removed: it deletes files by that.
+func TestOnlyTheLeadersCLIHearsOfARemoval(t *testing.T) {
+	s := start(t)
+	ctx := context.Background()
+	w, err := s.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: wrapperRepo, Leader: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.q.InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: w.ID, Holder: "alice", Spec: []byte(`{}`), RequestedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.q.ClaimAdhocLease(ctx, store.ClaimAdhocLeaseParams{ID: l.ID, Claimant: "cli-1", Host: "laptop", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/workspaces/api/adhoc/leases/removed"
+	body := `{"claimant":"cli-1","leaseIds":["` + l.ID.String() + `"]}`
+	if code, _, raw := s.adhoc("POST", path, s.signedIn("alice"), body); code != 200 || strings.TrimSpace(raw) != `{"removed":[]}` {
+		t.Fatalf("it is there: %d %s", code, raw)
+	}
+	params, now := w.UpdateParams(), time.Now()
+	params.Status, params.RemovedByLeaderAt = apigen.WorkspaceStatusAbandoned.String(), &now
+	if _, err := s.q.UpdateWorkspace(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, raw := s.adhoc("POST", path, s.signedIn("alice"), body); code != 200 || !strings.Contains(raw, `"workspaceId":"`+w.WorkspaceID+`"`) {
+		t.Fatalf("the leader: %d %s", code, raw)
+	}
+	if code, _, raw := s.adhoc("POST", path, s.signedIn("bob"), body); code != 200 || strings.Contains(raw, w.WorkspaceID) {
+		t.Errorf("another person: %d %s", code, raw)
+	}
+	for who, bearer := range map[string]string{
+		"a browser": s.idp.MintWith(t, map[string]any{"sub": "alice"}, api.Admin),
+		"an agent":  s.idp.MintWith(t, map[string]any{"sub": "alice", "credential_type": "cli", "context_kind": "workspace"}, api.Agent),
+	} {
+		if code, _, raw := s.adhoc("POST", path, bearer, body); code != 403 {
+			t.Errorf("%s: %d %s", who, code, raw)
+		}
+	}
+	if code, _, raw := s.adhoc("POST", path, s.signedIn("alice"), `{"leaseIds":[]}`); code != 400 {
+		t.Errorf("no claimant: %d %s", code, raw)
+	}
+}

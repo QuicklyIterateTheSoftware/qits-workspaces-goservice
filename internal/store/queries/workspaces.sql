@@ -104,7 +104,8 @@ update workspace set
   node = @node,
   container_generation = @container_generation,
   container_gone_at = @container_gone_at,
-  container_oom_generation = @container_oom_generation
+  container_oom_generation = @container_oom_generation,
+  removed_by_leader_at = @removed_by_leader_at
 where id = @id;
 
 -- name: ListWorkspacesByIDs :many

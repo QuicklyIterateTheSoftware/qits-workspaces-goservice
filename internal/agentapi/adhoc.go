@@ -250,3 +250,17 @@ func (a API) reportAdhocLease(ctx context.Context, call apigen.ReportAdhocLeaseC
 		lifecycle.LeaseReport{Claimant: b.Claimant, State: enum.Or(state), Detail: b.Detail, ExitCode: b.ExitCode})
 	return apigen.ReportAdhocLease200(v), err
 }
+
+// listRemovedAdhocLeases tells the leader's CLI which files it may delete.
+func (a API) listRemovedAdhocLeases(ctx context.Context, call apigen.ListRemovedAdhocLeasesCall) (none apigen.ListRemovedAdhocLeasesAnswer, _ error) {
+	p, err := leader(ctx)
+	if err != nil {
+		return none, err
+	}
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Lifecycle.RemovedAdhocLeases(ctx, p, b)
+	return apigen.ListRemovedAdhocLeases200(v), err
+}

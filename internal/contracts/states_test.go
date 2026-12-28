@@ -181,6 +181,11 @@ var stateSetups = map[string]stateSetup{
 	"an-adhoc-lease-claimed-by-another-installation": seed(func(t testing.TB, b *backend) {
 		b.keptLease(t, leases.StateGranted, "another-installation")
 	}),
+	"an-adhoc-workspace-that-its-leader-removed": seed(func(t testing.TB, b *backend) {
+		b.keptLease(t, leases.StateEnded, contractInstallation)
+		b.exec(t, `update workspace set status = 'ABANDONED', resolved_at = now(), removed_by_leader_at = now()
+			where id = (select workspace_id from adhoc_lease where id = $1)`, leaseID)
+	}),
 	"no-adhoc-lease-with-that-id":  seed(func(testing.TB, *backend) {}),
 	"a-configured-workspace-image": seed(func(testing.TB, *backend) {}),
 	// Where new workspaces are placed (qits-5341): nodes-control has lab and nas, and both are listed.

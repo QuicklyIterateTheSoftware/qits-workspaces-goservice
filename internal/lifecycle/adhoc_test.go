@@ -176,12 +176,12 @@ func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 func TestAnAdhocDiscard(t *testing.T) {
 	e := lt.New(t, "")
 	w, id := runningHere(t, e)
-	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed"); err != nil {
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed", true); err != nil {
 		t.Fatal(err)
 	}
 	mustReport(t, e, id, "ENDED", "ENDED")
 	never := adhocSlot(t, e)
-	if err := e.Service.DiscardAdhoc(ctx, never.ID, ""); err != nil {
+	if err := e.Service.DiscardAdhoc(ctx, never.ID, "", false); err != nil {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
@@ -212,7 +212,7 @@ func TestTheVerbsKeepToTheirWorkspaces(t *testing.T) {
 	plain := slot(t, e)
 	startAdhoc := func(id int64) error { _, err := e.Service.StartAdhoc(ctx, id); return err }
 	for name, err := range map[string]error{"start": startAdhoc(plain.ID), "stop": e.Service.StopAdhoc(ctx, plain.ID, "x"),
-		"discard": e.Service.DiscardAdhoc(ctx, plain.ID, "x")} {
+		"discard": e.Service.DiscardAdhoc(ctx, plain.ID, "x", true)} {
 		if r, ok := lifecycle.AsRefusal(err); !ok || r.Status != 404 {
 			t.Errorf("ad-hoc %s of a plain workspace: %v", name, err)
 		}

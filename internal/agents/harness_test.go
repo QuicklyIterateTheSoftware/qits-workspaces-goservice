@@ -493,7 +493,7 @@ func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	return err
 }
 
-func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, result string) error {
+func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error {
 	f.mu.Lock()
 	f.adhocDiscards = append(f.adhocDiscards, id)
 	f.mu.Unlock()
@@ -502,6 +502,9 @@ func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, result string) er
 		return err
 	}
 	w.Status, w.RuntimeStatus, w.LeaseID, w.ResolvedAt, w.Result = apigen.WorkspaceStatusAbandoned.String(), apigen.WorkspaceRuntimeStatusStopped.String(), nil, ptr(time.Now()), &result
+	if byLeader {
+		w.RemovedByLeaderAt = w.ResolvedAt
+	}
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }

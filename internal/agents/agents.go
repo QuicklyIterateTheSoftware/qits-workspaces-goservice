@@ -63,7 +63,7 @@ type Lifecycle interface {
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
 	StopAdhoc(ctx context.Context, id int64, by string) error
-	DiscardAdhoc(ctx context.Context, id int64, result string) error
+	DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error
 	Stop(ctx context.Context, id int64, by string) error
 	Discard(ctx context.Context, id int64, result string) error
 	AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string)

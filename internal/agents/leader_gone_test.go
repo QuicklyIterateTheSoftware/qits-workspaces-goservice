@@ -86,7 +86,7 @@ func TestADeletedUsersAgentsEnd(t *testing.T) {
 		if !e.removed(a.AgentID) || r.RunState != apigen.AgentRunStateStopped.String() || r.CommissionedToken != nil {
 			t.Errorf("%s: %+v", a.Name, r)
 		}
-		if w := e.workspace(a.Workspace.ID); w.Status != apigen.WorkspaceStatusAbandoned.String() || w.LeaseID != nil {
+		if w := e.workspace(a.Workspace.ID); w.Status != apigen.WorkspaceStatusAbandoned.String() || w.LeaseID != nil || w.RemovedByLeaderAt != nil {
 			t.Errorf("the workspace of %s: %+v", a.Name, w)
 		}
 	}

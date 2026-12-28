@@ -36,7 +36,7 @@ var entityDocs = entitydocs.Options{
 			"stopWorkspaceContainer", "sweepBranches", "updateWorkspaceHistory",
 			"listWorkers", "createWorker", "endWorker").Through(agents.Agent{}, agents.Worker{}, agents.AdhocAgent{}, agents.AdhocWorkspace{}, agents.AdhocRemoval{}, agents.Attention{}, agents.Branch{}, lifecycle.Workspace{},
 			readapi.HistoryEntry{}, readapi.HistoryDetail{}, readapi.WorkItemWorkspace{}),
-		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}),
+		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease", "listRemovedAdhocLeases").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}, apigen.RemovedAdhocLease{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait",

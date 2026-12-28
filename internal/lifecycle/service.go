@@ -1314,10 +1314,10 @@ func (s *Service) Discard(ctx context.Context, id int64, result string) error {
 	if err != nil {
 		return err
 	}
-	return s.discard(ctx, row, result)
+	return s.discard(ctx, row, result, false)
 }
 
-func (s *Service) discard(ctx context.Context, row store.Workspace, result string) error {
+func (s *Service) discard(ctx context.Context, row store.Workspace, result string, byLeader bool) error {
 	if _, err := s.requireRepository(ctx, row.Repository().Key()); err != nil {
 		return err
 	}
@@ -1337,6 +1337,9 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 		w.Status, w.ResolvedAt, w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceStatusAbandoned.String(), &now, apigen.WorkspaceRuntimeStatusStopped.String(), nil
 		if strings.TrimSpace(result) != "" {
 			w.Result = &result
+		}
+		if byLeader {
+			w.RemovedByLeaderAt = &now
 		}
 		if _, err := q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
 			return err

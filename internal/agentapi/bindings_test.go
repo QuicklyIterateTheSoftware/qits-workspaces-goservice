@@ -81,9 +81,9 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 		}
 	}
 	if n != 32 {
-		t.Fatalf("%d built routes, want 32", n)
+		t.Fatalf("%d built routes, want 33", n)
 	}
-	if len(built) != 32 {
+	if len(built) != 33 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
