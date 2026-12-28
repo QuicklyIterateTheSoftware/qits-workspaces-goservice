@@ -99,6 +99,116 @@
           }
         }
       },
+      "description": "toggles.Client: getToggleBoolean (workspaces-agy-terms-accepted)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "toggle workspaces-agy-terms-accepted is declared",
+          "params": {
+            "authorization": "Bearer contract-qits-consumer",
+            "slug": "workspaces-agy-terms-accepted"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/toggles/api/toggle/${slug}/boolean",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-consumer"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/toggles/api/toggle/workspaces-agy-terms-accepted/boolean"
+      },
+      "response": {
+        "body": {
+          "content": false,
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-toggles-service",
+            "operationId": "getToggleBoolean"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "call": "toggles.Client",
+            "kind": "call"
+          },
+          "qits-via": {
+            "artifact": "qits-integrations-golib",
+            "repository": "qits-integrations-golib",
+            "version": "v0.20261228.123716"
+          }
+        }
+      },
       "description": "toggles.Client: getToggleBoolean (workspaces-fill-from-mirror)",
       "pending": false,
       "providerStates": [
