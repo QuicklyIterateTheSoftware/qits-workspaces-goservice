@@ -95,6 +95,17 @@ func (k *second) items(own, other string) {
 	k.projects.set(func(f *fakeProjects) { f.held = map[string][]agents.WorkItem{k.id: held} })
 }
 
+// withoutClaim: ledger-7 goes to bob, and the agent is idle for long again.
+func (k *second) withoutClaim() {
+	k.t.Helper()
+	k.ledgerMoves(workWho(k.row(k.id)), toBob)
+	k.quiet(k.id, time.Hour)
+	k.setAgent(k.id, func(a *store.AgentWorktree) { a.PendingText, a.SaidID = nil, nil })
+	if n := len(k.held(uuid.MustParse(k.id))); n != 0 {
+		k.t.Fatalf("%d claims", n)
+	}
+}
+
 // finished: its branch was released, or holds nothing that main lacks.
 func (k *second) finished(released bool) {
 	k.t.Helper()
@@ -203,16 +214,26 @@ func TestAnAgentWhoseItemsAreAllAtAnEndIsEnded(t *testing.T) {
 }
 
 func TestNoAgentIsEndedWhileQitsProjectsDoesNotAnswer(t *testing.T) {
-	ownEnds(t, func(t *testing.T, k *second, own string, released bool) {
-		k.items(own, "DONE")
-		k.projects.set(func(f *fakeProjects) { f.workErr = errors.New("qits-projects did not answer") })
-		k.finished(released)
-		k.passes(3)
-		k.wantKept("qits-projects away")
-		k.projects.set(func(f *fakeProjects) { f.workErr = nil })
-		k.passes(2)
-		k.wantRemoved("qits-projects back")
-	})
+	// An open claim keeps an agent by itself; without one only the missing answer does.
+	for name, claim := range map[string]bool{"with a claim": true, "without a claim": false} {
+		t.Run(name, func(t *testing.T) {
+			ownEnds(t, func(t *testing.T, k *second, own string, released bool) {
+				if claim {
+					k.items(own, "DONE")
+				} else {
+					k.withoutClaim()
+					k.items(own, "")
+				}
+				k.projects.set(func(f *fakeProjects) { f.workErr = errors.New("qits-projects did not answer") })
+				k.finished(released)
+				k.passes(3)
+				k.wantKept("qits-projects away")
+				k.projects.set(func(f *fakeProjects) { f.workErr = nil })
+				k.passes(2)
+				k.wantRemoved("qits-projects back")
+			})
+		})
+	}
 }
 
 // obsolete makes the agent OBSOLETE by its row, as before qits-5577, or before its second item came.
@@ -291,6 +312,45 @@ func TestAnObsoleteAgentWithAnOpenItemIsActiveAgain(t *testing.T) {
 	})
 }
 
+// The sweep asks before it looks at the agent at all: only a clean and delivered one is asked about again.
+func TestTheSweepLeavesAnObsoleteAgentWithAnOpenItemAlone(t *testing.T) {
+	running, stopped := apigen.AgentRunStateRunning.String(), apigen.AgentRunStateStopped.String()
+	for _, other := range []string{"IMPLEMENTING", "REFINED", "VERIFYING"} {
+		// The agent of qits-5515 was stopped so.
+		t.Run(other+", its work in a release", func(t *testing.T) {
+			k := withSecond(t)
+			k.items("VERIFIED", other)
+			k.daemon.on(func(c call) (*daemonhostAnswer, error) {
+				if strings.HasSuffix(c.path, "/cleanup-check") {
+					return answer(200, `{"clean":true,"delivered":false,"dirty":[],"unpushed":[],"inRelease":[]}`), nil
+				}
+				return nil, nil
+			})
+			k.obsolete(running)
+			k.passes(3)
+			if a := k.row(k.id); a.State != apigen.AgentStateActive.String() || a.RunState != running {
+				t.Fatalf("the agent is %s and %s", a.State, a.RunState)
+			}
+			if n := len(k.payloads(agents.EventStopped)); n != 0 {
+				t.Fatalf("stopped %d times", n)
+			}
+		})
+		t.Run(other+", without a workspace", func(t *testing.T) {
+			k := withSecond(t)
+			k.items("VERIFIED", other)
+			k.obsolete(stopped)
+			k.setAgent(k.id, func(a *store.AgentWorktree) { a.WorkspaceID = nil })
+			k.passes(1)
+			if a := k.row(k.id); a.State != apigen.AgentStateActive.String() {
+				t.Fatalf("the agent is %s", a.State)
+			}
+			if n := len(k.payloads(agents.EventRemoved)); n != 0 {
+				t.Fatalf("removed %d times", n)
+			}
+		})
+	}
+}
+
 // The daemon may take long over its check, and nothing brings removed worktrees back.
 func TestAnItemThatComesDuringTheCleanupCheckKeepsTheWorktrees(t *testing.T) {
 	k := withSecond(t)
@@ -316,12 +376,7 @@ func TestAnItemThatComesDuringTheCleanupCheckKeepsTheWorktrees(t *testing.T) {
 func TestAClaimThatComesDuringTheQuestionKeepsTheAgent(t *testing.T) {
 	ownEnds(t, func(t *testing.T, k *second, own string, released bool) {
 		id := uuid.MustParse(k.id)
-		k.ledgerMoves(workWho(k.row(k.id)), toBob)
-		k.quiet(k.id, time.Hour)
-		k.setAgent(k.id, func(a *store.AgentWorktree) { a.PendingText, a.SaidID = nil, nil })
-		if n := len(k.held(id)); n != 0 {
-			t.Fatalf("%d claims", n)
-		}
+		k.withoutClaim()
 		k.items(own, "")
 		k.asked.reset(func() {
 			_, err := k.q.InsertStandingClaim(context.Background(), store.InsertStandingClaimParams{ID: uuid.New(), AgentID: id, EntityID: ptr(ledgerItem),
