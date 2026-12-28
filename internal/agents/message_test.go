@@ -175,7 +175,7 @@ func (k *talk) frame(hook string, at time.Time, dialogSince *int64) {
 		hook, state, awaiting = "Notification", apigen.AgentActivityStateWaiting.String(), nil
 	}
 	k.svc.Listener().DaemonFrame(k.slot, daemonproto.AgentActivity{CommandID: deref2(k.row(k.id).CommandID), SessionID: ptr("session-1"),
-		State: ptr(state), HookEvent: ptr("UserPromptSubmit"), At: at.UnixMilli(), AgentID: ptr(k.id), AwaitingInput: awaiting,
+		State: ptr(state), HookEvent: ptr(hook), At: at.UnixMilli(), AgentID: ptr(k.id), AwaitingInput: awaiting,
 		DialogSince: dialogSince})
 	k.idle()
 }
