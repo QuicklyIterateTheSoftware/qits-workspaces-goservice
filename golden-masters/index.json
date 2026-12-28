@@ -4323,6 +4323,40 @@
       ]
     },
     {
+      "name": "an adhoc workspace that its leader removed",
+      "slug": "an-adhoc-workspace-that-its-leader-removed",
+      "params": {
+        "leaseId": "00000000-0000-4000-8000-000000000023"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listRemovedAdhocLeases",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/removed",
+          "body": {
+            "claimant": "contract-installation",
+            "leaseIds": [
+              "{leaseId}"
+            ]
+          },
+          "status": 200,
+          "file": "an-adhoc-workspace-that-its-leader-removed/listRemovedAdhocLeases.json",
+          "frozen": {
+            "ids": [
+              "$.removed[*].leaseId"
+            ],
+            "instants": [],
+            "strings": [
+              "$.removed[*].workspaceId"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "no adhoc lease with that id",
       "slug": "no-adhoc-lease-with-that-id",
       "params": {
@@ -4358,6 +4392,26 @@
           },
           "status": 404,
           "file": "no-adhoc-lease-with-that-id/reportAdhocLease.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listRemovedAdhocLeases",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/removed",
+          "body": {
+            "claimant": "contract-installation",
+            "leaseIds": [
+              "{leaseId}"
+            ]
+          },
+          "status": 200,
+          "file": "no-adhoc-lease-with-that-id/listRemovedAdhocLeases.json",
           "frozen": {
             "ids": [],
             "instants": [],

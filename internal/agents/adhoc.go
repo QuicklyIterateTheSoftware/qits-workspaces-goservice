@@ -295,7 +295,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	}
 	undo := func() {
 		if fresh {
-			s.warn("undo an ad-hoc workspace", s.Lifecycle.DiscardAdhoc(context.WithoutCancel(ctx), w.ID, "Its agent could not be created."))
+			s.warn("undo an ad-hoc workspace", s.Lifecycle.DiscardAdhoc(context.WithoutCancel(ctx), w.ID, "Its agent could not be created.", false))
 		}
 	}
 	if !w.Repository().Is(repository) {
@@ -567,11 +567,12 @@ func (s *Service) RemoveAdhoc(ctx context.Context, leader, ref string, force boo
 		return out, s.endAdhocWhenQuiet(ctx, w.ID, by)
 	}
 	out.WorkspaceRemoved = true
-	return out, s.removeAdhocWorkspace(ctx, w)
+	return out, s.removeAdhocWorkspace(ctx, w, true)
 }
 
-func (s *Service) removeAdhocWorkspace(ctx context.Context, w store.Workspace) error {
-	if err := s.Lifecycle.DiscardAdhoc(ctx, w.ID, removedNoAgentLeft); err != nil {
+// removeAdhocWorkspace removes a workspace without agents. byLeader: its leader removed the last one.
+func (s *Service) removeAdhocWorkspace(ctx context.Context, w store.Workspace, byLeader bool) error {
+	if err := s.Lifecycle.DiscardAdhoc(ctx, w.ID, removedNoAgentLeft, byLeader); err != nil {
 		return err
 	}
 	s.log().Info("an ad-hoc workspace was removed: no agent left in it", "workspace", w.ID)
@@ -616,7 +617,7 @@ func (s *Service) sweepAdhoc(ctx context.Context) {
 		case len(live) > 0:
 			err = s.endAdhocWhenQuiet(ctx, w.ID, provisionFailedBy)
 		case w.CreatedAt.Before(s.now().Add(-orphanSlotGrace)):
-			err = s.removeAdhocWorkspace(ctx, w)
+			err = s.removeAdhocWorkspace(ctx, w, false)
 		}
 		s.warn("ad-hoc", err)
 	}

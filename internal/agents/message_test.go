@@ -880,3 +880,35 @@ func TestAnAdhocAgentsUnheardMessageIsShown(t *testing.T) {
 		t.Fatal("the message is still there")
 	}
 }
+
+// While a dialog is open, that is what the agent waits for.
+func TestAnAdhocAgentsUnheardMessageIsNotShownBehindADialog(t *testing.T) {
+	e := newAdhocEnv(t)
+	at := time.Now()
+	e.svc.SetClock(func() time.Time { return at })
+	a := e.runningAdhoc("fox")
+	e.daemon.on((&harness{state: "TYPED", seen: map[string]bool{}}).answer)
+	if _, err := e.svc.Deliver(context.Background(), uuid.MustParse(a.AgentID), "the build is green", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	at = at.Add(5 * time.Minute)
+	shows := func(when string, dialogSince *int64, shown bool) {
+		t.Helper()
+		row := e.row(a.AgentID)
+		e.sent(*row.WorkspaceID, daemonproto.AgentActivity{CommandID: deref2(row.CommandID), State: ptr(apigen.AgentActivityStateBusy.String()),
+			HookEvent: ptr("UserPromptSubmit"), At: at.UnixMilli(), AgentID: ptr(a.AgentID), DialogSince: dialogSince})
+		e.pass()
+		v, err := e.svc.Get(context.Background(), uuid.MustParse(a.AgentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on := deref(v.WaitingOn); strings.Contains(on, unheardLabel) != shown {
+			t.Fatalf("%s: waiting on %q", when, on)
+		}
+	}
+	shows("before the dialog", nil, true)
+	shows("a dialog is open", ptr(at.UnixMilli()), false)
+	at = at.Add(time.Second)
+	shows("after the dialog", nil, true)
+}

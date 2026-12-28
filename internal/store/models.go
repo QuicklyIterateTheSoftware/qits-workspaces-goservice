@@ -385,6 +385,7 @@ type Workspace struct {
 	ContainerGoneAt          *time.Time
 	ContainerOomGeneration   *int64
 	DaemonConnectedAt        *time.Time
+	RemovedByLeaderAt        *time.Time
 }
 
 type WorkspaceDirectory struct {

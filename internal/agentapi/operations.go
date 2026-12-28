@@ -134,6 +134,11 @@ func (a API) ClaimAdhocLease(ctx context.Context, call apigen.ClaimAdhocLeaseCal
 	return calls.Refusals[apigen.ClaimAdhocLeaseAnswer]{400: apigen.ClaimAdhocLease400, 403: apigen.ClaimAdhocLease403, 404: apigen.ClaimAdhocLease404, 409: apigen.ClaimAdhocLease409, 410: apigen.ClaimAdhocLease410, 413: apigen.ClaimAdhocLease413}.Of(a.claimAdhocLease(ctx, call))
 }
 
+// ListRemovedAdhocLeases answers POST /workspaces/api/adhoc/leases/removed.
+func (a API) ListRemovedAdhocLeases(ctx context.Context, call apigen.ListRemovedAdhocLeasesCall) (apigen.ListRemovedAdhocLeasesAnswer, error) {
+	return calls.Refusals[apigen.ListRemovedAdhocLeasesAnswer]{400: apigen.ListRemovedAdhocLeases400, 403: apigen.ListRemovedAdhocLeases403, 413: apigen.ListRemovedAdhocLeases413}.Of(a.listRemovedAdhocLeases(ctx, call))
+}
+
 // ReportAdhocLease answers POST /workspaces/api/adhoc/leases/{leaseId}/report.
 func (a API) ReportAdhocLease(ctx context.Context, call apigen.ReportAdhocLeaseCall) (apigen.ReportAdhocLeaseAnswer, error) {
 	return calls.Refusals[apigen.ReportAdhocLeaseAnswer]{400: apigen.ReportAdhocLease400, 403: apigen.ReportAdhocLease403, 404: apigen.ReportAdhocLease404, 409: apigen.ReportAdhocLease409, 410: apigen.ReportAdhocLease410, 413: apigen.ReportAdhocLease413}.Of(a.reportAdhocLease(ctx, call))

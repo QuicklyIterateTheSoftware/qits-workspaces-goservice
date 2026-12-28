@@ -109,6 +109,19 @@ func TestAdhocLeaseQueries(t *testing.T) {
 	prune(6, 0)
 	must(t, "forget it", errOf(pool.Exec(ctx, "update workspace set lease_id = null where id = $1", l.WorkspaceID)))
 	list(queued.ID)
+	prune(6, 0) // its leader may still remove the workspace, and then the machine asks by this lease
+	removed := func(want ...uuid.UUID) {
+		t.Helper()
+		rows, err := q.ListRemovedAdhocLeases(ctx, store.ListRemovedAdhocLeasesParams{Ids: []uuid.UUID{l.ID, queued.ID}, Holder: "alice", Claimant: "cli"})
+		if err != nil || len(rows) != len(want) || len(rows) == 1 && rows[0].ID != want[0] {
+			t.Fatalf("removed %v %v, want %v", rows, err, want)
+		}
+	}
+	must(t, "remove it", errOf(pool.Exec(ctx, "update workspace set status = 'ABANDONED', removed_by_leader_at = now() where id = $1", l.WorkspaceID)))
+	removed(l.ID)
+	prune(6, 0)
+	must(t, "end it otherwise", errOf(pool.Exec(ctx, "update workspace set removed_by_leader_at = null where id = $1", l.WorkspaceID)))
+	removed()
 	prune(5, 0)
 	prune(6, 1)
 	list(queued.ID)

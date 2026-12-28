@@ -821,7 +821,7 @@ the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
 token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
-offers them. The files of a workspace removed there stay on the leader's machine. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+offers them. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
@@ -838,8 +838,12 @@ a machine with Docker, and an agent has neither.
   and each change is applied to the workspace at once. This service ends an EXITED or FAILED one itself.
   Without a report for `QITS_WORKSPACES_ADHOC_REPORT_GRACE` it ends; a restart of this service, or an
   outage of its database, gives it the full time again. Its spec has secrets and is deleted with its end,
-  the row 7 days later. A workspace that names a lease not kept here is taken as stopped. A stopped
+  the row 7 days later, but for the claimed leases of a workspace that is ACTIVE or that its leader removed. A workspace that names a lease not kept here is taken as stopped. A stopped
   workspace keeps its files on the leader's machine; the next start asks for a new lease with new tokens.
+- **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says
+  that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,
+  which only a removal of the last agent by its leader sets. The sweep of an empty workspace and the end of a deleted
+  leader's do not. An older service answers 404, and the CLI deletes nothing.
 - **An old CLI**: create, start and replace refuse a `qits` older than 2026.1226.21308, which would claim
   at qits-system (426 `CLI_TOO_OLD`), by its `User-Agent: qits/<version>`; the older ones send none of
   their own. A build from source (`qits/dev`) counts as new. List, stop and remove work with any CLI.

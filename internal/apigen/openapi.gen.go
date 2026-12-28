@@ -407,6 +407,26 @@ type ClaimedLeaseSpec struct {
 	Limits *ClaimedLeaseSpecLimits `json:"limits,omitempty"`
 }
 
+// RemovedAdhocLease is the document's schema.
+type RemovedAdhocLease struct {
+	LeaseID string `json:"leaseId"`
+	// The label of the workspace that was removed, such as ws-18.
+	WorkspaceID string `json:"workspaceId"`
+}
+
+// RemovedAdhocLeases is the document's schema.
+type RemovedAdhocLeases struct {
+	Removed []RemovedAdhocLease `json:"removed"`
+}
+
+// RemovedAdhocLeasesRequest is the document's schema.
+type RemovedAdhocLeasesRequest struct {
+	// The claimant of the claims.
+	Claimant string `json:"claimant"`
+	// At most 100. One that is no lease's id is left out of the answer.
+	LeaseIds []string `json:"leaseIds"`
+}
+
 // ReportAdhocLeaseRequest is the document's schema.
 type ReportAdhocLeaseRequest struct {
 	// The claimant of the claim.
@@ -3252,6 +3272,57 @@ func ReplaceAdhocAgent403(body APIError) ReplaceAdhocAgentAnswer {
 // ReplaceAdhocAgent401 answers 401. Not Authorized
 func ReplaceAdhocAgent401() ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.Empty(401)}
+}
+
+// OpListRemovedAdhocLeases is the operation listRemovedAdhocLeases.
+var OpListRemovedAdhocLeases = apicall.Operation{ID: "listRemovedAdhocLeases", Pattern: "POST /workspaces/api/adhoc/leases/removed"}
+
+// ListRemovedAdhocLeasesCall is a call of listRemovedAdhocLeases.
+type ListRemovedAdhocLeasesCall struct{ isListRemovedAdhocLeasesCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c ListRemovedAdhocLeasesCall) Body(limit int64) (RemovedAdhocLeasesRequest, error) {
+	return apicall.Body[RemovedAdhocLeasesRequest](c.isListRemovedAdhocLeasesCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ListRemovedAdhocLeasesCall) ContentType() string {
+	return c.isListRemovedAdhocLeasesCall.ContentType()
+}
+
+// ListRemovedAdhocLeasesAnswer is an answer of listRemovedAdhocLeases. Only the functions below make one.
+type ListRemovedAdhocLeasesAnswer struct{ isListRemovedAdhocLeasesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListRemovedAdhocLeasesAnswer) With(name, value string) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{a.isListRemovedAdhocLeasesAnswer.With(name, value)}
+}
+
+// ListRemovedAdhocLeases200 answers 200. The leases whose workspace was removed by its
+// leader.
+func ListRemovedAdhocLeases200(body RemovedAdhocLeases) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(200, body)}
+}
+
+// ListRemovedAdhocLeases400 answers 400. No claimant, or too many leases.
+func ListRemovedAdhocLeases400(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(400, body)}
+}
+
+// ListRemovedAdhocLeases403 answers 403. ADHOC_PERSON_ONLY: the caller is not a person with
+// their own CLI sign-in.
+func ListRemovedAdhocLeases403(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(403, body)}
+}
+
+// ListRemovedAdhocLeases413 answers 413. The request body is too large.
+func ListRemovedAdhocLeases413(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(413, body)}
+}
+
+// ListRemovedAdhocLeases401 answers 401. Not Authorized
+func ListRemovedAdhocLeases401() ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.Empty(401)}
 }
 
 // OpClaimAdhocLease is the operation claimAdhocLease.
@@ -7212,6 +7283,9 @@ type AdhocControllerEndpoints interface {
 	// ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 	// Replace an ad-hoc agent's container
 	ReplaceAdhocAgent(ctx context.Context, call ReplaceAdhocAgentCall) (ReplaceAdhocAgentAnswer, error)
+	// ListRemovedAdhocLeases answers POST /workspaces/api/adhoc/leases/removed.
+	// Which of these leases are of ad-hoc workspaces that their leader removed
+	ListRemovedAdhocLeases(ctx context.Context, call ListRemovedAdhocLeasesCall) (ListRemovedAdhocLeasesAnswer, error)
 	// ClaimAdhocLease answers POST /workspaces/api/adhoc/leases/{leaseId}/claim.
 	// Claim an ad-hoc workspace's lease and get its spec
 	ClaimAdhocLease(ctx context.Context, call ClaimAdhocLeaseCall) (ClaimAdhocLeaseAnswer, error)
@@ -7250,6 +7324,10 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 	mux.Handle(OpReplaceAdhocAgent.Pattern, gate(OpReplaceAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ReplaceAdhocAgent(ctx, ReplaceAdhocAgentCall{c})
 		return a.isReplaceAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpListRemovedAdhocLeases.Pattern, gate(OpListRemovedAdhocLeases, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListRemovedAdhocLeases(ctx, ListRemovedAdhocLeasesCall{c})
+		return a.isListRemovedAdhocLeasesAnswer, err
 	}, options...)))
 	mux.Handle(OpClaimAdhocLease.Pattern, gate(OpClaimAdhocLease, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ClaimAdhocLease(ctx, ClaimAdhocLeaseCall{c})

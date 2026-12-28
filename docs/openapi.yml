@@ -397,6 +397,36 @@ components:
             oomScoreAdj:
               type: integer
               format: int32
+    RemovedAdhocLease:
+      type: object
+      required: [leaseId, workspaceId]
+      properties:
+        leaseId:
+          type: string
+        workspaceId:
+          type: string
+          description: "The label of the workspace that was removed, such as ws-18."
+    RemovedAdhocLeases:
+      type: object
+      required: [removed]
+      properties:
+        removed:
+          type: array
+          items:
+            $ref: "#/components/schemas/RemovedAdhocLease"
+    RemovedAdhocLeasesRequest:
+      type: object
+      required: [claimant, leaseIds]
+      properties:
+        claimant:
+          type: string
+          maxLength: 255
+          description: "The claimant of the claims."
+        leaseIds:
+          type: array
+          description: "At most 100. One that is no lease's id is left out of the answer."
+          items:
+            type: string
     ReportAdhocLeaseRequest:
       type: object
       required: [claimant, state]
@@ -3125,6 +3155,53 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/adhoc/leases/removed:
+    post:
+      summary: Which of these leases are of ad-hoc workspaces that their leader removed
+      description: "It changes nothing. The leader's CLI asks before it deletes a workspace's files on their machine, and deletes only what the answer names: a workspace whose leader removed its last agent, in the app or with the CLI. A lease that is missing in the answer is no reason to delete anything: its workspace is still there, ended in another way, was removed before this service kept it, is another person's, or had another installation too. Only a person's own CLI sign-in may ask."
+      operationId: listRemovedAdhocLeases
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemovedAdhocLeasesRequest"
+        required: true
+      responses:
+        "200":
+          description: "The leases whose workspace was removed by its leader."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemovedAdhocLeases"
+        "400":
+          description: "No claimant, or too many leases."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: the caller is not a person with their own CLI sign-in."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The request body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:agent
   /workspaces/api/adhoc/leases/{leaseId}/claim:
     post:
       summary: Claim an ad-hoc workspace's lease and get its spec

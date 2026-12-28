@@ -21,6 +21,12 @@
           "kind": "declared",
           "via": null,
           "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.RemovedAdhocLease",
+          "kind": "declared",
+          "via": null,
+          "site": null
         }
       ],
       "operations": [
@@ -29,6 +35,14 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
           "dto": "ClaimedAdhocLease",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRemovedAdhocLeases",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/removed",
+          "dto": "RemovedAdhocLeases",
           "kind": "schema",
           "cardinality": "single"
         },

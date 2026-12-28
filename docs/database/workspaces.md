@@ -369,6 +369,7 @@ erDiagram
     timestamptz queued_at
     timestamptz recreate_requested_at
     text recreate_requested_by
+    timestamptz removed_by_leader_at
     varchar repository_id "length 255"
     text repository_name
     timestamptz repository_named_at
