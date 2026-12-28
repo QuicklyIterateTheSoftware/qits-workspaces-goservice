@@ -536,7 +536,7 @@ components:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
           type: string
-          description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+          description: "The agent whose waits these are: a work item (qits-123) that it was dispatched on or holds, or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
         desk:
           # A number or a boolean is taken for its text, as Jackson took it.
           x-qits-raw: true
@@ -3748,8 +3748,9 @@ paths:
       operationId: listAgentWaits
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -3812,8 +3813,9 @@ paths:
       operationId: createAgentWait
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -3892,8 +3894,9 @@ paths:
       operationId: cancelAgentWait
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -3962,8 +3965,9 @@ paths:
             sessionId, activity, waitingOn, messageHeldReason, goalDueSince, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4006,8 +4010,9 @@ paths:
       operationId: getAgentActiveProcess
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4061,6 +4066,9 @@ paths:
           reached the git host (AGENT_HAS_LEFTOVER_WORK), whose daemon does not answer
           (AGENT_DAEMON_UNREACHABLE) or that is still busy (AGENT_BUSY). --force removes it anyway and
           throws the leftover work away.
+        - "Named by a work item, an agent that holds other open items is refused (HTTP 409
+          AGENT_HOLDS_OTHER_ITEMS), and the message names them and the agent's id. Give the id to do it
+          anyway, --force does not."
         examples:
         - qits agents discard 00000000-0000-4000-8000-0000000000a1
         - qits agents discard --work qits-123 --force
@@ -4068,11 +4076,13 @@ paths:
           id: { option: --work, position: 1, label: agent, completes: agents list }
           body.force: { default: false }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
+          columns: [agentId, entityId, name, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404. When that agent holds other open items too, only its id is taken: a work
+          item is HTTP 409."
         in: path
         required: true
         schema:
@@ -4093,7 +4103,9 @@ paths:
         "409":
           description: "AGENT_BUSY (the agent is in a turn or has background work running; the message says which), AGENT_HAS_LEFTOVER_WORK\
             \ (uncommitted or unpushed work, named) or AGENT_DAEMON_UNREACHABLE; nothing\
-            \ was removed. Send `force: true` to remove anyway."
+            \ was removed. Send `force: true` to remove anyway. AGENT_HOLDS_OTHER_ITEMS:\
+            \ the path names a work item, and its agent holds other open items; `force`\
+            \ does not skip this, the agent's id does."
           content:
             application/json:
               schema:
@@ -4164,8 +4176,9 @@ paths:
           columns: [agentId, interrupted, detail]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4245,8 +4258,9 @@ paths:
           columns: [agentId, delivered, launched, resumed, detail]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4322,8 +4336,9 @@ paths:
       x-qits-raw: "the images are written one by one, never held together"
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4364,8 +4379,9 @@ paths:
       operationId: addAgentPromptAttachment
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4435,8 +4451,9 @@ paths:
         schema:
           type: string
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4505,8 +4522,9 @@ paths:
         schema:
           type: string
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4555,8 +4573,9 @@ paths:
         schema:
           type: string
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4611,8 +4630,9 @@ paths:
           columns: [draft.updatedAt, draft.serializedPrompt]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4676,8 +4696,9 @@ paths:
       operationId: getAgentPromptDraft
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4729,8 +4750,9 @@ paths:
           id: { option: --work, position: 1, label: agent, completes: agents list }
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4788,11 +4810,12 @@ paths:
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
+          columns: [agentId, entityId, name, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4888,8 +4911,9 @@ paths:
           columns: [agentId, entityId, state, runState, oldTokenDeleted]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -4992,8 +5016,9 @@ paths:
           columns: [model, messages, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -5061,8 +5086,9 @@ paths:
           columns: [sessionId, startedAt, endedAt, messageCount, subagents]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -5118,8 +5144,9 @@ paths:
       operationId: getAgentTranscript
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -5198,16 +5225,21 @@ paths:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - An agent already STOPPED stays so. A removed agent is HTTP 409 AGENT_REMOVED.
+        - "Named by a work item, an agent that holds other open items is refused (HTTP 409
+          AGENT_HOLDS_OTHER_ITEMS), and the message names them and the agent's id. Give the id to do it
+          anyway."
         examples:
         - qits agents stop 00000000-0000-4000-8000-0000000000a1
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, workspaceRowId, state, runState, phase]
+          columns: [agentId, entityId, name, workspaceRowId, state, runState, phase]
       parameters:
       - name: id
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404. When that agent holds other open items too, only its id is taken: a work
+          item is HTTP 409."
         in: path
         required: true
         schema:
@@ -5229,7 +5261,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "AGENT_REMOVED: the agent was removed."
+          description: "AGENT_REMOVED: the agent was removed. AGENT_HOLDS_OTHER_ITEMS: the\
+            \ path names a work item, and its agent holds other open items; name the\
+            \ agent by its id to stop it anyway."
           content:
             application/json:
               schema:
@@ -6679,7 +6713,7 @@ paths:
       parameters:
       - name: agent
         in: query
-        description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+        description: "The agent whose waits these are: a work item (qits-123) that it was dispatched on or holds, or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
         schema:
           type: string
       - name: desk
@@ -6938,7 +6972,7 @@ paths:
           type: string
       - name: agent
         in: query
-        description: "The agent whose waits these are: the work item it works on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
+        description: "The agent whose waits these are: a work item (qits-123) that it was dispatched on or holds, or its own id. Not with `desk`. Default: the holder the caller's token belongs to."
         schema:
           type: string
       - name: desk
@@ -7752,8 +7786,9 @@ paths:
           columns: [label, root, frameworkId]
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -7822,8 +7857,9 @@ paths:
       x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -7902,8 +7938,9 @@ paths:
       x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -7996,8 +8033,9 @@ paths:
           warn: { binary: "This file is binary, or larger than 2 MB. Its text is not shown." }
       parameters:
       - name: agentId
-        description: "The agent: the work item it works on (qits-123), or the agent's own id, as
-          `qits agents list` shows it. A work item means its one ACTIVE agent; none is HTTP 404."
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
         in: path
         required: true
         schema:
@@ -8560,8 +8598,9 @@ x-qits-action-groups:
       read its sessions, its chat and its worktree, attach to its terminal, keep its prompt draft,
       and discard it."
     notes:
-    - "An agent is named by the work item it works on (qits-123), or by its own id, which `qits
-      agents list` shows. A work item means its one ACTIVE agent; none is refused (exit 1)."
+    - "An agent is named by a work item (qits-123), or by its own id, which `qits agents list` shows.
+      A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned to;
+      none is refused (exit 1). stop and discard take only the id when the agent holds other open items."
     - "The reads are open to every credential, qits:agent included; but an agent whose token names
       a project, and every desk but the platform's delivery desk, read sessions and transcripts only of their own project. prompt, interrupt, stop and
       restart need qits:admin, qits:admin-agent, qits:desk-admin, qits:desk (within its own

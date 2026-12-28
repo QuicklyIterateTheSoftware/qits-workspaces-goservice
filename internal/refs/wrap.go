@@ -66,6 +66,12 @@ var routes = map[string]fields{
 	"DELETE " + prefix + "/waits/{waitId}":           {query: map[string]kind{"agent": agent, "desk": project}},
 }
 
+// ending are the routes after which the agent works on nothing any more: Resolver.endsNoOther.
+var ending = map[string]bool{
+	"POST " + prefix + "/agents/{id}/stop":    true,
+	"POST " + prefix + "/agents/{id}/discard": true,
+}
+
 func fieldsOf(pattern string) (fields, bool) {
 	f, ok := routes[pattern]
 	_, path, _ := strings.Cut(pattern, " ")
@@ -96,7 +102,11 @@ func (r *Resolver) Wrap(pattern string, next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ref := req.PathValue("id")
 		req, err := r.request(w, req, f)
+		if err == nil && ending[pattern] {
+			err = r.endsNoOther(req.Context(), ref, req.PathValue("id"))
+		}
 		if err != nil {
 			r.fail(w, req, err)
 			return
@@ -152,7 +162,7 @@ func (r *Resolver) request(w http.ResponseWriter, req *http.Request, f fields) (
 				q[name], changed = q[name][:1], true
 			}
 			for _, ref := range q[name] {
-				if ref = strings.TrimSpace(ref); ref != "" && (k == projectSlug || !isUUID(ref)) {
+				if ref = strings.TrimSpace(ref); ref != "" && (k == projectSlug || k == agent || !isUUID(ref)) { // an agent's may be its item's
 					ids[id{k, ref}] = ""
 				}
 			}

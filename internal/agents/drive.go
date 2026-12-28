@@ -347,7 +347,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	var name *string
 	project := roomProject(fresh, entityID)
 	connected := s.daemonSeen(w.ID).connectedAt
-	if isAdhoc(fresh) {
+	if namedForWork(fresh) {
 		name = s.workOutSessionName(ctx, fresh)
 	}
 	// The text that waits goes along as a message with an id; the platform's own first turns have none.

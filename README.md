@@ -153,13 +153,16 @@ the service reaches the daemon's API through a reverse tunnel.
   calls into a daemon's API. Other packages use `Registry.Live`, `Registry.Listen` (connect, each
   frame, disconnect) and `Client.Do`. `daemontest` is a fake daemon for tests.
 - **`internal/refs`**: every route takes readable ids beside the technical ones: a work item by its
-  qualified id (`qits-123`), a project by slug or name, a repository by name, and an agent by the
-  work item it works on (its one ACTIVE agent). `refs.Wrap` resolves them after the role check and
+  qualified id (`qits-123`), a project by slug or name, a repository by name, and an agent by a
+  work item: the one ACTIVE agent dispatched on it, else the one it is assigned to (its open claim). `refs.Wrap` resolves them after the role check and
   before the handler, so the handler's own checks see the resolved object. An id nobody has is 404,
   an ambiguous one 409 with the choices, and 503 when the owning service cannot be asked. A new
-  route that takes such an id gets a line in `routes` (`internal/refs/wrap.go`). An agent is
+  route that takes such an id gets a line in `routes` (`internal/refs/wrap.go`). An agent dispatched on an item is
   selected by the qualified id qits-projects answered for its item (`work_qualified_id`), never by the
-  one its dispatch gave (`entity_id`); only when none has it is qits-projects asked. A request may name 50
+  one its dispatch gave (`entity_id`); only when none has it is qits-projects asked, and then the claims.
+  `stop` and `discard` by an item are 409 `AGENT_HOLDS_OTHER_ITEMS` when the agent holds other open items, as
+  `ListHeldWork` of qits-projects says (503 when it does not answer): nobody would work on those afterwards.
+  The agent's id always works, and `restart` always, for the agent stays (qits-5592). A request may name 50
   things; a text that cannot be an id (`lifecycle.PathRef`) is asked of no other service.
   A body field with an id is given once and in its own case, else 400: the check and the action
   read one value. A desk bound to a project is refused an item qits-projects does not know.
@@ -853,6 +856,8 @@ a machine with Docker, and an agent has neither.
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
+  A worker's is `<done>/<all> <worker>`, as `1/12 worker-5`, also with one item left, and `worker-5` without
+  any (qits-5619). A daemon from before qits-5619 refuses it, and the session keeps the name it has.
   A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
   `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes
   its new facts on. The row keeps none of them, so the item stays no item of the agent's.

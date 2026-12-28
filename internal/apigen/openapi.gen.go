@@ -546,8 +546,8 @@ type DeclareWaitRequest struct {
 	// DONE or DROPPED for a ticket, RESOLVED or OBSOLETE for an issue. The wait fires on
 	// whichever is reached first.
 	Statuses []string `json:"statuses,omitempty"`
-	// The agent whose waits these are: the work item it works on (qits-123), or its own id. Not
-	// with `desk`. Default: the holder the caller's token belongs to.
+	// The agent whose waits these are: a work item (qits-123) that it was dispatched on or holds,
+	// or its own id. Not with `desk`. Default: the holder the caller's token belongs to.
 	Agent json.RawMessage `json:"agent,omitempty"`
 	// The project whose desk's waits these are: its slug, name or id. Not with `agent`. Default:
 	// the holder the caller's token belongs to.
@@ -3819,9 +3819,9 @@ var OpListAgentWaits = apicall.Operation{ID: "listAgentWaits", Pattern: "GET /wo
 // ListAgentWaitsCall is a call of listAgentWaits.
 type ListAgentWaitsCall struct{ isListAgentWaitsCall apicall.Call }
 
-// AgentID is the path parameter agentId. The agent: the work item it works on (qits-123), or
-// the agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// AgentID is the path parameter agentId. The agent: a work item (qits-123), or the agent's
+// own id, as `qits agents list` shows it. A work item means the one ACTIVE agent that was
+// dispatched on it, else the one it is assigned to; none is HTTP 404.
 func (c ListAgentWaitsCall) AgentID() string { return c.isListAgentWaitsCall.Text("path", "agentId") }
 
 // State is the query parameter state.
@@ -3879,9 +3879,9 @@ var OpCreateAgentWait = apicall.Operation{ID: "createAgentWait", Pattern: "POST 
 // CreateAgentWaitCall is a call of createAgentWait.
 type CreateAgentWaitCall struct{ isCreateAgentWaitCall apicall.Call }
 
-// AgentID is the path parameter agentId. The agent: the work item it works on (qits-123), or
-// the agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// AgentID is the path parameter agentId. The agent: a work item (qits-123), or the agent's
+// own id, as `qits agents list` shows it. A work item means the one ACTIVE agent that was
+// dispatched on it, else the one it is assigned to; none is HTTP 404.
 func (c CreateAgentWaitCall) AgentID() string { return c.isCreateAgentWaitCall.Text("path", "agentId") }
 
 // Body is the call's body, of at most limit bytes.
@@ -3951,9 +3951,9 @@ var OpCancelAgentWait = apicall.Operation{ID: "cancelAgentWait", Pattern: "DELET
 // CancelAgentWaitCall is a call of cancelAgentWait.
 type CancelAgentWaitCall struct{ isCancelAgentWaitCall apicall.Call }
 
-// AgentID is the path parameter agentId. The agent: the work item it works on (qits-123), or
-// the agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// AgentID is the path parameter agentId. The agent: a work item (qits-123), or the agent's
+// own id, as `qits agents list` shows it. A work item means the one ACTIVE agent that was
+// dispatched on it, else the one it is assigned to; none is HTTP 404.
 func (c CancelAgentWaitCall) AgentID() string { return c.isCancelAgentWaitCall.Text("path", "agentId") }
 
 // WaitID is the path parameter waitId.
@@ -3998,9 +3998,9 @@ var OpGetAgent = apicall.Operation{ID: "getAgent", Pattern: "GET /workspaces/api
 // GetAgentCall is a call of getAgent.
 type GetAgentCall struct{ isGetAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c GetAgentCall) ID() string { return c.isGetAgentCall.Text("path", "id") }
 
 // GetAgentAnswer is an answer of getAgent. Only the functions below make one.
@@ -4032,9 +4032,9 @@ var OpGetAgentActiveProcess = apicall.Operation{ID: "getAgentActiveProcess", Pat
 // GetAgentActiveProcessCall is a call of getAgentActiveProcess.
 type GetAgentActiveProcessCall struct{ isGetAgentActiveProcessCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c GetAgentActiveProcessCall) ID() string {
 	return c.isGetAgentActiveProcessCall.Text("path", "id")
 }
@@ -4079,9 +4079,10 @@ var OpDiscardAgent = apicall.Operation{ID: "discardAgent", Pattern: "POST /works
 // DiscardAgentCall is a call of discardAgent.
 type DiscardAgentCall struct{ isDiscardAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404. When that agent holds other open
+// items too, only its id is taken: a work item is HTTP 409.
 func (c DiscardAgentCall) ID() string { return c.isDiscardAgentCall.Text("path", "id") }
 
 // Body is the call's body, of at most limit bytes.
@@ -4108,7 +4109,8 @@ func DiscardAgent200(body AgentDto) DiscardAgentAnswer {
 // DiscardAgent409 answers 409. AGENT_BUSY (the agent is in a turn or has background work
 // running; the message says which), AGENT_HAS_LEFTOVER_WORK (uncommitted or unpushed work,
 // named) or AGENT_DAEMON_UNREACHABLE; nothing was removed. Send `force: true` to remove
-// anyway.
+// anyway. AGENT_HOLDS_OTHER_ITEMS: the path names a work item, and its agent holds other open
+// items; `force` does not skip this, the agent's id does.
 func DiscardAgent409(body APIError) DiscardAgentAnswer {
 	return DiscardAgentAnswer{apicall.JSON(409, body)}
 }
@@ -4149,9 +4151,9 @@ var OpInterruptAgent = apicall.Operation{ID: "interruptAgent", Pattern: "POST /w
 // InterruptAgentCall is a call of interruptAgent.
 type InterruptAgentCall struct{ isInterruptAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c InterruptAgentCall) ID() string { return c.isInterruptAgentCall.Text("path", "id") }
 
 // InterruptAgentAnswer is an answer of interruptAgent. Only the functions below make one.
@@ -4201,9 +4203,9 @@ var OpPromptAgent = apicall.Operation{ID: "promptAgent", Pattern: "POST /workspa
 // PromptAgentCall is a call of promptAgent.
 type PromptAgentCall struct{ isPromptAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c PromptAgentCall) ID() string { return c.isPromptAgentCall.Text("path", "id") }
 
 // Body is the call's body, of at most limit bytes.
@@ -4274,9 +4276,9 @@ var OpAddAgentPromptAttachment = apicall.Operation{ID: "addAgentPromptAttachment
 // AddAgentPromptAttachmentCall is a call of addAgentPromptAttachment.
 type AddAgentPromptAttachmentCall struct{ isAddAgentPromptAttachmentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c AddAgentPromptAttachmentCall) ID() string {
 	return c.isAddAgentPromptAttachmentCall.Text("path", "id")
 }
@@ -4349,9 +4351,9 @@ func (c UpdateAgentPromptAttachmentCall) AttachmentID() string {
 	return c.isUpdateAgentPromptAttachmentCall.Text("path", "attachmentId")
 }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c UpdateAgentPromptAttachmentCall) ID() string {
 	return c.isUpdateAgentPromptAttachmentCall.Text("path", "id")
 }
@@ -4424,9 +4426,9 @@ func (c DeleteAgentPromptAttachmentCall) AttachmentID() string {
 	return c.isDeleteAgentPromptAttachmentCall.Text("path", "attachmentId")
 }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c DeleteAgentPromptAttachmentCall) ID() string {
 	return c.isDeleteAgentPromptAttachmentCall.Text("path", "id")
 }
@@ -4476,9 +4478,9 @@ var OpSaveAgentPromptDraft = apicall.Operation{ID: "saveAgentPromptDraft", Patte
 // SaveAgentPromptDraftCall is a call of saveAgentPromptDraft.
 type SaveAgentPromptDraftCall struct{ isSaveAgentPromptDraftCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c SaveAgentPromptDraftCall) ID() string { return c.isSaveAgentPromptDraftCall.Text("path", "id") }
 
 // Body is the call's body, of at most limit bytes.
@@ -4542,9 +4544,9 @@ var OpGetAgentPromptDraft = apicall.Operation{ID: "getAgentPromptDraft", Pattern
 // GetAgentPromptDraftCall is a call of getAgentPromptDraft.
 type GetAgentPromptDraftCall struct{ isGetAgentPromptDraftCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c GetAgentPromptDraftCall) ID() string { return c.isGetAgentPromptDraftCall.Text("path", "id") }
 
 // GetAgentPromptDraftAnswer is an answer of getAgentPromptDraft. Only the functions below make one.
@@ -4586,9 +4588,9 @@ var OpDeleteAgentPromptDraft = apicall.Operation{ID: "deleteAgentPromptDraft", P
 // DeleteAgentPromptDraftCall is a call of deleteAgentPromptDraft.
 type DeleteAgentPromptDraftCall struct{ isDeleteAgentPromptDraftCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c DeleteAgentPromptDraftCall) ID() string {
 	return c.isDeleteAgentPromptDraftCall.Text("path", "id")
 }
@@ -4634,9 +4636,9 @@ var OpRestartAgent = apicall.Operation{ID: "restartAgent", Pattern: "POST /works
 // RestartAgentCall is a call of restartAgent.
 type RestartAgentCall struct{ isRestartAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c RestartAgentCall) ID() string { return c.isRestartAgentCall.Text("path", "id") }
 
 // RestartAgentAnswer is an answer of restartAgent. Only the functions below make one.
@@ -4687,9 +4689,9 @@ var OpRenewAgentToken = apicall.Operation{ID: "renewAgentToken", Pattern: "POST 
 // RenewAgentTokenCall is a call of renewAgentToken.
 type RenewAgentTokenCall struct{ isRenewAgentTokenCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c RenewAgentTokenCall) ID() string { return c.isRenewAgentTokenCall.Text("path", "id") }
 
 // Body is the call's body, of at most limit bytes.
@@ -4768,9 +4770,9 @@ var OpGetAgentUsage = apicall.Operation{ID: "getAgentUsage", Pattern: "GET /work
 // GetAgentUsageCall is a call of getAgentUsage.
 type GetAgentUsageCall struct{ isGetAgentUsageCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c GetAgentUsageCall) ID() string { return c.isGetAgentUsageCall.Text("path", "id") }
 
 // GetAgentUsageAnswer is an answer of getAgentUsage. Only the functions below make one.
@@ -4813,9 +4815,9 @@ var OpListAgentSessions = apicall.Operation{ID: "listAgentSessions", Pattern: "G
 // ListAgentSessionsCall is a call of listAgentSessions.
 type ListAgentSessionsCall struct{ isListAgentSessionsCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c ListAgentSessionsCall) ID() string { return c.isListAgentSessionsCall.Text("path", "id") }
 
 // ListAgentSessionsAnswer is an answer of listAgentSessions. Only the functions below make one.
@@ -4861,9 +4863,9 @@ var OpGetAgentTranscript = apicall.Operation{ID: "getAgentTranscript", Pattern: 
 // GetAgentTranscriptCall is a call of getAgentTranscript.
 type GetAgentTranscriptCall struct{ isGetAgentTranscriptCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
 func (c GetAgentTranscriptCall) ID() string { return c.isGetAgentTranscriptCall.Text("path", "id") }
 
 // SessionID is the path parameter sessionId.
@@ -4953,9 +4955,10 @@ var OpStopAgent = apicall.Operation{ID: "stopAgent", Pattern: "POST /workspaces/
 // StopAgentCall is a call of stopAgent.
 type StopAgentCall struct{ isStopAgentCall apicall.Call }
 
-// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
-// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
-// none is HTTP 404.
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404. When that agent holds other open
+// items too, only its id is taken: a work item is HTTP 409.
 func (c StopAgentCall) ID() string { return c.isStopAgentCall.Text("path", "id") }
 
 // StopAgentAnswer is an answer of stopAgent. Only the functions below make one.
@@ -4974,7 +4977,9 @@ func StopAgent200(body AgentDto) StopAgentAnswer { return StopAgentAnswer{apical
 // StopAgent404 answers 404. No such agent.
 func StopAgent404(body APIError) StopAgentAnswer { return StopAgentAnswer{apicall.JSON(404, body)} }
 
-// StopAgent409 answers 409. AGENT_REMOVED: the agent was removed.
+// StopAgent409 answers 409. AGENT_REMOVED: the agent was removed. AGENT_HOLDS_OTHER_ITEMS:
+// the path names a work item, and its agent holds other open items; name the agent by its id
+// to stop it anyway.
 func StopAgent409(body APIError) StopAgentAnswer { return StopAgentAnswer{apicall.JSON(409, body)} }
 
 // StopAgent403 answers 403. A `qits:desk` or `qits:desk-admin` caller, not the platform's
@@ -6266,9 +6271,9 @@ var OpListWaits = apicall.Operation{ID: "listWaits", Pattern: "GET /workspaces/a
 // ListWaitsCall is a call of listWaits.
 type ListWaitsCall struct{ isListWaitsCall apicall.Call }
 
-// Agent is the query parameter agent. The agent whose waits these are: the work item it works
-// on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token
-// belongs to.
+// Agent is the query parameter agent. The agent whose waits these are: a work item (qits-123)
+// that it was dispatched on or holds, or its own id. Not with `desk`. Default: the holder the
+// caller's token belongs to.
 func (c ListWaitsCall) Agent() string { return c.isListWaitsCall.Text("query", "agent") }
 
 // HasAgent reports whether the call has the parameter agent, be it empty.
@@ -6438,9 +6443,9 @@ type CancelWaitCall struct{ isCancelWaitCall apicall.Call }
 // WaitID is the path parameter waitId. The wait's id, as `qits wait list` shows it.
 func (c CancelWaitCall) WaitID() string { return c.isCancelWaitCall.Text("path", "waitId") }
 
-// Agent is the query parameter agent. The agent whose waits these are: the work item it works
-// on (qits-123), or its own id. Not with `desk`. Default: the holder the caller's token
-// belongs to.
+// Agent is the query parameter agent. The agent whose waits these are: a work item (qits-123)
+// that it was dispatched on or holds, or its own id. Not with `desk`. Default: the holder the
+// caller's token belongs to.
 func (c CancelWaitCall) Agent() string { return c.isCancelWaitCall.Text("query", "agent") }
 
 // HasAgent reports whether the call has the parameter agent, be it empty.

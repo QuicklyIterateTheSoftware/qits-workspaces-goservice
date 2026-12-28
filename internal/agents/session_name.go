@@ -16,12 +16,12 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
-// The session name of an ad-hoc agent (qits-5063): what its Claude session is called says how much of
-// its assigned work is done, or which item is the last one open.
+// The session name of an ad-hoc agent (qits-5063) or a worker (qits-5619): what its session is called says how
+// much of its assigned work is done, or for an ad-hoc agent which item is the last one open.
 //
 // An event only marks the agent. The scheduler pass reads the work from qits-projects, keeps the name
 // on the row and tells the agent's daemon, which keeps nothing over its own restart: again on every
-// connection. No failure reaches an event or a start. The standing reconcile marks every ad-hoc agent,
+// connection. No failure reaches an event or a start. The standing reconcile marks every one of them,
 // so it makes good a failed read, a missed event and a changed title, which has no event of its own.
 
 const (
@@ -42,7 +42,24 @@ func doneWork(status string) bool {
 	return isClosedClaimStatus(status) || strings.EqualFold(strings.TrimSpace(status), "VERIFIED")
 }
 
-// sessionName is what the session of the agent is called: items are all the items it holds, and last is
+// namedForWork: the agent's session name says how much of its work is done (ListAgentsNamedForWork).
+func namedForWork(a store.AgentWorktree) bool { return isAdhoc(a) || isWorker(a) }
+
+// workerSessionName always begins with the counter, so that the workers can be compared at a glance.
+func workerSessionName(worker string, items []WorkItem) string {
+	if len(items) == 0 {
+		return worker
+	}
+	done := 0
+	for _, i := range items {
+		if doneWork(i.Status) {
+			done++
+		}
+	}
+	return fmt.Sprintf("%d/%d %s", done, len(items), worker)
+}
+
+// sessionName is what the session of the ad-hoc agent is called: items are all the items it holds, and last is
 // the name it had, "" when that is not known.
 func sessionName(agent string, items []WorkItem, last string) string {
 	var open []WorkItem
@@ -93,10 +110,10 @@ func (s *Service) sessionNameDue(id uuid.UUID) {
 	s.nameDue[id] = true
 }
 
-// namesAfterTransition marks the ad-hoc agents that hold the item or held it.
+// namesAfterTransition marks the agents named for their work that hold the item or held it.
 func (s *Service) namesAfterTransition(ctx context.Context, item workids.Ref) {
-	ids, err := s.q.ListActiveAdhocAgentIDsByClaimedEntity(ctx,
-		store.ListActiveAdhocAgentIDsByClaimedEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
+	ids, err := s.q.ListAgentIDsNamedForClaimedEntity(ctx,
+		store.ListAgentIDsNamedForClaimedEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
 	if err != nil {
 		s.warn("session name", err)
 		return
@@ -111,7 +128,7 @@ func (s *Service) namesAfterTransition(ctx context.Context, item workids.Ref) {
 
 // nameSessions works out the names that are due and tells the daemons those they do not have.
 func (s *Service) nameSessions(ctx context.Context) {
-	rows, err := s.q.ListActiveAdhocAgents(ctx)
+	rows, err := s.q.ListAgentsNamedForWork(ctx)
 	if err != nil {
 		s.warn("session name", err)
 		return
@@ -142,9 +159,9 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 	agent := deref(a.AgentName)
 	call, cancel := context.WithTimeout(ctx, sessionNameWait)
 	defer cancel()
-	work, err := s.Projects.ListAssignedWork(call, deref(a.ProjectSlug), a.ID, agent)
+	work, err := s.heldBy(call, a)
 	if err != nil {
-		s.log().Warn("could not read an ad-hoc agent's work for its session name; the reconcile will", "agent", a.ID, "error", err)
+		s.log().Warn("could not read an agent's work for its session name; the reconcile will", "agent", a.ID, "error", err)
 		return a.SessionName
 	}
 	var held []WorkItem
@@ -154,6 +171,9 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 		}
 	}
 	name := sessionName(agent, held, deref(a.SessionName))
+	if isWorker(a) {
+		name = workerSessionName(agent, held)
+	}
 	if a.SessionName == nil || *a.SessionName != name {
 		s.warn("session name", s.q.SetAgentSessionName(ctx, store.SetAgentSessionNameParams{ID: a.ID, SessionName: name}))
 	}
