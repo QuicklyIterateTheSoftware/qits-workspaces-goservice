@@ -184,8 +184,8 @@ func TestAGoalNamesEveryItemThatWaits(t *testing.T) {
 	g.holds(item("qits-1", "REPORTED"), item("qits-2", "READY_FOR_DEV"), item("qits-3", "IMPLEMENTED"), item("qits-4", "IMPLEMENTING"),
 		reserved, condition, blocked, waiting, feature, item("qits-10", "REFINED"), item("qits-11", "VERIFYING"), item("qits-12", "VERIFIED"))
 	g.hears(g.moved("qits-2", "READY_FOR_DEV"), g.moved("qits-3", "IMPLEMENTED"))
-	text := g.want(1, "qits-1 (refine), qits-2 (implement), qits-3 (verify, by a subagent that did not implement it), qits-8 (implement).",
-		"!qits-4", "!qits-5", "!qits-6", "!qits-7", "!qits-9", "!qits-10", "!qits-11", "!qits-12", "!need that is not met")
+	text := g.want(1, "qits-1 (refine), qits-2 (implement), qits-3 (verify, not by its implementer), qits-8 (implement).",
+		"!qits-4", "!qits-5", "!qits-6", "!qits-7", "!qits-9", "!qits-10", "!qits-11", "!qits-12", "!Need not met")
 	if strings.ContainsAny(text, "\n<>") || len(text) > 4000 {
 		t.Fatalf("not one plain line: %q", text)
 	}
@@ -329,7 +329,7 @@ func TestAnUnmetNeedIsNamedOnce(t *testing.T) {
 		{Title: "Branch ticket/nodes-32 in nodes/nodes-control-goservice", Status: "LIVE"}}
 	g.holds(w)
 	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-	g.want(1, "qits-1 (needs qits-7 at VERIFIED and Branch ticket/nodes-32 in nodes/nodes-control-goservice)", "give the item back", "!qits-8", "!(implement)")
+	g.want(1, "qits-1 (needs qits-7 at VERIFIED and Branch ticket/nodes-32 in nodes/nodes-control-goservice)", "you gave it back", "!qits-8", "!(implement)")
 
 	g.holds(w, item("qits-2", "IMPLEMENTED"))
 	g.hears(g.moved("qits-2", "IMPLEMENTED"))
@@ -453,17 +453,17 @@ func TestAGoalWaitsForTheBurstAndForTheItems(t *testing.T) {
 func TestAGoalOfManyItems(t *testing.T) {
 	g := newGoals(t)
 	var many []agents.WorkItem
-	for i := range 90 {
+	for i := range 120 {
 		many = append(many, item(fmt.Sprintf("qits-%d", 5000+i), "IMPLEMENTED"))
 	}
 	g.holds(many...)
 	g.hears(g.moved("qits-5000", "IMPLEMENTED"))
-	if text := g.want(1, "qits-5000", "!qits-5089", "more items than are named"); len(text) > 4000 {
+	if text := g.want(1, "qits-5000", "!qits-5119", "More items: `qits work list"); len(text) > 4000 {
 		t.Fatalf("%d characters", len(text))
 	}
 
 	// Those that did not fit are named next, without another event.
-	for i, has := range []string{"phase named here: qits-5036 (", "qits-5089 ("} {
+	for i, has := range []string{"finished or not: qits-5050 (", "qits-5119 ("} {
 		if due, _ := g.q.ListDueAgentGoals(context.Background(), time.Now().Add(time.Minute)); len(due) != 1 {
 			t.Fatalf("%+v", due)
 		}
@@ -477,7 +477,7 @@ func TestAGoalOfManyItems(t *testing.T) {
 	n := len(g.goals())
 	g.holds(append(many, item("qits-9999", "READY_FOR_DEV"))...)
 	g.hears(g.moved("qits-9999", "READY_FOR_DEV"))
-	if text = g.want(n+1, "phase named here: qits-9999 (implement), "); len(text) > 4000 {
+	if text = g.want(n+1, "finished or not: qits-9999 (implement), "); len(text) > 4000 {
 		t.Fatalf("%d characters", len(text))
 	}
 }
@@ -488,8 +488,8 @@ func TestAGoalIsMetByWhatWasStartedHoweverLongAgo(t *testing.T) {
 	g := newGoals(t)
 	g.holds(item("qits-1", "REPORTED"))
 	g.hears(g.moved("qits-1", "REPORTED"))
-	g.want(1, "qits-1 (refine)", "at any time in this session", "also when it has finished or the item has moved on",
-		"said what it waits for, anywhere in this session", "no summary is needed", "!End with", "!one line")
+	g.want(1, "qits-1 (refine)", "one fresh subagent in this session, finished or not",
+		"gave it back, set a need, or said what it waits for", "!End with", "!one line")
 }
 
 // An item that the agent has declared a wait for is not named. When the wait ends, it is.
@@ -508,7 +508,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 			}
 			g.holds(item("qits-1", "READY_FOR_DEV"))
 			g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-			g.want(1, "qits-1 (implement)", "Your own word is enough", "for the phase named here")
+			g.want(1, "qits-1 (implement)", "finished or not")
 			if _, err := g.q.InsertWait(ctx, p); err != nil {
 				t.Fatal(err)
 			}

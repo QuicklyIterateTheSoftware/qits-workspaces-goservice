@@ -39,9 +39,9 @@ func (g *goals) waitsFor(qid string) {
 }
 
 const (
-	goesOn  = "go on with that phase from what the item's thread says, without starting over what is done"
-	memory  = "start only as many at a time as the memory of the workspace allows, and the others after them: naming that order counts as dealt with"
-	verify4 = "qits-4 (verify, by a subagent that did not implement it)"
+	goesOn  = "a running or one fresh subagent goes on from the item's thread"
+	memory  = "Start only as many at a time as memory allows; naming the order is enough"
+	verify4 = "qits-4 (verify, not by its implementer)"
 )
 
 // What ran in the harness before has nobody any more, so the first goal of a new one names it (qits-5509).
@@ -61,8 +61,8 @@ func TestANewHarnessIsToldOfRunningPhases(t *testing.T) {
 
 	g.anew()
 	g.passes()
-	text := g.want(2, "phase named here: qits-1 (implement).", "may have ended with the one before: qits-3 (implement), "+verify4+".", goesOn, memory,
-		"not met: qits-9 (go on to implement; needs qits-90 at VERIFIED).",
+	text := g.want(2, "finished or not: qits-1 (implement).", "item's thread: qits-3 (implement), "+verify4+".", goesOn, memory,
+		"independent of it: qits-9 (go on to implement; needs qits-90 at VERIFIED).",
 		"!qits-5", "!qits-6", "!qits-7", "!qits-8", "!qits-10")
 	if strings.ContainsAny(text, "\n<>") {
 		t.Fatalf("not one plain line: %q", text)
@@ -195,7 +195,7 @@ func TestAnItemThatMovesOnBeforeTheGoal(t *testing.T) {
 	g.want(0)
 	g.on("Stop")
 	g.passes()
-	g.want(1, "phase named here: qits-3 (verify", "the one before: qits-5 (implement).", "!qits-4")
+	g.want(1, "finished or not: qits-3 (verify", "item's thread: qits-5 (implement).", "!qits-4")
 }
 
 // A start that resumes the session, and one whose answer was lost, launched a new harness too.
