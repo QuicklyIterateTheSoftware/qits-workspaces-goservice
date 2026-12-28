@@ -40,9 +40,10 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Log:                 log,
 	}
 	if asked, err := toggles.New(lifecycle.ProjectClaimOptions(tokens)); err != nil {
-		log.Warn("qits-toggles cannot be asked; every token names its project", "error", err)
+		log.Warn("qits-toggles cannot be asked; every token names its project, and Antigravity's terms count as not accepted", "error", err)
 	} else {
 		svc.WithoutProject = lifecycle.TokensWithoutProject(asked, log)
+		svc.AgyTermsAccepted = lifecycle.AgyTermsAccepted(asked, log)
 	}
 	if cfg.Lifecycle.NodesURL != "" {
 		// The second home of a workspace's container (qits-5341).

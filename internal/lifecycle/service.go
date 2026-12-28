@@ -103,6 +103,8 @@ type Service struct {
 	FillFromMirror func(ctx context.Context, rowID int64) bool
 	// WithoutProject, when set, tells which tokens name no project (projectclaimtoggle.go).
 	WithoutProject WithoutProject
+	// AgyTermsAccepted, when set, tells whether the owner has accepted Antigravity's terms (agytermstoggle.go).
+	AgyTermsAccepted func(ctx context.Context) bool
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
 	// desk's capacity (Capacity).
 	SlotCapacity SlotCapacity

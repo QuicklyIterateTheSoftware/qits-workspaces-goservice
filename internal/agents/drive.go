@@ -377,6 +377,8 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
 		}
 	}
+	isAgy := fresh.Harness == apigen.AgentHarnessAgy.String()
+	req.AgyTermsAccepted = isAgy && s.AgyTermsAccepted != nil && s.AgyTermsAccepted(ctx)
 	answer := s.startOnDaemon(ctx, w.ID, req)
 	if answer.unread {
 		s.startUnread(ctx, a, w, answer.detail)
@@ -384,6 +386,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	}
 	if answer.outcome != outcomeOK {
 		if answer.outcome == outcomeRefused {
+			if why := messageOf([]byte(answer.detail)); isAgy && why != "" && w.Node != nil {
+				answer.detail = "On the node " + *w.Node + ": " + why // its sign-in and its terms are of one node
+			}
 			s.recordRefusal(ctx, w.ID, a, answer.detail)
 		}
 		return

@@ -235,3 +235,50 @@ func TestAMessageThatWaitedForAnEndedWorkerIsLogged(t *testing.T) {
 		})
 	}
 }
+
+// The start says whether the owner accepted Antigravity's terms. A daemon that refuses without that is heard with the
+// name of the node, and asked again (qits-5626).
+func TestAnAntigravityStartSaysWhetherItsTermsAreAccepted(t *testing.T) {
+	e := newWorkers(t)
+	accepted := false
+	e.svc.AgyTermsAccepted = func(context.Context) bool { return accepted }
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		if c.method != "POST" || c.path != daemonhost.AgentWorktrees || c.body["agyTermsAccepted"] == true {
+			return nil, nil
+		}
+		return &daemonhost.Answer{Status: 409, Body: []byte(`{"message":"Antigravity asks for its terms"}`)}, nil
+	})
+	id := e.newWorker("go").ID
+	e.setAgent(id, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
+	slot := *e.row(id).WorkspaceID
+	e.setWorkspace(slot, func(w *store.Workspace) { w.Node = ptr("lab") })
+	e.up(slot)
+	e.pass()
+	e.pass()
+	if got := e.daemon.starts()[0].body["agyTermsAccepted"]; got != nil {
+		t.Fatalf("not accepted: %v", got)
+	}
+	if got := deref(e.worker(id).StartRefusal); got != "On the node lab: Antigravity asks for its terms" {
+		t.Fatalf("refused with %q", got)
+	}
+	accepted = true
+	e.later(time.Minute)
+	e.pass()
+	starts := e.daemon.starts()
+	if got := starts[len(starts)-1].body["agyTermsAccepted"]; got != true {
+		t.Fatalf("accepted: %v", got)
+	}
+	if got := e.worker(id).StartRefusal; got != nil {
+		t.Fatalf("still refused: %s", *got)
+	}
+}
+
+// No other harness has such a question, so qits-toggles is not asked for it.
+func TestOnlyAnAntigravityStartAsksForItsTerms(t *testing.T) {
+	e := newWorkers(t)
+	e.svc.AgyTermsAccepted = func(context.Context) bool { t.Error("asked"); return true }
+	e.startedAs(apigen.AgentHarnessClaude)
+	if got := e.daemon.starts()[0].body["agyTermsAccepted"]; got != nil {
+		t.Fatalf("%v", got)
+	}
+}

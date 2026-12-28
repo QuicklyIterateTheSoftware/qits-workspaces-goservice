@@ -71,6 +71,9 @@ type StartRequest struct {
 	*EntityFacts
 	BlockSource *string      `json:"blockSource,omitempty"`
 	AgentConfig *AgentConfig `json:"agentConfig,omitempty"`
+	// AgyTermsAccepted has the daemon answer what Antigravity asks at its first start on a node. A daemon that does
+	// not know the field writes nothing.
+	AgyTermsAccepted bool `json:"agyTermsAccepted,omitempty"`
 }
 
 // EntityFacts are an agent's item's title, status and block (Java EntityFacts).
