@@ -860,6 +860,19 @@ a machine with Docker, and an agent has neither.
   - A sign-in that fails shows only in the terminal. An agent whose present harness sends no hook within 3 minutes of its start gets a
     `startRefusal` that says so, until a hook comes. A worker is STARTED, not WORKING, until its first hook, so
     qits-projects tells the desk of it as of any worker that has not run.
+  - At its first start on a node it asks for the colours and for its terms, where nobody answers. So a daemon refuses such a start, and
+    `startRefusal` names the terms and the node; the scheduler tries again. The owner answers once per node, in an ad-hoc agent
+    with Antigravity there. Or they accept the terms for every node with the toggle `workspaces-agy-terms-accepted`
+    (`internal/lifecycle/agytermstoggle.go`, default off): each start then says `agyTermsAccepted`, and the daemon writes the answer.
+    Only the owner switches it on; it is a setting and stays. The **data use** is not in it: Antigravity keeps that in the Google
+    account, and the owner sets it there once (`/settings` in Antigravity, `Enable Telemetry`).
+    Switching the toggle off later takes nothing back on the nodes that already have the answer: Antigravity goes on without asking there.
+
+    ```bash
+    qits toggles show workspaces-agy-terms-accepted -o json | jq .version     # the version to send
+    echo '{"version":0,"rules":[{"kind":"STATIC","value":true}]}' | qits toggles set-rules workspaces-agy-terms-accepted
+    ```
+
   - A daemon that connects again also repeats the last word of a harness that crashed, in any order with the present
     one's. Of any agent, the older command's word does not count (`activity.isOutdated`).
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,

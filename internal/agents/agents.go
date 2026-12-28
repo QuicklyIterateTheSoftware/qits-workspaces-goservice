@@ -154,7 +154,8 @@ type Service struct {
 	Projects               Projects
 	Daemon                 Daemon
 	Tokens                 Tokens
-	WithoutProject         lifecycle.WithoutProject // which tokens name no project
+	WithoutProject         lifecycle.WithoutProject       // which tokens name no project
+	AgyTermsAccepted       func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not
 	AgentConfigs           lifecycle.AgentConfigurations
 	Bus                    lifecycle.Publisher
 	Waits                  Waits

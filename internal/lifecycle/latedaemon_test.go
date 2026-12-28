@@ -71,6 +71,18 @@ func nothingWaits(t *testing.T, e *lt.Env) {
 	})
 }
 
+// locksAwaited waits until at least n connections of the test's database wait for a lock.
+func locksAwaited(t *testing.T, e *lt.Env, n int, what string) {
+	t.Helper()
+	eventually(t, what, func() bool {
+		var waiting int
+		if err := e.Service.DB.QueryRow(ctx, "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		return waiting >= n
+	})
+}
+
 // daemonVersion is a daemon release that says its result again on every connection.
 const daemonVersion = "2026.1227.100225"
 
@@ -229,15 +241,11 @@ func TestADaemonThatConnectsWhileTheRowIsWrittenFailedIsTakenOver(t *testing.T) 
 	if _, err := tx.Exec(ctx, "select 1 from workspace where id = $1 for update", w.ID); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the write of FAILED waits for the row", func() bool {
-		var n int
-		if err := e.Service.DB.QueryRow(ctx, "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n > 0
-	})
+	locksAwaited(t, e, 1, "the write of FAILED waits for the row")
 	connect(e, e.Service, w.ID)
 	e.Service.Provisioned(w.ID, true, "")
+	// Without this the takeover can get the row first, and then nothing fails (qits-5635).
+	locksAwaited(t, e, 2, "the takeover waits for the row, behind the write of FAILED")
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
