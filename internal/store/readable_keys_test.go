@@ -2,10 +2,12 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -159,6 +161,11 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 		if (latest == nil) != (len(c.agents) > 0) {
 			t.Errorf("%+v: the latest: %v", c.ref, latest)
 		}
+		// The two of the first item were claimed at once: either is right.
+		if a, err := q.FindActiveAgentByClaim(ctx, store.FindActiveAgentByClaimParams(key)); len(c.agents) == 0 && !errors.Is(err, pgx.ErrNoRows) ||
+			len(c.agents) > 0 && (err != nil || !slices.Contains(c.agents, a.ID)) {
+			t.Errorf("%+v: held by %v, %v", c.ref, a.ID, err)
+		}
 		for _, a := range []uuid.UUID{fox, owl} {
 			holds := slices.Contains(c.agents, a)
 			_, one := q.FindOpenStandingClaimByAgentAndEntity(ctx, store.FindOpenStandingClaimByAgentAndEntityParams{AgentID: a, QualifiedID: key.QualifiedID, EntityID: key.EntityID})
@@ -172,6 +179,35 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 	}
 	refused(t, "an open claim twice", claim(fox, uuid.NewString(), "qits-1"), "23505", "uq_standing_agent_claim_open_qualified")
 	must(t, "two claims with no number", claim(owl, uuid.NewString(), "qits-0"))
+}
+
+// Of an item's open claims the newest one of an ACTIVE agent says who holds it.
+func TestTheHolderOfAnItemIsItsNewestOpenClaims(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	one, two, gone := newAgent(t, q, "1", 1), newAgent(t, q, "2", 2), newAgent(t, q, "3", 3)
+	gone.State = apigen.AgentStateRemoved.String()
+	save(t, q, gone)
+	claim := func(agent uuid.UUID, minute int) uuid.UUID {
+		c, err := q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{ID: uuid.New(), AgentID: agent, EntityID: ptr(itemOne),
+			QualifiedID: "qits-1", Archetype: "TICKET", Title: "x", ClaimedAt: at(minute)})
+		must(t, "claim", err)
+		return c.ID
+	}
+	newest := claim(two.ID, 5)
+	claim(one.ID, 4)
+	claim(gone.ID, 6)
+	holder := func(want uuid.UUID) {
+		t.Helper()
+		for _, key := range []store.FindActiveAgentByClaimParams{{QualifiedID: "qits-1"}, {EntityID: itemOne}, {QualifiedID: "qits-1", EntityID: itemOne}} {
+			if a, err := q.FindActiveAgentByClaim(ctx, key); err != nil || a.ID != want {
+				t.Errorf("%+v: %v, %v; want %v", key, a.ID, err, want)
+			}
+		}
+	}
+	holder(two.ID)
+	must(t, "release", errOf(q.ReleaseStandingClaim(ctx, store.ReleaseStandingClaimParams{ID: newest, ReleasedAt: ptr(at(7))})))
+	holder(one.ID)
 }
 
 // The agents of a name are those of every project, ACTIVE and named ones only (qits-5428).

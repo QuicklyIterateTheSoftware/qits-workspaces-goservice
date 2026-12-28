@@ -47,6 +47,7 @@ const (
 	CodeNotInterruptible = "AGENT_NOT_INTERRUPTIBLE"
 	CodeUnreachable      = "AGENT_DAEMON_UNREACHABLE"
 	CodeBusy             = "AGENT_BUSY"
+	CodeHoldsOtherItems  = "AGENT_HOLDS_OTHER_ITEMS"
 	CodeLeftoverWork     = "AGENT_HAS_LEFTOVER_WORK"
 	// CodeOtherRepository: the work item's agent works in another repository
 	// than the dispatch names (qits-3344 review; Java answers that agent).
