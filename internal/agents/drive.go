@@ -371,7 +371,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, NewSession: anew, Instruction: instruction, InstructionID: messageID, SessionName: name,
-		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh), Project: project}
+		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh, w.ID), Project: project}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
 			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
@@ -468,6 +468,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
+	}
+	if len(answer.missing) > 0 {
+		s.noteMissingProjects(w.ID, a.ID, req.Projects, answer.missing)
 	}
 	s.bringWorktrees(ctx, a.ID, req.Projects) // for an item that was assigned meanwhile
 	if message != nil {

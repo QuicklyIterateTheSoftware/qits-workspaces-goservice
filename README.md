@@ -847,11 +847,18 @@ a machine with Docker, and an agent has neither.
   has them. Its own item is never a claim: its refs are those of the dispatch, no claim takes them away, and
   qits-projects tells the agent of comments on it. The standing pass finds what an event missed. An answer
   that fails, of qits-projects or of qits-idp, takes no refs away.
-- **Worktrees in other projects** (qits-5430). Each start names in `projects` the other projects of the items
+- **Worktrees in other projects** (qits-5430, qits-5735). Each start names in `projects` the other projects of the items
   the agent holds, its own item included. An item of a further project that comes while the agent is up is
   told by `PUT agent-worktrees/{agentId}/projects`, off the event's path: a failure is logged, and the next
-  item or start asks again. A daemon that does not know the call (404, 405) is not asked again until it
-  connects anew. No worktree is removed. A project's own agents (the desk, a refinement session) get none, and
+  item or start asks again. Both answers may carry `missing` entries (`projectSlug`, `code`, `reason`):
+  - Permanent misses are kept for the daemon's current connection and cleared when it connects anew: `NO_OTHER_PROJECTS`
+    (unfilled workspace) logs once at INFO and stops asking the daemon for any other project; `NO_CHECKOUT`,
+    `ORIGIN_NOT_AT_GIT_HOST` and `INVALID_SLUG` log once per project at WARN and skip only that project on later calls
+    and starts; `STANDING_AGENT` is ignored without repeating warnings.
+  - Transient misses (`MAKING`, `FAILED`) log WARN with the daemon's code and reason and are retried on later items and
+    starts. Older daemons that omit `missing` keep the fallback WARN and retry behavior; a daemon that does not know the
+    call (404, 405) is not asked again until it connects anew.
+  No worktree is removed. A project's own agents (the desk, a refinement session) get none, and
   neither do the standing agents and the workers, which make theirs with `qits worktree take`: their daemon is not asked.
 - **Where a refinement session starts** (qits-5430). The start of one whose item is of another project than the
   workspace's names that project's slug in `project`, and the daemon starts it in the checkout of that project,
