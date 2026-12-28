@@ -1,6 +1,10 @@
 package agents
 
-import "github.com/google/uuid"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // IsStarted tells whether the scheduler holds the agent as started.
 func (s *Service) IsStarted(id uuid.UUID) bool { return s.isStarted(id) }
@@ -12,4 +16,11 @@ func (s *Service) Forget(id uuid.UUID) { s.forget(id) }
 func (s *Service) AwaitStandingPass() {
 	s.standingLock.Lock()
 	defer s.standingLock.Unlock()
+}
+
+// ShortenForcedLook has an end by force give up after look, until the test is over.
+func ShortenForcedLook(cleanup func(func()), look time.Duration) {
+	was := forcedLook
+	forcedLook = look
+	cleanup(func() { forcedLook = was })
 }

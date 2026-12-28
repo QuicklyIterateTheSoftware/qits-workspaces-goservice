@@ -243,8 +243,8 @@ type Service struct {
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
-	// checking are the ending workers whose leftovers are looked for now, outside of the pass (qits-5421).
-	checking map[uuid.UUID]bool
+	// checking counts who looks now for the leftovers of an ending worker, outside of the pass (qits-5421).
+	checking map[uuid.UUID]int
 	// leaving are the removed workers whose harness could not be stopped in a workspace that others go on in, and
 	// when that is tried again (qits-5553).
 	leaving map[uuid.UUID]time.Time
@@ -342,7 +342,7 @@ func New(s *Service) *Service {
 	s.firstStarts = map[uuid.UUID]backoff{}
 	s.worktreesIn = map[uuid.UUID][]string{}
 	s.crashes = map[uuid.UUID]backoff{}
-	s.checking = map[uuid.UUID]bool{}
+	s.checking = map[uuid.UUID]int{}
 	s.leaving = map[uuid.UUID]time.Time{}
 	s.cameUp = map[int64]bool{}
 	s.changingSession = map[uuid.UUID]bool{}

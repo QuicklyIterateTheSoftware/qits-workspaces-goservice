@@ -41,6 +41,18 @@ const (
 	// workerQuiet is how long after its last sign of life a waiting worker counts as idle, though that sign
 	// is newer than its last turn's end: what it was told may have begun a turn that is not reported yet.
 	workerQuiet = time.Minute
+	// busyPause is between two looks at a worker whose harness is being stopped.
+	busyPause = 500 * time.Millisecond
+)
+
+// An end by force has to succeed, so what it asks the daemon is bounded. qits-projects waits 45 s for it, and of two
+// workers of one workspace that end at once one is looked at twice.
+var (
+	// forcedLook is for one look at what the worker leaves, with the stop of its harness. The daemon alone asks the
+	// origins for up to 15 s.
+	forcedLook = 20 * time.Second
+	// forcedStop is the part of it for the stop: the daemon kills a harness after 2 s and answers within 6 s.
+	forcedStop = 8 * time.Second
 )
 
 // WorkerHandoverText is the last turn of a worker: whoever takes its items on has nothing but them.
@@ -271,16 +283,19 @@ func (s *Service) EndWorker(ctx context.Context, id uuid.UUID, reason string, fo
 	return s.workerView(ctx, w)
 }
 
-// forceEnd removes the worker's agent at once and keeps what it leaves. Its workspace follows with the next pass;
-// the worktrees are not touched, so they are in the directory that stays on the node for a week.
+// forceEnd removes the worker's agent and keeps what it leaves. Its harness is stopped first: a daemon does not look at the
+// whole workspace for one that is at work. Its workspace follows with the next pass; the worktrees are not touched, so they
+// are in the directory that stays on the node for a week.
 func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (store.Worker, error) {
 	a, err := s.require(ctx, w.AgentID)
 	if err != nil || a.State == apigen.AgentStateRemoved.String() {
 		return w, err
 	}
+	defer s.keepFromPass(a.ID)() // which would start a stopped worker again, to hand its items over
 	for {
 		left, ownPart := s.leftBy(ctx, a)
 		if left != "" {
+			left += s.whereItStays(ctx, *a.WorkspaceID, ownPart)
 			if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
 				return w, err
 			}
@@ -297,8 +312,65 @@ func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (stor
 	}
 }
 
-// leftBy is what the worktrees of the agent hold that never reached the git host, "" when that is nothing. ownPart: only
-// its own was looked at, as others answer for the rest of the workspace.
+// whereItStays says how long somebody can still save what an ended worker left, "" when that is not known.
+func (s *Service) whereItStays(ctx context.Context, rowID int64, shared bool) string {
+	if shared {
+		return " Its files stay in the workspace, in which other workers go on."
+	}
+	d, err := s.q.FindUsedWorkspaceDirectory(ctx, rowID)
+	if err != nil { // also when it has a volume, which goes with it
+		return ""
+	}
+	return " The workspace's directory stays on the node " + d.Node + " for a week."
+}
+
+// stopForced stops the harness of a worker that is ended by force, and nobody else's. Its row is STOPPED first, or the
+// scheduler would start it again. It announces nothing: the removal follows at once. When the stop fails, the
+// look that follows says so.
+func (s *Service) stopForced(ctx, bounded context.Context, a store.AgentWorktree) {
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := lockedLive(ctx, q, a.ID)
+		if err != nil || row.RunState == apigen.AgentRunStateStopped.String() {
+			return err
+		}
+		row.RunState = apigen.AgentRunStateStopped.String()
+		unplaced(&row)
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.warn("workers", err)
+		return
+	}
+	s.forget(a.ID)
+	bounded, cancel := context.WithTimeout(bounded, forcedStop)
+	defer cancel()
+	if o := s.yieldOn(bounded, *a.WorkspaceID, a.ID); o != outcomeOK {
+		s.log().Warn("the harness of a worker that is ended by force was not stopped", "agent", a.ID, "workspace", *a.WorkspaceID, "outcome", o)
+	}
+}
+
+// onceIdle asks look again while the worker's harness is at work, as long as ctx lasts.
+func onceIdle(ctx context.Context, look func() (cleanupAnswer, error)) (cleanupAnswer, error) {
+	var busy *cleanupAnswer
+	for {
+		answer, err := look()
+		if busy != nil && ctx.Err() != nil {
+			return *busy, nil // rather than that the time was over
+		}
+		if err != nil || !answer.check.busy {
+			return answer, err
+		}
+		busy = &answer
+		select {
+		case <-ctx.Done():
+			return answer, nil
+		case <-time.After(busyPause):
+		}
+	}
+}
+
+// leftBy stops the agent's harness and is what its worktrees hold that never reached the git host, "" when that is
+// nothing. ownPart: only its own was looked at, as others answer for the rest of the workspace.
 func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) (left string, ownPart bool) {
 	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
 		return "", false
@@ -307,20 +379,23 @@ func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) (left strin
 	if err != nil {
 		return "It is not known what it left: " + err.Error() + ".", false
 	}
-	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
-	var answer cleanupAnswer
-	if shares {
-		if answer, err = s.checkOwnPart(ctx, a); err != nil {
-			return "It is not known what it left: " + err.Error() + ".", true
+	bounded, cancel := context.WithTimeout(ctx, forcedLook)
+	defer cancel()
+	s.stopForced(ctx, bounded, a)
+	answer, err := onceIdle(bounded, func() (cleanupAnswer, error) {
+		if shares {
+			return s.checkOwnPart(bounded, a)
 		}
-	} else {
-		answer = s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true))
+		return s.checkCleanup(bounded, *a.WorkspaceID, a.ID, ptr(true)), nil
+	})
+	if err != nil {
+		return "It is not known what it left: " + err.Error() + ".", shares
 	}
 	switch {
 	case !answer.found && !answer.unknownAgent:
 		return "It is not known what it left: " + answer.detail + ".", shares
 	case answer.found && !answer.check.clean:
-		return describe(answer.check), shares
+		return describe(answer.check) + ".", shares
 	case !answer.check.whole || (shares && answer.check.cut):
 		return "It is not known what it left: " + notWhole(answer) + ".", shares
 	default:
@@ -457,19 +532,13 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 // besideThePass does what asks the worker's daemon, which may take 30 s to answer: every other agent waits for the end
 // of the pass. Until it is done tendWorker leaves the worker alone.
 func (s *Service) besideThePass(id uuid.UUID, do func(ctx context.Context) error) {
-	s.mu.Lock()
-	s.checking[id] = true
-	s.mu.Unlock()
+	release := s.keepFromPass(id)
 	base, st := s.background(), s.state()
 	st.starts.Add(1)
 	go func() {
 		defer st.starts.Add(-1)
 		defer s.Kick()
-		defer func() {
-			s.mu.Lock()
-			delete(s.checking, id)
-			s.mu.Unlock()
-		}()
+		defer release()
 		defer func() { // the pass, which recovers for its steps, does not cover this one
 			if r := recover(); r != nil {
 				s.log().Warn("the check of a worker failed", "agent", id, "panic", r)
@@ -479,10 +548,24 @@ func (s *Service) besideThePass(id uuid.UUID, do func(ctx context.Context) error
 	}()
 }
 
+// keepFromPass has tendWorker leave the worker alone until release. An end by force can be beside a check.
+func (s *Service) keepFromPass(id uuid.UUID) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checking[id]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.checking[id]--; s.checking[id] <= 0 {
+			delete(s.checking, id)
+		}
+	}
+}
+
 func (s *Service) isChecking(id uuid.UUID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.checking[id]
+	return s.checking[id] > 0
 }
 
 // checkWorker ends the idle worker unless it leaves something. That is the discard of any agent, with all its rules of

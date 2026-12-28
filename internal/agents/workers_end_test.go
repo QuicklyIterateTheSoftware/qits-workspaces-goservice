@@ -114,15 +114,15 @@ func TestARemovalThatWasNeverPublishedIs(t *testing.T) {
 	}
 }
 
-func TestTheForcedLookHasTheTimeOfADaemonsCall(t *testing.T) {
+func TestTheForcedLookOutlastsTheDaemonsAskOfTheOrigins(t *testing.T) {
 	e := newWorkers(t)
 	w, _ := e.atWork()
 	e.endWorker(w.ID, true)
 	asked := false
 	for _, c := range e.daemon.callsTo("GET", "/"+daemonhost.VerbCleanupCheck) {
 		asked = true
-		// The daemon asks the origins for up to 15 s before it answers.
-		if c.within != 0 && c.within < daemonhost.DefaultRequestTimeout-5*time.Second {
+		// The daemon asks the origins for up to 15 s before it answers. The caller of the end does not wait for ever.
+		if c.within < 17*time.Second || c.within > 20*time.Second {
 			t.Errorf("it had %s", c.within)
 		}
 	}

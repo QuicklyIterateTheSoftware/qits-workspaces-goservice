@@ -743,9 +743,11 @@ back from ENDING, and an ended row stays. `tendWorkers` takes each one step on i
    published again until it is out (it may come twice). Only then its workspace is discarded, and the worker is ENDED.
 
 A worker that never ran, or whose workspace is gone, ends without 1 and 2; `leftOver` says of the second that it is not
-known what it left. One that does not answer is ended with `force`: its agent goes at once,
-`leftOver` says what it left as far as its daemon still says it (up to 30s, so a caller has to wait longer), and its worktrees are not touched; in a filled
-directory they stay on the node for a week.
+known what it left. One that does not answer is ended with `force`. Its own harness is stopped first, since a daemon does not
+look at the base clones for a busy one; then `leftOver` says what it left, or why that is not known, and how long its
+directory stays: its worktrees are not touched, and in a filled directory they stay on the node for a week. All that is asked of the
+daemon has 20 s, and then the agent goes anyway. It can be 40 s when the last two of one workspace end at once, so a caller has to
+wait longer (qits-projects: 45 s). The orderly end stops nothing: it waits until the worker is idle.
 
 A harness or container that crashes is started again on its session: a harness at once, and when it dies again within
 `QITS_WORKSPACES_AGENT_UNASKED_EXIT_REQUEUE_WINDOW` after a pause of 1 minute, then 2, 4 and so on up to 30; `startRefusal` says
