@@ -407,7 +407,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	s.mu.Unlock()
 	live, given := false, false // given: a harness was given the instruction
 	ended := false              // it answered with the session that was ended
+	var lostSession, newSession string
+	var written store.AgentWorktree
 	err = s.tx(ctx, func(q *store.Queries) error {
+		lostSession, newSession = "", ""
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || halted(row) {
 			return err
@@ -443,7 +446,15 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		if answer.commandID != nil {
 			row.CommandID = answer.commandID
 		}
-		if answer.sessionID != nil {
+		if !anew && !isAdhoc(row) && nonBlank(row.SessionID) != nil && answer.launched {
+			prev := *nonBlank(row.SessionID)
+			if answer.sessionID != nil && *answer.sessionID != prev {
+				lostSession, newSession = prev, *answer.sessionID
+			} else if answer.resumedKnown && !answer.resumed && answer.sessionID == nil {
+				lostSession, newSession = prev, ""
+			}
+		}
+		if answer.sessionID != nil || (answer.launched && answer.resumedKnown && !answer.resumed) {
 			row.SessionID = answer.sessionID
 		}
 		row.StartedWorkspaceID = &w.ID
@@ -454,6 +465,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		if given {
 			row.LastActivityAt = ptr(s.now())
 		}
+		written = row
 		live = true
 		return update(ctx, q, row)
 	})
@@ -468,6 +480,22 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
+	}
+	if lostSession != "" {
+		s.log().Error("an agent lost its conversation",
+			"agent", written.ID,
+			"name", deref(written.AgentName),
+			"workspace", w.ID,
+			"harness", written.Harness,
+			"command", deref(written.CommandID),
+			"previousSession", lostSession,
+			"session", newSession,
+			"cause", "unresumed_launch")
+		what := "lost its conversation: started unresumed (was " + lostSession + ")"
+		if newSession != "" {
+			what = "lost its conversation: started unresumed (" + lostSession + " -> " + newSession + ")"
+		}
+		s.audit(written, what, "the platform", written.RunState, written.RunState)
 	}
 	s.bringWorktrees(ctx, a.ID, req.Projects) // for an item that was assigned meanwhile
 	if message != nil {
