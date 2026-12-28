@@ -61,7 +61,7 @@ func TestANewHarnessIsToldOfRunningPhases(t *testing.T) {
 
 	g.anew()
 	g.passes()
-	text := g.want(2, "next phase: qits-1 (implement).", "may have ended with the one before: qits-3 (implement), "+verify4+".", goesOn, memory,
+	text := g.want(2, "phase named here: qits-1 (implement).", "may have ended with the one before: qits-3 (implement), "+verify4+".", goesOn, memory,
 		"not met: qits-9 (go on to implement; needs qits-90 at VERIFIED).",
 		"!qits-5", "!qits-6", "!qits-7", "!qits-8", "!qits-10")
 	if strings.ContainsAny(text, "\n<>") {
@@ -195,7 +195,7 @@ func TestAnItemThatMovesOnBeforeTheGoal(t *testing.T) {
 	g.want(0)
 	g.on("Stop")
 	g.passes()
-	g.want(1, "next phase: qits-3 (verify", "the one before: qits-5 (implement).", "!qits-4")
+	g.want(1, "phase named here: qits-3 (verify", "the one before: qits-5 (implement).", "!qits-4")
 }
 
 // A start that resumes the session, and one whose answer was lost, launched a new harness too.

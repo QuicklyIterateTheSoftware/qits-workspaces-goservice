@@ -1244,6 +1244,10 @@ message which of them wait for their next phase, so that it starts a fresh subag
 or a condition, is left out; one with an unmet need is named once, to do the rest or to give it back. An
 agent of one item gets no goal: its dispatch tells it the phases.
 
+Claude Code checks a goal when a turn ends and no subagent runs, so often long after the phase that it names. The text
+therefore asks for what happened at any time in the session, a subagent that was started or a word on the item, and never
+for the form of the last answer. Nothing clears a goal in the harness when an item moves on.
+
 `internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
 goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such
 event. So do the end of a wait on an item, and a harness that is launched anew: what the agent had started is
