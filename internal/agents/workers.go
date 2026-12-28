@@ -295,7 +295,7 @@ func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (stor
 	for {
 		left, ownPart := s.leftBy(ctx, a)
 		if left != "" {
-			left += s.whereItStays(ctx, *a.WorkspaceID, ownPart)
+			left += s.whereItStays(ctx, a.ID, *a.WorkspaceID)
 			if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
 				return w, err
 			}
@@ -313,8 +313,13 @@ func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (stor
 }
 
 // whereItStays says how long somebody can still save what an ended worker left, "" when that is not known.
-func (s *Service) whereItStays(ctx context.Context, rowID int64, shared bool) string {
-	if shared {
+func (s *Service) whereItStays(ctx context.Context, id uuid.UUID, rowID int64) string {
+	// Not whether the others answer for it: one that never started does not, but the workspace goes on for it.
+	shares, err := s.sharesWorkspace(ctx, id, rowID)
+	if err != nil {
+		return ""
+	}
+	if shares {
 		return " Its files stay in the workspace, in which other workers go on."
 	}
 	d, err := s.q.FindUsedWorkspaceDirectory(ctx, rowID)

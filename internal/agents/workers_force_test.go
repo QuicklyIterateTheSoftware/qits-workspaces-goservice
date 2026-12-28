@@ -178,3 +178,18 @@ func TestABusyWorkerIsNotEndedInOrder(t *testing.T) {
 		t.Fatalf("its harness was stopped %d times", n)
 	}
 }
+
+// The other one never ran, so the first answers for all of the workspace; but that goes on.
+func TestAWorkerEndedByForceBesideOneThatNeverRanSaysThatTheWorkspaceGoesOn(t *testing.T) {
+	e := newWorkers(t)
+	first, _, slot := e.neighbour()
+	e.inDirectory(slot, "worker-node")
+	got := deref(e.endWorker(first, true).LeftOver)
+	if !strings.Contains(got, "fix-foo") || !strings.Contains(got, "stay in the workspace") || strings.Contains(got, "week") {
+		t.Errorf("%q", got)
+	}
+	e.pass()
+	if e.discarded(slot) {
+		t.Error("the workspace went with the first")
+	}
+}
