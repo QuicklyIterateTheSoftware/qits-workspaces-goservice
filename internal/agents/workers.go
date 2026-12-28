@@ -517,8 +517,10 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 			return s.holdWorker(ctx, w, "Its workspace's daemon is not connected.")
 		case !s.isStarted(a.ID) && (w.ToldAt == nil || !idleAfter(a, *w.ToldAt, now)):
 			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "Its harness is not started."))
+		case w.WorkingAt == nil && neverBegan(a):
+			// It hears nothing and has nothing to hand over: what the workspace holds decides.
 		case a.PendingText != nil || a.SaidID != nil:
-			return s.holdWorker(ctx, w, "It has not taken yet what it was told last.")
+			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "It has not taken yet what it was told last."))
 		case w.ToldAt == nil || (a.StartedAt != nil && a.StartedAt.After(*w.ToldAt)):
 			// Also when its harness was started again since: a turn that died with the last one is not taken up.
 			return s.tellWorker(ctx, w, WorkerHandoverText, nil, "It was told to hand its items over.")
@@ -586,7 +588,7 @@ func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.Agent
 		// The passes went on meanwhile, so it may have begun a turn, or been ended by force.
 		is, err := s.require(ctx, a.ID)
 		if err != nil || is.State != a.State || is.RunState != a.RunState || !sameTime(is.WaitingSince, a.WaitingSince) ||
-			is.PendingText != nil || is.SaidID != nil {
+			neverBegan(is) != neverBegan(a) || (!neverBegan(a) && (is.PendingText != nil || is.SaidID != nil)) {
 			return err
 		}
 		s.discardNow(ctx, a, answer, endedDetail("a worker was ended in order", w), by)
@@ -596,7 +598,7 @@ func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.Agent
 		return s.closeWorker(ctx, w)
 	case !isRefusal:
 		return err
-	case refused.Code == CodeLeftoverWork && a.RunState == apigen.AgentRunStateRunning.String() && deref(w.ToldLeft) != refused.Message:
+	case refused.Code == CodeLeftoverWork && a.RunState == apigen.AgentRunStateRunning.String() && !neverBegan(a) && deref(w.ToldLeft) != refused.Message:
 		return s.tellWorker(ctx, w, workerLeftoverText(refused.Message), &refused.Message, refused.Message)
 	}
 	return s.holdWorker(ctx, w, refused.Message)

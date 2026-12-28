@@ -161,3 +161,35 @@ func TestTheResumeTextFitsANewSession(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A worker whose sign-in failed takes nothing that it is told, so its end does not wait for that. What the workspace
+// holds may still be a neighbour's that relied on it.
+func TestAnAntigravityWorkerThatNeverBeganATurnEndsInOrder(t *testing.T) {
+	for name, left := range map[string]bool{"nothing left": false, "something left": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newWorkers(t)
+			id, slot := e.startedAs(apigen.AgentHarnessAgy)
+			e.endWorker(id, false)
+			e.pass()
+			if e.worker(id).State != apigen.WorkerStateEnding || e.row(id).State != apigen.AgentStateActive.String() {
+				t.Fatalf("its first turn may still begin: %+v", e.worker(id))
+			}
+			if left {
+				e.cleanupAnswers(inTheBase)
+			}
+			e.later(4 * time.Minute)
+			for range 4 {
+				e.pass()
+			}
+			if left {
+				if w := e.worker(id); w.State != apigen.WorkerStateEnding || !strings.Contains(deref(w.HeldBecause), "fix-foo") {
+					t.Fatalf("%+v", w)
+				}
+				return
+			}
+			if !e.workerGone(id, slot) {
+				t.Fatalf("held: %q", deref(e.worker(id).HeldBecause))
+			}
+		})
+	}
+}

@@ -49,6 +49,9 @@ func (s *Service) noteAgyTurns(ctx context.Context) {
 	}
 }
 
+// neverBegan: the present harness of an Antigravity agent has begun no turn in time (noteAgyTurns).
+func neverBegan(a store.AgentWorktree) bool { return deref(a.StartRefusal) == agyNoTurn }
+
 // hasShownLife: the agent's present harness has sent a hook. A crash may leave the last word of the one before,
 // which its daemon says again when it connects.
 func (s *Service) hasShownLife(a store.AgentWorktree) bool {
