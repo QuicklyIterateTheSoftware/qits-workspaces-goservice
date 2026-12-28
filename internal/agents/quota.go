@@ -16,8 +16,10 @@ import (
 // The usage limits of the providers (qits-5705). The status line of an agent's harness is told how much of its
 // provider's limits is used, and reports it here. Nobody asks a provider for it.
 //
-// When a report comes says little: an idle session repeats for hours what it was told last. Within one window the
-// use only grows, so there the higher value is the newer one (nextQuota).
+// When a report comes says little: an idle session repeats for hours what it was told last. So a report says how long
+// ago its session first saw each value, and the value that was seen last counts, also a lower one: a provider gives
+// quota back within a window. A CLI from before does not say it; of its values the higher one counts within one
+// window (nextQuota).
 
 const (
 	// quotaKept is how long provider_quota_history keeps a row.
@@ -27,6 +29,10 @@ const (
 	// quotaAhead is how much later than a whole window from now a reset may be. One beyond that is no reset
 	// time, and would keep every true value out.
 	quotaAhead = time.Hour
+	// quotaClose is how far apart two values have to be seen for their order to be known: a report takes a moment.
+	quotaClose = 5 * time.Second
+	// quotaOldest bounds the age that a report says: the longest window, and a day.
+	quotaOldest = 8 * 24 * time.Hour
 	// usedUp is the used share, in percent, from which on a stop is taken for the limit's. A status line reports
 	// once a minute at most, so the last share may be a little lower.
 	usedUp         = 99
@@ -77,15 +83,47 @@ func quotaEnd(resetsAt *time.Time, reportedAt time.Time, window string) time.Tim
 	return reportedAt.Add(quotaWindow(window))
 }
 
-// nextQuota is what a limit is after the report r, stored being what it was. write is false when r changes nothing.
-func nextQuota(stored, r store.ProviderQuota) (next store.ProviderQuota, write bool) {
-	now := r.ReportedAt
-	if r.ResetsAt != nil && !r.ResetsAt.After(now) {
+// quotaValue is a limit as a report says it, seen by its session at ReportedAt.
+type quotaValue struct {
+	store.ProviderQuota
+	// timed: the report says when its session saw the value. Else ReportedAt is when the report came.
+	timed bool
+}
+
+// nextQuota is what a limit is after the report r at now, stored being what it was. write is false when r changes
+// nothing.
+func nextQuota(stored store.ProviderQuota, r quotaValue, now time.Time) (next store.ProviderQuota, write bool) {
+	if !now.Before(quotaEnd(r.ResetsAt, r.ReportedAt, r.QuotaWindow)) {
 		return stored, false // of a window that is over
 	}
 	if !now.Before(quotaEnd(stored.ResetsAt, stored.ReportedAt, stored.QuotaWindow)) {
-		return r, true
+		return r.ProviderQuota, true
 	}
+	if !r.timed {
+		return higherQuota(stored, r.ProviderQuota, true)
+	}
+	switch later := r.ReportedAt.Sub(stored.ReportedAt); {
+	case later > quotaClose:
+		if r.ResetsAt == nil && r.UsedPercent > 0 {
+			r.ResetsAt = stored.ResetsAt
+		}
+		return r.ProviderQuota, true
+	case later < -quotaClose:
+		if stored.ResetsAt == nil && r.ResetsAt != nil && r.UsedPercent <= stored.UsedPercent {
+			stored.ResetsAt = r.ResetsAt
+			return stored, true
+		}
+		return stored, false
+	case later < 0:
+		r.ReportedAt = stored.ReportedAt // what is stored gets no older
+		return higherQuota(stored, r.ProviderQuota, false)
+	}
+	return higherQuota(stored, r.ProviderQuota, true)
+}
+
+// higherQuota is nextQuota where nobody knows which value was seen last: a later reset is a new window, and within one
+// the higher value stays. takesBack: r is not older, so that the session of the stored value may lower it.
+func higherQuota(stored, r store.ProviderQuota, takesBack bool) (next store.ProviderQuota, write bool) {
 	switch {
 	case r.ResetsAt == nil:
 	case stored.ResetsAt == nil:
@@ -103,7 +141,7 @@ func nextQuota(stored, r store.ProviderQuota) (next store.ProviderQuota, write b
 			r.ResetsAt = stored.ResetsAt
 		}
 		return r, true
-	case r.SessionID == stored.SessionID: // the provider gave quota back
+	case takesBack && r.SessionID == stored.SessionID: // the provider gave quota back
 		return r, true
 	case stored.ResetsAt == nil && r.ResetsAt != nil:
 		stored.ResetsAt = r.ResetsAt
@@ -121,7 +159,8 @@ func quotaMoved(was store.ProviderQuotaHistory, now store.ProviderQuota) bool {
 }
 
 // writeQuota keeps one reported limit, unless a newer value is there.
-func writeQuota(ctx context.Context, q *store.Queries, r store.ProviderQuota) error {
+func writeQuota(ctx context.Context, q *store.Queries, value quotaValue, now time.Time) error {
+	r := value.ProviderQuota
 	key := store.LockProviderQuotaParams{Harness: r.Harness, QuotaGroup: r.QuotaGroup, QuotaWindow: r.QuotaWindow}
 	first, err := q.InsertProviderQuota(ctx, store.InsertProviderQuotaParams(r))
 	if err != nil {
@@ -132,7 +171,7 @@ func writeQuota(ctx context.Context, q *store.Queries, r store.ProviderQuota) er
 		if err != nil {
 			return err
 		}
-		next, write := nextQuota(stored, r)
+		next, write := nextQuota(stored, value, now)
 		if !write {
 			return nil
 		}
@@ -155,14 +194,19 @@ func writeQuota(ctx context.Context, q *store.Queries, r store.ProviderQuota) er
 }
 
 // reportedLimit is a limit as it is stored, ok = false for one this service does not know.
-func reportedLimit(a store.AgentWorktree, sessionID string, l apigen.ReportedLimit, now time.Time) (r store.ProviderQuota, ok bool) {
+func reportedLimit(a store.AgentWorktree, sessionID string, l apigen.ReportedLimit, now time.Time) (r quotaValue, ok bool) {
 	group, length := strings.TrimSpace(deref(l.Group)), quotaWindow(l.Window)
 	if length == 0 || !knownQuotaGroup(a.Harness, group) || (l.ResetsAt != nil && l.ResetsAt.After(now.Add(length+quotaAhead))) {
 		return r, false
 	}
-	return store.ProviderQuota{Harness: a.Harness, QuotaGroup: group, QuotaWindow: l.Window,
+	seen := now
+	if l.AgeSeconds != nil {
+		age := min(max(*l.AgeSeconds, 0), quotaOldest.Seconds())
+		seen = now.Add(-time.Duration(age * float64(time.Second))).Truncate(time.Microsecond)
+	}
+	return quotaValue{store.ProviderQuota{Harness: a.Harness, QuotaGroup: group, QuotaWindow: l.Window,
 		UsedPercent: math.Round(min(max(l.UsedPercent, 0), 100)*100) / 100, ResetsAt: micros(l.ResetsAt),
-		ReportedAt: now, SessionID: sessionID, AgentID: a.ID}, true
+		ReportedAt: seen, SessionID: sessionID, AgentID: a.ID}, l.AgeSeconds != nil}, true
 }
 
 // ReportQuota keeps what the harness of the agent with this token was told of its provider's limits.
@@ -181,14 +225,14 @@ func (s *Service) ReportQuota(ctx context.Context, subject string, report apigen
 }
 
 func (s *Service) writeQuotas(ctx context.Context, a store.AgentWorktree, sessionID string, limits []apigen.ReportedLimit, now time.Time) error {
-	var known []store.ProviderQuota
+	var known []quotaValue
 	for _, l := range limits {
 		if r, ok := reportedLimit(a, sessionID, l, now); ok {
 			known = append(known, r)
 		}
 	}
 	// In one order, as several agents report at once.
-	slices.SortStableFunc(known, func(x, y store.ProviderQuota) int {
+	slices.SortStableFunc(known, func(x, y quotaValue) int {
 		return cmp.Or(cmp.Compare(x.QuotaGroup, y.QuotaGroup), cmp.Compare(x.QuotaWindow, y.QuotaWindow))
 	})
 	if len(known) == 0 {
@@ -196,7 +240,7 @@ func (s *Service) writeQuotas(ctx context.Context, a store.AgentWorktree, sessio
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
 		for _, r := range known {
-			if err := writeQuota(ctx, q, r); err != nil {
+			if err := writeQuota(ctx, q, r, now); err != nil {
 				return err
 			}
 		}

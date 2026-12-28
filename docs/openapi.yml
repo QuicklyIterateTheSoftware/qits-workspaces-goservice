@@ -2655,6 +2655,12 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Null when the harness does not say it, as of a limit that nobody uses."
+        ageSeconds:
+          type: [number, "null"]
+          format: double
+          description: "How long before this report the session first saw this value: an idle session repeats an old one.
+            It is an age, so that the clocks of two nodes need not agree. The value that was seen last counts, also a lower
+            one. Without it the higher value counts within one window."
     Quotas:
       type: object
       required: [quotas, harnesses]
@@ -2691,6 +2697,7 @@ components:
         reportedAt:
           type: string
           format: date-time
+          description: "When a session first saw the value, or when it was reported where the report did not say that."
     HarnessQuotaGroup:
       type: object
       required: [harness, group]

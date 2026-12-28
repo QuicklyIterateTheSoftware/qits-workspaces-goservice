@@ -2805,6 +2805,10 @@ type ReportedLimit struct {
 	UsedPercent float64 `json:"usedPercent"`
 	// Null when the harness does not say it, as of a limit that nobody uses.
 	ResetsAt *time.Time `json:"resetsAt"`
+	// How long before this report the session first saw this value: an idle session repeats an
+	// old one. It is an age, so that the clocks of two nodes need not agree. The value that was
+	// seen last counts, also a lower one. Without it the higher value counts within one window.
+	AgeSeconds *float64 `json:"ageSeconds"`
 }
 
 // Quotas is the document's schema.
@@ -2825,7 +2829,9 @@ type ProviderQuota struct {
 	// reportedAt where that is null, nothing is known to be used.
 	UsedPercent float64    `json:"usedPercent"`
 	ResetsAt    *time.Time `json:"resetsAt"`
-	ReportedAt  time.Time  `json:"reportedAt"`
+	// When a session first saw the value, or when it was reported where the report did not say
+	// that.
+	ReportedAt time.Time `json:"reportedAt"`
 }
 
 // HarnessQuotaGroup is the document's schema.

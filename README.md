@@ -723,9 +723,16 @@ account. `GET /workspaces/api/quotas` has the newest value of each limit, and fo
 its workers use; `GET /workspaces/api/quotas/history?harness=…&since=…` how they moved (`provider_quota_history`, a row
 for each whole point, kept for 90 days).
 
-An idle session repeats an old value for hours, so the time of a report says little. Within one window the higher value
-is the newer one, unless the same session takes its own back; a later reset is a new window (`nextQuota`,
-`internal/agents/quota.go`). An unknown window or group is left out.
+An idle session repeats an old value for hours, so the time of a report says little. Which value stays (`nextQuota`,
+`internal/agents/quota.go`):
+
+- A report says how long ago its session first saw each value (`ageSeconds`; an age, as clocks of nodes differ). The one
+  that was seen last stays, also a lower one of another session: a provider can give quota back within a window.
+  `reportedAt` is then that time.
+- Two values less than 5 seconds apart, and those of a CLI that says no age: a later reset is a new window, and within
+  one window the higher value stays, unless the same session takes its own back.
+- A stop at a limit counts as 100 % seen at that moment, so a value from before does not undo it.
+- A value whose window is over changes nothing. An unknown window or group is left out.
 
 ## Workers (qits-5421)
 
