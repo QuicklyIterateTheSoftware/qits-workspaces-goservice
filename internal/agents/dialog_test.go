@@ -69,6 +69,8 @@ func TestADialogThatStaysOpenNeedsAttention(t *testing.T) {
 	k.wantAttention("after a replacement", open)
 	k.frame("Stop", k.now(), since)
 	k.wantAttention("after the replay", open)
+	k.later(10 * time.Minute)
+	k.wantAttention("long after the replay", open)
 
 	// The dialog ends: the daemon sends its last frame again, and the time behind the dialog is no alarm.
 	k.frame("Stop", k.now(), nil)
@@ -90,9 +92,13 @@ func TestTheNoticeOfADialogThatEndedIsNoDialog(t *testing.T) {
 	k.frame("dialog", k.now(), since)
 	k.later(6 * time.Minute)
 	k.wantAttention("open", "DIALOG_OPEN")
+	k.h.set(func(h *harness) { h.state, h.reason = "HELD", "DRAFT" })
 	k.frame("dialog", k.now(), nil)
 	k.deliver("more")
 	k.wantAttention("ended", "")
+	k.wantTicket(true, unheardLabel) // on the message, and not on a person
+	k.h.set(func(h *harness) { h.state = "" })
+	k.pass()
 	k.wantSaid("more")
 	k.later(6 * time.Minute)
 	k.wantAttention("long ended", "")
