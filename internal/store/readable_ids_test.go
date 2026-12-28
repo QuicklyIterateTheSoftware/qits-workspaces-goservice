@@ -34,10 +34,10 @@ func migrationsUntil(t *testing.T, name string) fs.FS {
 	return out
 }
 
-// laterColumns puts V0046 and V0048 before the migrations that a test is about: the queries of this version read its columns.
+// laterColumns puts migrations before those that a test is about: the queries of this version read their columns.
 func laterColumns(t *testing.T, pool *db.Pool) {
 	t.Helper()
-	for _, file := range []string{"V0046__provider_quota.sql", "V0048__adhoc_removal.sql"} {
+	for _, file := range []string{"V0046__provider_quota.sql", "V0048__adhoc_removal.sql", "V0049__adhoc_number.sql"} {
 		raw, err := fs.ReadFile(migrations.FS, file)
 		must(t, "read", err)
 		_, err = pool.Exec(context.Background(), string(raw))

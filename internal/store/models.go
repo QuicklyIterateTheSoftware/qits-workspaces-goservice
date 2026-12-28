@@ -208,6 +208,7 @@ type AgentWorktree struct {
 	UsageLimitWindow         *string
 	UsageLimitCommand        *string
 	UsageLimitOver           *time.Time
+	AdhocNumber              *int32
 }
 
 type BranchDeliveryNotice struct {

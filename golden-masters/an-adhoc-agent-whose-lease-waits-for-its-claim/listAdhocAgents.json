@@ -36,6 +36,7 @@
       "slot": "QUEUED",
       "kind": "ADHOC",
       "name": "fox",
+      "displayName": "Ad hoc 1",
       "projectSlug": "contract-qits",
       "adhoc": true,
       "leader": "contract-caller",

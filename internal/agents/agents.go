@@ -442,6 +442,12 @@ func uniqueViolation(err error) bool {
 	return asPg(err, &pg) && pg.Code == "23505"
 }
 
+// violates: err is the violation of that constraint or unique index.
+func violates(err error, constraint string) bool {
+	var pg *pgconn.PgError
+	return asPg(err, &pg) && pg.ConstraintName == constraint
+}
+
 func ptr[T any](v T) *T { return &v }
 
 func deref(s *string) string {

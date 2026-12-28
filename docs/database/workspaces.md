@@ -122,6 +122,7 @@ erDiagram
   %% agent_worktree: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentWorktree (service)
   agent_worktree {
     uuid id PK "not null"
+    integer adhoc_number
     boolean admin_agent "not null"
     text agent_name
     text attention_code
