@@ -1002,6 +1002,9 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 14 routes)
   written only for an agent of the workspace whose socket it came on, only when its offset is the
   size held (else a `TranscriptResync`), and only at an address in the grammar. No link is
   followed. Writes run on one goroutine in arrival order, behind a bounded queue.
+- **A daemon asks for the size held before it sends** (qits-5659), with an empty chunk at the offset 2^63-1: it is
+  answered as every chunk at a wrong offset. `testdata/transcript-host.json` states the answers and is the same file
+  in qits-workspace-godaemon: change it, and what it states, only in both.
 - **Platform tokens are masked** (qits-4720, `internal/redact`): every `qits_tok_` token in a chunk
   is stored as `qits_tok_` and 43 `*`, the same length, so the daemon's offsets still hold; one the
   daemon cut across two chunks is masked on both sides by `Append`. What was stored before is

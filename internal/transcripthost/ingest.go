@@ -99,7 +99,8 @@ func (i *Ingest) Run(ctx context.Context) {
 }
 
 // Accept appends a chunk for an agent of the workspace, and sends the daemon a resync when the
-// chunk's offset is not the size held. It answers the resync it sent, if any.
+// chunk's offset is not the size held. It answers the resync it sent, if any. The daemon relies on that:
+// before it sends data, it asks for the size with an empty chunk at an offset no file ends at (qits-5659).
 func (i *Ingest) Accept(ctx context.Context, workspaceID int64, c daemonproto.TranscriptChunk) *daemonproto.TranscriptResync {
 	agent, ok := i.agentOf(ctx, workspaceID, c)
 	if !ok {
@@ -134,8 +135,11 @@ func (i *Ingest) Accept(ctx context.Context, workspaceID int64, c daemonproto.Tr
 		}
 		return nil
 	}
-	i.log().Debug("a transcript chunk does not start where the store ends; resyncing", "workspace", workspaceID,
-		"agent", agent.ID, "session", session, "file", file, "offset", c.Offset, "held", appended.Size)
+	// An empty chunk is a daemon's question for the size held, not a mistake (qits-5659).
+	if c.Data != "" {
+		i.log().Debug("a transcript chunk does not start where the store ends; resyncing", "workspace", workspaceID,
+			"agent", agent.ID, "session", session, "file", file, "offset", c.Offset, "held", appended.Size)
+	}
 	resync := daemonproto.TranscriptResync{SessionID: c.SessionID, File: c.File, Size: appended.Size}
 	if i.Daemons != nil {
 		if err := i.Daemons.Send(ctx, workspaceID, resync); err != nil {
