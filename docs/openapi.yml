@@ -141,7 +141,8 @@ components:
         messageUnheard:
           type: boolean
           description: "True while a message for the agent was not heard yet, also while it works or is
-            stopped; `waitingOn` names the message only once the agent waits. Left out otherwise."
+            stopped; `waitingOn` names the message only once the agent waits, or for an ad-hoc agent once it
+            was typed and not heard for a while. Left out otherwise."
         messageHeldReason:
           type: string
           description: "Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT,

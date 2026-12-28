@@ -106,7 +106,8 @@ type AgentDto struct {
 	WaitingOn      *string             `json:"waitingOn"`
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
-	// `waitingOn` names the message only once the agent waits. Left out otherwise.
+	// `waitingOn` names the message only once the agent waits, or for an ad-hoc agent once it was
+	// typed and not heard for a while. Left out otherwise.
 	MessageUnheard *bool `json:"messageUnheard,omitempty"`
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
@@ -188,7 +189,8 @@ type AdhocAgentDto struct {
 	WaitingOn      *string             `json:"waitingOn"`
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
-	// `waitingOn` names the message only once the agent waits. Left out otherwise.
+	// `waitingOn` names the message only once the agent waits, or for an ad-hoc agent once it was
+	// typed and not heard for a while. Left out otherwise.
 	MessageUnheard *bool `json:"messageUnheard,omitempty"`
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
@@ -1893,7 +1895,8 @@ type RenewedToken struct {
 	WaitingOn      *string             `json:"waitingOn"`
 	WaitingOnSince *time.Time          `json:"waitingOnSince"`
 	// True while a message for the agent was not heard yet, also while it works or is stopped;
-	// `waitingOn` names the message only once the agent waits. Left out otherwise.
+	// `waitingOn` names the message only once the agent waits, or for an ad-hoc agent once it was
+	// typed and not heard for a while. Left out otherwise.
 	MessageUnheard *bool `json:"messageUnheard,omitempty"`
 	// Why its daemon holds that message, as it last answered: STARTING, DIALOG, DRAFT, LINE_BUSY,
 	// WORKING, MENU or BACKGROUND_WORK; a newer daemon may answer others. Left out when the
