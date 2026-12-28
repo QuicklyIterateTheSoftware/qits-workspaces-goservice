@@ -213,6 +213,7 @@ type Service struct {
 	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
+	lastStandingSkip       map[int64]string
 	requeued               map[uuid.UUID]backoff
 	agentConfigHeldUntil   time.Time // standingInitialPrompt
 	slotStarts             map[int64]backoff
@@ -326,6 +327,7 @@ func New(s *Service) *Service {
 	s.labelled = map[uuid.UUID]string{}
 	s.unheardRaised = map[uuid.UUID]uuid.UUID{}
 	s.lastSkip = map[uuid.UUID]string{}
+	s.lastStandingSkip = map[int64]string{}
 	s.requeued = map[uuid.UUID]backoff{}
 	s.slotStarts = map[int64]backoff{}
 	s.stoppedSlotSince = map[int64]time.Time{}

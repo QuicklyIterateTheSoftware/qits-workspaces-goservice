@@ -336,21 +336,102 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 		t.Fatalf("synced gitRefs = %v, want %v", got, wantAfter)
 	}
 
-	// Retire undeclared agent: REMOVED, slot stopped, IDP token deleted.
+	// Retire undeclared agent: REMOVED, harness yielded, IDP token deleted, clean slot checked with whole=true and discarded.
 	tokID := *sa.CommissionedTokenID
+	e.daemon.forget()
 	sp.mu.Lock()
 	sp.projects[0].StandingAgents = nil
 	sp.mu.Unlock()
 	e.svc.ReconcileStandingAgents(ctx)
+	e.idle()
 	sa, _ = e.q.GetAgent(ctx, sa.ID)
 	if sa.State != apigen.AgentStateRemoved.String() {
 		t.Fatalf("expected REMOVED after retirement, got %s", sa.State)
 	}
-	if !slices.Contains(e.life.stops, slot.ID) {
-		t.Fatalf("expected dedicated slot %d to be stopped on retirement", slot.ID)
+	if len(e.daemon.callsTo(http.MethodPost, sa.ID.String()+"/yield")) == 0 {
+		t.Fatalf("expected retired standing agent's harness to be yielded")
+	}
+	checks := e.daemon.callsTo(http.MethodGet, sa.ID.String()+"/cleanup-check")
+	if len(checks) == 0 || checks[0].query != "whole=true" {
+		t.Fatalf("expected whole=true cleanup check on retirement, got %+v", checks)
+	}
+	var discards []int64
+	var announced []string
+	e.life.read(func(f *fakeLife) { discards, announced = append([]int64(nil), f.discards...), append([]string(nil), f.removed...) })
+	if !slices.Contains(discards, slot.ID) {
+		t.Fatalf("expected clean dedicated slot %d to be discarded on retirement, got %v", slot.ID, discards)
+	}
+	if !slices.Contains(announced, fmt.Sprintf("%d:%s", slot.ID, lifecycle.RemovedNoAgentLeft)) {
+		t.Fatalf("expected WorkspaceRemoved announcement for slot %d, got %v", slot.ID, announced)
 	}
 	if !slices.Contains(e.tokens.deletedIDs(), tokID) {
 		t.Fatalf("expected token %s to be deleted on retirement", tokID)
+	}
+}
+
+// A newly declared standing agent never receives a removed standing agent's workspace (qits-5680).
+func TestNewlyDeclaredStandingAgentNeverReusesRetiredSlot(t *testing.T) {
+	sp := &standingProjects{
+		fakeProjects: newProjects(),
+		projects: []agents.ProjectDecl{{
+			Slug: "qits",
+			Name: "Qits",
+			StandingAgents: []agents.StandingAgentDecl{{
+				Name:        "developer",
+				Description: "Standing dev",
+			}},
+		}},
+		repos: map[string][]lifecycle.Repository{
+			"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
+		},
+	}
+	e := newEnvWith(t, func(s *agents.Service) {
+		s.Projects = sp
+		s.AgentConfigs = fakeAgentConfigs{prompt: "init"}
+	})
+	ctx := context.Background()
+	e.svc.ReconcileStandingAgents(ctx)
+	e.pass()
+
+	active, err := e.q.ListActiveStandingAgents(ctx)
+	if err != nil || len(active) != 1 || active[0].WorkspaceID == nil {
+		t.Fatalf("expected 1 placed standing agent, got %+v (%v)", active, err)
+	}
+	dev := active[0]
+	oldSlot := *dev.WorkspaceID
+	e.up(oldSlot)
+	e.pass()
+
+	// Stop the workspace (daemon disconnected) before retiring developer so oldSlot stays ACTIVE/STOPPED.
+	e.daemon.setLive(oldSlot, false)
+	e.setWorkspace(oldSlot, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String() })
+
+	sp.mu.Lock()
+	sp.projects[0].StandingAgents = nil
+	sp.mu.Unlock()
+	e.svc.ReconcileStandingAgents(ctx)
+	e.pass()
+
+	if w := e.workspace(oldSlot); w.Status != apigen.WorkspaceStatusActive.String() {
+		t.Fatalf("stopped retired slot %d should stay ACTIVE unchecked, got %s", oldSlot, w.Status)
+	}
+
+	// Declare a new standing agent (and also verify re-declaring the same name gets a fresh slot).
+	sp.mu.Lock()
+	sp.projects[0].StandingAgents = []agents.StandingAgentDecl{{Name: "reviewer", Description: "New standing agent"}}
+	sp.mu.Unlock()
+	e.svc.ReconcileStandingAgents(ctx)
+	e.pass()
+
+	active, err = e.q.ListActiveStandingAgents(ctx)
+	if err != nil || len(active) != 1 || active[0].WorkspaceID == nil {
+		t.Fatalf("expected 1 new standing agent, got %+v (%v)", active, err)
+	}
+	if *active[0].WorkspaceID == oldSlot {
+		t.Fatalf("new standing agent %s reused retired standing slot %d", active[0].ID, oldSlot)
+	}
+	if w := e.workspace(*active[0].WorkspaceID); !w.Standing {
+		t.Fatalf("new standing agent placed in non-standing slot %d", w.ID)
 	}
 }
 

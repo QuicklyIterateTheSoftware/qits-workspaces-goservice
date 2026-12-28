@@ -137,6 +137,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.cleanUp(ctx)
 	s.releaseStoppedSlots(ctx)
 	s.removeEmptyWorkspaces(ctx)
+	s.cleanUpRetiredStanding(ctx)
 	s.ReevaluateAll(ctx)
 }
 
@@ -268,9 +269,21 @@ func (s *Service) placeQueued(ctx context.Context) {
 					return nil
 				}
 			} else if isStanding(row) {
-				for _, o := range live {
-					if o.ID != row.ID && !(isWorker(row) && isWorker(o)) { // workerSlotFor names the workspace, shared or not
-						return nil
+				if isWorker(row) {
+					for _, o := range live {
+						if o.ID != row.ID && !isWorker(o) { // workerSlotFor names the workspace, shared or not
+							return nil
+						}
+					}
+				} else {
+					all, err := q.ListAgentsByWorkspace(ctx, chosen)
+					if err != nil {
+						return err
+					}
+					for _, o := range all {
+						if o.ID != row.ID {
+							return nil
+						}
 					}
 				}
 			} else if !allStopped(live) || holdsBranchOf(live, row) {

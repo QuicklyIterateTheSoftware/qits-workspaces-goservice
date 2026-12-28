@@ -349,8 +349,8 @@ func (s *Service) endsWith(ctx context.Context, a store.AgentWorktree) *bool {
 		return nil
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
-	if err != nil || w == nil || (w.Standing && !isWorker(a)) || w.ProjectAgents {
-		return nil // a worker's workspace is a standing slot that ends with it (qits-5421)
+	if err != nil || w == nil || w.ProjectAgents {
+		return nil
 	}
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
 	if err != nil || slices.ContainsFunc(live, func(o store.AgentWorktree) bool { return o.ID != a.ID && mayHoldWorktree(o, w.ID) }) {

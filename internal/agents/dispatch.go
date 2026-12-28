@@ -914,6 +914,12 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 		return Agent{}, err
 	}
 	if a.State == apigen.AgentStateRemoved.String() {
+		if isStanding(a) && !isWorker(a) && a.WorkspaceID != nil {
+			if err := s.discardStandingSlotOf(ctx, a, force, by); err != nil {
+				return Agent{}, err
+			}
+			return s.Get(ctx, id)
+		}
 		return s.view(ctx, a)
 	}
 	if isWorker(a) {
@@ -931,7 +937,58 @@ func (s *Service) Discard(ctx context.Context, id uuid.UUID, force bool, by stri
 	if err := s.discard(ctx, a, force, by); err != nil {
 		return Agent{}, err
 	}
+	if isStanding(a) && !isWorker(a) && force && a.WorkspaceID != nil {
+		if err := s.discardStandingSlotOf(ctx, a, true, by); err != nil {
+			return Agent{}, err
+		}
+	}
 	return s.Get(ctx, id)
+}
+
+// discardStandingSlotOf discards a removed standing agent's dedicated standing workspace when no
+// live agent remains there, checking for leftover work unless force is set (qits-5680).
+func (s *Service) discardStandingSlotOf(ctx context.Context, a store.AgentWorktree, force bool, by string) error {
+	if a.WorkspaceID == nil {
+		return nil
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || !w.Standing {
+		return err
+	}
+	worker, err := s.q.IsWorkerWorkspace(ctx, w.ID)
+	if err != nil || worker {
+		return err
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+	if err != nil || len(live) > 0 {
+		return err
+	}
+	if !force && mayHoldWorktree(a, w.ID) {
+		if _, err := s.mayDiscard(ctx, a, false); err != nil {
+			return err
+		}
+	}
+	if s.Lifecycle == nil {
+		return nil
+	}
+	result := removedStandingAgent
+	if force {
+		result = "Removed: its standing agent was discarded by force."
+	}
+	if err := s.Lifecycle.Discard(ctx, w.ID, result); err != nil {
+		if r, ok := lifecycle.AsRefusal(err); ok && r.Status == http.StatusNotFound {
+			return nil
+		}
+		return err
+	}
+	s.mu.Lock()
+	delete(s.lastStandingSkip, w.ID)
+	delete(s.lastSlotRemovalFailure, w.ID)
+	delete(s.inPlace, w.ID)
+	s.mu.Unlock()
+	s.Lifecycle.AnnounceRemoved(context.WithoutCancel(ctx), w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)
+	s.audit(a, "discarded workspace "+itoa(w.ID), by, a.RunState, a.RunState)
+	return nil
 }
 
 // discard is Discard past its checks of who may.
@@ -992,6 +1049,9 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 			case isWorker(a) && !answer.check.whole:
 				return answer, conflict(CodeUnreachable, "It is not known what the rest of the worker's workspace holds, which ends with it: "+
 					notWhole(answer)+". End it by force to remove it anyway.")
+			case isStanding(a) && !answer.check.whole:
+				return answer, conflict(CodeUnreachable, "It is not known what the rest of the standing agent's workspace holds, which ends with it: "+
+					notWholeOf(answer, "agent")+". Discard with force to remove it anyway.")
 			}
 		}
 		return answer, nil
@@ -1000,9 +1060,11 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 }
 
 // notWhole says why the answer to a check of the whole workspace, which found nothing left, does not tell of all of it.
-func notWhole(answer cleanupAnswer) string {
+func notWhole(answer cleanupAnswer) string { return notWholeOf(answer, "worker") }
+
+func notWholeOf(answer cleanupAnswer, kind string) string {
 	if answer.unknownAgent {
-		return "its daemon does not know the worker"
+		return "its daemon does not know the " + kind
 	}
 	if answer.check.cut {
 		return "its daemon found too much to read all of it"

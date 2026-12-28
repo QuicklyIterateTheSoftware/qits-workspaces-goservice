@@ -185,6 +185,21 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	if tokens, err := q.LiveWorkspaceTokenIDs(ctx); err != nil || len(tokens) != 0 {
 		t.Fatalf("a STOPPED row with no lease holds no token for a container: %v %v", tokens, err)
 	}
+
+	// SetWorkspaceRuntimeError updates ACTIVE STOPPED/FAILED rows and leaves RUNNING/ABANDONED rows alone.
+	if n, err := q.SetWorkspaceRuntimeError(ctx, store.SetWorkspaceRuntimeErrorParams{ID: w.ID, RuntimeError: "leftover work"}); err != nil || n != 1 {
+		t.Fatalf("set runtime error on STOPPED: %d %v", n, err)
+	}
+	if got, _ = q.GetWorkspace(ctx, w.ID); got.RuntimeError == nil || *got.RuntimeError != "leftover work" {
+		t.Fatalf("runtime error not persisted: %+v", got)
+	}
+	got.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
+	if _, err := q.UpdateWorkspace(ctx, fullUpdate(got)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := q.SetWorkspaceRuntimeError(ctx, store.SetWorkspaceRuntimeErrorParams{ID: w.ID, RuntimeError: "ignored"}); err != nil || n != 0 {
+		t.Fatalf("set runtime error on RUNNING should affect 0 rows: %d %v", n, err)
+	}
 }
 
 // The timeline reads back in time order, and goes with a deleted workspace.

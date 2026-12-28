@@ -1599,6 +1599,26 @@ func (q *Queries) SetWorkspaceHost(ctx context.Context, arg SetWorkspaceHostPara
 	return result.RowsAffected(), nil
 }
 
+const setWorkspaceRuntimeError = `-- name: SetWorkspaceRuntimeError :execrows
+update workspace set runtime_error = $1::text
+where id = $2 and status = 'ACTIVE' and runtime_status in ('STOPPED', 'FAILED')
+`
+
+type SetWorkspaceRuntimeErrorParams struct {
+	RuntimeError string
+	ID           int64
+}
+
+// Records a runtime note on an ACTIVE workspace that is not running (e.g., why a retired standing
+// workspace could not be discarded automatically; qits-5680). Answers 0 or 1.
+func (q *Queries) SetWorkspaceRuntimeError(ctx context.Context, arg SetWorkspaceRuntimeErrorParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setWorkspaceRuntimeError, arg.RuntimeError, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const stopLeaseless = `-- name: StopLeaseless :execrows
 update workspace set runtime_status = 'STOPPED', runtime_error = $1, queued_at = null,
   recreate_requested_at = null, recreate_requested_by = null
