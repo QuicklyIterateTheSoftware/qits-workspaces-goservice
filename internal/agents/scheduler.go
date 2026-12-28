@@ -127,6 +127,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.endSessions(ctx)
 	s.sendGoals(ctx)
 	s.driveRunning(ctx)
+	s.noteAgyTurns(ctx)
 	s.nameSessions(ctx)
 	s.reportUnheard(ctx)
 	s.sweepAdhoc(ctx)

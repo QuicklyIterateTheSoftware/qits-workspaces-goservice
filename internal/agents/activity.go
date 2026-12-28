@@ -60,6 +60,8 @@ type activityEntry struct {
 
 type agentEntry struct {
 	activityEntry
+	command        string // the harness that said it
+	saidAt         int64  // when, by its daemon's clock; 0 when that is not told
 	backgroundWork bool
 	awaitingInput  *bool
 	dialog         bool      // a dialog is open: its last frame says since when, or is the notice of one
@@ -91,8 +93,8 @@ func (a *activity) expired(e activityEntry, now time.Time) bool {
 }
 
 // record keeps a frame's state and tells whether the row's rollup flipped. dialogSince is
-// daemonproto.AgentActivity's, zero for none.
-func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool, dialogSince time.Time) bool {
+// daemonproto.AgentActivity's, zero for none; saidAt is its At.
+func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool, dialogSince time.Time, saidAt int64) bool {
 	now := a.now()
 	if state == apigen.AgentActivityStateEnded.String() {
 		dialogSince = time.Time{} // it went with the harness
@@ -120,11 +122,20 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 			}
 			says := last.saysDialogs || !dialogSince.IsZero()
 			dialog := !dialogSince.IsZero() || (!says && isDialog(state, hook, awaitingInput))
-			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
+			a.byAgent[agent] = agentEntry{activityEntry: e, command: commandID, saidAt: saidAt, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
 				dialog: dialog, dialogSince: dialogSince, saysDialogs: says, idleAt: idleAt, freeAt: freeAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
+}
+
+// isOutdated: the frame is the last word of a harness before the one that the agent's state is of. A daemon keeps
+// that of one that crashed, and on a new connection says it again in any order with the present one's.
+func (a *activity) isOutdated(rowID int64, commandID, agentID string, saidAt int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	last, ok := a.byAgent[key{rowID, agentID}]
+	return ok && last.command != commandID && saidAt > 0 && saidAt < last.saidAt
 }
 
 // drop forgets a row's entries: its daemon went.
