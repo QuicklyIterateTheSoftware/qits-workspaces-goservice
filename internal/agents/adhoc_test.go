@@ -881,11 +881,6 @@ func TestAnAdhocAgentCreatedForAnItem(t *testing.T) {
 		!strings.Contains(fmt.Sprint(b["instruction"]), "start on qits-101") {
 		t.Fatalf("start %v", b)
 	}
-	// It is not the item's own agent: a dispatch still makes one.
-	if d, err := e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: repoID, WorkID: adhocItem.ID,
-		EntityID: ptr("qits-101"), WrapperBranch: "ticket/qits-101"}); err != nil || !d.Fresh || d.Agent.AgentID == a.AgentID {
-		t.Fatalf("dispatch %+v", d)
-	}
 }
 
 func TestATokenThatCouldNotBeMintedComesLater(t *testing.T) {

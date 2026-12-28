@@ -80,10 +80,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 29 {
-		t.Fatalf("%d built routes, want 29", n)
+	if n != 32 {
+		t.Fatalf("%d built routes, want 32", n)
 	}
-	if len(built) != 29 {
+	if len(built) != 32 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }

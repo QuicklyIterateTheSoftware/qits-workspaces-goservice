@@ -105,7 +105,7 @@ func newFront(t *testing.T) *front {
 func (p *front) prepare(r *http.Request) {
 	bearer := p.consumer
 	switch path := r.URL.Path; {
-	case strings.HasPrefix(path, "/workspaces/api/project-agent/waits"), path == "/workspaces/api/agents/me":
+	case strings.HasPrefix(path, "/workspaces/api/project-agent/waits"), path == "/workspaces/api/agents/me", path == "/workspaces/api/agents/me/quota":
 		// getMe answers for the caller's own credential: the standing agent's token, as the
 		// golden master's Authorization param gives it.
 		bearer = p.projectAgent

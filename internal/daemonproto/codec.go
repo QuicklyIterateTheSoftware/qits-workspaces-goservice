@@ -92,6 +92,21 @@ func Encode(m Message) ([]byte, error) {
 		if m.DialogSince != nil {
 			w.num("dialogSince", *m.DialogSince)
 		}
+		if l := m.UsageLimit; l != nil {
+			in := &writer{b: []byte{'{'}}
+			in.num("since", l.Since)
+			if l.ResetsAt != nil {
+				in.num("resetsAt", *l.ResetsAt)
+			}
+			if l.Window != nil {
+				in.str("window", l.Window)
+			}
+			w.key("usageLimit")
+			w.b = append(append(w.b, in.b...), '}')
+		}
+		if m.StoppedOnError != nil {
+			w.boolean("stoppedOnError", *m.StoppedOnError)
+		}
 	case AgentBranchPushed:
 		w.str("agentId", m.AgentID)
 		w.str("repository", m.Repository)
@@ -257,6 +272,7 @@ func Decode(data []byte) (Message, error) {
 			ExitCode: f.intObj("exitCode"), Message: f.str("message"),
 			AwaitingInput: f.boolObj("awaitingInput"), AgentID: f.str("agentId"),
 			BackgroundWork: f.boolObj("backgroundWork"), DialogSince: f.longObj("dialogSince"),
+			UsageLimit: f.usageLimit("usageLimit"), StoppedOnError: f.boolObj("stoppedOnError"),
 		}, nil
 	case TypeAgentBranch:
 		return AgentBranchPushed{
@@ -444,6 +460,19 @@ func (f fields) longObj(key string) *int64 {
 	}
 	v := longOf(n)
 	return &v
+}
+
+// usageLimit is nil for anything but an object that says since when.
+func (f fields) usageLimit(key string) *UsageLimit {
+	raw, ok := f.raw(key)
+	if !ok {
+		return nil
+	}
+	var in fields
+	if json.Unmarshal(raw, &in) != nil || in.longVal("since") <= 0 {
+		return nil
+	}
+	return &UsageLimit{Since: in.longVal("since"), ResetsAt: in.longObj("resetsAt"), Window: in.str("window")}
 }
 
 func (f fields) requiredLong(key string) (int64, error) {

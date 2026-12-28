@@ -15,7 +15,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
-	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
 // V0045 drops the technical project ids (qits-5404). What the version before runs that this one does not, as it
@@ -176,6 +175,7 @@ func databaseInUse(t *testing.T, lost uuid.UUID) *db.Pool {
 	pool := testkit.EmptyDatabase(t)
 	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
 	must(t, "migrate to V0044", err)
+	quotaColumns(t, pool)
 	projectRows(t, pool, uuid.New(), "qits")
 	for _, sql := range oldRows {
 		var args []any
@@ -232,7 +232,7 @@ func TestTheProjectIDsAreDroppedAndNothingElse(t *testing.T) {
 	lost := uuid.New()
 	pool := databaseInUse(t, lost)
 	schema, rows := schemaOf(t, pool), rowsOf(t, pool)
-	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0046"), db.MigrateOptions{})
 	must(t, "migrate", err)
 	after := schemaOf(t, pool)
 
@@ -291,7 +291,7 @@ func TestTheProjectIDsStayWhileTheyAreNeeded(t *testing.T) {
 			must(t, "change", err)
 			const ids = `select concat_ws('|', id, project_id) from agent_worktree union all select concat_ws('|', id, desk_project_id, project_agent_project_id) from agent_wait order by 1`
 			schema, rows, uuids := schemaOf(t, pool), rowsOf(t, pool), lines(t, pool, ids)
-			_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+			_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0046"), db.MigrateOptions{})
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("migrated with %v, want %q", err, c.says)
 			}
@@ -329,7 +329,7 @@ func TestTheVersionBeforeRunsWithoutTheProjectIDs(t *testing.T) {
 		var a, b int64
 		must(t, sql, pool.QueryRow(ctx, sql).Scan(&a, &b))
 	}
-	_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0046"), db.MigrateOptions{})
 	must(t, "migrate", err)
 	projectRows(t, pool, uuid.New(), "ledger")
 
@@ -360,7 +360,7 @@ func TestDroppingTheProjectIDsGivesWay(t *testing.T) {
 	migrate := func(pool *db.Pool) chan error {
 		done := make(chan error, 1)
 		go func() {
-			_, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+			_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0046"), db.MigrateOptions{})
 			done <- err
 		}()
 		return done

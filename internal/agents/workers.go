@@ -230,7 +230,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		WorkingAt: w.WorkingAt, EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, HeldBecause: w.HeldBecause,
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
-		StartRefusal: a.StartRefusal, Node: nil, RuntimeStatus: nil, Connected: false, Activity: nil}
+		StartRefusal: a.StartRefusal, Node: nil, RuntimeStatus: nil, Connected: false, Activity: nil, WaitsForQuota: quotaWaitView(a)}
 	if w.EndedAt != nil {
 		return v, nil
 	}
@@ -256,7 +256,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 			}
 		}
 	}
-	if state, ok := s.activity.reportedOf(a); ok {
+	if state, ok := s.reportedOf(a); ok {
 		v.Activity = enum.Ptr(apigen.ParseAgentActivityState, &state)
 	}
 	return v, nil
@@ -513,6 +513,8 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		return s.holdWorker(ctx, w, "It waits for a workspace, to hear of its end there.")
 	case apigen.AgentRunStateRunning.String():
 		switch {
+		case waitsForQuota(a):
+			return s.holdWorker(ctx, w, "It waits for "+quotaLabel(a)+", and hands its items over after that.")
 		case a.WorkspaceID == nil || !s.daemonLive(*a.WorkspaceID):
 			return s.holdWorker(ctx, w, "Its workspace's daemon is not connected.")
 		case !s.isStarted(a.ID) && (w.ToldAt == nil || !idleAfter(a, *w.ToldAt, now)):

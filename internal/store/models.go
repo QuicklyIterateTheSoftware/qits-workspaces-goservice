@@ -200,6 +200,13 @@ type AgentWorktree struct {
 	EndSessionID             *string
 	EndSessionAskedAt        *time.Time
 	EndedSessionID           *string
+	QuotaModel               *string
+	QuotaModelAt             *time.Time
+	UsageLimitSince          *time.Time
+	UsageLimitUntil          *time.Time
+	UsageLimitWindow         *string
+	UsageLimitCommand        *string
+	UsageLimitOver           *time.Time
 }
 
 type BranchDeliveryNotice struct {
@@ -244,6 +251,28 @@ type ProjectMemoryVersion struct {
 	Content    []byte
 	ModifiedAt time.Time
 	KeptAt     time.Time
+}
+
+type ProviderQuota struct {
+	Harness     string
+	QuotaGroup  string
+	QuotaWindow string
+	UsedPercent float64
+	ResetsAt    *time.Time
+	ReportedAt  time.Time
+	SessionID   string
+	AgentID     uuid.UUID
+}
+
+type ProviderQuotaHistory struct {
+	ID          int64
+	Harness     string
+	QuotaGroup  string
+	QuotaWindow string
+	UsedPercent float64
+	ResetsAt    *time.Time
+	ReportedAt  time.Time
+	AgentID     uuid.UUID
 }
 
 type StandingAgentClaim struct {

@@ -276,7 +276,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 	for _, a := range rows {
 		var reported *string
 		if a.State != apigen.AgentStateRemoved.String() {
-			if st, ok := s.activity.reportedOf(a); ok {
+			if st, ok := s.reportedOf(a); ok {
 				reported = &st
 			}
 		}
@@ -300,7 +300,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt, Waits: waits[a.ID],
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
 			Phase: enum.Ptr(apigen.ParseAgentPhase, ph.phase), PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: enum.Of(apigen.ParseAgentSlot, slotOf(a, slot)),
-			WaitingOn: nil, WaitingOnSince: nil, Attention: nil,
+			WaitingOn: nil, WaitingOnSince: nil, Attention: nil, WaitsForQuota: quotaWaitView(a),
 		}
 		if slot != nil {
 			v.AgentConfigurationError = enum.Or(slot.AgentConfigurationError)

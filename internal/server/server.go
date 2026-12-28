@@ -150,6 +150,7 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		apigen.RegisterAdhocController(mux, agentsAPI, gate, failed, wire)
 		apigen.RegisterAgentDispatchController(mux, agentsAPI, gate, failed, wire)
 		apigen.RegisterWorkerController(mux, agentsAPI, gate, failed, wire)
+		apigen.RegisterQuotaController(mux, agentsAPI, gate, failed, wire)
 	}
 	if d.Reads != nil {
 		failed := calls.Failed(d.Reads.Log, "a read failed")

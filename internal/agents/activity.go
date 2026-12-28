@@ -280,6 +280,15 @@ func (a *activity) reportedOf(agent store.AgentWorktree) (string, bool) {
 	return e.state, true
 }
 
+// reportedOf is the activity's, but an agent that waits for quota never works.
+func (s *Service) reportedOf(a store.AgentWorktree) (string, bool) {
+	state, ok := s.activity.reportedOf(a)
+	if ok && waitsForQuota(a) && state == apigen.AgentActivityStateBusy.String() {
+		state = apigen.AgentActivityStateIdle.String()
+	}
+	return state, ok
+}
+
 // workOf is what the agent last said keeps it busy: a turn, or the background
 // work it left behind.
 func (a *activity) workOf(agent store.AgentWorktree) lifecycle.Work {

@@ -99,7 +99,7 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 	if r := blockedNoDesk(a, now, c); r != nil {
 		return r
 	}
-	if r := idleNoWait(a, open, now, c); r != nil {
+	if r := idleNoWait(a, open, now, c); r != nil && !waitsForQuota(a) {
 		return r
 	}
 	return overdue(open, now, c)
@@ -111,6 +111,9 @@ func (s *Service) attentionOf(a store.AgentWorktree, waits []store.AgentWait, ab
 	found := evaluateAttention(a, waits, absence, now, s.attentionConfig())
 	if a.State != apigen.AgentStateActive.String() || (found != nil && found.code == apigen.AttentionCodeTargetLoginAbsent.String()) {
 		return found
+	}
+	if waitsForQuota(a) {
+		return found // it hears nothing until the reset, and its menu is for nobody to answer
 	}
 	if d := s.openDialog(a, now); d != nil {
 		return d

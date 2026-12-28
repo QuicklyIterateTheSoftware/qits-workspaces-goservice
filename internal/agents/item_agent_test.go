@@ -82,7 +82,7 @@ func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
 }
 
 // qualifiedID is the qualified id qits-projects gives the work item. One for an item it does not know is left
-// out, and while it does not answer the item stays without one, unless one was given or other rows miss theirs.
+// out, and while it does not answer the item stays without one, unless one was given.
 func (s *Service) qualifiedID(ctx context.Context, workID string, given *string) (qualified *string, away bool, _ error) {
 	if s.Projects == nil {
 		return nil, false, nil
@@ -90,10 +90,7 @@ func (s *Service) qualifiedID(ctx context.Context, workID string, given *string)
 	item, found, err := s.Projects.WorkItem(ctx, workID)
 	if err != nil {
 		if given == nil {
-			// The item may have an agent that only its qualified id finds: not a second one for it.
-			if missing, unread := s.q.AreWorkIDsMissing(ctx); unread == nil && !missing {
-				return nil, true, nil
-			}
+			return nil, true, nil
 		}
 		return nil, false, err
 	}

@@ -311,6 +311,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			return
 		}
 	}
+	withTurn = withTurn && !waitsForQuota(fresh) // it hears it after the reset (wakeFromQuota)
 	var instruction *string
 	if withTurn {
 		instruction = fresh.PendingText
@@ -407,7 +408,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	s.mu.Unlock()
 	live, given := false, false // given: a harness was given the instruction
 	ended := false              // it answered with the session that was ended
+	var lostSession, newSession string
+	var written store.AgentWorktree
 	err = s.tx(ctx, func(q *store.Queries) error {
+		lostSession, newSession = "", ""
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || halted(row) {
 			return err
@@ -432,6 +436,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 				return err
 			}
 		}
+		if answer.launched {
+			if err := s.launchedAnew(ctx, q, &row, anew); err != nil {
+				return err
+			}
+		}
 		row.ProvisionFailures, row.ProvisionFailureCause, row.ProvisionFailureSlots = 0, nil, nil
 		given = withTurn && answer.launched
 		if message != nil && sameUUID(row.SaidID, message.SaidID) {
@@ -443,7 +452,15 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		if answer.commandID != nil {
 			row.CommandID = answer.commandID
 		}
-		if answer.sessionID != nil {
+		if !anew && !isAdhoc(row) && nonBlank(row.SessionID) != nil && answer.launched {
+			prev := *nonBlank(row.SessionID)
+			if answer.sessionID != nil && *answer.sessionID != prev {
+				lostSession, newSession = prev, *answer.sessionID
+			} else if answer.resumedKnown && !answer.resumed && answer.sessionID == nil {
+				lostSession, newSession = prev, ""
+			}
+		}
+		if answer.sessionID != nil || (answer.launched && answer.resumedKnown && !answer.resumed) {
 			row.SessionID = answer.sessionID
 		}
 		row.StartedWorkspaceID = &w.ID
@@ -454,6 +471,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		if given {
 			row.LastActivityAt = ptr(s.now())
 		}
+		written = row
 		live = true
 		return update(ctx, q, row)
 	})
@@ -468,6 +486,22 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if !live {
 		s.yieldLaunched(ctx, a, w)
 		return
+	}
+	if lostSession != "" {
+		s.log().Error("an agent lost its conversation",
+			"agent", written.ID,
+			"name", deref(written.AgentName),
+			"workspace", w.ID,
+			"harness", written.Harness,
+			"command", deref(written.CommandID),
+			"previousSession", lostSession,
+			"session", newSession,
+			"cause", "unresumed_launch")
+		what := "lost its conversation: started unresumed (was " + lostSession + ")"
+		if newSession != "" {
+			what = "lost its conversation: started unresumed (" + lostSession + " -> " + newSession + ")"
+		}
+		s.audit(written, what, "the platform", written.RunState, written.RunState)
 	}
 	s.bringWorktrees(ctx, a.ID, req.Projects) // for an item that was assigned meanwhile
 	if message != nil {
@@ -567,7 +601,7 @@ func (s *Service) recordRefusal(ctx context.Context, rowID int64, a store.AgentW
 	s.changed(a.Repository().Key(), &rowID, TopicAgents)
 }
 
-// bringUp: a dispatch or a delivery wants the agent's slot up; a stopped or
+// bringUp: a delivery wants the agent's slot up; a stopped or
 // failed one is started.
 func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 	if a.WorkspaceID == nil || isAdhoc(a) {
@@ -670,8 +704,8 @@ func (s *Service) startForFirst(ctx context.Context, a store.AgentWorktree, w st
 }
 
 // stopNeverRun writes an agent STOPPED whose workspace by stopped before it ever ran, with nothing to hear:
-// else the scheduler would start the workspace again for it (qits-5463). A restart, a person's turn or
-// another dispatch starts both.
+// else the scheduler would start the workspace again for it (qits-5463). A restart or a
+// person's turn starts both.
 func (s *Service) stopNeverRun(ctx context.Context, a store.AgentWorktree, rowID int64, by string) {
 	stopped, err := s.stopWhen(ctx, a.ID, by, func(row store.AgentWorktree) bool {
 		return awaitsFirstStart(row) && sameInt(row.WorkspaceID, &rowID)

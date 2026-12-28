@@ -48,7 +48,7 @@ var entityDocs = entitydocs.Options{
 			"listProjectAgentWaits", "listWorkItemWorkspaces", "listWorkspaceAgentSessions",
 			"listWorkspaceAgents", "markAgentDispatchBlocked", "markAgentDispatchEntity",
 			"promptAgent", "resolveReleasedBranch", "renewAgentToken", "restartAgent", "stopAgent",
-			"listWorkers", "createWorker", "endWorker").Through(agents.Agent{}, agents.Worker{}, agents.AdhocAgent{}, agents.AdhocRemoval{}, agents.Delivery{}, agents.Dispatch{}, agents.EntityMark{},
+			"listWorkers", "createWorker", "endWorker").Through(agents.Agent{}, agents.Worker{}, agents.AdhocAgent{}, agents.AdhocRemoval{}, agents.Delivery{}, agents.EntityMark{},
 			agents.Interrupt{}, agents.MeView{}, agents.RenewedToken{}, agents.Resolution{}, agents.WaitView{}, waits.View{}, waits.ProjectAgentView{}),
 		"agent_branch": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait",
@@ -96,7 +96,9 @@ var entityDocs = entitydocs.Options{
 		"standing_agent_claim": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents",
 			"startAdhocAgent", "stopAdhocAgent", "listWorkers", "createWorker", "endWorker").Through(agents.AdhocWorkItem{}, agents.Worker{}),
 		// The lives of the workers (qits-5421).
-		"worker": entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
+		"provider_quota":         entitydocs.Domain("listQuotas", "reportQuota").Through(apigen.ProviderQuota{}, apigen.HarnessQuotaGroup{}),
+		"provider_quota_history": entitydocs.Domain("listQuotaHistory").Through(apigen.ProviderQuota{}),
+		"worker":                 entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
 			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
 	},

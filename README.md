@@ -18,7 +18,7 @@ daemon's sockets and the proxies are in `internal/server`.
 |---|---|---|
 | `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
 | `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 (done; see "Workspace daemons") |
-| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 15 | qits-3344 |
+| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 14 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
 | `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
@@ -216,7 +216,7 @@ the service reaches the daemon's API through a reverse tunnel.
 - **A repository** (qits-4935) is the pair `store.Repository`: its UUID and its project's slug with its
   name. Two are the same by the UUID where both have one, else by the slug and the name. A name can
   change and be another's later, so it never outweighs a UUID. `Key()` is what a lookup takes: the
-  UUID, or `<project>/<name>`. The creation of an agent, the statement of a project's
+  UUID, or `<project>/<name>`. The statement of a project's
   agents (`projectSlug`, `repositoryName`) and the branch sweep (`projectSlug`, `name`) take the name;
   `repositoryId` and the sweep's `id` are deprecated and decide when both are said. A name without its
   project is 400. While the git host cannot say which repository is meant, the sweep deletes nothing.
@@ -236,10 +236,9 @@ the service reaches the daemon's API through a reverse tunnel.
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
   V0025.
-- **An agent for one item** is created by `POST /workspaces/api/agents` alone; the dispatch of qits-projects and
-  its route `POST /agent-dispatches` are gone (qits-5425), and the routes below it serve the agents of one item
-  and the workers. The creation stores the qualified id qits-projects gives the item. Another `entityId` is 400, and
-  one that cannot be checked is 503.
+- **Nothing creates an agent for one item any more** (qits-5425): `POST /agents` and `POST /agent-dispatches` are
+  gone. Those that stand in the database (`kind` `WORK`) go on, with their turns, marks, restarts and cleanup, until
+  they are removed; the tests create them with `internal/agents/item_agent_test.go`.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
   HTTP and WebSocket, forwarded through the tunnel with the service's bearer.
 
@@ -325,7 +324,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     checked out: it gets a workspace of its own and waits for nobody.
 - **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
   - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
-    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn, a restart or another dispatch.
+    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn or a restart.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the
@@ -344,7 +343,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     failure, and neither is a workspace without room. The pauses, and that the daemon connected, are in memory.
   - *Somebody stops the workspace* (`stop-container`) of an agent that never ran and has nothing to hear, also when it
     is STOPPED already for want of room or while its start waits: the agent is STOPPED with it, and its
-    `startRefusal` says who did it. A restart, a person's turn or another dispatch starts both. Every other agent
+    `startRefusal` says who did it. A restart or a person's turn starts both. Every other agent
     stays as it is, and `delete-container` and a recreate stop no agent.
 - **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
   STOPPED: a failed start, with its pause and limits. One that exits later, or that somebody stops, is STOPPED.
@@ -646,7 +645,7 @@ submodule as the repository.
 
 1. Take the workspace out of the toggle's rule, and `qits workspaces recreate 1000400`. It gets an empty volume, and
    the directory stays for a week. When it runs: `qits workspaces stop 1000400`. **From here to step 3 no agent may be
-   sent to the workspace**, by a prompt or a dispatch: that starts it.
+   sent to the workspace**, by a prompt or a delivery: that starts it.
 2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
 
    ```bash
@@ -701,6 +700,35 @@ none otherwise. When a dialog opens or ends the daemon sends its last frame agai
 - The attention goes with the first frame without the field. It stays while the daemon or this service is away.
 - **A daemon that never sends the field** tells of a dialog only by a `Notification` that waits for input, and the next
   frame hides it. There the code does not come.
+
+### A usage limit (qits-5716)
+
+A harness that stops at a usage limit of its provider cannot go on until the reset. Claude Code then shows a menu, one
+row of which spends money, so nothing is typed into it. While it waits, the `agentActivity` frames have
+`"usageLimit":{"since":…,"resetsAt":…,"window":"WEEKLY"}` (epoch milliseconds; `resetsAt` and `window` may be missing),
+whatever the frame's state is. A turn that ended with another error has `"stoppedOnError":true`: for an Antigravity
+agent whose stored limit is used up, that is a usage limit too.
+
+- The wait is on the agent's row (`usage_limit_*`) and shown as `waitsForQuota` on an agent and a worker; the field is
+  missing for any other. The agent reads IDLE, and its item waits on `the reset of the weekly limit at 2026-12-27 20:00 UTC`.
+- It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
+- Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
+  (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
+  Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a
+  refinement agent, is not started again.
+- A limit that the frame names counts as 100 % used from then on.
+
+## Usage limits of the providers (qits-5705)
+
+The status line of an agent's harness is told how much of its provider's limits is used, and the `qits` CLI reports it:
+`POST /workspaces/api/agents/me/quota`, with the agent's own token. Nothing here asks a provider, and nothing names the
+account. `GET /workspaces/api/quotas` has the newest value of each limit, and for each harness the `group` of limits
+its workers use; `GET /workspaces/api/quotas/history?harness=…&since=…` how they moved (`provider_quota_history`, a row
+for each whole point, kept for 90 days).
+
+An idle session repeats an old value for hours, so the time of a report says little. Within one window the higher value
+is the newer one, unless the same session takes its own back; a later reset is a new window (`nextQuota`,
+`internal/agents/quota.go`). An unknown window or group is left out.
 
 ## Workers (qits-5421)
 

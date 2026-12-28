@@ -200,7 +200,7 @@ func (s *Service) sendGoals(ctx context.Context) {
 func (s *Service) takesGoal(a store.AgentWorktree) bool {
 	return a.RunState == apigen.AgentRunStateRunning.String() && a.WorkspaceID != nil && a.StartRefusal == nil &&
 		a.PendingText == nil && a.SaidID == nil && s.isStarted(a.ID) && s.daemonLive(*a.WorkspaceID) &&
-		s.readsIdle(a) && !s.dialogOpen(a)
+		s.readsIdle(a) && !s.dialogOpen(a) && !waitsForQuota(a)
 }
 
 func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.AgentGoal, now time.Time) error {

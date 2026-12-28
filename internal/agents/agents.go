@@ -537,12 +537,6 @@ func placedIfNot(a *store.AgentWorktree, when time.Time) {
 	}
 }
 
-func clearConsumed(a *store.AgentWorktree) {
-	a.BranchConsumedAt = nil
-	a.ConsumedVersion = nil
-	a.ConsumedCommit = nil
-}
-
 // update writes the whole row, as a Hibernate flush of a loaded row does.
 func update(ctx context.Context, q *store.Queries, a store.AgentWorktree) error {
 	_, err := q.UpdateAgent(ctx, Params(a))

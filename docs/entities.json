@@ -89,14 +89,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -263,14 +255,6 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -553,14 +537,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -755,12 +731,6 @@
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Dispatch",
-          "kind": "declared",
-          "via": null,
-          "site": null
-        },
-        {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.EntityMark",
           "kind": "declared",
           "via": null,
@@ -845,14 +815,6 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1231,6 +1193,72 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ProviderQuota",
+      "table": "provider_quota",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.HarnessQuotaGroup",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ProviderQuota",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "listQuotas",
+          "method": "GET",
+          "path": "/workspaces/api/quotas",
+          "dto": "Quotas",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "reportQuota",
+          "method": "POST",
+          "path": "/workspaces/api/agents/me/quota",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.ProviderQuotaHistory",
+      "table": "provider_quota_history",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ProviderQuota",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "listQuotaHistory",
+          "method": "GET",
+          "path": "/workspaces/api/quotas/history",
+          "dto": "QuotaHistory",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.StandingAgentClaim",
       "table": "standing_agent_claim",
       "marking": "domain",
@@ -1507,14 +1535,6 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },

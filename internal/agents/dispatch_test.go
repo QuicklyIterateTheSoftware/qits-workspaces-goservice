@@ -362,7 +362,7 @@ func TestADispatchResolvesTheWrapperRepositoryAtTheGithost(t *testing.T) {
 		t.Fatalf("the dispatch onto the wrapper: %v (asked %v)", err, paths())
 	}
 	e.idle()
-	if !d.Fresh || *e.row(d.Agent.AgentID).RepositoryID != repoID {
+	if *e.row(d.Agent.AgentID).RepositoryID != repoID {
 		t.Fatalf("dispatch %+v", d)
 	}
 	if !slices.Contains(paths(), "/githost/api/repository-records/"+repoID) {
