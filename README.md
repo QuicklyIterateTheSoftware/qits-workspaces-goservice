@@ -855,6 +855,8 @@ a machine with Docker, and an agent has neither.
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
+  A worker's is `<done>/<all> <worker>`, as `1/12 worker-5`, also with one item left, and `worker-5` without
+  any (qits-5619). A daemon from before qits-5619 refuses it, and the session keeps the name it has.
   A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
   `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes
   its new facts on. The row keeps none of them, so the item stays no item of the agent's.

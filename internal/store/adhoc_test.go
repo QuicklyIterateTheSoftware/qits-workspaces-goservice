@@ -184,7 +184,7 @@ func TestAgentSessionNameQueries(t *testing.T) {
 	owl.State = apigen.AgentStateRemoved.String()
 	save(t, q, owl)
 	for entity, want := range map[string]int{"e1": 1, "e2": 0} {
-		if ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, store.ListActiveAdhocAgentIDsByClaimedEntityParams{EntityID: entity}); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {
+		if ids, err := q.ListAgentIDsNamedForClaimedEntity(ctx, store.ListAgentIDsNamedForClaimedEntityParams{EntityID: entity}); err != nil || len(ids) != want || (want == 1 && ids[0] != fox.ID) {
 			t.Fatalf("%s: %v %v", entity, ids, err)
 		}
 	}
