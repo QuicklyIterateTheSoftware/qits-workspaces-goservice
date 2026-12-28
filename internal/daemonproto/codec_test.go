@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -212,6 +213,33 @@ func TestTheActivityFramesDialog(t *testing.T) {
 		}
 		if b, err := Encode(m); err != nil || string(b) != in {
 			t.Errorf("encoded %s %v", b, err)
+		}
+	}
+}
+
+// So is a stop at a usage limit (qits-5718).
+func TestTheActivityFramesUsageLimit(t *testing.T) {
+	const old = `{"type":"agentActivity","commandId":"c-1","sessionId":"s-1","state":"IDLE","hookEvent":"StopFailure","source":null,"transcriptPath":null,"at":1765100000123,"agentId":"a-1"`
+	reset, window := int64(1765200000000), "WEEKLY"
+	for more, want := range map[string]*UsageLimit{
+		``:                                      nil,
+		`,"usageLimit":{"since":1765100000123}`: {Since: 1765100000123},
+		`,"usageLimit":{"since":1765100000123,"resetsAt":1765200000000,"window":"WEEKLY"},"stoppedOnError":true`: {Since: 1765100000123, ResetsAt: &reset, Window: &window},
+	} {
+		m, err := Decode([]byte(old + more + "}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.(AgentActivity).UsageLimit; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v", more, got)
+		}
+		if b, err := Encode(m); err != nil || string(b) != old+more+"}" {
+			t.Errorf("encoded %s %v", b, err)
+		}
+	}
+	for _, odd := range []string{`"soon"`, `{}`, `{"since":"x"}`, `[1]`} {
+		if m, err := Decode([]byte(old + `,"usageLimit":` + odd + "}")); err != nil || m.(AgentActivity).UsageLimit != nil {
+			t.Errorf("%s: %+v %v", odd, m, err)
 		}
 	}
 }

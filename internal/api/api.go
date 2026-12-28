@@ -86,6 +86,7 @@ var Routes = []Route{
 	// AgentController: /agents.
 	op(apigen.OpListAgents, readersAndSystem...),
 	op(apigen.OpGetMe, readersAndSystem...),
+	op(apigen.OpReportQuota, readersAndSystem...),
 	op(apigen.OpGetAgent, readersAndSystem...),
 	op(apigen.OpCreateAgent, people...),
 	op(apigen.OpDiscardAgent, people...),
@@ -133,6 +134,9 @@ var Routes = []Route{
 	op(apigen.OpListWorkers, everyone...),
 	op(apigen.OpCreateWorker, Admin, AdminAgent, DeskAdmin, System),
 	op(apigen.OpEndWorker, Admin, AdminAgent, DeskAdmin, System),
+	// quotaController: /quotas (qits-5705), which Java has not: for whoever may list the workers.
+	op(apigen.OpListQuotas, everyone...),
+	op(apigen.OpListQuotaHistory, everyone...),
 	// AgentWaitController: /agents/{agentId}/waits.
 	op(apigen.OpCreateAgentWait, readersAndSystem...),
 	op(apigen.OpListAgentWaits, readersAndSystem...),

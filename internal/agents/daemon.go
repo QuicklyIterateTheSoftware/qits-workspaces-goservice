@@ -102,12 +102,13 @@ type started struct {
 	outcome outcome
 	// unread: the daemon took the start and its answer could not be read, so
 	// the harness may run. The outcome is then outcomeUnreachable.
-	unread    bool
-	detail    string
-	commandID *string
-	sessionID *string
-	resumed   bool
-	launched  bool
+	unread       bool
+	detail       string
+	commandID    *string
+	sessionID    *string
+	resumed      bool
+	resumedKnown bool
+	launched     bool
 	// instructionState is what became of an instruction with an id: "" from a daemon that knows none.
 	instructionState string
 	// missing are requested projects that the daemon could not make worktrees for yet (qits-5735).
@@ -194,7 +195,7 @@ func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartReque
 	}
 	state, _ := out.InstructionState.(string)
 	return started{outcome: outcomeOK, instructionState: messageState(state), commandID: nonBlank(out.CommandID), sessionID: nonBlank(out.SessionID),
-		resumed: out.Resumed != nil && *out.Resumed, launched: out.Launched == nil || *out.Launched, missing: out.Missing}
+		resumed: out.Resumed != nil && *out.Resumed, resumedKnown: out.Resumed != nil, launched: out.Launched == nil || *out.Launched, missing: out.Missing}
 }
 
 func nonBlank(s *string) *string {

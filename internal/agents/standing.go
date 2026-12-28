@@ -172,6 +172,7 @@ func (s *Service) standingReconcileLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.ReconcileStandingAgents(ctx)
+			s.sweepQuotaHistory(ctx)
 		}
 	}
 }
@@ -729,14 +730,7 @@ type MeView = apigen.MeDto
 
 // Me looks up the ACTIVE agent matching the caller's token subject.
 func (s *Service) Me(ctx context.Context, subject string) (MeView, error) {
-	subject = strings.TrimSpace(subject)
-	if subject == "" {
-		return MeView{}, notFound("No active agent matches this credential.")
-	}
-	a, err := s.q.FindActiveAgentByTokenSubject(ctx, subject)
-	if isNoRows(err) {
-		return MeView{}, notFound("No active agent matches this credential.")
-	}
+	a, err := s.agentOfSubject(ctx, subject)
 	if err != nil {
 		return MeView{}, err
 	}

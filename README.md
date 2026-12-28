@@ -700,6 +700,35 @@ none otherwise. When a dialog opens or ends the daemon sends its last frame agai
 - **A daemon that never sends the field** tells of a dialog only by a `Notification` that waits for input, and the next
   frame hides it. There the code does not come.
 
+### A usage limit (qits-5716)
+
+A harness that stops at a usage limit of its provider cannot go on until the reset. Claude Code then shows a menu, one
+row of which spends money, so nothing is typed into it. While it waits, the `agentActivity` frames have
+`"usageLimit":{"since":…,"resetsAt":…,"window":"WEEKLY"}` (epoch milliseconds; `resetsAt` and `window` may be missing),
+whatever the frame's state is. A turn that ended with another error has `"stoppedOnError":true`: for an Antigravity
+agent whose stored limit is used up, that is a usage limit too.
+
+- The wait is on the agent's row (`usage_limit_*`) and shown as `waitsForQuota` on an agent and a worker; the field is
+  missing for any other. The agent reads IDLE, and its item waits on `the reset of the weekly limit at 2026-12-27 20:00 UTC`.
+- It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
+- Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
+  (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
+  Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a
+  refinement agent, is not started again.
+- A limit that the frame names counts as 100 % used from then on.
+
+## Usage limits of the providers (qits-5705)
+
+The status line of an agent's harness is told how much of its provider's limits is used, and the `qits` CLI reports it:
+`POST /workspaces/api/agents/me/quota`, with the agent's own token. Nothing here asks a provider, and nothing names the
+account. `GET /workspaces/api/quotas` has the newest value of each limit, and for each harness the `group` of limits
+its workers use; `GET /workspaces/api/quotas/history?harness=…&since=…` how they moved (`provider_quota_history`, a row
+for each whole point, kept for 90 days).
+
+An idle session repeats an old value for hours, so the time of a report says little. Within one window the higher value
+is the newer one, unless the same session takes its own back; a later reset is a new window (`nextQuota`,
+`internal/agents/quota.go`). An unknown window or group is left out.
+
 ## Workers (qits-5421)
 
 A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work

@@ -185,6 +185,9 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 	now := s.now()
 	given := saidStands(a) && a.SaidAt != nil
 	asks := given && s.daemonSeen(rowID).takesIDs
+	if waitsForQuota(a) && !(asks && a.UsageLimitCommand != nil) {
+		return // a daemon that knows of the limit types nothing when it is asked what became of a message
+	}
 	if !given && s.heldWhileBusy(a, now) {
 		return
 	}
@@ -575,7 +578,12 @@ func messageState(state string) string {
 // UnheardLabel is what an agent waits on that ended its turn and has not heard the platform's
 // message: that, and not a person. "" when it does not apply: such as with a dialog open, which
 // only a person can answer, or for an ad-hoc agent, whose person is there (adhocUnheardLabel).
+//
+// An agent that waits for the reset of a usage limit waits on that, whatever it has to hear.
 func (s *Service) UnheardLabel(a store.AgentWorktree) string {
+	if waitsForQuota(a) && !isAdhoc(a) {
+		return quotaLabel(a)
+	}
 	if a.PendingText == nil || a.WaitingSince == nil || a.RunState != apigen.AgentRunStateRunning.String() || isAdhoc(a) || s.dialogOpen(a) {
 		return ""
 	}

@@ -3490,6 +3490,35 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "reportQuota",
+          "method": "POST",
+          "path": "/workspaces/api/agents/me/quota",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "body": {
+            "sessionId": "session-1",
+            "model": "gemini-4-neon",
+            "limits": [
+              {
+                "group": "gemini",
+                "window": "FIVE_HOUR",
+                "usedPercent": 62,
+                "resetsAt": "2026-01-01T03:00:00Z"
+              }
+            ]
+          },
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -5260,6 +5289,52 @@
             "instants": [
               "$.endingAt"
             ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a worker that waits for quota",
+      "slug": "a-worker-that-waits-for-quota",
+      "params": {
+        "workerId": "00000000-0000-4000-8000-0000000000a7"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listWorkers",
+          "method": "GET",
+          "path": "/workspaces/api/workers",
+          "status": 200,
+          "file": "a-worker-that-waits-for-quota/listWorkers.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a platform that knows its quotas",
+      "slug": "a-platform-that-knows-its-quotas",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listQuotas",
+          "method": "GET",
+          "path": "/workspaces/api/quotas",
+          "status": 200,
+          "file": "a-platform-that-knows-its-quotas/listQuotas.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
             "strings": [],
             "numbers": [],
             "listFilteredTo": null
