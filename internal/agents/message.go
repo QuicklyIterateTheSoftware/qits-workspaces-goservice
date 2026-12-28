@@ -495,6 +495,10 @@ func (s *Service) noteHeld(ctx context.Context, a store.AgentWorktree, t told) {
 		if err != nil || !found || !sameUUID(row.SaidID, a.SaidID) {
 			return err
 		}
+		if isAdhoc(row) && t.state == messageTyped && sameTime(row.SaidAt, row.SaidFirstAt) {
+			// Held until now. Only once: the daemon also holds it for a moment to type it again.
+			row.SaidAt = ptr(s.now().Truncate(time.Microsecond))
+		}
 		row.SaidHeldReason = reason
 		return update(ctx, q, row)
 	}))
@@ -568,7 +572,7 @@ func messageState(state string) string {
 
 // UnheardLabel is what an agent waits on that ended its turn and has not heard the platform's
 // message: that, and not a person. "" when it does not apply: such as with a dialog open, which
-// only a person can answer, or for an ad-hoc agent, whose person is there.
+// only a person can answer, or for an ad-hoc agent, whose person is there (adhocUnheardLabel).
 func (s *Service) UnheardLabel(a store.AgentWorktree) string {
 	if a.PendingText == nil || a.WaitingSince == nil || a.RunState != apigen.AgentRunStateRunning.String() || isAdhoc(a) || s.dialogOpen(a) {
 		return ""
@@ -576,7 +580,23 @@ func (s *Service) UnheardLabel(a store.AgentWorktree) string {
 	if !saidStands(a) || a.SaidFirstAt == nil {
 		return "the platform's message, not said yet"
 	}
-	return "the platform's message of " + hhmm(*a.SaidFirstAt) + ", not heard yet"
+	return notHeardYet(*a.SaidFirstAt)
+}
+
+func notHeardYet(since time.Time) string {
+	return "the platform's message of " + hhmm(since) + ", not heard yet"
+}
+
+// adhocUnheardLabel is what the views of an ad-hoc agent show of a message that was typed UnheardAfter
+// ago and that its session has not taken, also while it works: "" for none, or with a dialog open. It is
+// for the person who looks. Nothing acts on it, and qits-projects is not told (qits-5649).
+func (s *Service) adhocUnheardLabel(a store.AgentWorktree) string {
+	after := s.Settings.UnheardAfter
+	if after <= 0 || !isAdhoc(a) || a.RunState != apigen.AgentRunStateRunning.String() || !saidStands(a) || a.SaidFirstAt == nil ||
+		a.SaidAt == nil || a.SaidTries == 0 || a.SaidHeldReason != nil || a.SaidAt.Add(after).After(s.now()) || s.dialogOpen(a) {
+		return ""
+	}
+	return notHeardYet(*a.SaidFirstAt)
 }
 
 // reportUnheard says to qits-projects that a waiting agent waits on a message and not on a person,

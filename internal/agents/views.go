@@ -333,7 +333,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			since := w.since
 			v.WaitingOn, v.WaitingOnSince = &w.labels, &since
 		}
-		if label := s.UnheardLabel(a); label != "" {
+		if label := cmp.Or(s.UnheardLabel(a), s.adhocUnheardLabel(a)); label != "" {
 			since := a.WaitingSince
 			if a.SaidFirstAt != nil {
 				since = a.SaidFirstAt
