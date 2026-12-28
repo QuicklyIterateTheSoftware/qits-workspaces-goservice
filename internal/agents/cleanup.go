@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ const busyInBackground = "busy: its harness has background work running"
 
 // removedNoAgentLeft is the result a slot with no agent left is discarded with.
 const removedNoAgentLeft = "Removed: its last agent was removed (qits-1152, D2)."
+
+// removedStandingAgent is the result a retired standing agent's slot is discarded with (qits-5680).
+const removedStandingAgent = "Removed: its standing agent was removed."
 
 // markObsolete makes the ACTIVE agent OBSOLETE when may, asked with its row locked, still says so and no item
 // came to it since held was asked. nil: it did not.
@@ -718,5 +722,175 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		s.mu.Unlock()
 		s.log().Info("a workspace was removed: no agent left in it", "workspace", w.ID)
 		s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)
+	}
+}
+
+// cleanUpRetiredStanding discards dedicated standing slots whose standing agents are all REMOVED,
+// checking the whole workspace for unpushed/uncommitted work first and failing closed when work
+// remains or cannot be checked (qits-5680). Worker workspaces are handled by closeWorker.
+func (s *Service) cleanUpRetiredStanding(ctx context.Context) {
+	orphanBefore := s.now().Add(-orphanSlotGrace)
+	slots, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		s.warn("clean up retired standing", err)
+		return
+	}
+	keep := map[int64]bool{}
+	for _, w := range slots {
+		if !w.Standing || w.Adhoc || w.ProjectAgents {
+			continue
+		}
+		if worker, err := s.q.IsWorkerWorkspace(ctx, w.ID); err != nil || worker {
+			continue
+		}
+		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(all, func(a store.AgentWorktree) bool { return a.State != apigen.AgentStateRemoved.String() }) {
+			continue
+		}
+		keep[w.ID] = true
+		s.cleanUpRetiredStandingSlot(ctx, w, all, orphanBefore)
+	}
+	s.mu.Lock()
+	for id := range s.lastStandingSkip {
+		if !keep[id] {
+			delete(s.lastStandingSkip, id)
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) cleanUpRetiredStandingSlot(ctx context.Context, w store.Workspace, all []store.AgentWorktree, orphanBefore time.Time) {
+	if len(all) == 0 {
+		if w.CreatedAt.After(orphanBefore) {
+			return
+		}
+		s.discardRetiredStandingSlot(ctx, w, removedNoAgentLeft)
+		return
+	}
+	var holder *store.AgentWorktree
+	for i := range all {
+		if mayHoldWorktree(all[i], w.ID) {
+			holder = &all[i]
+		}
+	}
+	if holder == nil {
+		s.discardRetiredStandingSlot(ctx, w, removedStandingAgent)
+		return
+	}
+	a := *holder
+	if s.daemonLive(w.ID) {
+		answer := s.checkCleanup(ctx, w.ID, a.ID, ptr(true))
+		switch {
+		case answer.found && answer.check.busy:
+			if o := s.yieldOn(ctx, w.ID, a.ID); o != outcomeOK && o != outcomeUnknownAgent {
+				s.log().Warn("could not yield busy retired standing agent's harness", "workspace", w.ID, "agent", a.ID, "outcome", o)
+			}
+			s.skipStanding(ctx, w, a, DeferredBusyInBackground, busyInBackground, false)
+		case answer.found && answer.check.clean && answer.check.whole:
+			s.discardRetiredStandingSlot(ctx, w, removedStandingAgent)
+		case answer.found && !answer.check.clean:
+			detail := "Workspace " + itoa(w.ID) + " was not removed after standing agent " + a.ID.String() +
+				" was retired: it holds work that never reached the git host (" + describe(answer.check) +
+				"). Discard anyway with: qits agents discard --force " + a.ID.String()
+			s.skipStanding(ctx, w, a, DeferredLeftoverWorkStopped, detail, true)
+			if s.Lifecycle != nil {
+				if err := s.Lifecycle.Stop(ctx, w.ID, standingReconcileBy); err != nil {
+					s.log().Warn("could not stop retired standing workspace with leftover work", "workspace", w.ID, "agent", a.ID, "error", err)
+				}
+			}
+			s.setStandingRuntimeError(ctx, w, detail)
+		default:
+			why := answer.detail
+			if answer.unknownAgent || answer.found {
+				why = notWholeOf(answer, "agent")
+			}
+			detail := "Workspace " + itoa(w.ID) + " was not removed after standing agent " + a.ID.String() +
+				" was retired: its whole workspace could not be checked (" + why +
+				"). Discard anyway with: qits agents discard --force " + a.ID.String()
+			s.skipStanding(ctx, w, a, DeferredCheckUnanswered, detail, true)
+		}
+		return
+	}
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		return
+	}
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() {
+		s.mu.Lock()
+		alreadyLeftover := s.lastStandingSkip[w.ID] == DeferredLeftoverWorkStopped
+		s.mu.Unlock()
+		if alreadyLeftover {
+			return
+		}
+	}
+	detail := "Workspace " + itoa(w.ID) + " was not removed after standing agent " + a.ID.String() +
+		" was retired: its daemon is not connected (" + w.RuntimeStatus +
+		"), so unpushed work cannot be checked. Start the workspace to check it automatically, or run: qits agents discard --force " + a.ID.String()
+	s.skipStanding(ctx, w, a, DeferredDaemonNotConnected, detail, true)
+	if strings.TrimSpace(deref(w.RuntimeError)) == "" {
+		s.setStandingRuntimeError(ctx, w, detail)
+	}
+}
+
+func (s *Service) discardRetiredStandingSlot(ctx context.Context, w store.Workspace, result string) {
+	if s.Lifecycle == nil {
+		return
+	}
+	if err := s.Lifecycle.Discard(ctx, w.ID, result); err != nil {
+		why := err.Error()
+		s.mu.Lock()
+		last, seen := s.lastSlotRemovalFailure[w.ID]
+		s.lastSlotRemovalFailure[w.ID] = why
+		s.mu.Unlock()
+		if !seen || last != why {
+			s.log().Warn("could not remove a retired standing workspace", "workspace", w.ID, "error", err)
+		}
+		return
+	}
+	s.mu.Lock()
+	delete(s.lastStandingSkip, w.ID)
+	delete(s.lastSlotRemovalFailure, w.ID)
+	delete(s.inPlace, w.ID)
+	s.mu.Unlock()
+	s.log().Info("a retired standing workspace was removed", "workspace", w.ID)
+	s.Lifecycle.AnnounceRemoved(ctx, w.ID, w.Repository().Key(), lifecycle.RemovedNoAgentLeft)
+}
+
+func (s *Service) skipStanding(ctx context.Context, w store.Workspace, a store.AgentWorktree, reason, detail string, warn bool) {
+	s.mu.Lock()
+	last, seen := s.lastStandingSkip[w.ID]
+	s.lastStandingSkip[w.ID] = reason
+	s.mu.Unlock()
+	if seen && last == reason {
+		return
+	}
+	if warn {
+		s.log().Warn("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID)
+	} else {
+		s.log().Info("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID)
+	}
+	s.announce(ctx, EventCleanupDeferred, s.now(), a.Repository().Key(), a.Item(), &CleanupDeferred{
+		AgentID:      a.ID.String(),
+		WorkID:       deref(a.WorkID),
+		WorkspaceID:  ptr(itoa(w.ID)),
+		RepositoryID: deref(a.RepositoryID),
+		Reason:       reason,
+		Detail:       detail,
+	})
+}
+
+func (s *Service) setStandingRuntimeError(ctx context.Context, w store.Workspace, detail string) {
+	n, err := s.q.SetWorkspaceRuntimeError(ctx, store.SetWorkspaceRuntimeErrorParams{
+		ID:           w.ID,
+		RuntimeError: bounded(detail, 2000),
+	})
+	if err != nil {
+		s.warn("clean up retired standing", err)
+		return
+	}
+	if n > 0 {
+		s.changed(w.Repository().Key(), &w.ID, TopicRuntime)
 	}
 }

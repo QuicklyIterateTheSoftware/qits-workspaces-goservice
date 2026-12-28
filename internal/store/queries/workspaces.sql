@@ -261,3 +261,9 @@ select * from workspace where container_id is not null order by id;
 
 -- name: LockWorkspaceByContainer :one
 select * from workspace where container_id = @container_id::uuid for update;
+
+-- name: SetWorkspaceRuntimeError :execrows
+-- Records a runtime note on an ACTIVE workspace that is not running (e.g., why a retired standing
+-- workspace could not be discarded automatically; qits-5680). Answers 0 or 1.
+update workspace set runtime_error = @runtime_error::text
+where id = @id and status = 'ACTIVE' and runtime_status in ('STOPPED', 'FAILED');
