@@ -85,8 +85,8 @@ type Worker = apigen.Worker
 
 // CreateWorker makes a worker, which is placed and started after that. prompt is its first turn. key, when it is
 // not "", names the request: sent again, it is answered with the worker that it made. perWorkspace is how many workers
-// may share a workspace (shared_workers.go).
-func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int) (Worker, error) {
+// may share a workspace (shared_workers.go). harness is what it runs, for as long as it lives; the zero one is CLAUDE.
+func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int, harness apigen.AgentHarness) (Worker, error) {
 	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 		return w, err
 	}
@@ -110,12 +110,15 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perW
 		return Worker{}, projectsUnread("the project " + desk.PlatformProject + " has no wrapper repository")
 	}
 	project, name := wrapper.Names()
+	if harness.IsZero() {
+		harness = apigen.AgentHarnessClaude
+	}
 	var w store.Worker
 	now := s.now().Truncate(time.Microsecond)
 	insert := func(q *store.Queries) error {
 		a, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: wrapper.RepositoryID,
 			RepositoryProject: project, RepositoryName: name, Surface: ptr(DefaultStandingSurface), Description: ptr(workerDescription),
-			Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
+			Harness: harness.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
 		if err != nil {
 			return err
 		}
@@ -137,7 +140,7 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perW
 	if err != nil {
 		return Worker{}, err
 	}
-	s.log().Info("a worker was created", "agent", w.AgentID, "by", by, "shares", joined)
+	s.log().Info("a worker was created", "agent", w.AgentID, "harness", harness, "by", by, "shares", joined)
 	s.Kick()
 	if joined {
 		if w, err = s.q.GetWorker(ctx, w.AgentID); err != nil {
@@ -223,7 +226,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 	if err != nil {
 		return Worker{}, err
 	}
-	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
+	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
 		WorkingAt: w.WorkingAt, EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, HeldBecause: w.HeldBecause,
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,

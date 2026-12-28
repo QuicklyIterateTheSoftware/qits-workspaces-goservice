@@ -710,7 +710,8 @@ differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched ag
 workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
 Until qits-5431 its workspace is one of the repository `qits-qits`.
 
-- `POST /workspaces/api/workers` creates one. `prompt`, its first turn, is required. `requestKey` names the request:
+- `POST /workspaces/api/workers` creates one. `prompt`, its first turn, is required. `harness` is
+  what it runs, `CLAUDE` when left out (qits-5618); it keeps it for its life, also when the request is sent again with another. `requestKey` names the request:
   sent again with it, the request is answered with the worker it made, also an ended one. Refused with
   `NO_SPACE_AVAILABLE` when the nodes have no room beyond the workers whose container is not up yet, and with
   `WORKER_NOT_FILLED` when no placement node could fill its workspace: a worker without every project is of no use.

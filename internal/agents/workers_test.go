@@ -29,7 +29,7 @@ func newWorkers(t *testing.T, change ...func(*config.Agents)) *env {
 
 func (e *env) newWorker(prompt string) agents.Worker {
 	e.t.Helper()
-	w, err := e.svc.CreateWorker(context.Background(), prompt, "", "alice", 1)
+	w, err := e.svc.CreateWorker(context.Background(), prompt, "", "alice", 1, apigen.AgentHarness{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func (e *env) workerGone(id string, slot int64) bool {
 
 func TestNoWorkerIsMadeWhileTheSwitchIsOff(t *testing.T) {
 	e := newWorkers(t, func(a *config.Agents) { a.Workers = false })
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1, apigen.AgentHarness{})
 	if r := refusal(t, err, 409); r.Code != agents.CodeWorkersOff {
 		t.Fatalf("%+v", r)
 	}
@@ -185,14 +185,14 @@ func TestAWorkerNeedsRoom(t *testing.T) {
 	e := newWorkers(t)
 	e.life.read(func(f *fakeLife) { f.room = 1 })
 	first := e.newWorker("go")
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1, apigen.AgentHarness{})
 	if r := refusal(t, err, 409); r.Code != "NO_SPACE_AVAILABLE" {
 		t.Fatalf("%+v", r)
 	}
 	e.up(*e.row(first.ID).WorkspaceID) // now the capacity counts it itself
 	e.newWorker("go")
 	e.life.read(func(f *fakeLife) { f.roomErr = errors.New("away") })
-	_, err = e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
+	_, err = e.svc.CreateWorker(context.Background(), "go", "", "alice", 1, apigen.AgentHarness{})
 	refusal(t, err, 503)
 }
 
@@ -473,5 +473,36 @@ func TestAnEndedByForceWorkerDoesNotWaitForItsDaemon(t *testing.T) {
 	e.endWorker(w.ID, true)
 	if e.row(w.ID).State != "REMOVED" || time.Since(begun) > 10*time.Second {
 		t.Fatalf("after %s: %+v", time.Since(begun), e.row(w.ID))
+	}
+}
+
+// A worker runs the harness it was asked for, Claude Code without one, and a
+// request that is sent again keeps the first one's (qits-5618).
+func TestAWorkerRunsTheHarnessItWasAskedFor(t *testing.T) {
+	e := newWorkers(t)
+	create := func(key string, h apigen.AgentHarness) agents.Worker {
+		t.Helper()
+		w, err := e.svc.CreateWorker(context.Background(), "go", key, "alice", 1, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.idle()
+		return w
+	}
+	w := create("one", apigen.AgentHarnessAgy)
+	if again := create("one", apigen.AgentHarnessClaude); again.ID != w.ID || again.Harness != apigen.AgentHarnessAgy {
+		t.Errorf("sent again: %+v", again)
+	}
+	e.up(*e.row(w.ID).WorkspaceID)
+	e.pass()
+	starts := e.daemon.starts()
+	if len(starts) != 1 || starts[0].body["harness"] != "AGY" {
+		t.Errorf("started with %+v", starts)
+	}
+	if got := e.worker(w.ID).Harness; got != apigen.AgentHarnessAgy {
+		t.Error("listed with", got)
+	}
+	if got := create("two", apigen.AgentHarness{}).Harness; got != apigen.AgentHarnessClaude {
+		t.Error("without a harness:", got)
 	}
 }

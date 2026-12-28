@@ -169,7 +169,7 @@ func TestARequestThatIsSentAgainMakesNoSecondWorker(t *testing.T) {
 	e := newWorkers(t)
 	create := func(key string) agents.Worker {
 		t.Helper()
-		w, err := e.svc.CreateWorker(context.Background(), "go", key, "alice", 1)
+		w, err := e.svc.CreateWorker(context.Background(), "go", key, "alice", 1, apigen.AgentHarness{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +306,7 @@ func TestAWorkerThatCouldNotBeFilledIsRefused(t *testing.T) {
 	e.life.read(func(f *fakeLife) {
 		f.roomErr = &lifecycle.Refusal{Status: 409, Code: lifecycle.CodeWorkerNotFilled, Message: "no mirror"}
 	})
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1, apigen.AgentHarness{})
 	if r := refusal(t, err, 409); r.Code != lifecycle.CodeWorkerNotFilled {
 		t.Fatalf("%+v", r)
 	}

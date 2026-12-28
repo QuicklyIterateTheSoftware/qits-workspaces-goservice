@@ -65,7 +65,7 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 	case perWorkspace < 1 || perWorkspace > maxPerWorkspace:
 		return none, badRequest("workersPerWorkspace must be 1 to 10")
 	}
-	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx), perWorkspace)
+	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx), perWorkspace, enum.Or(b.Harness))
 	return apigen.CreateWorker200(w), err
 }
 

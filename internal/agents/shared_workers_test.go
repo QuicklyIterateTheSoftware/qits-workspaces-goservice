@@ -18,7 +18,7 @@ import (
 
 func (e *env) shared(perWorkspace int) agents.Worker {
 	e.t.Helper()
-	w, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", perWorkspace)
+	w, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", perWorkspace, apigen.AgentHarness{})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestWorkersThatShareTakeRoomOnce(t *testing.T) {
 	e.shared(2)
 	e.shared(2)
 	e.shared(2) // the second workspace, while the first is not up
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1, apigen.AgentHarness{})
 	if r := refusal(t, err, 409); r.Code != "NO_SPACE_AVAILABLE" {
 		t.Fatalf("%+v", r)
 	}
@@ -405,7 +405,7 @@ func TestTwoInstancesNeverPutMoreWorkersInAWorkspaceThanAllowed(t *testing.T) {
 		all.Go(func() {
 			// Each request is sent to both instances, as when its first answer was lost.
 			key := "queue-" + itoa(int64(i/2))
-			if _, err := services[i%2].CreateWorker(context.Background(), "go", key, "alice", 3); err != nil {
+			if _, err := services[i%2].CreateWorker(context.Background(), "go", key, "alice", 3, apigen.AgentHarness{}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -454,7 +454,7 @@ func TestAPlaceThatAnotherInstanceIsTakingIsNotTakenToo(t *testing.T) {
 	}
 	got := make(chan answer, 1)
 	go func() {
-		w, err := e.svc.CreateWorker(ctx, "go", "", "alice", 2)
+		w, err := e.svc.CreateWorker(ctx, "go", "", "alice", 2, apigen.AgentHarness{})
 		got <- answer{w, err}
 	}()
 	for waits, until := 0, time.Now().Add(10*time.Second); waits == 0; time.Sleep(10 * time.Millisecond) {
@@ -482,7 +482,7 @@ func TestARequestSentAgainTakesNoSecondPlace(t *testing.T) {
 	e := newWorkers(t)
 	create := func(key string) agents.Worker {
 		t.Helper()
-		w, err := e.svc.CreateWorker(context.Background(), "go", key, "alice", 2)
+		w, err := e.svc.CreateWorker(context.Background(), "go", key, "alice", 2, apigen.AgentHarness{})
 		if err != nil {
 			t.Fatal(err)
 		}
