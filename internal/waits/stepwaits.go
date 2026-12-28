@@ -30,9 +30,14 @@ const stepIsNotSent = `ReleaseRequestStepChanged is sent only when a step failed
 	" The steps now: `qits release-request steps`."
 
 // stepRefusal is why a wait on steps can never match, or would hear of a
-// failure alone without saying so; "" when every group names what is sent.
+// failure alone without saying so; "" when every group names what is sent, or
+// when the lookup of the step run ends the wait: a step that was run again has
+// nothing else to wait for.
 func stepRefusal(s selection.Selection) string {
 	if s.Event != ReleaseRequestStepChanged || !s.Unconditional() && !slices.ContainsFunc(s.When, stepGroupRefused) {
+		return ""
+	}
+	if slices.Contains(ParseSubject(&s).TargetStates, stepSucceeded) && endedByLookup(s) {
 		return ""
 	}
 	return stepIsNotSent

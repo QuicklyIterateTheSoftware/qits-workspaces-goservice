@@ -40,7 +40,8 @@ func TestAWaitOnAStepNamesWhatIsSent(t *testing.T) {
 		"another step's success":                   {group(of, image, succeeded), true},
 		"another step by prefix":                   {group(of, cPre("step", "push"), succeeded), true},
 		"another step, both ends":                  {group(of, image), true},
-		"a step run's success":                     {group(run, succeeded), true},
+		"a step run's success, looked up":          {group(run, succeeded), false},
+		"a step run's success, and its phase":      {group(run, exact("phase", "build"), succeeded), true},
 		"a step run":                               {group(run), true},
 		"a request":                                {group(of), true},
 		"a request, a state present":               {group(of, cHas("state")), true},
@@ -92,14 +93,16 @@ func TestTheDoorRefusesAStepThatIsNotSent(t *testing.T) {
 		return err
 	}
 	const run, fresh = `{"path":"stepRunId","op":"exact","value":"7"}`, `,{"path":"freshField","op":"exists"}`
-	for _, when := range []string{run, run + `,{"path":"state","op":"exact","value":"SUCCEEDED"}`, run + fresh} {
+	for _, when := range []string{run, run + `,{"path":"state","op":"exact","value":"SUCCEEDED"}` + fresh, run + fresh} {
 		err := declare(when)
 		eq(t, status(err), http.StatusBadRequest)
 		eq(t, err.Error(), "Invalid selection: "+stepIsNotSent)
 	}
 	contains(t, declare(run+`,{"path":"stat","op":"exact","value":"SUCCEEDED"}`).Error(), "did you mean 'state'?")
-	if err := declare(run + fresh + `,{"path":"state","op":"exact","value":"FAILED"}`); err != nil {
-		t.Fatal(err)
+	for _, when := range []string{run + fresh + `,{"path":"state","op":"exact","value":"FAILED"}`, run + `,{"path":"state","op":"exact","value":"SUCCEEDED"}`} {
+		if err := declare(when); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

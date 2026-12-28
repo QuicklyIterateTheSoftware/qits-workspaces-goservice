@@ -1139,10 +1139,10 @@ runs before, is retired (qits-4063).
 **Waits on steps (qits-5566, `internal/waits/stepwaits.go`).** qits-release sends
 `ReleaseRequestStepChanged` for a step that FAILED, and for `build and test` when it SUCCEEDED. A `--when`
 group on it is refused unless it names `state=FAILED`, or the step `build and test` with a state that is
-sent or none; a group with a request or a `stepRunId` alone would hear of a failure only. The refusal names
+sent or none; a group with a request or a `stepRunId` alone would hear of a failure only. The success of one
+`stepRunId`, with no other condition, is taken: its lookup, every 5 minutes, ends the wait. The refusal names
 `ReleaseRequestPhaseEnded` for the end of a build or a publish. An open wait of an older version that no
-event can meet as it is written is closed BROKEN by the sweep, with the same text. One on a `stepRunId` and its
-state stays open: its lookup, every 5 minutes, ends it.
+event or lookup can meet as it is written is closed BROKEN by the sweep, with the same text.
 
 Settings:
 
