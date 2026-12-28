@@ -306,7 +306,7 @@ func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (stor
 			may = s.othersGoOn
 		}
 		// Refused when the others were ended meanwhile: then it answers for the whole workspace.
-		if refused, err := s.removeWorker(ctx, a.ID, "a worker was ended by force", by, may); err != nil || !refused {
+		if refused, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended by force", w), by, may); err != nil || !refused {
 			return w, err
 		}
 	}
@@ -474,7 +474,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	now, by := s.now().Truncate(time.Microsecond), deref(w.EndingBy)
 	if w.WorkingAt == nil && a.StartedWorkspaceID == nil {
 		// It has nothing to answer for: whoever left the workspace before it was checked for all of it (othersAnswer).
-		if refused, err := s.removeWorker(ctx, a.ID, "a worker was ended before it ever ran", by, neverStarted); err != nil || refused {
+		if refused, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended before it ever ran", w), by, neverStarted); err != nil || refused {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -489,7 +489,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		}); err != nil {
 			return err
 		}
-		if _, err := s.removeWorker(ctx, a.ID, "a worker was ended whose workspace is gone", by, nil); err != nil {
+		if _, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended whose workspace is gone", w), by, nil); err != nil {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -586,7 +586,7 @@ func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.Agent
 			is.PendingText != nil || is.SaidID != nil {
 			return err
 		}
-		s.discardNow(ctx, a, answer, by)
+		s.discardNow(ctx, a, answer, endedDetail("a worker was ended in order", w), by)
 		if a, err = s.require(ctx, a.ID); err != nil || a.State != apigen.AgentStateRemoved.String() {
 			return err
 		}
@@ -665,7 +665,7 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 				}
 				continue
 			}
-			if err := s.Lifecycle.Discard(ctx, row.ID, workerEndedResult(w)); err != nil {
+			if err := s.discardWorkerSlot(ctx, *row, workerEndedResult(w)); err != nil {
 				return s.holdWorker(ctx, w, "Its workspace could not be discarded: "+err.Error())
 			}
 		}
@@ -760,6 +760,24 @@ func crashText(pause backoff, stoppedBy string, exitCode *int) string {
 	return "Its harness died " + itoa(int64(pause.times)) + " times in a row (" + how + "); it is started again after " + instant(pause.notBefore) + "."
 }
 
+// discardWorkerSlot ends the workspace of workers and announces that, as removeEmptyWorkspaces does. Of two that try at
+// once only one succeeds, so it is said once.
+func (s *Service) discardWorkerSlot(ctx context.Context, row store.Workspace, result string) error {
+	if err := s.Lifecycle.Discard(ctx, row.ID, result); err != nil {
+		return err
+	}
+	s.Lifecycle.AnnounceRemoved(context.WithoutCancel(ctx), row.ID, row.Repository().Key(), lifecycle.RemovedNoAgentLeft)
+	return nil
+}
+
+// endedDetail is what AgentRemoved says of a worker that was ended: how, and why whoever asked for it did.
+func endedDetail(how string, w store.Worker) string {
+	if why := strings.TrimSpace(deref(w.EndingReason)); why != "" {
+		return how + ": " + why
+	}
+	return how
+}
+
 func workerEndedResult(w store.Worker) string {
 	if why := strings.TrimSpace(deref(w.EndingReason)); why != "" {
 		return "Its worker ended: " + why
@@ -790,7 +808,7 @@ func (s *Service) workerSlotFor(ctx context.Context, a store.AgentWorktree) *int
 		if s.othersWorkedIn(ctx, a.ID, row.ID) {
 			return nil // it is started again for them, and this one waits for it
 		}
-		if err := s.Lifecycle.Discard(ctx, row.ID, "It failed to start; its worker gets another workspace."); err != nil {
+		if err := s.discardWorkerSlot(ctx, *row, "It failed to start; its worker gets another workspace."); err != nil {
 			s.log().Warn("a worker's failed workspace could not be discarded; the worker stays queued", "agent", a.ID, "workspace", row.ID, "error", err)
 			return nil
 		}

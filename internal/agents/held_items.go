@@ -189,10 +189,11 @@ func (s *Service) projectsToStart(ctx context.Context, a store.AgentWorktree) []
 
 // bringWorktrees has the daemon of an agent that is up make its worktrees in the projects of its items,
 // when one is in neither sent, which its start named, nor among those the daemon said are there. The daemon
-// clones, so nobody waits for it. What fails, the agent's next start makes.
+// clones, so nobody waits for it. What fails, the agent's next start makes. A standing agent, a worker too, gets none: it
+// makes its own with `qits worktree take`, and its daemon always answers that there are none.
 func (s *Service) bringWorktrees(ctx context.Context, id uuid.UUID, sent []string) {
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || halted(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) ||
+	if err != nil || !found || halted(a) || isStanding(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) ||
 		s.daemonSeen(*a.WorkspaceID).noProjects {
 		s.warn("worktrees", err)
 		return

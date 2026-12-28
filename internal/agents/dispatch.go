@@ -938,7 +938,7 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 	if err != nil {
 		return err
 	}
-	s.discardNow(ctx, a, answer, by)
+	s.discardNow(ctx, a, answer, "discarded by a person", by)
 	return nil
 }
 
@@ -1011,18 +1011,18 @@ func notWhole(answer cleanupAnswer) string {
 	return "its daemon is of a version that looks at the agent's own worktrees alone" // before qits-5499
 }
 
-// discardNow removes the agent, whatever it leaves. answer is mayDiscard's.
-func (s *Service) discardNow(ctx context.Context, a store.AgentWorktree, answer cleanupAnswer, by string) {
+// discardNow removes the agent, whatever it leaves. answer is mayDiscard's, detail what AgentRemoved says of it.
+func (s *Service) discardNow(ctx context.Context, a store.AgentWorktree, answer cleanupAnswer, detail, by string) {
 	id, harnessStopped := a.ID, false
 	if answer.shared { // closeWorker stops its harness, once it is certain that others go on there
-		s.markRemovedWhen(ctx, id, RemovedDiscarded, false, "discarded by a person", by, s.othersGoOn)
+		s.markRemovedWhen(ctx, id, RemovedDiscarded, false, detail, by, s.othersGoOn)
 		s.Kick()
 		return
 	}
 	if answer.found || answer.unread {
 		harnessStopped = s.removeOn(ctx, *a.WorkspaceID, id, true, nil) == outcomeOK
 	}
-	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, "discarded by a person", by)
+	s.markRemoved(ctx, id, RemovedDiscarded, harnessStopped, detail, by)
 	s.Kick()
 }
 
