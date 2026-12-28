@@ -2755,7 +2755,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING."
+          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token; none is created."
           content:
             application/json:
               schema:
@@ -2924,7 +2924,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_STILL_STOPPING: the workspace's last container is still stopping; ask again in a moment."
+          description: "ADHOC_STILL_STOPPING: the workspace's last container is still stopping; ask again in a moment. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token and does not start."
           content:
             application/json:
               schema:
@@ -4863,8 +4863,8 @@ paths:
           project; the platform's delivery desk in every one). qits:agent and qits:system are refused (HTTP 403) by design. No token value is
           answered or printed.
         - "HTTP 409 AGENT_BUSY while a turn is running (--force stops it and renews anyway),
-          AGENT_REMOVED, AGENT_NO_TOKEN (the agent holds none: it gets one on its next start) or
-          AGENT_TOKEN_CHANGED (renew again); HTTP 502 AGENT_TOKEN_UNAVAILABLE when qits-idp did not
+          AGENT_REMOVED, AGENT_NO_TOKEN (the agent holds none: it gets one on its next start),
+          AGENT_TOKEN_CHANGED (renew again) or ADHOC_LEADER_GONE (the ad-hoc agent's leader was deleted); HTTP 502 AGENT_TOKEN_UNAVAILABLE when qits-idp did not
           mint the new token, nothing changed; HTTP 503 AGENT_DAEMON_UNREACHABLE when a running
           agent's daemon does not answer: the new token is stored and the old one revoked all the
           same, so restart the agent once its daemon is back."
@@ -4912,7 +4912,8 @@ paths:
           description: "AGENT_REMOVED; AGENT_NO_TOKEN (the agent holds no token, it\
             \ gets one on its next start); AGENT_BUSY (a turn is running or the harness\
             \ works in the background: send `force: true` to stop it); AGENT_TOKEN_CHANGED\
-            \ (the agent's token changed meanwhile: renew again). Nothing was changed."
+            \ (the agent's token changed meanwhile: renew again); ADHOC_LEADER_GONE (the\
+            \ person who leads the ad-hoc agent was deleted). Nothing was changed."
           content:
             application/json:
               schema:

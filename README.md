@@ -809,6 +809,13 @@ a machine with Docker, and an agent has neither.
   token of the agent follows it. It shares a workspace with normal agents (qits-5390), and agents of one
   workspace can read each other's token: whoever runs beside an admin agent can use its role.
   `workspace.admin_agents` only says that the first agent was an admin agent. It has nothing to do with Docker, which only the CLI gives and knows of.
+- **Its leader** (qits-5568) is named to qits-idp in each commission of its token (`userId`), when
+  `workspace.leader` is a user id; any other value is left out, and the token names nobody. A leader who was
+  deleted gets no agent and no token (409 `ADHOC_LEADER_GONE`). The listener
+  `qits-workspaces-goservice.DeletedLeaders` (`internal/agents/leader_gone.go`) hears qits-idp's `UserDeleted`,
+  from the beginning of the log, and removes that person's agents (`AgentRemoved`, `DISCARDED`) and their
+  workspaces. The files on their machine and the pushed branches stay. It logs one INFO line per event with
+  the number of agents, also 0.
 - **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
   one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.
