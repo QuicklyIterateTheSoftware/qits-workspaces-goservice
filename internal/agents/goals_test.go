@@ -463,7 +463,7 @@ func TestAGoalOfManyItems(t *testing.T) {
 	}
 
 	// Those that did not fit are named next, without another event.
-	for i, has := range []string{"phase: qits-5036 (", "qits-5089 ("} {
+	for i, has := range []string{"phase named here: qits-5036 (", "qits-5089 ("} {
 		if due, _ := g.q.ListDueAgentGoals(context.Background(), time.Now().Add(time.Minute)); len(due) != 1 {
 			t.Fatalf("%+v", due)
 		}
@@ -477,9 +477,19 @@ func TestAGoalOfManyItems(t *testing.T) {
 	n := len(g.goals())
 	g.holds(append(many, item("qits-9999", "READY_FOR_DEV"))...)
 	g.hears(g.moved("qits-9999", "READY_FOR_DEV"))
-	if text = g.want(n+1, "phase: qits-9999 (implement), "); len(text) > 4000 {
+	if text = g.want(n+1, "phase named here: qits-9999 (implement), "); len(text) > 4000 {
 		t.Fatalf("%d characters", len(text))
 	}
+}
+
+// The harness checks the goal only once no subagent runs, when the phase is often over: what was started then still
+// counts, and no line is asked for that the last answer lacks. worker-1 was stopped four times for that.
+func TestAGoalIsMetByWhatWasStartedHoweverLongAgo(t *testing.T) {
+	g := newGoals(t)
+	g.holds(item("qits-1", "REPORTED"))
+	g.hears(g.moved("qits-1", "REPORTED"))
+	g.want(1, "qits-1 (refine)", "at any time in this session", "also when it has finished or the item has moved on",
+		"said what it waits for, anywhere in this session", "no summary is needed", "!End with", "!one line")
 }
 
 // An item that the agent has declared a wait for is not named. When the wait ends, it is.
@@ -498,7 +508,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 			}
 			g.holds(item("qits-1", "READY_FOR_DEV"))
 			g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-			g.want(1, "qits-1 (implement)", "Your own word for that is enough.", "If you know of none, start one.")
+			g.want(1, "qits-1 (implement)", "Your own word is enough", "for the phase named here")
 			if _, err := g.q.InsertWait(ctx, p); err != nil {
 				t.Fatal(err)
 			}

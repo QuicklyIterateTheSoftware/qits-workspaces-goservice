@@ -754,7 +754,9 @@ back from ENDING, and an ended row stays. `tendWorkers` takes each one step on i
    So does an answer that is not of the whole workspace, which a daemon from before qits-5499 gives. The check runs
    beside the scheduler's pass, since a daemon may take 30 s for it.
 3. `AgentRemoved` (DISCARDED) has qits-projects take its open items back. It is kept in the row with the removal and
-   published again until it is out (it may come twice). Only then its workspace is discarded, and the worker is ENDED.
+   published again until it is out (it may come twice). `detail` says how it ended and the reason of whoever asked,
+   `discardedBy` who that was. Only then its workspace is discarded, unless others go on there, which
+   `WorkspaceRemoved` (NO_AGENT_LEFT) tells, and the worker is ENDED.
 
 A worker that never ran, or whose workspace is gone, ends without 1 and 2; `leftOver` says of the second that it is not
 known what it left. One that does not answer is ended with `force`. Its own harness is stopped first, since a daemon does not
@@ -840,7 +842,8 @@ a machine with Docker, and an agent has neither.
   the agent holds, its own item included. An item of a further project that comes while the agent is up is
   told by `PUT agent-worktrees/{agentId}/projects`, off the event's path: a failure is logged, and the next
   item or start asks again. A daemon that does not know the call (404, 405) is not asked again until it
-  connects anew. No worktree is removed. A project's own agents (the desk, a refinement session) get none.
+  connects anew. No worktree is removed. A project's own agents (the desk, a refinement session) get none, and
+  neither do the standing agents and the workers, which make theirs with `qits worktree take`: their daemon is not asked.
 - **Where a refinement session starts** (qits-5430). The start of one whose item is of another project than the
   workspace's names that project's slug in `project`, and the daemon starts it in the checkout of that project,
   with the session it had. No other agent's start has the field, and a daemon that does not know it starts the
@@ -1247,6 +1250,10 @@ message which of them wait for their next phase, so that it starts a fresh subag
 (refine), READY_FOR_DEV (implement), IMPLEMENTED (verify). An item that is blocked, or reserved for a person
 or a condition, is left out; one with an unmet need is named once, to do the rest or to give it back. An
 agent of one item gets no goal: its dispatch tells it the phases.
+
+Claude Code checks a goal when a turn ends and no subagent runs, so often long after the phase that it names. The text
+therefore asks for what happened at any time in the session, a subagent that was started or a word on the item, and never
+for the form of the last answer. Nothing clears a goal in the harness when an item moves on.
 
 `internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
 goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such

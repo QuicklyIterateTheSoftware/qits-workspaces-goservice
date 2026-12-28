@@ -356,9 +356,14 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 	}
 	var b strings.Builder
 	if len(phases) > 0 {
-		b.WriteString("Each of these work items has a fresh subagent of its own, which you started for its next phase: " +
-			strings.Join(phases, ", ") + ". If you know of none, start one. Started is enough: do not wait for one to finish, " +
-			"and start no second one for a phase that has one. ")
+		// Claude Code checks a goal only once no subagent runs, often long after the phase that it names. So this asks
+		// only for what happened, and not for the form of an answer.
+		b.WriteString("Each of these work items gets a fresh subagent of its own for the phase named here: " + strings.Join(phases, ", ") +
+			". That is dealt with once you started one for it at any time in this session, also when it has finished or the item " +
+			"has moved on since. Do not wait for it, and start no second one. ")
+		if anew {
+			b.WriteString("One that was lost when your harness was launched anew does not count. ")
+		}
 	}
 	if len(running) > 0 {
 		// Not known: whether a phase began before the launch. UpdatedAt moves with every change of the item.
@@ -379,9 +384,8 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 	if more {
 		b.WriteString("You hold more items than are named here: see `qits work list --assigned-to-me`. ")
 	}
-	b.WriteString("An item is also dealt with when you gave it back, when you set a need on it, or when you said in one line " +
-		"what it waits for. Your own word for that is enough. End with one line for each item named here: its subagent, or " +
-		"what you did instead.")
+	b.WriteString("An item is also dealt with once you gave it back, set a need on it or said what it waits for, anywhere in this " +
+		"session. Your own word is enough, and no summary is needed.")
 	slices.Sort(all)
 	return b.String(), next, strings.Join(all, ", "), rest
 }
