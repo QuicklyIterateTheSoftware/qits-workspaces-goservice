@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -1055,6 +1056,7 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	var repository, work string
 	var token string
 	var relay, worker, stays bool
+	var unheard, name string
 	var sessionID *string
 	now := s.now()
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -1087,6 +1089,7 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 		if a.RunState == apigen.AgentRunStateRunning.String() {
 			a.RunState = apigen.AgentRunStateStopped.String()
 		}
+		unheard, name = trimSpace(deref(a.PendingText)), deref(a.AgentName)
 		a.CommissionedTokenID, a.CommissionedTokenSubject, a.CommissionedToken, a.PendingText = nil, nil, nil, nil
 		clearSaid(&a)
 		if err := q.DeletePromptAttachmentsOfAgent(ctx, id); err != nil {
@@ -1131,6 +1134,10 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 		return false
 	}
 	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
+	if worker && unheard != "" { // who sent it is in no row; the log has "prompted by" of a person's or an agent's
+		s.log().Warn("a worker ended before it heard what waited for it: that is dropped", "agent", id, "name", name,
+			"characters", utf8.RuneCountInString(unheard))
+	}
 	if worker { // its items go back by the event, so a later pass repeats it until it is out
 		if err := s.announceRemoval(ctx, id); err != nil {
 			s.log().Warn("the removal of a worker was not published yet", "agent", id, "error", err)

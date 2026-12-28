@@ -764,7 +764,8 @@ back from ENDING, and an ended row stays. `tendWorkers` takes each one step on i
 
 A worker that never ran, or whose workspace is gone, ends without 1 and 2; `leftOver` says of the second that it is not
 known what it left. One whose harness runs but never began a turn, as one of Antigravity that is not signed in
-(qits-5626), ends without 1. One that does not answer is ended with `force`. Its own harness is stopped first, since a daemon does not
+(qits-5626), ends without 1. A message that still waits for a worker when it ends is dropped: the log says so, with the
+worker and the message's length. Its sender is not told, as no row names one. One that does not answer is ended with `force`. Its own harness is stopped first, since a daemon does not
 look at the base clones for a busy one; then `leftOver` says what it left, or why that is not known, and how long its
 directory stays: its worktrees are not touched, and in a filled directory they stay on the node for a week. All that is asked of the
 daemon has 20 s, and then the agent goes anyway. It can be 40 s when the last two of one workspace end at once, so a caller has to

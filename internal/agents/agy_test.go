@@ -1,12 +1,17 @@
 package agents_test
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -189,6 +194,43 @@ func TestAnAntigravityWorkerThatNeverBeganATurnEndsInOrder(t *testing.T) {
 			}
 			if !e.workerGone(id, slot) {
 				t.Fatalf("held: %q", deref(e.worker(id).HeldBecause))
+			}
+		})
+	}
+}
+
+func TestAMessageThatWaitedForAnEndedWorkerIsLogged(t *testing.T) {
+	const line = `level=WARN msg="a worker ended before it heard what waited for it: that is dropped" agent=`
+	for name, waits := range map[string]bool{"one waits": true, "none waits": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newWorkers(t)
+			var log bytes.Buffer
+			e.svc.Log = slog.New(slog.NewTextHandler(&log, nil))
+			id, slot := e.startedAs(apigen.AgentHarnessAgy)
+			if waits {
+				e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+					if c.body["messageId"] == nil {
+						return nil, nil
+					}
+					return &daemonhost.Answer{Status: 200, Body: []byte(`{"delivered":false,"state":"HELD","reason":"WORKING"}`)}, nil
+				})
+				if _, err := e.svc.Deliver(context.Background(), uuid.MustParse(id), "Grüße: take the secret-looking one first.", false, "bob"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.endWorker(id, false)
+			e.later(4 * time.Minute)
+			for range 4 {
+				e.pass()
+			}
+			if !e.workerGone(id, slot) {
+				t.Fatalf("held: %q", deref(e.worker(id).HeldBecause))
+			}
+			if got := strings.Contains(log.String(), line+id+" name="+e.worker(id).Name+" characters=41"); got != waits {
+				t.Fatalf("logged: %v\n%s", got, log.String())
+			}
+			if strings.Contains(log.String(), "secret-looking") {
+				t.Fatal("the log holds the message itself")
 			}
 		})
 	}
