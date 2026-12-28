@@ -987,6 +987,9 @@ func notWhole(answer cleanupAnswer) string {
 	if answer.check.cut {
 		return "its daemon found too much to read all of it"
 	}
+	if answer.check.busy {
+		return "its harness was still at work, and until it stops its daemon does not look at the whole workspace"
+	}
 	return "its daemon is of a version that looks at the agent's own worktrees alone" // before qits-5499
 }
 

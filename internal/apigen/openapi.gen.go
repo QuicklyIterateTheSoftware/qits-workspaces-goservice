@@ -2802,7 +2802,7 @@ type Worker struct {
 	EndingReason *string    `json:"endingReason"`
 	// Why an ENDING worker has not ended yet, such as work that never reached the git host.
 	HeldBecause *string `json:"heldBecause"`
-	// What an end by force left behind, as far as its daemon could still say.
+	// What an end by force left behind and where it stays, or why that is not known.
 	LeftOver *string    `json:"leftOver"`
 	EndedAt  *time.Time `json:"endedAt"`
 	// The items it holds, as this service knows them: those assigned to it that are not DONE or
