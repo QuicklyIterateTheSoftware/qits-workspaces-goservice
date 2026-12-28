@@ -2898,7 +2898,8 @@ func CreateAdhocAgent404(body APIError) CreateAdhocAgentAnswer {
 }
 
 // CreateAdhocAgent409 answers 409. ADHOC_NAME_TAKEN: the name is used, or too close to
-// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING.
+// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE:
+// the caller was deleted at qits-idp, so the agent gets no token; none is created.
 func CreateAdhocAgent409(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(409, body)}
 }
@@ -3050,7 +3051,8 @@ func StartAdhocAgent404(body APIError) StartAdhocAgentAnswer {
 }
 
 // StartAdhocAgent409 answers 409. ADHOC_STILL_STOPPING: the workspace's last container is
-// still stopping; ask again in a moment.
+// still stopping; ask again in a moment. ADHOC_LEADER_GONE: the caller was deleted at
+// qits-idp, so the agent gets no token and does not start.
 func StartAdhocAgent409(body APIError) StartAdhocAgentAnswer {
 	return StartAdhocAgentAnswer{apicall.JSON(409, body)}
 }
@@ -4717,7 +4719,8 @@ func RenewAgentToken404(body APIError) RenewAgentTokenAnswer {
 // RenewAgentToken409 answers 409. AGENT_REMOVED; AGENT_NO_TOKEN (the agent holds no token, it
 // gets one on its next start); AGENT_BUSY (a turn is running or the harness works in the
 // background: send `force: true` to stop it); AGENT_TOKEN_CHANGED (the agent's token changed
-// meanwhile: renew again). Nothing was changed.
+// meanwhile: renew again); ADHOC_LEADER_GONE (the person who leads the ad-hoc agent was
+// deleted). Nothing was changed.
 func RenewAgentToken409(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(409, body)}
 }

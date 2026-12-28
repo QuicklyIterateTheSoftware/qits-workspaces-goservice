@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -83,7 +84,15 @@ func (s *Service) RenewToken(ctx context.Context, id uuid.UUID, force bool, by s
 		if refs, err = s.agentRefs(ctx, a); err != nil {
 			return RenewedToken{}, err
 		}
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
+		var person string
+		if person, err = s.personOf(ctx, a); err != nil {
+			return RenewedToken{}, err
+		}
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent, person)
+	}
+	if errors.Is(err, lifecycle.ErrPersonGone) {
+		s.log().Info("an agent's token was not renewed: its leader was deleted", "agent", id)
+		return RenewedToken{}, leaderGone()
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's renewed token; nothing changed", "agent", id, "error", err)

@@ -372,8 +372,8 @@ type commissions struct {
 	kinds  []string
 }
 
-func (c *commissions) CommissionAgent(ctx context.Context, agentID, projectID string, refs []string, admin bool) (lifecycle.Token, error) {
-	return c.client.CommissionAgent(ctx, agentID, projectID, refs, admin)
+func (c *commissions) CommissionAgent(ctx context.Context, agentID, projectID string, refs []string, admin bool, userID string) (lifecycle.Token, error) {
+	return c.client.CommissionAgent(ctx, agentID, projectID, refs, admin, userID)
 }
 
 // asked are the kinds asked for since the last call.

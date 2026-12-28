@@ -379,7 +379,7 @@ func (d *fakeDaemon) Do(_ context.Context, row int64, r daemonhost.Request) (*da
 // fakeTokens is qits-idp's token API as the agents ask it.
 type fakeTokens struct{}
 
-func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string, _ bool) (lifecycle.Token, error) {
+func (fakeTokens) CommissionAgent(_ context.Context, agentID, _ string, _ []string, _ bool, _ string) (lifecycle.Token, error) {
 	return lifecycle.Token{ID: "tok-" + agentID, Value: "secret", Subject: "tok-agent-" + agentID}, nil
 }
 func (fakeTokens) CommissionStandingAgent(_ context.Context, _, slug, _, name string, _ []string) (lifecycle.Token, error) {

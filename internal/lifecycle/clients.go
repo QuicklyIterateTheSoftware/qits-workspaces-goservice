@@ -43,6 +43,19 @@ type commissionBody struct {
 	GitRefs     []string          `json:"gitRefs"`
 	// ExpiresIn is in seconds; 0: it lives until it is deleted.
 	ExpiresIn int64 `json:"expiresIn,omitempty"`
+	// UserID is the person that the agent works for: the token ends when they are deleted (qits-5568).
+	UserID string `json:"userId,omitempty"`
+}
+
+// ErrPersonGone: qits-idp mints no token for an agent of a person who was deleted.
+var ErrPersonGone = errors.New("the agent's person was deleted")
+
+// personGone: an answer 409 says that the userId of a commission is nobody's.
+func personGone(raw []byte) bool {
+	var refusal struct {
+		Description string `json:"error_description"`
+	}
+	return json.Unmarshal(raw, &refusal) == nil && refusal.Description == "no such user"
 }
 
 // Commission mints the token of row rowID's container: kind workspace, the
@@ -99,6 +112,9 @@ func (c *TokenClient) commissionOnce(ctx context.Context, body []byte) (Token, b
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	if res.StatusCode == http.StatusConflict && personGone(raw) {
+		return Token{}, false, fmt.Errorf("%w: qits-idp answered 409", ErrPersonGone)
+	}
 	if res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusOK {
 		retry := res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode >= 500
 		return Token{}, retry, fmt.Errorf("qits-idp answered %d: %s", res.StatusCode, firstLine(raw))

@@ -119,10 +119,12 @@ func TestATokenWithoutAProjectLacksTheClaimAlone(t *testing.T) {
 	}{
 		"container": {func(p string) (lifecycle.Token, error) { return c.Commission(ctx, 7, p, "acme/invoices/ws-7") },
 			`{"contextKind":"workspace","contextId":"7","claims":{"project":"p1","workspace":"acme/invoices/ws-7"},"gitRefs":[]}`},
-		"agent": {func(p string) (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", p, refs, false) },
+		"agent": {func(p string) (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", p, refs, false, "") },
 			`{"contextKind":"workspace","contextId":"agent-a1","claims":{"agent":"a1","agent_id":"a1","project":"p1"},"gitRefs":["refs/heads/ticket/qits-1"]}`},
-		"admin agent": {func(p string) (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", p, refs, true) },
+		"admin agent": {func(p string) (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", p, refs, true, "") },
 			`{"contextKind":"workspace-admin","contextId":"agent-a1","claims":{"agent":"a1","agent_id":"a1","project":"p1"},"gitRefs":["refs/heads/ticket/qits-1"]}`},
+		"a person's agent": {func(p string) (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", p, refs, true, "u1") },
+			`{"contextKind":"workspace-admin","contextId":"agent-a1","claims":{"agent":"a1","agent_id":"a1","project":"p1"},"gitRefs":["refs/heads/ticket/qits-1"],"userId":"u1"}`},
 		"standing agent": {func(p string) (lifecycle.Token, error) {
 			return c.CommissionStandingAgent(ctx, "a1", "acme", p, "dev", refs)
 		}, `{"contextKind":"project-agent","contextId":"acme-dev","claims":{"agent_id":"a1","project":"p1"},"gitRefs":["refs/heads/ticket/qits-1"]}`},

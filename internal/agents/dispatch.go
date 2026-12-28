@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -1161,37 +1162,43 @@ func (s *Service) namesNoProject(ctx context.Context, a store.AgentWorktree) boo
 }
 
 // mintToken commissions the agent's own token at qits-idp: its project, its
-// Git refs, agent-<id> as its context.
-func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
+// Git refs, agent-<id> as its context, and an ad-hoc agent's leader. gone: the
+// leader was deleted, so there is no token for the agent, now or later.
+func (s *Service) mintToken(ctx context.Context, id uuid.UUID) (gone bool) {
 	if s.Tokens == nil || !edgeConfigured(s.Domain) {
-		return
+		return false
 	}
 	a, found, err := s.getAgent(ctx, id)
 	if err != nil || !found || holdsToken(a) || a.State == apigen.AgentStateRemoved.String() {
-		return
+		return false
 	}
 	refs, err := s.agentRefs(ctx, a)
 	if err != nil {
 		s.warn("mint", err)
-		return
+		return false
 	}
 	named := a.GitRefs
 	if isAdhoc(a) || !sameGitRefsJSON(named, refs) {
 		raw, _ := json.Marshal(refs)
 		named = ptr(string(raw))
 	}
-	// Never without the project for a failed read: the token would lack it for its whole life.
+	// Never without the project or the leader for a failed read: the token would lack it for its whole life.
 	project := ""
-	if !s.namesNoProject(ctx, a) {
+	person, err := s.personOf(ctx, a)
+	if err == nil && !s.namesNoProject(ctx, a) {
 		project, err = s.projectOf(ctx, a.Repository().Key())
 	}
 	var tok lifecycle.Token
 	if err == nil {
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent)
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent, person)
+	}
+	if errors.Is(err, lifecycle.ErrPersonGone) {
+		s.log().Info("an agent gets no token: its leader was deleted", "agent", id, "leader", person)
+		return true
 	}
 	if err != nil {
 		s.log().Warn("could not mint an agent's token; it is tried again", "agent", id, "error", err)
-		return
+		return false
 	}
 	stored := false
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -1209,6 +1216,7 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) {
 	} else if isWork(a) {
 		s.settleWorkRefs(ctx, id) // an item assigned meanwhile found no token to add its refs to
 	}
+	return false
 }
 
 // gitRefsOf is the Git refs an ordinary agent's token states: its row's

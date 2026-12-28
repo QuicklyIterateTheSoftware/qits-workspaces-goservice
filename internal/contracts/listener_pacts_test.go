@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
+	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
@@ -18,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
@@ -240,6 +244,43 @@ func githostListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerP
 				return fmt.Errorf("the rename of %s asked the git host for %v", sent.RepositoryID, asked.keys)
 			}
 			return nil
+		},
+	})
+}
+
+// idpListenersPact is what the listener for deleted leaders reads of
+// qits-idp's UserDeleted: the id of the person, whose ad-hoc workspace has a
+// live agent that is removed.
+func idpListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, idpgoldenmasters.FS, "qits-idp-service")
+	return gm.EventPact(t, "qits-workspaces-goservice", contracts.GoldenEvent{
+		Event: agents.NameUserDeleted, State: "an admin signed in to the CLI", OperationID: "deleteUser",
+		Listener: agents.DeletedLeadersID,
+		Consumes: []string{"userId"},
+		Handle: func(ctx context.Context, payload []byte) error {
+			var sent struct{ UserID string }
+			if err := json.Unmarshal(payload, &sent); err != nil {
+				return err
+			}
+			b := lb.get()
+			q := store.New(b.pool)
+			w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: sent.UserID})
+			if err != nil {
+				return err
+			}
+			project, name := "contract", "deleted-leader"
+			if _, err := q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.New(), WorkspaceID: &w.ID, RepositoryID: "r1",
+				ProjectSlug: &project, AgentName: &name, WrapperBranch: &name, Harness: "CLAUDE", CreatedAt: time.Now()}); err != nil {
+				return err
+			}
+			if err := deliver(ctx, listenerNamed(t, b.agents.Listeners(), agents.DeletedLeadersID), agents.NameUserDeleted, payload); err != nil {
+				return err
+			}
+			left, err := q.ListLiveAdhocAgentsByLeader(ctx, sent.UserID)
+			if err == nil && len(left) != 0 {
+				err = fmt.Errorf("the deleted person %s still leads %d agents", sent.UserID, len(left))
+			}
+			return err
 		},
 	})
 }

@@ -90,7 +90,7 @@ func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request)
 // Tokens mints and deletes agents' tokens at qits-idp. *lifecycle.TokenClient
 // is one.
 type Tokens interface {
-	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool) (lifecycle.Token, error)
+	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool, userID string) (lifecycle.Token, error)
 	CommissionStandingAgent(ctx context.Context, agentID, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
 	CommissionProjectAgent(ctx context.Context, agentID, kind, contextID, projectID, entityID string) (lifecycle.Token, error)
 	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error

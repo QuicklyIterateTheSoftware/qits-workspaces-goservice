@@ -3,6 +3,7 @@ package lifecycle_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -92,7 +93,7 @@ func TestCommissionAgentsKind(t *testing.T) {
 	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
 	for admin, want := range map[bool]string{false: "workspace", true: "workspace-admin"} {
 		asked = nil
-		if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/bad"}, admin); err != nil {
+		if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/bad"}, admin, ""); err != nil {
 			t.Fatal(err)
 		}
 		if len(asked) != 2 || asked[0]["contextKind"] != want || asked[1]["contextKind"] != want || asked[1]["contextId"] != "agent-a1" {
@@ -137,7 +138,7 @@ func TestAnAgentGetsItsTokenFromAnIdpThatKnowsNoAgentID(t *testing.T) {
 	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
 	for name, mint := range map[string]func() (lifecycle.Token, error){
 		"agent": func() (lifecycle.Token, error) {
-			return tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/x"}, false)
+			return tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/x"}, false, "")
 		},
 		"standing": func() (lifecycle.Token, error) {
 			return tc.CommissionStandingAgent(t.Context(), "a1", "qits", "p1", "developer", []string{"refs/heads/x"})
@@ -165,7 +166,7 @@ func TestAnAgentGetsItsTokenFromAnIdpThatKnowsNoAgentID(t *testing.T) {
 	}
 	// Refused refs alone cost no claim.
 	asks, knows = nil, true
-	if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"main"}, false); err != nil || len(asks) != 2 || asks[1].Claims["agent_id"] != "a1" {
+	if _, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"main"}, false, ""); err != nil || len(asks) != 2 || asks[1].Claims["agent_id"] != "a1" {
 		t.Errorf("bad refs at an idp that knows the claim: %+v %v", asks, err)
 	}
 }
@@ -327,5 +328,34 @@ func TestCommissionProjectAgentTakesOnlyItsKinds(t *testing.T) {
 	}
 	if len(asked) != 1 {
 		t.Fatalf("qits-idp was asked %d times", len(asked))
+	}
+}
+
+// A deleted person's agent gets no token (qits-5568): the refusal is known as such, and asked no second time,
+// neither later nor without the Git refs. Another 409 is no word on the person.
+func TestAPersonWhoIsGone(t *testing.T) {
+	const person = "00000000-0000-4000-8000-00000000ca01"
+	var asked []map[string]any
+	why := "no such user"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, body)
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "conflict", "error_description": why})
+	}))
+	defer srv.Close()
+	tc := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
+	mint := func() error {
+		asked = nil
+		_, err := tc.CommissionAgent(t.Context(), "a1", "p1", []string{"refs/heads/x"}, true, person)
+		return err
+	}
+	if err := mint(); !errors.Is(err, lifecycle.ErrPersonGone) || len(asked) != 1 || asked[0]["userId"] != person {
+		t.Errorf("%v, asked %v", err, asked)
+	}
+	why = "the subject is taken"
+	if err := mint(); err == nil || errors.Is(err, lifecycle.ErrPersonGone) || !strings.Contains(err.Error(), why) {
+		t.Errorf("another conflict: %v", err)
 	}
 }

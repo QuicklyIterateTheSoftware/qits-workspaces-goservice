@@ -43,6 +43,8 @@ const (
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
 	// CodeAdhocOtherRun: the stop is for a run of the agent that is over, and another one runs.
 	CodeAdhocOtherRun = "ADHOC_OTHER_RUN"
+	// CodeAdhocLeaderGone: the agent's leader was deleted at qits-idp, so it gets no token.
+	CodeAdhocLeaderGone = "ADHOC_LEADER_GONE"
 )
 
 // adhocBranchSpace is where an ad-hoc agent's branch lives: external/<name>.
@@ -332,7 +334,11 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if _, err := s.settleStandingClaims(ctx, a, proj.slug, name); err != nil {
 		s.log().Warn("could not read the work assigned to a new ad-hoc agent; the reconcile will", "agent", a.ID, "error", err)
 	}
-	s.mintToken(ctx, a.ID)
+	if s.mintToken(ctx, a.ID) { // a sign-in outlives its deleted person by some minutes
+		s.markRemoved(ctx, a.ID, RemovedDiscarded, false, detailLeaderGone, provisionFailedBy)
+		undo()
+		return AdhocAgent{}, leaderGone()
+	}
 	s.settled(ctx, a)
 	s.Kick()
 	return s.adhocByID(ctx, a.ID)
@@ -476,6 +482,9 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
 		return s.adhocByID(ctx, a.ID)
 	}
+	if s.mintToken(ctx, a.ID) { // before anything starts
+		return AdhocAgent{}, leaderGone()
+	}
 	if _, err := s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
 		return AdhocAgent{}, err
 	}
@@ -495,7 +504,6 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 		return AdhocAgent{}, err
 	}
 	s.audit(a, "started", by, before, a.RunState)
-	s.mintToken(ctx, a.ID)
 	s.settled(ctx, a)
 	s.Kick()
 	return s.adhocByID(ctx, a.ID)

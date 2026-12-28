@@ -166,6 +166,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: waits.ListenerID, Names: []string{"*"}},
 				// The names of repositories beside their UUIDs (qits-4935).
 				{ConsumerID: readableids.ListenerID, Names: []string{readableids.EventRepositoryRenamed}},
+				// The end of a deleted person's ad-hoc agents (qits-5568).
+				{ConsumerID: agents.DeletedLeadersID, Names: []string{agents.NameUserDeleted}},
 				// The certificate held in memory (qits-3258).
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
@@ -191,6 +193,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		projectsListenersPact(t, lb),
 		releaseListenersPact(t, lb),
 		githostListenersPact(t, lb),
+		idpListenersPact(t, lb),
 	)
 }
 
@@ -360,8 +363,42 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 					return err
 				}
 				c.IdpURL = base + "/idp"
-				_, err = c.CommissionAgent(ctx, agentActive, projectID, nil, true)
+				_, err = c.CommissionAgent(ctx, agentActive, projectID, nil, true, "")
 				return err
+			},
+		},
+		// An ad-hoc agent's, which names its leader (qits-5568), and the refusal of one whose leader was deleted.
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("createAdhocAgent"), State: "an agent's token being commissioned for its person",
+			OperationID: "commissionToken", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"tokenId", "token", "subject"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], nil, true, op.Params["userId"])
+				if err == nil && (tok.ID == "" || tok.Value == "" || tok.Subject == "") {
+					err = errors.New("the agent's token names no id, value or subject")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger: contracts.OnOperation("createAdhocAgent"), State: "an agent's token being commissioned for a person who was deleted",
+			OperationID: "commissionToken", Client: "internal/lifecycle.TokenClient.commissionOnce",
+			RequestHeaders: basic, Consumes: []string{"error_description"}, Exact: []string{"error_description"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := client(op)
+				if err != nil {
+					return err
+				}
+				c.IdpURL = base + "/idp"
+				if _, err = c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], nil, true, op.Params["userId"]); !errors.Is(err, lifecycle.ErrPersonGone) {
+					return fmt.Errorf("the refusal for a deleted person reads as %v", err)
+				}
+				return nil
 			},
 		},
 		// Tokens that name no project (qits-5404).
@@ -372,12 +409,12 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 			}),
 		withoutProject(t, "dispatchAgent", "(an agent's, no project)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
 			func(ctx context.Context, c *lifecycle.TokenClient) error {
-				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false)
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false, "")
 				return err
 			}),
 		withoutProject(t, "createAdhocAgent", "(an admin agent's, no project)", "workspace-admin", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
 			func(ctx context.Context, c *lifecycle.TokenClient) error {
-				_, err := c.CommissionAgent(ctx, agentActive, "", nil, true)
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, true, "")
 				return err
 			}),
 		withoutProject(t, "renewAgentToken", "(a standing agent's, no project)", "project-agent", "qits-developer", map[string]any{"agent_id": agentActive},
@@ -407,7 +444,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 			}),
 		withoutProject(t, "createWorker", "(a worker's)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
 			func(ctx context.Context, c *lifecycle.TokenClient) error {
-				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false)
+				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false, "")
 				return err
 			}),
 		contracts.GoldenRow{
@@ -420,7 +457,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 					return err
 				}
 				c.IdpURL = base + "/idp"
-				_, err = c.CommissionAgentWith(ctx, op.Params["agentId"], op.Params["projectId"], []string{op.Params["refusedGitRef"]}, false)
+				_, err = c.CommissionAgentWith(ctx, op.Params["agentId"], op.Params["projectId"], []string{op.Params["refusedGitRef"]}, false, "")
 				if err == nil || !strings.Contains(err.Error(), "answered 400") {
 					return fmt.Errorf("a refused Git ref is not answered 400: %v", err)
 				}
@@ -476,7 +513,7 @@ func agentMinted(t *testing.T, variant, state string, refs ...string) contracts.
 				return err
 			}
 			c := &lifecycle.TokenClient{IdpURL: base + "/idp", ClientID: id, ClientSecret: secret, HTTP: http.DefaultClient}
-			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], refs, false)
+			tok, err := c.CommissionAgent(ctx, op.Params["agentId"], op.Params["projectId"], refs, false, "")
 			if err == nil && (tok.ID == "" || tok.Value == "" || tok.Subject == "") {
 				err = errors.New("the agent's token names no id, value or subject")
 			}
