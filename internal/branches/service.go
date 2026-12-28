@@ -70,7 +70,12 @@ type Service struct {
 	// message to hear, so that it is not OBSOLETE yet (qits-4820). The agent
 	// machinery sets it, and its pass marks the agent later.
 	StillWorks func(ctx context.Context, a store.AgentWorktree) bool
-	Log        *slog.Logger
+	// HoldsOpenItem, when set, tells whether the agent holds an item that is
+	// still worked on, or whether that is not known: it is not OBSOLETE then,
+	// whatever its own item is (qits-5577). It asks qits-projects. Set and
+	// followed up as StillWorks is.
+	HoldsOpenItem func(ctx context.Context, a store.AgentWorktree) bool
+	Log           *slog.Logger
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -561,7 +566,7 @@ type obsoletePayload struct {
 
 // Resolve records that a release consumed branch: every ACTIVE agent whose
 // wrapper branch it is records the release, and one whose item is already
-// closed and that no longer works becomes OBSOLETE and is announced
+// closed, that no longer works and holds no open item becomes OBSOLETE and is announced
 // (AgentObsolete). Nothing is removed and no ref is written: the release
 // already deleted the branch.
 // No agent on the branch answers resolved false, the ordinary case and what a
@@ -576,23 +581,26 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 	} else if found {
 		repo = refOf(row, repoID)
 	}
-	working := []uuid.UUID{}
-	if s.StillWorks != nil {
-		on, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
-			RepositoryID: repo.RepositoryID, RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch})
-		if err != nil {
-			return Resolution{}, err
+	on, err := s.q().ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{
+		RepositoryID: repo.RepositoryID, RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch})
+	if err != nil {
+		return Resolution{}, err
+	}
+	// One whose item closes only after this read is in mayEnd neither: a later pass marks it.
+	working, mayEnd := []uuid.UUID{}, []uuid.UUID{}
+	for _, a := range on {
+		if s.StillWorks != nil && s.StillWorks(ctx, a) {
+			working = append(working, a.ID)
 		}
-		for _, a := range on {
-			if s.StillWorks(ctx, a) {
-				working = append(working, a.ID)
-			}
+		if isClosed(a.EntityStatus) && (s.HoldsOpenItem == nil || !s.HoldsOpenItem(ctx, a)) {
+			mayEnd = append(mayEnd, a.ID)
 		}
 	}
 	at := s.now().UTC()
 	rows, err := s.q().ConsumeWrapperBranch(ctx, store.ConsumeWrapperBranchParams{
 		At: &at, Version: trimmed(target), CommitSha: trimmed(commit), RepositoryID: repo.RepositoryID,
-		RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch, StillWorking: working})
+		RepositoryProject: repo.RepositoryProject, RepositoryName: repo.RepositoryName, Branch: branch,
+		MayEnd: mayEnd, StillWorking: working})
 	if err != nil {
 		return Resolution{}, err
 	}
@@ -608,7 +616,7 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 		}
 	}
 	if len(open) > 0 {
-		s.log().Info(fmt.Sprintf("Release %s consumed branch '%s' of %s: agents %v stay active, their items are open or they still work",
+		s.log().Info(fmt.Sprintf("Release %s consumed branch '%s' of %s: agents %v stay active, an item of theirs is open or they still work",
 			target, branch, repoID, open))
 	}
 	if len(marked) > 0 {

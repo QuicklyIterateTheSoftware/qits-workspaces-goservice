@@ -892,7 +892,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   (qits-4381). The resolution marks the agents of a
   closed item OBSOLETE and publishes `AgentObsolete`. An agent of a VERIFIED or DONE item that is in a
   turn or has a message to hear stays ACTIVE; the first scheduler pass after that marks it, at the
-  latest 24 h after its last sign (`stillWorks`, qits-4820).
+  latest 24 h after its last sign (`stillWorks`, qits-4820). An agent dispatched on one item that holds another,
+  assigned to it and not VERIFIED, DONE or DROPPED, is not ended for the first one's sake, with no time limit: not
+  OBSOLETE, not stopped, not removed, and ACTIVE again when it was OBSOLETE. qits-projects is asked for its items
+  (`heldItemsOf`, qits-5577); while that does not answer, nothing is ended. An answer that keeps an agent counts for
+  a minute, one that ends it is always fresh.
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
 - **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10
