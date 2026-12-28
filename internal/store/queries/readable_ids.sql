@@ -44,17 +44,6 @@ where id in (
       or (a.token_entity = @item::text and a.token_entity_qualified_id is null))
   for update skip locked);
 
--- name: FillWaitProjectSlug :execrows
--- The waits are those of Queries.WaitsWithoutSlug.
-update agent_wait set project_slug = @slug::text
-where id in (select w.id from agent_wait w where w.id = any(@ids::uuid[]) and w.project_slug is null for update skip locked);
-
--- name: MarkWaitProjectUnknown :execrows
--- qits-projects lists no such project: its waits are not asked for again.
-update agent_wait set project_unknown_at = @at::timestamptz
-where id in (select w.id from agent_wait w
-  where w.id = any(@ids::uuid[]) and w.project_slug is null and w.project_unknown_at is null for update skip locked);
-
 -- name: ListRepositoriesToName :many
 -- The repositories whose name a row lacks, those of living rows first, then those whose name was asked
 -- for before asked_before: a name can change, and an event can be missed.
@@ -209,9 +198,6 @@ select 'claim_item', count(*), 0 from standing_agent_claim c join agent_worktree
 where c.released_at is null and a.state <> 'REMOVED'
   and (c.qualified_id !~ '-[1-9][0-9]*$' or c.qualified_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
 union all
-select 'wait_project', count(*), count(project_unknown_at) from agent_wait
-where state = 'OPEN' and agent_id is null and project_slug is null
-union all
 select 'wait_subject', count(*), 0 from agent_wait
 where state = 'OPEN' and subject_kind in ('WORK_ITEM', 'COMMENTS') and subject_qualified_id is null
 union all
@@ -224,12 +210,3 @@ union all
 select 'branch_repository', count(*), count(b.repository_named_at) from agent_branch b
 join agent_worktree a on a.id = b.agent_id
 where a.state <> 'REMOVED' and b.repository_name is null;
-
--- name: CountWithoutProjectSlug :one
--- What has to be 0, 0 and true before the technical project ids are dropped (qits-5404): the living agents
--- and the open waits that only such an id names the project of, and the unique index that takes their place.
--- An agent of an item and a worker have no project of their own.
-select
-  (select count(*) from agent_worktree where state = 'ACTIVE' and kind not in ('WORK', 'WORKER') and coalesce(project_slug, '') = '')::bigint as agents,
-  (select count(*) from agent_wait where state = 'OPEN' and agent_id is null and coalesce(project_slug, '') = '')::bigint as waits,
-  (to_regclass('uq_agent_worktree_active_slug_name') is not null)::boolean as unique_names;

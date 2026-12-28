@@ -8,7 +8,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
-	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
 // deletedRepository is one of the platform that is gone and whose rows never had a name.
@@ -76,7 +75,7 @@ func TestTheUUIDsBecomeOptionalInADatabaseInUse(t *testing.T) {
 		return out
 	}
 	before := read()
-	_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
 	must(t, "migrate", err)
 	if after := read(); after != before {
 		t.Errorf("the rows are\n%s\nbefore\n%s", after, before)
@@ -138,7 +137,7 @@ func TestRowsWithoutUUIDs(t *testing.T) {
 	must(t, "a project agent's", wait("project_agent_subject, project_slug, work_qualified_id", "'tok', 'qits', 'qits-1'"))
 	refused(t, "a project agent's without its item", wait("project_agent_subject, project_slug", "'tok', 'qits'"), "23514", "ck_agent_wait_project_agent")
 	refused(t, "nobody's", wait("subject_kind", "'OTHER'"), "23514", "ck_agent_wait_holder")
-	refused(t, "a desk's and a project agent's", wait("desk_project_id, project_agent_subject, project_slug, work_qualified_id", "gen_random_uuid(), 'tok', 'qits', 'qits-1'"), "23514", "ck_agent_wait_holder")
+	refused(t, "an agent's and a project agent's", wait("agent_id, project_agent_subject, project_slug, work_qualified_id", "gen_random_uuid(), 'tok', 'qits', 'qits-1'"), "23514", "ck_agent_wait_holder")
 	q := store.New(pool)
 	if n, err := q.CountOpenWaitsOfDesk(ctx, "qits"); err != nil || n != 1 {
 		t.Errorf("the desk has %d waits, %v", n, err)

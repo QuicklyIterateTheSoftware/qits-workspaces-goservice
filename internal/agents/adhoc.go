@@ -311,13 +311,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 			in.EpicID = &id
 		}
 	}
-	var a store.AgentWorktree
-	err = s.tx(ctx, func(q *store.Queries) error {
-		if a, err = q.InsertAdhocAgent(ctx, in); err != nil {
-			return err
-		}
-		return q.KeepAgentProjectID(ctx, a.ID, proj.id)
-	})
+	a, err := s.q.InsertAdhocAgent(ctx, in)
 	if err != nil {
 		undo()
 		if uniqueViolation(err) {
@@ -369,7 +363,6 @@ func (s *Service) adhocProject(ctx context.Context, ref string) (none projectRef
 	if i < 0 {
 		return none, nil, notFound("Project not found: " + cut(ref, 100))
 	}
-	p.id = s.knownProjectID(ctx, p)
 	return p, all[i].StandingAgents, nil
 }
 

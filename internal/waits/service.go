@@ -131,11 +131,8 @@ type Service struct {
 	// ProjectSlug is the slug of the project with a UUID, "" when there is none: tokens and requests name a
 	// project by its UUID, and waits are found by the slug. nil cannot tell.
 	ProjectSlug func(ctx context.Context, id string) (string, error)
-	// ProjectID is the UUID of the project with a slug, which a new wait's row gets where it is known; nil
-	// cannot tell.
-	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
-	Settings  Settings
-	Log       *slog.Logger
+	Settings    Settings
+	Log         *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
@@ -615,22 +612,6 @@ func (s *Service) projectOfItem(ctx context.Context, item WorkItem) (project, er
 	return s.projectByID(ctx, id)
 }
 
-// projectIDFor is the UUID to write beside the slug of p in a new wait (store.KeepWaitProjectID), uuid.Nil
-// when nobody tells it now: the wait does without.
-func (s *Service) projectIDFor(ctx context.Context, p project) uuid.UUID {
-	if p.id != uuid.Nil || s.ProjectID == nil {
-		return p.id
-	}
-	raw, _, err := s.ProjectID(ctx, p.slug)
-	if err != nil {
-		s.log().Info("a wait gets no project UUID: it could not be read", "project", p.slug, "error", err)
-	}
-	if id := uuidPtr(raw); err == nil && id != nil {
-		return *id
-	}
-	return uuid.Nil
-}
-
 // has tells whether p is the project that the wait names.
 func (p project) has(w store.AgentWait) bool { return p.slug != "" && deref(w.ProjectSlug) == p.slug }
 
@@ -650,14 +631,7 @@ func (s *Service) CreateForDesk(ctx context.Context, project project, d Declarat
 	if project.slug == "" {
 		return store.AgentWait{}, notFound("Project not found: " + project.String())
 	}
-	projectID := s.projectIDFor(ctx, project)
 	err = s.tx(ctx, func(q *store.Queries) error {
-		// Always in this order: the version before takes the first alone when it does not know the slug.
-		if projectID != uuid.Nil {
-			if err := q.LockDesk(ctx, projectID); err != nil {
-				return err
-			}
-		}
 		if err := q.LockDeskBySlug(ctx, project.slug); err != nil {
 			return err
 		}
@@ -671,10 +645,8 @@ func (s *Service) CreateForDesk(ctx context.Context, project project, d Declarat
 		}
 		p := insertParams(id, label, d, subject, declaredAt)
 		p.ProjectSlug, p.WaiterSubject = &project.slug, optional(waiter)
-		if _, err = q.InsertWait(ctx, p); err != nil {
-			return err
-		}
-		return q.KeepWaitProjectID(ctx, id, projectID)
+		_, err = q.InsertWait(ctx, p)
+		return err
 	})
 	if err != nil {
 		return store.AgentWait{}, err
@@ -783,7 +755,6 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 	if project.slug == "" {
 		return store.AgentWait{}, notFound("Project not found: " + project.String())
 	}
-	projectID := s.projectIDFor(ctx, project)
 	err = s.tx(ctx, func(q *store.Queries) error {
 		// Always in this order. The second is every version's since qits-4935; those before take the first alone.
 		if workID != nil {
@@ -806,9 +777,6 @@ func (s *Service) CreateForProjectAgent(ctx context.Context, subject string, pro
 		p.ProjectAgentSubject, p.ProjectSlug, p.WaiterSubject = &subject, &project.slug, &subject
 		p.WorkID, p.WorkQualifiedID = workID, &workQualifiedID
 		if _, err = q.InsertWait(ctx, p); err != nil {
-			return err
-		}
-		if err := q.KeepWaitProjectID(ctx, id, projectID); err != nil {
 			return err
 		}
 		return account(ctx, q, id, d.join)
@@ -1214,13 +1182,8 @@ func (s *Service) Sweep(ctx context.Context) {
 
 // --- the outbox of the desk's and the project agent's closes ------------------------------
 
-// announceWait announces the close that the row of a desk's or a project agent's wait records. One whose
-// project's slug is still to be filled in (store.WaitsWithoutSlug) stays owed until then: the event would not
-// say whose wait it was.
+// announceWait announces the close that the row of a desk's or a project agent's wait records.
 func (s *Service) announceWait(ctx context.Context, w store.AgentWait) {
-	if w.ProjectSlug == nil && w.ProjectUnknownAt == nil {
-		return
-	}
 	e := projectAgentClosedEvent(w)
 	if w.IsDesk() {
 		e = deskClosedEvent(w)

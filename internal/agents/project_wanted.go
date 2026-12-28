@@ -275,7 +275,7 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 		if a, ok := known[w.Name]; ok {
 			err = s.updateProjectAgent(ctx, project, a, want, w)
 		} else {
-			err = s.insertProjectAgent(ctx, project, want, w)
+			err = s.insertProjectAgent(ctx, want, w)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -343,7 +343,7 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 	return out, nil
 }
 
-func (s *Service) insertProjectAgent(ctx context.Context, project projectRef, want ProjectAgents, w ProjectAgent) error {
+func (s *Service) insertProjectAgent(ctx context.Context, want ProjectAgents, w ProjectAgent) error {
 	now := s.now()
 	repoProject, repoName := want.repository.Names()
 	in := store.InsertProjectAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: want.repository.RepositoryID,
@@ -361,12 +361,7 @@ func (s *Service) insertProjectAgent(ctx context.Context, project projectRef, wa
 			in.SessionID, in.EndedSessionID = nil, in.SessionID
 		}
 	}
-	err := s.tx(ctx, func(q *store.Queries) error {
-		if _, err := q.InsertProjectAgent(ctx, in); err != nil {
-			return err
-		}
-		return q.KeepAgentProjectID(ctx, in.ID, project.id)
-	})
+	_, err := s.q.InsertProjectAgent(ctx, in)
 	if uniqueViolation(err) {
 		return conflict(CodeNameTaken, "Another agent of the project is named "+w.Name)
 	}

@@ -1,12 +1,12 @@
-// Package readableids fills the readable ids that stand beside the UUIDs of work items, projects and
+// Package readableids fills the readable ids that stand beside the UUIDs of work items and
 // repositories (repositories.go) in the tables (qits-4935), and counts the rows of living things that lack one.
 //
 // Agents, claims and waits are found by them. A row that lacks the one of its item is found by the item's
-// UUID; a wait that lacks its project's slug is found by nobody. A row that knows its readable id when it is
+// UUID. A row that knows its readable id when it is
 // written has it from there; the others, those from before the columns and those the version before this one
 // writes during a deployment, get it here: in small batches, by one replica at a time, each id asked
 // once. An id qits-projects does not know is marked on its rows and not asked for again. A qualified id
-// and a slug never change (qits-4866), so what is written stays right.
+// never changes (qits-4866), so what is written stays right.
 package readableids
 
 import (
@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -37,9 +36,8 @@ const (
 	// every is the time between two passes with nothing left to do, pause between two batches.
 	every = time.Minute
 	pause = 2 * time.Second
-	// maxItems is how many work items one batch asks for, maxWaits how many waits.
+	// maxItems is how many work items one batch asks for.
 	maxItems = 20
-	maxWaits = 500
 	// passLimit bounds a pass, which holds a connection for its lock, and lookupLimit one question.
 	passLimit   = time.Minute
 	lookupLimit = 10 * time.Second
@@ -54,7 +52,6 @@ const (
 // Projects is what the pass asks qits-projects. *agents.ProjectsClient is one.
 type Projects interface {
 	WorkItem(ctx context.Context, ref string) (agents.WorkItem, bool, error)
-	ProjectSlug(ctx context.Context, id string) (string, error)
 }
 
 // DB is what the pass needs of the database. *db.Pool is one.
@@ -136,67 +133,12 @@ func (f *Filler) Pass(ctx context.Context) (more bool, _ error) {
 	f.answers, f.failed = 0, map[string]error{}
 	defer f.logAnswers()
 	q := store.New(f.DB)
-	waits, err := f.waits(ctx, q)
-	if err != nil {
-		return false, err
-	}
 	items, err := f.items(ctx, q)
 	if err != nil {
 		return false, err
 	}
 	repositories, err := f.repositories(ctx, q)
-	return waits || items || repositories, err
-}
-
-// waits fills the slugs of the projects that hold waits.
-func (f *Filler) waits(ctx context.Context, q *store.Queries) (more bool, _ error) {
-	rows, err := q.WaitsWithoutSlug(ctx, maxWaits)
-	if err != nil {
-		return false, err
-	}
-	var projects []uuid.UUID
-	of := map[uuid.UUID][]uuid.UUID{}
-	for _, w := range rows {
-		if of[w.ProjectID] == nil {
-			projects = append(projects, w.ProjectID)
-		}
-		of[w.ProjectID] = append(of[w.ProjectID], w.ID)
-	}
-	failures, written := 0, int64(0)
-	for _, id := range projects {
-		slug, err := f.slug(ctx, id.String())
-		if ctx.Err() != nil {
-			return false, nil
-		}
-		if err != nil {
-			f.failed["the project "+id.String()] = err
-			if failures++; failures == maxFailures {
-				break
-			}
-			continue
-		}
-		f.answers++
-		var n int64
-		if slug == "" {
-			n, err = q.MarkWaitProjectUnknown(ctx, store.MarkWaitProjectUnknownParams{Ids: of[id], At: f.now()})
-			if n > 0 {
-				f.Log.Info("qits-projects knows no such project; its waits get no slug", "project", id.String(), "waits", n)
-			}
-		} else {
-			n, err = q.FillWaitProjectSlug(ctx, store.FillWaitProjectSlugParams{Ids: of[id], Slug: slug})
-		}
-		if err != nil {
-			return false, err
-		}
-		written += n
-	}
-	return len(rows) == maxWaits && written > 0, nil
-}
-
-func (f *Filler) slug(ctx context.Context, project string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, lookupLimit)
-	defer cancel()
-	return f.Projects.ProjectSlug(ctx, project)
+	return items || repositories, err
 }
 
 // skipped are the ids that failed a moment ago.

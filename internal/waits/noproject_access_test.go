@@ -45,41 +45,34 @@ func TestTheDesksWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	all := []string{named, bare, blank, session}
 	doors := []string{anyWaits, anyWaits + "?desk=" + qits, deskWaits(qits)}
 
-	// With the project's UUID beside the slug and without it, which decides nothing.
-	for _, bareRows := range []bool{false, true} {
-		made := []string{}
-		for _, bearer := range all {
-			for _, door := range []string{anyWaits, deskWaits(qits)} {
-				r := s.do(t, http.MethodPost, door, bearer, aWait())
-				want(t, r, 201)
-				made = append(made, r.json(t)["id"].(string))
+	made := []string{}
+	for _, bearer := range all {
+		for _, door := range []string{anyWaits, deskWaits(qits)} {
+			r := s.do(t, http.MethodPost, door, bearer, aWait())
+			want(t, r, 201)
+			made = append(made, r.json(t)["id"].(string))
+		}
+	}
+	slices.Sort(made)
+	for _, bearer := range all {
+		for _, door := range doors {
+			if got := ids(t, s.do(t, http.MethodGet, door, bearer, nil)); !slices.Equal(got, made) {
+				t.Errorf("%s: %v, want %v", door, got, made)
 			}
 		}
-		slices.Sort(made)
-		if bareRows {
-			s.exec(t, "update agent_wait set desk_project_id = null")
+		// Counted together: eight are the most.
+		want(t, s.do(t, http.MethodPost, anyWaits, bearer, aWait()), 409)
+	}
+	// Each cancels what another declared.
+	for i, id := range made {
+		r := s.do(t, http.MethodDelete, []string{anyWaits + "/" + id, deskWaits(qits) + "/" + id}[i%2], all[i%len(all)], nil)
+		want(t, r, 200)
+		if r.json(t)["state"] != "CANCELLED" {
+			t.Errorf("%s", r.body)
 		}
-		for _, bearer := range all {
-			for _, door := range doors {
-				if got := ids(t, s.do(t, http.MethodGet, door, bearer, nil)); !slices.Equal(got, made) {
-					t.Errorf("%s: %v, want %v", door, got, made)
-				}
-			}
-			// Counted together: eight are the most.
-			want(t, s.do(t, http.MethodPost, anyWaits, bearer, aWait()), 409)
-		}
-		// Each cancels what another declared.
-		for i, id := range made {
-			r := s.do(t, http.MethodDelete, []string{anyWaits + "/" + id, deskWaits(qits) + "/" + id}[i%2], all[i%len(all)], nil)
-			want(t, r, 200)
-			if r.json(t)["state"] != "CANCELLED" {
-				t.Errorf("%s", r.body)
-			}
-		}
-		if got := ids(t, s.do(t, http.MethodGet, anyWaits+"?state=OPEN", named, nil)); len(got) != 0 {
-			t.Errorf("%v", got)
-		}
-		s.exec(t, "delete from agent_wait")
+	}
+	if got := ids(t, s.do(t, http.MethodGet, anyWaits+"?state=OPEN", named, nil)); len(got) != 0 {
+		t.Errorf("%v", got)
 	}
 }
 
@@ -171,7 +164,7 @@ func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	}
 	// Stored for the agent's project, whatever the item's is.
 	var n int
-	if err := s.svc.DB.QueryRow(t.Context(), "select count(*) from agent_wait where project_agent_project_id = $1 and project_slug = 'qits'", qits).Scan(&n); err != nil || n != 5 {
+	if err := s.svc.DB.QueryRow(t.Context(), "select count(*) from agent_wait where project_agent_subject is not null and project_slug = 'qits'").Scan(&n); err != nil || n != 5 {
 		t.Errorf("%d rows of the agent's project (%v)", n, err)
 	}
 	slices.Sort(made)

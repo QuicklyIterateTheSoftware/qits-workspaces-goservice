@@ -31,7 +31,6 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("run 7 green", runEnds(t, "7"), nil)))(t)
 	eq(t, deref(w.ProjectAgentSubject), paSubject)
-	eq(t, e.projectIDs(w.ID), [2]string{"", project.String()}, "for the version before")
 	eq(t, *w.WorkID, it.id)
 	eq(t, deref(w.WorkQualifiedID), it.qid)
 	eq(t, deref(w.ProjectSlug), "qits")

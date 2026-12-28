@@ -13,7 +13,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
-	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
 const (
@@ -253,7 +252,7 @@ func TestTheReadableKeysMigrateADatabaseThatViolatesThem(t *testing.T) {
 					values ($1, $2, $3, $4, 'TICKET', 'x', now())`, uuid.New(), agents[0], uuid.NewString(), qualified)
 				must(t, "claim", err)
 			}
-			_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+			_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
 			must(t, "migrate", err)
 			missing, err := store.New(pool).ListMissingReadableKeys(ctx)
 			must(t, "missing", err)

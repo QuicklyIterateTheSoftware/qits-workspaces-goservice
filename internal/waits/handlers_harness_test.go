@@ -73,7 +73,7 @@ func startAPI(t *testing.T) *apiServer {
 		lifecycletest.RepoID: {ID: lifecycletest.RepoID, Name: "invoices", ProjectID: lifecycletest.ProjectID, MainBranch: "master"}}}
 	items := &fakeItems{}
 	s := &apiServer{items: items, repos: repos, q: store.New(pool)}
-	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items, ProjectID: s.projectID, ProjectSlug: s.projectSlug,
+	svc := waits.New(&waits.Service{DB: pool, Bus: &testkit.Bus{}, Repositories: repos, WorkItems: items, Lifecycles: items, ProjectSlug: s.projectSlug,
 		Settings: waits.DefaultSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	idp := testkit.NewIdp(t)
 	mux := http.NewServeMux()
@@ -86,16 +86,6 @@ func startAPI(t *testing.T) *apiServer {
 	t.Cleanup(srv.Close)
 	s.url, s.idp, s.svc = srv.URL, idp, svc
 	return s
-}
-
-func (s *apiServer) projectID(_ context.Context, slug string) (string, bool, error) {
-	if s.projectsDown.Load() {
-		return "", false, errors.New("connection refused")
-	}
-	if slug != "qits" {
-		return "", false, nil
-	}
-	return lifecycletest.PlatformProjectID, true, nil
 }
 
 func (s *apiServer) projectSlug(_ context.Context, id string) (string, error) {
