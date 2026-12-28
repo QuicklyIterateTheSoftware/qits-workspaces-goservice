@@ -1,0 +1,46 @@
+{
+  "quotas": [
+    {
+      "harness": "AGY",
+      "group": "3p",
+      "window": "WEEKLY",
+      "usedPercent": 100,
+      "resetsAt": "2026-01-01T00:00:00Z",
+      "reportedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "harness": "AGY",
+      "group": "gemini",
+      "window": "FIVE_HOUR",
+      "usedPercent": 0,
+      "resetsAt": null,
+      "reportedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "harness": "CLAUDE",
+      "group": null,
+      "window": "FIVE_HOUR",
+      "usedPercent": 62,
+      "resetsAt": "2026-01-01T00:00:00Z",
+      "reportedAt": "2026-01-01T00:00:00Z"
+    },
+    {
+      "harness": "CLAUDE",
+      "group": null,
+      "window": "WEEKLY",
+      "usedPercent": 31.5,
+      "resetsAt": "2026-01-01T00:00:00Z",
+      "reportedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "harnesses": [
+    {
+      "harness": "AGY",
+      "group": "gemini"
+    },
+    {
+      "harness": "CLAUDE",
+      "group": null
+    }
+  ]
+}

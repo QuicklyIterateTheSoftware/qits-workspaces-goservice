@@ -40,7 +40,7 @@ func (s *Service) noteAgyTurns(ctx context.Context) {
 	}
 	since := s.now().Add(-agyTurnWithin)
 	for _, a := range placed {
-		if !agyWithoutPerson(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || a.StartedAt.After(since) ||
+		if !agyWithoutPerson(a) || waitsForQuota(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || a.StartedAt.After(since) ||
 			a.StartRefusal != nil || !s.isStarted(a.ID) || !s.daemonLive(*a.WorkspaceID) || s.hasShownLife(a) ||
 			s.daemonSeen(*a.WorkspaceID).connectedAt.After(since) { // it says again what it knows
 			continue

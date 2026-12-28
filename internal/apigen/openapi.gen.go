@@ -116,25 +116,26 @@ type AgentDto struct {
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
 	// names the items to start a subagent for. It is built once the agent is idle, and is not
 	// sent when nothing is to be named then. Left out when none is due.
-	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	LastActivityAt *time.Time     `json:"lastActivityAt"`
+	CreatedAt      Instant        `json:"createdAt"`
+	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
+	RemovedAt      *time.Time     `json:"removedAt"`
+	StartRefusal   *string        `json:"startRefusal"`
+	StartRefusedAt *time.Time     `json:"startRefusedAt"`
+	Waits          []WaitView     `json:"waits"`
+	Attention      *Attention     `json:"attention"`
+	BlockedAt      *time.Time     `json:"blockedAt"`
+	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
+	Phase          *AgentPhase    `json:"phase"`
+	PhaseSince     *time.Time     `json:"phaseSince"`
+	PhaseDetail    *string        `json:"phaseDetail"`
+	Slot           AgentSlot      `json:"slot"`
+	Kind           AgentKind      `json:"kind,omitzero"`
+	Name           string         `json:"name,omitempty"`
+	ProjectSlug    string         `json:"projectSlug,omitempty"`
+	Surface        string         `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -199,25 +200,26 @@ type AdhocAgentDto struct {
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
 	// names the items to start a subagent for. It is built once the agent is idle, and is not
 	// sent when nothing is to be named then. Left out when none is due.
-	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	LastActivityAt *time.Time     `json:"lastActivityAt"`
+	CreatedAt      Instant        `json:"createdAt"`
+	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
+	RemovedAt      *time.Time     `json:"removedAt"`
+	StartRefusal   *string        `json:"startRefusal"`
+	StartRefusedAt *time.Time     `json:"startRefusedAt"`
+	Waits          []WaitView     `json:"waits"`
+	Attention      *Attention     `json:"attention"`
+	BlockedAt      *time.Time     `json:"blockedAt"`
+	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
+	Phase          *AgentPhase    `json:"phase"`
+	PhaseSince     *time.Time     `json:"phaseSince"`
+	PhaseDetail    *string        `json:"phaseDetail"`
+	Slot           AgentSlot      `json:"slot"`
+	Kind           AgentKind      `json:"kind,omitzero"`
+	Name           string         `json:"name,omitempty"`
+	ProjectSlug    string         `json:"projectSlug,omitempty"`
+	Surface        string         `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -1905,25 +1907,26 @@ type RenewedToken struct {
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
 	// names the items to start a subagent for. It is built once the agent is idle, and is not
 	// sent when nothing is to be named then. Left out when none is due.
-	GoalDueSince   *time.Time  `json:"goalDueSince,omitempty"`
-	LastActivityAt *time.Time  `json:"lastActivityAt"`
-	CreatedAt      Instant     `json:"createdAt"`
-	ObsoleteAt     *time.Time  `json:"obsoleteAt"`
-	RemovedAt      *time.Time  `json:"removedAt"`
-	StartRefusal   *string     `json:"startRefusal"`
-	StartRefusedAt *time.Time  `json:"startRefusedAt"`
-	Waits          []WaitView  `json:"waits"`
-	Attention      *Attention  `json:"attention"`
-	BlockedAt      *time.Time  `json:"blockedAt"`
-	DeskAskedAt    *time.Time  `json:"deskAskedAt"`
-	Phase          *AgentPhase `json:"phase"`
-	PhaseSince     *time.Time  `json:"phaseSince"`
-	PhaseDetail    *string     `json:"phaseDetail"`
-	Slot           AgentSlot   `json:"slot"`
-	Kind           AgentKind   `json:"kind,omitzero"`
-	Name           string      `json:"name,omitempty"`
-	ProjectSlug    string      `json:"projectSlug,omitempty"`
-	Surface        string      `json:"surface,omitempty"`
+	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	LastActivityAt *time.Time     `json:"lastActivityAt"`
+	CreatedAt      Instant        `json:"createdAt"`
+	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
+	RemovedAt      *time.Time     `json:"removedAt"`
+	StartRefusal   *string        `json:"startRefusal"`
+	StartRefusedAt *time.Time     `json:"startRefusedAt"`
+	Waits          []WaitView     `json:"waits"`
+	Attention      *Attention     `json:"attention"`
+	BlockedAt      *time.Time     `json:"blockedAt"`
+	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
+	Phase          *AgentPhase    `json:"phase"`
+	PhaseSince     *time.Time     `json:"phaseSince"`
+	PhaseDetail    *string        `json:"phaseDetail"`
+	Slot           AgentSlot      `json:"slot"`
+	Kind           AgentKind      `json:"kind,omitzero"`
+	Name           string         `json:"name,omitempty"`
+	ProjectSlug    string         `json:"projectSlug,omitempty"`
+	Surface        string         `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -2830,6 +2833,114 @@ type Worker struct {
 	WaitingSince   *time.Time          `json:"waitingSince"`
 	LastActivityAt *time.Time          `json:"lastActivityAt"`
 	StartRefusal   *string             `json:"startRefusal"`
+	WaitsForQuota  *WaitsForQuota      `json:"waitsForQuota,omitempty"`
+}
+
+// WaitsForQuota: The agent's harness stopped at a usage limit of its provider and waits for
+// the reset (qits-5705). Nothing is typed into it meanwhile. Left out when it does not wait
+// for that.
+type WaitsForQuota struct {
+	Since time.Time `json:"since"`
+	// When the limit resets, null while that is not known.
+	Until *time.Time `json:"until"`
+	// Which limit it is, null when that is not known.
+	Window *QuotaWindow `json:"window"`
+}
+
+// QuotaWindow: The window of a usage limit.
+type QuotaWindow struct{ isQuotaWindow string }
+
+// The values of QuotaWindow. There are no others: the zero QuotaWindow is no value, and is not written.
+var (
+	QuotaWindowFiveHour = QuotaWindow{"FIVE_HOUR"}
+	QuotaWindowWeekly   = QuotaWindow{"WEEKLY"}
+)
+
+// ParseQuotaWindow is the QuotaWindow that s names, or an *apicall.EnumError.
+func ParseQuotaWindow(s string) (QuotaWindow, error) {
+	switch s {
+	case "FIVE_HOUR":
+		return QuotaWindowFiveHour, nil
+	case "WEEKLY":
+		return QuotaWindowWeekly, nil
+	}
+	return QuotaWindow{}, &apicall.EnumError{Enum: "QuotaWindow", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero QuotaWindow.
+func (e QuotaWindow) String() string { return e.isQuotaWindow }
+
+// IsZero reports whether e is no value.
+func (e QuotaWindow) IsZero() bool { return e == QuotaWindow{} }
+
+// MarshalText refuses the zero QuotaWindow.
+func (e QuotaWindow) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "QuotaWindow"}
+	}
+	return []byte(e.isQuotaWindow), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *QuotaWindow) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseQuotaWindow(string(text))
+	return err
+}
+
+// QuotaReport: What an agent's harness says of its provider's usage limits. Any other member
+// is ignored, and neither stored nor logged.
+type QuotaReport struct {
+	// The harness's session.
+	SessionID string `json:"sessionId"`
+	// The model the session uses.
+	Model  *string         `json:"model"`
+	Limits []ReportedLimit `json:"limits"`
+}
+
+// ReportedLimit is the document's schema.
+type ReportedLimit struct {
+	// The group of models it is for: gemini or 3p of AGY. None for every other harness.
+	Group *string `json:"group"`
+	// FIVE_HOUR or WEEKLY. A limit with another window or group is ignored.
+	Window      string  `json:"window"`
+	UsedPercent float64 `json:"usedPercent"`
+	// Null when the harness does not say it, as of a limit that nobody uses.
+	ResetsAt *time.Time `json:"resetsAt"`
+}
+
+// Quotas is the document's schema.
+type Quotas struct {
+	// The newest value of each limit that was ever reported, by harness, group and window.
+	Quotas []ProviderQuota `json:"quotas"`
+	// The harnesses whose limits were reported.
+	Harnesses []HarnessQuotaGroup `json:"harnesses"`
+}
+
+// ProviderQuota is the document's schema.
+type ProviderQuota struct {
+	Harness AgentHarness `json:"harness"`
+	// The group of models it is for: gemini or 3p of AGY, else null.
+	Group  *string     `json:"group"`
+	Window QuotaWindow `json:"window"`
+	// 0 to 100, as it was reported. Once resetsAt has passed, or the length of the window since
+	// reportedAt where that is null, nothing is known to be used.
+	UsedPercent float64    `json:"usedPercent"`
+	ResetsAt    *time.Time `json:"resetsAt"`
+	ReportedAt  time.Time  `json:"reportedAt"`
+}
+
+// HarnessQuotaGroup is the document's schema.
+type HarnessQuotaGroup struct {
+	Harness AgentHarness `json:"harness"`
+	// The group of the model that its workers use: that of the newest report of a worker, else of
+	// any agent of the harness. Null for a harness without groups, and when no report named a
+	// model.
+	Group *string `json:"group"`
+}
+
+// QuotaHistory is the document's schema.
+type QuotaHistory struct {
+	Entries []ProviderQuota `json:"entries"`
 }
 
 // WorkerList is the document's schema.
@@ -3815,6 +3926,52 @@ func GetMe401() GetMeAnswer { return GetMeAnswer{apicall.Empty(401)} }
 
 // GetMe403 answers 403. Not Allowed
 func GetMe403() GetMeAnswer { return GetMeAnswer{apicall.Empty(403)} }
+
+// OpReportQuota is the operation reportQuota.
+var OpReportQuota = apicall.Operation{ID: "reportQuota", Pattern: "POST /workspaces/api/agents/me/quota"}
+
+// ReportQuotaCall is a call of reportQuota.
+type ReportQuotaCall struct{ isReportQuotaCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c ReportQuotaCall) Body(limit int64) (QuotaReport, error) {
+	return apicall.Body[QuotaReport](c.isReportQuotaCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ReportQuotaCall) ContentType() string { return c.isReportQuotaCall.ContentType() }
+
+// ReportQuotaAnswer is an answer of reportQuota. Only the functions below make one.
+type ReportQuotaAnswer struct{ isReportQuotaAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ReportQuotaAnswer) With(name, value string) ReportQuotaAnswer {
+	return ReportQuotaAnswer{a.isReportQuotaAnswer.With(name, value)}
+}
+
+// ReportQuota204 answers 204. The report was taken, whether or not it changed a value.
+func ReportQuota204() ReportQuotaAnswer { return ReportQuotaAnswer{apicall.Empty(204)} }
+
+// ReportQuota400 answers 400. No sessionId, too many limits, or the body cannot be read.
+func ReportQuota400(body APIError) ReportQuotaAnswer {
+	return ReportQuotaAnswer{apicall.JSON(400, body)}
+}
+
+// ReportQuota401 answers 401. Not Authorized
+func ReportQuota401() ReportQuotaAnswer { return ReportQuotaAnswer{apicall.Empty(401)} }
+
+// ReportQuota403 answers 403. Not Allowed
+func ReportQuota403() ReportQuotaAnswer { return ReportQuotaAnswer{apicall.Empty(403)} }
+
+// ReportQuota404 answers 404. No active agent matches this credential
+func ReportQuota404(body APIError) ReportQuotaAnswer {
+	return ReportQuotaAnswer{apicall.JSON(404, body)}
+}
+
+// ReportQuota413 answers 413. The body is too large.
+func ReportQuota413(body APIError) ReportQuotaAnswer {
+	return ReportQuotaAnswer{apicall.JSON(413, body)}
+}
 
 // OpListAgentWaits is the operation listAgentWaits.
 var OpListAgentWaits = apicall.Operation{ID: "listAgentWaits", Pattern: "GET /workspaces/api/agents/{agentId}/waits"}
@@ -7037,6 +7194,69 @@ func StopWorkspaceContainer504(body APIError) StopWorkspaceContainerAnswer {
 	return StopWorkspaceContainerAnswer{apicall.JSON(504, body)}
 }
 
+// OpListQuotas is the operation listQuotas.
+var OpListQuotas = apicall.Operation{ID: "listQuotas", Pattern: "GET /workspaces/api/quotas"}
+
+// ListQuotasCall is a call of listQuotas.
+type ListQuotasCall struct{ isListQuotasCall apicall.Call }
+
+// ListQuotasAnswer is an answer of listQuotas. Only the functions below make one.
+type ListQuotasAnswer struct{ isListQuotasAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListQuotasAnswer) With(name, value string) ListQuotasAnswer {
+	return ListQuotasAnswer{a.isListQuotasAnswer.With(name, value)}
+}
+
+// ListQuotas200 answers 200. The limits.
+func ListQuotas200(body Quotas) ListQuotasAnswer { return ListQuotasAnswer{apicall.JSON(200, body)} }
+
+// ListQuotas401 answers 401. Not Authorized
+func ListQuotas401() ListQuotasAnswer { return ListQuotasAnswer{apicall.Empty(401)} }
+
+// ListQuotas403 answers 403. Not Allowed
+func ListQuotas403() ListQuotasAnswer { return ListQuotasAnswer{apicall.Empty(403)} }
+
+// OpListQuotaHistory is the operation listQuotaHistory.
+var OpListQuotaHistory = apicall.Operation{ID: "listQuotaHistory", Pattern: "GET /workspaces/api/quotas/history"}
+
+// ListQuotaHistoryCall is a call of listQuotaHistory.
+type ListQuotaHistoryCall struct{ isListQuotaHistoryCall apicall.Call }
+
+// Harness is the query parameter harness.
+func (c ListQuotaHistoryCall) Harness() (AgentHarness, error) {
+	return apicall.Required(c.isListQuotaHistoryCall, "query", "harness", ParseAgentHarness)
+}
+
+// Since is the query parameter since. From this time on
+func (c ListQuotaHistoryCall) Since() (time.Time, error) {
+	return apicall.Required(c.isListQuotaHistoryCall, "query", "since", apicall.Time)
+}
+
+// ListQuotaHistoryAnswer is an answer of listQuotaHistory. Only the functions below make one.
+type ListQuotaHistoryAnswer struct{ isListQuotaHistoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListQuotaHistoryAnswer) With(name, value string) ListQuotaHistoryAnswer {
+	return ListQuotaHistoryAnswer{a.isListQuotaHistoryAnswer.With(name, value)}
+}
+
+// ListQuotaHistory200 answers 200. The entries, 10000 at most.
+func ListQuotaHistory200(body QuotaHistory) ListQuotaHistoryAnswer {
+	return ListQuotaHistoryAnswer{apicall.JSON(200, body)}
+}
+
+// ListQuotaHistory400 answers 400. harness or since is missing or cannot be read.
+func ListQuotaHistory400(body APIError) ListQuotaHistoryAnswer {
+	return ListQuotaHistoryAnswer{apicall.JSON(400, body)}
+}
+
+// ListQuotaHistory401 answers 401. Not Authorized
+func ListQuotaHistory401() ListQuotaHistoryAnswer { return ListQuotaHistoryAnswer{apicall.Empty(401)} }
+
+// ListQuotaHistory403 answers 403. Not Allowed
+func ListQuotaHistory403() ListQuotaHistoryAnswer { return ListQuotaHistoryAnswer{apicall.Empty(403)} }
+
 // OpListWorkers is the operation listWorkers.
 var OpListWorkers = apicall.Operation{ID: "listWorkers", Pattern: "GET /workspaces/api/workers"}
 
@@ -7296,6 +7516,9 @@ type AgentControllerEndpoints interface {
 	// GetMe answers GET /workspaces/api/agents/me.
 	// Look up the calling agent by its token subject
 	GetMe(ctx context.Context, call GetMeCall) (GetMeAnswer, error)
+	// ReportQuota answers POST /workspaces/api/agents/me/quota.
+	// Report the usage limits of the calling agent's provider
+	ReportQuota(ctx context.Context, call ReportQuotaCall) (ReportQuotaAnswer, error)
 	// GetAgent answers GET /workspaces/api/agents/{id}.
 	// Get
 	GetAgent(ctx context.Context, call GetAgentCall) (GetAgentAnswer, error)
@@ -7345,6 +7568,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpGetMe.Pattern, gate(OpGetMe, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetMe(ctx, GetMeCall{c})
 		return a.isGetMeAnswer, err
+	}, options...)))
+	mux.Handle(OpReportQuota.Pattern, gate(OpReportQuota, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ReportQuota(ctx, ReportQuotaCall{c})
+		return a.isReportQuotaAnswer, err
 	}, options...)))
 	mux.Handle(OpGetAgent.Pattern, gate(OpGetAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgent(ctx, GetAgentCall{c})
@@ -7898,6 +8125,29 @@ type WorkspaceEventsControllerEndpoints interface {
 // options, one at most, say how calls are read and answers written.
 func RegisterWorkspaceEventsController(mux apicall.Mux, h WorkspaceEventsControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
 	mux.Handle(OpStreamWorkspaceEvents.Pattern, gate(OpStreamWorkspaceEvents, http.HandlerFunc(h.StreamWorkspaceEvents)))
+}
+
+// QuotaControllerEndpoints are the operations of the tag Quota Controller.
+type QuotaControllerEndpoints interface {
+	// ListQuotas answers GET /workspaces/api/quotas.
+	// How much of each provider's usage limits is used
+	ListQuotas(ctx context.Context, call ListQuotasCall) (ListQuotasAnswer, error)
+	// ListQuotaHistory answers GET /workspaces/api/quotas/history.
+	// How the usage limits of a harness's provider moved
+	ListQuotaHistory(ctx context.Context, call ListQuotaHistoryCall) (ListQuotaHistoryAnswer, error)
+}
+
+// RegisterQuotaController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterQuotaController(mux apicall.Mux, h QuotaControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListQuotas.Pattern, gate(OpListQuotas, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListQuotas(ctx, ListQuotasCall{c})
+		return a.isListQuotasAnswer, err
+	}, options...)))
+	mux.Handle(OpListQuotaHistory.Pattern, gate(OpListQuotaHistory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListQuotaHistory(ctx, ListQuotaHistoryCall{c})
+		return a.isListQuotaHistoryAnswer, err
+	}, options...)))
 }
 
 // WorkerControllerEndpoints are the operations of the tag Worker Controller.

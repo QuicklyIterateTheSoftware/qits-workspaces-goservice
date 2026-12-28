@@ -154,6 +154,8 @@ components:
           description: "Since when a goal is due for an agent that leads its own items: the platform's message that
             names the items to start a subagent for. It is built once the agent is idle, and is not sent when
             nothing is to be named then. Left out when none is due."
+        waitsForQuota:
+          $ref: "#/components/schemas/WaitsForQuota"
         lastActivityAt:
           type: [string, "null"]
           format: date-time
@@ -2688,6 +2690,123 @@ components:
           format: date-time
         startRefusal:
           type: [string, "null"]
+        waitsForQuota:
+          $ref: "#/components/schemas/WaitsForQuota"
+    WaitsForQuota:
+      type: object
+      description: "The agent's harness stopped at a usage limit of its provider and waits for the reset (qits-5705).
+        Nothing is typed into it meanwhile. Left out when it does not wait for that."
+      required: [since, until, window]
+      properties:
+        since:
+          type: string
+          format: date-time
+        until:
+          type: [string, "null"]
+          format: date-time
+          description: "When the limit resets, null while that is not known."
+        window:
+          description: "Which limit it is, null when that is not known."
+          oneOf:
+          - $ref: "#/components/schemas/QuotaWindow"
+          - type: "null"
+    QuotaWindow:
+      type: string
+      description: "The window of a usage limit."
+      enum:
+      - FIVE_HOUR
+      - WEEKLY
+    QuotaReport:
+      type: object
+      description: "What an agent's harness says of its provider's usage limits. Any other member is ignored, and neither
+        stored nor logged."
+      required: [sessionId, limits]
+      properties:
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: "The harness's session."
+        model:
+          type: [string, "null"]
+          maxLength: 200
+          description: "The model the session uses."
+        limits:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/ReportedLimit"
+    ReportedLimit:
+      type: object
+      required: [window, usedPercent]
+      properties:
+        group:
+          type: [string, "null"]
+          description: "The group of models it is for: gemini or 3p of AGY. None for every other harness."
+        window:
+          type: string
+          description: "FIVE_HOUR or WEEKLY. A limit with another window or group is ignored."
+        usedPercent:
+          type: number
+          format: double
+        resetsAt:
+          type: [string, "null"]
+          format: date-time
+          description: "Null when the harness does not say it, as of a limit that nobody uses."
+    Quotas:
+      type: object
+      required: [quotas, harnesses]
+      properties:
+        quotas:
+          type: array
+          description: "The newest value of each limit that was ever reported, by harness, group and window."
+          items:
+            $ref: "#/components/schemas/ProviderQuota"
+        harnesses:
+          type: array
+          description: "The harnesses whose limits were reported."
+          items:
+            $ref: "#/components/schemas/HarnessQuotaGroup"
+    ProviderQuota:
+      type: object
+      required: [harness, group, window, usedPercent, resetsAt, reportedAt]
+      properties:
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
+        group:
+          type: [string, "null"]
+          description: "The group of models it is for: gemini or 3p of AGY, else null."
+        window:
+          $ref: "#/components/schemas/QuotaWindow"
+        usedPercent:
+          type: number
+          format: double
+          description: "0 to 100, as it was reported. Once resetsAt has passed, or the length of the window since
+            reportedAt where that is null, nothing is known to be used."
+        resetsAt:
+          type: [string, "null"]
+          format: date-time
+        reportedAt:
+          type: string
+          format: date-time
+    HarnessQuotaGroup:
+      type: object
+      required: [harness, group]
+      properties:
+        harness:
+          $ref: "#/components/schemas/AgentHarness"
+        group:
+          type: [string, "null"]
+          description: "The group of the model that its workers use: that of the newest report of a worker, else of any
+            agent of the harness. Null for a harness without groups, and when no report named a model."
+    QuotaHistory:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderQuota"
     WorkerList:
       type: object
       required: [enabled, workers]
@@ -3734,6 +3853,51 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/agents/me/quota:
+    post:
+      summary: "Report the usage limits of the calling agent's provider"
+      description: "The status line of an agent's harness reports what it was told of its provider's limits (qits-5705). The token names the agent, and the agent its harness. An old or late report never replaces a newer value: within one window only the session that reported the present value may lower it."
+      operationId: reportQuota
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaReport"
+        required: true
+      responses:
+        "204":
+          description: "The report was taken, whether or not it changed a value."
+        "400":
+          description: "No sessionId, too many limits, or the body cannot be read."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No active agent matches this credential
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:
@@ -8445,6 +8609,77 @@ paths:
         - qits:admin
         - qits:admin-agent
         - qits:system
+        - qits:agent
+  /workspaces/api/quotas:
+    get:
+      summary: "How much of each provider's usage limits is used"
+      description: "What the agents of the platform reported last (qits-5705). Nobody asks a provider for it, so a value only moves while an agent of that provider runs."
+      operationId: listQuotas
+      responses:
+        "200":
+          description: "The limits."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quotas"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Quota Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/quotas/history:
+    get:
+      summary: "How the usage limits of a harness's provider moved"
+      description: "One entry when a used share had moved by a whole point or the window had changed, oldest first, for 90 days."
+      operationId: listQuotaHistory
+      parameters:
+      - name: harness
+        in: query
+        required: true
+        schema:
+          $ref: "#/components/schemas/AgentHarness"
+      - name: since
+        description: "From this time on"
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      responses:
+        "200":
+          description: "The entries, 10000 at most."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuotaHistory"
+        "400":
+          description: "harness or since is missing or cannot be read."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Quota Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
         - qits:agent
   /workspaces/api/workers:
     get:

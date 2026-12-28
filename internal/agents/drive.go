@@ -311,6 +311,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			return
 		}
 	}
+	withTurn = withTurn && !waitsForQuota(fresh) // it hears it after the reset (wakeFromQuota)
 	var instruction *string
 	if withTurn {
 		instruction = fresh.PendingText
@@ -429,6 +430,11 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		// its answer was lost.
 		if answer.launched || (row.StartedAt == nil && answer.commandID != nil && !sameString(answer.commandID, row.CommandID)) {
 			if err := s.goalAnew(ctx, q, row); err != nil {
+				return err
+			}
+		}
+		if answer.launched {
+			if err := s.launchedAnew(ctx, q, &row, anew); err != nil {
 				return err
 			}
 		}

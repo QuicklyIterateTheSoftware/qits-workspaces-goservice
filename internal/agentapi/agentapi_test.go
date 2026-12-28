@@ -121,6 +121,7 @@ func start(t *testing.T) *server {
 	apigen.RegisterAdhocController(mux, served, gate, apitest.Failed)
 	apigen.RegisterAgentDispatchController(mux, served, gate, apitest.Failed)
 	apigen.RegisterWorkerController(mux, served, gate, apitest.Failed)
+	apigen.RegisterQuotaController(mux, served, gate, apitest.Failed)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL

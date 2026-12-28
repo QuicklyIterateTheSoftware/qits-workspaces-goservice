@@ -158,6 +158,22 @@ type AgentActivity struct {
 	// is open, whatever State says, and on none otherwise. When a dialog opens or ends, the daemon
 	// sends its last frame again. An older daemon never has it.
 	DialogSince *int64
+	// UsageLimit is there while the harness waits for the reset of a usage limit at which it stopped
+	// (qits-5718): on every frame of it, whatever State says, and on none otherwise. An older daemon never
+	// has it.
+	UsageLimit *UsageLimit
+	// StoppedOnError: the turn ended with an error that names no quota. It may be one all the same.
+	StoppedOnError *bool
+}
+
+// UsageLimit is a stop at a usage limit of the harness's provider. The times are epoch milliseconds.
+type UsageLimit struct {
+	// Since is when it stopped: another time is another stop.
+	Since int64
+	// ResetsAt is when the limit resets, nil when the harness does not say it.
+	ResetsAt *int64
+	// Window is FIVE_HOUR or WEEKLY, nil when the harness does not say it.
+	Window *string
 }
 
 // AgentBranchPushed reports a branch the daemon pushed for an agent. ProjectSlug is the project of the

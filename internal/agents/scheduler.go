@@ -122,6 +122,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.tendWorkers(ctx)
 	s.placeQueued(ctx)
 	s.repairStaleIdle(ctx)
+	s.wakeFromQuota(ctx)
 	s.nudgeIdle(ctx)
 	s.renewProjects(ctx)
 	s.endSessions(ctx)
@@ -668,7 +669,7 @@ func (s *Service) nudgeIdle(ctx context.Context) {
 
 func nudgeable(a store.AgentWorktree, now time.Time, after time.Duration, limit int32) bool {
 	if holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || a.RunState != apigen.AgentRunStateRunning.String() ||
-		a.StartRefusal != nil || a.Item() == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
+		waitsForQuota(a) || a.StartRefusal != nil || a.Item() == "" || isClosed(a.EntityStatus) || isBetweenPhases(a.EntityStatus) ||
 		a.PendingText != nil || blockedByAnother(a) || a.WaitingSince == nil || a.NudgeCount >= limit {
 		return false
 	}

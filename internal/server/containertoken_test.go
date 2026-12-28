@@ -32,7 +32,7 @@ func TestAContainersTokenChangesNothing(t *testing.T) {
 			id = f.mine.ID.String()
 		}
 		path := strings.ReplaceAll(paths.Replace(r.Path), "{id}", id)
-		body := `{"label":"mine","timeout":"PT1H","work":"qits-1","text":"x","claimant":"c","host":"h","state":"RUNNING"}`
+		body := `{"label":"mine","timeout":"PT1H","work":"qits-1","text":"x","claimant":"c","host":"h","state":"RUNNING","sessionId":"s","limits":[]}`
 		was, _ := f.do(named, r.Method, path, body)
 		got, answer := f.do(bare, r.Method, path, body)
 		refused := got == 403
@@ -40,6 +40,8 @@ func TestAContainersTokenChangesNothing(t *testing.T) {
 		case strings.HasPrefix(r.Path, ws+"/waits"): // finds no holder in the token
 			refused = got == 400
 		case strings.HasPrefix(r.Path, ws+"/adhoc/leases/"): // there is none; it takes its holder alone
+			refused = got == 404
+		case r.Path == ws+"/agents/me/quota": // no agent has this token
 			refused = got == 404
 		case !slices.Contains(r.Roles, api.Agent): // the route refuses it; not each one is served here
 			refused = got == 403 || got == 404

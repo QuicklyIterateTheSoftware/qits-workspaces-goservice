@@ -56,3 +56,35 @@ func aWorkerAtWork(t testing.TB, b *backend) {
 		t.Fatal(err)
 	}
 }
+
+// aWorkerThatWaitsForQuota stopped at a usage limit (qits-5716).
+func aWorkerThatWaitsForQuota(t testing.TB, b *backend) {
+	aWorkerAtWork(t, b)
+	since, until := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 3, 20, 0, 0, 0, time.UTC)
+	if err := b.q.SetAgentUsageLimit(context.Background(), store.SetAgentUsageLimitParams{ID: uuid.MustParse(workerID), Since: since, Until: &until,
+		QuotaWindow: ptr(apigen.QuotaWindowWeekly.String()), Command: ptr("cmd-1")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// theQuotas are what the status lines of the workers reported (qits-5715).
+func theQuotas(t testing.TB, b *backend) {
+	aWorkerAtWork(t, b)
+	ctx, at, id := context.Background(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), uuid.MustParse(workerID)
+	b.change(t, workerID, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
+	if err := b.q.SetAgentQuotaModel(ctx, store.SetAgentQuotaModelParams{ID: id, Model: "gemini-4-neon", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	fiveHour, weekly := at.Add(3*time.Hour), at.Add(68*time.Hour)
+	for _, q := range []store.ProviderQuota{
+		{Harness: "CLAUDE", QuotaWindow: "FIVE_HOUR", UsedPercent: 62, ResetsAt: &fiveHour},
+		{Harness: "CLAUDE", QuotaWindow: "WEEKLY", UsedPercent: 31.5, ResetsAt: &weekly},
+		{Harness: "AGY", QuotaGroup: "gemini", QuotaWindow: "FIVE_HOUR", UsedPercent: 0},
+		{Harness: "AGY", QuotaGroup: "3p", QuotaWindow: "WEEKLY", UsedPercent: 100, ResetsAt: &weekly},
+	} {
+		q.ReportedAt, q.SessionID, q.AgentID = at, "session-1", id
+		if n, err := b.q.InsertProviderQuota(ctx, store.InsertProviderQuotaParams(q)); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+	}
+}

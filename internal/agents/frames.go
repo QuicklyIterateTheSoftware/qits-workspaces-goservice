@@ -79,16 +79,21 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 		if s.activity.isOutdated(rowID, cut(command, 200), cut(agentID, 64), m.At) {
 			agentID = "" // the command's alone, not the agent's any more
 		}
+		said, background := state, m.BackgroundWork != nil && *m.BackgroundWork
+		if m.UsageLimit != nil && state != apigen.AgentActivityStateEnded.String() {
+			// A notice of a subagent begins no turn: it stands until the reset (usage_limit.go).
+			said, background, awaiting = apigen.AgentActivityStateIdle.String(), false, ptr(true)
+		}
 		of := cut(agentID, 64)
 		if s.saidOfEnded(agentID, nonBlank(m.SessionID)) {
 			of = "" // likewise
 		}
-		flipped = s.activity.record(rowID, cut(command, 200), of, state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting, dialogSinceOf(m), m.At)
+		flipped = s.activity.record(rowID, cut(command, 200), of, said, daemonproto.V(m.HookEvent), background, awaiting, dialogSinceOf(m), m.At)
 	}
 	if agentID != "" {
 		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken
 		s.sink.submit(func(ctx context.Context) {
-			s.onActivity(ctx, rowID, agentID, asked, m.AwaitingInput, nonBlank(m.SessionID), daemonproto.V(m.HookEvent), command, m.At)
+			s.onActivity(ctx, rowID, agentID, asked, m.AwaitingInput, nonBlank(m.SessionID), daemonproto.V(m.HookEvent), command, m.At, limitFrameOf(m))
 		})
 	}
 	if !knownState(state) {
@@ -177,7 +182,7 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 
 // onActivity is Java AgentService.onActivity: an agent's frame moves its row. asked: its daemon is
 // asked what became of a message, so its frames do not decide that.
-func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, asked bool, awaitingInput *bool, sessionID *string, hookEvent, commandID string, at int64) {
+func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, asked bool, awaitingInput *bool, sessionID *string, hookEvent, commandID string, at int64, limit limitFrame) {
 	id, err := uuid.Parse(agentID)
 	if err != nil {
 		return
@@ -189,7 +194,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	var row store.AgentWorktree
 	var said *uuid.UUID
 	var goal []string
-	known, moved, anew := false, false, false
+	known, moved, anew, reached := false, false, false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID ||
@@ -202,6 +207,12 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.agyRuns(&a, commandID)
 		if sessionID != nil {
 			a.SessionID = sessionID
+		}
+		if reached, err = s.noteLimit(ctx, q, &a, limit, hookEvent, commandID, when); err != nil {
+			return err
+		}
+		if waitsForQuota(a) && (awaitingInput != nil || a.WaitingSince == nil) {
+			awaitingInput = ptr(true) // also with a notice that would begin a turn
 		}
 		if awaitingInput != nil && !(*awaitingInput && endedByThePlatform(a, hookEvent)) {
 			was := a.WaitingSince != nil
@@ -232,6 +243,9 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	if !known {
 		return
 	}
+	if reached {
+		s.limitReached(ctx, row)
+	}
 	if said != nil {
 		s.messageGone(ctx, row, *said, goal)
 	}
@@ -240,7 +254,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	} else if anew {
 		s.relayAnew(ctx, row, s.now())
 	}
-	if deref(row.AttentionCode) == apigen.AttentionCodeDialogOpen.String() && !s.dialogOpen(row) {
+	if (deref(row.AttentionCode) == apigen.AttentionCodeDialogOpen.String() && !s.dialogOpen(row)) || (reached && row.AttentionCode != nil) {
 		s.reevaluate(ctx, id)
 		s.Kick() // the message that the dialog held
 	}
@@ -275,7 +289,7 @@ func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
 
 // activityWord is what AgentActivityChanged says the agent does.
 func (s *Service) activityWord(a store.AgentWorktree, awaitingInput bool) string {
-	if st, ok := s.activity.reportedOf(a); ok {
+	if st, ok := s.reportedOf(a); ok {
 		return st
 	}
 	if awaitingInput {
