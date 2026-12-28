@@ -83,7 +83,7 @@ func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
 		len(r.Directories) != 1 || r.Directories[0] != (nodescontrol.Directory{Source: "/srv/qits", Path: "/srv/qits"}) {
 		t.Fatalf("the filling container is %+v", r)
 	}
-	if !slices.Contains(e.Nodes.GiveUps, fills[0].ID) {
+	if !e.Nodes.GaveUp(fills[0].ID) {
 		t.Fatal("the filling container was not given up")
 	}
 	puts := e.Nodes.WorkspacePuts()
@@ -355,7 +355,7 @@ func TestAStopDuringTheFillingEndsTheStart(t *testing.T) {
 	}
 	endFilling(t, e)
 	eventually(t, "the end of the start", func() bool {
-		return slices.Contains(e.Nodes.GiveUps, e.Nodes.FillPuts()[0].ID) && e.Service.Processes.ActiveFor(w.ID) == ""
+		return e.Nodes.GaveUp(e.Nodes.FillPuts()[0].ID) && e.Service.Processes.ActiveFor(w.ID) == ""
 	})
 	time.Sleep(50 * time.Millisecond)
 	if got := row(t, e, w.ID); len(e.Nodes.WorkspacePuts()) != 0 || got.Node != nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {

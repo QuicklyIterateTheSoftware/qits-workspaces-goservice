@@ -166,6 +166,7 @@ func TestTheTelemetrySwitch(t *testing.T) {
 func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
 	e := lt.New(t, "") // the token from before names no workspace
 	w, l := started(t, e)
+	e.Service.Wait() // the process from before is over
 	settings := e.Service.Settings
 	settings.Telemetry = true
 	r := e.Repos.Byid[lt.RepoID]

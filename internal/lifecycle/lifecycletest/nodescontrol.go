@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -347,6 +348,13 @@ func (n *NodesControl) Container(id string) (nodescontrol.Container, nodescontro
 		return nodescontrol.Container{}, nodescontrol.Request{}, false
 	}
 	return c.c, c.req, true
+}
+
+// GaveUp says whether container id was given up.
+func (n *NodesControl) GaveUp(id string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Contains(n.GiveUps, id)
 }
 
 // Snapshot runs fn under the fake's lock.
