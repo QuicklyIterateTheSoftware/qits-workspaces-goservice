@@ -120,6 +120,8 @@ const (
 	VerbSessionName  = "session-name"
 	VerbTurn         = "turn"
 	VerbYield        = "yield"
+	// VerbClearGoal ends the goal that the platform gave (qits-5771).
+	VerbClearGoal = "clear-goal"
 	// VerbYieldIdle is VerbYield for a harness at rest alone (qits-5513).
 	VerbYieldIdle = "yield-idle"
 	// VerbProjects makes the agent's worktrees in further projects (qits-5430).

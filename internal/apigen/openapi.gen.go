@@ -114,8 +114,8 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -198,8 +198,8 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -1905,8 +1905,8 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`

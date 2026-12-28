@@ -1313,39 +1313,43 @@ nothing. For a repository of another project than the agent's, the text names th
 `<project>/<repository>`. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
 workspace than the daemon's, is told nothing.
 
-**Goals (qits-5415).** An agent that leads its own items (a standing or an ad-hoc agent) is told in one
-message which of them wait for their next phase, so that it starts a fresh subagent for each: REPORTED
-(refine), READY_FOR_DEV (implement), IMPLEMENTED (verify). An item that is blocked, or reserved for a person
-or a condition, is left out; one with an unmet need is named once, to do the rest or to give it back. An
-agent of one item gets no goal: its dispatch tells it the phases.
+**Goals (qits-5415, qits-5771).** An agent that leads its own items (a standing or an ad-hoc agent, a worker) is told
+in one message which status each of them is to reach next: REPORTED leads to REFINED, READY_FOR_DEV and IMPLEMENTING
+to IMPLEMENTED, IMPLEMENTED and VERIFYING to VERIFIED. Neither a subagent that was started nor a declared wait meets
+that. An agent of one item gets no goal: its dispatch tells it the phases.
 
-Claude Code checks a goal when a turn ends and no subagent runs, so often long after the phase that it names. The text
-therefore asks for what happened at any time in the session, a subagent that was started or a word on the item, and never
-for the form of the last answer. Nothing clears a goal in the harness when an item moves on.
+`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the goal of its
+holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such event. So do the end
+of a wait, and a harness that is launched anew. The goal is sent when all of this holds:
 
-`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
-goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such
-event. So do the end of a wait on an item, and a harness that is launched anew: what the agent had started is
-gone with the old one. An item with an open wait of the agent is not named. The goal is sent when the agent is
-idle and has heard every other message, never to a stopped one, and only if an item is in a state the agent was
-not told of (`agent_goal.told`, written once the session took the goal). So a restart of this service, a
-redelivered event or a burst repeats nothing.
+- The agent has sat idle for `QITS_WORKSPACES_AGENT_GOAL_QUIET` (5m), with no turn and no background work, and has
+  heard every other message. A subagent counts until it ends, a background command alone for 25 minutes.
+- An item can go on. One cannot while the agent has an open wait for it, or while it has an unmet need, a block, or the
+  tag of a person or a condition. An open wait that names no item holds back all of them.
+- An item has another target than the agent was told of (`agent_goal.told`, written once the session took the goal). So
+  a phase that begins, a restart of this service, a redelivered event or a burst repeats nothing.
 
-As a brake, a goal that would name the same items in the same states as the last one sent (`agent_goal.sent`,
-V0038) is not sent, unless the harness is a new one. So an item that comes back to its state, or whose wait
-ends, is named again only in a goal that differs from the last. An agent that holds items and never had a goal
-gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent got
-a goal" with its items.
+It names every item that can go on, since it replaces the goal before. As a brake, a goal with the same items and
+targets as the last one sent (`agent_goal.sent`, V0038) is not sent, unless that one was cleared, a wait has ended or
+the harness is a new one. An unmet need is named once, in an ordinary message. An agent that holds items and never had
+a goal gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent
+got a goal" with its items.
 
-The first goal of a harness that was launched anew, also with a resumed session, names the items in IMPLEMENTING
-and VERIFYING too: their subagents may have ended with the harness before (qits-5509). Where none works any more, a
-fresh one goes on from what the item's thread says, only as many at a time as the workspace's memory allows.
-`agent_goal.anew` (V0040) holds from the launch until the harness has taken a goal
-that left nothing out, or nothing was to be named, so a goal that is dropped, put off or split, an event and a new
-service change nothing. Later goals name no running item, also when one was blocked or waited for at the first.
+**The end of a goal** (`internal/agents/goal_ends.go`). Claude Code does not let an agent stop while its goal is unmet, so
+one that only waits would be kept going. `agent_goal.active` (V0047) holds the goal that the session works on, also over a
+relaunch, which restores it. At the end of a turn, also while background work runs, the items of the active goal are
+looked at. When one that has not reached its target cannot go on, or was given back, the daemon is asked to clear the
+goal (`POST …/clear-goal`), and the rule above sets one for the others. The daemon clears only this goal, never a
+person's. An older daemon answers `404`, and Antigravity has no such command: there the goal only counts as ended here.
+Antigravity's goal tells its agent to cancel it when all that is left waits. "an agent's goal has ended" is logged with
+the item and the daemon's answer.
+
+The first goal of a harness that was launched anew, also with a resumed session, says that the subagents from before are
+gone (qits-5509). `agent_goal.anew` (V0040) holds from the launch until the harness has taken such a goal, or nothing
+was to be named.
 
 The agent's view has `goalDueSince` while a goal is due (`agent_goal.due_since`; `due_at` moves with each event):
-the goal is built once the agent is idle, and may turn out to have nothing to name.
+the goal is built once the agent has been idle long enough, and may turn out to have nothing to name.
 
 The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
 older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not

@@ -901,12 +901,12 @@ func writeWait(ctx context.Context, q *store.Queries, w store.AgentWait) error {
 	if _, err := q.UpdateWait(ctx, waitUpdate(w)); err != nil {
 		return err
 	}
-	if w.ClosedAt == nil || w.WorkQualifiedID == nil || (w.AgentID == nil && w.ProjectAgentSubject == nil) {
+	if w.ClosedAt == nil || (w.AgentID == nil && w.ProjectAgentSubject == nil) {
 		return nil
 	}
-	// The item waits no more, so the next goal of its agent names it (qits-5415).
+	// The item waits no more, so the next goal of its agent names it (qits-5415). A wait without one held them all back.
 	return q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: w.AgentID, Subject: w.ProjectAgentSubject,
-		QualifiedID: *w.WorkQualifiedID, At: *w.ClosedAt})
+		QualifiedID: deref(w.WorkQualifiedID), At: *w.ClosedAt})
 }
 
 // closing is what closing waits in one transaction leaves to do once it

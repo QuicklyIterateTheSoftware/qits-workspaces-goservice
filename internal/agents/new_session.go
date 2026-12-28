@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,9 +85,9 @@ func (s *Service) endSessions(ctx context.Context) {
 	}
 }
 
-// sessionEndWaitsFor is what this service knows that stands in the way of ending the agent's session. More than for
-// a replace (busyForReplace) counts: any message it has not taken, and background work however long it runs.
-func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
+// restWaitsFor is what this service knows of an agent that is not at rest, noWait when it is. More than for a
+// replace (busyForReplace) counts: any message it has not taken, and background work however long it runs.
+func (s *Service) restWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
 	switch {
 	case a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil:
 		return apigen.EndSessionWaitNotRunning
@@ -110,15 +111,23 @@ func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWai
 	case e.backgroundWork && e.state != apigen.AgentActivityStateEnded.String():
 		return apigen.EndSessionWaitBackgroundWork
 	}
-	// ENDED is no reason to wait: no harness runs, and the daemon makes sure of it.
+	return noWait
+}
+
+// quietSince is since when the agent sits idle, nil when that is not known.
+func quietSince(a store.AgentWorktree) *time.Time { return cmp.Or(a.WaitingSince, a.LastActivityAt) }
+
+// sessionEndWaitsFor is what this service knows that stands in the way of ending the agent's session. ENDED is no
+// reason to wait: no harness runs, and the daemon makes sure of it.
+func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
+	if why := s.restWaitsFor(a); why != noWait {
+		return why
+	}
 	now := s.now()
 	if a.EndSessionAskedAt != nil && !a.EndSessionAskedAt.Add(endSessionPatience).After(now) {
 		return noWait
 	}
-	since := a.WaitingSince
-	if since == nil {
-		since = a.LastActivityAt
-	}
+	since := quietSince(a)
 	if since == nil || since.Add(endSessionQuiet).After(now) {
 		return apigen.EndSessionWaitNotQuietYet
 	}

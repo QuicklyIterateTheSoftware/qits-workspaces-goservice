@@ -432,7 +432,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 			if opened {
 				gained = append(gained, agent.ID)
 			}
-			if err := s.goalDue(ctx, agent, item, at); err != nil {
+			if err := s.goalDue(ctx, agent); err != nil {
 				failed = append(failed, err)
 			}
 			if notifyText != "" {
@@ -680,7 +680,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			}
 		}
 
-		if err := s.goalsDueOn(ctx, item, at); err != nil {
+		if err := s.goalsDueOn(ctx, item); err != nil {
 			return err
 		}
 
@@ -695,7 +695,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			if err != nil || !found || !hearsOf(agent, item) {
 				continue
 			}
-			if err := s.goalDue(ctx, agent, workids.Ref{}, at); err != nil { // its need may be met now
+			if err := s.goalDue(ctx, agent); err != nil { // its need may be met now
 				return err
 			}
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
@@ -824,7 +824,7 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 	if err != nil {
 		return err
 	}
-	if err := s.goalsDueOn(ctx, item, time.Time{}); err != nil {
+	if err := s.goalsDueOn(ctx, item); err != nil {
 		return err
 	}
 	holders := map[uuid.UUID]bool{}
