@@ -47,6 +47,7 @@ func TestOnlyItsLeaderThePlatformAndItselfChangeAnAdhocAgentsWaits(t *testing.T)
 		"an agent of alice": s.bearer(t, "alice", map[string]any{"context_kind": "workspace"}, "qits:admin"),
 		"a delegate":        s.bearer(t, "alice", map[string]any{"act": map[string]any{"sub": "qits-projects"}}, "qits:admin"),
 		"another agent":     s.bearer(t, "tok-other", nil, "qits:agent"),
+		"an admin agent":    s.bearer(t, "tok-admin", nil, "qits:agent", "qits:admin-agent"),
 	} {
 		for _, r := range []answer{s.do(t, http.MethodPost, path, bearer, aWait()), s.do(t, http.MethodDelete, path+"/"+id, bearer, nil)} {
 			if r.status != http.StatusForbidden || r.json(t)["code"] != leader.CodeNotLeader {

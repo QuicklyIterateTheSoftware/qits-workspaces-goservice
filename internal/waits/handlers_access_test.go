@@ -100,8 +100,6 @@ func TestAnotherAgentsCredentialIsRefusedEveryVerb(t *testing.T) {
 		a.do(t, http.MethodPost, a.waits(), other, aWait()),
 		a.do(t, http.MethodGet, a.waits(), other, nil),
 		a.do(t, http.MethodDelete, a.waits()+"/"+id, other, nil),
-		// An admin agent is an agent here, not a person: bound like one.
-		a.do(t, http.MethodPost, a.waits(), a.as(t, "tok-workspace-admin-other", "qits:admin-agent", "qits:agent"), aWait()),
 	} {
 		want(t, r, 403)
 		if r.message(t) != "An agent may declare, list and cancel only its own waits; this credential is not agent "+
@@ -193,6 +191,28 @@ func TestAPersonAndThePlatformActOnAnyAgent(t *testing.T) {
 	want(t, list, 200)
 	if len(list.waits(t)) != 1 {
 		t.Fatalf("%s", list.body)
+	}
+}
+
+// An admin agent acts on any agent and on any desk, as a person does (qits-5558). A desk's wait names it as who
+// declared it.
+func TestAnAdminAgentActsOnAnyAgentAndDesk(t *testing.T) {
+	a := agentFixture(t)
+	admin := a.bearer(t, "tok-workspace-admin-other", map[string]any{"project": uuid.NewString(), "context_kind": "workspace-admin",
+		"agent": uuid.NewString()}, "qits:agent", "qits:admin-agent")
+	desk := deskWaits(uuid.NewString())
+	for path, body := range map[string]map[string]any{a.waits(): aWait(), desk: deskWait()} {
+		created := a.do(t, http.MethodPost, path, admin, body)
+		want(t, created, 201)
+		id := created.json(t)["id"].(string)
+		if w, err := a.q.GetWait(t.Context(), uuid.MustParse(id)); err != nil ||
+			path == desk && (w.WaiterSubject == nil || *w.WaiterSubject != "tok-workspace-admin-other") {
+			t.Fatalf("%s: %+v %v", path, w, err)
+		}
+		if list := a.do(t, http.MethodGet, path, admin, nil); len(list.waits(t)) != 1 {
+			t.Fatalf("%s: %s", path, list.body)
+		}
+		want(t, a.do(t, http.MethodDelete, path+"/"+id, admin, nil), 200)
 	}
 }
 
@@ -440,8 +460,6 @@ func TestNeitherAWorkspaceAgentNorThePlainDeskIsAdmitted(t *testing.T) {
 	project := uuid.NewString()
 	want(t, s.do(t, http.MethodPost, deskWaits(project), s.bearer(t, "tok-workspace-agent-x",
 		map[string]any{"project": project, "context_kind": "workspace", "agent": uuid.NewString()}, "qits:agent"), deskWait()), 403)
-	want(t, s.do(t, http.MethodGet, deskWaits(project), s.bearer(t, "tok-workspace-admin-x",
-		map[string]any{"project": project, "context_kind": "workspace-admin"}, "qits:agent", "qits:admin-agent"), nil), 403)
 	want(t, s.do(t, http.MethodPost, deskWaits(project), s.bearer(t, "desk-delivery-x",
 		map[string]any{"project": project, "context_kind": "desk-delivery"}, "qits:agent", "qits:desk"), deskWait()), 403)
 	want(t, s.do(t, http.MethodGet, deskWaits(project), s.bearer(t, "desk-session-x",

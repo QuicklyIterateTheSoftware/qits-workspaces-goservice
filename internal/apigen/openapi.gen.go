@@ -3841,7 +3841,7 @@ func ListAgentWaits200(body WaitList) ListAgentWaitsAnswer {
 	return ListAgentWaitsAnswer{apicall.JSON(200, body)}
 }
 
-// ListAgentWaits403 answers 403. An agent's credential reading another agent's waits.
+// ListAgentWaits403 answers 403. A plain agent's credential reading another agent's waits.
 func ListAgentWaits403(body APIError) ListAgentWaitsAnswer {
 	return ListAgentWaitsAnswer{apicall.JSON(403, body)}
 }
@@ -3906,8 +3906,8 @@ func CreateAgentWait400(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(400, body)}
 }
 
-// CreateAgentWait403 answers 403. An agent's credential acting on another agent's waits; or
-// ADHOC_NOT_LEADER, for an ad-hoc agent that another person leads.
+// CreateAgentWait403 answers 403. A plain agent's credential acting on another agent's waits;
+// or ADHOC_NOT_LEADER, for an ad-hoc agent that another person leads.
 func CreateAgentWait403(body APIError) CreateAgentWaitAnswer {
 	return CreateAgentWaitAnswer{apicall.JSON(403, body)}
 }
@@ -3964,8 +3964,8 @@ func CancelAgentWait200(body WaitView) CancelAgentWaitAnswer {
 	return CancelAgentWaitAnswer{apicall.JSON(200, body)}
 }
 
-// CancelAgentWait403 answers 403. An agent's credential cancelling another agent's wait; or
-// ADHOC_NOT_LEADER, for an ad-hoc agent that another person leads.
+// CancelAgentWait403 answers 403. A plain agent's credential cancelling another agent's wait;
+// or ADHOC_NOT_LEADER, for an ad-hoc agent that another person leads.
 func CancelAgentWait403(body APIError) CancelAgentWaitAnswer {
 	return CancelAgentWaitAnswer{apicall.JSON(403, body)}
 }

@@ -3763,7 +3763,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WaitList"
         "403":
-          description: An agent's credential reading another agent's waits.
+          description: A plain agent's credential reading another agent's waits.
           content:
             application/json:
               schema:
@@ -3836,7 +3836,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "An agent's credential acting on another agent's waits; or ADHOC_NOT_LEADER, for an
+          description: "A plain agent's credential acting on another agent's waits; or ADHOC_NOT_LEADER, for an
             ad-hoc agent that another person leads."
           content:
             application/json:
@@ -3904,7 +3904,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/WaitView"
         "403":
-          description: "An agent's credential cancelling another agent's wait; or ADHOC_NOT_LEADER, for an
+          description: "A plain agent's credential cancelling another agent's wait; or ADHOC_NOT_LEADER, for an
             ad-hoc agent that another person leads."
           content:
             application/json:
@@ -5618,6 +5618,7 @@ paths:
       security:
       - SecurityScheme:
         - qits:admin
+        - qits:admin-agent
         - qits:system
         - qits:desk-admin
     post:
@@ -5696,6 +5697,7 @@ paths:
       security:
       - SecurityScheme:
         - qits:admin
+        - qits:admin-agent
         - qits:system
         - qits:desk-admin
   /workspaces/api/desks/{projectId}/waits/{waitId}:
@@ -5760,6 +5762,7 @@ paths:
       security:
       - SecurityScheme:
         - qits:admin
+        - qits:admin-agent
         - qits:system
         - qits:desk-admin
   /workspaces/api/events:
