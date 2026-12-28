@@ -247,6 +247,9 @@ func TestAnObsoleteAgentWithAnOpenItemIsActiveAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		k.idle()
+		if k.row(k.id).WorkspaceID == nil {
+			t.Fatalf("it is %s, without a workspace", k.row(k.id).State)
+		}
 		k.up(*k.row(k.id).WorkspaceID)
 		k.passes(3)
 		if a := k.row(k.id); a.State != apigen.AgentStateActive.String() || a.RunState != running {
@@ -314,9 +317,8 @@ func TestAClaimThatComesDuringTheQuestionKeepsTheAgent(t *testing.T) {
 	ownEnds(t, func(t *testing.T, k *second, own string, released bool) {
 		id := uuid.MustParse(k.id)
 		k.ledgerMoves(workWho(k.row(k.id)), toBob)
-		k.setAgent(k.id, func(a *store.AgentWorktree) {
-			a.PendingText, a.SaidID, a.LastActivityAt = nil, nil, ptr(time.Now().Add(-time.Hour))
-		})
+		k.quiet(k.id, time.Hour)
+		k.setAgent(k.id, func(a *store.AgentWorktree) { a.PendingText, a.SaidID = nil, nil })
 		if n := len(k.held(id)); n != 0 {
 			t.Fatalf("%d claims", n)
 		}
