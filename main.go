@@ -160,7 +160,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	memory, stopMemory := projectMemory(ctx, pool, life.Repositories, d.Daemons)
 	defer stopMemory()
 	d.Waits = declared
-	d.Branches.Kick, d.Branches.StillWorks = agentsSvc.Kick, agentsSvc.StillWorks
+	d.Branches.Kick, d.Branches.StillWorks, d.Branches.HoldsOpenItem = agentsSvc.Kick, agentsSvc.StillWorks, agentsSvc.HoldsOpenItem
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Memory = memory

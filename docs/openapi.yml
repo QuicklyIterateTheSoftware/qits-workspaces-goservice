@@ -910,6 +910,7 @@ components:
           - WAIT_OVERDUE
           - TARGET_LOGIN_ABSENT
           - MESSAGE_UNHEARD
+          - DIALOG_OPEN
         reason:
           type: [string, "null"]
         since:

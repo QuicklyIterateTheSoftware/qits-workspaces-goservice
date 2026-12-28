@@ -153,6 +153,11 @@ type AgentActivity struct {
 	AwaitingInput  *bool
 	AgentID        *string
 	BackgroundWork *bool
+	// DialogSince is since when, in epoch milliseconds, the harness shows a dialog that only a person
+	// can answer, in the main conversation or a subagent's (qits-5596). It is on every frame while one
+	// is open, whatever State says, and on none otherwise. When a dialog opens or ends, the daemon
+	// sends its last frame again. An older daemon never has it.
+	DialogSince *int64
 }
 
 // AgentBranchPushed reports a branch the daemon pushed for an agent. ProjectSlug is the project of the

@@ -84,7 +84,9 @@ type ActivityChanged struct {
 
 // AttentionChanged is AgentAttentionChanged.
 type AttentionChanged struct {
-	AgentID         string  `json:"agentId"`
+	AgentID string `json:"agentId"`
+	// AgentName is a named agent's, such as a worker's or a desk's; an item's agent has none.
+	AgentName       string  `json:"agentName,omitempty"`
 	WorkID          string  `json:"workId,omitempty"`
 	WorkspaceID     *string `json:"workspaceId,omitempty"`
 	RepositoryID    string  `json:"repositoryId,omitempty"`

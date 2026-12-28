@@ -134,6 +134,16 @@ func scenarios(t *testing.T, p *front) []contracts.EventScenario {
 			return b.turnEnds(t)
 		}, agents.EventActivityChanged),
 
+		// Nobody answers a dialog of an item's agent, and of a desk, which holds no item but has a
+		// name (qits-5596).
+		p.scenario(t, "agent-dialog-open", "an agent in the middle of a turn", func(t testing.TB, b *backend) publishing {
+			b.knowsTheTicket()
+			return b.dialogStays()
+		}, agents.EventAttentionChanged),
+		p.scenario(t, "desk-dialog-open", "a project with a running desk", func(t testing.TB, b *backend) publishing {
+			return b.dialogStays()
+		}, agents.EventAttentionChanged),
+
 		// The scheduler's pass finds the item dropped, and the agent gone from its daemon. Its
 		// AgentObsolete is built apart from the one resolveReleasedBranch publishes, and its
 		// AgentRemoved names nobody who discarded it.
@@ -219,6 +229,18 @@ func (b *backend) turnEnds(t testing.TB) publishing {
 		if !b.agents.AwaitIdle(patience) {
 			return errors.New("the end of the turn was not dealt with")
 		}
+		return nil
+	}
+}
+
+// dialogStays is the frame of a turn beside a dialog that is open for long, and the evaluation after it.
+// The reason says the time of day, which nothing freezes, so that is fixed.
+func (b *backend) dialogStays() publishing {
+	return func(ctx context.Context) error {
+		b.agents.Listener().DaemonFrame(b.rowIDs[0], daemonproto.AgentActivity{AgentID: ptr(agentActive), CommandID: ptr("contract-command-1"),
+			SessionID: ptr(sessionID), State: ptr(apigen.AgentActivityStateBusy.String()), HookEvent: ptr("UserPromptSubmit"), AwaitingInput: ptr(false),
+			At: time.Now().UnixMilli(), DialogSince: ptr(subjectStateAt.UnixMilli())})
+		b.agents.ReevaluateAll(ctx)
 		return nil
 	}
 }

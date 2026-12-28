@@ -31,34 +31,58 @@ const busyInBackground = "busy: its harness has background work running"
 // removedNoAgentLeft is the result a slot with no agent left is discarded with.
 const removedNoAgentLeft = "Removed: its last agent was removed (qits-1152, D2)."
 
-// obsoleteDropped: an ACTIVE agent whose item is DROPPED is OBSOLETE (qits-1276).
-func (s *Service) obsoleteDropped(ctx context.Context) {
-	now := s.now()
-	var out []*Obsolete
+// markObsolete makes the ACTIVE agent OBSOLETE when may, asked with its row locked, still says so and no item
+// came to it since held was asked. nil: it did not.
+func (s *Service) markObsolete(ctx context.Context, id uuid.UUID, held heldItems, now time.Time, may func(q *store.Queries, a store.AgentWorktree) bool) (*store.AgentWorktree, error) {
+	var marked *store.AgentWorktree
 	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListActiveAgentsByEntityStatus(ctx, dropped)
-		if err != nil {
+		a, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || !may(q, a) {
 			return err
 		}
-		for _, a := range rows {
-			if holdsNoItem(a) {
-				continue
-			}
-			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
-			if err := update(ctx, q, a); err != nil {
-				return err
-			}
-			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
-				repository: a.Repository().Key(), item: a.Item()})
+		if since, err := claimedSince(ctx, q, id, held); err != nil || since {
+			return err
 		}
-		return nil
+		a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
+		marked = &a
+		return update(ctx, q, a)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return marked, nil
+}
+
+// obsoleteEvent is the AgentObsolete of a, without a release.
+func obsoleteEvent(a store.AgentWorktree) *Obsolete {
+	return &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+		RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
+		repository: a.Repository().Key(), item: a.Item()}
+}
+
+// obsoleteDropped: an ACTIVE agent whose item is DROPPED is OBSOLETE (qits-1276), unless it holds another
+// open one (qits-5577).
+func (s *Service) obsoleteDropped(ctx context.Context) {
+	rows, err := s.q.ListActiveAgentsByEntityStatus(ctx, dropped)
 	if err != nil {
 		s.warn("obsolete dropped", err)
 		return
 	}
-	for _, e := range out {
+	for _, r := range rows {
+		if holdsNoItem(r) {
+			continue
+		}
+		held := s.heldItemsOf(ctx, r)
+		if !held.mayEnd() {
+			continue
+		}
+		now := s.now()
+		a, err := s.markObsolete(ctx, r.ID, held, now, func(_ *store.Queries, a store.AgentWorktree) bool { return isDropped(a.EntityStatus) })
+		if err != nil || a == nil {
+			s.warn("obsolete dropped", err)
+			continue
+		}
+		e := obsoleteEvent(*a)
 		s.log().Info("a work item is dropped: its agent is obsolete", "work", e.item, "agent", e.AgentID)
 		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
@@ -121,49 +145,42 @@ func (s *Service) stillWorks(ctx context.Context, q *store.Queries, a store.Agen
 }
 
 // obsoleteReleasedClosed: an ACTIVE agent whose item is VERIFIED or DONE is
-// OBSOLETE once its branch's work was released (qits-1605) and it no longer
-// works.
+// OBSOLETE once its branch's work was released (qits-1605), it no longer
+// works and it holds no other open item (qits-5577).
 func (s *Service) obsoleteReleasedClosed(ctx context.Context) {
-	now := s.now()
-	var out []*Obsolete
-	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListActiveConsumedAgentsByEntityStatuses(ctx, releasedClosingStatuses)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			if holdsNoItem(r) || s.stillWorks(ctx, q, r) {
-				continue
-			}
-			// Read again, locked: a message may have come since.
-			a, found, err := lockAgent(ctx, q, r.ID)
-			if err != nil {
-				return err
-			}
-			if !found || a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt == nil || !isReleasedClosing(a.EntityStatus) ||
-				s.stillWorks(ctx, q, a) {
-				continue
-			}
-			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
-			if err := update(ctx, q, a); err != nil {
-				return err
-			}
-			out = append(out, &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch), Version: a.ConsumedVersion, CommitSha: a.ConsumedCommit,
-				repository: a.Repository().Key(), item: a.Item()})
-		}
-		return nil
-	})
+	s.obsoleteConsumedClosed(ctx)
+	s.obsoleteMergedClosed(ctx)
+}
+
+func (s *Service) obsoleteConsumedClosed(ctx context.Context) {
+	rows, err := s.q.ListActiveConsumedAgentsByEntityStatuses(ctx, releasedClosingStatuses)
 	if err != nil {
 		s.warn("obsolete released", err)
 		return
 	}
-	for _, e := range out {
+	for _, r := range rows {
+		if holdsNoItem(r) || s.stillWorks(ctx, s.q, r) {
+			continue
+		}
+		held := s.heldItemsOf(ctx, r)
+		if !held.mayEnd() {
+			continue
+		}
+		now := s.now()
+		// Asked again, locked: a message may have come since.
+		a, err := s.markObsolete(ctx, r.ID, held, now, func(q *store.Queries, a store.AgentWorktree) bool {
+			return a.BranchConsumedAt != nil && isReleasedClosing(a.EntityStatus) && !s.stillWorks(ctx, q, a)
+		})
+		if err != nil || a == nil {
+			s.warn("obsolete released", err)
+			continue
+		}
+		e := obsoleteEvent(*a)
+		e.Version, e.CommitSha = a.ConsumedVersion, a.ConsumedCommit
 		s.log().Info("a work item is closed and a release consumed its branch: its agent is obsolete",
 			"work", e.item, "version", deref(e.Version), "branch", e.Branch, "agent", e.AgentID)
 		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
-	s.obsoleteMergedClosed(ctx)
 }
 
 // obsoleteMergedClosed: the unconsumed half: a closed item's branch that
@@ -210,34 +227,66 @@ func (s *Service) obsoleteMergedClosed(ctx context.Context) {
 		if !known || !nothing {
 			continue
 		}
-		var event *Obsolete
-		err = s.tx(ctx, func(q *store.Queries) error {
-			a, found, err := lockAgent(ctx, q, c.ID)
-			if err != nil || !found || holdsNoItem(a) || a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt != nil ||
-				!isReleasedClosing(a.EntityStatus) || deref(a.WrapperBranch) != deref(c.WrapperBranch) || s.stillWorks(ctx, q, a) {
-				return err
-			}
-			a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), ptr(s.now())
-			event = &Obsolete{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-				RepositoryID: deref(a.RepositoryID), Branch: deref(a.WrapperBranch),
-				repository: a.Repository().Key(), item: a.Item()}
-			return update(ctx, q, a)
+		// Last, so that the answer is fresh.
+		held := s.heldItemsOf(ctx, c)
+		if !held.mayEnd() {
+			continue
+		}
+		now = s.now()
+		a, err := s.markObsolete(ctx, c.ID, held, now, func(q *store.Queries, a store.AgentWorktree) bool {
+			return a.BranchConsumedAt == nil && isReleasedClosing(a.EntityStatus) && deref(a.WrapperBranch) == deref(c.WrapperBranch) &&
+				!s.stillWorks(ctx, q, a)
 		})
-		if err != nil || event == nil {
+		if err != nil || a == nil {
 			s.warn("obsolete merged", err)
 			continue
 		}
 		s.mu.Lock()
 		delete(s.closedBranchCheckedAt, c.ID)
 		s.mu.Unlock()
+		event := obsoleteEvent(*a)
 		s.log().Info("a work item is closed and its wrapper branch holds nothing main lacks: its agent is obsolete",
 			"work", event.item, "branch", event.Branch, "agent", event.AgentID)
-		s.announce(ctx, EventObsolete, s.now(), event.repository, event.item, event)
+		s.announce(ctx, EventObsolete, now, event.repository, event.item, event)
 	}
 }
 
+// keepsWorking: the OBSOLETE agent holds an open item, or it is not known whether it does, so the sweep
+// neither stops nor removes it (qits-5577). With an open item it is ACTIVE again, but for another ACTIVE
+// agent on its own one.
+func (s *Service) keepsWorking(ctx context.Context, a store.AgentWorktree) bool {
+	held := s.heldItemsOf(ctx, a)
+	if held.mayEnd() {
+		return false
+	}
+	if !held.known {
+		s.skip(ctx, a, DeferredCheckUnanswered, held.String(), true)
+		return true
+	}
+	var again *store.AgentWorktree
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || row.State != apigen.AgentStateObsolete.String() {
+			return err
+		}
+		row.State, row.ObsoleteAt, row.CleanupPromptedAt = apigen.AgentStateActive.String(), nil, nil
+		again = &row
+		return update(ctx, q, row)
+	})
+	switch {
+	case uniqueViolation(err):
+		s.skip(ctx, a, DeferredItemNotClosed, held.String()+", and another agent is active on its own item", false)
+	case err != nil:
+		s.warn("cleanup", err)
+	case again != nil:
+		s.log().Info("an agent is ACTIVE again: "+held.String(), "agent", a.ID, "work", a.Item())
+		s.settled(ctx, *again)
+	}
+	return true
+}
+
 // cleanUp: OBSOLETE agents of closed items, idle long enough, are removed or
-// prompted (D4-D7).
+// prompted (D4-D7). One that holds an open item is neither (keepsWorking).
 func (s *Service) cleanUp(ctx context.Context) {
 	obsolete, err := s.q.ListObsoleteAgents(ctx)
 	if err != nil {
@@ -283,7 +332,9 @@ func (s *Service) cleanUp(ctx context.Context) {
 		if status == nil {
 			status = a.EntityStatus
 		}
-		s.cleanUpOne(ctx, a, idleBefore, status)
+		if !s.keepsWorking(ctx, a) {
+			s.cleanUpOne(ctx, a, idleBefore, status)
+		}
 	}
 }
 
@@ -362,6 +413,10 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 		return
 	}
 	if check.clean {
+		// Asked again: its daemon took its time, and nothing brings the worktrees back.
+		if s.keepsWorking(ctx, a) {
+			return
+		}
 		removed := s.removeOn(ctx, w.ID, a.ID, false, whole)
 		switch removed {
 		case outcomeOK, outcomeUnknownAgent:

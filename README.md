@@ -680,6 +680,20 @@ as far as the service knows. A message counts as heard only when the agent's ses
 - **The alarm**: after `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (5m, `0` turns it off) the agent gets the
   attention `MESSAGE_UNHEARD`, and one ERROR is logged per message.
 
+### An open dialog (qits-5596)
+
+While a harness shows a dialog, such as the question whether a command may run, the daemon types nothing. Its
+`agentActivity` frames say so in the optional field `dialogSince`: since when the dialog is open, in epoch
+milliseconds. It is on every frame while a dialog is open, a subagent's too, whatever the frame's state is, and on
+none otherwise. When a dialog opens or ends the daemon sends its last frame again.
+
+- A dialog that is open for 5 minutes gives the agent the attention `DIALOG_OPEN`, before `MESSAGE_UNHEARD` and also
+  while its main conversation goes on. An ad-hoc agent gets none: its person is there. `AgentAttentionChanged` says it,
+  and qits-projects tells the delivery desk.
+- The attention goes with the first frame without the field. It stays while the daemon or this service is away.
+- **A daemon that never sends the field** tells of a dialog only by a `Notification` that waits for input, and the next
+  frame hides it. There the code does not come.
+
 ## Workers (qits-5421)
 
 A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work
@@ -895,7 +909,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   (qits-4381). The resolution marks the agents of a
   closed item OBSOLETE and publishes `AgentObsolete`. An agent of a VERIFIED or DONE item that is in a
   turn or has a message to hear stays ACTIVE; the first scheduler pass after that marks it, at the
-  latest 24 h after its last sign (`stillWorks`, qits-4820).
+  latest 24 h after its last sign (`stillWorks`, qits-4820). An agent dispatched on one item that holds another,
+  assigned to it and not VERIFIED, DONE or DROPPED, is not ended for the first one's sake, with no time limit: not
+  OBSOLETE, not stopped, not removed, and ACTIVE again when it was OBSOLETE. qits-projects is asked for its items
+  (`heldItemsOf`, qits-5577); while that does not answer, nothing is ended. An answer that keeps an agent counts for
+  a minute, one that ends it is always fresh.
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
 - **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10

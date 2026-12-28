@@ -219,6 +219,7 @@ type Service struct {
 	waitingForCapacity     map[uuid.UUID]bool
 	unaskedExits           map[uuid.UUID]unaskedExit
 	closedBranchCheckedAt  map[uuid.UUID]time.Time
+	keptByItems            map[uuid.UUID]keptByItems // the answers of heldItemsOf that keep an agent
 	lastSlotRemovalFailure map[int64]string
 	unresolvedPushes       []pendingPush
 	provisionFailures      map[string][]time.Time
@@ -330,6 +331,7 @@ func New(s *Service) *Service {
 	s.waitingForCapacity = map[uuid.UUID]bool{}
 	s.unaskedExits = map[uuid.UUID]unaskedExit{}
 	s.closedBranchCheckedAt = map[uuid.UUID]time.Time{}
+	s.keptByItems = map[uuid.UUID]keptByItems{}
 	s.lastSlotRemovalFailure = map[int64]string{}
 	s.provisionFailures = map[string][]time.Time{}
 	s.provisionAlarmedAt = map[string]time.Time{}

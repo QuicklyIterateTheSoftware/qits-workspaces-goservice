@@ -158,7 +158,10 @@ func (k *talk) later(d time.Duration) {
 // on is a hook of the agent's harness now; hookAt one at a given time.
 func (k *talk) on(hook string) { k.t.Helper(); k.hookAt(hook, k.now()) }
 
-func (k *talk) hookAt(hook string, at time.Time) {
+func (k *talk) hookAt(hook string, at time.Time) { k.t.Helper(); k.frame(hook, at, nil) }
+
+// frame is a hook at a given time from a daemon that says since when a dialog is open.
+func (k *talk) frame(hook string, at time.Time, dialogSince *int64) {
 	k.t.Helper()
 	state, awaiting := apigen.AgentActivityStateBusy.String(), ptr(false)
 	switch hook {
@@ -172,7 +175,8 @@ func (k *talk) hookAt(hook string, at time.Time) {
 		hook, state, awaiting = "Notification", apigen.AgentActivityStateWaiting.String(), nil
 	}
 	k.svc.Listener().DaemonFrame(k.slot, daemonproto.AgentActivity{CommandID: deref2(k.row(k.id).CommandID), SessionID: ptr("session-1"),
-		State: ptr(state), HookEvent: ptr(hook), At: at.UnixMilli(), AgentID: ptr(k.id), AwaitingInput: awaiting})
+		State: ptr(state), HookEvent: ptr(hook), At: at.UnixMilli(), AgentID: ptr(k.id), AwaitingInput: awaiting,
+		DialogSince: dialogSince})
 	k.idle()
 }
 

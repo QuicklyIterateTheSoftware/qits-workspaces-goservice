@@ -826,7 +826,8 @@ func (s *Service) stampBlockTime(a *store.AgentWorktree) {
 
 // ResolveReleasedBranch records that a release consumed a wrapper branch:
 // its agents whose items are closed are OBSOLETE (qits-3347's API), one that
-// still works once it is done (obsoleteReleasedClosed).
+// still works, or holds another open item, once it is done
+// (obsoleteReleasedClosed).
 func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branch string, target, commit *string) (Resolution, error) {
 	if trimSpace(branch) == "" {
 		return Resolution{}, badRequest("A branch is required to resolve a released branch.")
@@ -836,9 +837,20 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 	var obsolete []*Obsolete
 	var open []string
 	now := s.now()
-	err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repository.RepositoryID,
-			RepositoryProject: repository.RepositoryProject, RepositoryName: repository.RepositoryName, Branch: branch})
+	on := store.ListActiveAgentsByWrapperBranchParams{RepositoryID: repository.RepositoryID,
+		RepositoryProject: repository.RepositoryProject, RepositoryName: repository.RepositoryName, Branch: branch}
+	asked, err := s.q.ListActiveAgentsByWrapperBranch(ctx, on)
+	if err != nil {
+		return Resolution{}, err
+	}
+	held := map[uuid.UUID]heldItems{} // one that is not in it is not known, and stays
+	for _, a := range asked {
+		if isClosed(a.EntityStatus) && !isAdhoc(a) {
+			held[a.ID] = s.heldItemsOf(ctx, a)
+		}
+	}
+	err = s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.ListActiveAgentsByWrapperBranch(ctx, on)
 		if err != nil {
 			return err
 		}
@@ -854,7 +866,13 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 				continue
 			}
 			a.BranchConsumedAt, a.ConsumedVersion, a.ConsumedCommit = &now, version, sha
-			if !isClosed(a.EntityStatus) || (!isDropped(a.EntityStatus) && s.stillWorks(ctx, q, a)) {
+			stays := !held[a.ID].mayEnd()
+			if !stays {
+				if stays, err = claimedSince(ctx, q, a.ID, held[a.ID]); err != nil {
+					return err
+				}
+			}
+			if stays || !isClosed(a.EntityStatus) || (!isDropped(a.EntityStatus) && s.stillWorks(ctx, q, a)) {
 				open = append(open, a.ID.String())
 			} else {
 				a.State, a.ObsoleteAt = apigen.AgentStateObsolete.String(), &now
@@ -877,7 +895,7 @@ func (s *Service) ResolveReleasedBranch(ctx context.Context, repositoryID, branc
 		s.announce(ctx, EventObsolete, now, e.repository, e.item, e)
 	}
 	if len(open) > 0 {
-		s.log().Info("a release consumed a branch: its agents stay active, their items are open or they still work", "branch", branch, "agents", open)
+		s.log().Info("a release consumed a branch: its agents stay active, an item of theirs is open or they still work", "branch", branch, "agents", open)
 	}
 	if len(marked) > 0 || len(open) > 0 {
 		s.Kick()
