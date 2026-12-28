@@ -207,6 +207,56 @@ func TestAChunkHoldingATokenIsStoredMaskedAtItsOwnLength(t *testing.T) {
 	}
 }
 
+// The daemon ships by these answers. The file is the same in qits-workspace-godaemon, which tests its shipper
+// against a host that is held to it (qits-5659).
+func TestTheAnswersADaemonShipsBy(t *testing.T) {
+	raw, err := os.ReadFile("testdata/transcript-host.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		Steps []struct {
+			About, Data, Held string
+			Offset            int64
+			Answer            *int64
+		}
+	}
+	if err := json.Unmarshal(raw, &contract); err != nil || len(contract.Steps) == 0 {
+		t.Fatal(err)
+	}
+	db := testkit.Database(t)
+	st, err := transcripthost.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	in := transcripthost.NewIngest(transcripthost.Ingest{Queries: store.New(db), Store: st,
+		Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	row := slot(t, db)
+	a := agent(t, db, row, "")
+	for _, step := range contract.Steps {
+		log.Reset()
+		frame, err := daemonproto.Encode(chunk(a.String(), "", "main", step.Offset, step.Data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := daemonproto.Decode(frame)
+		if err != nil {
+			t.Fatalf("%s: %v", step.About, err)
+		}
+		got := in.Accept(t.Context(), row, m.(daemonproto.TranscriptChunk))
+		if (got == nil) != (step.Answer == nil) || got != nil && got.Size != *step.Answer {
+			t.Errorf("%s: answered %+v", step.About, got)
+		}
+		if h := held(t, st, a, session+".jsonl"); h != step.Held {
+			t.Errorf("%s: held %q", step.About, h)
+		}
+		if logged := strings.Contains(log.String(), "does not start where the store ends"); logged != (got != nil && step.Data != "") {
+			t.Errorf("%s: logged %q", step.About, log.String())
+		}
+	}
+}
+
 func resyncIs(m daemonproto.Message, want daemonproto.TranscriptResync) bool {
 	r, ok := m.(daemonproto.TranscriptResync)
 	return ok && daemonproto.V(r.SessionID) == daemonproto.V(want.SessionID) && daemonproto.V(r.File) == daemonproto.V(want.File) &&
