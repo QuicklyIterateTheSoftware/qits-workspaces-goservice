@@ -866,6 +866,7 @@ a machine with Docker, and an agent has neither.
     (`internal/lifecycle/agytermstoggle.go`, default off): each start then says `agyTermsAccepted`, and the daemon writes the answer.
     Only the owner switches it on; it is a setting and stays. The **data use** is not in it: Antigravity keeps that in the Google
     account, and the owner sets it there once (`/settings` in Antigravity, `Enable Telemetry`).
+    Switching the toggle off later takes nothing back on the nodes that already have the answer: Antigravity goes on without asking there.
 
     ```bash
     qits toggles show workspaces-agy-terms-accepted -o json | jq .version     # the version to send
