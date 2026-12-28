@@ -18,16 +18,18 @@ update agent_worktree set
   branch_consumed_at = $1,
   consumed_version = $2::text,
   consumed_commit = $3::text,
-  state = case when upper(coalesce(entity_status, '')) = 'DROPPED'
-                 or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any($4::uuid[]))
+  state = case when id = any($4::uuid[])
+                 and (upper(coalesce(entity_status, '')) = 'DROPPED'
+                      or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any($5::uuid[])))
                then 'OBSOLETE' else state end,
-  obsolete_at = case when upper(coalesce(entity_status, '')) = 'DROPPED'
-                       or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any($4::uuid[]))
+  obsolete_at = case when id = any($4::uuid[])
+                       and (upper(coalesce(entity_status, '')) = 'DROPPED'
+                            or (upper(coalesce(entity_status, '')) in ('VERIFIED', 'DONE') and not id = any($5::uuid[])))
                      then $1 else obsolete_at end
-where (repository_id = nullif($5::text, '')
-       or (repository_project = $6::text and repository_name = $7::text
-           and ($5::text = '' or repository_id is null)))
-  and wrapper_branch = $8::text and state = 'ACTIVE'
+where (repository_id = nullif($6::text, '')
+       or (repository_project = $7::text and repository_name = $8::text
+           and ($6::text = '' or repository_id is null)))
+  and wrapper_branch = $9::text and state = 'ACTIVE'
 returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id
 `
 
@@ -35,6 +37,7 @@ type ConsumeWrapperBranchParams struct {
 	At                *time.Time
 	Version           *string
 	CommitSha         *string
+	MayEnd            []uuid.UUID
 	StillWorking      []uuid.UUID
 	RepositoryID      string
 	RepositoryProject string
@@ -46,6 +49,7 @@ type ConsumeWrapperBranchParams struct {
 // resolveReleasedBranch of the Java service (qits-3347).
 // A release consumed this wrapper branch: every ACTIVE agent on it records the release, and one
 // whose item is already closed (VERIFIED, DONE or DROPPED, any case) becomes OBSOLETE (qits-1605).
+// Only one of may_end does: the others hold an open item, or were not asked for it (qits-5577).
 // One of still_working does only when its item is DROPPED (qits-4820).
 // One statement, so the read and the write cannot race another writer.
 func (q *Queries) ConsumeWrapperBranch(ctx context.Context, arg ConsumeWrapperBranchParams) ([]AgentWorktree, error) {
@@ -53,6 +57,7 @@ func (q *Queries) ConsumeWrapperBranch(ctx context.Context, arg ConsumeWrapperBr
 		arg.At,
 		arg.Version,
 		arg.CommitSha,
+		arg.MayEnd,
 		arg.StillWorking,
 		arg.RepositoryID,
 		arg.RepositoryProject,

@@ -733,6 +733,50 @@ func TestAReleasedBranchKeepsAnAgentThatStillWorksActive(t *testing.T) {
 	}
 }
 
+// An agent that holds an open item stays ACTIVE with the release recorded, whatever its own item is; one that
+// holds none does not (qits-5577).
+func TestAReleasedBranchKeepsAnAgentThatHoldsAnOpenItemActive(t *testing.T) {
+	for _, status := range []string{"VERIFIED", "DONE", "dropped"} {
+		for name, holds := range map[string]bool{"holds one": true, "holds none": false} {
+			t.Run(status+", "+name, func(t *testing.T) {
+				f := start(t)
+				f.server.HoldsOpenItem = func(context.Context, store.AgentWorktree) bool { return holds }
+				id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), status)
+				want, marked := apigen.AgentStateActive.String(), 0
+				if !holds {
+					want, marked = apigen.AgentStateObsolete.String(), 1
+				}
+				code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")
+				if code != 200 || body["resolved"] != true || len(body["agentIds"].([]any)) != marked || len(f.bus.Snapshot()) != marked {
+					t.Fatalf("%d %v, events %+v", code, body, f.bus.Snapshot())
+				}
+				a, _ := store.New(f.pool).GetAgent(context.Background(), id)
+				if a.State != want || (a.ObsoleteAt != nil) != (marked == 1) || a.BranchConsumedAt == nil || f.kicks.Load() != 1 {
+					t.Fatalf("agent %+v", a)
+				}
+			})
+		}
+	}
+}
+
+// Its item closes while the release is recorded: nobody was asked what it holds, so the next pass marks it.
+func TestAnItemThatClosesDuringTheResolutionDoesNotEndItsAgent(t *testing.T) {
+	f := start(t)
+	id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), "IMPLEMENTING")
+	f.server.StillWorks = func(ctx context.Context, a store.AgentWorktree) bool {
+		if _, err := f.pool.Exec(ctx, "update agent_worktree set entity_status = 'DROPPED' where id = $1", a.ID); err != nil {
+			t.Error(err)
+		}
+		return false
+	}
+	if code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9"); code != 200 || len(body["agentIds"].([]any)) != 0 {
+		t.Fatalf("%d %v", code, body)
+	}
+	if a, _ := store.New(f.pool).GetAgent(context.Background(), id); a.State != apigen.AgentStateActive.String() || a.BranchConsumedAt == nil {
+		t.Fatalf("agent %+v", a)
+	}
+}
+
 func TestABranchWithNoAgentAnswersFalseAndTearsNothingDown(t *testing.T) {
 	f := start(t)
 	code, body := f.resolve(t, f.admin, "feature")
