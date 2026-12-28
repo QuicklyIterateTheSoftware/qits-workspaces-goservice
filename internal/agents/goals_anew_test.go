@@ -3,7 +3,6 @@ package agents_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -38,41 +37,36 @@ func (g *goals) waitsFor(qid string) {
 	}
 }
 
-const (
-	goesOn  = "a running or one fresh subagent goes on from the item's thread"
-	memory  = "Start only as many at a time as memory allows; naming the order is enough"
-	verify4 = "qits-4 (verify, not by its implementer)"
-)
+const gone = "Your subagents from before the relaunch are gone."
 
-// What ran in the harness before has nobody any more, so the first goal of a new one names it (qits-5509).
-func TestANewHarnessIsToldOfRunningPhases(t *testing.T) {
+// What ran in the harness before has nobody any more, so the first goal of a new one says so (qits-5509).
+func TestANewHarnessIsToldOfEverything(t *testing.T) {
 	g := newGoals(t)
-	blocked, reserved, condition := item("qits-5", "IMPLEMENTING"), item("qits-6", "VERIFYING"), item("qits-7", "IMPLEMENTING")
+	blocked, needy := item("qits-5", "IMPLEMENTING"), item("qits-9", "IMPLEMENTING")
 	blocked.Blocked, blocked.BlockSource = ptr(true), ptr("EXPLICIT")
-	reserved.Tags, condition.Tags = []string{"RESERVED_FOR_HUMAN"}, []string{"CONDITION"}
-	needy := item("qits-9", "IMPLEMENTING")
 	needy.Needs = []agents.Need{{QualifiedID: ptr("qits-90"), Status: "VERIFIED"}}
-	all := []agents.WorkItem{item("qits-1", "READY_FOR_DEV"), item("qits-3", "IMPLEMENTING"), item("qits-4", "VERIFYING"),
-		blocked, reserved, condition, item("qits-8", "VERIFYING"), needy, item("qits-10", "VERIFIED")}
-	g.holds(all...)
+	g.holds(item("qits-1", "READY_FOR_DEV"), item("qits-3", "IMPLEMENTING"), item("qits-4", "VERIFYING"), blocked, item("qits-8", "VERIFYING"), needy)
 	g.waitsFor("qits-8")
 	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-	g.want(1, "qits-1 (implement)", "!qits-3", "!qits-4", "!qits-9", "!"+goesOn)
+	g.want(1, "IMPLEMENTED or later: qits-1, qits-3. VERIFIED or later: qits-4. Or", "!qits-5", "!qits-8", "!qits-9", "!"+gone)
+	g.dueNow()
+	g.want(1)
 
 	g.anew()
 	g.passes()
-	text := g.want(2, "finished or not: qits-1 (implement).", "item's thread: qits-3 (implement), "+verify4+".", goesOn, memory,
-		"independent of it: qits-9 (go on to implement; needs qits-90 at VERIFIED).",
-		"!qits-5", "!qits-6", "!qits-7", "!qits-8", "!qits-10")
+	text := g.want(2, "IMPLEMENTED or later: qits-1, qits-3. VERIFIED or later: qits-4. Or", gone, "!qits-5", "!qits-8", "!qits-9")
 	if strings.ContainsAny(text, "\n<>") {
 		t.Fatalf("not one plain line: %q", text)
 	}
+	g.dueNow()
+	if n := strings.Count(strings.Join(g.h.said(), "\n"), "qits-9 (needs qits-90 at VERIFIED)"); n != 2 {
+		t.Fatalf("the need is named %d times: %q", n, g.h.said())
+	}
 
-	// Later goals of the same harness name none that runs, whatever happens on it.
-	g.changes("qits-3")
-	g.holds(append(all, item("qits-11", "READY_FOR_DEV"), item("qits-12", "IMPLEMENTING"))...)
-	g.hears(g.moved("qits-3", "IMPLEMENTING"), g.moved("qits-12", "IMPLEMENTING"), g.moved("qits-11", "READY_FOR_DEV"))
-	g.want(3, "qits-11 (implement), qits-1 (implement)", "!qits-3", "!qits-4", "!qits-9", "!qits-12", "!"+goesOn, "!"+memory)
+	// Later goals of the same harness do not say it again.
+	g.holds(append(g.held, item("qits-11", "READY_FOR_DEV"))...)
+	g.hears(g.moved("qits-11", "READY_FOR_DEV"))
+	g.want(3, "qits-11", "!"+gone)
 }
 
 // Whatever comes between the launch and the goal, the new harness hears once what ran.
@@ -123,11 +117,11 @@ func TestWhatRanIsNotForgottenBeforeTheGoal(t *testing.T) {
 			g := newGoalsOf(t, true, false)
 			g.holds(running...)
 			g.hears(g.moved("qits-3", "IMPLEMENTING"))
-			g.want(0)
+			g.want(1)
 			g.anew()
 			between(g)
 			all := g.goals()
-			if said := strings.Join(g.h.said(), "\n"); strings.Count(said, "qits-3 (implement), "+verify4) != 1 {
+			if said := strings.Join(g.h.said(), "\n"); strings.Count(said, "IMPLEMENTED or later: qits-3. VERIFIED or later: qits-4. Or") != 2 || strings.Count(said, gone) != 1 {
 				t.Fatalf("said %q of %q", said, all)
 			}
 			g.hears(g.moved("qits-3", "IMPLEMENTING"))
@@ -150,9 +144,9 @@ func TestAGoalOnItsWayDoesNotEndTheNewStart(t *testing.T) {
 	})
 	g.pass()
 	g.h.set(func(h *harness) { h.fail = nil })
-	g.want(1, "qits-1 (implement)", "!qits-3")
+	g.want(1, "qits-1, qits-3.", "!"+gone)
 	g.passes()
-	g.want(2, "qits-3 (implement)", goesOn)
+	g.want(2, "qits-1, qits-3.", gone)
 	g.passes()
 	g.want(2)
 }
@@ -177,7 +171,7 @@ func TestTheBrakeForgetsWhatTheHarnessBeforeWasSent(t *testing.T) {
 	g.holds(item("qits-1", "READY_FOR_DEV"))
 	g.dueNow()
 	g.want2(3, 2)
-	if last := g.goals()[2]; !strings.Contains(last, "qits-1 (implement)") || strings.Contains(last, "qits-2") {
+	if last := g.goals()[2]; !strings.Contains(last, "IMPLEMENTED or later: qits-1.") || strings.Contains(last, "qits-2") {
 		t.Fatal(last)
 	}
 }
@@ -195,7 +189,7 @@ func TestAnItemThatMovesOnBeforeTheGoal(t *testing.T) {
 	g.want(0)
 	g.on("Stop")
 	g.passes()
-	g.want(1, "finished or not: qits-3 (verify", "item's thread: qits-5 (implement).", "!qits-4")
+	g.want(1, "IMPLEMENTED or later: qits-5. VERIFIED or later: qits-3. Or", gone, "!qits-4")
 }
 
 // A start that resumes the session, and one whose answer was lost, launched a new harness too.
@@ -215,7 +209,7 @@ func TestAStartThatLaunchesIsANewHarness(t *testing.T) {
 			g := newGoalsOf(t, true, false)
 			g.holds(item("qits-3", "IMPLEMENTING"))
 			g.hears(g.moved("qits-3", "IMPLEMENTING"))
-			g.want(0)
+			g.want(1)
 			g.setAgent(g.id, func(a *store.AgentWorktree) {
 				if a.CommandID = ptr("cmd-old"); !c.recorded {
 					a.StartedAt = nil
@@ -236,47 +230,14 @@ func TestAStartThatLaunchesIsANewHarness(t *testing.T) {
 			g.passes()
 			g.turn()
 			g.passes()
-			if g.want(c.goals); n != len(c.answers) {
+			if g.want(1 + c.goals); n != len(c.answers) {
 				t.Fatalf("%d starts", n)
 			}
 			if c.goals > 0 {
-				g.want(1, "qits-3 (implement)", goesOn)
+				g.want(2, "IMPLEMENTED or later: qits-3.", gone)
 			}
 		})
 	}
-}
-
-// Many running items stay below the length a harness takes: each is named once, over several goals.
-func TestManyRunningItemsAreAllNamed(t *testing.T) {
-	g := newGoals(t)
-	var many []agents.WorkItem
-	for i := range 90 {
-		w := item(fmt.Sprintf("qits-%d", 5000+i), []string{"IMPLEMENTING", "VERIFYING", "READY_FOR_DEV"}[i%3])
-		if i%9 == 0 {
-			w.Needs = []agents.Need{{Title: strings.Repeat("x", 200), Status: "LIVE"}}
-		}
-		many = append(many, w)
-	}
-	g.holds(many...)
-	g.anew()
-	g.passes()
-	for range 6 {
-		g.dueNow()
-	}
-	named := strings.Join(g.goals(), "\n")
-	for i, w := range many {
-		if n := strings.Count(named, w.QualifiedID+" ("); n != 1 && (i%3 != 2 || n == 0) {
-			t.Fatalf("%s is named %d times", w.QualifiedID, n)
-		}
-	}
-	for _, text := range g.goals() {
-		if len(text) > 3500 {
-			t.Fatalf("%d characters", len(text))
-		}
-	}
-	n := len(g.goals())
-	g.hears(g.moved("qits-5000", "IMPLEMENTING"))
-	g.want(n)
 }
 
 // A person who looks after the start sees that a goal is due, and since when.
@@ -312,7 +273,7 @@ func TestTheViewSaysThatAGoalIsDue(t *testing.T) {
 	}
 	g.on("Stop")
 	g.passes()
-	g.want(1, "qits-3 (implement)")
+	g.want(1, "qits-3")
 	if v := view(); v.GoalDueSince != nil {
 		t.Fatalf("it was sent: %v", v.GoalDueSince)
 	}

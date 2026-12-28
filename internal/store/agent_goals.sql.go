@@ -22,7 +22,8 @@ with holder as materialized (
 update agent_goal g set due_at = greatest(g.due_at, $1::timestamptz),
   due_since = case when g.due_at is null then $1::timestamptz else coalesce(g.due_since, g.due_at) end,
   told = (g.told::jsonb - $2::text)::text,
-  said_told = (g.said_told::jsonb - $2::text)::text
+  said_told = (g.said_told::jsonb - $2::text)::text,
+  sent = case when g.said_id is null then null else g.sent end
 from holder where g.agent_id = holder.id
 `
 
@@ -33,7 +34,8 @@ type AgentGoalAfterWaitParams struct {
 	Subject     *string
 }
 
-// A wait on the item has ended, so the item counts as not told of. The agent is locked first, as everywhere.
+// A wait on the item has ended, so the item counts as not told of, and the same goal may be sent again. A wait
+// without an item held back all of them. The agent is locked first, as everywhere.
 func (q *Queries) AgentGoalAfterWait(ctx context.Context, arg AgentGoalAfterWaitParams) error {
 	_, err := q.db.Exec(ctx, agentGoalAfterWait,
 		arg.At,
@@ -64,13 +66,12 @@ func (q *Queries) AgentGoalAnew(ctx context.Context, arg AgentGoalAnewParams) er
 	return err
 }
 
-const agentGoalDue = `-- name: AgentGoalDue :one
+const agentGoalDue = `-- name: AgentGoalDue :exec
 with holder as materialized (select id from agent_worktree where id = $3 for key share)
 insert into agent_goal (agent_id, due_at, due_since)
 select id, $1::timestamptz, $2::timestamptz from holder
 on conflict (agent_id) do update set due_at = excluded.due_at,
   due_since = case when agent_goal.due_at is null then excluded.due_since else coalesce(agent_goal.due_since, agent_goal.due_at) end
-returning agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since
 `
 
 type AgentGoalDueParams struct {
@@ -80,22 +81,9 @@ type AgentGoalDueParams struct {
 }
 
 // The agent is locked first, as everywhere: the row refers to it.
-func (q *Queries) AgentGoalDue(ctx context.Context, arg AgentGoalDueParams) (AgentGoal, error) {
-	row := q.db.QueryRow(ctx, agentGoalDue, arg.DueAt, arg.Since, arg.AgentID)
-	var i AgentGoal
-	err := row.Scan(
-		&i.AgentID,
-		&i.DueAt,
-		&i.Told,
-		&i.SaidID,
-		&i.SaidTold,
-		&i.Sent,
-		&i.SentBefore,
-		&i.Anew,
-		&i.AnewSaid,
-		&i.DueSince,
-	)
-	return i, err
+func (q *Queries) AgentGoalDue(ctx context.Context, arg AgentGoalDueParams) error {
+	_, err := q.db.Exec(ctx, agentGoalDue, arg.DueAt, arg.Since, arg.AgentID)
+	return err
 }
 
 const agentGoalFirst = `-- name: AgentGoalFirst :exec
@@ -137,6 +125,35 @@ func (q *Queries) DropAgentGoal(ctx context.Context, arg DropAgentGoalParams) (i
 	return result.RowsAffected(), nil
 }
 
+const endAgentGoal = `-- name: EndAgentGoal :execrows
+update agent_goal set active = null, told = $1, sent = null, sent_before = null,
+  due_at = greatest(due_at, $2::timestamptz), due_since = case when due_at is null then $2::timestamptz else coalesce(due_since, due_at) end
+where agent_id = $3 and active = $4::text and told = $5 and said_id is null
+`
+
+type EndAgentGoalParams struct {
+	Told    string
+	At      time.Time
+	AgentID uuid.UUID
+	Active  *string
+	Was     string
+}
+
+// The active goal is cleared, or cannot be. What can go on is named in the next one, whatever the last one named.
+func (q *Queries) EndAgentGoal(ctx context.Context, arg EndAgentGoalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endAgentGoal,
+		arg.Told,
+		arg.At,
+		arg.AgentID,
+		arg.Active,
+		arg.Was,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const isAgentGoal = `-- name: IsAgentGoal :one
 select exists (select 1 from agent_goal where agent_id = $1 and said_id = $2)
 `
@@ -151,6 +168,42 @@ func (q *Queries) IsAgentGoal(ctx context.Context, arg IsAgentGoalParams) (bool,
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listActiveAgentGoals = `-- name: ListActiveAgentGoals :many
+select agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since, active from agent_goal where active is not null and said_id is null order by agent_id
+`
+
+func (q *Queries) ListActiveAgentGoals(ctx context.Context) ([]AgentGoal, error) {
+	rows, err := q.db.Query(ctx, listActiveAgentGoals)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentGoal
+	for rows.Next() {
+		var i AgentGoal
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.DueAt,
+			&i.Told,
+			&i.SaidID,
+			&i.SaidTold,
+			&i.Sent,
+			&i.SentBefore,
+			&i.Anew,
+			&i.AnewSaid,
+			&i.DueSince,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAgentGoalsDue = `-- name: ListAgentGoalsDue :many
@@ -185,7 +238,7 @@ func (q *Queries) ListAgentGoalsDue(ctx context.Context, agentIds []uuid.UUID) (
 }
 
 const listDueAgentGoals = `-- name: ListDueAgentGoals :many
-select agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since from agent_goal g where g.due_at <= $1::timestamptz
+select agent_id, due_at, told, said_id, said_told, sent, sent_before, anew, anew_said, due_since, active from agent_goal g where g.due_at <= $1::timestamptz
   and not exists (select 1 from worker w where w.agent_id = g.agent_id and w.ending_at is not null)
 order by g.due_at, g.agent_id
 `
@@ -211,6 +264,7 @@ func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]Agent
 			&i.Anew,
 			&i.AnewSaid,
 			&i.DueSince,
+			&i.Active,
 		); err != nil {
 			return nil, err
 		}
@@ -223,8 +277,8 @@ func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]Agent
 }
 
 const listItemsAgentWaitsOn = `-- name: ListItemsAgentWaitsOn :many
-select distinct work_qualified_id::text from agent_wait
-where state = 'OPEN' and work_qualified_id is not null
+select distinct coalesce(work_qualified_id, '')::text from agent_wait
+where state = 'OPEN'
   and (agent_id = $1::uuid or project_agent_subject = $2::text)
 `
 
@@ -234,7 +288,7 @@ type ListItemsAgentWaitsOnParams struct {
 }
 
 // The items that the agent has an OPEN wait for, whether it holds the wait as an agent or, as a standing
-// agent does, by its credential's subject.
+// agent does, by its credential's subject. ” is a wait that names no item.
 func (q *Queries) ListItemsAgentWaitsOn(ctx context.Context, arg ListItemsAgentWaitsOnParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listItemsAgentWaitsOn, arg.AgentID, arg.Subject)
 	if err != nil {
@@ -243,11 +297,11 @@ func (q *Queries) ListItemsAgentWaitsOn(ctx context.Context, arg ListItemsAgentW
 	defer rows.Close()
 	var items []string
 	for rows.Next() {
-		var work_qualified_id string
-		if err := rows.Scan(&work_qualified_id); err != nil {
+		var column_1 string
+		if err := rows.Scan(&column_1); err != nil {
 			return nil, err
 		}
-		items = append(items, work_qualified_id)
+		items = append(items, column_1)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -272,7 +326,7 @@ func (q *Queries) PutOffAgentGoal(ctx context.Context, arg PutOffAgentGoalParams
 
 const sayAgentGoal = `-- name: SayAgentGoal :execrows
 update agent_goal set due_at = $1, said_id = $2::uuid, said_told = $3, sent_before = sent, sent = $4,
-  anew_said = case when $1::timestamptz is null then $2::uuid end
+  anew_said = $2::uuid
 where agent_id = $5 and due_at = $6
 `
 
@@ -285,8 +339,7 @@ type SayAgentGoalParams struct {
 	DueAt    *time.Time
 }
 
-// SettleAgentGoal with a message to send: told waits until it is taken. next is when another is due, if any: then
-// the message does not name everything, and anew holds on.
+// SettleAgentGoal with a message to send: told waits until it is taken. next is when more is due, if anything.
 func (q *Queries) SayAgentGoal(ctx context.Context, arg SayAgentGoalParams) (int64, error) {
 	result, err := q.db.Exec(ctx, sayAgentGoal,
 		arg.Next,
@@ -300,21 +353,6 @@ func (q *Queries) SayAgentGoal(ctx context.Context, arg SayAgentGoalParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const setAgentGoalTold = `-- name: SetAgentGoalTold :exec
-update agent_goal set told = $1, said_told = $2 where agent_id = $3
-`
-
-type SetAgentGoalToldParams struct {
-	Told     string
-	SaidTold *string
-	AgentID  uuid.UUID
-}
-
-func (q *Queries) SetAgentGoalTold(ctx context.Context, arg SetAgentGoalToldParams) error {
-	_, err := q.db.Exec(ctx, setAgentGoalTold, arg.Told, arg.SaidTold, arg.AgentID)
-	return err
 }
 
 const settleAgentGoal = `-- name: SettleAgentGoal :execrows
@@ -338,10 +376,12 @@ func (q *Queries) SettleAgentGoal(ctx context.Context, arg SettleAgentGoalParams
 }
 
 const takeAgentGoal = `-- name: TakeAgentGoal :many
-update agent_goal set told = coalesce(said_told, told), said_id = null, said_told = null,
-  anew = anew and anew_said is distinct from said_id, due_since = case when due_at is not null then due_since end
-where agent_id = $1 and said_id = $2
-returning coalesce(sent, '')::text
+update agent_goal g set told = coalesce(g.said_told, g.told), said_id = null, said_told = null,
+  active = (select json_build_object('text', a.said_text, 'items', coalesce(g.sent, ''))::text from agent_worktree a
+    where a.id = g.agent_id and a.said_text is not null),
+  anew = g.anew and g.anew_said is distinct from g.said_id, due_since = case when g.due_at is not null then g.due_since end
+where g.agent_id = $1 and g.said_id = $2
+returning coalesce(g.sent, '')::text
 `
 
 type TakeAgentGoalParams struct {
@@ -349,7 +389,7 @@ type TakeAgentGoalParams struct {
 	SaidID  *uuid.UUID
 }
 
-// The agent has taken the message, if it was a goal: one row then, with what it named.
+// The agent has taken the message, if it was a goal: one row then, with what it named. Its row still has the text.
 func (q *Queries) TakeAgentGoal(ctx context.Context, arg TakeAgentGoalParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, takeAgentGoal, arg.AgentID, arg.SaidID)
 	if err != nil {

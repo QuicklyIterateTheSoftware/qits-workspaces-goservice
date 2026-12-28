@@ -71,6 +71,12 @@ func (c DaemonClient) SessionName(ctx context.Context, rowID int64, id uuid.UUID
 	return daemonhost.OutcomeOf(c.s.sessionNameOn(ctx, rowID, id, name))
 }
 
+// ClearGoal ends the goal text that the platform gave the agent: the daemon's word for what became of it, and whether
+// it has ended.
+func (c DaemonClient) ClearGoal(ctx context.Context, rowID int64, id uuid.UUID, text string) (state string, ended bool) {
+	return c.s.clearGoalOn(ctx, rowID, id, text)
+}
+
 // Interrupt sends ESC to the agent's harness.
 func (c DaemonClient) Interrupt(ctx context.Context, rowID int64, id uuid.UUID) (daemonhost.Outcome, string) {
 	return c.s.interruptOn(ctx, rowID, id)

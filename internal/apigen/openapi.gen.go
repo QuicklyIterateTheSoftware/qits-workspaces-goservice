@@ -114,8 +114,8 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -134,8 +134,13 @@ type AgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -198,8 +203,8 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -218,8 +223,13 @@ type AdhocAgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -1824,8 +1834,8 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -1844,8 +1854,13 @@ type RenewedToken struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -2825,6 +2840,10 @@ type ReportedLimit struct {
 	UsedPercent float64 `json:"usedPercent"`
 	// Null when the harness does not say it, as of a limit that nobody uses.
 	ResetsAt *time.Time `json:"resetsAt"`
+	// How long before this report the session first saw this value: an idle session repeats an
+	// old one. It is an age, so that the clocks of two nodes need not agree. The value that was
+	// seen last counts, also a lower one. Without it the higher value counts within one window.
+	AgeSeconds *float64 `json:"ageSeconds"`
 }
 
 // Quotas is the document's schema.
@@ -2845,7 +2864,9 @@ type ProviderQuota struct {
 	// reportedAt where that is null, nothing is known to be used.
 	UsedPercent float64    `json:"usedPercent"`
 	ResetsAt    *time.Time `json:"resetsAt"`
-	ReportedAt  time.Time  `json:"reportedAt"`
+	// When a session first saw the value, or when it was reported where the report did not say
+	// that.
+	ReportedAt time.Time `json:"reportedAt"`
 }
 
 // HarnessQuotaGroup is the document's schema.

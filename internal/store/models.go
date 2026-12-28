@@ -51,6 +51,7 @@ type AgentGoal struct {
 	Anew       bool
 	AnewSaid   *uuid.UUID
 	DueSince   *time.Time
+	Active     *string
 }
 
 type AgentPromptAttachment struct {

@@ -35,7 +35,7 @@ func newGoals(t *testing.T, change ...func(*config.Agents)) *goals {
 // newGoalsOf is newGoals for a standing agent, developer, or with a daemon that knows no message ids.
 func newGoalsOf(t *testing.T, standing, old bool, change ...func(*config.Agents)) *goals {
 	t.Helper()
-	e := newAdhocEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.GoalSettle = 0 }}, change...)...)
+	e := newAdhocEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.GoalSettle, a.GoalQuiet = 0, 0 }}, change...)...)
 	g := &goals{env: e, at: map[string]string{}, h: &harness{old: old, seen: map[string]bool{}}}
 	if standing {
 		e.projects.set(func(f *fakeProjects) {
@@ -184,57 +184,43 @@ func TestAGoalNamesEveryItemThatWaits(t *testing.T) {
 	g.holds(item("qits-1", "REPORTED"), item("qits-2", "READY_FOR_DEV"), item("qits-3", "IMPLEMENTED"), item("qits-4", "IMPLEMENTING"),
 		reserved, condition, blocked, waiting, feature, item("qits-10", "REFINED"), item("qits-11", "VERIFYING"), item("qits-12", "VERIFIED"))
 	g.hears(g.moved("qits-2", "READY_FOR_DEV"), g.moved("qits-3", "IMPLEMENTED"))
-	text := g.want(1, "qits-1 (refine), qits-2 (implement), qits-3 (verify, not by its implementer), qits-8 (implement).",
-		"!qits-4", "!qits-5", "!qits-6", "!qits-7", "!qits-9", "!qits-10", "!qits-11", "!qits-12", "!Need not met")
+	text := g.want(1, "IMPLEMENTED or later: qits-2, qits-4, qits-8. VERIFIED or later: qits-3, qits-11. REFINED or later: qits-1. Or dropped",
+		"Waiting does not count", "the one that verifies did not implement the item.", "!relaunch", "!cancel this goal",
+		"!qits-5", "!qits-6", "!qits-7", "!qits-9", "!qits-10", "!qits-12")
 	if strings.ContainsAny(text, "\n<>") || len(text) > 4000 {
 		t.Fatalf("not one plain line: %q", text)
 	}
 }
 
-func TestAGoalIsSentOncePerState(t *testing.T) {
+func TestAGoalIsSentOncePerTarget(t *testing.T) {
 	g := newGoals(t)
-	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"))
-	ev := g.moved("qits-2", "IMPLEMENTED")
+	g.holds(item("qits-1", "REPORTED"), item("qits-2", "READY_FOR_DEV"))
+	ev := g.moved("qits-2", "READY_FOR_DEV")
 	g.hears(ev)
-	g.want(1, "qits-1 (refine)", "qits-2 (verify")
+	g.want(1, "REFINED or later: qits-1.", "IMPLEMENTED or later: qits-2.")
 
-	// The same event again, one that changes nothing, and a new service.
+	// The same event again, and a phase that only began: the target is the same.
 	g.hears(ev, ev)
-	again := g.moved("qits-1", "REPORTED")
-	past := time.Now().Add(-time.Hour)
-	again.TransitionedAt = &past
-	g.hears(again)
+	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTING"))
+	g.hears(g.moved("qits-2", "IMPLEMENTING"))
 	g.want(1)
 
-	// Another item: what still waits is named again, but refining only once.
-	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"), item("qits-3", "READY_FOR_DEV"))
-	g.hears(g.moved("qits-3", "READY_FOR_DEV"))
-	g.want(2, "!qits-1", "qits-2 (verify", "qits-3 (implement)")
-
-	// Started: they wait for nothing, and the agent gets no turn.
-	g.holds(item("qits-1", "REPORTED"), item("qits-2", "VERIFYING"), item("qits-3", "IMPLEMENTING"))
-	g.hears(g.moved("qits-2", "VERIFYING"), g.moved("qits-3", "IMPLEMENTING"))
+	// After a change of status the goal names the next one, and what is still to be reached beside it.
+	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"))
+	g.hears(g.moved("qits-2", "IMPLEMENTED"))
+	g.want(2, "REFINED or later: qits-1.", "VERIFIED or later: qits-2.", "!IMPLEMENTED")
+	g.holds(item("qits-1", "REFINED"), item("qits-2", "VERIFYING"))
+	g.hears(g.moved("qits-1", "REFINED"), g.moved("qits-2", "VERIFYING"))
 	g.want(2)
 
-	// Back in the same state after another one: that is news.
-	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"), item("qits-3", "IMPLEMENTING"))
-	g.hears(g.moved("qits-2", "IMPLEMENTED"))
-	g.want(3, "qits-2 (verify", "!qits-3")
+	// A verification that sends it back sets another target.
+	g.holds(item("qits-2", "IMPLEMENTING"))
+	g.hears(g.moved("qits-2", "IMPLEMENTING"))
+	g.want(3, "IMPLEMENTED or later: qits-2.", "!qits-1")
 
-	// Both moves between two passes, and the goal would be the last one again: it is not sent.
-	g.changes("qits-2")
-	g.holds(g.held...)
-	g.hears(g.moved("qits-2", "VERIFYING"), g.moved("qits-2", "IMPLEMENTED"))
+	// Both moves between two passes: nothing new.
+	g.hears(g.moved("qits-2", "IMPLEMENTED"), g.moved("qits-2", "IMPLEMENTING"))
 	g.want(3)
-
-	// With another item in it, it is.
-	g.holds(item("qits-1", "REPORTED"), item("qits-2", "IMPLEMENTED"), item("qits-3", "IMPLEMENTED"))
-	g.hears(g.moved("qits-3", "IMPLEMENTED"))
-	g.want(4, "qits-2 (verify", "qits-3 (verify")
-
-	// The event of a move that the last reading had already, dated after it.
-	g.hears(g.moved("qits-2", "IMPLEMENTED"))
-	g.want(4)
 }
 
 // Whatever the daemon says of a message, a goal is sent once: events that bring nothing new give none, and a
@@ -250,7 +236,9 @@ func TestAGoalIsSentOnceByEveryDaemon(t *testing.T) {
 				g.holds(needy, item("qits-2", "IMPLEMENTED"), other)
 				g.hears(g.moved("qits-2", "IMPLEMENTED"))
 				g.turn()
-				g.want(1, "qits-1 (needs qits-7", "qits-2 (verify")
+				g.want(1, "VERIFIED or later: qits-2", "!qits-1")
+				g.dueNow()
+				g.turn()
 
 				for range 4 {
 					g.changes("qits-3")
@@ -259,6 +247,9 @@ func TestAGoalIsSentOnceByEveryDaemon(t *testing.T) {
 					g.turn()
 				}
 				g.want(1)
+				if said := strings.Join(g.h.said(), "\n"); strings.Count(said, "qits-1 (needs qits-7") != 1 {
+					t.Fatalf("the need is not named once: %q", said)
+				}
 				var told string
 				if err := g.db.QueryRow(context.Background(), "select told from agent_goal where agent_id = $1", g.id).Scan(&told); err != nil {
 					t.Fatal(err)
@@ -270,7 +261,7 @@ func TestAGoalIsSentOnceByEveryDaemon(t *testing.T) {
 				g.holds(needy, item("qits-2", "IMPLEMENTED"), other, item("qits-4", "READY_FOR_DEV"))
 				g.hears(g.moved("qits-4", "READY_FOR_DEV"))
 				g.turn()
-				g.want(2, "qits-4 (implement)", "!qits-1")
+				g.want(2, "IMPLEMENTED or later: qits-3, qits-4.", "!qits-1")
 				for range 3 {
 					g.hears(g.moved("qits-3", "IMPLEMENTING"))
 					g.turn()
@@ -329,11 +320,19 @@ func TestAnUnmetNeedIsNamedOnce(t *testing.T) {
 		{Title: "Branch ticket/nodes-32 in nodes/nodes-control-goservice", Status: "LIVE"}}
 	g.holds(w)
 	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-	g.want(1, "qits-1 (needs qits-7 at VERIFIED and Branch ticket/nodes-32 in nodes/nodes-control-goservice)", "you gave it back", "!qits-8", "!(implement)")
+	note := g.lastSaid()
+	if g.want(0); !strings.Contains(note, "qits-1 (needs qits-7 at VERIFIED and Branch ticket/nodes-32 in nodes/nodes-control-goservice)") ||
+		!strings.Contains(note, "or give the item back") || strings.Contains(note, "qits-8") {
+		t.Fatal(note)
+	}
 
 	g.holds(w, item("qits-2", "IMPLEMENTED"))
 	g.hears(g.moved("qits-2", "IMPLEMENTED"))
-	g.want(2, "qits-2 (verify", "!qits-1")
+	g.want(1, "qits-2", "!qits-1")
+	g.dueNow()
+	if n := len(g.h.said()); n != 2 {
+		t.Fatalf("said %q", g.h.said())
+	}
 
 	// The needed item moves, and its event names whoever needs it.
 	w.Needs = nil
@@ -341,7 +340,7 @@ func TestAnUnmetNeedIsNamedOnce(t *testing.T) {
 	ev := g.moved("qits-7", "VERIFIED")
 	ev.Entities[0].NeededByQualifiedIDs = []string{"qits-1"}
 	g.hears(ev)
-	g.want(3, "qits-1 (implement)", "!not met")
+	g.want(2, "IMPLEMENTED or later: qits-1.", "VERIFIED or later: qits-2.")
 }
 
 // A notice and a goal are messages of their own, in either order, and a working agent gets no goal.
@@ -381,7 +380,7 @@ func TestAGoalGoesOutAlone(t *testing.T) {
 	g.h.set(func(h *harness) { h.state = "" })
 	g.pass()
 	g.pass()
-	second := g.want(2, "!after")
+	second := g.want(2)
 	if said := g.h.said(); !slices.Equal(said, []string{"before", text, second, "after"}) || g.row(g.id).PendingText != nil {
 		t.Fatalf("said %q", said)
 	}
@@ -401,7 +400,7 @@ func TestAnAssignedItemIsInTheGoal(t *testing.T) {
 	}
 	g.pass()
 	g.pass()
-	g.want(1, "qits-1 (implement)")
+	g.want(1, "IMPLEMENTED or later: qits-1.")
 }
 
 // The dispatch tells its agent the phases, and the desk and the UI builder hold no items: none gets a goal,
@@ -449,47 +448,56 @@ func TestAGoalWaitsForTheBurstAndForTheItems(t *testing.T) {
 	}
 }
 
-// Many items stay below the length a harness takes, and none is taken as told that is not named.
+// Many items stay below the length a harness takes, and the news comes first, whatever its number.
 func TestAGoalOfManyItems(t *testing.T) {
 	g := newGoals(t)
 	var many []agents.WorkItem
-	for i := range 120 {
+	for i := range 400 {
 		many = append(many, item(fmt.Sprintf("qits-%d", 5000+i), "IMPLEMENTED"))
 	}
 	g.holds(many...)
 	g.hears(g.moved("qits-5000", "IMPLEMENTED"))
-	if text := g.want(1, "qits-5000", "!qits-5119", "More items: `qits work list"); len(text) > 4000 {
+	if text := g.want(1, "qits-5000", "!qits-5399", "There are more items in that list"); len(text) > 3500 {
 		t.Fatalf("%d characters", len(text))
 	}
-
-	// Those that did not fit are named next, without another event.
-	for i, has := range []string{"finished or not: qits-5050 (", "qits-5119 ("} {
-		if due, _ := g.q.ListDueAgentGoals(context.Background(), time.Now().Add(time.Minute)); len(due) != 1 {
-			t.Fatalf("%+v", due)
-		}
-		g.dueNow()
-		g.want(i+2, has)
-	}
-	g.pass()
-
-	// The news comes first, whatever its number.
-	var text string
-	n := len(g.goals())
+	g.dueNow()
+	g.want(1)
 	g.holds(append(many, item("qits-9999", "READY_FOR_DEV"))...)
 	g.hears(g.moved("qits-9999", "READY_FOR_DEV"))
-	if text = g.want(n+1, "finished or not: qits-9999 (implement), "); len(text) > 4000 {
-		t.Fatalf("%d characters", len(text))
+	g.want(2, "IMPLEMENTED or later: qits-9999. VERIFIED or later: qits-5000,")
+}
+
+// 15 items take about 600 characters.
+func TestAGoalOfFifteenItems(t *testing.T) {
+	g := newGoals(t)
+	var items []agents.WorkItem
+	for i := range 15 {
+		items = append(items, item(fmt.Sprintf("qits-%d", 5700+i), []string{"IMPLEMENTING", "IMPLEMENTED", "REPORTED"}[i%3]))
+	}
+	g.holds(items...)
+	g.hears(g.moved("qits-5700", "IMPLEMENTING"))
+	if text := g.want(1, "!more items"); len(text) > 650 {
+		t.Fatalf("%d characters: %s", len(text), text)
 	}
 }
 
-// The harness checks the goal only once no subagent runs, when the phase is often over: what was started then still
-// counts, and no line is asked for that the last answer lacks. worker-1 was stopped four times for that.
-func TestAGoalIsMetByWhatWasStartedHoweverLongAgo(t *testing.T) {
+// Antigravity's agent alone can end a goal.
+func TestOnlyAntigravityIsToldToCancel(t *testing.T) {
 	g := newGoals(t)
-	g.holds(item("qits-1", "REPORTED"))
-	g.hears(g.moved("qits-1", "REPORTED"))
-	g.want(1, "qits-1 (refine)", "one fresh subagent in this session, finished or not",
-		"gave it back, set a need, or said what it waits for", "!End with", "!one line")
+	g.setAgent(g.id, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
+	g.holds(item("qits-1", "IMPLEMENTING"))
+	g.hears(g.moved("qits-1", "IMPLEMENTING"))
+	g.want(1, "IMPLEMENTED or later: qits-1.", "When all that is left waits, cancel this goal, do not complete it.")
+}
+
+// lastSaid is the last text that was typed.
+func (g *goals) lastSaid() string {
+	g.t.Helper()
+	said := g.h.said()
+	if len(said) == 0 {
+		g.t.Fatal("nothing was said")
+	}
+	return said[len(said)-1]
 }
 
 // An item that the agent has declared a wait for is not named. When the wait ends, it is.
@@ -508,7 +516,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 			}
 			g.holds(item("qits-1", "READY_FOR_DEV"))
 			g.hears(g.moved("qits-1", "READY_FOR_DEV"))
-			g.want(1, "qits-1 (implement)", "finished or not")
+			g.want(1, "IMPLEMENTED or later: qits-1.")
 			if _, err := g.q.InsertWait(ctx, p); err != nil {
 				t.Fatal(err)
 			}
@@ -519,7 +527,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 			g.want(1) // it only waits
 			g.holds(item("qits-1", "READY_FOR_DEV"), item("qits-2", "IMPLEMENTED"))
 			g.hears(g.moved("qits-2", "IMPLEMENTED"))
-			g.want(2, "qits-2 (verify", "!qits-1")
+			g.want(2, "VERIFIED or later: qits-2.", "!qits-1")
 
 			if _, err := g.db.Exec(ctx, "update agent_wait set state = 'CANCELLED', closed_at = now() where id = $1", p.ID); err != nil {
 				t.Fatal(err)
@@ -530,7 +538,7 @@ func TestAnItemThatIsWaitedForIsInNoGoal(t *testing.T) {
 			}
 			g.pass()
 			g.pass()
-			g.want(3, "qits-1 (implement)")
+			g.want(3, "IMPLEMENTED or later: qits-1.", "VERIFIED or later: qits-2.")
 		})
 	}
 }
@@ -561,7 +569,7 @@ func TestADroppedGoalIsBuiltAnew(t *testing.T) {
 	g.h.set(func(h *harness) { h.state = "" })
 	g.dueNow()
 	all := g.goals()
-	if said := g.h.said(); len(all) != 2 || !slices.Equal(said, all[1:]) || strings.Contains(said[0], "qits-1 (") {
+	if said := g.h.said(); len(all) != 2 || !slices.Equal(said, all[1:]) || strings.Contains(said[0], "qits-1.") {
 		t.Fatalf("typed %q of %q", said, all)
 	}
 	g.hears(g.moved("qits-1", "READY_FOR_DEV"))
@@ -583,7 +591,7 @@ func TestANewHarnessIsToldAgain(t *testing.T) {
 	g.notice("b", true)
 	g.pass()
 	g.pass()
-	g.want(2, "qits-1 (implement)")
+	g.want(2, "IMPLEMENTED or later: qits-1.", "Your subagents from before the relaunch are gone.")
 }
 
 // notice says text to the agent, for which its daemon launches the harness anew if restarted.
@@ -621,7 +629,7 @@ func TestAClaimThatIsFoundMakesTheGoalDue(t *testing.T) {
 	g.svc.ReconcileStandingAgents(context.Background())
 	g.pass()
 	g.pass()
-	g.want(1, "qits-1 (implement)")
+	g.want(1, "IMPLEMENTED or later: qits-1.")
 }
 
 // Items that waited before there were goals have no event: the reconciliation names them, once.
@@ -652,7 +660,7 @@ func TestAHolderWithoutAGoalGetsItsFirst(t *testing.T) {
 			for range 4 {
 				reconcile()
 			}
-			g.want(1, "qits-1 (verify")
+			g.want(1, "VERIFIED or later: qits-1.")
 		})
 	}
 }

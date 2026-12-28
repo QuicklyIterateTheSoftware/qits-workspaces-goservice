@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -17,7 +18,7 @@ import (
 )
 
 // The session name of an ad-hoc agent (qits-5063) or a worker (qits-5619): what its session is called says how
-// much of its assigned work is done, or for an ad-hoc agent which item is the last one open.
+// much of its assigned work is done, and for an ad-hoc agent also which item is the last one open.
 //
 // An event only marks the agent. The scheduler pass reads the work from qits-projects, keeps the name
 // on the row and tells the agent's daemon, which keeps nothing over its own restart: again on every
@@ -45,10 +46,11 @@ func doneWork(status string) bool {
 // namedForWork: the agent's session name says how much of its work is done (ListAgentsNamedForWork).
 func namedForWork(a store.AgentWorktree) bool { return isAdhoc(a) || isWorker(a) }
 
-// workerSessionName always begins with the counter, so that the workers can be compared at a glance.
-func workerSessionName(worker string, items []WorkItem) string {
+// counted is name behind how many of items are done, <done>/<all>, so that the agents can be compared at a
+// glance; name alone without items. A worker's session is called so, also with one item left.
+func counted(items []WorkItem, name string) string {
 	if len(items) == 0 {
-		return worker
+		return name
 	}
 	done := 0
 	for _, i := range items {
@@ -56,8 +58,11 @@ func workerSessionName(worker string, items []WorkItem) string {
 			done++
 		}
 	}
-	return fmt.Sprintf("%d/%d %s", done, len(items), worker)
+	return fmt.Sprintf("%d/%d %s", done, len(items), name)
 }
+
+// counterOf is the counter a session name begins with; the names from before qits-5785 have none there.
+var counterOf = regexp.MustCompile(`^\d+/\d+ `)
 
 // sessionName is what the session of the ad-hoc agent is called: items are all the items it holds, and last is
 // the name it had, "" when that is not known.
@@ -68,21 +73,22 @@ func sessionName(agent string, items []WorkItem, last string) string {
 			open = append(open, i)
 		}
 	}
+	name := agent
 	switch {
-	case len(items) == 0:
-		return agent
 	case len(open) == 1:
-		return itemName(agent, open[0])
+		name = itemName(agent, open[0])
 	case len(open) == 0 && len(items) == 1:
-		return itemName(agent, items[0])
+		name = itemName(agent, items[0])
 	case len(open) == 0: // the last open one still names it
+		last = counterOf.ReplaceAllString(last, "")
 		for _, i := range items {
 			if i.QualifiedID != "" && strings.HasPrefix(last+" ", i.QualifiedID+" ") {
-				return itemName(agent, i)
+				name = itemName(agent, i)
+				break
 			}
 		}
 	}
-	return fmt.Sprintf("%s %d/%d", agent, len(items)-len(open), len(items))
+	return counted(items, name)
 }
 
 func itemName(agent string, i WorkItem) string {
@@ -172,7 +178,7 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 	}
 	name := sessionName(agent, held, deref(a.SessionName))
 	if isWorker(a) {
-		name = workerSessionName(agent, held)
+		name = counted(held, agent)
 	}
 	if a.SessionName == nil || *a.SessionName != name {
 		s.warn("session name", s.q.SetAgentSessionName(ctx, store.SetAgentSessionNameParams{ID: a.ID, SessionName: name}))
