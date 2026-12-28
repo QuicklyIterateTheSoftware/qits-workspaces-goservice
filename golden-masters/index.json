@@ -5298,6 +5298,26 @@
   ],
   "scenarios": [
     {
+      "name": "agent-dialog-open",
+      "events": [
+        {
+          "name": "AgentAttentionChanged",
+          "file": "events/agent-dialog-open.AgentAttentionChanged.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId",
+              "$.workId"
+            ],
+            "instants": [
+              "$.since"
+            ],
+            "strings": []
+          }
+        }
+      ]
+    },
+    {
       "name": "agent-idle",
       "events": [
         {
@@ -5432,6 +5452,25 @@
             "strings": [
               "$.workId"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "desk-dialog-open",
+      "events": [
+        {
+          "name": "AgentAttentionChanged",
+          "file": "events/desk-dialog-open.AgentAttentionChanged.json",
+          "frozen": {
+            "ids": [
+              "$.agentId",
+              "$.repositoryId"
+            ],
+            "instants": [
+              "$.since"
+            ],
+            "strings": []
           }
         }
       ]
