@@ -2732,6 +2732,9 @@ type CreateWorkerRequest struct {
 	// a free place, and gets one of its own when there is none. Only that needs room on a node. A
 	// lower number than before ends nobody.
 	WorkersPerWorkspace *int32 `json:"workersPerWorkspace"`
+	// The harness it runs, for as long as it lives (qits-5618). Without it CLAUDE. A request that
+	// is sent again with its requestKey keeps the harness of the worker it made.
+	Harness *AgentHarness `json:"harness"`
 }
 
 // EndWorkerRequest is the document's schema.
@@ -2794,10 +2797,11 @@ type Worker struct {
 	// The agent's id: an item is assigned to the worker by it.
 	ID string `json:"id"`
 	// worker-<n>; no two workers ever have one name.
-	Name      string      `json:"name"`
-	State     WorkerState `json:"state"`
-	CreatedAt time.Time   `json:"createdAt"`
-	CreatedBy string      `json:"createdBy"`
+	Name      string       `json:"name"`
+	Harness   AgentHarness `json:"harness"`
+	State     WorkerState  `json:"state"`
+	CreatedAt time.Time    `json:"createdAt"`
+	CreatedBy string       `json:"createdBy"`
 	// When its harness was first seen to run
 	WorkingAt    *time.Time `json:"workingAt"`
 	EndingAt     *time.Time `json:"endingAt"`

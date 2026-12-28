@@ -60,6 +60,14 @@ func TestTheWorkersDoors(t *testing.T) {
 			t.Errorf("%s workers in a workspace: %d %s", n, code, raw)
 		}
 	}
+	for harness, want := range map[string]int{`"GEMINI"`: 400, "1": 400, "null": 200, `"AGY"`: 200} {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","harness":`+harness+`}`)); code != want {
+			t.Errorf("the harness %s: %d %s", harness, code, raw)
+		}
+		if is := map[string]string{"null": "CLAUDE", `"AGY"`: "AGY"}[harness]; code == 200 && !strings.Contains(string(raw), `"harness":"`+is+`"`) {
+			t.Errorf("the harness %s: %s", harness, raw)
+		}
+	}
 	create := func(more string) (w apigen.Worker) {
 		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go"`+more+`}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
 			t.Fatalf("%d %s", code, raw)
