@@ -4,10 +4,10 @@ import (
 	"context"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/projectmemory"
 )
 
@@ -15,7 +15,7 @@ import (
 // the daemons' nudges. The returned stop ends that and waits for it, before the databases close.
 func projectMemory(ctx context.Context, pool *db.Pool, repos lifecycle.Repositories, daemons *daemonhost.Host) (*projectmemory.Service, func()) {
 	memory := projectmemory.New(&projectmemory.Service{DB: pool, Daemon: daemons.Client, Repositories: repos,
-		Log: logs.Logger("projectmemory")})
+		Log: telemetry.Logger("projectmemory")})
 	nudges := memory.Nudges()
 	daemons.Registry.Listen(nudges)
 	ctx, cancel := context.WithCancel(ctx)

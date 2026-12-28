@@ -62,6 +62,8 @@ type daemonSeen struct {
 	version string
 	// noProjects: it answered that it makes no worktrees in other projects (held_items.go).
 	noProjects bool
+	// noProject: slugs this daemon connection cannot make worktrees for, mapped to the daemon's code (held_items.go).
+	noProject map[string]string
 	// shares: several workers can be in its workspace (shared_workers.go).
 	shares bool
 }

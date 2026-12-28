@@ -1,9 +1,11 @@
 package agents_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
@@ -599,4 +601,283 @@ func TestTheDeskIsLeftAlone(t *testing.T) {
 		t.Errorf("its start names %v", got)
 	}
 	e.wantPuts("the desk", desk.String())
+}
+
+// syncBuffer is a goroutine-safe bytes.Buffer for capturing slog output in race tests.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestMissingProjectsNoOtherProjectsLogsOnceAndStopsUntilReconnect(t *testing.T) {
+	var logs syncBuffer
+	e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	e.knowsHeldItems()
+	id, slot := e.placed("qits-5347", "go")
+	a := e.row(id)
+	e.onPut(func(call) (*daemonhost.Answer, error) {
+		return answer(200, `{"worktrees":[],"missing":[{"projectSlug":"ledger","code":"NO_OTHER_PROJECTS","reason":"this workspace has no checkouts of other projects"}]}`), nil
+	})
+	assign := func(qid string) {
+		t.Helper()
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": qid}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+	}
+	assign("ledger-7")
+	e.wantPuts("first item", id, []any{"ledger"})
+	out := logs.String()
+	if strings.Count(out, "the workspace has no checkouts of other projects; it is not asked again") != 1 {
+		t.Errorf("expected exactly one INFO log, got:\n%s", out)
+	}
+	if !strings.Contains(out, "level=INFO") || !strings.Contains(out, "this workspace has no checkouts of other projects") {
+		t.Errorf("expected INFO with daemon reason, got:\n%s", out)
+	}
+	if strings.Contains(out, "an agent has no worktree yet") {
+		t.Errorf("unexpected fallback WARN:\n%s", out)
+	}
+
+	// Further items in the same or another project do not ask again or log again.
+	assign("ledger-8")
+	assign("public-1")
+	e.wantPuts("more items on same connection", id, []any{"ledger"})
+
+	// A start on the same connection omits projects.
+	e.svc.Forget(a.ID)
+	e.daemon.forget()
+	e.pass()
+	if got := e.startRequest(id).Projects; len(got) != 0 {
+		t.Errorf("start on same connection named %v, want empty", got)
+	}
+
+	// Reconnecting clears the permanent state so the daemon is asked again.
+	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
+	e.idle()
+	e.svc.Forget(a.ID)
+	e.daemon.forget()
+	e.pass()
+	if got := e.startRequest(id).Projects; !slices.Equal(got, []string{"ledger", "public"}) {
+		t.Errorf("start after reconnect named %v, want [ledger public]", got)
+	}
+	assign("nodes-1")
+	e.wantPuts("after reconnect", id, []any{"ledger", "nodes", "public"})
+}
+
+func TestMissingProjectsPerProjectSkipsOnlyThatProject(t *testing.T) {
+	var logs syncBuffer
+	e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	e.knowsHeldItems()
+	id, slot := e.placed("qits-5347", "go")
+	a := e.row(id)
+	e.onPut(func(c call) (*daemonhost.Answer, error) {
+		list, _ := c.body["projects"].([]any)
+		var worktrees []map[string]string
+		var missing []map[string]string
+		for _, raw := range list {
+			p, _ := raw.(string)
+			if p == "ledger" {
+				missing = append(missing, map[string]string{
+					"projectSlug": "ledger",
+					"code":        "NO_CHECKOUT",
+					"reason":      "this workspace has no checkout of project ledger",
+				})
+			} else {
+				worktrees = append(worktrees, map[string]string{
+					"projectSlug": p,
+					"directory":   "/workspace/agents/" + id + "/" + p + "-" + p,
+				})
+			}
+		}
+		if worktrees == nil {
+			worktrees = []map[string]string{}
+		}
+		raw, _ := json.Marshal(map[string]any{"worktrees": worktrees, "missing": missing})
+		return answer(200, string(raw)), nil
+	})
+	assign := func(qid string) {
+		t.Helper()
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": qid}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+	}
+	assign("ledger-7")
+	e.wantPuts("missing checkout", id, []any{"ledger"})
+	out := logs.String()
+	if strings.Count(out, "the workspace cannot make a worktree for a project; it is not asked for it again") != 1 ||
+		!strings.Contains(out, "project=ledger") || !strings.Contains(out, "code=NO_CHECKOUT") ||
+		!strings.Contains(out, "this workspace has no checkout of project ledger") {
+		t.Errorf("expected single WARN with project/code/reason, got:\n%s", out)
+	}
+
+	// Another item in ledger is skipped; an item in public is asked without ledger.
+	assign("ledger-8")
+	e.wantPuts("second ledger item", id, []any{"ledger"})
+	assign("public-1")
+	e.wantPuts("public item", id, []any{"ledger"}, []any{"public"})
+	// Another item in public is already in worktreesIn; an item in nodes asks for nodes (and keeps public).
+	assign("public-2")
+	e.wantPuts("second public item", id, []any{"ledger"}, []any{"public"})
+	assign("nodes-1")
+	e.wantPuts("nodes item", id, []any{"ledger"}, []any{"public"}, []any{"nodes", "public"})
+
+	// A start before reconnect skips ledger and asks for nodes and public.
+	e.svc.Forget(a.ID)
+	e.daemon.forget()
+	e.pass()
+	if got := e.startRequest(id).Projects; !slices.Equal(got, []string{"nodes", "public"}) {
+		t.Errorf("start before reconnect named %v, want [nodes public]", got)
+	}
+
+	// Reconnecting clears noProject so ledger is asked again.
+	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
+	e.idle()
+	e.svc.Forget(a.ID)
+	e.daemon.forget()
+	e.pass()
+	if got := e.startRequest(id).Projects; !slices.Equal(got, []string{"ledger", "nodes", "public"}) {
+		t.Errorf("start after reconnect named %v, want [ledger nodes public]", got)
+	}
+}
+
+func TestMissingProjectsTransientLogsReasonAndRetries(t *testing.T) {
+	for _, code := range []string{"MAKING", "FAILED"} {
+		t.Run(code, func(t *testing.T) {
+			var logs syncBuffer
+			e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+			e.knowsHeldItems()
+			id, _ := e.placed("qits-5347", "go")
+			a := e.row(id)
+			reason := "still being made"
+			if code == "FAILED" {
+				reason = "git worktree add failed: lock exists"
+			}
+			succeed := false
+			e.onPut(func(call) (*daemonhost.Answer, error) {
+				if succeed {
+					return answer(200, `{"worktrees":[{"projectSlug":"ledger","directory":"/workspace/agents/`+id+`/ledger-ledger"}]}`), nil
+				}
+				return answer(200, `{"worktrees":[],"missing":[{"projectSlug":"ledger","code":"`+code+`","reason":"`+reason+`"}]}`), nil
+			})
+			assign := func(qid string) {
+				t.Helper()
+				e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": qid}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+			}
+			assign("ledger-7")
+			e.wantPuts("first attempt", id, []any{"ledger"})
+			out := logs.String()
+			if !strings.Contains(out, "code="+code) || !strings.Contains(out, reason) {
+				t.Errorf("expected WARN with code and reason, got:\n%s", out)
+			}
+			// Transient misses retry on the next item.
+			succeed = true
+			assign("ledger-8")
+			e.wantPuts("retry", id, []any{"ledger"}, []any{"ledger"})
+			// Once created, later items stop asking.
+			assign("ledger-9")
+			e.wantPuts("after success", id, []any{"ledger"}, []any{"ledger"})
+		})
+	}
+}
+
+func TestStartReturningMissingNotesPermanentAndTransient(t *testing.T) {
+	startConnected := func(e *env, workID string) (string, int64) {
+		t.Helper()
+		d := e.dispatch(workID, "go")
+		slot := *d.Agent.WorkspaceRowID
+		e.up(slot)
+		e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
+		e.pass()
+		return d.Agent.AgentID, slot
+	}
+
+	t.Run("NO_OTHER_PROJECTS", func(t *testing.T) {
+		var logs syncBuffer
+		e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+		e.knowsHeldItems()
+		e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+			if c.method == http.MethodPost && c.path == daemonhost.AgentWorktrees {
+				return answer(200, `{"commandId":"cmd-1","sessionId":"sess-1","launched":true,"resumed":false,"missing":[{"projectSlug":"ledger","code":"NO_OTHER_PROJECTS","reason":"this workspace has no checkouts of other projects"}]}`), nil
+			}
+			return nil, nil
+		})
+		id, _ := startConnected(e, "ledger-7")
+		a := e.row(id)
+		out := logs.String()
+		if strings.Count(out, "the workspace has no checkouts of other projects; it is not asked again") != 1 {
+			t.Errorf("expected single INFO from start, got:\n%s", out)
+		}
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": "public-1"}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+		e.wantPuts("after start NO_OTHER_PROJECTS", id)
+	})
+
+	t.Run("NO_CHECKOUT", func(t *testing.T) {
+		var logs syncBuffer
+		e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+		e.knowsHeldItems()
+		e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+			if c.method == http.MethodPost && c.path == daemonhost.AgentWorktrees {
+				return answer(200, `{"commandId":"cmd-1","sessionId":"sess-1","launched":true,"resumed":false,"missing":[{"projectSlug":"ledger","code":"NO_CHECKOUT","reason":"this workspace has no checkout of project ledger"}]}`), nil
+			}
+			if c.method == http.MethodPut {
+				return answer(200, `{"worktrees":[{"projectSlug":"public","directory":"/workspace/agents/x/public-public"}]}`), nil
+			}
+			return nil, nil
+		})
+		id, _ := startConnected(e, "ledger-7")
+		a := e.row(id)
+		if !strings.Contains(logs.String(), "code=NO_CHECKOUT") {
+			t.Errorf("expected NO_CHECKOUT warning from start, got:\n%s", logs.String())
+		}
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": "ledger-8"}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+		e.wantPuts("second ledger item", id)
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": "public-1"}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+		e.wantPuts("other project still asked", id, []any{"public"})
+	})
+
+	t.Run("MAKING", func(t *testing.T) {
+		var logs syncBuffer
+		e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+		e.knowsHeldItems()
+		e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+			if c.method == http.MethodPost && c.path == daemonhost.AgentWorktrees {
+				return answer(200, `{"commandId":"cmd-1","sessionId":"sess-1","launched":true,"resumed":false,"missing":[{"projectSlug":"ledger","code":"MAKING","reason":"still being made"}]}`), nil
+			}
+			if c.method == http.MethodPut {
+				return answer(200, `{"worktrees":[{"projectSlug":"ledger","directory":"/workspace/agents/x/ledger-ledger"}]}`), nil
+			}
+			return nil, nil
+		})
+		id, _ := startConnected(e, "ledger-7")
+		a := e.row(id)
+		if !strings.Contains(logs.String(), "code=MAKING") || !strings.Contains(logs.String(), "still being made") {
+			t.Errorf("expected MAKING warning from start, got:\n%s", logs.String())
+		}
+		// Later item retries PUT because MAKING is transient.
+		e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": "ledger-8"}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+		e.wantPuts("retry after start MAKING", id, []any{"ledger"})
+	})
+}
+
+func TestOlderDaemonOmittingMissingKeepsFallbackWarning(t *testing.T) {
+	var logs syncBuffer
+	e := newEnvWith(t, func(s *agents.Service) { s.Log = slog.New(slog.NewTextHandler(&logs, nil)) })
+	e.knowsHeldItems()
+	id, _ := e.placed("qits-5347", "go")
+	a := e.row(id)
+	e.onPut(func(call) (*daemonhost.Answer, error) {
+		return answer(200, `{"worktrees":[]}`), nil
+	})
+	e.ofLedger(agents.NameEntityAssigned, map[string]any{"entityId": uuid.NewString(), "qualifiedId": "ledger-7"}, workWho(a).fields("assignee", "assigneeType", "assigneeId"))
+	e.wantPuts("older daemon", id, []any{"ledger"})
+	if !strings.Contains(logs.String(), "an agent has no worktree yet in some projects of its items; its daemon still makes it, or says why not") {
+		t.Errorf("expected fallback WARN for older daemon, got:\n%s", logs.String())
+	}
 }

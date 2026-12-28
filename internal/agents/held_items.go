@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -178,13 +179,55 @@ func (s *Service) otherProjects(ctx context.Context, a store.AgentWorktree) ([]s
 	return of, nil
 }
 
+// What a daemon says when a project worktree is missing (qits-5735).
+const (
+	missingNoOtherProjects    = "NO_OTHER_PROJECTS"
+	missingNoCheckout         = "NO_CHECKOUT"
+	missingOriginNotAtGitHost = "ORIGIN_NOT_AT_GIT_HOST"
+	missingInvalidSlug        = "INVALID_SLUG"
+	missingStandingAgent      = "STANDING_AGENT"
+	missingMaking             = "MAKING"
+	missingFailed             = "FAILED"
+)
+
+// missingProject is one entry of the daemon's optional missing list on POST /agent-worktrees and PUT .../projects.
+type missingProject struct {
+	ProjectSlug string `json:"projectSlug"`
+	Code        string `json:"code"`
+	Reason      string `json:"reason"`
+}
+
+// filterAvailableProjects drops projects that the connected daemon already reported it cannot make worktrees for.
+func (s *Service) filterAvailableProjects(rowID int64, projects []string) []string {
+	if len(projects) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.daemons[rowID]
+	if d.noProjects {
+		return nil
+	}
+	if len(d.noProject) == 0 {
+		return projects
+	}
+	var out []string
+	for _, p := range projects {
+		if _, blocked := d.noProject[p]; !blocked {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // projectsToStart is otherProjects for a start, which never waits for them.
-func (s *Service) projectsToStart(ctx context.Context, a store.AgentWorktree) []string {
+func (s *Service) projectsToStart(ctx context.Context, a store.AgentWorktree, rowID int64) []string {
 	projects, err := s.otherProjects(ctx, a)
 	if err != nil {
 		s.log().Warn("the other projects of an agent's items could not be told; it starts without their worktrees", "agent", a.ID, "error", err)
+		return nil
 	}
-	return projects
+	return s.filterAvailableProjects(rowID, projects)
 }
 
 // bringWorktrees has the daemon of an agent that is up make its worktrees in the projects of its items,
@@ -193,14 +236,18 @@ func (s *Service) projectsToStart(ctx context.Context, a store.AgentWorktree) []
 // makes its own with `qits worktree take`, and its daemon always answers that there are none.
 func (s *Service) bringWorktrees(ctx context.Context, id uuid.UUID, sent []string) {
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || halted(a) || isStanding(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) ||
-		s.daemonSeen(*a.WorkspaceID).noProjects {
+	if err != nil || !found || halted(a) || isStanding(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) {
 		s.warn("worktrees", err)
 		return
 	}
+	rowID := *a.WorkspaceID
 	projects, err := s.otherProjects(ctx, a)
 	if err != nil {
 		s.log().Warn("the other projects of an agent's items could not be told; its next start brings their worktrees", "agent", id, "error", err)
+		return
+	}
+	projects = s.filterAvailableProjects(rowID, projects)
+	if len(projects) == 0 {
 		return
 	}
 	s.mu.Lock()
@@ -209,13 +256,82 @@ func (s *Service) bringWorktrees(ctx context.Context, id uuid.UUID, sent []strin
 	if !slices.ContainsFunc(projects, func(p string) bool { return !slices.Contains(sent, p) && !slices.Contains(there, p) }) {
 		return
 	}
-	rowID, base := *a.WorkspaceID, s.background()
+	base := s.background()
 	st := s.state()
 	st.starts.Add(1)
 	go func() {
 		defer st.starts.Add(-1)
 		s.projectsOn(base, rowID, id, projects)
 	}()
+}
+
+// noteMissingProjects records permanent project misses for the current daemon connection (logging once each)
+// and logs transient misses with the daemon's code and reason so later items/starts retry. It returns the set
+// of requested slugs that were explained by missing.
+func (s *Service) noteMissingProjects(rowID int64, id uuid.UUID, projects []string, missing []missingProject) map[string]bool {
+	if len(missing) == 0 {
+		return nil
+	}
+	log := s.log().With("workspace", rowID, "agent", id, "projects", projects)
+	explained := make(map[string]bool, len(missing))
+	for _, m := range missing {
+		slug := workids.Slug(m.ProjectSlug)
+		if slug == "" {
+			slug = cut(strings.TrimSpace(m.ProjectSlug), 100)
+		}
+		code := cut(strings.TrimSpace(m.Code), 64)
+		reason := cut(strings.TrimSpace(m.Reason), 500)
+		if slug != "" {
+			explained[slug] = true
+		}
+		switch code {
+		case missingNoOtherProjects:
+			for _, p := range projects {
+				explained[p] = true
+			}
+			first := false
+			s.mu.Lock()
+			if d, ok := s.daemons[rowID]; ok {
+				first = !d.noProjects
+				d.noProjects = true
+				s.daemons[rowID] = d
+			}
+			s.mu.Unlock()
+			if first {
+				log.Info("the workspace has no checkouts of other projects; it is not asked again", "code", code, "reason", reason)
+			}
+		case missingNoCheckout, missingOriginNotAtGitHost, missingInvalidSlug:
+			if slug == "" || (len(projects) > 0 && !slices.Contains(projects, slug)) {
+				continue
+			}
+			first := false
+			s.mu.Lock()
+			if d, ok := s.daemons[rowID]; ok {
+				if d.noProject == nil {
+					d.noProject = map[string]string{}
+				}
+				if _, seen := d.noProject[slug]; !seen {
+					first = true
+					d.noProject[slug] = code
+				}
+				s.daemons[rowID] = d
+			}
+			s.mu.Unlock()
+			if first {
+				log.Warn("the workspace cannot make a worktree for a project; it is not asked for it again",
+					"project", slug, "code", code, "reason", reason)
+			}
+		case missingStandingAgent:
+			// Standing agents make their own worktrees; ignore without repeating warnings.
+		case missingMaking, missingFailed:
+			log.Warn("an agent has no worktree yet in a project of its items; it will be tried again",
+				"project", slug, "code", code, "reason", reason)
+		default:
+			log.Warn("an agent has no worktree yet in a project of its items; its daemon says why not",
+				"project", slug, "code", code, "reason", reason)
+		}
+	}
+	return explained
 }
 
 // projectsOn asks the daemon for the agent's worktrees in the projects, and keeps which are there.
@@ -233,11 +349,13 @@ func (s *Service) projectsOn(ctx context.Context, rowID int64, id uuid.UUID, pro
 		return
 	case a.Status == http.StatusNotFound || a.Status == http.StatusMethodNotAllowed:
 		// An older daemon: it refuses the method before it looks at the path.
+		first := false
 		s.mu.Lock()
-		d := s.daemons[rowID]
-		first := !d.noProjects
-		d.noProjects = true // until it connects again
-		s.daemons[rowID] = d
+		if d, ok := s.daemons[rowID]; ok {
+			first = !d.noProjects
+			d.noProjects = true // until it connects again
+			s.daemons[rowID] = d
+		}
 		s.mu.Unlock()
 		if first {
 			log.Info("the workspace's daemon makes no worktrees in other projects; it is not asked again")
@@ -252,12 +370,13 @@ func (s *Service) projectsOn(ctx context.Context, rowID int64, id uuid.UUID, pro
 		Worktrees []struct {
 			ProjectSlug string `json:"projectSlug"`
 		} `json:"worktrees"`
+		Missing []missingProject `json:"missing"`
 	}
 	if err := json.Unmarshal(a.Body, &answer); err != nil {
 		log.Warn("a daemon's answer on an agent's worktrees in other projects could not be read", "error", err)
 		return
 	}
-	var there, missing []string
+	var there, absent []string
 	for _, p := range projects {
 		if slices.ContainsFunc(answer.Worktrees, func(w struct {
 			ProjectSlug string `json:"projectSlug"`
@@ -266,17 +385,34 @@ func (s *Service) projectsOn(ctx context.Context, rowID int64, id uuid.UUID, pro
 		}) {
 			there = append(there, p)
 		} else {
-			missing = append(missing, p)
+			absent = append(absent, p)
 		}
 	}
-	s.mu.Lock()
-	s.worktreesIn[id] = there
-	s.mu.Unlock()
-	if len(missing) > 0 {
-		log.Warn("an agent has no worktree yet in some projects of its items; its daemon still makes it, or says why not", "missing", missing)
+	if len(there) > 0 {
+		s.mu.Lock()
+		merged := slices.Clone(s.worktreesIn[id])
+		for _, p := range there {
+			if !slices.Contains(merged, p) {
+				merged = append(merged, p)
+			}
+		}
+		s.worktreesIn[id] = merged
+		s.mu.Unlock()
+	}
+	explained := s.noteMissingProjects(rowID, id, projects, answer.Missing)
+	var unexplained []string
+	for _, p := range absent {
+		if !explained[p] {
+			unexplained = append(unexplained, p)
+		}
+	}
+	if len(unexplained) > 0 {
+		log.Warn("an agent has no worktree yet in some projects of its items; its daemon still makes it, or says why not", "missing", unexplained)
 		return
 	}
-	log.Info("an agent has its worktrees in other projects")
+	if len(absent) == 0 {
+		log.Info("an agent has its worktrees in other projects")
+	}
 }
 
 // heldItems is what an agent holds at qits-projects, asked before something ends it (qits-5577).
