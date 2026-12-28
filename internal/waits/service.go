@@ -2162,10 +2162,6 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 	return &a, nil
 }
 
-func projectAgentJoinedTurn(w store.AgentWait, j joined) string {
-	return `(wait "` + w.Label + `" for ` + deref(w.WorkQualifiedID) + `: ` + j.branch + ` joined ` + j.qualifiedID + `)`
-}
-
 func agentUpdate(a store.AgentWorktree) store.UpdateAgentParams {
 	return store.UpdateAgentParams{WorkspaceID: a.WorkspaceID, WorkID: a.WorkID,
 		EntityID: a.EntityID, TicketID: a.TicketID, EpicID: a.EpicID, WrapperBranch: a.WrapperBranch, Harness: a.Harness,

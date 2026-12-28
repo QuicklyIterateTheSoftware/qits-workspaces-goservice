@@ -63,7 +63,7 @@ type joined struct {
 	eventID, branch, repository, qualifiedID, addedBy string
 }
 
-// joinedTurn is a workspace agent's notice.
+// joinedTurn is an agent's notice.
 func joinedTurn(called string, j joined) string {
 	return `Your wait ` + called + ` is still open: ` + bounded(j.branch, maxValueShown) + " joined " +
 		bounded(j.qualifiedID, maxValueShown) + "."
@@ -179,7 +179,7 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 		switch {
 		case w.ProjectAgentSubject != nil:
 			told = &w
-			a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, projectAgentJoinedTurn(w, j), &eventID)
+			a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, joinedTurn(calledBy(w), j), &eventID)
 			if err != nil {
 				return err
 			}
