@@ -890,3 +890,221 @@ func TestTheDaemonIsToldWhenTheLastAgentOfAWorkspaceGoes(t *testing.T) {
 		t.Fatalf("the sweep: %s %+v", e.row(id).State, removals)
 	}
 }
+
+// retiredStandingFixture creates a standing agent placed and started on its dedicated slot, then
+// returns the agent row, slot ID, and the backing standingProjects so tests can retire it.
+func retiredStandingFixture(t *testing.T) (*env, *standingProjects, store.AgentWorktree, int64) {
+	t.Helper()
+	sp := &standingProjects{
+		fakeProjects: newProjects(),
+		projects: []agents.ProjectDecl{{
+			Slug: "qits", Name: "Qits",
+			StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "Standing dev"}},
+		}},
+		repos: map[string][]lifecycle.Repository{
+			"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
+		},
+	}
+	e := newEnvWith(t, func(s *agents.Service) {
+		s.Projects = sp
+		s.AgentConfigs = fakeAgentConfigs{prompt: "init"}
+	})
+	ctx := context.Background()
+	e.svc.ReconcileStandingAgents(ctx)
+	e.pass()
+	active, err := e.q.ListActiveStandingAgents(ctx)
+	if err != nil || len(active) != 1 || active[0].WorkspaceID == nil {
+		t.Fatalf("standing agent not placed: %+v %v", active, err)
+	}
+	slot := *active[0].WorkspaceID
+	e.up(slot)
+	e.pass()
+	sa := e.row(active[0].ID.String())
+	if sa.StartedWorkspaceID == nil || *sa.StartedWorkspaceID != slot {
+		t.Fatalf("standing agent not started on slot %d: %+v", slot, sa)
+	}
+	return e, sp, sa, slot
+}
+
+func TestRetiredStandingWorkspaceWithLeftoverWorkStopsDeletionAndReportsIt(t *testing.T) {
+	e, sp, sa, slot := retiredStandingFixture(t)
+	e.cleanupAnswers(`{"clean":false,"dirty":["qits-ci-service"],"unpushed":[{"repository":"wrapper","branch":"ticket/qits-1","commits":2}],"whole":true}`)
+
+	sp.mu.Lock()
+	sp.projects[0].StandingAgents = nil
+	sp.mu.Unlock()
+	e.svc.ReconcileStandingAgents(context.Background())
+	e.idle()
+
+	// Must NOT be discarded.
+	w := e.workspace(slot)
+	if w.Status != apigen.WorkspaceStatusActive.String() {
+		t.Fatalf("dirty retired standing workspace was discarded: %+v", w)
+	}
+	if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+		t.Fatalf("expected dirty retired standing workspace to be stopped, got %s", w.RuntimeStatus)
+	}
+	var stops []int64
+	e.life.read(func(f *fakeLife) { stops = append([]int64(nil), f.stops...) })
+	if !slices.Contains(stops, slot) {
+		t.Fatalf("expected Lifecycle.Stop for slot %d, got %v", slot, stops)
+	}
+	if errText := deref(w.RuntimeError); !strings.Contains(errText, "qits-ci-service") ||
+		!strings.Contains(errText, "2 unpushed commit(s) in wrapper on ticket/qits-1") ||
+		!strings.Contains(errText, "qits agents discard --force "+sa.ID.String()) {
+		t.Fatalf("unexpected runtime_error: %q", errText)
+	}
+	deferred := e.payloads(agents.EventCleanupDeferred)
+	if len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredLeftoverWorkStopped {
+		t.Fatalf("expected single LEFTOVER_WORK_STOPPED event, got %v", deferred)
+	}
+
+	// Next pass (now STOPPED with daemon disconnected): stays blocked without clobbering runtime_error or emitting a duplicate event.
+	e.daemon.setLive(slot, false)
+	e.pass()
+	if got := e.payloads(agents.EventCleanupDeferred); len(got) != 1 {
+		t.Fatalf("unexpected extra AgentCleanupDeferred after stopping dirty slot: %v", got)
+	}
+	if deref(e.workspace(slot).RuntimeError) != deref(w.RuntimeError) {
+		t.Fatalf("runtime_error overwritten: %q", deref(e.workspace(slot).RuntimeError))
+	}
+}
+
+func TestRetiredStandingWorkspaceBusyHarnessIsYieldedAndRetriedUntilClean(t *testing.T) {
+	e, sp, sa, slot := retiredStandingFixture(t)
+	busy := true
+	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		if strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck) {
+			if busy {
+				return answer(200, `{"clean":false,"busy":true,"dirty":["x"]}`), nil
+			}
+			return answer(200, `{"clean":true,"dirty":[],"unpushed":[],"inRelease":[],"whole":true}`), nil
+		}
+		return nil, nil
+	})
+	e.daemon.forget()
+
+	sp.mu.Lock()
+	sp.projects[0].StandingAgents = nil
+	sp.mu.Unlock()
+	e.svc.ReconcileStandingAgents(context.Background())
+	e.idle()
+
+	if w := e.workspace(slot); w.Status != apigen.WorkspaceStatusActive.String() || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
+		t.Fatalf("busy retired standing workspace should stay ACTIVE/RUNNING while yielding: %+v", w)
+	}
+	if yields := e.daemon.callsTo(http.MethodPost, sa.ID.String()+"/yield"); len(yields) < 2 {
+		t.Fatalf("expected yield on retirement and again on busy check, got %d", len(yields))
+	}
+	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredBusyInBackground {
+		t.Fatalf("expected BUSY_IN_BACKGROUND deferred event, got %v", deferred)
+	}
+
+	// Once idle and clean, the next pass discards the workspace.
+	busy = false
+	e.pass()
+	if w := e.workspace(slot); w.Status != apigen.WorkspaceStatusAbandoned.String() {
+		t.Fatalf("expected clean retired standing workspace to be discarded, got %s", w.Status)
+	}
+}
+
+func TestRetiredStandingWorkspaceFailsClosedWhenNotWholeOrStopped(t *testing.T) {
+	t.Run("not whole", func(t *testing.T) {
+		e, sp, _, slot := retiredStandingFixture(t)
+		e.cleanupAnswers(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[],"whole":false}`)
+		sp.mu.Lock()
+		sp.projects[0].StandingAgents = nil
+		sp.mu.Unlock()
+		e.svc.ReconcileStandingAgents(context.Background())
+		e.idle()
+		if w := e.workspace(slot); w.Status != apigen.WorkspaceStatusActive.String() {
+			t.Fatalf("non-whole check should fail closed, got %s", w.Status)
+		}
+		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredCheckUnanswered {
+			t.Fatalf("expected CHECK_UNANSWERED, got %v", deferred)
+		}
+	})
+
+	t.Run("stopped daemon disconnected", func(t *testing.T) {
+		e, sp, sa, slot := retiredStandingFixture(t)
+		e.daemon.setLive(slot, false)
+		e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String() })
+
+		sp.mu.Lock()
+		sp.projects[0].StandingAgents = nil
+		sp.mu.Unlock()
+		e.svc.ReconcileStandingAgents(context.Background())
+		e.idle()
+
+		w := e.workspace(slot)
+		if w.Status != apigen.WorkspaceStatusActive.String() {
+			t.Fatalf("stopped retired standing workspace was deleted unchecked: %+v", w)
+		}
+		if errText := deref(w.RuntimeError); !strings.Contains(errText, "daemon is not connected") ||
+			!strings.Contains(errText, "qits agents discard --force "+sa.ID.String()) {
+			t.Fatalf("unexpected runtime_error on stopped slot: %q", errText)
+		}
+		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredDaemonNotConnected {
+			t.Fatalf("expected DAEMON_NOT_CONNECTED, got %v", deferred)
+		}
+		// Deduplicated on subsequent passes.
+		e.pass()
+		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 {
+			t.Fatalf("expected deduplicated DAEMON_NOT_CONNECTED, got %v", deferred)
+		}
+	})
+
+	t.Run("never started is discarded immediately", func(t *testing.T) {
+		sp := &standingProjects{
+			fakeProjects: newProjects(),
+			projects: []agents.ProjectDecl{{
+				Slug: "qits", Name: "Qits",
+				StandingAgents: []agents.StandingAgentDecl{{Name: "developer", Description: "Standing dev"}},
+			}},
+			repos: map[string][]lifecycle.Repository{
+				"qits": {{ID: repoID, Name: "qits-qits", MainBranch: "main"}},
+			},
+		}
+		e := newEnvWith(t, func(s *agents.Service) {
+			s.Projects = sp
+			s.AgentConfigs = fakeAgentConfigs{prompt: "init"}
+		})
+		ctx := context.Background()
+		e.svc.ReconcileStandingAgents(ctx)
+		e.pass()
+		active, _ := e.q.ListActiveStandingAgents(ctx)
+		slot := *active[0].WorkspaceID
+		// Never started (daemon not live, StartedWorkspaceID == nil).
+		sp.mu.Lock()
+		sp.projects[0].StandingAgents = nil
+		sp.mu.Unlock()
+		e.svc.ReconcileStandingAgents(ctx)
+		e.idle()
+		if w := e.workspace(slot); w.Status != apigen.WorkspaceStatusAbandoned.String() {
+			t.Fatalf("never-started retired standing workspace should be discarded immediately, got %s", w.Status)
+		}
+	})
+}
+
+func TestCleanUpRetiredStandingSkipsWorkerWorkspaces(t *testing.T) {
+	e := newWorkers(t)
+	w, slot := e.atWork()
+	// Mark the worker agent REMOVED while leaving the worker row un-ended (no closeWorker yet).
+	e.setAgent(w.ID, func(a *store.AgentWorktree) {
+		a.State = apigen.AgentStateRemoved.String()
+		a.RunState = apigen.AgentRunStateStopped.String()
+	})
+	// Stop daemon so closeWorker won't discard via another path, and fail the removal announcement to keep worker row open.
+	e.daemon.setLive(slot, false)
+	if _, err := e.db.Exec(context.Background(), "update worker set ending_at = now(), ending_by = 'alice', ended_at = now() where agent_id = $1", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	// Worker workspace is marked IsWorkerWorkspace == true, so cleanUpRetiredStanding must not touch it.
+	if got := e.workspace(slot); got.Status != apigen.WorkspaceStatusActive.String() {
+		t.Fatalf("cleanUpRetiredStanding touched worker workspace %d: %+v", slot, got)
+	}
+	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 0 {
+		t.Fatalf("cleanUpRetiredStanding emitted deferred event for worker workspace: %v", deferred)
+	}
+}

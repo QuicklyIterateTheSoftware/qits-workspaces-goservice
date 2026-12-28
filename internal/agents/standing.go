@@ -673,14 +673,15 @@ func (s *Service) markRetired(ctx context.Context, q *store.Queries, a store.Age
 	return was, true, update(ctx, q, row)
 }
 
-// releaseRetired stops a retired standing agent's dedicated slot and revokes
-// its IDP token. a is its row from before it was retired.
+// releaseRetired yields a retired standing agent's harness and revokes its IDP
+// token; cleanUpRetiredStanding checks and discards its dedicated slot once the
+// harness has stopped (qits-5680). a is its row from before it was retired.
 func (s *Service) releaseRetired(ctx context.Context, a store.AgentWorktree) {
 	s.log().Info("retired undeclared standing agent", "agent", a.ID, "project", deref(a.ProjectSlug), "name", deref(a.AgentName))
 	s.forget(a.ID)
-	if a.WorkspaceID != nil && s.Lifecycle != nil {
-		if err := s.Lifecycle.Stop(ctx, *a.WorkspaceID, standingReconcileBy); err != nil {
-			s.log().Warn("could not stop retired standing agent's slot", "agent", a.ID, "workspace", *a.WorkspaceID, "error", err)
+	if a.WorkspaceID != nil && s.daemonLive(*a.WorkspaceID) {
+		if o := s.yieldOn(ctx, *a.WorkspaceID, a.ID); o != outcomeOK && o != outcomeUnknownAgent {
+			s.log().Warn("could not yield retired standing agent's harness", "agent", a.ID, "workspace", *a.WorkspaceID, "outcome", o)
 		}
 	}
 	if token := deref(a.CommissionedTokenID); token != "" && s.Tokens != nil {
@@ -717,11 +718,11 @@ func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *i
 }
 
 func (s *Service) standingSlotAvailable(ctx context.Context, slotID int64, agentID uuid.UUID) bool {
-	live, err := s.q.ListLiveAgentsByWorkspace(ctx, slotID)
+	all, err := s.q.ListAgentsByWorkspace(ctx, slotID)
 	if err != nil {
 		return false
 	}
-	for _, o := range live {
+	for _, o := range all {
 		if o.ID != agentID {
 			return false
 		}

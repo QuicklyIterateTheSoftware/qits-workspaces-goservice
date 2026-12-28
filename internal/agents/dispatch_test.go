@@ -604,3 +604,97 @@ func TestAnUnreadBodyDoesNotUndoWhatTheStatusSays(t *testing.T) {
 		t.Errorf("a removal refused for a reason nobody read: %s", got)
 	}
 }
+
+func TestDiscardOnRemovedStandingAgentChecksOrForcesWorkspaceRemoval(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stopped workspace refuses without force and deletes with force", func(t *testing.T) {
+		e, sp, sa, slot := retiredStandingFixture(t)
+		e.daemon.setLive(slot, false)
+		e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String() })
+
+		sp.mu.Lock()
+		sp.projects[0].StandingAgents = nil
+		sp.mu.Unlock()
+		e.svc.ReconcileStandingAgents(ctx)
+		e.idle()
+
+		// Without force: refuses 409 AGENT_DAEMON_UNREACHABLE.
+		_, err := e.svc.Discard(ctx, sa.ID, false, "alice")
+		if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeUnreachable {
+			t.Fatalf("expected AGENT_DAEMON_UNREACHABLE, got %+v", r)
+		}
+		if e.workspace(slot).Status != apigen.WorkspaceStatusActive.String() {
+			t.Fatal("workspace was discarded despite 409 refusal")
+		}
+
+		// With force: deletes workspace and announces removal.
+		got, err := e.svc.Discard(ctx, sa.ID, true, "alice")
+		if err != nil || got.State.String() != apigen.AgentStateRemoved.String() {
+			t.Fatalf("forced discard failed: %+v %v", got, err)
+		}
+		if e.workspace(slot).Status != apigen.WorkspaceStatusAbandoned.String() {
+			t.Fatalf("workspace %d was not discarded on force", slot)
+		}
+		var announced []string
+		e.life.read(func(f *fakeLife) { announced = append([]string(nil), f.removed...) })
+		if !slices.Contains(announced, itoa(slot)+":"+lifecycle.RemovedNoAgentLeft) {
+			t.Fatalf("missing WorkspaceRemoved announcement: %v", announced)
+		}
+
+		// Idempotent once workspace is gone.
+		if again, err := e.svc.Discard(ctx, sa.ID, false, "alice"); err != nil || again.State.String() != apigen.AgentStateRemoved.String() {
+			t.Fatalf("second discard not idempotent: %+v %v", again, err)
+		}
+	})
+
+	t.Run("live daemon refuses dirty, busy, or non-whole and deletes clean", func(t *testing.T) {
+		e, _, sa, slot := retiredStandingFixture(t)
+		// Mark agent REMOVED directly while keeping daemon live (e.g. retired before cleanup pass).
+		e.setAgent(sa.ID.String(), func(a *store.AgentWorktree) {
+			a.State = apigen.AgentStateRemoved.String()
+			a.RunState = apigen.AgentRunStateStopped.String()
+		})
+
+		// Dirty -> 409 AGENT_HAS_LEFTOVER_WORK.
+		e.cleanupAnswers(`{"clean":false,"dirty":["qits-ci-service"],"whole":true}`)
+		if _, err := e.svc.Discard(ctx, sa.ID, false, "alice"); refusal(t, err, http.StatusConflict).Code != agents.CodeLeftoverWork {
+			t.Fatalf("expected AGENT_HAS_LEFTOVER_WORK, got %v", err)
+		}
+
+		// Busy -> 409 AGENT_BUSY.
+		e.cleanupAnswers(`{"clean":false,"busy":true}`)
+		if _, err := e.svc.Discard(ctx, sa.ID, false, "alice"); refusal(t, err, http.StatusConflict).Code != agents.CodeBusy {
+			t.Fatalf("expected AGENT_BUSY, got %v", err)
+		}
+
+		// Pre-qits-5499 daemon (whole=false) -> 409 AGENT_DAEMON_UNREACHABLE.
+		e.cleanupAnswers(`{"clean":true,"whole":false}`)
+		if _, err := e.svc.Discard(ctx, sa.ID, false, "alice"); refusal(t, err, http.StatusConflict).Code != agents.CodeUnreachable {
+			t.Fatalf("expected AGENT_DAEMON_UNREACHABLE on whole=false, got %v", err)
+		}
+
+		// Clean + whole=true -> succeeds and discards workspace.
+		e.cleanupAnswers(`{"clean":true,"dirty":[],"unpushed":[],"inRelease":[],"whole":true}`)
+		got, err := e.svc.Discard(ctx, sa.ID, false, "alice")
+		if err != nil || got.State.String() != apigen.AgentStateRemoved.String() {
+			t.Fatalf("clean discard failed: %+v %v", got, err)
+		}
+		if e.workspace(slot).Status != apigen.WorkspaceStatusAbandoned.String() {
+			t.Fatalf("clean standing workspace %d was not discarded", slot)
+		}
+	})
+
+	t.Run("force discard on ACTIVE standing agent also removes its workspace", func(t *testing.T) {
+		e, _, sa, slot := retiredStandingFixture(t)
+		e.daemon.setLive(slot, false) // unreachable daemon must not block force discard
+
+		got, err := e.svc.Discard(ctx, sa.ID, true, "alice")
+		if err != nil || got.State.String() != apigen.AgentStateRemoved.String() {
+			t.Fatalf("force discard of ACTIVE standing agent failed: %+v %v", got, err)
+		}
+		if e.workspace(slot).Status != apigen.WorkspaceStatusAbandoned.String() {
+			t.Fatalf("force discard of ACTIVE standing agent left workspace %d active", slot)
+		}
+	})
+}
