@@ -76,11 +76,14 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 		if m.AwaitingInput != nil {
 			awaiting = ptr(*m.AwaitingInput)
 		}
+		if s.activity.isOutdated(rowID, cut(command, 200), cut(agentID, 64), m.At) {
+			agentID = "" // the command's alone, not the agent's any more
+		}
 		of := cut(agentID, 64)
 		if s.saidOfEnded(agentID, nonBlank(m.SessionID)) {
-			of = "" // the command's alone, not the agent's any more
+			of = "" // likewise
 		}
-		flipped = s.activity.record(rowID, cut(command, 200), of, state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting, dialogSinceOf(m))
+		flipped = s.activity.record(rowID, cut(command, 200), of, state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting, dialogSinceOf(m), m.At)
 	}
 	if agentID != "" {
 		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken

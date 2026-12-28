@@ -116,6 +116,45 @@ func TestAnAntigravityWorkerThatBeginsNoTurnAfterACrashIsSaid(t *testing.T) {
 	}
 }
 
+// After a crash the daemon has a last word of both harnesses, and says them in any order when it connects.
+func TestTheOldHarnesssWordSaidAgainDoesNotHideThePresentOnes(t *testing.T) {
+	for name, order := range map[string][]int{"the old one first": {0, 1}, "the old one last": {1, 0}} {
+		t.Run(name, func(t *testing.T) {
+			e := newWorkers(t)
+			id, slot := e.startedAs(apigen.AgentHarnessAgy)
+			first := *e.row(id).CommandID
+			e.svc.Listener().DaemonFrame(slot, daemonproto.AgentHarnessExit{AgentID: &id, CommandID: &first, ExitCode: ptr(1), StoppedBy: ptr(agents.StoppedBySelf)})
+			e.idle()
+			e.pass()
+			second, now := *e.row(id).CommandID, e.clock()
+			if second == first {
+				t.Fatal("not started again")
+			}
+			words := []daemonproto.AgentActivity{
+				{CommandID: &first, State: ptr("BUSY"), HookEvent: ptr("PreInvocation"), AwaitingInput: ptr(false), At: now.Add(-time.Minute).UnixMilli()},
+				{CommandID: &second, State: ptr("IDLE"), HookEvent: ptr("Stop"), AwaitingInput: ptr(true), At: now.UnixMilli()},
+			}
+			e.svc.Listener().DaemonDisconnected(slot)
+			e.connected(slot, 0)
+			for _, i := range order {
+				words[i].AgentID, words[i].SessionID = &id, ptr("session-1")
+				e.svc.Listener().DaemonFrame(slot, words[i])
+				e.idle()
+			}
+			if e.row(id).WaitingSince == nil {
+				t.Error("it is not seen to wait for input")
+			}
+			e.pass() // the new connection starts it anew, which finds it running
+			e.setAgent(id, func(a *store.AgentWorktree) { a.CommandID = &second })
+			e.later(4 * time.Minute)
+			e.pass()
+			if w := e.worker(id); w.StartRefusal != nil {
+				t.Errorf("a healthy worker: %s", *w.StartRefusal)
+			}
+		})
+	}
+}
+
 // Only the daemon sees that a session's files are gone; it then begins a new one with the same text.
 func TestTheResumeTextFitsANewSession(t *testing.T) {
 	if s := agents.AgyResumeText; strings.Contains(s, "this is the same session") || !strings.Contains(s, "this is a new session") {

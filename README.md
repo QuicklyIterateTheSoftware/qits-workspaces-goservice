@@ -858,6 +858,8 @@ a machine with Docker, and an agent has neither.
   - A sign-in that fails shows only in the terminal. An agent whose present harness sends no hook within 3 minutes of its start gets a
     `startRefusal` that says so, until a hook comes. A worker is STARTED, not WORKING, until its first hook, so
     qits-projects tells the desk of it as of any worker that has not run.
+  - A daemon that connects again also repeats the last word of a harness that crashed, in any order with the present
+    one's. Of any agent, the older command's word does not count (`activity.isOutdated`).
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
   or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
   the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
