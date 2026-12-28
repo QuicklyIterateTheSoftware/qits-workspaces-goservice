@@ -62,7 +62,7 @@ func (s *Service) holderOf(ctx context.Context, agent, desk string, writes bool)
 		return holder{agent: id}, err
 	case desk != "":
 		// The desks' API admits these roles only: a project's agents have its project claim too.
-		if !hasRole(ctx, roleAdmin, roleSystem, roleDeskAdmin) {
+		if !hasRole(ctx, everyHolder...) && !hasRole(ctx, roleDeskAdmin) {
 			return holder{}, forbidden(desksOnly)
 		}
 		p, err := s.authorizedDesk(ctx, desk)

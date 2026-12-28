@@ -30,11 +30,16 @@ const (
 
 // The roles a check reads.
 const (
-	roleAdmin     = "qits:admin"
-	roleSystem    = "qits:system"
-	roleDeskAdmin = "qits:desk-admin"
-	roleAgent     = "qits:agent"
+	roleAdmin      = "qits:admin"
+	roleAdminAgent = "qits:admin-agent"
+	roleSystem     = "qits:system"
+	roleDeskAdmin  = "qits:desk-admin"
+	roleAgent      = "qits:agent"
 )
+
+// everyHolder are the roles that act on every agent's and every desk's waits:
+// an admin agent does as a person does (qits-5558).
+var everyHolder = []string{roleAdmin, roleAdminAgent, roleSystem}
 
 // The 403s.
 const (
@@ -292,7 +297,7 @@ func claimMatches(ctx context.Context, name, value string) bool {
 
 // --- an agent's waits -----------------------------------------------------------------------
 
-// authorizedAgent is Java AgentWaitController.authorized: admin and system act
+// authorizedAgent is Java AgentWaitController.authorized: everyHolder acts
 // on any agent; a bound desk-admin on an agent of its project; everyone else
 // on its own agent only. writes says that the call is no read.
 func (s *Service) authorizedAgent(ctx context.Context, raw string, writes bool) (uuid.UUID, error) {
@@ -306,7 +311,7 @@ func (s *Service) authorizedAgent(ctx context.Context, raw string, writes bool) 
 		}
 	}
 	switch {
-	case hasRole(ctx, roleAdmin, roleSystem):
+	case hasRole(ctx, everyHolder...):
 		return id, nil
 	case hasRole(ctx, roleDeskAdmin) && desk.Bound(ctx):
 		return id, s.requireDeskAgent(ctx, id)
@@ -448,11 +453,11 @@ func holdsPlatformWaits(ctx context.Context) bool { return desk.HoldsPlatformWai
 // platformProject is the platform's own project, whose desk's waits are those of a desk that names none.
 var platformProject = project{slug: desk.PlatformProject}
 
-// authorizedDesk is Java DeskWaitController.authorized: admin and system act
+// authorizedDesk is Java DeskWaitController.authorized: everyHolder acts
 // on any project; a desk-admin on the one its token's project claim names, and
 // one of desk.HoldsPlatformWaits on the platform's own.
 func (s *Service) authorizedDesk(ctx context.Context, raw string) (none project, _ error) {
-	if !hasRole(ctx, roleAdmin, roleSystem) {
+	if !hasRole(ctx, everyHolder...) {
 		own := !javaBlank(raw) && claimMatches(ctx, "project", raw)
 		if id, ok := uuidOf(raw); ok && holdsPlatformWaits(ctx) {
 			p, err := s.projectByID(ctx, id)
