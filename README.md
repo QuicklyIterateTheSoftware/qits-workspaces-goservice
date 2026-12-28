@@ -977,7 +977,7 @@ with no expiry (see "Review threads").
 The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DELETE .../{waitId}`):
 
 - `/workspaces/api/agents/{agentId}/waits`: the agent itself (its credential's subject), a person
-  (`qits:admin`), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
+  (`qits:admin`), an admin agent (`qits:admin-agent`, qits-5558), the platform (`qits:system`), or a desk that serves the agent's project. At most 8
   open waits per agent; only an ACTIVE agent waits. A wait may name an item of the agent's project,
   of any archetype (`work`, qits-5106): answers, lists (`?work=`) and turns show it. Without one it is
   the item the wait is on, or the one its branch names (ticket/<id>, epic/<id>), also for the wait
@@ -986,7 +986,7 @@ The 9 APIs, each a create (`POST`), a list (`GET`, `?state=`) and a cancel (`DEL
   changes nothing about the item: qits-projects does not show the item as waiting, and a dropped
   item ends no such wait.
 - `/workspaces/api/desks/{projectId}/waits`: the desk of that project (`qits:desk-admin` with that
-  `project` claim, or without the claim for the project `qits`), a person or the platform. At most 8 open waits per desk. `work` is refused (400).
+  `project` claim, or without the claim for the project `qits`), a person, an admin agent or the platform. At most 8 open waits per desk. `work` is refused (400).
 - `/workspaces/api/project-agent/waits`: a project's long-running agent only (`qits:agent`,
   `context_kind` project-agent, a project uuid). Each wait names its work item (`work`, an epic or a
   ticket of that project). Without the claim `project` (qits-5427) the caller is the active standing agent
