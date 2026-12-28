@@ -764,6 +764,9 @@ offers them. The files of a workspace removed there stay on the leader's machine
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
+An admin agent has here what another person with `qits:admin` has (qits-5558): it sees these agents, and every
+verb on them is their leader's. It leads none of its own: a lease is claimed by a CLI signed in as a person, on
+a machine with Docker, and an agent has neither.
 
 - **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its
   environment picks the guide that sends it to no work by itself. It works on what it is asked to, on

@@ -205,6 +205,10 @@ func TestAnAdminAgentActsOnAnyAgentAndDesk(t *testing.T) {
 		created := a.do(t, http.MethodPost, path, admin, body)
 		want(t, created, 201)
 		id := created.json(t)["id"].(string)
+		if w, err := a.q.GetWait(t.Context(), uuid.MustParse(id)); err != nil ||
+			path == desk && (w.WaiterSubject == nil || *w.WaiterSubject != "tok-workspace-admin-other") {
+			t.Fatalf("%s: %+v %v", path, w, err)
+		}
 		if list := a.do(t, http.MethodGet, path, admin, nil); len(list.waits(t)) != 1 {
 			t.Fatalf("%s: %s", path, list.body)
 		}
