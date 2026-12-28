@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -61,6 +62,8 @@ type daemonSeen struct {
 	version string
 	// noProjects: it answered that it makes no worktrees in other projects (held_items.go).
 	noProjects bool
+	// shares: several workers can be in its workspace (shared_workers.go).
+	shares bool
 }
 
 func (s *Service) daemonConnected(i daemonhost.Info) {
@@ -68,7 +71,7 @@ func (s *Service) daemonConnected(i daemonhost.Info) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.daemons[i.WorkspaceID] = daemonSeen{connectedAt: now, takesIDs: daemonhost.ReleasedSince(i.DaemonVersion, messageIDsSince),
-		version: strings.TrimSpace(i.DaemonVersion)}
+		version: strings.TrimSpace(i.DaemonVersion), shares: i.CapabilityVersion >= daemonproto.SharedWorkersCapabilityVersion}
 	s.cameUp[i.WorkspaceID] = true
 }
 

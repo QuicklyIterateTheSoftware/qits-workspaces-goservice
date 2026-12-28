@@ -57,7 +57,8 @@ const NameEntityCommented = "EntityCommented"
 // (Java DeskMentionListener) records when an item's thread asked @desk, and
 // the thread notices (qits-3639) tell agents of review-thread comments, and
 // the branch-delivery notices (qits-4036) tell a branch's agent that it
-// failed, conflicted or moved.
+// failed, conflicted or moved. The leader listener (qits-5568) ends the ad-hoc
+// agents of a person who was deleted.
 func (s *Service) Listeners() []eventstream.Listener {
 	return []eventstream.Listener{{
 		ConsumerID: DeskMentionsID,
@@ -65,7 +66,7 @@ func (s *Service) Listeners() []eventstream.Listener {
 		Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 			return s.onEntityCommented(ctx, f)
 		},
-	}, s.threadListener(), s.deliveryListener(), s.standingListener()}
+	}, s.threadListener(), s.deliveryListener(), s.standingListener(), s.leaderListener()}
 }
 
 // maxMentions bounds the mentions read of one comment.

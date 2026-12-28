@@ -229,6 +229,423 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-idp-service",
+            "event": "UserDeleted",
+            "listener": "qits-workspaces-goservice.DeletedLeaders",
+            "operationId": "deleteUser"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "userId": "00000000-0000-4000-8000-000000000002"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "UserDeleted published by deleteUser to qits-workspaces-goservice.DeletedLeaders",
+      "matchingRules": {
+        "body": {
+          "$.userId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an admin signed in to the CLI",
+          "params": {
+            "authorization": "Bearer 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+            "userId": "00000000-0000-4000-8000-000000000001",
+            "username": "contract-00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "commissionToken"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "createAdhocAgent"
+          }
+        }
+      },
+      "description": "createAdhocAgent: commissionToken",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an agent's token being commissioned for a person who was deleted",
+          "params": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "authorization": "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA==",
+            "callerClientId": "test-broad",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "userId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "claims": {
+              "agent": "00000000-0000-4000-8000-000000000001",
+              "agent_id": "00000000-0000-4000-8000-000000000001",
+              "project": "00000000-0000-4000-8000-000000000002"
+            },
+            "contextId": "agent-00000000-0000-4000-8000-000000000001",
+            "contextKind": "workspace-admin",
+            "gitRefs": [],
+            "userId": "00000000-0000-4000-8000-000000000003"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.claims.agent": {
+              "expression": "${agentId}",
+              "type": "ProviderState"
+            },
+            "$.claims.agent_id": {
+              "expression": "${agentId}",
+              "type": "ProviderState"
+            },
+            "$.claims.project": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "$.contextId": {
+              "expression": "agent-${agentId}",
+              "type": "ProviderState"
+            },
+            "$.userId": {
+              "expression": "${userId}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA=="
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.claims.agent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.claims.agent_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.claims.project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.contextId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.userId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/idp/api/tokens"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "error_description": "no such user"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-idp-service",
+            "operationId": "commissionToken"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "createAdhocAgent"
+          }
+        }
+      },
+      "description": "createAdhocAgent: commissionToken",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an agent's token being commissioned for its person",
+          "params": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "authorization": "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA==",
+            "callerClientId": "test-broad",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "userId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "claims": {
+              "agent": "00000000-0000-4000-8000-000000000001",
+              "agent_id": "00000000-0000-4000-8000-000000000001",
+              "project": "00000000-0000-4000-8000-000000000002"
+            },
+            "contextId": "agent-00000000-0000-4000-8000-000000000001",
+            "contextKind": "workspace-admin",
+            "gitRefs": [],
+            "userId": "00000000-0000-4000-8000-000000000003"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.claims.agent": {
+              "expression": "${agentId}",
+              "type": "ProviderState"
+            },
+            "$.claims.agent_id": {
+              "expression": "${agentId}",
+              "type": "ProviderState"
+            },
+            "$.claims.project": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            },
+            "$.contextId": {
+              "expression": "agent-${agentId}",
+              "type": "ProviderState"
+            },
+            "$.userId": {
+              "expression": "${userId}",
+              "type": "ProviderState"
+            }
+          },
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Basic dGVzdC1icm9hZDp0ZXN0LWJyb2FkLXNlY3JldA=="
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.claims.agent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.claims.agent_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.claims.project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.contextId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.userId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/idp/api/tokens"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "subject": "opaque",
+            "token": "opaque",
+            "tokenId": "00000000-0000-4000-8000-000000000004"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.subject": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.tokenId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-idp-service",
             "operationId": "commissionToken"

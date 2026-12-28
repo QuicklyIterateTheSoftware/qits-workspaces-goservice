@@ -76,7 +76,14 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 		if m.AwaitingInput != nil {
 			awaiting = ptr(*m.AwaitingInput)
 		}
-		flipped = s.activity.record(rowID, cut(command, 200), cut(agentID, 64), state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting)
+		if s.activity.isOutdated(rowID, cut(command, 200), cut(agentID, 64), m.At) {
+			agentID = "" // the command's alone, not the agent's any more
+		}
+		of := cut(agentID, 64)
+		if s.saidOfEnded(agentID, nonBlank(m.SessionID)) {
+			of = "" // likewise
+		}
+		flipped = s.activity.record(rowID, cut(command, 200), of, state, daemonproto.V(m.HookEvent), m.BackgroundWork != nil && *m.BackgroundWork, awaiting, dialogSinceOf(m), m.At)
 	}
 	if agentID != "" {
 		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken
@@ -96,6 +103,14 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 	if flipped {
 		s.activityFlipped(rowID)
 	}
+}
+
+// dialogSinceOf is the frame's dialogSince, zero for none.
+func dialogSinceOf(m daemonproto.AgentActivity) time.Time {
+	if m.DialogSince == nil || *m.DialogSince <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(*m.DialogSince)
 }
 
 func (s *Service) activityFlipped(rowID int64) {
@@ -174,14 +189,17 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	var row store.AgentWorktree
 	var said *uuid.UUID
 	var goal []string
-	moved, anew := false, false
+	known, moved, anew := false, false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID {
+		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID ||
+			isEnded(a, sessionID) { // a late frame of the session that was ended (new_session.go)
 			return err
 		}
+		known = true
 		label := s.UnheardLabel(a)
 		a.LastActivityAt = &when
+		s.agyRuns(&a, commandID)
 		if sessionID != nil {
 			a.SessionID = sessionID
 		}
@@ -211,6 +229,9 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.log().Warn("could not record an agent's activity", "agent", id, "workspace", rowID, "error", err)
 		return
 	}
+	if !known {
+		return
+	}
 	if said != nil {
 		s.messageGone(ctx, row, *said, goal)
 	}
@@ -218,6 +239,10 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		s.waitingMoved(ctx, row, *awaitingInput, hookEvent, sessionID, when)
 	} else if anew {
 		s.relayAnew(ctx, row, s.now())
+	}
+	if deref(row.AttentionCode) == apigen.AttentionCodeDialogOpen.String() && !s.dialogOpen(row) {
+		s.reevaluate(ctx, id)
+		s.Kick() // the message that the dialog held
 	}
 	// A prompt may be the message that waits to be confirmed.
 	if (awaitingInput != nil && *awaitingInput) || (isPromptHook(hookEvent) && row.PendingText != nil) {

@@ -100,8 +100,6 @@ func TestAnotherAgentsCredentialIsRefusedEveryVerb(t *testing.T) {
 		a.do(t, http.MethodPost, a.waits(), other, aWait()),
 		a.do(t, http.MethodGet, a.waits(), other, nil),
 		a.do(t, http.MethodDelete, a.waits()+"/"+id, other, nil),
-		// An admin agent is an agent here, not a person: bound like one.
-		a.do(t, http.MethodPost, a.waits(), a.as(t, "tok-workspace-admin-other", "qits:admin-agent", "qits:agent"), aWait()),
 	} {
 		want(t, r, 403)
 		if r.message(t) != "An agent may declare, list and cancel only its own waits; this credential is not agent "+
@@ -196,6 +194,28 @@ func TestAPersonAndThePlatformActOnAnyAgent(t *testing.T) {
 	}
 }
 
+// An admin agent acts on any agent and on any desk, as a person does (qits-5558). A desk's wait names it as who
+// declared it.
+func TestAnAdminAgentActsOnAnyAgentAndDesk(t *testing.T) {
+	a := agentFixture(t)
+	admin := a.bearer(t, "tok-workspace-admin-other", map[string]any{"project": uuid.NewString(), "context_kind": "workspace-admin",
+		"agent": uuid.NewString()}, "qits:agent", "qits:admin-agent")
+	desk := deskWaits(uuid.NewString())
+	for path, body := range map[string]map[string]any{a.waits(): aWait(), desk: deskWait()} {
+		created := a.do(t, http.MethodPost, path, admin, body)
+		want(t, created, 201)
+		id := created.json(t)["id"].(string)
+		if w, err := a.q.GetWait(t.Context(), uuid.MustParse(id)); err != nil ||
+			path == desk && (w.WaiterSubject == nil || *w.WaiterSubject != "tok-workspace-admin-other") {
+			t.Fatalf("%s: %+v %v", path, w, err)
+		}
+		if list := a.do(t, http.MethodGet, path, admin, nil); len(list.waits(t)) != 1 {
+			t.Fatalf("%s: %s", path, list.body)
+		}
+		want(t, a.do(t, http.MethodDelete, path+"/"+id, admin, nil), 200)
+	}
+}
+
 func TestAnUnprivilegedRoleIsRefused(t *testing.T) {
 	a := agentFixture(t)
 	want(t, a.do(t, http.MethodGet, a.waits(), a.as(t, "bob", "qits:reader"), nil), 403)
@@ -210,7 +230,7 @@ func TestAnInvalidSelectionOrTimeoutIsA400WithTheReason(t *testing.T) {
 	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("ReleaseRequestStepChanged", "stepRunId", "near", "1")})
 	want(t, r, 400)
 	contains(t, r.message(t), "not an operator")
-	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
+	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStateChanged"},
 		"timeout": "2 hours"})
 	want(t, r, 400)
 	contains(t, r.message(t), "ISO-8601")
@@ -440,8 +460,6 @@ func TestNeitherAWorkspaceAgentNorThePlainDeskIsAdmitted(t *testing.T) {
 	project := uuid.NewString()
 	want(t, s.do(t, http.MethodPost, deskWaits(project), s.bearer(t, "tok-workspace-agent-x",
 		map[string]any{"project": project, "context_kind": "workspace", "agent": uuid.NewString()}, "qits:agent"), deskWait()), 403)
-	want(t, s.do(t, http.MethodGet, deskWaits(project), s.bearer(t, "tok-workspace-admin-x",
-		map[string]any{"project": project, "context_kind": "workspace-admin"}, "qits:agent", "qits:admin-agent"), nil), 403)
 	want(t, s.do(t, http.MethodPost, deskWaits(project), s.bearer(t, "desk-delivery-x",
 		map[string]any{"project": project, "context_kind": "desk-delivery"}, "qits:agent", "qits:desk"), deskWait()), 403)
 	want(t, s.do(t, http.MethodGet, deskWaits(project), s.bearer(t, "desk-session-x",
@@ -478,7 +496,7 @@ func TestAnInvalidSelectionTimeoutOrProjectIsA400(t *testing.T) {
 	s := startAPI(t)
 	project := uuid.NewString()
 	desk := asDesk(t, s, project)
-	build := map[string]any{"event": "ReleaseRequestStepChanged"}
+	build := map[string]any{"event": "ReleaseRequestStateChanged"}
 	want(t, s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "P31D"}), 400)
 	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "PT25H"})
 	want(t, r, 400)
@@ -716,7 +734,7 @@ func TestTheAgentAPIsRulesHoldForAProjectAgent(t *testing.T) {
 	project := uuid.NewString()
 	ticket := item(s, project, "TICKET")
 	me := asProjectAgent(t, s, developer, project)
-	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
+	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStateChanged"},
 		"timeout": "PT25H", "work": ticket.ID})
 	want(t, r, 400)
 	contains(t, r.message(t), "24 hours")

@@ -58,6 +58,9 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 		projects = d.Agents.Projects
 	}
 	ids := refs.New(store.New(d.DB), projects, d.Log)
+	if d.Agents != nil {
+		ids.ProjectOfAgent = d.Agents.ProjectOfAgent
+	}
 	if d.Daemons != nil {
 		registerDaemons(mux, d, ids)
 	}

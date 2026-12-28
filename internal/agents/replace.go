@@ -118,7 +118,7 @@ func (s *Service) busyForReplace(ctx context.Context, rowID int64) (string, erro
 		switch {
 		case !ok:
 			return name + " has not said that it is idle.", nil
-		case st == apigen.AgentActivityStateWaiting.String() && s.activity.dialog(a):
+		case s.activity.dialog(a):
 			return name + " asks a person something.", nil
 		case !s.rests(a):
 			return name + " is " + st + ".", nil

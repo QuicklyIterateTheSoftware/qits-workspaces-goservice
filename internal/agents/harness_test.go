@@ -377,8 +377,14 @@ func (f *fakeLife) CreateProjectSlot(ctx context.Context, repositoryID string) (
 
 func (f *fakeLife) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
 	w, err := f.CreateStandingSlot(ctx, repositoryID)
-	if err == nil {
-		_, err = f.q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: worker})
+	if err != nil {
+		return w, err
+	}
+	moving, err := f.q.LockWorkersMovingWith(ctx, worker)
+	for _, m := range moving {
+		if err == nil {
+			_, err = f.q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &w.ID, AgentID: m.AgentID})
+		}
 	}
 	return w, err
 }
@@ -637,6 +643,8 @@ type fakeTokens struct {
 	fail       bool
 	revokeFail bool
 	projects   []string // of the workspace agents' commissions
+	people     []string // the user ids of the same commissions
+	gone       string   // the user id of a person who was deleted
 	// projectAsks are the project agents' commissions: kind, context, project, entity.
 	projectAsks [][]string
 	// named are the agent ids of the standing and project agents' commissions.
@@ -655,12 +663,16 @@ func (f *fakeTokens) nth(key string) string {
 	return ""
 }
 
-func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, project string, gitRefs []string, admin bool) (lifecycle.Token, error) {
+func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, project string, gitRefs []string, admin bool, userID string) (lifecycle.Token, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.projects = append(f.projects, project)
+	f.people = append(f.people, userID)
 	if f.fail {
 		return lifecycle.Token{}, errors.New("qits-idp answered 503")
+	}
+	if userID != "" && f.gone == userID {
+		return lifecycle.Token{}, fmt.Errorf("%w: qits-idp answered 409", lifecycle.ErrPersonGone)
 	}
 	if f.minted == nil {
 		f.minted = map[string][]string{}

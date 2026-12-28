@@ -60,11 +60,17 @@ type activityEntry struct {
 
 type agentEntry struct {
 	activityEntry
+	command        string // the harness that said it
+	saidAt         int64  // when, by its daemon's clock; 0 when that is not told
 	backgroundWork bool
 	awaitingInput  *bool
-	dialog         bool      // its last frame is the notice of an open dialog
+	dialog         bool      // a dialog is open: its last frame says since when, or is the notice of one
+	dialogSince    time.Time // since when, zero when none is open or the daemon does not say it
+	saysDialogs    bool      // its daemon has said since when: a frame without it then tells of no dialog
 	idleAt         time.Time // when its last IDLE frame came
-	freeAt         time.Time // when it last stopped working: its first frame that is not BUSY after a BUSY one, or after none
+	// freeAt is when it last stopped working: its first frame that is not BUSY after a BUSY one, or after
+	// none; or when its dialog ended, if that came later.
+	freeAt time.Time
 }
 
 func newActivity(ttl time.Duration) *activity {
@@ -86,9 +92,13 @@ func (a *activity) expired(e activityEntry, now time.Time) bool {
 	return e.state == apigen.AgentActivityStateEnded.String() && !now.Before(e.at.Add(a.ttl))
 }
 
-// record keeps a frame's state and tells whether the row's rollup flipped.
-func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool) bool {
+// record keeps a frame's state and tells whether the row's rollup flipped. dialogSince is
+// daemonproto.AgentActivity's, zero for none; saidAt is its At.
+func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool, dialogSince time.Time, saidAt int64) bool {
 	now := a.now()
+	if state == apigen.AgentActivityStateEnded.String() {
+		dialogSince = time.Time{} // it went with the harness
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	before := a.rollupLocked(rowID, now)
@@ -106,14 +116,26 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 			freeAt := last.freeAt
 			if state == apigen.AgentActivityStateBusy.String() {
 				freeAt = time.Time{}
-			} else if !ok || last.state == apigen.AgentActivityStateBusy.String() || freeAt.IsZero() {
+			} else if !ok || last.state == apigen.AgentActivityStateBusy.String() || freeAt.IsZero() ||
+				(!last.dialogSince.IsZero() && dialogSince.IsZero()) { // nothing was typed into the dialog
 				freeAt = now
 			}
-			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
-				dialog: isDialog(state, hook, awaitingInput), idleAt: idleAt, freeAt: freeAt}
+			says := last.saysDialogs || !dialogSince.IsZero()
+			dialog := !dialogSince.IsZero() || (!says && isDialog(state, hook, awaitingInput))
+			a.byAgent[agent] = agentEntry{activityEntry: e, command: commandID, saidAt: saidAt, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
+				dialog: dialog, dialogSince: dialogSince, saysDialogs: says, idleAt: idleAt, freeAt: freeAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
+}
+
+// isOutdated: the frame is the last word of a harness before the one that the agent's state is of. A daemon keeps
+// that of one that crashed, and on a new connection says it again in any order with the present one's.
+func (a *activity) isOutdated(rowID int64, commandID, agentID string, saidAt int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	last, ok := a.byAgent[key{rowID, agentID}]
+	return ok && last.command != commandID && saidAt > 0 && saidAt < last.saidAt
 }
 
 // drop forgets a row's entries: its daemon went.
@@ -188,6 +210,21 @@ func (a *activity) stateOf(agent store.AgentWorktree) (string, bool) {
 	return e.state, true
 }
 
+// entryOf is all that the agent's last frame said.
+func (a *activity) entryOf(agent store.AgentWorktree) (agentEntry, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[keyOf(agent)]
+	return e, ok && !a.expired(e.activityEntry, a.now())
+}
+
+// forgetAgent forgets what the agent's harness said: it is gone, and the next one is new.
+func (a *activity) forgetAgent(agent store.AgentWorktree) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.byAgent, keyOf(agent))
+}
+
 // idleAt is when the agent's last IDLE frame came, zero when none is known.
 func (a *activity) idleAt(agent store.AgentWorktree) time.Time {
 	a.mu.Lock()
@@ -202,13 +239,24 @@ func (a *activity) freeAt(agent store.AgentWorktree) time.Time {
 	return a.byAgent[keyOf(agent)].freeAt
 }
 
-// isDialog: the frame tells of a dialog. A daemon also reports a turn whose background work took too
-// long as a Stop that is WAITING and awaits input; there the prompt is open, and no dialog.
+// isDialog: the frame of a daemon that does not say since when tells of a dialog. A daemon also reports
+// a turn whose background work took too long as a Stop that is WAITING and awaits input; there the
+// prompt is open, and no dialog.
 func isDialog(state, hook string, awaitingInput *bool) bool {
 	return hook == hookNotification && state == apigen.AgentActivityStateWaiting.String() && awaitingInput != nil && *awaitingInput
 }
 
-// dialog: the agent waits for an answer that only a person can give.
+// dialogSince is since when the agent's dialog is open, zero for none. known = false when the agent
+// has sent no frame on this connection of its daemon.
+func (a *activity) dialogSince(agent store.AgentWorktree) (since time.Time, known bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.byAgent[keyOf(agent)]
+	return e.dialogSince, ok
+}
+
+// dialog: the agent waits for an answer that only a person can give, also while its main
+// conversation goes on beside a subagent's dialog.
 func (a *activity) dialog(agent store.AgentWorktree) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()

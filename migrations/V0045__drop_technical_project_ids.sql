@@ -1,6 +1,6 @@
 -- The technical project ids go (qits-5404): project_slug names the project of an agent and of a wait. The
--- version before this one neither finds nor answers anything by them, and looks whether they are there before it
--- writes them. There is no way back to an older one.
+-- versions from 2026.1227.161351 on neither find nor answer anything by them, and look whether they are there
+-- before they write them. There is no way back to an older one.
 --
 -- It alters both tables, so that either all of it is there or nothing. The service locks waits before agents and
 -- agents before waits (V0016), so this takes both locks at the beginning, and lets the first go when it does not

@@ -22,11 +22,15 @@ import (
 )
 
 // CapabilityVersion is the capability the Java protocol jar announces (DaemonProtocol).
-const CapabilityVersion = 14
+const CapabilityVersion = 15
 
 // TunnelCapabilityVersion is the first capability whose daemon serves a reverse-tunnel stream.
 // Below it a daemon cannot be reached at all (qits-780 removed the direct address).
 const TunnelCapabilityVersion = 4
+
+// SharedWorkersCapabilityVersion is the first capability whose daemon pushes for several workers in one workspace, each
+// with its own token, and names the worktree of the commits that were not pushed (qits-5553).
+const SharedWorkersCapabilityVersion = 15
 
 // ProvisionCorrelationID tags the CommandChunks of the daemon's own provisioning.
 const ProvisionCorrelationID = "provision"
@@ -149,6 +153,11 @@ type AgentActivity struct {
 	AwaitingInput  *bool
 	AgentID        *string
 	BackgroundWork *bool
+	// DialogSince is since when, in epoch milliseconds, the harness shows a dialog that only a person
+	// can answer, in the main conversation or a subagent's (qits-5596). It is on every frame while one
+	// is open, whatever State says, and on none otherwise. When a dialog opens or ends, the daemon
+	// sends its last frame again. An older daemon never has it.
+	DialogSince *int64
 }
 
 // AgentBranchPushed reports a branch the daemon pushed for an agent. ProjectSlug is the project of the

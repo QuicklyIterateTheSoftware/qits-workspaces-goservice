@@ -55,6 +55,33 @@ func TestTheWorkersDoors(t *testing.T) {
 			t.Errorf("%.60s: %d %s", body, code, raw)
 		}
 	}
+	for n, want := range map[string]int{"0": 400, "11": 400, "1.5": 400, `"2"`: 400, "null": 200, "1": 200, "2": 200} {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","workersPerWorkspace":`+n+`}`)); code != want {
+			t.Errorf("%s workers in a workspace: %d %s", n, code, raw)
+		}
+	}
+	for harness, want := range map[string]int{`"GEMINI"`: 400, "1": 400, "null": 200, `"AGY"`: 200} {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","harness":`+harness+`}`)); code != want {
+			t.Errorf("the harness %s: %d %s", harness, code, raw)
+		}
+		if is := map[string]string{"null": "CLAUDE", `"AGY"`: "AGY"}[harness]; code == 200 && !strings.Contains(string(raw), `"harness":"`+is+`"`) {
+			t.Errorf("the harness %s: %s", harness, raw)
+		}
+	}
+	create := func(more string) (w apigen.Worker) {
+		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go"`+more+`}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
+			t.Fatalf("%d %s", code, raw)
+		}
+		return w
+	}
+	for range 2 { // the second finds a free place at the latest: beside the first
+		if alone := create(""); alone.WorkspaceID != nil {
+			t.Errorf("without the number it joined the workspace %d", *alone.WorkspaceID)
+		}
+	}
+	if joined := create(`,"workersPerWorkspace":2`); joined.WorkspaceID == nil {
+		t.Error("with 2 it joined none")
+	}
 	keyed := func() (w apigen.Worker) {
 		if code, raw = s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go","requestKey":"queue-7"}`)); code != 200 || json.Unmarshal(raw, &w) != nil {
 			t.Fatalf("%d %s", code, raw)

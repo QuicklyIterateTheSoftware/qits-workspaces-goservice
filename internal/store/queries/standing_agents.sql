@@ -88,6 +88,19 @@ where (qualified_id = nullif(@qualified_id::text, '')
   and released_at is null
 order by claimed_at, id;
 
+-- name: FindActiveAgentByClaim :one
+-- The ACTIVE agent an item is assigned to. Until the event of a move is handled two may have an open
+-- claim on it; the newer one is right.
+select a.* from agent_worktree a
+join standing_agent_claim c on c.agent_id = a.id
+where (c.qualified_id = nullif(@qualified_id::text, '')
+       or (c.entity_id = @entity_id::text
+           and (@qualified_id::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))
+  and c.released_at is null
+  and a.state = 'ACTIVE'
+order by c.claimed_at desc, c.id
+limit 1;
+
 -- name: ListOpenOrReopenableStandingClaimsByAgent :many
 select * from standing_agent_claim
 where agent_id = @agent_id and (released_at is null or released_on is not null)

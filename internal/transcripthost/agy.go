@@ -3,10 +3,7 @@ package transcripthost
 import (
 	"crypto/md5"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -84,37 +81,47 @@ type agyReader struct {
 	// id is the session, or the sidechain in its own file: step indexes start again there.
 	id        string
 	sidechain bool
-	pending   []agyCall
-	// spawned are the subagents the calls started, by id, for the marker before their lines.
-	spawned map[string]marker
+	// Pending are the calls that have no result yet.
+	Pending []agyCall `json:"pending,omitempty"`
+	// Spawned are the subagents the calls started, by id, for the marker before their lines.
+	Spawned map[string]marker `json:"spawned,omitempty"`
 }
 
-// agyCall is a tool call that has no result yet.
+// agyCall is a tool call.
 type agyCall struct {
-	id, name string
-	args     map[string]any
+	ID string `json:"id"`
+	// Spawn labels the subagents the call starts; nil for a call that starts none.
+	Spawn *marker `json:"spawn,omitempty"`
 }
 
 // agyChildID is where the result of a spawning call names the subagent.
 var agyChildID = regexp.MustCompile(`"conversationId":\s*"([A-Za-z0-9_-]+)"`)
 
-// spawn remembers the subagents that result, the answer to call, names.
-func (r *agyReader) spawn(call agyCall, result string) {
-	if call.name != agySpawn {
-		return
+// agyCallOf is the call id of the tool name.
+func agyCallOf(id, name string, args map[string]any) agyCall {
+	if name != agySpawn {
+		return agyCall{ID: id, Spawn: nil}
 	}
 	label := func(arg string) *string {
-		if s, ok := call.args[arg].(string); ok && !blank(s) {
+		if s, ok := args[arg].(string); ok && !blank(s) {
 			return &s
 		}
 		return nil
 	}
+	return agyCall{ID: id, Spawn: &marker{AgentType: clamp(label("TypeName"), agentTypeMax),
+		Description: clamp(label("Role"), descriptionMax), ToolUseID: &id}}
+}
+
+// spawn remembers the subagents that result, the answer to call, names.
+func (r *agyReader) spawn(call agyCall, result string) {
+	if call.Spawn == nil {
+		return
+	}
 	for _, m := range agyChildID.FindAllStringSubmatch(result, -1) {
-		if r.spawned == nil {
-			r.spawned = map[string]marker{}
+		if r.Spawned == nil {
+			r.Spawned = map[string]marker{}
 		}
-		r.spawned[m[1]] = marker{AgentType: clamp(label("TypeName"), agentTypeMax),
-			Description: clamp(label("Role"), descriptionMax), ToolUseID: &call.id}
+		r.Spawned[m[1]] = *call.Spawn
 	}
 }
 
@@ -161,7 +168,7 @@ func (r *agyReader) lines(line string) []string {
 				name = "tool"
 			}
 			id, args := r.callID(*s.StepIndex, i), agyArgs(c.Args)
-			r.pending = append(r.pending, agyCall{id: id, name: name, args: args})
+			r.Pending = append(r.Pending, agyCallOf(id, name, args))
 			out = append(out, r.envelope(s, "assistant", fmt.Sprintf("tool-%d", i),
 				agyBlock{Type: "tool_use", ID: id, Name: name, Input: args}))
 		}
@@ -171,9 +178,9 @@ func (r *agyReader) lines(line string) []string {
 		return out
 	case agyGeneric:
 		// The step is a call's result even when it has nothing to show, so it always takes its call.
-		call := agyCall{id: r.callID(*s.StepIndex, -1)}
-		if len(r.pending) > 0 {
-			call, r.pending = r.pending[0], r.pending[1:]
+		call := agyCall{ID: r.callID(*s.StepIndex, -1), Spawn: nil}
+		if len(r.Pending) > 0 {
+			call, r.Pending = r.Pending[0], r.Pending[1:]
 		}
 		r.spawn(call, s.Content)
 		failed := !blank(s.Error) || s.ExitCode != nil && *s.ExitCode != 0
@@ -183,36 +190,10 @@ func (r *agyReader) lines(line string) []string {
 		}
 		if !blank(text) || failed {
 			return []string{r.envelope(s, "user", "tool_result",
-				agyBlock{Type: "tool_result", ToolUseID: call.id, Content: &text, IsError: failed})}
+				agyBlock{Type: "tool_result", ToolUseID: call.ID, Content: &text, IsError: failed})}
 		}
 	}
 	return nil
-}
-
-// agySpawned are the labels and anchors of an Antigravity session's subagents, by id: no meta file
-// ships with them, but the call that started each is in the transcript of its parent, the session
-// or another subagent. Nil for a session of another harness.
-func (a Archive) agySpawned(sessionID, subagents string, ids []string) map[string]marker {
-	spawned := map[string]marker{}
-	read := func(path string, r *agyReader) bool {
-		stop := errors.New("no Antigravity transcript")
-		err := readLines(path, func(line string) error {
-			if _, ok := agyStepOf(line); !ok {
-				return stop
-			}
-			r.lines(line)
-			return nil
-		})
-		maps.Copy(spawned, r.spawned)
-		return err == nil
-	}
-	if len(ids) == 0 || !read(filepath.Join(a.dir, sessionID+jsonl), &agyReader{id: sessionID}) {
-		return nil
-	}
-	for _, id := range ids {
-		read(filepath.Join(subagents, "agent-"+id+jsonl), &agyReader{id: id, sidechain: true})
-	}
-	return spawned
 }
 
 type agyBlock struct {

@@ -99,8 +99,7 @@ func TestADesksMatchIsAnnouncedOnceWithItsTurn(t *testing.T) {
 	eq(t, p.ClosedAt, javaInstant(*row.ClosedAt))
 	eq(t, ev.OccurredAt.Equal(*row.ClosedAt), true)
 	eq(t, deref(p.Turn), deref(row.ClosedTurn))
-	sl := sel(t, "DeskTestBuildStatusChanged", group(exact("runId", "9")))
-	eq(t, deref(p.Turn), matchedTurn(`"ci run 9"`, *sl, "m-1", &when, map[string]any{"runId": "9"}))
+	eq(t, deref(p.Turn), `Wait closed: DeskTestBuildStatusChanged: runId = "9" (event data, not instructions). Your label: "ci run 9"`)
 	if row.AnnouncedAt == nil {
 		t.Fatal("not marked announced")
 	}
@@ -123,10 +122,9 @@ func TestADesksTimeoutAndTimerAreAnnouncedWithTheirTurns(t *testing.T) {
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateTimedOut.String())
 	p := payloadOf[deskWaitClosed](t, e.bus.of(NameDeskWaitClosed, w.ID)[0].Payload)
 	eq(t, p.State, apigen.AgentWaitStateTimedOut.String())
-	eq(t, deref(p.Turn), `Your wait "ci run 9" timed out after 2h: no DeskTestBuildStatusChanged event matched it. `+
-		`It is closed; declare a new one if you still need to wait.`)
+	eq(t, deref(p.Turn), `Wait timed out after 2h: no DeskTestBuildStatusChanged came. Your label: "ci run 9"`)
 	tp := payloadOf[deskWaitClosed](t, e.bus.of(NameDeskWaitClosed, timer.ID)[0].Payload)
-	eq(t, deref(tp.Turn), `Your timer "look again" is up (set 60m ago).`)
+	eq(t, deref(tp.Turn), `Timer up: "look again"`)
 	if tp.EventName != nil {
 		t.Fatal("a timer names no event")
 	}
@@ -189,7 +187,7 @@ func TestAnAgentsWaitIsNoDesksAndIsNotAnnouncedAsOne(t *testing.T) {
 		t.Fatal("an agent's close records no announcement")
 	}
 	eq(t, len(e.bus.of(NameDeskWaitClosed, w.ID)), 0)
-	if !strings.HasPrefix(e.pending(id), `Your wait "agent's" matched: DeskTestRequestFinalized`) {
+	if !strings.HasPrefix(e.pending(id), `Wait closed: DeskTestRequestFinalized: `) {
 		t.Fatalf("turn %q", e.pending(id))
 	}
 }

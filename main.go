@@ -34,12 +34,13 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
-func main() { os.Exit(start()) }
+func main() { os.Exit(start(nil)) }
 
 // start runs the service until SIGINT or SIGTERM and returns its exit code.
-func start() int {
+// listening, when set, is told the bound addresses.
+func start(listening func(plain, secure net.Addr)) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := run(ctx, nil)
+	err := run(ctx, listening)
 	stop()
 	if err != nil {
 		slog.Error("qits-workspaces-goservice stopped", "error", err)
@@ -150,7 +151,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
 		return err
 	}
-	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, kept, life.Repositories, declared.Twins, d.Daemons)
+	transcripts, stopIngest, err := transcriptHost(ctx, cfg, pool, d.Daemons)
 	if err != nil {
 		return err
 	}
@@ -159,7 +160,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	memory, stopMemory := projectMemory(ctx, pool, life.Repositories, d.Daemons)
 	defer stopMemory()
 	d.Waits = declared
-	d.Branches.Kick, d.Branches.StillWorks = agentsSvc.Kick, agentsSvc.StillWorks
+	d.Branches.Kick, d.Branches.StillWorks, d.Branches.HoldsOpenItem = agentsSvc.Kick, agentsSvc.StillWorks, agentsSvc.HoldsOpenItem
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Memory = memory

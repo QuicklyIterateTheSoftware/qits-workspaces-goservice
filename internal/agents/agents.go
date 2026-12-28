@@ -90,7 +90,7 @@ func (d DaemonHost) Do(ctx context.Context, rowID int64, req daemonhost.Request)
 // Tokens mints and deletes agents' tokens at qits-idp. *lifecycle.TokenClient
 // is one.
 type Tokens interface {
-	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool) (lifecycle.Token, error)
+	CommissionAgent(ctx context.Context, agentID, projectID string, gitRefs []string, admin bool, userID string) (lifecycle.Token, error)
 	CommissionStandingAgent(ctx context.Context, agentID, projectSlug, projectID, agentName string, gitRefs []string) (lifecycle.Token, error)
 	CommissionProjectAgent(ctx context.Context, agentID, kind, contextID, projectID, entityID string) (lifecycle.Token, error)
 	SyncTokenGitRefs(ctx context.Context, tokenID string, gitRefs []string) error
@@ -154,7 +154,8 @@ type Service struct {
 	Projects               Projects
 	Daemon                 Daemon
 	Tokens                 Tokens
-	WithoutProject         lifecycle.WithoutProject // which tokens name no project
+	WithoutProject         lifecycle.WithoutProject       // which tokens name no project
+	AgyTermsAccepted       func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not
 	AgentConfigs           lifecycle.AgentConfigurations
 	Bus                    lifecycle.Publisher
 	Waits                  Waits
@@ -219,6 +220,7 @@ type Service struct {
 	waitingForCapacity     map[uuid.UUID]bool
 	unaskedExits           map[uuid.UUID]unaskedExit
 	closedBranchCheckedAt  map[uuid.UUID]time.Time
+	keptByItems            map[uuid.UUID]keptByItems // the answers of heldItemsOf that keep an agent
 	lastSlotRemovalFailure map[int64]string
 	unresolvedPushes       []pendingPush
 	provisionFailures      map[string][]time.Time
@@ -243,12 +245,21 @@ type Service struct {
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
-	// checking are the ending workers whose leftovers are looked for now, outside of the pass (qits-5421).
-	checking map[uuid.UUID]bool
+	// checking counts who looks now for the leftovers of an ending worker, outside of the pass (qits-5421).
+	checking map[uuid.UUID]int
+	// leaving are the removed workers whose harness could not be stopped in a workspace that others go on in, and
+	// when that is tried again (qits-5553).
+	leaving map[uuid.UUID]time.Time
 	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
 	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
+	// changingSession are the agents whose harness is stopped now for a new session (new_session.go).
+	changingSession map[uuid.UUID]bool
+	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
+	sessionEndHeld map[uuid.UUID]heldSessionEnd
+	// endedSessions are the sessions this process ended last.
+	endedSessions map[uuid.UUID]string
 }
 
 type backoff struct {
@@ -321,6 +332,7 @@ func New(s *Service) *Service {
 	s.waitingForCapacity = map[uuid.UUID]bool{}
 	s.unaskedExits = map[uuid.UUID]unaskedExit{}
 	s.closedBranchCheckedAt = map[uuid.UUID]time.Time{}
+	s.keptByItems = map[uuid.UUID]keptByItems{}
 	s.lastSlotRemovalFailure = map[int64]string{}
 	s.provisionFailures = map[string][]time.Time{}
 	s.provisionAlarmedAt = map[string]time.Time{}
@@ -333,8 +345,12 @@ func New(s *Service) *Service {
 	s.firstStarts = map[uuid.UUID]backoff{}
 	s.worktreesIn = map[uuid.UUID][]string{}
 	s.crashes = map[uuid.UUID]backoff{}
-	s.checking = map[uuid.UUID]bool{}
+	s.checking = map[uuid.UUID]int{}
+	s.leaving = map[uuid.UUID]time.Time{}
 	s.cameUp = map[int64]bool{}
+	s.changingSession = map[uuid.UUID]bool{}
+	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
+	s.endedSessions = map[uuid.UUID]string{}
 	return s
 }
 

@@ -18,7 +18,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -218,7 +218,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -285,12 +285,84 @@
           "qits-trigger": {
             "app": "qits-workspaces-goservice",
             "kind": "schedule",
+            "schedule": "eventstream.Bus.CatchUp(qits-workspaces-goservice.DeletedLeaders)"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261228.41308"
+          }
+        }
+      },
+      "description": "eventstream.Bus.CatchUp(qits-workspaces-goservice.DeletedLeaders): listEvents (one name)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no events"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/events/api/events",
+        "query": {
+          "limit": [
+            "200"
+          ],
+          "name": [
+            "UserDeleted"
+          ],
+          "order": [
+            "stored"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "events": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "listEvents"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
             "schedule": "eventstream.Bus.CatchUp(qits-workspaces-goservice.DeskMentions)"
           },
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -362,7 +434,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -434,7 +506,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -506,7 +578,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -578,7 +650,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -650,7 +722,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -722,7 +794,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -794,7 +866,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -870,7 +942,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -946,7 +1018,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1012,7 +1084,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1076,12 +1148,81 @@
           "qits-trigger": {
             "app": "qits-workspaces-goservice",
             "kind": "schedule",
+            "schedule": "eventstream.Bus.initialize(qits-workspaces-goservice.DeletedLeaders)"
+          },
+          "qits-via": {
+            "artifact": "qits-eventstream-golib",
+            "repository": "qits-eventstream-golib",
+            "version": "v0.20261228.41308"
+          }
+        }
+      },
+      "description": "eventstream.Bus.initialize(qits-workspaces-goservice.DeletedLeaders): listEvents (one name)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no events"
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/events/api/events",
+        "query": {
+          "limit": [
+            "1"
+          ],
+          "name": [
+            "UserDeleted"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "events": []
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-events-service",
+            "operationId": "listEvents"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
             "schedule": "eventstream.Bus.initialize(qits-workspaces-goservice.DeskMentions)"
           },
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1150,7 +1291,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1219,7 +1360,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1288,7 +1429,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1357,7 +1498,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1426,7 +1567,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },
@@ -1495,7 +1636,7 @@
           "qits-via": {
             "artifact": "qits-eventstream-golib",
             "repository": "qits-eventstream-golib",
-            "version": "v0.20261226.133940"
+            "version": "v0.20261228.41308"
           }
         }
       },

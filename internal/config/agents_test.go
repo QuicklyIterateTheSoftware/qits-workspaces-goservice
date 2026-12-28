@@ -15,12 +15,12 @@ func TestTheUnheardMessageSetting(t *testing.T) {
 	}
 }
 
-func TestWorkersAreOffUntilTheyAreTurnedOn(t *testing.T) {
-	if a, err := loadAgents(); err != nil || a.Workers {
+func TestWorkersCanBeCreatedUntilTheyAreTurnedOff(t *testing.T) {
+	if a, err := loadAgents(); err != nil || !a.Workers {
 		t.Fatalf("%+v %v", a, err)
 	}
-	t.Setenv("QITS_WORKSPACES_WORKERS_ENABLED", "true")
-	if a, err := loadAgents(); err != nil || !a.Workers {
+	t.Setenv("QITS_WORKSPACES_WORKERS_ENABLED", "false")
+	if a, err := loadAgents(); err != nil || a.Workers {
 		t.Fatalf("%+v %v", a, err)
 	}
 }

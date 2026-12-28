@@ -212,6 +212,18 @@
         }
       ]
     },
+    "agents usage": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "wait branch": {
       "args": [
         {

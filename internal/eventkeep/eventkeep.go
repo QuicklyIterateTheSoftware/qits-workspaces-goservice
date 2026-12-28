@@ -9,16 +9,16 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
 // keeps is how long qits-events keeps each event. The publisher decides; the
 // events consumers rebuild their state from are for good; at least 8 days,
 // as waits read 7 days back (qits-5391). A name missing here is not published.
+//
+// An event says that something happened that another part or a person acts on. Progress,
+// measurements and settings are none: they are read from the service that has them (qits-5566).
 var keeps = map[string]eventstream.Keep{
-	transcripthost.EventUsageRecorded: eventstream.KeepDays(10),
-
 	waits.NameAgentWaitOpened:        eventstream.KeepDays(30),
 	waits.NameAgentWaitChanged:       eventstream.KeepDays(30),
 	waits.NameAgentWaitClosed:        eventstream.KeepDays(30),

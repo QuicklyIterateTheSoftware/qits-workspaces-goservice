@@ -15,6 +15,7 @@ import (
 const (
 	ReleaseRequestStateChanged = "ReleaseRequestStateChanged"
 	ReleaseRequestStepChanged  = "ReleaseRequestStepChanged"
+	ReleaseRequestPhaseEnded   = "ReleaseRequestPhaseEnded"
 	EntityTransitioned         = "EntityTransitioned"
 	EntityCommented            = "EntityCommented"
 	BranchDeliveryChanged      = "BranchDeliveryChanged"
@@ -137,11 +138,12 @@ func ParseSubject(s *selection.Selection) Subject {
 	return Subject{Kind: r.kind, Ref: *ref, TargetStates: targets, StatePath: path, Repository: repo, Project: project}
 }
 
-// StepWaitRequest is the release request of a wait on its steps: the one
+// StepWaitRequest is the release request of a wait on its steps or on the end
+// of its phases: the one
 // every group names, exactly; "" otherwise. It only tells what an announced
 // wait was about: ParseSubject, and so the lookup and the breaks, do not use it.
 func StepWaitRequest(s *selection.Selection) string {
-	if s == nil || s.Event != ReleaseRequestStepChanged {
+	if s == nil || s.Event != ReleaseRequestStepChanged && s.Event != ReleaseRequestPhaseEnded {
 		return ""
 	}
 	request := ""

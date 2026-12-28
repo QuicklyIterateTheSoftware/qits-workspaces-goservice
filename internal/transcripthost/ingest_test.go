@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,11 +19,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/redact"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
@@ -34,35 +35,6 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 const session = "11111111-1111-1111-1111-111111111111"
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-// repos is qits-projects naming every repository's project.
-type repos struct {
-	mu    sync.Mutex
-	asked int
-	down  bool
-}
-
-func (r *repos) Find(_ context.Context, id string) (lifecycle.Repository, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.asked++
-	if r.down {
-		return lifecycle.Repository{}, false, errors.New("connection refused")
-	}
-	return lifecycle.Repository{ID: id, ProjectSlug: "qits"}, true, nil
-}
-
-// FindWithProject is never asked: the usage names the project by its slug.
-func (r *repos) FindWithProject(context.Context, string) (lifecycle.RepositoryWithProject, bool, error) {
-	return lifecycle.RepositoryWithProject{}, false, errors.New("qits-projects was asked")
-}
-
-// twins names work items for people.
-type twins struct{}
-
-func (twins) WorkQualifiedID(_ context.Context, work string) string {
-	return "qits-" + work[len(work)-4:]
-}
 
 // slot inserts a workspace row.
 func slot(t *testing.T, db store.DBTX) int64 {
@@ -189,6 +161,27 @@ func TestAChunkForTheWorkspacesOwnAgentIsStoredAndAMismatchIsAnsweredWithAResync
 	}
 }
 
+// The list has the numbers of a session as it comes in, without a read of what came before (qits-5544).
+func TestTheIngestStoresTheNumbersOfASession(t *testing.T) {
+	s := started(t)
+	row := slot(t, s.env.Deps.DB)
+	a := agent(t, s.env.Deps.DB, row, "")
+	lines := strings.Repeat(`{"type":"user","message":{"content":"`+strings.Repeat("x", 900)+`"}}`+"\n", 100)
+	d := s.connect(t, row)
+	for _, file := range []string{"main", "subagents/agent-a1.jsonl"} {
+		d.Send(t, chunk(a.String(), "cmd-1", file, 0, lines))
+	}
+	dir := filepath.Join(s.store.Root(), a.String())
+	eventually(t, "counted", func() bool {
+		for _, kept := range []string{"." + session + ".numbers", filepath.Join(session, "subagents", ".agent-a1.numbers")} {
+			if raw, err := os.ReadFile(filepath.Join(dir, kept)); err != nil || !strings.Contains(string(raw), `"turns":100`) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // A token a tool printed is stored masked, at the source's length: the next chunk the daemon
 // sends at its own offset is appended, with no resync (qits-4720).
 func TestAChunkHoldingATokenIsStoredMaskedAtItsOwnLength(t *testing.T) {
@@ -211,6 +204,56 @@ func TestAChunkHoldingATokenIsStoredMaskedAtItsOwnLength(t *testing.T) {
 	}
 	if got := held(t, s.store, a, session+".jsonl"); got != masked+second {
 		t.Fatalf("held %q", got)
+	}
+}
+
+// The daemon ships by these answers. The file is the same in qits-workspace-godaemon, which tests its shipper
+// against a host that is held to it (qits-5659).
+func TestTheAnswersADaemonShipsBy(t *testing.T) {
+	raw, err := os.ReadFile("testdata/transcript-host.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		Steps []struct {
+			About, Data, Held string
+			Offset            int64
+			Answer            *int64
+		}
+	}
+	if err := json.Unmarshal(raw, &contract); err != nil || len(contract.Steps) == 0 {
+		t.Fatal(err)
+	}
+	db := testkit.Database(t)
+	st, err := transcripthost.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	in := transcripthost.NewIngest(transcripthost.Ingest{Queries: store.New(db), Store: st,
+		Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	row := slot(t, db)
+	a := agent(t, db, row, "")
+	for _, step := range contract.Steps {
+		log.Reset()
+		frame, err := daemonproto.Encode(chunk(a.String(), "", "main", step.Offset, step.Data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := daemonproto.Decode(frame)
+		if err != nil {
+			t.Fatalf("%s: %v", step.About, err)
+		}
+		got := in.Accept(t.Context(), row, m.(daemonproto.TranscriptChunk))
+		if (got == nil) != (step.Answer == nil) || got != nil && got.Size != *step.Answer {
+			t.Errorf("%s: answered %+v", step.About, got)
+		}
+		if h := held(t, st, a, session+".jsonl"); h != step.Held {
+			t.Errorf("%s: held %q", step.About, h)
+		}
+		if logged := strings.Contains(log.String(), "does not start where the store ends"); logged != (got != nil && step.Data != "") {
+			t.Errorf("%s: logged %q", step.About, log.String())
+		}
 	}
 }
 
@@ -283,46 +326,33 @@ func assistantLine(id, model string, in, out, created, read int, at string) stri
 		at, id, model, in, out, created, read)
 }
 
-type usageEvent struct {
-	AgentID, SessionID, Model, WorkID, WorkspaceID, ProjectID, WorkQualifiedID string
-	Messages                                                                   int
-	InputTokens, OutputTokens, CacheCreationTokens, CacheReadTokens            int64
-}
-
-func usages(t *testing.T, bus *testkit.Bus) ([]usageEvent, []time.Time) {
+// sums are the agent's sums per model: messages, input, output, cache creation, cache read.
+func sums(t *testing.T, db *db.Pool, agent uuid.UUID) map[string][5]int64 {
 	t.Helper()
-	var out []usageEvent
-	var times []time.Time
-	for _, e := range bus.Snapshot() {
-		if e.Name != transcripthost.EventUsageRecorded {
-			continue
-		}
-		raw, err := json.Marshal(e.Payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var u usageEvent
-		if err := json.Unmarshal(raw, &u); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, u)
-		times = append(times, e.OccurredAt)
+	rows, err := store.New(db).ListAgentUsage(t.Context(), agent)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return out, times
+	out := map[string][5]int64{}
+	for _, r := range rows {
+		out[r.Model] = [5]int64{r.Messages, r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens}
+	}
+	return out
 }
 
-func TestTheSameChunkTwicePublishesOnce(t *testing.T) {
+func TestAnAgentsUsageIsSummedOnce(t *testing.T) {
 	db := testkit.Database(t)
 	st, err := transcripthost.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	bus := &testkit.Bus{}
-	r := &repos{}
-	in := transcripthost.NewIngest(transcripthost.Ingest{Queries: store.New(db), Store: st, Log: quiet,
-		Usage: &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: r, Log: quiet}})
+	newIngest := func() *transcripthost.Ingest {
+		return transcripthost.NewIngest(transcripthost.Ingest{Queries: store.New(db), Store: st, Log: quiet,
+			Usage: &transcripthost.Recorder{DB: db, Store: st}})
+	}
+	in := newIngest()
 	row := slot(t, db)
-	a := agent(t, db, row, "")
+	a, other := agent(t, db, row, ""), agent(t, db, row, "")
 	id := "msg_" + uuid.NewString()
 	data := assistantLine(id, "claude-opus-5-5", 10, 20, 30, 40, "2026-11-25T10:00:00Z") +
 		assistantLine(id, "claude-opus-5-5", 10, 20, 30, 40, "2026-11-25T10:00:01Z") +
@@ -334,127 +364,53 @@ func TestTheSameChunkTwicePublishesOnce(t *testing.T) {
 	if r := in.Accept(t.Context(), row, chunk(a.String(), "cmd", "main", 0, data)); r == nil || r.Size != int64(len(data)) {
 		t.Fatalf("the duplicate: %#v", r)
 	}
-	events, times := usages(t, bus)
-	if len(events) != 2 {
-		t.Fatalf("%+v", events)
-	}
-	opus := events[0]
-	want := usageEvent{AgentID: a.String(), SessionID: session, Model: "claude-opus-5-5", WorkID: "w-" + a.String(),
-		WorkspaceID: strconv.FormatInt(row, 10), ProjectID: "qits",
-		Messages: 1, InputTokens: 10, OutputTokens: 20, CacheCreationTokens: 30, CacheReadTokens: 40}
-	if opus != want || !times[0].Equal(time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)) {
-		t.Fatalf("%+v at %v", opus, times[0])
-	}
-	if events[1].Model != "claude-haiku-5" || events[1].Messages != 1 {
-		t.Fatalf("%+v", events[1])
+	if got, want := sums(t, db, a), (map[string][5]int64{"claude-opus-5-5": {1, 10, 20, 30, 40}, "claude-haiku-5": {1, 1, 2, 0, 0}}); !maps.Equal(got, want) {
+		t.Fatalf("%v", got)
 	}
 
-	// A line split across two chunks counts once, in the chunk that ends it; a sidechain counts
-	// like the main file.
+	// The sum goes on after a restart. A line split across two chunks counts once, in the chunk that
+	// ends it; a sidechain counts like the main file; a message that names no model is kept apart.
+	in = newIngest()
 	split := assistantLine("msg_"+uuid.NewString(), "claude-opus-5-5", 5, 6, 0, 0, "2026-11-25T10:01:00Z")
 	at := int64(len(data))
 	in.Accept(t.Context(), row, chunk(a.String(), "cmd", "main", at, split[:40]))
 	in.Accept(t.Context(), row, chunk(a.String(), "cmd", "main", at+40, split[40:]))
 	in.Accept(t.Context(), row, chunk(a.String(), "cmd", "subagents/agent-a1.jsonl", 0,
-		assistantLine("msg_"+uuid.NewString(), "claude-haiku-5", 7, 8, 0, 0, "2026-11-25T10:02:00Z")))
-	events, _ = usages(t, bus)
-	if len(events) != 4 || events[2].InputTokens != 5 || events[3].InputTokens != 7 {
-		t.Fatalf("%+v", events)
+		assistantLine("msg_"+uuid.NewString(), "claude-haiku-5", 7, 8, 0, 0, "2026-11-25T10:02:00Z")+
+			`{"type":"assistant","message":{"id":"msg_1","usage":{"output_tokens":3}}}`+"\n"))
+	if got, want := sums(t, db, a), (map[string][5]int64{"claude-opus-5-5": {2, 15, 26, 30, 40}, "claude-haiku-5": {2, 8, 10, 0, 0}, "": {1, 0, 3, 0, 0}}); !maps.Equal(got, want) {
+		t.Fatalf("%v", got)
 	}
-	if r.asked != 1 {
-		t.Fatalf("the project was asked %d times", r.asked)
-	}
-}
-
-// The payload is Java's: its keys in order, a null left out, the twins when they can be had.
-func TestTheUsageEventCarriesJavasPayload(t *testing.T) {
-	db := testkit.Database(t)
-	st, _ := transcripthost.NewStore(t.TempDir())
-	bus := &testkit.Bus{}
-	host := &repos{down: true}
-	rec := &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: host, Log: quiet,
-		Now: func() time.Time { return time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) }}
-	row := slot(t, db)
-	a := agent(t, db, row, "")
-	ag, err := store.New(db).GetAgent(t.Context(), a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := `{"type":"assistant","message":{"id":"msg_1","usage":{"output_tokens":3}}}` + "\n"
-	if _, err := st.Append(a, session, "main", 0, line); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := rec.RecordAppended(t.Context(), ag, session, "main", 0, int64(len(line))); n != 1 || err != nil {
-		t.Fatalf("%d %v", n, err)
-	}
-	raw, _ := json.Marshal(bus.Snapshot()[0].Payload)
-	want := `{"agentId":"` + a.String() + `","workId":"w-` + a.String() + `","workspaceId":"` + strconv.FormatInt(row, 10) +
-		`","sessionId":"` + session + `","messages":1,"inputTokens":0,"outputTokens":3,"cacheCreationTokens":0,"cacheReadTokens":0}`
-	if string(raw) != want {
-		t.Fatalf("%s\nwant\n%s", raw, want)
-	}
-	if !bus.Snapshot()[0].OccurredAt.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
-		t.Fatal("a usage with no time is not stamped now")
-	}
-	rec.Twins = twins{}
-	host.down = false // the failed lookup was not kept
-	line2 := `{"type":"assistant","message":{"id":"msg_2","model":"m","usage":{}}}` + "\n"
-	if _, err := st.Append(a, session, "main", int64(len(line)), line2); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := rec.RecordAppended(t.Context(), ag, session, "main", int64(len(line)), int64(len(line+line2))); n != 1 || err != nil {
-		t.Fatalf("%d %v", n, err)
-	}
-	raw, _ = json.Marshal(bus.Snapshot()[1].Payload)
-	if !strings.Contains(string(raw), `"projectId":"qits","projectSlug":"qits"`) || !strings.HasSuffix(string(raw), `"workQualifiedId":"qits-`+a.String()[32:]+`"}`) {
-		t.Fatalf("%s", raw)
-	}
-	// Counted once: the whole file again publishes nothing.
-	if n, _ := rec.RecordAppended(t.Context(), ag, session, "main", 0, int64(len(line+line2))); n != 0 {
-		t.Fatalf("recounted: %d", n)
+	if got := sums(t, db, other); len(got) != 0 {
+		t.Fatalf("another agent: %v", got)
 	}
 }
 
-// An Antigravity session's steps are announced per model, once: also when the file is sent again,
+// An Antigravity session's steps are summed per model, once: also when the file is sent again,
 // and also when a sidechain has a step of the same index.
-func TestAnAntigravitySessionsUsageIsAnnouncedOnce(t *testing.T) {
+func TestAnAntigravitySessionsUsageIsSummedOnce(t *testing.T) {
 	db := testkit.Database(t)
 	st, _ := transcripthost.NewStore(t.TempDir())
-	bus := &testkit.Bus{}
-	rec := &transcripthost.Recorder{DB: db, Store: st, Bus: bus, Repositories: &repos{}, Log: quiet}
+	rec := &transcripthost.Recorder{DB: db, Store: st}
 	a := agent(t, db, slot(t, db), "")
-	ag, err := store.New(db).GetAgent(t.Context(), a)
-	if err != nil {
-		t.Fatal(err)
-	}
 	step := func(index int, typ, model string) string {
 		return fmt.Sprintf(`{"step_index":%d,"type":%q,"created_at":"2026-12-25T02:00:0%dZ",%s"input_tokens":10,"cache_read_tokens":100,"output_tokens":1}`+"\n",
 			index, typ, index, model)
 	}
 	main := step(1, "PLANNER_RESPONSE", `"model":"gemini",`) + step(2, "PLANNER_RESPONSE", `"model":"gemini",`) + step(3, "CHECKPOINT", "")
 	side := step(1, "PLANNER_RESPONSE", `"model":"gemini",`)
-	const sidechain = "subagents/agent-c1.jsonl"
-	for _, f := range []struct {
-		file, data string
-		events     int
-	}{{"main", main, 2}, {sidechain, side, 1}} {
-		if _, err := st.Append(a, session, f.file, 0, f.data); err != nil {
+	for file, data := range map[string]string{"main": main, "subagents/agent-c1.jsonl": side} {
+		if _, err := st.Append(a, session, file, 0, data); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []int{f.events, 0} {
-			if n, err := rec.RecordAppended(t.Context(), ag, session, f.file, 0, int64(len(f.data))); n != want || err != nil {
-				t.Fatalf("%s: %d events, want %d (%v)", f.file, n, want, err)
+		for range 2 {
+			if err := rec.RecordAppended(t.Context(), a, session, file, 0, int64(len(data))); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}
-	got := bus.Snapshot()
-	if len(got) != 3 {
-		t.Fatalf("%d events", len(got))
-	}
-	raw, _ := json.Marshal(got[0].Payload)
-	if !strings.Contains(string(raw), `"model":"gemini","messages":2,"inputTokens":20,"outputTokens":2,"cacheCreationTokens":0,"cacheReadTokens":200`) ||
-		!got[0].OccurredAt.Equal(time.Date(2026, 12, 25, 2, 0, 2, 0, time.UTC)) {
-		t.Fatalf("%s at %s", raw, got[0].OccurredAt)
+	if got, want := sums(t, db, a), (map[string][5]int64{"gemini": {3, 30, 3, 0, 300}, "": {1, 10, 1, 0, 100}}); !maps.Equal(got, want) {
+		t.Fatalf("%v", got)
 	}
 }
 
@@ -487,7 +443,7 @@ func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {
 	if err != nil || len(agents) != 2 {
 		t.Fatalf("%+v %v", agents, err)
 	}
-	ws, err := reads.SessionsOf(agents)
+	ws, err := reads.SessionsOf(t.Context(), agents)
 	if err != nil || len(ws) != 1 {
 		t.Fatalf("%+v %v", ws, err)
 	}
@@ -502,7 +458,7 @@ func TestAnAgentsSessionsAreWhatItsDaemonShipped(t *testing.T) {
 	if err != nil || len(none) != 0 {
 		t.Fatalf("%+v %v", none, err)
 	}
-	if s, err := reads.SessionsOf(none); err != nil || s == nil || len(s) != 0 {
+	if s, err := reads.SessionsOf(t.Context(), none); err != nil || s == nil || len(s) != 0 {
 		t.Fatalf("%+v %v", s, err)
 	}
 }

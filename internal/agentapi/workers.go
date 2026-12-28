@@ -18,6 +18,7 @@ const (
 	maxWorkerPrompt  = 65536
 	maxWorkerReason  = 1000
 	maxRequestKey    = 200
+	maxPerWorkspace  = 10
 )
 
 func requirePlatform(ctx context.Context) error {
@@ -50,7 +51,10 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 	if err != nil {
 		return none, err
 	}
-	key := enum.Or(b.RequestKey)
+	key, perWorkspace := enum.Or(b.RequestKey), 1
+	if b.WorkersPerWorkspace != nil {
+		perWorkspace = int(*b.WorkersPerWorkspace)
+	}
 	switch {
 	case strings.TrimSpace(b.Prompt) == "":
 		return none, badRequest("prompt is required")
@@ -58,8 +62,10 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 		return none, badRequest("prompt is too long")
 	case len(key) > maxRequestKey:
 		return none, badRequest("requestKey is too long")
+	case perWorkspace < 1 || perWorkspace > maxPerWorkspace:
+		return none, badRequest("workersPerWorkspace must be 1 to 10")
 	}
-	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx))
+	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx), perWorkspace, enum.Or(b.Harness))
 	return apigen.CreateWorker200(w), err
 }
 

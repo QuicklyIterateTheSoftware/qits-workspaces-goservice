@@ -22,12 +22,12 @@ limit 1;
 insert into agent_worktree (
   id, repository_id, kind, project_slug, agent_name, surface, token_kind, token_context, token_entity,
   token_entity_qualified_id, description,
-  session_id, harness, state, run_state, created_at, queued_at,
+  session_id, ended_session_id, harness, state, run_state, created_at, queued_at,
   repository_project, repository_name, repository_named_at
 ) values (
   @id, nullif(@repository_id::text, ''), 'PROJECT', @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
   @token_entity_qualified_id, @description,
-  @session_id, @harness, 'ACTIVE', @run_state, @created_at, @queued_at,
+  @session_id, sqlc.narg(ended_session_id)::text, @harness, 'ACTIVE', @run_state, @created_at, @queued_at,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
   case when sqlc.narg(repository_name)::text is not null then now() end
 )
@@ -64,6 +64,32 @@ update agent_worktree set
   commissioned_token_subject = case when @drop_token::boolean then null else commissioned_token_subject end,
   commissioned_token = case when @drop_token::boolean then null else commissioned_token end
 where id = @id and kind = 'PROJECT' and state = 'ACTIVE';
+
+-- name: AskEndSession :execrows
+-- The session its project asks to end; null withdraws that. Only the session the agent has now can be ended.
+update agent_worktree set
+  end_session_id = case when session_id = sqlc.narg(session_id)::text then session_id end,
+  end_session_asked_at = case when session_id = sqlc.narg(session_id)::text then sqlc.narg(asked_at)::timestamptz end
+where id = @id and kind = 'PROJECT' and state = 'ACTIVE'
+  and (end_session_id is not null or session_id = sqlc.narg(session_id)::text);
+
+-- name: ListEndSessions :many
+-- The agents whose session is to end, the longest asked for first.
+select * from agent_worktree
+where kind = 'PROJECT' and state = 'ACTIVE' and end_session_id is not null
+order by end_session_asked_at, id;
+
+-- name: EndSession :execrows
+-- The harness of the session was stopped: the agent has no session, and its next start begins an empty one. What
+-- it still has to hear, its token and all the rest stay. Lock the row first.
+update agent_worktree set
+  ended_session_id = @session_id::text, end_session_id = null, end_session_asked_at = null,
+  session_id = null, command_id = null, started_at = null, waiting_since = null
+where id = @id and kind = 'PROJECT' and session_id = @session_id::text;
+
+-- name: IsSessionEnded :one
+-- Whether the session was ended for a new one, also of an agent that is removed by now.
+select exists (select 1 from agent_worktree where kind = 'PROJECT' and ended_session_id = @session_id::text);
 
 -- name: ListRunningRefinementsOfItem :many
 -- The running refinement sessions about a work item, which is what their token is for and never an

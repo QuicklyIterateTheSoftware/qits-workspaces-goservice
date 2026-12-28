@@ -41,6 +41,18 @@ const (
 	// workerQuiet is how long after its last sign of life a waiting worker counts as idle, though that sign
 	// is newer than its last turn's end: what it was told may have begun a turn that is not reported yet.
 	workerQuiet = time.Minute
+	// busyPause is between two looks at a worker whose harness is being stopped.
+	busyPause = 500 * time.Millisecond
+)
+
+// An end by force has to succeed, so what it asks the daemon is bounded. qits-projects waits 45 s for it, and of two
+// workers of one workspace that end at once one is looked at twice.
+var (
+	// forcedLook is for one look at what the worker leaves, with the stop of its harness. The daemon alone asks the
+	// origins for up to 15 s.
+	forcedLook = 20 * time.Second
+	// forcedStop is the part of it for the stop: the daemon kills a harness after 2 s and answers within 6 s.
+	forcedStop = 8 * time.Second
 )
 
 // WorkerHandoverText is the last turn of a worker: whoever takes its items on has nothing but them.
@@ -72,8 +84,9 @@ func (s *Service) heldBy(ctx context.Context, a store.AgentWorktree) ([]WorkItem
 type Worker = apigen.Worker
 
 // CreateWorker makes a worker, which is placed and started after that. prompt is its first turn. key, when it is
-// not "", names the request: sent again, it is answered with the worker that it made.
-func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Worker, error) {
+// not "", names the request: sent again, it is answered with the worker that it made. perWorkspace is how many workers
+// may share a workspace (shared_workers.go). harness is what it runs, for as long as it lives; the zero one is CLAUDE.
+func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int, harness apigen.AgentHarness) (Worker, error) {
 	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 		return w, err
 	}
@@ -96,22 +109,29 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Wor
 	if wrapper.Key() == "" {
 		return Worker{}, projectsUnread("the project " + desk.PlatformProject + " has no wrapper repository")
 	}
-	if err := s.workerFits(ctx, wrapper.Key()); err != nil {
-		return Worker{}, err
-	}
 	project, name := wrapper.Names()
+	if harness.IsZero() {
+		harness = apigen.AgentHarnessClaude
+	}
 	var w store.Worker
 	now := s.now().Truncate(time.Microsecond)
-	err = s.tx(ctx, func(q *store.Queries) error {
+	insert := func(q *store.Queries) error {
 		a, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: wrapper.RepositoryID,
 			RepositoryProject: project, RepositoryName: name, Surface: ptr(DefaultStandingSurface), Description: ptr(workerDescription),
-			Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
+			Harness: harness.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
 		if err != nil {
 			return err
 		}
 		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{AgentID: a.ID, CreatedAt: now, CreatedBy: by, RequestKey: trimmed(&key)})
 		return err
-	})
+	}
+	joined, err := s.joinWorkspace(ctx, perWorkspace, insert, func() uuid.UUID { return w.AgentID })
+	if err == nil && !joined {
+		if err := s.workerFits(ctx, wrapper.Key()); err != nil {
+			return Worker{}, err
+		}
+		err = s.tx(ctx, insert)
+	}
 	if uniqueViolation(err) { // another instance of this service had the request at the same time
 		if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 			return w, err
@@ -120,8 +140,13 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string) (Wor
 	if err != nil {
 		return Worker{}, err
 	}
-	s.log().Info("a worker was created", "agent", w.AgentID, "by", by)
+	s.log().Info("a worker was created", "agent", w.AgentID, "harness", harness, "by", by, "shares", joined)
 	s.Kick()
+	if joined {
+		if w, err = s.q.GetWorker(ctx, w.AgentID); err != nil {
+			return Worker{}, err
+		}
+	}
 	return s.workerView(ctx, w)
 }
 
@@ -201,7 +226,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 	if err != nil {
 		return Worker{}, err
 	}
-	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
+	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
 		WorkingAt: w.WorkingAt, EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, HeldBecause: w.HeldBecause,
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
@@ -224,6 +249,11 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		if row != nil {
 			v.Node, v.RuntimeStatus = row.Node, enum.Ptr(apigen.ParseWorkspaceRuntimeStatus, &row.RuntimeStatus)
 			v.Connected = s.daemonLive(row.ID)
+			if a.State == apigen.AgentStateActive.String() && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() &&
+				!mayHoldWorktree(a, row.ID) && s.othersWorkedIn(ctx, a.ID, row.ID) { // see workerSlotFor
+				v.StartRefusal = ptr("Its workspace failed to start" + inBrackets(row.RuntimeError) + ". It holds the work of another worker, so it is not " +
+					"replaced: this worker waits until the other one is started again or has ended.")
+			}
 		}
 	}
 	if state, ok := s.activity.reportedOf(a); ok {
@@ -256,49 +286,142 @@ func (s *Service) EndWorker(ctx context.Context, id uuid.UUID, reason string, fo
 	return s.workerView(ctx, w)
 }
 
-// forceEnd removes the worker's agent at once and keeps what it leaves. Its workspace follows with the next pass;
-// the worktrees are not touched, so they are in the directory that stays on the node for a week.
+// forceEnd removes the worker's agent and keeps what it leaves. Its harness is stopped first: a daemon does not look at the
+// whole workspace for one that is at work. Its workspace follows with the next pass; the worktrees are not touched, so they
+// are in the directory that stays on the node for a week.
 func (s *Service) forceEnd(ctx context.Context, w store.Worker, by string) (store.Worker, error) {
 	a, err := s.require(ctx, w.AgentID)
 	if err != nil || a.State == apigen.AgentStateRemoved.String() {
 		return w, err
 	}
-	if left := s.leftBy(ctx, a); left != "" {
-		if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
+	defer s.keepFromPass(a.ID)() // which would start a stopped worker again, to hand its items over
+	for {
+		left, ownPart := s.leftBy(ctx, a)
+		if left != "" {
+			left += s.whereItStays(ctx, a.ID, *a.WorkspaceID)
+			if w, err = s.changeWorker(ctx, a.ID, func(w *store.Worker) { w.LeftOver = &left }); err != nil {
+				return w, err
+			}
+			s.log().Warn("a worker is ended by force and leaves work behind", "agent", a.ID, "workspace", deref(idOf(w.WorkspaceID)), "left", left)
+		}
+		var may mayRemove
+		if ownPart {
+			may = s.othersGoOn
+		}
+		// Refused when the others were ended meanwhile: then it answers for the whole workspace.
+		if refused, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended by force", w), by, may); err != nil || !refused {
 			return w, err
 		}
-		s.log().Warn("a worker is ended by force and leaves work behind", "agent", a.ID, "workspace", deref(idOf(w.WorkspaceID)), "left", left)
 	}
-	return w, s.removeWorker(ctx, a.ID, "a worker was ended by force", by)
 }
 
-// leftBy is what the worktrees of the agent hold that never reached the git host, "" when that is nothing.
-func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) string {
-	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
+// whereItStays says how long somebody can still save what an ended worker left, "" when that is not known.
+func (s *Service) whereItStays(ctx context.Context, id uuid.UUID, rowID int64) string {
+	// Not whether the others answer for it: one that never started does not, but the workspace goes on for it.
+	shares, err := s.sharesWorkspace(ctx, id, rowID)
+	if err != nil {
 		return ""
 	}
-	// The daemon asks the origins for 15 s and then answers, so the whole time of a call is needed.
-	switch answer := s.checkCleanup(ctx, *a.WorkspaceID, a.ID, ptr(true)); {
-	case !answer.found && !answer.unknownAgent:
-		return "It is not known what it left: " + answer.detail + "."
-	case answer.found && !answer.check.clean:
-		return describe(answer.check)
-	case !answer.check.whole:
-		return "It is not known what it left: " + notWhole(answer) + "."
-	default:
+	if shares {
+		return " Its files stay in the workspace, in which other workers go on."
+	}
+	d, err := s.q.FindUsedWorkspaceDirectory(ctx, rowID)
+	if err != nil { // also when it has a volume, which goes with it
 		return ""
+	}
+	return " The workspace's directory stays on the node " + d.Node + " for a week."
+}
+
+// stopForced stops the harness of a worker that is ended by force, and nobody else's. Its row is STOPPED first, or the
+// scheduler would start it again. It announces nothing: the removal follows at once. When the stop fails, the
+// look that follows says so.
+func (s *Service) stopForced(ctx, bounded context.Context, a store.AgentWorktree) {
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := lockedLive(ctx, q, a.ID)
+		if err != nil || row.RunState == apigen.AgentRunStateStopped.String() {
+			return err
+		}
+		row.RunState = apigen.AgentRunStateStopped.String()
+		unplaced(&row)
+		return update(ctx, q, row)
+	})
+	if err != nil {
+		s.warn("workers", err)
+		return
+	}
+	s.forget(a.ID)
+	bounded, cancel := context.WithTimeout(bounded, forcedStop)
+	defer cancel()
+	if o := s.yieldOn(bounded, *a.WorkspaceID, a.ID); o != outcomeOK {
+		s.log().Warn("the harness of a worker that is ended by force was not stopped", "agent", a.ID, "workspace", *a.WorkspaceID, "outcome", o)
+	}
+}
+
+// onceIdle asks look again while the worker's harness is at work, as long as ctx lasts.
+func onceIdle(ctx context.Context, look func() (cleanupAnswer, error)) (cleanupAnswer, error) {
+	var busy *cleanupAnswer
+	for {
+		answer, err := look()
+		if busy != nil && ctx.Err() != nil {
+			return *busy, nil // rather than that the time was over
+		}
+		if err != nil || !answer.check.busy {
+			return answer, err
+		}
+		busy = &answer
+		select {
+		case <-ctx.Done():
+			return answer, nil
+		case <-time.After(busyPause):
+		}
+	}
+}
+
+// leftBy stops the agent's harness and is what its worktrees hold that never reached the git host, "" when that is
+// nothing. ownPart: only its own was looked at, as others answer for the rest of the workspace.
+func (s *Service) leftBy(ctx context.Context, a store.AgentWorktree) (left string, ownPart bool) {
+	if a.WorkspaceID == nil || a.StartedWorkspaceID == nil || s.Daemon == nil {
+		return "", false
+	}
+	shares, err := s.othersAnswer(ctx, s.q, a.ID, *a.WorkspaceID)
+	if err != nil {
+		return "It is not known what it left: " + err.Error() + ".", false
+	}
+	bounded, cancel := context.WithTimeout(ctx, forcedLook)
+	defer cancel()
+	s.stopForced(ctx, bounded, a)
+	answer, err := onceIdle(bounded, func() (cleanupAnswer, error) {
+		if shares {
+			return s.checkOwnPart(bounded, a)
+		}
+		return s.checkCleanup(bounded, *a.WorkspaceID, a.ID, ptr(true)), nil
+	})
+	if err != nil {
+		return "It is not known what it left: " + err.Error() + ".", shares
+	}
+	switch {
+	case !answer.found && !answer.unknownAgent:
+		return "It is not known what it left: " + answer.detail + ".", shares
+	case answer.found && !answer.check.clean:
+		return describe(answer.check) + ".", shares
+	case !answer.check.whole || (shares && answer.check.cut):
+		return "It is not known what it left: " + notWhole(answer) + ".", shares
+	default:
+		return "", shares
 	}
 }
 
 // removeWorker is markRemoved, which qits-projects hears as the discard of any agent and takes the open items
-// back. An error when the agent is still there.
-func (s *Service) removeWorker(ctx context.Context, id uuid.UUID, detail, by string) error {
-	s.markRemoved(ctx, id, RemovedDiscarded, false, detail, by)
+// back. An error when the agent is still there, unless may refused.
+func (s *Service) removeWorker(ctx context.Context, id uuid.UUID, detail, by string, may mayRemove) (refused bool, err error) {
+	if s.markRemovedWhen(ctx, id, RemovedDiscarded, false, detail, by, may) {
+		return true, nil
+	}
 	a, err := s.require(ctx, id)
 	if err == nil && a.State != apigen.AgentStateRemoved.String() {
 		err = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "The worker could not be removed. Try again."}
 	}
-	return err
+	return false, err
 }
 
 // changeWorker changes the worker's row, locked.
@@ -341,9 +464,9 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		return err
 	}
 	if a.State == apigen.AgentStateRemoved.String() {
-		return s.closeWorker(ctx, w)
+		return s.closeRemoved(ctx, w, a)
 	}
-	if w.WorkingAt == nil && a.StartedAt != nil {
+	if w.WorkingAt == nil && a.StartedAt != nil && (!agyWithoutPerson(a) || s.hasShownLife(a)) {
 		if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.WorkingAt = a.StartedAt }); err != nil {
 			return err
 		}
@@ -353,7 +476,8 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	}
 	now, by := s.now().Truncate(time.Microsecond), deref(w.EndingBy)
 	if w.WorkingAt == nil && a.StartedWorkspaceID == nil {
-		if err := s.removeWorker(ctx, a.ID, "a worker was ended before it ever ran", by); err != nil {
+		// It has nothing to answer for: whoever left the workspace before it was checked for all of it (othersAnswer).
+		if refused, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended before it ever ran", w), by, neverStarted); err != nil || refused {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -368,7 +492,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 		}); err != nil {
 			return err
 		}
-		if err := s.removeWorker(ctx, a.ID, "a worker was ended whose workspace is gone", by); err != nil {
+		if _, err := s.removeWorker(ctx, a.ID, endedDetail("a worker was ended whose workspace is gone", w), by, nil); err != nil {
 			return err
 		}
 		return s.closeWorker(ctx, w)
@@ -393,8 +517,10 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 			return s.holdWorker(ctx, w, "Its workspace's daemon is not connected.")
 		case !s.isStarted(a.ID) && (w.ToldAt == nil || !idleAfter(a, *w.ToldAt, now)):
 			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "Its harness is not started."))
+		case w.WorkingAt == nil && neverBegan(a):
+			// It hears nothing and has nothing to hand over: what the workspace holds decides.
 		case a.PendingText != nil || a.SaidID != nil:
-			return s.holdWorker(ctx, w, "It has not taken yet what it was told last.")
+			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "It has not taken yet what it was told last."))
 		case w.ToldAt == nil || (a.StartedAt != nil && a.StartedAt.After(*w.ToldAt)):
 			// Also when its harness was started again since: a turn that died with the last one is not taken up.
 			return s.tellWorker(ctx, w, WorkerHandoverText, nil, "It was told to hand its items over.")
@@ -409,29 +535,47 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.CheckedAt = &now }); err != nil {
 		return err
 	}
-	// The daemon may take 30 s to answer, and every other agent waits for the end of the pass.
-	s.mu.Lock()
-	s.checking[a.ID] = true
-	s.mu.Unlock()
+	s.besideThePass(a.ID, func(ctx context.Context) error { return s.checkWorker(ctx, w, a, by) })
+	return nil
+}
+
+// besideThePass does what asks the worker's daemon, which may take 30 s to answer: every other agent waits for the end
+// of the pass. Until it is done tendWorker leaves the worker alone.
+func (s *Service) besideThePass(id uuid.UUID, do func(ctx context.Context) error) {
+	release := s.keepFromPass(id)
 	base, st := s.background(), s.state()
 	st.starts.Add(1)
 	go func() {
 		defer st.starts.Add(-1)
 		defer s.Kick()
-		defer func() {
-			s.mu.Lock()
-			delete(s.checking, a.ID)
-			s.mu.Unlock()
+		defer release()
+		defer func() { // the pass, which recovers for its steps, does not cover this one
+			if r := recover(); r != nil {
+				s.log().Warn("the check of a worker failed", "agent", id, "panic", r)
+			}
 		}()
-		s.warn("workers", s.checkWorker(base, w, a, by))
+		s.warn("workers", do(base))
 	}()
-	return nil
+}
+
+// keepFromPass has tendWorker leave the worker alone until release. An end by force can be beside a check.
+func (s *Service) keepFromPass(id uuid.UUID) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checking[id]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.checking[id]--; s.checking[id] <= 0 {
+			delete(s.checking, id)
+		}
+	}
 }
 
 func (s *Service) isChecking(id uuid.UUID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.checking[id]
+	return s.checking[id] > 0
 }
 
 // checkWorker ends the idle worker unless it leaves something. That is the discard of any agent, with all its rules of
@@ -444,17 +588,17 @@ func (s *Service) checkWorker(ctx context.Context, w store.Worker, a store.Agent
 		// The passes went on meanwhile, so it may have begun a turn, or been ended by force.
 		is, err := s.require(ctx, a.ID)
 		if err != nil || is.State != a.State || is.RunState != a.RunState || !sameTime(is.WaitingSince, a.WaitingSince) ||
-			is.PendingText != nil || is.SaidID != nil {
+			neverBegan(is) != neverBegan(a) || (!neverBegan(a) && (is.PendingText != nil || is.SaidID != nil)) {
 			return err
 		}
-		s.discardNow(ctx, a, answer, by)
+		s.discardNow(ctx, a, answer, endedDetail("a worker was ended in order", w), by)
 		if a, err = s.require(ctx, a.ID); err != nil || a.State != apigen.AgentStateRemoved.String() {
 			return err
 		}
 		return s.closeWorker(ctx, w)
 	case !isRefusal:
 		return err
-	case refused.Code == CodeLeftoverWork && a.RunState == apigen.AgentRunStateRunning.String() && deref(w.ToldLeft) != refused.Message:
+	case refused.Code == CodeLeftoverWork && a.RunState == apigen.AgentRunStateRunning.String() && !neverBegan(a) && deref(w.ToldLeft) != refused.Message:
 		return s.tellWorker(ctx, w, workerLeftoverText(refused.Message), &refused.Message, refused.Message)
 	}
 	return s.holdWorker(ctx, w, refused.Message)
@@ -497,7 +641,8 @@ func (s *Service) tellWorker(ctx context.Context, w store.Worker, text string, l
 	})
 }
 
-// closeWorker: the worker's agent is removed; once that is published its workspace goes, and then it is ENDED.
+// closeWorker: the worker's agent is removed; once that is published its workspace goes, unless others go on in it, and
+// then it is ENDED.
 func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 	a, err := s.require(ctx, w.AgentID)
 	if err != nil {
@@ -507,8 +652,8 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 		return s.holdWorker(ctx, w, "Its removal could not be published, by which its items go back: "+err.Error())
 	}
 	// The agent's own too, should it be in another one.
-	for _, id := range []*int64{w.WorkspaceID, a.WorkspaceID} {
-		if id == nil {
+	for i, id := range []*int64{w.WorkspaceID, a.WorkspaceID} {
+		if id == nil || (i > 0 && sameInt(id, w.WorkspaceID)) {
 			continue
 		}
 		row, err := s.activeWorkspace(ctx, *id)
@@ -516,7 +661,16 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 			return err
 		}
 		if row != nil {
-			if err := s.Lifecycle.Discard(ctx, row.ID, workerEndedResult(w)); err != nil {
+			// Once none goes on there, none can join it any more: ListWorkerPlaces.
+			if others, err := s.sharesWorkspace(ctx, a.ID, row.ID); err != nil {
+				return err
+			} else if others {
+				if why := s.stopLeaving(ctx, a, *row); why != "" {
+					return s.holdWorker(ctx, w, why)
+				}
+				continue
+			}
+			if err := s.discardWorkerSlot(ctx, *row, workerEndedResult(w)); err != nil {
 				return s.holdWorker(ctx, w, "Its workspace could not be discarded: "+err.Error())
 			}
 		}
@@ -528,6 +682,9 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 		}
 		w.EndedAt, w.HeldBecause = &now, nil
 	})
+	s.mu.Lock()
+	delete(s.leaving, w.AgentID)
+	s.mu.Unlock()
 	if err == nil {
 		s.log().Info("a worker ended", "agent", w.AgentID, "workspace", deref(idOf(w.WorkspaceID)))
 	}
@@ -608,6 +765,24 @@ func crashText(pause backoff, stoppedBy string, exitCode *int) string {
 	return "Its harness died " + itoa(int64(pause.times)) + " times in a row (" + how + "); it is started again after " + instant(pause.notBefore) + "."
 }
 
+// discardWorkerSlot ends the workspace of workers and announces that, as removeEmptyWorkspaces does. Of two that try at
+// once only one succeeds, so it is said once.
+func (s *Service) discardWorkerSlot(ctx context.Context, row store.Workspace, result string) error {
+	if err := s.Lifecycle.Discard(ctx, row.ID, result); err != nil {
+		return err
+	}
+	s.Lifecycle.AnnounceRemoved(context.WithoutCancel(ctx), row.ID, row.Repository().Key(), lifecycle.RemovedNoAgentLeft)
+	return nil
+}
+
+// endedDetail is what AgentRemoved says of a worker that was ended: how, and why whoever asked for it did.
+func endedDetail(how string, w store.Worker) string {
+	if why := strings.TrimSpace(deref(w.EndingReason)); why != "" {
+		return how + ": " + why
+	}
+	return how
+}
+
 func workerEndedResult(w store.Worker) string {
 	if why := strings.TrimSpace(deref(w.EndingReason)); why != "" {
 		return "Its worker ended: " + why
@@ -635,7 +810,10 @@ func (s *Service) workerSlotFor(ctx context.Context, a store.AgentWorktree) *int
 		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || mayHoldWorktree(a, row.ID) {
 			return &row.ID
 		}
-		if err := s.Lifecycle.Discard(ctx, row.ID, "It failed to start; its worker gets another workspace."); err != nil {
+		if s.othersWorkedIn(ctx, a.ID, row.ID) {
+			return nil // it is started again for them, and this one waits for it
+		}
+		if err := s.discardWorkerSlot(ctx, *row, "It failed to start; its worker gets another workspace."); err != nil {
 			s.log().Warn("a worker's failed workspace could not be discarded; the worker stays queued", "agent", a.ID, "workspace", row.ID, "error", err)
 			return nil
 		}
@@ -661,6 +839,7 @@ func (s *Service) reconcileWorkerClaims(ctx context.Context) {
 			s.warn("worker claims", err)
 			continue
 		}
+		s.sessionNameDue(a.ID)
 		if _, err := s.settleStandingClaims(ctx, a, "", ""); err != nil {
 			s.log().Warn("a worker's claims could not be settled", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue

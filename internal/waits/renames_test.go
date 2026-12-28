@@ -55,7 +55,7 @@ func TestAJoinsWaitIsFiredByItsOwnRepositoryOnly(t *testing.T) {
 	e.from(t, "qits", "", joinRepo, "LIVE", "") // without its id, as later versions of qits-release say it
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
 	turn := e.pending(*w.AgentID)
-	contains(t, turn, `projectSlug = "qits"`)
+	contains(t, turn, " in "+joinRepo+" is LIVE")
 	if strings.Contains(turn, "repoId") {
 		t.Fatalf("the turn names a technical id: %s", turn)
 	}

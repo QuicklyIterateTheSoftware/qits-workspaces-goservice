@@ -46,7 +46,7 @@ type StartRequest struct {
 	Standing      bool              `json:"standing,omitempty"`
 	Adhoc         bool              `json:"adhoc,omitempty"`
 	WorkID        string            `json:"workId,omitempty"`
-	EntityID      *string           `json:"entityId"`
+	EntityID      *string           `json:"entityId,omitempty"`
 	WrapperBranch string            `json:"wrapperBranch,omitempty"`
 	Harness       string            `json:"harness"`
 	Env           map[string]string `json:"env"`
@@ -55,20 +55,25 @@ type StartRequest struct {
 	Projects []string `json:"projects,omitempty"`
 	// Project is the slug of the project in whose checkout a refinement session starts (roomProject). A
 	// daemon that does not know the field starts it in the workspace's own.
-	Project     string  `json:"project,omitempty"`
-	Surface     string  `json:"surface,omitempty"`
-	Mode        string  `json:"mode"`
-	SessionID   *string `json:"sessionId,omitempty"`
+	Project   string  `json:"project,omitempty"`
+	Surface   string  `json:"surface,omitempty"`
+	Mode      string  `json:"mode"`
+	SessionID *string `json:"sessionId,omitempty"`
+	// NewSession begins an empty session, never one the daemon remembers (new_session.go). SessionID is nil then.
+	NewSession  bool    `json:"newSession,omitempty"`
 	Restorable  bool    `json:"restorable,omitempty"`
 	Instruction *string `json:"instruction,omitempty"`
 	// InstructionID makes Instruction a message with an id (message.go).
 	InstructionID *string `json:"instructionId,omitempty"`
-	// SessionName is what an ad-hoc agent's session is called (session_name.go).
+	// SessionName is what the session of an ad-hoc agent or a worker is called (session_name.go).
 	SessionName *string `json:"sessionName,omitempty"`
 	// EntityFacts are sent only when the agent knows any of its item's facts, as Java sends them.
 	*EntityFacts
 	BlockSource *string      `json:"blockSource,omitempty"`
 	AgentConfig *AgentConfig `json:"agentConfig,omitempty"`
+	// AgyTermsAccepted has the daemon answer what Antigravity asks at its first start on a node. A daemon that does
+	// not know the field writes nothing.
+	AgyTermsAccepted bool `json:"agyTermsAccepted,omitempty"`
 }
 
 // EntityFacts are an agent's item's title, status and block (Java EntityFacts).
@@ -132,7 +137,7 @@ func (s *Service) syncMemory(ctx context.Context, rowID int64, agent string) {
 func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartRequest) started {
 	s.syncMemory(ctx, rowID, req.AgentID)
 	id, _ := uuid.Parse(req.AgentID)
-	restorable := req.Harness == "CLAUDE" && req.SessionID != nil && s.Sessions != nil &&
+	restorable := req.Harness == "CLAUDE" && !req.NewSession && req.SessionID != nil && s.Sessions != nil &&
 		s.Sessions.Holds(ctx, id, *req.SessionID)
 	req.Restorable = restorable
 	a, err := s.call(ctx, rowID, http.MethodPost, daemonhost.AgentWorktrees, nil, req)
@@ -306,6 +311,7 @@ func (s *Service) removeOn(ctx context.Context, rowID int64, id uuid.UUID, force
 type cleanupCheck struct {
 	clean, delivered, busy bool
 	whole                  bool // for all of the workspace
+	cut                    bool // it had more entries than were read
 	dirty                  []string
 	unpushed, inRelease    []leftover
 }
@@ -314,6 +320,7 @@ type leftover struct {
 	repository string
 	branch     *string
 	commits    int
+	worktree   string // that has the branch checked out, "" when the daemon names none
 }
 
 type cleanupAnswer struct {
@@ -322,6 +329,8 @@ type cleanupAnswer struct {
 	unread bool
 	detail string
 	check  cleanupCheck
+	// shared: the check has only what is the worker's own in a workspace that others go on in (qits-5553).
+	shared bool
 }
 
 // wholeQuery tells a daemon what is known of the workspace; one from before qits-5499 ignores it.
@@ -389,6 +398,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 		Repository string  `json:"repository"`
 		Branch     *string `json:"branch"`
 		Commits    *int    `json:"commits"`
+		Worktree   string  `json:"worktree"`
 	}
 	var raw struct {
 		Clean     *bool    `json:"clean"`
@@ -403,6 +413,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 		return cleanupCheck{}, false
 	}
 	c := cleanupCheck{clean: *raw.Clean, busy: raw.Busy != nil && *raw.Busy, whole: raw.Whole}
+	c.cut = len(raw.Dirty) > maxListed || len(raw.Unpushed) > maxListed
 	c.delivered = c.clean
 	if raw.Delivered != nil {
 		c.delivered = *raw.Delivered
@@ -424,7 +435,7 @@ func cleanupCheckOf(body []byte) (cleanupCheck, bool) {
 			if e == nil {
 				continue
 			}
-			l := leftover{repository: cut(e.Repository, 500)}
+			l := leftover{repository: cut(e.Repository, 500), worktree: cut(e.Worktree, 500)}
 			if e.Branch != nil {
 				l.branch = ptr(cut(*e.Branch, 500))
 			}

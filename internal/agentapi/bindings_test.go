@@ -54,8 +54,13 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			continue // refused by the lease (TestOnlyItsHolderClaimsALease)
 		}
 		if strings.HasPrefix(r.Path, "/workspaces/api/adhoc/") {
-			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
-				t.Errorf("%s as an admin without a person's sign-in: %d", r.Key(), code)
+			// A stop and a removal admit a browser session (qits-5586), then find no ad-hoc agent.
+			want := http.StatusForbidden
+			if r.Method == http.MethodDelete || strings.HasSuffix(r.Path, "/stop") {
+				want = http.StatusNotFound
+			}
+			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != want {
+				t.Errorf("%s as an admin in the browser: %d, want %d", r.Key(), code, want)
 			}
 			continue
 		}

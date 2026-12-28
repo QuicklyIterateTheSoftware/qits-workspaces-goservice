@@ -1,0 +1,12 @@
+{
+  "agentId": "00000000-0000-4000-8000-000000000001",
+  "agentName": "desk",
+  "code": "DIALOG_OPEN",
+  "projectId": "contract-qits",
+  "projectSlug": "contract-qits",
+  "reason": "A dialog is open since 10:42",
+  "repoName": "invoices",
+  "repositoryId": "00000000-0000-4000-8000-000000000002",
+  "since": "2026-01-01T00:00:00Z",
+  "workspaceId": "1"
+}

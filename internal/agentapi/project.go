@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"strings"
+	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -29,13 +30,18 @@ func (a API) putProjectAgents(ctx context.Context, call apigen.PutProjectAgentsC
 	}
 	want := agents.ProjectAgents{ProjectSlug: b.ProjectSlug, RepositoryID: b.RepositoryID}
 	for _, w := range b.Agents {
-		// The two enums are read as texts: another value, or no text at all, is wrong with this agent
+		// The two enums, and an instant, are read as texts: another value, or no text at all, is wrong with this agent
 		// alone, which the service skips.
 		state, _ := calls.Member[string](bodies, w.State, "ProjectAgent", "agents.state")
 		kind, _ := calls.Member[string](bodies, w.Token.Kind, "ProjectAgentToken", "agents.token.kind")
+		var end *agents.EndSession
+		if w.EndSession != nil {
+			at, _ := calls.Member[time.Time](bodies, w.EndSession.AskedAt, "EndSession", "agents.endSession.askedAt")
+			end = &agents.EndSession{SessionID: w.EndSession.SessionID, AskedAt: enum.Or(at)}
+		}
 		want.Agents = append(want.Agents, agents.ProjectAgent{Name: w.Name, Surface: w.Surface, Description: w.Description, State: enum.Or(state),
 			Token:     agents.ProjectAgentToken{Kind: enum.Or(kind), Context: w.Token.Context, Entity: w.Token.Entity},
-			SessionID: w.SessionID})
+			SessionID: w.SessionID, EndSession: end})
 	}
 	out, err := a.Service.WantProjectAgents(ctx, call.ProjectID(), want)
 	return apigen.PutProjectAgents200(out), err

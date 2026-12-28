@@ -21,11 +21,14 @@ select * from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by 
 -- The one writer of session_name: UpdateAgent leaves it alone.
 update agent_worktree set session_name = @session_name::text where id = @id;
 
--- name: ListActiveAdhocAgentIDsByClaimedEntity :many
--- The ad-hoc agents that hold an item or held it once.
+-- name: ListAgentsNamedForWork :many
+-- Those whose session name says how much of their work is done (qits-5063, qits-5619).
+select * from agent_worktree where kind in ('ADHOC', 'WORKER') and state = 'ACTIVE' order by created_at;
+-- name: ListAgentIDsNamedForClaimedEntity :many
+-- Those of ListAgentsNamedForWork that hold an item or held it once.
 select distinct a.id from agent_worktree a
 join standing_agent_claim c on c.agent_id = a.id
-where a.kind = 'ADHOC' and a.state = 'ACTIVE'
+where a.kind in ('ADHOC', 'WORKER') and a.state = 'ACTIVE'
   and (c.qualified_id = nullif(@qualified_id::text, '')
        or (c.entity_id = @entity_id::text
            and (@qualified_id::text = '' or c.qualified_id = c.entity_id or c.qualified_id !~ '-[1-9][0-9]*$')))

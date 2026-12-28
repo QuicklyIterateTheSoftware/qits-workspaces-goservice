@@ -121,8 +121,8 @@ func TestOnlyTheContainersTokenNamesTheWorkspace(t *testing.T) {
 	defer srv.Close()
 	c := &lifecycle.TokenClient{IdpURL: srv.URL + "/idp", HTTP: srv.Client()}
 	mints := map[string]func() (lifecycle.Token, error){
-		"agent":          func() (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", "p1", nil, false) },
-		"admin agent":    func() (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", "p1", nil, true) },
+		"agent":          func() (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", "p1", nil, false, "") },
+		"admin agent":    func() (lifecycle.Token, error) { return c.CommissionAgent(ctx, "a1", "p1", nil, true, "") },
 		"standing agent": func() (lifecycle.Token, error) { return c.CommissionStandingAgent(ctx, "a1", "acme", "p1", "dev", nil) },
 		"unnamed":        func() (lifecycle.Token, error) { return c.Commission(ctx, 7, "p1", "") },
 	}
@@ -166,6 +166,7 @@ func TestTheTelemetrySwitch(t *testing.T) {
 func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
 	e := lt.New(t, "") // the token from before names no workspace
 	w, l := started(t, e)
+	e.Service.Wait() // the process from before is over
 	settings := e.Service.Settings
 	settings.Telemetry = true
 	r := e.Repos.Byid[lt.RepoID]

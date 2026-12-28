@@ -75,7 +75,7 @@ func TestTheUUIDsBecomeOptionalInADatabaseInUse(t *testing.T) {
 		return out
 	}
 	before := read()
-	_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0043"), db.MigrateOptions{})
+	_, err = db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
 	must(t, "migrate", err)
 	if after := read(); after != before {
 		t.Errorf("the rows are\n%s\nbefore\n%s", after, before)

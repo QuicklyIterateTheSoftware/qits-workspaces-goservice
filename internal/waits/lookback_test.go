@@ -49,7 +49,7 @@ func TestAWaitDeclaredAfterItsEventFiresAtOnce(t *testing.T) {
 	w := must(e.s.Create(e.ctx(), id, decl("run-1 failed", failedRun(t, run), hours(1))))(t)
 	eq(t, w.State, apigen.AgentWaitStateMatched.String())
 	eq(t, deref(w.MatchedEventID), "ev-failed")
-	contains(t, e.pending(id), `"run-1 failed" matched: ReleaseRequestStepChanged`)
+	contains(t, e.pending(id), `Wait closed: step run `+run+` is FAILED. Your label: "run-1 failed"`)
 	eq(t, w.CreatedAt.Sub(e.recent.askedAt[0]), 15*time.Minute, "asked from the look-back")
 }
 

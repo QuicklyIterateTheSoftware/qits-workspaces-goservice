@@ -97,6 +97,7 @@ var Routes = []Route{
 	op(apigen.OpRenewAgentToken, people...),
 	op(apigen.OpListAgentSessions, everyone...),
 	op(apigen.OpGetAgentTranscript, everyone...),
+	op(apigen.OpGetAgentUsage, everyone...),
 	op(apigen.OpGetAgentActiveProcess, everyone...),
 	// adhocController: /adhoc/agents (qits-4755), which Java has not. The handler
 	// admits only a person's own CLI sign-in, and only to their own agents.
@@ -137,9 +138,9 @@ var Routes = []Route{
 	op(apigen.OpListAgentWaits, readersAndSystem...),
 	op(apigen.OpCancelAgentWait, readersAndSystem...),
 	// DeskWaitController: /desks/{projectId}/waits.
-	op(apigen.OpCreateDeskWait, Admin, System, DeskAdmin),
-	op(apigen.OpListDeskWaits, Admin, System, DeskAdmin),
-	op(apigen.OpCancelDeskWait, Admin, System, DeskAdmin),
+	op(apigen.OpCreateDeskWait, Admin, AdminAgent, System, DeskAdmin),
+	op(apigen.OpListDeskWaits, Admin, AdminAgent, System, DeskAdmin),
+	op(apigen.OpCancelDeskWait, Admin, AdminAgent, System, DeskAdmin),
 	// ProjectAgentWaitController: /project-agent/waits, the project agent only.
 	op(apigen.OpCreateProjectAgentWait, Agent),
 	op(apigen.OpListProjectAgentWaits, Agent),

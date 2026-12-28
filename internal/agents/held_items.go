@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -188,10 +189,11 @@ func (s *Service) projectsToStart(ctx context.Context, a store.AgentWorktree) []
 
 // bringWorktrees has the daemon of an agent that is up make its worktrees in the projects of its items,
 // when one is in neither sent, which its start named, nor among those the daemon said are there. The daemon
-// clones, so nobody waits for it. What fails, the agent's next start makes.
+// clones, so nobody waits for it. What fails, the agent's next start makes. A standing agent, a worker too, gets none: it
+// makes its own with `qits worktree take`, and its daemon always answers that there are none.
 func (s *Service) bringWorktrees(ctx context.Context, id uuid.UUID, sent []string) {
 	a, found, err := s.getAgent(ctx, id)
-	if err != nil || !found || halted(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) ||
+	if err != nil || !found || halted(a) || isStanding(a) || a.WorkspaceID == nil || !s.isStarted(id) || !s.daemonLive(*a.WorkspaceID) ||
 		s.daemonSeen(*a.WorkspaceID).noProjects {
 		s.warn("worktrees", err)
 		return
@@ -275,4 +277,97 @@ func (s *Service) projectsOn(ctx context.Context, rowID int64, id uuid.UUID, pro
 		return
 	}
 	log.Info("an agent has its worktrees in other projects")
+}
+
+// heldItems is what an agent holds at qits-projects, asked before something ends it (qits-5577).
+type heldItems struct {
+	known bool   // false: qits-projects did not say
+	open  string // an item that is not at an end, its own one too; "" for none
+	// claims are the agent's open claims from before the question.
+	claims []uuid.UUID
+}
+
+// mayEnd: the agent holds nothing that is still worked on. Without an answer it may hold something, so
+// nothing ends it.
+func (h heldItems) mayEnd() bool { return h.known && h.open == "" }
+
+func (h heldItems) String() string {
+	if !h.known {
+		return "qits-projects did not say what items it holds"
+	}
+	return "it holds " + h.open + ", which is not closed"
+}
+
+// keptByItems is an answer that keeps an agent, and until when it is not asked again.
+type keptByItems struct {
+	heldItems
+	until time.Time
+}
+
+// keptByItemsFor is how long such an answer counts, as a pass comes every few seconds.
+const keptByItemsFor = time.Minute
+
+// heldItemsOf asks qits-projects what the agent holds, never in a transaction. The open claims do not tell:
+// they stay at VERIFIED, and one is missing while its event is late. The answer that an agent holds nothing
+// open is never kept, for the agent is ended on it.
+func (s *Service) heldItemsOf(ctx context.Context, a store.AgentWorktree) heldItems {
+	now := s.now()
+	s.mu.Lock()
+	for id, k := range s.keptByItems {
+		if !k.until.After(now) {
+			delete(s.keptByItems, id)
+		}
+	}
+	kept, ok := s.keptByItems[a.ID]
+	s.mu.Unlock()
+	if ok {
+		return kept.heldItems
+	}
+	h, err := s.askHeldItems(ctx, a)
+	if err != nil && ctx.Err() == nil {
+		s.log().Warn("the items of an agent could not be read; nothing ends it until they are", "agent", a.ID, "work", a.Item(), "error", err)
+	}
+	if !h.mayEnd() && ctx.Err() == nil {
+		s.mu.Lock()
+		s.keptByItems[a.ID] = keptByItems{h, now.Add(keptByItemsFor)}
+		s.mu.Unlock()
+	}
+	return h
+}
+
+func (s *Service) askHeldItems(ctx context.Context, a store.AgentWorktree) (heldItems, error) {
+	if s.Projects == nil {
+		return heldItems{}, errors.New("this service has no qits-projects")
+	}
+	claims, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
+	if err != nil {
+		return heldItems{}, err
+	}
+	items, err := s.Projects.ListHeldWork(ctx, a.ID)
+	if err != nil {
+		return heldItems{}, err
+	}
+	h := heldItems{known: true}
+	for _, c := range claims {
+		h.claims = append(h.claims, c.ID)
+	}
+	for _, item := range items {
+		if !atAnEnd(item.Status) {
+			h.open = item.ref().String()
+			break
+		}
+	}
+	return h, nil
+}
+
+// claimedSince: the agent has an open claim from after h was asked. For the transaction that ends the agent.
+func claimedSince(ctx context.Context, q *store.Queries, id uuid.UUID, h heldItems) (bool, error) {
+	claims, err := q.ListOpenStandingClaimsByAgent(ctx, id)
+	return slices.ContainsFunc(claims, func(c store.StandingAgentClaim) bool { return !slices.Contains(h.claims, c.ID) }), err
+}
+
+// HoldsOpenItem: the agent holds an item that is still worked on, or it is not known whether it does. A
+// release of its branch does not end it then; a later pass does, once it holds none.
+func (s *Service) HoldsOpenItem(ctx context.Context, a store.AgentWorktree) bool {
+	return !s.heldItemsOf(ctx, a).mayEnd()
 }

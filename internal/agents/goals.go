@@ -48,7 +48,7 @@ const (
 var goalPhases = map[string]string{
 	"REPORTED":      "refine",
 	"READY_FOR_DEV": "implement",
-	"IMPLEMENTED":   "verify, by a subagent that did not implement it",
+	"IMPLEMENTED":   "verify, not by its implementer",
 }
 
 // goalRunning are the phases that run, by the status they have meanwhile. A goal names them only to a new
@@ -354,34 +354,32 @@ func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Tim
 			phases = append(phases, n.line)
 		}
 	}
+	// Short on purpose: it is typed into the agent's session each time.
 	var b strings.Builder
 	if len(phases) > 0 {
-		b.WriteString("Each of these work items has a fresh subagent of its own, which you started for its next phase: " +
-			strings.Join(phases, ", ") + ". If you know of none, start one. Started is enough: do not wait for one to finish, " +
-			"and start no second one for a phase that has one. ")
+		// Claude Code checks a goal only once no subagent runs, often long after the phase that it names. So this asks
+		// only for what happened, and not for the form of an answer.
+		b.WriteString("Each item got one fresh subagent in this session, finished or not: " + strings.Join(phases, ", ") + ". ")
+		if anew {
+			b.WriteString("One lost at the relaunch does not count. ")
+		}
 	}
 	if len(running) > 0 {
 		// Not known: whether a phase began before the launch. UpdatedAt moves with every change of the item.
-		b.WriteString("These are in a phase, and your harness was launched anew, so their subagents may have ended with the one before: " +
-			strings.Join(running, ", ") + ". Each has a subagent that still works, or a fresh one, which you started to go on with that " +
-			"phase from what the item's thread says, without starting over what is done. If you know of none, start one, and no " +
-			"second one. Started is enough here too. ")
+		b.WriteString("After the relaunch, a running or one fresh subagent goes on from the item's thread: " +
+			strings.Join(running, ", ") + ". ")
 	}
 	if len(needing) > 0 {
-		b.WriteString("These items have a need that is not met: " + strings.Join(needing, ", ") +
-			". Have a fresh subagent do the part that does not depend on it, or give the item back. ")
+		b.WriteString("Need not met, a subagent does only what is independent of it: " + strings.Join(needing, ", ") + ". ")
 	}
 	if runs {
 		// The harness may have ended for want of memory.
-		b.WriteString("Of all items named here, start only as many at a time as the memory of the workspace allows, and the others " +
-			"after them: naming that order counts as dealt with. ")
+		b.WriteString("Start only as many at a time as memory allows; naming the order is enough. ")
 	}
 	if more {
-		b.WriteString("You hold more items than are named here: see `qits work list --assigned-to-me`. ")
+		b.WriteString("More items: `qits work list --assigned-to-me`. ")
 	}
-	b.WriteString("An item is also dealt with when you gave it back, when you set a need on it, or when you said in one line " +
-		"what it waits for. Your own word for that is enough. End with one line for each item named here: its subagent, or " +
-		"what you did instead.")
+	b.WriteString("Or you gave it back, set a need, or said what it waits for.")
 	slices.Sort(all)
 	return b.String(), next, strings.Join(all, ", "), rest
 }

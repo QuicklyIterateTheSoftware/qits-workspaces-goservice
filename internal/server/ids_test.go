@@ -56,6 +56,16 @@ type owners struct {
 	extra     map[string]agents.ProjectDecl // by their UUIDs
 	reposDown bool
 	unsaid    bool // items are answered without their UUIDs
+	held      map[uuid.UUID][]agents.WorkItem
+}
+
+func (o *owners) ListHeldWork(_ context.Context, agent uuid.UUID) ([]agents.WorkItem, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.down {
+		return nil, errDown
+	}
+	return o.held[agent], nil
 }
 
 var errDown = errors.New("connection refused")
@@ -254,6 +264,169 @@ func TestAnAgentIsNamedByItsWorkItem(t *testing.T) {
 	f.want(admin, "GET", ws+"/agents/qits-1", "", 503, "qits-projects could not be asked for work item qits-1")
 	f.want(admin, "GET", ws+"/agents/"+f.mine.ID.String(), "", 200, mine)
 	f.want(admin, "GET", ws+"/agents/ledger-2", "", 503, "qits-projects could not be asked for work item ledger-2")
+}
+
+// worker is a worker, which no item is dispatched to.
+func (f *idsFixture) worker() store.AgentWorktree {
+	f.t.Helper()
+	a, err := f.q.InsertWorkerAgent(f.t.Context(), store.InsertWorkerAgentParams{ID: uuid.New(), RepositoryID: lt.RepoID,
+		Harness: apigen.AgentHarnessClaude.String(), CreatedAt: time.Now()})
+	if err == nil {
+		_, err = f.q.InsertWorker(f.t.Context(), store.InsertWorkerParams{AgentID: a.ID, CreatedAt: a.CreatedAt, CreatedBy: "alice"})
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a
+}
+
+// claim is an open claim of the agent, made that many minutes from now.
+func (f *idsFixture) claim(agent store.AgentWorktree, work, qualified string, minute int) store.StandingAgentClaim {
+	f.t.Helper()
+	c, err := f.q.InsertStandingClaim(f.t.Context(), store.InsertStandingClaimParams{ID: uuid.New(), AgentID: agent.ID, EntityID: &work,
+		QualifiedID: qualified, Archetype: "TICKET", Title: "x", ClaimedAt: time.Now().Add(time.Duration(minute) * time.Minute)})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return c
+}
+
+func (f *idsFixture) exec(sql string, args ...any) {
+	f.t.Helper()
+	if _, err := f.life.Service.DB.Exec(f.t.Context(), sql, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// An item that was assigned to an agent, and not dispatched, means its holder on every kind of route (qits-5592).
+func TestAnAgentIsNamedByAnItemItHolds(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	worker := f.worker()
+	f.claim(worker, workIdle, "qits-3", 0)
+	f.claim(f.mine, workUnnamed, "qits-4", 0) // the second item of a dispatched agent
+	for ref, holder := range map[string]store.AgentWorktree{"qits-3": worker, "QITS-3": worker, workIdle: worker, strings.ToUpper(workIdle): worker,
+		"qits-4": f.mine, workUnnamed: f.mine} {
+		id := holder.ID.String()
+		f.want(admin, "GET", ws+"/agents/"+ref, "", 200, `"agentId":"`+id+`"`)
+		f.want(admin, "PUT", ws+"/agents/"+ref+"/prompt-draft", `{"text":"for `+ref+`"}`, 200, "")
+		f.want(admin, "GET", ws+"/agents/"+id+"/prompt-draft", "", 200, `"serializedPrompt":"for `+ref+`"`)
+		f.want(admin, "POST", ws+"/agents/"+ref+"/prompt", `{"text":"go on"}`, 200, id)
+		f.want(admin, "POST", ws+"/waits", `{"agent":"`+ref+`","timeout":"1h"}`, 201, `"agentId":"`+id+`"`)
+		f.want(admin, "GET", ws+"/waits?agent="+ref, "", 200, `"state":"OPEN"`)
+		f.want(admin, "GET", "/workspaces/agent/"+ref+"/files", "", 409, "waiting for a workspace")
+	}
+
+	// The agent dispatched on an item is asked for first, also when its row has only the other id.
+	f.claim(worker, workOne, "qits-1", 5)
+	for _, sql := range []string{`update agent_worktree set work_qualified_id = null, work_id = '` + workOne + `' where id = $1`,
+		`update agent_worktree set work_qualified_id = 'qits-1', work_id = null where id = $1`} {
+		f.exec(sql, f.mine.ID)
+		for _, ref := range []string{"qits-1", workOne} {
+			f.want(admin, "GET", ws+"/agents/"+ref, "", 200, `"agentId":"`+f.mine.ID.String()+`"`)
+		}
+	}
+
+	// Of two open claims the newer one counts, whichever was written first.
+	other := f.worker()
+	older := f.claim(other, workIdle, "qits-3", -5)
+	f.want(admin, "GET", ws+"/agents/qits-3", "", 200, worker.ID.String())
+	f.exec(`update standing_agent_claim set claimed_at = now() + interval '1 hour' where id = $1`, older.ID)
+	f.want(admin, "GET", ws+"/agents/qits-3", "", 200, other.ID.String())
+	// A released claim does not count, and neither does an agent that is not ACTIVE.
+	f.exec(`update standing_agent_claim set released_at = now() where id = $1`, older.ID)
+	f.want(admin, "GET", ws+"/agents/qits-3", "", 200, worker.ID.String())
+	f.exec(`update agent_worktree set state = 'REMOVED' where id = $1`, worker.ID)
+	f.want(admin, "GET", ws+"/agents/qits-3", "", 404, "No active agent works on qits-3.")
+	f.want(admin, "GET", ws+"/agents/"+workIdle, "", 404, workIdle)
+}
+
+// An agent named by one item is not ended while it holds other open ones; its own id always works (qits-5592).
+func TestAnAgentIsNotEndedByOneOfItsItems(t *testing.T) {
+	f := startIDs(t)
+	admin := f.idp.Mint(t, api.Admin)
+	item := func(id, qualified, archetype, status string) agents.WorkItem {
+		return agents.WorkItem{ID: id, QualifiedID: qualified, Archetype: archetype, Status: status}
+	}
+	open := func(numbers ...int) (out []agents.WorkItem) {
+		for _, n := range numbers {
+			out = append(out, item(uuid.NewString(), fmt.Sprintf("qits-%d", n), "TICKET", "IMPLEMENTING"))
+		}
+		return out
+	}
+	named := item(workIdle, "qits-3", "TICKET", "IMPLEMENTING")
+	worker := f.worker()
+	f.claim(worker, workIdle, "qits-3", 0)
+	id := worker.ID.String()
+	holds := func(a store.AgentWorktree, items ...agents.WorkItem) {
+		f.owners.mu.Lock()
+		defer f.owners.mu.Unlock()
+		f.owners.held = map[uuid.UUID][]agents.WorkItem{a.ID: items}
+	}
+	message := func(path, body string, status int, code, want string) {
+		t.Helper()
+		got, raw := f.do(admin, "POST", ws+path, body)
+		var said struct{ Code, Message string }
+		if err := json.Unmarshal([]byte(raw), &said); err != nil || got != status || said.Code != code || said.Message != want {
+			t.Errorf("%s: %d %s\nwant %d %s %s", path, got, raw, status, code, want)
+		}
+	}
+	unchanged := func(a store.AgentWorktree) {
+		t.Helper()
+		now, err := f.q.GetAgent(t.Context(), a.ID)
+		if err != nil || now.State != "ACTIVE" || now.RunState != "QUEUED" {
+			t.Errorf("the agent is %s %s, %v", now.State, now.RunState, err)
+		}
+	}
+	who := *worker.AgentName + " (" + id + ")"
+	const code = "AGENT_HOLDS_OTHER_ITEMS"
+	anyway := " To do it anyway, name the agent by its id: "
+	const both, all = " This would end its work on both.", " This would end its work on all of them."
+	for _, end := range [][2]string{{"/stop", ""}, {"/discard", `{"force":false}`}, {"/discard", `{"force":true}`}} {
+		holds(worker, append(open(5574, 5576), named)...)
+		message("/agents/qits-3"+end[0], end[1], 409, code, "qits-3 is held by "+who+", which also holds 2 other open items: qits-5574, qits-5576."+all+anyway+id+".")
+		message("/agents/"+strings.ToUpper(workIdle)+end[0], end[1], 409, code, "qits-3 is held by "+who+", which also holds 2 other open items: qits-5574, qits-5576."+all+anyway+id+".")
+		holds(worker, named, item(uuid.NewString(), "qits-9", "EPIC", "REFINED"))
+		message("/agents/qits-3"+end[0], end[1], 409, code, "qits-3 is held by "+who+", which also holds another open item: qits-9."+both+anyway+id+".")
+		holds(worker, open(11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23)...)
+		message("/agents/qits-3"+end[0], end[1], 409, code, "qits-3 is held by "+who+
+			", which also holds 13 other open items: qits-11, qits-12, qits-13, qits-14, qits-15, qits-16, qits-17, qits-18, qits-19, qits-20 and 3 more."+all+anyway+id+".")
+		// The agent dispatched on the item, which has no name.
+		holds(f.mine, open(8)...)
+		mine := f.mine.ID.String()
+		message("/agents/qits-1"+end[0], end[1], 409, code, "qits-1 is held by the agent "+mine+", which also holds another open item: qits-8."+both+anyway+mine+".")
+		f.owners.down = true
+		message("/agents/"+workIdle+end[0], end[1], 503, "", "It is not known which other items the agent of "+workIdle+
+			" holds: qits-projects did not answer. Try again shortly, or name the agent by its id: "+id+".")
+		f.owners.down = false
+	}
+	unchanged(worker)
+	unchanged(f.mine)
+
+	// A desk of another project is refused as such, and reads nothing of the agent.
+	holds(f.theirs, open(8)...)
+	desk := f.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
+	f.want(desk, "POST", ws+"/agents/ledger-2/stop", "", 403, "only within its own project")
+
+	// Restarting it ends nothing; what is at its end and the parts of an epic do not count.
+	holds(worker, append(open(5574), named)...)
+	f.want(admin, "POST", ws+"/agents/qits-3/restart", "", 409, `"code":"AGENT_NOT_STARTED"`)
+	f.want(admin, "POST", ws+"/agents/"+id+"/stop", "", 200, `"runState":"STOPPED"`)
+	f.want(admin, "POST", ws+"/agents/qits-3/restart", "", 200, `"agentId":"`+id+`"`)
+	f.owners.unsaid = true // and the item is itself, whichever id the list says
+	only := []agents.WorkItem{item("", "qits-3", "TICKET", "IMPLEMENTING"), item("", "qits-5", "TICKET", "VERIFIED"), item("", "qits-6", "EPIC", "DONE"),
+		item("", "qits-7", "TICKET", "DROPPED"), item("", "qits-8", "FEATURE", "IMPLEMENTING"), item("", "qits-9", "TASK", "IMPLEMENTING")}
+	holds(worker, only...)
+	for _, ref := range []string{"qits-3", workIdle} {
+		f.want(admin, "POST", ws+"/agents/"+ref+"/stop", "", 200, `"runState":"STOPPED"`)
+	}
+	f.want(admin, "POST", ws+"/agents/qits-3/discard", `{"force":true}`, 200, `"state":"REMOVED"`)
+	// By its id it goes through with others, and while nobody can say what it holds.
+	holds(f.mine, open(8)...)
+	f.owners.down = true
+	f.want(admin, "POST", ws+"/agents/"+f.mine.ID.String()+"/stop", "", 200, `"runState":"STOPPED"`)
+	f.owners.down = false
+	f.want(admin, "POST", ws+"/agents/"+f.mine.ID.String()+"/discard", `{"force":true}`, 200, `"state":"REMOVED"`)
 }
 
 // qits-projects need not say an item's UUID (qits-4935): an agent whose row has only the one id of its item is

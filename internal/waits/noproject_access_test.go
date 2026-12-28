@@ -218,7 +218,7 @@ func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 	if err != nil || a.PendingText == nil {
 		t.Fatalf("not woken: %v", err)
 	}
-	contains(t, *a.PendingText, `(timer "look again" for `+foreign.QualifiedID+` is up)`)
+	contains(t, *a.PendingText, `Timer up: "look again" (`+foreign.QualifiedID+`)`)
 	closed := slices.DeleteFunc(s.svc.Bus.(*testkit.Bus).Snapshot(), func(e eventstream.Event) bool { return e.Name != waits.NameProjectAgentWaitClosed })
 	if len(closed) != 1 {
 		t.Fatalf("%d closes", len(closed))

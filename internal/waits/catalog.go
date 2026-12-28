@@ -1,12 +1,14 @@
 package waits
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,7 +42,18 @@ type field struct {
 func (f *field) scalar() bool { return f.fields == nil && f.element == nil }
 
 // Catalog is the shipped catalogue of event payloads.
-type Catalog struct{ events map[string]*field }
+type Catalog struct {
+	events map[string]*field
+	// unsent are the events that are sent no more, each with what to do instead.
+	unsent map[string]string
+	// unsentValues are, by event and field, the values that are sent no more.
+	unsentValues map[string]map[string]unsentValues
+}
+
+type unsentValues struct {
+	Values  []string `json:"values"`
+	Instead string   `json:"instead"`
+}
 
 var shipped = mustCatalog(catalogJSON)
 
@@ -76,7 +89,33 @@ func ParseCatalog(raw []byte) (*Catalog, error) {
 		}
 		c.events[name] = f
 	}
+	if raw := root["unsent"]; raw != nil {
+		if err := json.Unmarshal(raw, &c.unsent); err != nil {
+			return nil, fmt.Errorf("%s: unsent: %w", CatalogResource, err)
+		}
+	}
+	if raw := root["unsentValues"]; raw != nil {
+		if err := json.Unmarshal(raw, &c.unsentValues); err != nil {
+			return nil, fmt.Errorf("%s: unsentValues: %w", CatalogResource, err)
+		}
+	}
+	for event, fields := range c.unsentValues {
+		for name, v := range fields {
+			if payload := c.events[event]; payload == nil || payload.fields[name] == nil || len(v.Values) == 0 || v.Instead == "" {
+				return nil, fmt.Errorf("%s: unsentValues: %s.%s is no field of an event, or has no values or nothing instead", CatalogResource, event, name)
+			}
+		}
+	}
 	return c, c.readRetired(root["retired"])
+}
+
+// unsentValue is why the condition asks for a value that is sent no more; "" when it does not.
+func (c *Catalog) unsentValue(event string, cond selection.Condition) string {
+	v := c.unsentValues[event][cond.Path]
+	if cond.Op != selection.Exact || !slices.Contains(v.Values, cond.Value) {
+		return ""
+	}
+	return event + " is not sent with " + cond.Path + "=" + cond.Value + " any more. " + v.Instead
 }
 
 func (c *Catalog) readRetired(raw json.RawMessage) error {
@@ -169,7 +208,7 @@ func (c *Catalog) Refusal(s selection.Selection) string {
 	}
 	for _, g := range s.When {
 		for _, cond := range g {
-			if r := refusalIn(s.Event, payload, cond); r != "" {
+			if r := cmp.Or(c.unsentValue(s.Event, cond), refusalIn(s.Event, payload, cond)); r != "" {
 				return r
 			}
 		}
@@ -183,7 +222,7 @@ func (c *Catalog) ConditionRefusal(event string, cond selection.Condition) strin
 	if !ok {
 		return c.unknownEvent(event)
 	}
-	return refusalIn(event, payload, cond)
+	return cmp.Or(c.unsentValue(event, cond), refusalIn(event, payload, cond))
 }
 
 func refusalIn(event string, payload *field, cond selection.Condition) string {
@@ -249,6 +288,9 @@ func (c *Catalog) retires(event, path string) bool {
 }
 
 func (c *Catalog) unknownEvent(event string) string {
+	if instead, ok := c.unsent[event]; ok {
+		return "'" + event + "' is not sent any more. " + instead
+	}
 	hint := "."
 	if javaLen(event) >= 3 {
 		if name, ok := closest(event, c.Events()); ok {
@@ -391,11 +433,12 @@ var witnessWindows = []time.Duration{time.Hour, 24 * time.Hour, 7 * 24 * time.Ho
 // FieldRefusal is Java LiveEventFields.refusal: the catalogue's refusal,
 // unless recent events of the name carry every condition it refuses (and, for
 // an uncatalogued event, one was published). A nil log or a zero window is
-// the catalogue alone. A retired field is refused whatever recent events carry.
+// the catalogue alone. A retired field, and an event or a value that is sent no more, is refused
+// whatever recent events carry.
 func FieldRefusal(ctx context.Context, c *Catalog, log RecentEvents, window time.Duration, s selection.Selection,
 	now time.Time, logger *slog.Logger) string {
 	refused := c.Refusal(s)
-	if refused == "" || log == nil || window <= 0 {
+	if _, gone := c.unsent[s.Event]; gone || refused == "" || log == nil || window <= 0 {
 		return refused
 	}
 	if logger == nil {
@@ -411,7 +454,7 @@ func FieldRefusal(ctx context.Context, c *Catalog, log RecentEvents, window time
 	for _, g := range s.When {
 		for _, cond := range g {
 			if r := c.ConditionRefusal(s.Event, cond); r != "" && !seen[cond] {
-				if c.retires(s.Event, cond.Path) {
+				if c.retires(s.Event, cond.Path) || c.unsentValue(s.Event, cond) != "" {
 					return r
 				}
 				seen[cond] = true
@@ -516,7 +559,8 @@ func resolves(node any, segs []string, op selection.Op) bool {
 var releasedTag = regexp.MustCompile(`^\d{4}\.\d{3,4}\.\d{1,6}$`)
 
 // UnfollowedRefusal is why a wait can never be announced because it names a
-// branch nothing follows; "" for every other event, path and branch.
+// branch nothing follows, or a step's state that is not sent (stepRefusal); ""
+// for every other event, path and branch.
 //
 // BranchDeliveryChanged follows only a request's named branches, never main,
 // release/*, maintenance/* or a tag. ReleaseRequestStateChanged never carries a
@@ -529,6 +573,8 @@ func UnfollowedRefusal(s selection.Selection) string {
 		return unfollowedDeliveryBranch(s)
 	case ReleaseRequestStateChanged:
 		return maintenanceBranchOnRequest(s)
+	case ReleaseRequestStepChanged:
+		return stepRefusal(s)
 	}
 	return ""
 }

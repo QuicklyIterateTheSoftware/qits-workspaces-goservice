@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/live"
 	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/docker"
@@ -72,6 +73,10 @@ type System struct {
 	// misroute answers 404 to every read and end of one lease, as a wrong
 	// path does; the list still works.
 	misroute bool
+	// hub is the live stream; nil: this qits-system is too old to have one.
+	hub       *live.Hub
+	stopLive  context.CancelFunc
+	liveQuery string
 }
 
 // Misroute makes every read and end of one lease answer a 404 that names no
@@ -92,6 +97,7 @@ func noLease(w http.ResponseWriter, id string) {
 func NewSystem(t testing.TB) *System {
 	s := &System{reads: map[string]int{}}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /system/api/live", s.live)
 	mux.HandleFunc("POST /system/api/leases", s.create)
 	mux.HandleFunc("GET /system/api/leases", s.list)
 	mux.HandleFunc("GET /system/api/leases/{id}", s.get)
@@ -119,8 +125,73 @@ func NewSystem(t testing.TB) *System {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { s.Live(false) })
 	s.URL = srv.URL
 	return s
+}
+
+// Live gives the fake a live stream, which Tell feeds, or takes it away, which ends the open ones.
+func (s *System) Live(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopLive != nil {
+		s.stopLive()
+	}
+	s.hub, s.stopLive = nil, nil
+	if on {
+		ctx, stop := context.WithCancel(context.Background())
+		s.hub, s.stopLive = live.NewHub(ctx, live.Options{}), stop
+	}
+}
+
+// Followers is how many follow the live stream.
+func (s *System) Followers() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hub == nil {
+		return 0
+	}
+	return s.hub.Open()
+}
+
+// LiveQuery is the query of the last request for the live stream.
+func (s *System) LiveQuery() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveQuery
+}
+
+// Tell sends a lease on the live stream, whatever the fake holds.
+func (s *System) Tell(l leases.Lease) {
+	s.mu.Lock()
+	hub := s.hub
+	s.mu.Unlock()
+	hub.Publish(live.Frame{Kind: "lease", ID: l.ID, Row: l})
+}
+
+func (s *System) live(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	hub := s.hub
+	s.liveQuery = r.URL.RawQuery
+	s.mu.Unlock()
+	if hub == nil {
+		http.NotFound(w, r)
+		return
+	}
+	err := hub.Serve(w, r, live.Subscription{Sees: func(live.Frame) bool { return true },
+		State: func(context.Context) (out []live.Frame, _ error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for _, l := range s.Leases {
+				if l.State.Live() {
+					out = append(out, live.Frame{Kind: "lease", ID: l.ID, Row: *l})
+				}
+			}
+			return out, nil
+		}})
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
 }
 
 // DownURL is the origin of a qits-system that is not there: connections are

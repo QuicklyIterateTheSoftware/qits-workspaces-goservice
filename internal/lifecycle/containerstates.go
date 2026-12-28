@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
@@ -110,7 +109,7 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 	})
 	if err != nil {
 		if a != nil && a.follow == followAwaitDaemon {
-			s.leaveWait(a.row.ID) // for the next pass to begin
+			s.leaveWait(a.row.ID, homeOf(a.row)) // for the next pass to begin
 		}
 		s.log().Warn("could not apply a container to its workspace; the watch will", "container", c.ID, "state", c.State, "error", err)
 		return noRow
@@ -158,18 +157,14 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}
-	s.mu.Lock()
-	awaiting := s.awaiting[row.ID]
-	s.mu.Unlock()
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
 	// No daemon of a container that ended connects late (qits-5438): without its token nothing waits for it.
 	_, late := s.lateSince(row)
 	switch c.State {
 	case nodescontrol.StateRunning:
-		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
+		if starting(was) && s.beginWait(row) {
 			row.RuntimeStatus, row.QueuedAt, row.RuntimeError = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil, nil
 			s.mu.Lock()
-			s.awaiting[row.ID] = true
 			delete(s.late, row.ID) // of a start before this one
 			s.mu.Unlock()
 			a.follow = followAwaitDaemon
@@ -265,13 +260,11 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	switch a.follow {
 	case followAwaitDaemon:
 		containerRuns(process, "nodes-control reports the container running on node "+c.Node.Target+".")
-		id := c.ID
+		h := homeOf(row)
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.awaitDaemonOf(s.background(), row.ID, func(ctx context.Context, q *store.Queries) (store.Workspace, error) {
-				return q.LockWorkspaceByContainer(ctx, uuid.MustParse(id))
-			}, "")
+			s.awaitDaemon(s.background(), row.ID, h)
 		}()
 	case followStopped:
 		why := "the container stopped"

@@ -47,6 +47,16 @@ func atAnEnd(status string) bool {
 	return isClosed(ptr(strings.TrimSpace(status))) || isClosedClaimStatus(status)
 }
 
+// IsOpen: the item is one that its holder still has to work on. A feature and a task are parts of their
+// epic, and never open by themselves.
+func (w WorkItem) IsOpen() bool {
+	switch strings.ToUpper(strings.TrimSpace(w.Archetype)) {
+	case "FEATURE", "TASK":
+		return false
+	}
+	return !atAnEnd(w.Status)
+}
+
 // tellTakenOver tells the agent that the item of e is no longer its own.
 func (s *Service) tellTakenOver(ctx context.Context, eventID string, agent store.AgentWorktree, item workids.Ref, e EntityAssignedEvent) error {
 	if atAnEnd(e.Status) || agent.State != apigen.AgentStateActive.String() ||

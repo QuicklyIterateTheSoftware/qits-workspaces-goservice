@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"time"
@@ -31,7 +32,7 @@ func (c DaemonClient) StartOnce(ctx context.Context, rowID int64, req StartReque
 
 // Start starts the agent's harness: the outcome and, when refused, why.
 func (c DaemonClient) Start(ctx context.Context, rowID int64, req StartRequest) (daemonhost.Outcome, string) {
-	req.Surface, req.Mode = startSurface, startMode
+	req.Surface, req.Mode = cmp.Or(req.Surface, startSurface), startMode
 	st := c.s.startOnDaemon(ctx, rowID, req)
 	return st.outcome, st.detail
 }
@@ -53,12 +54,19 @@ func (c DaemonClient) Yield(ctx context.Context, rowID int64, id uuid.UUID) daem
 	return c.s.yieldOn(ctx, rowID, id)
 }
 
+// YieldIdle stops the agent's harness if it is at rest in the session: "" when it was stopped or none runs, else
+// why it was not. unknown: the daemon does not know the agent.
+func (c DaemonClient) YieldIdle(ctx context.Context, rowID int64, id uuid.UUID, session string) (why string, unknown bool) {
+	w, unknown := c.s.yieldIdleOn(ctx, rowID, id, session)
+	return w.String(), unknown
+}
+
 // Entity tells the harness its item's facts.
 func (c DaemonClient) Entity(ctx context.Context, rowID int64, id uuid.UUID, title, status *string, blocked bool) daemonhost.Outcome {
 	return c.s.entity(ctx, rowID, id, title, status, blocked, nil)
 }
 
-// SessionName sets what an ad-hoc agent's session is called.
+// SessionName sets what the session of an ad-hoc agent or a worker is called.
 func (c DaemonClient) SessionName(ctx context.Context, rowID int64, id uuid.UUID, name string) daemonhost.Outcome {
 	return daemonhost.OutcomeOf(c.s.sessionNameOn(ctx, rowID, id, name))
 }

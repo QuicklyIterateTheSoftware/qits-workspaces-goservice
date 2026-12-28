@@ -99,6 +99,51 @@ func TestTwoInstancesMakeOneWorkspaceForAWorker(t *testing.T) {
 	}
 }
 
+// Two workers shared a workspace that is gone (qits-5553), and two instances of this service place one each: both get the
+// same new one. One that ends there, or is somewhere else, does not move.
+func TestWorkersThatSharedAWorkspaceMoveTogether(t *testing.T) {
+	e := lt.New(t, "")
+	first, second, ending, elsewhere := newWorker(t, e), newWorker(t, e), newWorker(t, e), newWorker(t, e)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.Service.DB.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(id uuid.UUID) int64 {
+		t.Helper()
+		w, err := store.New(e.Service.DB).GetWorker(ctx, id)
+		if err != nil || w.WorkspaceID == nil {
+			t.Fatalf("%+v %v", w, err)
+		}
+		return *w.WorkspaceID
+	}
+	old, err := e.Service.CreateWorkerSlot(ctx, lt.RepoID, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.Service.CreateWorkerSlot(ctx, lt.RepoID, elsewhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("update worker set workspace_id = $1 where agent_id = any($2)", old.ID, []uuid.UUID{second, ending})
+	exec("update worker set ending_at = now(), ending_by = 'bob' where agent_id = $1", ending)
+	exec("update workspace set status = 'ABANDONED', resolved_at = now() where id = $1", old.ID)
+	made := make(chan error, 2)
+	for s, id := range map[*lifecycle.Service]uuid.UUID{e.Service: first, otherProcess(t, e): second} {
+		go func() {
+			_, err := s.CreateWorkerSlot(ctx, lt.RepoID, id)
+			made <- err
+		}()
+	}
+	if a, b := <-made, <-made; (a == nil) == (b == nil) {
+		t.Fatalf("both made one, or none: %v, %v", a, b)
+	}
+	if at(first) == old.ID || at(second) != at(first) || at(ending) != old.ID || at(elsewhere) != other.ID {
+		t.Fatalf("from %d they are in %d and %d, the ending one in %d, the other in %d", old.ID, at(first), at(second), at(ending), at(elsewhere))
+	}
+}
+
 func TestAWorkersWorkspaceHasItsOwnMemory(t *testing.T) {
 	e := filled(t, lt.NodeLab)
 	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30

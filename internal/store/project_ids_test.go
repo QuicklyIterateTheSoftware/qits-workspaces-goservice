@@ -18,7 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
 )
 
-// V0043 drops the technical project ids (qits-5404). What the version before runs that this one does not, as it
+// V0045 drops the technical project ids (qits-5404). What the version before runs that this one does not, as it
 // sent it: it runs beside this one during the deployment, and is the way back.
 const (
 	oldHasColumn = `select exists (select 1 from pg_attribute
@@ -147,7 +147,7 @@ func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 	}
 }
 
-// Rows of V0042 that no query of a version writes any more. $1 is the project's UUID.
+// Rows of V0044 that no query of a version writes any more. $1 is the project's UUID.
 var oldRows = []string{
 	`insert into agent_worktree (id, repository_id, work_id, wrapper_branch, created_at) values (gen_random_uuid(), 'r1', 'w1', 'b', now()), (gen_random_uuid(), 'r1', 'w2', 'b', now())`,
 	`update agent_worktree set state = 'REMOVED' where work_id = 'w2'`,
@@ -169,13 +169,13 @@ var oldRows = []string{
 	`insert into agent_wait (id, project_slug, label, state, closed_at, created_at) values (gen_random_uuid(), '', 'desk', 'MATCHED', now(), now())`,
 }
 
-// databaseInUse is a database at V0042 with rows of every kind, ended and not. The UUID of lost is known by no slug.
+// databaseInUse is a database at V0044 with rows of every kind, ended and not. The UUID of lost is known by no slug.
 func databaseInUse(t *testing.T, lost uuid.UUID) *db.Pool {
 	t.Helper()
 	ctx := context.Background()
 	pool := testkit.EmptyDatabase(t)
-	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0043"), db.MigrateOptions{})
-	must(t, "migrate to V0042", err)
+	_, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0045"), db.MigrateOptions{})
+	must(t, "migrate to V0044", err)
 	projectRows(t, pool, uuid.New(), "qits")
 	for _, sql := range oldRows {
 		var args []any
@@ -298,7 +298,7 @@ func TestTheProjectIDsStayWhileTheyAreNeeded(t *testing.T) {
 			if !slices.Equal(schemaOf(t, pool), schema) || !slices.Equal(rowsOf(t, pool), rows) || !slices.Equal(lines(t, pool, ids), uuids) {
 				t.Error("something was changed")
 			}
-			if n := lines(t, pool, `select version::text from schema_migrations where version = 43`); len(n) != 0 {
+			if n := lines(t, pool, `select version::text from schema_migrations where version = 45`); len(n) != 0 {
 				t.Error("the migration counts as applied")
 			}
 		})

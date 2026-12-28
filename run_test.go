@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,7 +168,20 @@ func call(t *testing.T, method, url, bearer string) (int, string) {
 // way out.
 func TestRunServesAndStops(t *testing.T) {
 	idp, sink := environment(t)
+	// A transcript an earlier version stored: its numbers are counted beside the running service.
+	agent := filepath.Join(os.Getenv("QITS_WORKSPACES_DATA_DIR"), "transcripts", repositoryID)
+	if err := errors.Join(os.MkdirAll(agent, 0o750), os.WriteFile(filepath.Join(agent, "s-1.jsonl"), []byte("{}\n"), 0o640)); err != nil {
+		t.Fatal(err)
+	}
 	url, stop := serve(t)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(agent, ".s-1.numbers")); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the held transcript was not counted")
+		}
+	}
 	for _, probe := range []string{"live", "ready", "started"} {
 		if code, body := call(t, "GET", url+"/workspaces/q/health/"+probe, ""); code != http.StatusOK {
 			t.Fatalf("%s: %d %s", probe, code, body)
@@ -287,33 +302,28 @@ func TestRunRefusesToStart(t *testing.T) {
 func TestStartExitCodes(t *testing.T) {
 	environment(t)
 	t.Setenv("QITS_RESOURCE_DB_URL", "")
-	if code := start(); code != 1 {
+	if code := start(nil); code != 1 {
 		t.Fatalf("a refused start: %d", code)
 	}
 	environment(t)
-	free, _ := net.Listen("tcp", "127.0.0.1:0")
-	addr := free.Addr().String()
-	free.Close()
-	t.Setenv("QITS_HTTP_ADDR", addr)
-	listening := func() bool {
-		res, err := http.Get("http://" + addr + "/workspaces/q/health/live")
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-		return res.StatusCode == http.StatusOK
-	}
+	listening := make(chan string, 1)
 	done := make(chan int, 1)
-	go func() { done <- start() }()
-	for deadline := time.Now().Add(time.Minute); !listening(); time.Sleep(50 * time.Millisecond) {
-		select {
-		case code := <-done:
-			t.Fatalf("stopped early: %d", code)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("never served")
-		}
+	go func() { done <- start(func(plain, _ net.Addr) { listening <- plain.String() }) }()
+	var addr string
+	select {
+	case addr = <-listening:
+	case code := <-done:
+		t.Fatalf("stopped early: %d", code)
+	case <-time.After(time.Minute):
+		t.Fatal("never served")
+	}
+	res, err := http.Get("http://" + addr + "/workspaces/q/health/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("the health path answered %d, want 200", res.StatusCode)
 	}
 	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	select {
