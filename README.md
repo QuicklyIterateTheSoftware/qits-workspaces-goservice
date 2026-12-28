@@ -682,6 +682,9 @@ as far as the service knows. A message counts as heard only when the agent's ses
   person. With a dialog open it waits for a person.
 - **The alarm**: after `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (5m, `0` turns it off) the agent gets the
   attention `MESSAGE_UNHEARD`, and one ERROR is logged per message.
+- **An ad-hoc agent** raises no alarm: its person is there. Once its message was typed and not heard for as long,
+  `waitingOn` names it in the same words, for the agents' list and page only (qits-5649). While the message is held,
+  `messageHeldReason` says why instead.
 
 ### An open dialog (qits-5596)
 

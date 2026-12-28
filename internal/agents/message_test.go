@@ -821,3 +821,52 @@ func TestAnAdhocAgentsMessage(t *testing.T) {
 		})
 	}
 }
+
+// An ad-hoc agent's message that was typed and stays unheard is shown in its waitingOn, and does nothing
+// else (qits-5649). The time that it was held does not count.
+func TestAnAdhocAgentsUnheardMessageIsShown(t *testing.T) {
+	e := newAdhocEnv(t)
+	at := time.Now()
+	e.svc.SetClock(func() time.Time { return at })
+	a := e.runningAdhoc("fox")
+	h := &harness{state: "HELD", reason: "DRAFT", seen: map[string]bool{}}
+	e.daemon.on(h.answer)
+	want := func(when string, shown bool) {
+		t.Helper()
+		e.pass()
+		v, err := e.svc.Get(context.Background(), uuid.MustParse(a.AgentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on := deref(v.WaitingOn); strings.Contains(on, unheardLabel) != shown || (!shown && on != "") || (v.WaitingOnSince != nil) != shown {
+			t.Fatalf("%s: waiting on %q since %v", when, on, v.WaitingOnSince)
+		}
+		if v.Attention != nil || len(v.Waits) != 0 {
+			t.Fatalf("%s: attention %+v, waits %v", when, v.Attention, v.Waits)
+		}
+		if r := e.projects.reports(); len(r) != 0 {
+			t.Fatalf("%s: qits-projects was told %+v", when, r)
+		}
+	}
+	if _, err := e.svc.Deliver(context.Background(), uuid.MustParse(a.AgentID), "the build is green", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	want("held", false)
+	at = at.Add(time.Hour)
+	want("held for an hour", false)
+	h.set(func(h *harness) { h.state, h.reason = "TYPED", "" })
+	want("typed just now", false)
+	at = at.Add(4 * time.Minute)
+	want("typed 4 minutes ago", false)
+	at = at.Add(time.Minute)
+	want("typed 5 minutes ago", true)
+	h.set(func(h *harness) { h.state, h.reason = "HELD", "MENU" })
+	want("held again", false)
+	h.set(func(h *harness) { h.state, h.reason = "TYPED", "" })
+	want("typed again", true)
+	h.set(func(h *harness) { h.state = "" })
+	want("taken", false)
+	if e.row(a.AgentID).PendingText != nil {
+		t.Fatal("the message is still there")
+	}
+}
