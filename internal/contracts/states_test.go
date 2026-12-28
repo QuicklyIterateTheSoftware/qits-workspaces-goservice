@@ -101,6 +101,11 @@ func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed
 var stateSetups = map[string]stateSetup{
 	"a-project-with-no-agents-of-its-own": seed(func(_ testing.TB, b *backend) { b.projectIs("contract") }),
 	"a-project-with-a-running-desk":       seed(aRunningDesk),
+	// Its workspace has no daemon here, so the session waits for that (qits-5513).
+	"a-project-with-a-running-desk-whose-session-shall-end": seed(func(t testing.TB, b *backend) {
+		aRunningDesk(t, b)
+		b.exec(t, `update agent_worktree set end_session_id = session_id, end_session_asked_at = now() where id = $1`, agentActive)
+	}),
 	// What qits-projects asks by a readable id (qits-4935).
 	"a-project-with-a-running-desk-named-by-its-slug":       seed(aRunningDesk),
 	"a-project-with-no-agents-of-its-own-named-by-its-slug": seed(func(_ testing.TB, b *backend) { b.knowsTheTicket() }),
@@ -351,6 +356,8 @@ var stateSetups = map[string]stateSetup{
 		if a, err := b.store.Append(uuid.MustParse(agentActive), sessionID, "main", 0, lines); err != nil || !a.Appended {
 			t.Fatalf("%+v %v", a, err)
 		}
+		b.exec(t, `insert into agent_usage values ($1, 'claude-opus-5-5', 2, 10, 20, 30, 40, '2026-01-01T00:06:00Z', '2026-01-01T00:07:00Z'),
+			($1, '', 1, 1, 2, 0, 0, '2026-01-01T00:07:00Z', '2026-01-01T00:07:00Z')`, agentActive)
 	}),
 	"an-agent-owning-a-released-branch": seed(func(t testing.TB, b *backend) {
 		slot := b.row(t, row{repo: wrapperRepo, label: "ws-contract", status: apigen.WorkspaceStatusActive.String(), runtime: apigen.WorkspaceRuntimeStatusQueued.String()})

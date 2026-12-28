@@ -39,6 +39,16 @@ const (
 	noMemoryFiles    = "a workspace daemon without memory files"
 	memoryFileLinked = "a workspace daemon with a memory file that cannot be copied"
 	daemonClient     = "internal/daemonhost.Client.Do"
+	// The end of a session for a new one (qits-5513).
+	agentAtRest      = "a workspace daemon with an agent at rest"
+	agentInATurn     = "a workspace daemon with an agent in a turn"
+	backgroundShell  = "a workspace daemon with an agent whose background shell runs on"
+	agentInADialog   = "a workspace daemon with an agent in a dialog"
+	halfTypedPrompt  = "a workspace daemon with an agent with a half-typed prompt"
+	agentStarting    = "a workspace daemon with an agent that is starting"
+	inputLineTaken   = "a workspace daemon with an agent whose input line is taken"
+	inAnotherSession = "a workspace daemon with an agent in another session"
+	harnessStopped   = "a workspace daemon with an agent whose harness was stopped"
 )
 
 // The memory files of the recordings (qits-5408).
@@ -158,6 +168,21 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
 				return want(c.Yield(ctx, row, agent), daemonhost.OutcomeOK)
 			})
+	}
+	yieldIdle := func(state, why string) contracts.GoldenRow {
+		var consumes []string
+		if why != "" {
+			consumes = []string{"reason"}
+		}
+		row := call(reconcile, state, "yieldIdleAgent", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				if got, unknown := c.YieldIdle(ctx, row, agent, lostSession); got != why || unknown {
+					return fmt.Errorf("the end of the session waits for %q, unknown %v, want %q", got, unknown, why)
+				}
+				return nil
+			})
+		row.Exact = consumes
+		return row
 	}
 	// memory is a call of the memory files' sync (qits-5408), which runs before an agent's start and on the
 	// daemon's nudge.
@@ -311,6 +336,24 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 			}),
 		yield(contracts.OnOperation("stopAgent")),
 		yield(contracts.OnOperation("restartAgent")),
+		// A new conversation: the old session ends at rest alone, and the start begins an empty one (qits-5513).
+		yieldIdle(agentAtRest, ""),
+		yieldIdle(agentInATurn, "WORKING"),
+		yieldIdle(backgroundShell, "BACKGROUND_WORK"),
+		yieldIdle(agentInADialog, "DIALOG"),
+		yieldIdle(halfTypedPrompt, "DRAFT"),
+		yieldIdle(agentStarting, "STARTING"),
+		yieldIdle(inputLineTaken, "LINE_BUSY"),
+		yieldIdle(inAnotherSession, "OTHER_SESSION"),
+		call(reconcile, harnessStopped, "startAgentWorktree", "", []string{"commandId", "sessionId", "resumed", "launched"},
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				o, detail := c.Start(ctx, row, agents.StartRequest{AgentID: agent.String(), Standing: true, Harness: "CLAUDE",
+					Env: map[string]string{}, Surface: "project.agent", NewSession: true})
+				if o != daemonhost.OutcomeOK {
+					return fmt.Errorf("the start came to %s: %s", o, detail)
+				}
+				return nil
+			}),
 		remove(reconcile, agentRunning, "", false, daemonhost.OutcomeOK, nil),
 		remove(reconcile, signedIn, "", false, daemonhost.OutcomeUnknownAgent, unknown),
 		remove(reconcile, agentBusy, "", false, daemonhost.OutcomeBusy, cleanupCheck),

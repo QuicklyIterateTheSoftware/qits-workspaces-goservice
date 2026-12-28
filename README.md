@@ -125,7 +125,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
-| `QITS_WORKSPACES_WORKERS_ENABLED` | `true` lets workers be created (qits-5421), see "Workers". Default `false`. |
+| `QITS_WORKSPACES_WORKERS_ENABLED` | `false` lets no worker be created (qits-5421), see "Workers". Default `true`. |
 | `QITS_WORKSPACES_ADHOC_REPORT_GRACE` | How long a claimed ad-hoc lease lives without a report of its CLI. Default `10m`. |
 | `QITS_WORKSPACES_DATA_DIR` | The service's own tree, on its volume: the transcripts and the git mirrors (`mirrors/`, `worktrees/`, a cache refilled from the git host). Default `/data/workspaces`. |
 | `QITS_WORKSPACES_TRANSCRIPT_STORE_ROOT` | Where the daemons' transcripts are kept. Default `<data dir>/transcripts`. |
@@ -270,17 +270,25 @@ Log values are plain: `internal/logs` writes ids and states as strings, not as t
 WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi` serves its routes.
 
 - **Start** mints the slot's qits-idp token, asks for a lease with the container's spec, and leaves
-  the row QUEUED. The lease's changes (the `TargetLeaseChanged` listener, and the reconcile every
-  30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
+  the row QUEUED. The lease's changes (qits-system's live stream, the `TargetLeaseChanged` listener for
+  the outcomes, and the reconcile every 30s) move the row: PROVISIONING, RUNNING once the daemon dialed home and provisioned, STOPPED,
   FAILED. qits-system out of reach is 409 `TARGET_UNAVAILABLE`; a lease refused for good fails the
   row `TARGET_REFUSED`.
   A start whose row the other process of a deploy already wrote RUNNING ends well and announces nothing (qits-5490).
-- **Two processes, and a restart during a start** (qits-5492), on a node: every process waits for the daemon,
-  whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
+- **Two processes, and a restart during a start** (qits-5492, on a lease qits-5566): every process that sees the
+  container run waits for the daemon, whoever started the workspace, so it is RUNNING only after its checkout. The daemon is connected to one of
   them and repeats its result on every connection; `daemon_connected_at` tells the other one that it is not
   missing. The process that is overtaken ends its narrated start at its watch's next pass. A daemon before
   `2026.1227.100225` does not repeat its result: a process that did not start the workspace takes its
-  connection as the result. On a lease only the process that asked for it waits, as before.
+  connection as the result. On a lease, a process that did not ask for it calls the daemon missing only once it
+  has run for two minutes itself: the other one may be of a release that does not write `daemon_connected_at`.
+  A start whose daemon was connected and says no result ends after `QITS_WORKSPACES_PROVISION_TIMEOUT`.
+- **The leases live** (qits-5566, `internal/lifecycle/livefeed.go`): `QUEUED`, `GRANTED` and `RUNNING` come over
+  qits-system's `GET /system/api/live`. During a deploy both processes hear them, so the one that asked for a
+  lease follows it; another one does only two minutes after its own start and the lease's request. Before,
+  the daemon's connection to it, or the reconcile, moves the row. An outcome of the stream waits 5s, so that its event is applied first; it counts where
+  the event was missed. A state that comes twice or late changes nothing. Without the stream (an older
+  qits-system, a lost connection) the events and the reconcile move the rows.
 - **Two starts at once** (qits-5219): the row's token and then its lease say which start has it. A start
   that finds another one's leaves the row, the events and the agents alone. A start that ends without a
   lease writes why on the row, FAILED or not. One that died with the service in between is found by the
@@ -675,13 +683,13 @@ as far as the service knows. A message counts as heard only when the agent's ses
 ## Workers (qits-5421)
 
 A worker is an agent of the kind WORKER that the platform creates and ends. It is bound to no project and no work
-item: it works on what is assigned to its id, in any project. **Off by default**: `QITS_WORKSPACES_WORKERS_ENABLED=true`
-lets workers be created. Turned off again, none is created, and the living ones go on and can be ended.
+item: it works on what is assigned to its id, in any project. This service creates none by itself: qits-projects' queue
+or an admin asks for each. `QITS_WORKSPACES_WORKERS_ENABLED=false` lets none be created; the living ones go on and can be ended.
 
 **The way back: end all workers first**, then turn it off, and only then roll back. A version before this one knows no
 agent of the kind WORKER: it would neither drive nor end them, and their workspaces and items would stay.
 
-In all else it is a standing agent (`isStanding`): a workspace of its own, placed as the others are, its
+In all else it is a standing agent (`isStanding`): a workspace of its own, unless several may share one, placed as the others are, its
 session in `/workspace/base`, beside the filled checkouts of every project (its daemon makes a standing agent no
 worktrees; `qits worktree take <item>` makes them from the checkout of the item's project), its Git refs from the items it holds, notices, and one goal for all its items. What
 differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
@@ -697,6 +705,29 @@ Until qits-5431 its workspace is one of the repository `qits-qits`.
 - `POST /workspaces/api/workers/{id}/end` (`reason`, `force`) ends one. `agents discard` on a worker is the same.
 
 qits-projects decides when there is one more, when one ends, and who gets which item (qits-5422).
+
+**Several workers in one workspace** (qits-5553, `internal/agents/shared_workers.go`). `workersPerWorkspace` on the create, 1
+to 10, is how many may share one. Without it 1: each has its own. It is not stored, so a lower number ends nobody; a
+full workspace just gets no further worker.
+
+- **Who joins where:** the new worker joins the workspace of the oldest worker that has a free place, else it gets one of
+  its own. Only that needs room. Nobody joins one that failed, that runs without its daemon or with one from before
+  capability 15 (which pushes with one worker's token alone), or whose workers are all ending. The daemon of one that is
+  not up yet is not known; it comes with the pinned image. The place is counted under a lock of the workspace and taken with the worker's row, so neither a request sent
+  again nor a second instance puts more there than allowed. An ending worker keeps its place until it is ENDED.
+- **Shared:** the base clones, the ports and the memory of one workspace. When its container is killed for memory, all
+  of them are interrupted, started again on their sessions, and told of it. Their worktrees are one folder for each item.
+  Token, Git refs, items, goals, messages and session are each agent's own. The daemon tries the token of each for
+  an item's branch.
+- **The end of one** leaves the others and the workspace. It is held only by what is its own: `worktrees/<item>/` and
+  the branches of the items that it holds, or held last there, and any branch checked out in those worktrees. Its harness is stopped before its place is free; the files stay.
+- **The last one** is checked for all of the workspace, also for what the others left, which then goes. Of two that end at
+  once, also by force, the second is not removed after a check of its own part, but checked again. A worker that was never
+  started there is not checked, so beside such ones alone a worker is checked as the last one.
+- A workspace that failed before anybody worked in it, or is gone, is replaced by one for all of its workers. In one
+  that failed and has the work of another worker, a new one waits, and its `startRefusal` says so.
+- **The way back:** a version before this one discards a workspace with the first worker that ends. So set the number to
+  1 and end the workers that share before a rollback.
 
 The states are in the table `worker` (V0042): STARTED, WORKING once its harness ran, ENDING, ENDED. There is no way
 back from ENDING, and an ended row stays. `tendWorkers` takes each one step on in every scheduler pass:
@@ -728,7 +759,8 @@ A person runs a workspace container on their own machine and leads its agents fr
 the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and removes these agents
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
-token's subject. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
+offers them. The files of a workspace removed there stay on the leader's machine. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
@@ -801,6 +833,22 @@ prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`,
   `project` the item's, by the slug in the qualified id (`Service.tokenProject`); while that project cannot
   be told no token is minted, and the next start tries again. A token without that claim does not wait for it.
   A token that is held stays.
+- **A new conversation** (qits-5513, `internal/agents/new_session.go`). With `endSession` (`sessionId`, `askedAt`) the
+  statement asks to end that session of an agent; it is stated again until it is done, and left out it is withdrawn.
+  - *The same agent goes on without a session*: its row, id, token, waits, memory, volume and what it still has to hear
+    (`pending_text`) stay, and so does the transcript of the ended session. The start says `newSession: true`, so
+    the daemon falls back to no session it remembers. From then on the new session is resumed as any other.
+  - *When*: the scheduler, between `renewProjects` and the starts. The agent runs, has no turn, no background work however
+    long that runs, no open dialog and nothing to hear, and has been idle for 5 minutes. From 3 hours after `askedAt` on
+    the first idle moment will do. Then the daemon looks last (`POST agent-worktrees/{agentId}/yield-idle`): it alone sees
+    a half-typed prompt, and it stops the harness in the same step or changes nothing.
+  - *What it waits for* is `endSessionWaitsFor` in the answer; null when nothing is asked for, or it is done. Only the
+    process that holds the daemon's connection acts; another one answers `DAEMON_UNREACHABLE`. While the harness
+    is stopped `commandId` is null.
+  - *After a crash* before the row is written the session is resumed, and the request still stands.
+  - *The ended session does not come back* (`agent_worktree.ended_session_id`): a late frame of it is ignored, a start that
+    answers it is not recorded, the harness is stopped again before the new session begins, and a new agent does not
+    resume it. So `/resume` of it in the agent's terminal is not recorded either.
 - **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
   reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
   cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every
@@ -877,7 +925,7 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
 ## Prompts and transcripts
 
 qits-3345: `internal/prompts` (drafts and images), `internal/transcripthost` (the store, the
-ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes).
+ingest, usage and the session restore) and `internal/sessionapi` (the 14 routes).
 
 - **A draft** is opaque JSON the compose UI owns. A save is refused 413 when its content and
   serialized prompt pass the limit, and 400 when the content is not one JSON document, before the
@@ -910,10 +958,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
   daemon cut across two chunks is masked on both sides by `Append`. What was stored before is
   masked in place once, in the background at start-up (`Store.RedactHeld`); the marker
   `<root>/.qits-4720-redacted` makes later starts skip it. Only counts are logged.
-- **Usage**: each assistant message, and each Antigravity step with token counts, is claimed once in `transcript_usage_message`; the newly
-  claimed are summed per model into `AgentUsageRecorded`, with the Java payload. The readable
-  twins (`workQualifiedId`, and the project's slug, in `projectSlug` and in `projectId`) come through `transcripthost.Twins`,
-  the waits' qits-projects client (qits-3499).
+- **Usage** (qits-5566): each assistant message, and each Antigravity step with token counts, is claimed once in
+  `transcript_usage_message` and, in the same transaction, added to its agent's sum for its model in `agent_usage`.
+  `GET /agents/{id}/usage` reads the sums, for whoever may read the agent's sessions; they stay when the agent is
+  removed. They start with the first message counted after V0043 (`countedSince`). No event tells them.
   A save or an image change fires `prompt-draft` or `prompt-attachments` on the event streams' hub.
 - **Sessions** list what the store holds; a session id is matched against the listing, never used
   as a path. A line over 32 MiB is skipped. The store keeps an Antigravity transcript as shipped;
@@ -963,8 +1011,10 @@ ingest, usage and the session restore) and `internal/sessionapi` (the 12 routes)
 
 ## How long the events are kept (qits-5391)
 
-Each published event declares it (`internal/eventkeep`, which every publisher goes through):
-`AgentUsageRecorded` 10 days, every other one 30 days.
+Each published event declares it (`internal/eventkeep`, which every publisher goes through): 30 days.
+
+An event says that something happened that another part or a person acts on. Progress, measurements and
+settings are none: they are read from the service that has them (qits-5566).
 
 ## Waits (qits-3346)
 
@@ -1085,6 +1135,14 @@ wait also looks back in the event log, and its subject is looked up, in whatever
 (qits-5074): a work item at qits-projects; a release request, a branch or a CI step run
 (`ReleaseRequestStepChanged` by `stepRunId`, kind `CI_RUN`) at qits-release. qits-ci, which ran CI
 runs before, is retired (qits-4063).
+
+**Waits on steps (qits-5566, `internal/waits/stepwaits.go`).** qits-release sends
+`ReleaseRequestStepChanged` for a step that FAILED, and for `build and test` when it SUCCEEDED. A `--when`
+group on it is refused unless it names `state=FAILED`, or the step `build and test` with a state that is
+sent or none; a group with a request or a `stepRunId` alone would hear of a failure only. The success of one
+`stepRunId`, with no other condition, is taken: its lookup, every 5 minutes, ends the wait. The refusal names
+`ReleaseRequestPhaseEnded` for the end of a build or a publish. An open wait of an older version that no
+event or lookup can meet as it is written is closed BROKEN by the sweep, with the same text.
 
 Settings:
 

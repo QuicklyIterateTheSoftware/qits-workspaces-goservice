@@ -160,6 +160,9 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 		"nobody by name":        s.signedIn(" "),
 	} {
 		for _, r := range routes {
+			if strings.HasPrefix(name, "a browser") && (r.method == "DELETE" || strings.HasSuffix(r.path, "/stop")) {
+				continue // TestTheLeaderStopsAndRemovesInTheBrowser
+			}
 			code, v, raw := s.adhoc(r.method, r.path, bearer, `{"projectId":"qits"}`)
 			if code != http.StatusForbidden || v.Code != "ADHOC_PERSON_ONLY" {
 				t.Errorf("%s, %s %s: %d %s", name, r.method, r.path, code, raw)
@@ -214,6 +217,27 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 	got, err = s.q.GetAgent(t.Context(), mustUUID(a.AgentID))
 	if err != nil || got.State != apigen.AgentStateActive.String() || got.RunState != apigen.AgentRunStateRunning.String() {
 		t.Fatalf("row %+v %v", got, err)
+	}
+}
+
+func TestTheLeaderStopsAndRemovesInTheBrowser(t *testing.T) {
+	s := startAdhoc(t)
+	code, a, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"fox"}`)
+	if code != 200 {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	one := adhocPath + "/" + a.AgentID
+	browser := func(sub string) string { return s.idp.MintWith(t, map[string]any{"sub": sub}, api.Admin) }
+	for _, r := range []struct{ method, path string }{{"POST", one + "/stop"}, {"DELETE", one + "?force=true"}} {
+		if code, v, raw := s.adhoc(r.method, r.path, browser("bob"), ""); code != http.StatusForbidden || v.Code != agents.CodeAdhocNotLeader {
+			t.Errorf("bob, %s %s: %d %s", r.method, r.path, code, raw)
+		}
+	}
+	if code, g, raw := s.adhoc("POST", one+"/stop", browser("alice"), ""); code != 200 || g.RunState != "STOPPED" {
+		t.Fatalf("stop: %d %s", code, raw)
+	}
+	if code, g, raw := s.adhoc("DELETE", one+"?force=true", browser("alice"), ""); code != 200 || !g.WorkspaceRemoved {
+		t.Fatalf("remove: %d %s", code, raw)
 	}
 }
 

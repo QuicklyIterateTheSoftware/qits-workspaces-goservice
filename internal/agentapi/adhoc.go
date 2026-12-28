@@ -41,16 +41,30 @@ var firstCLI = []uint64{2026, 1226, 21308}
 // sign-in, else "": no agent, desk, service, browser session or delegated
 // token.
 func person(ctx context.Context) string {
+	if c := auth.ClaimsFrom(ctx); c == nil || c.CredentialType != credentialCLI {
+		return ""
+	}
+	return anyPerson(ctx)
+}
+
+// anyPerson is person for a browser session too.
+func anyPerson(ctx context.Context) string {
 	c := auth.ClaimsFrom(ctx)
-	if c == nil || c.CredentialType != credentialCLI || c.ContextKind != "" || len(c.Act) > 0 || c.HasRole(auth.RoleSystem) {
+	if c == nil || c.ContextKind != "" || len(c.Act) > 0 || c.HasRole(auth.RoleSystem) {
 		return ""
 	}
 	return strings.TrimSpace(c.Subject)
 }
 
 // leader is the person who calls; everyone else is refused.
-func leader(ctx context.Context) (string, error) {
-	p := person(ctx)
+func leader(ctx context.Context) (string, error) { return leading(person(ctx)) }
+
+// endingLeader is leader for a stop or a removal, which needs nothing of the
+// leader's machine: they may ask in the browser too (qits-5586), where they may
+// already prompt the agent.
+func endingLeader(ctx context.Context) (string, error) { return leading(anyPerson(ctx)) }
+
+func leading(p string) (string, error) {
 	if p == "" {
 		return "", &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocPersonOnly, Message: adhocPersonOnly}
 	}
@@ -163,7 +177,7 @@ func (a API) startAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCal
 }
 
 func (a API) stopAdhocAgent(ctx context.Context, call apigen.StopAdhocAgentCall) (none apigen.StopAdhocAgentAnswer, _ error) {
-	p, err := leader(ctx)
+	p, err := endingLeader(ctx)
 	if err != nil {
 		return none, err
 	}
@@ -199,7 +213,7 @@ func forced(ctx context.Context) (bool, error) {
 }
 
 func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentCall) (none apigen.RemoveAdhocAgentAnswer, _ error) {
-	p, err := leader(ctx)
+	p, err := endingLeader(ctx)
 	if err != nil {
 		return none, err
 	}

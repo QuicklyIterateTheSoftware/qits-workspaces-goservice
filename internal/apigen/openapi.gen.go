@@ -698,8 +698,96 @@ type ProjectAgent struct {
 	Description string            `json:"description,omitempty"`
 	State       json.RawMessage   `json:"state"`
 	Token       ProjectAgentToken `json:"token"`
-	// The session a new agent resumes. A known agent keeps its own
-	SessionID string `json:"sessionId,omitempty"`
+	// The session a new agent resumes. A known agent keeps its own, and one that was ended by
+	// `endSession` is never resumed
+	SessionID  string      `json:"sessionId,omitempty"`
+	EndSession *EndSession `json:"endSession,omitempty"`
+}
+
+// EndSession: Asks for a new, empty conversation of the agent: this session ends at a safe
+// moment, and the same agent starts again without one. State it again until it is done; left
+// out, a request that was not carried out is withdrawn. For an agent that has another
+// session, or none, there is nothing to do
+type EndSession struct {
+	// The session to end
+	SessionID string `json:"sessionId"`
+	// When it was asked for first. From 3 hours after it on, the first idle moment is taken;
+	// before, the agent must have been idle for 5 minutes
+	AskedAt json.RawMessage `json:"askedAt"`
+}
+
+// EndSessionWait: Why a session that shall end has not ended yet: a turn, background work, an
+// open dialog, a half-typed prompt, a message the agent has not taken, idle for less than 5
+// minutes, the harness starts, the agent is not running, the daemon runs another session, a
+// key or a command is on its way to the prompt, the daemon does not answer, the daemon is too
+// old for it
+type EndSessionWait struct{ isEndSessionWait string }
+
+// The values of EndSessionWait. There are no others: the zero EndSessionWait is no value, and is not written.
+var (
+	EndSessionWaitWorking           = EndSessionWait{"WORKING"}
+	EndSessionWaitBackgroundWork    = EndSessionWait{"BACKGROUND_WORK"}
+	EndSessionWaitDialog            = EndSessionWait{"DIALOG"}
+	EndSessionWaitDraft             = EndSessionWait{"DRAFT"}
+	EndSessionWaitUnheardMessage    = EndSessionWait{"UNHEARD_MESSAGE"}
+	EndSessionWaitNotQuietYet       = EndSessionWait{"NOT_QUIET_YET"}
+	EndSessionWaitStarting          = EndSessionWait{"STARTING"}
+	EndSessionWaitNotRunning        = EndSessionWait{"NOT_RUNNING"}
+	EndSessionWaitOtherSession      = EndSessionWait{"OTHER_SESSION"}
+	EndSessionWaitLineBusy          = EndSessionWait{"LINE_BUSY"}
+	EndSessionWaitDaemonUnreachable = EndSessionWait{"DAEMON_UNREACHABLE"}
+	EndSessionWaitDaemonTooOld      = EndSessionWait{"DAEMON_TOO_OLD"}
+)
+
+// ParseEndSessionWait is the EndSessionWait that s names, or an *apicall.EnumError.
+func ParseEndSessionWait(s string) (EndSessionWait, error) {
+	switch s {
+	case "WORKING":
+		return EndSessionWaitWorking, nil
+	case "BACKGROUND_WORK":
+		return EndSessionWaitBackgroundWork, nil
+	case "DIALOG":
+		return EndSessionWaitDialog, nil
+	case "DRAFT":
+		return EndSessionWaitDraft, nil
+	case "UNHEARD_MESSAGE":
+		return EndSessionWaitUnheardMessage, nil
+	case "NOT_QUIET_YET":
+		return EndSessionWaitNotQuietYet, nil
+	case "STARTING":
+		return EndSessionWaitStarting, nil
+	case "NOT_RUNNING":
+		return EndSessionWaitNotRunning, nil
+	case "OTHER_SESSION":
+		return EndSessionWaitOtherSession, nil
+	case "LINE_BUSY":
+		return EndSessionWaitLineBusy, nil
+	case "DAEMON_UNREACHABLE":
+		return EndSessionWaitDaemonUnreachable, nil
+	case "DAEMON_TOO_OLD":
+		return EndSessionWaitDaemonTooOld, nil
+	}
+	return EndSessionWait{}, &apicall.EnumError{Enum: "EndSessionWait", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero EndSessionWait.
+func (e EndSessionWait) String() string { return e.isEndSessionWait }
+
+// IsZero reports whether e is no value.
+func (e EndSessionWait) IsZero() bool { return e == EndSessionWait{} }
+
+// MarshalText refuses the zero EndSessionWait.
+func (e EndSessionWait) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "EndSessionWait"}
+	}
+	return []byte(e.isEndSessionWait), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *EndSessionWait) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseEndSessionWait(string(text))
+	return err
 }
 
 // ProjectAgents is the document's schema.
@@ -733,6 +821,9 @@ type ProjectAgentView struct {
 	// Its session has not taken everything it was told yet
 	MessageUnheard bool    `json:"messageUnheard"`
 	StartRefusal   *string `json:"startRefusal"`
+	// What the session that `endSession` names still waits for; null when nothing is asked for,
+	// or it is done
+	EndSessionWaitsFor *EndSessionWait `json:"endSessionWaitsFor"`
 }
 
 // ProjectAgentAnswer is the document's schema.
@@ -1869,6 +1960,25 @@ type TranscriptPart struct {
 	Size int64 `json:"size"`
 }
 
+// AgentUsageDto is the document's schema.
+type AgentUsageDto struct {
+	// When the first message was counted. Null when none was.
+	CountedSince *time.Time      `json:"countedSince"`
+	Models       []ModelUsageDto `json:"models"`
+}
+
+// ModelUsageDto is the document's schema.
+type ModelUsageDto struct {
+	// Null for the messages that name no model.
+	Model    *string `json:"model"`
+	Messages int64   `json:"messages"`
+	// Without the tokens written to and read from the cache.
+	InputTokens         int64 `json:"inputTokens"`
+	OutputTokens        int64 `json:"outputTokens"`
+	CacheCreationTokens int64 `json:"cacheCreationTokens"`
+	CacheReadTokens     int64 `json:"cacheReadTokens"`
+}
+
 // Response1 is the document's schema.
 type Response1 struct {
 	Sessions []ArchivedSessionDto `json:"sessions"`
@@ -2614,6 +2724,11 @@ type CreateWorkerRequest struct {
 	// Names the request, for ever. Sent again with it, the request is answered with the worker
 	// that it made the first time, also an ended one, and makes none.
 	RequestKey *string `json:"requestKey"`
+	// How many workers may share one workspace, and its memory (qits-5553). Without it 1: the
+	// worker gets a workspace of its own. With more it joins the oldest worker workspace that has
+	// a free place, and gets one of its own when there is none. Only that needs room on a node. A
+	// lower number than before ends nobody.
+	WorkersPerWorkspace *int32 `json:"workersPerWorkspace"`
 }
 
 // EndWorkerRequest is the document's schema.
@@ -2890,7 +3005,7 @@ func RemoveAdhocAgent409(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
-// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
+// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
 // ADHOC_NOT_LEADER: another person leads it.
 func RemoveAdhocAgent403(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(403, body)}
@@ -2996,7 +3111,7 @@ func StopAdhocAgent404(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(404, body)}
 }
 
-// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
+// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
 // ADHOC_NOT_LEADER: another person leads it.
 func StopAdhocAgent403(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(403, body)}
@@ -4635,6 +4750,51 @@ func RenewAgentToken400(body APIError) RenewAgentTokenAnswer {
 // RenewAgentToken413 answers 413. The body is too large
 func RenewAgentToken413(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(413, body)}
+}
+
+// OpGetAgentUsage is the operation getAgentUsage.
+var OpGetAgentUsage = apicall.Operation{ID: "getAgentUsage", Pattern: "GET /workspaces/api/agents/{id}/usage"}
+
+// GetAgentUsageCall is a call of getAgentUsage.
+type GetAgentUsageCall struct{ isGetAgentUsageCall apicall.Call }
+
+// ID is the path parameter id. The agent: the work item it works on (qits-123), or the
+// agent's own id, as `qits agents list` shows it. A work item means its one ACTIVE agent;
+// none is HTTP 404.
+func (c GetAgentUsageCall) ID() string { return c.isGetAgentUsageCall.Text("path", "id") }
+
+// GetAgentUsageAnswer is an answer of getAgentUsage. Only the functions below make one.
+type GetAgentUsageAnswer struct{ isGetAgentUsageAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetAgentUsageAnswer) With(name, value string) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{a.isGetAgentUsageAnswer.With(name, value)}
+}
+
+// GetAgentUsage200 answers 200. The agent's sums, one entry per model, by the model's name.
+// No entry when nothing was counted yet. They answer for a REMOVED agent too.
+func GetAgentUsage200(body AgentUsageDto) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(200, body)}
+}
+
+// GetAgentUsage404 answers 404. No such agent.
+func GetAgentUsage404(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(404, body)}
+}
+
+// GetAgentUsage401 answers 401. Not Authorized
+func GetAgentUsage401() GetAgentUsageAnswer { return GetAgentUsageAnswer{apicall.Empty(401)} }
+
+// GetAgentUsage403 answers 403. Not Allowed. A `qits:agent`, `qits:desk` or `qits:desk-admin`
+// caller reads only the agents of its token's project, unless it is the platform's delivery
+// desk or an agent whose token names no project.
+func GetAgentUsage403(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(403, body)}
+}
+
+// GetAgentUsage503 answers 503. A service this one needs is not there
+func GetAgentUsage503(body APIError) GetAgentUsageAnswer {
+	return GetAgentUsageAnswer{apicall.JSON(503, body)}
 }
 
 // OpListAgentSessions is the operation listAgentSessions.
@@ -6916,7 +7076,8 @@ func CreateWorker200(body Worker) CreateWorkerAnswer {
 	return CreateWorkerAnswer{apicall.JSON(200, body)}
 }
 
-// CreateWorker400 answers 400. The prompt is too long, or the body cannot be read.
+// CreateWorker400 answers 400. The prompt is too long, workersPerWorkspace is not 1 to 10, or
+// the body cannot be read.
 func CreateWorker400(body APIError) CreateWorkerAnswer {
 	return CreateWorkerAnswer{apicall.JSON(400, body)}
 }
@@ -7138,6 +7299,9 @@ type AgentControllerEndpoints interface {
 	// RenewAgentToken answers POST /workspaces/api/agents/{id}/renew-token.
 	// Renew the agent's qits-idp token
 	RenewAgentToken(ctx context.Context, call RenewAgentTokenCall) (RenewAgentTokenAnswer, error)
+	// GetAgentUsage answers GET /workspaces/api/agents/{id}/usage.
+	// The tokens the agent used
+	GetAgentUsage(ctx context.Context, call GetAgentUsageCall) (GetAgentUsageAnswer, error)
 	// ListAgentSessions answers GET /workspaces/api/agents/{id}/sessions.
 	// The agent's harness sessions
 	ListAgentSessions(ctx context.Context, call ListAgentSessionsCall) (ListAgentSessionsAnswer, error)
@@ -7191,6 +7355,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpRenewAgentToken.Pattern, gate(OpRenewAgentToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RenewAgentToken(ctx, RenewAgentTokenCall{c})
 		return a.isRenewAgentTokenAnswer, err
+	}, options...)))
+	mux.Handle(OpGetAgentUsage.Pattern, gate(OpGetAgentUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetAgentUsage(ctx, GetAgentUsageCall{c})
+		return a.isGetAgentUsageAnswer, err
 	}, options...)))
 	mux.Handle(OpListAgentSessions.Pattern, gate(OpListAgentSessions, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListAgentSessions(ctx, ListAgentSessionsCall{c})

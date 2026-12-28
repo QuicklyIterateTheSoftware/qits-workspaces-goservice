@@ -1117,6 +1117,7 @@ func causeOf(state string) string {
 
 // Sweep times out OPEN waits past their expiry, cancels the OPEN waits of
 // agents no longer ACTIVE (no wake), refreshes the names the listener reads,
+// closes the waits on steps that are sent no more (closeStepWaits),
 // and publishes again every close whose announcement the bus never took. Run
 // on every scheduler pass. Never fails the caller.
 func (s *Service) Sweep(ctx context.Context) {
@@ -1207,6 +1208,7 @@ func (s *Service) Sweep(ctx context.Context) {
 	if len(timedOut) > 0 && s.Agents != nil {
 		s.Agents.Kick()
 	}
+	s.closeStepWaits(ctx)
 	s.announceUnannounced(ctx)
 }
 

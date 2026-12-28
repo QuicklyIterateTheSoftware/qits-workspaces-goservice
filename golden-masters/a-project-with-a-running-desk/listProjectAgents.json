@@ -11,6 +11,7 @@
     "activity": null,
     "waitingSince": null,
     "messageUnheard": false,
-    "startRefusal": null
+    "startRefusal": null,
+    "endSessionWaitsFor": null
   }
 ]

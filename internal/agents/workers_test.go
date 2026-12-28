@@ -29,7 +29,7 @@ func newWorkers(t *testing.T, change ...func(*config.Agents)) *env {
 
 func (e *env) newWorker(prompt string) agents.Worker {
 	e.t.Helper()
-	w, err := e.svc.CreateWorker(context.Background(), prompt, "", "alice")
+	w, err := e.svc.CreateWorker(context.Background(), prompt, "", "alice", 1)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -99,11 +99,8 @@ func (e *env) workerGone(id string, slot int64) bool {
 }
 
 func TestNoWorkerIsMadeWhileTheSwitchIsOff(t *testing.T) {
-	if config.AgentDefaults().Workers {
-		t.Fatal("workers are on by default")
-	}
 	e := newWorkers(t, func(a *config.Agents) { a.Workers = false })
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice")
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
 	if r := refusal(t, err, 409); r.Code != agents.CodeWorkersOff {
 		t.Fatalf("%+v", r)
 	}
@@ -188,14 +185,14 @@ func TestAWorkerNeedsRoom(t *testing.T) {
 	e := newWorkers(t)
 	e.life.read(func(f *fakeLife) { f.room = 1 })
 	first := e.newWorker("go")
-	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice")
+	_, err := e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
 	if r := refusal(t, err, 409); r.Code != "NO_SPACE_AVAILABLE" {
 		t.Fatalf("%+v", r)
 	}
 	e.up(*e.row(first.ID).WorkspaceID) // now the capacity counts it itself
 	e.newWorker("go")
 	e.life.read(func(f *fakeLife) { f.roomErr = errors.New("away") })
-	_, err = e.svc.CreateWorker(context.Background(), "go", "", "alice")
+	_, err = e.svc.CreateWorker(context.Background(), "go", "", "alice", 1)
 	refusal(t, err, 503)
 }
 

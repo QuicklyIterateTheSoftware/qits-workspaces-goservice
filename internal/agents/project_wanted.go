@@ -47,8 +47,10 @@ type ProjectAgent struct {
 	State string
 	Token ProjectAgentToken
 	// SessionID is the session a new agent resumes. An agent that is known
-	// keeps its own.
+	// keeps its own, and an ended one is never resumed.
 	SessionID string
+	// EndSession asks for a new, empty conversation; nil withdraws that (new_session.go).
+	EndSession *EndSession
 }
 
 // ProjectAgentToken is what the agent's token is minted with; never a token.
@@ -93,6 +95,8 @@ func (a ProjectAgent) check() error {
 		return badRequest("The agent " + a.Name + " needs a token context")
 	case (a.Token.Kind == kindRefinement) != (a.Token.Entity != ""):
 		return badRequest("A token entity is a refinement session's work item: it names one, and no other agent does")
+	case a.EndSession != nil && (strings.TrimSpace(a.EndSession.SessionID) == "" || a.EndSession.AskedAt.IsZero()):
+		return badRequest("The agent " + a.Name + " needs a sessionId and an askedAt to end a session")
 	}
 	return nil
 }
@@ -324,6 +328,9 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 	}
 	out := make([]ProjectAgentView, 0, len(rows))
 	for _, a := range rows {
+		if s.isChangingSession(a.ID) {
+			a.CommandID = nil // its harness is stopped now
+		}
 		var activity *string
 		if st, ok := s.activity.reportedOf(a); ok {
 			activity = &st
@@ -331,7 +338,7 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
 			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
 			WorkspaceRowID: a.WorkspaceID, Activity: enum.Ptr(apigen.ParseAgentActivityState, activity), WaitingSince: a.WaitingSince,
-			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal})
+			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal, EndSessionWaitsFor: s.endSessionWaitsFor(a)})
 	}
 	return out, nil
 }
@@ -345,6 +352,15 @@ func (s *Service) insertProjectAgent(ctx context.Context, project projectRef, wa
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
 		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: apigen.AgentHarnessClaude.String(),
 		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now}
+	if in.SessionID != nil {
+		ended, err := s.q.IsSessionEnded(ctx, *in.SessionID)
+		if err != nil {
+			return err
+		}
+		if ended || (w.EndSession != nil && strings.TrimSpace(w.EndSession.SessionID) == *in.SessionID) {
+			in.SessionID, in.EndedSessionID = nil, in.SessionID
+		}
+	}
 	err := s.tx(ctx, func(q *store.Queries) error {
 		if _, err := q.InsertProjectAgent(ctx, in); err != nil {
 			return err
@@ -381,7 +397,14 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 			return err
 		}
 	}
-	var err error
+	ask := store.AskEndSessionParams{ID: a.ID, SessionID: nil, AskedAt: nil}
+	if w.EndSession != nil {
+		ask.SessionID, ask.AskedAt = trimmed(&w.EndSession.SessionID), &w.EndSession.AskedAt
+	}
+	_, err := s.q.AskEndSession(ctx, ask)
+	if err != nil {
+		return err
+	}
 	switch {
 	case w.State == apigen.AgentRunStateStopped.String() && a.RunState != apigen.AgentRunStateStopped.String():
 		_, err = s.stopWhen(ctx, a.ID, projectWantedBy, nil)

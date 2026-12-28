@@ -208,6 +208,7 @@ update workspace set
   agent_configuration_error = @agent_configuration_error,
   recreate_requested_at = null,
   recreate_requested_by = null,
+  daemon_connected_at = null,
   home = 'lease'
 where id = @id and status = 'ACTIVE' and lease_id is null and container_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
@@ -248,10 +249,10 @@ where id = @id and status = 'ACTIVE' and lease_id is null and container_id = @co
   and commissioned_token_id = @token_id::varchar;
 
 -- name: RecordDaemonConnected :execrows
--- The row's daemon connected to a process of this service (qits-5492): its start in a container is not
--- one whose daemon is missing, whichever process waits for it. Answers 0 or 1.
+-- The row's daemon connected to a process of this service (qits-5492): its start is not one whose daemon
+-- is missing, whichever process waits for it. Answers 0 or 1.
 update workspace set daemon_connected_at = now()
-where id = @id and status = 'ACTIVE' and container_id is not null and runtime_status = 'PROVISIONING';
+where id = @id and status = 'ACTIVE' and runtime_status = 'PROVISIONING';
 
 -- name: ListWorkspacesWithContainer :many
 -- Every row that names a container at nodes-control, whatever its status: what the container watch

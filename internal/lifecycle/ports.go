@@ -26,6 +26,7 @@ type Leases interface {
 	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
 	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
 	RefreshLease(ctx context.Context, id string) (leases.Lease, error)
+	FollowLeases(ctx context.Context, opts leases.FollowOptions) error
 	PurgeWorkVolume(ctx context.Context, workKey string) (leases.WorkVolume, bool, error)
 	ListTargets(ctx context.Context) ([]leases.Target, error)
 }

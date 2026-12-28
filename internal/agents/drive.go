@@ -305,6 +305,12 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			return // without its token it could not even see its items; a later pass starts it
 		}
 	}
+	anew := startsAnew(fresh)
+	if anew {
+		if fresh.SessionID = nil; !s.endedSessionGone(ctx, fresh, w.ID) {
+			return
+		}
+	}
 	var instruction *string
 	if withTurn {
 		instruction = fresh.PendingText
@@ -361,7 +367,7 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	}
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
-		Mode: startMode, SessionID: fresh.SessionID, Instruction: instruction, InstructionID: messageID, SessionName: name,
+		Mode: startMode, SessionID: fresh.SessionID, NewSession: anew, Instruction: instruction, InstructionID: messageID, SessionName: name,
 		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh), Project: project}
 	if !isStanding(fresh) && !isProject(fresh) {
 		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
@@ -392,10 +398,20 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	delete(s.slotStarts, w.ID)
 	s.mu.Unlock()
 	live, given := false, false // given: a harness was given the instruction
+	ended := false              // it answered with the session that was ended
 	err = s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || halted(row) {
 			return err
+		}
+		if isEnded(row, answer.sessionID) {
+			// Another process resumed it before the end was written. What it was told now is said again to the new one.
+			ended = true
+			if message != nil && sameUUID(row.SaidID, message.SaidID) {
+				clearSaid(&row)
+				return update(ctx, q, row)
+			}
+			return nil
 		}
 		s.mu.Lock()
 		s.started[a.ID] = w.ID
@@ -435,6 +451,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	})
 	if err != nil {
 		s.warn("start", err)
+		return
+	}
+	if ended {
+		s.log().Warn("an agent's ended session runs again; it is stopped, and a later pass begins the new one", "agent", a.ID, "workspace", w.ID)
 		return
 	}
 	if !live {

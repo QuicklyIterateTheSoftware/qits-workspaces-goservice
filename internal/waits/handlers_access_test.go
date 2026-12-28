@@ -226,7 +226,7 @@ func TestAnInvalidSelectionOrTimeoutIsA400WithTheReason(t *testing.T) {
 	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": sel("ReleaseRequestStepChanged", "stepRunId", "near", "1")})
 	want(t, r, 400)
 	contains(t, r.message(t), "not an operator")
-	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
+	r = a.do(t, http.MethodPost, a.waits(), admin, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStateChanged"},
 		"timeout": "2 hours"})
 	want(t, r, 400)
 	contains(t, r.message(t), "ISO-8601")
@@ -492,7 +492,7 @@ func TestAnInvalidSelectionTimeoutOrProjectIsA400(t *testing.T) {
 	s := startAPI(t)
 	project := uuid.NewString()
 	desk := asDesk(t, s, project)
-	build := map[string]any{"event": "ReleaseRequestStepChanged"}
+	build := map[string]any{"event": "ReleaseRequestStateChanged"}
 	want(t, s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "P31D"}), 400)
 	r := s.do(t, http.MethodPost, deskWaits(project), desk, map[string]any{"selection": build, "timeout": "PT25H"})
 	want(t, r, 400)
@@ -730,7 +730,7 @@ func TestTheAgentAPIsRulesHoldForAProjectAgent(t *testing.T) {
 	project := uuid.NewString()
 	ticket := item(s, project, "TICKET")
 	me := asProjectAgent(t, s, developer, project)
-	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStepChanged"},
+	r := s.do(t, http.MethodPost, projectAgentWaits, me, map[string]any{"selection": map[string]any{"event": "ReleaseRequestStateChanged"},
 		"timeout": "PT25H", "work": ticket.ID})
 	want(t, r, 400)
 	contains(t, r.message(t), "24 hours")

@@ -41,7 +41,6 @@ const (
 	followNothing follow = iota
 	followGranted
 	followAwaitDaemon
-	followStarted
 	followStopped
 	followFailed
 )
@@ -57,6 +56,8 @@ type applied struct {
 	purge    bool
 	follow   follow
 	oomRise  int64
+	// left is what this process still keeps of a start that is over, nil when nothing.
+	left *leftOver
 }
 
 // ended is a lease that is gone.
@@ -72,11 +73,6 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 	leaseID, err := uuid.Parse(l.ID)
 	if err != nil {
 		return noRow
-	}
-	if l.State == leases.StateQueued || l.State == leases.StateGranted {
-		s.mu.Lock()
-		s.expected[l.ID] = true
-		s.mu.Unlock()
 	}
 	var a *applied
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -108,15 +104,13 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 		return err
 	})
 	if err != nil {
+		if a != nil && a.follow == followAwaitDaemon {
+			s.leaveWait(a.row.ID, homeOf(a.row)) // for the next pass to begin
+		}
 		s.log().Warn("could not apply a lease to its workspace; the reconcile will", "lease", l.ID, "state", l.State, "error", err)
 		return noRow
 	}
 	if a == nil {
-		if l.State == leases.StateEnded {
-			s.mu.Lock()
-			delete(s.expected, l.ID)
-			s.mu.Unlock()
-		}
 		return noRow
 	}
 	s.after(ctx, a, l, stopFollows)
@@ -164,9 +158,6 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		row.OomScope = nullable(l.OOMScope)
 	}
 	target := parseUUID(l.TargetID)
-	s.mu.Lock()
-	awaiting := s.awaiting[row.ID]
-	s.mu.Unlock()
 	switch l.State {
 	case leases.StateQueued:
 		if was == apigen.WorkspaceRuntimeStatusQueued.String() {
@@ -181,31 +172,17 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
 			row.QueuedAt = nil
 			a.follow = followGranted
-		} else if was == apigen.WorkspaceRuntimeStatusProvisioning.String() && !awaiting {
+		} else if was == apigen.WorkspaceRuntimeStatusProvisioning.String() && !s.awaits(row) {
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
 		}
 	case leases.StateRunning:
 		if target != nil {
 			row.TargetID = target
 		}
-		if (was == apigen.WorkspaceRuntimeStatusQueued.String() || was == apigen.WorkspaceRuntimeStatusProvisioning.String()) && !awaiting {
-			row.QueuedAt = nil
-			s.mu.Lock()
-			wasExpected := s.expected[l.ID]
-			delete(s.expected, l.ID)
-			if wasExpected {
-				s.awaiting[row.ID] = true
-			}
-			s.mu.Unlock()
-			if wasExpected {
-				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
-				row.RuntimeError = nil
-				a.follow = followAwaitDaemon
-			} else {
-				row.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
-				row.RuntimeError = nil
-				a.follow = followStarted
-			}
+		// The container runs, which says nothing of the checkout: whichever process sees it waits for the daemon.
+		if starting(was) && s.beginWait(row) {
+			row.RuntimeStatus, row.RuntimeError, row.QueuedAt = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil, nil
+			a.follow = followAwaitDaemon
 		}
 	case leases.StateExited:
 		a.token = clearToken(&row)
@@ -249,6 +226,9 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		!sameUUID(row.TargetID, targetBefore) || !sameInt(row.OomKills, oomBefore) ||
 		row.LeaseID == nil || a.token != ""
 	a.row = row
+	if row.RuntimeStatus == was {
+		a.left = s.leftOf(row)
+	}
 	return a
 }
 
@@ -299,29 +279,13 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 			process.AppendLine(segContainer, "Granted a workspace slot on target "+l.TargetID+".")
 		}
 	case followAwaitDaemon:
-		if process != nil {
-			process.SettleSegment(segQueued, true)
-			process.AppendLine(segContainer, "The target reports the container running.")
-			process.SettleSegment(segContainer, true)
-			process.OpenSegment(segClone)
-		}
+		containerRuns(process, "The target reports the container running.")
+		h := homeOf(row)
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.awaitDaemon(s.background(), l.ID, row.ID)
+			s.awaitDaemon(s.background(), row.ID, h)
 		}()
-	case followStarted:
-		s.forgetProvision(row.ID)
-		s.announceStarted(ctx, row)
-		s.mu.Lock()
-		done := s.starts[row.ID]
-		delete(s.starts, row.ID)
-		s.mu.Unlock()
-		if done != nil {
-			done.SettleSegment(segQueued, true)
-			done.SettleSegment(segContainer, true)
-			done.FinishProvision(true)
-		}
 	case followStopped:
 		msg := "The lease ended."
 		if l.State == leases.StateExited {
@@ -338,10 +302,8 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		s.announceFailed(ctx, row)
 		s.abandonStart(row.ID, deref(row.RuntimeError), true)
 	}
-	if l.State == leases.StateEnded || l.State == leases.StateFailed || l.State == leases.StateExited {
-		s.mu.Lock()
-		delete(s.expected, l.ID)
-		s.mu.Unlock()
+	if a.left != nil {
+		s.endLeftOver(row, *a.left)
 	}
 }
 
@@ -372,27 +334,41 @@ func (s *Service) tellOOM(ctx context.Context, row store.Workspace, where string
 	}
 }
 
-// awaitDaemon waits for the daemon of a RUNNING lease's container to dial
-// home and provision itself, then writes the row RUNNING or FAILED, only if
-// it is still PROVISIONING under that lease.
-func (s *Service) awaitDaemon(ctx context.Context, leaseID string, rowID int64) {
-	id, err := uuid.Parse(leaseID)
-	if err != nil {
-		return
-	}
-	s.awaitDaemonOf(ctx, rowID, func(ctx context.Context, q *store.Queries) (store.Workspace, error) {
-		return q.LockWorkspaceByLease(ctx, id)
-	}, leaseID)
+// home is what a row's container runs under: a lease, or a container of nodes-control. A new start of a
+// lease has another one.
+type home struct {
+	id    uuid.UUID
+	lease bool
 }
 
-// awaitDaemonOf is awaitDaemon for the row lock finds, under a lease or a container. adhocLease is the
-// lease ended when an ad-hoc workspace did not come up.
-func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(context.Context, *store.Queries) (store.Workspace, error), adhocLease string) {
+// homeOf is the row's home, the zero one when it has none.
+func homeOf(w store.Workspace) home {
+	switch {
+	case w.LeaseID != nil:
+		return home{id: *w.LeaseID, lease: true}
+	case w.ContainerID != nil:
+		return home{id: *w.ContainerID}
+	}
+	return home{}
+}
+
+// lock is the row that names the home, locked.
+func (h home) lock(ctx context.Context, q *store.Queries) (store.Workspace, error) {
+	if h.lease {
+		return q.LockWorkspaceByLease(ctx, h.id)
+	}
+	return q.LockWorkspaceByContainer(ctx, h.id)
+}
+
+// awaitDaemon waits for the daemon of the container under h, whose wait the caller began (beginWait), to
+// dial home and provision itself, then writes the row RUNNING or FAILED, only if it is still PROVISIONING
+// under h.
+func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	s.mu.Lock()
 	process := s.starts[rowID] // of this start: a newer one of the row has its own
 	s.mu.Unlock()
 	slot, errText := s.awaitProvision(ctx, rowID)
-	then := func() { s.endWait(rowID, slot, false) }
+	then := func() { s.endWait(rowID, h, slot, false) }
 	defer func() { then() }()
 	if ctx.Err() != nil {
 		return
@@ -406,12 +382,12 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 	upAlready := false
 	failedAlready := ""
 	goOnLate := func() {
-		if !s.endWait(rowID, slot, true) {
+		if !s.endWait(rowID, h, slot, true) {
 			s.takeOver(ctx, rowID, slot, connection{waits: true})
 		}
 	}
 	err := s.tx(ctx, func(q *store.Queries) error {
-		row, err := lock(ctx, q)
+		row, err := h.lock(ctx, q)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -421,11 +397,10 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		if row.ID != rowID || row.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		inContainer := row.ContainerID != nil
 		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
 			// During a deploy the other process may have written it, and announced it (qits-5490).
 			upAlready = !forgotten && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()
-			if forgotten || !inContainer || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+			if forgotten || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
 				return nil
 			}
 			_, late := s.lateSince(row)
@@ -442,22 +417,22 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 		}
 		if forgotten {
 			// Another start took the slot and ended, or has the row now: wait on as before.
-			then = func() { s.awaitDaemonOf(ctx, rowID, lock, adhocLease) }
+			then = func() { s.awaitDaemon(ctx, rowID, h) }
 			return nil
 		}
 		row.RuntimeStatus = to
 		row.RuntimeError = truncated(errText)
-		if failedToConnect(row) {
-			if inContainer && row.DaemonConnectedAt != nil {
-				// It is connected to the other process (qits-5492): wait on, now for its result.
-				then = func() {
-					s.mu.Lock()
-					slot.once.Do(func() { close(slot.connected) })
-					s.mu.Unlock()
-					s.awaitDaemonOf(ctx, rowID, lock, adhocLease)
-				}
-				return nil
+		if strings.HasPrefix(errText, noDaemonDialed) && row.DaemonConnectedAt != nil {
+			// It is connected to the other process (qits-5492): wait on, now for its result.
+			then = func() {
+				s.mu.Lock()
+				slot.once.Do(func() { close(slot.connected) })
+				s.mu.Unlock()
+				s.awaitDaemon(ctx, rowID, h)
 			}
+			return nil
+		}
+		if failedToConnect(row) {
 			s.noteLate(row, slot)
 			then = goOnLate
 		}
@@ -495,9 +470,9 @@ func (s *Service) awaitDaemonOf(ctx context.Context, rowID int64, lock func(cont
 	s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
-	if written.Adhoc && adhocLease != "" {
+	if written.Adhoc && h.lease {
 		// Nothing else tells the leader's machine to stop the container.
-		if err := s.endLease(ctx, *written, adhocLease, "The workspace did not come up."); err != nil {
+		if err := s.endLease(ctx, *written, h.id.String(), "The workspace did not come up."); err != nil {
 			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
 		}
 	}

@@ -124,6 +124,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.repairStaleIdle(ctx)
 	s.nudgeIdle(ctx)
 	s.renewProjects(ctx)
+	s.endSessions(ctx)
 	s.sendGoals(ctx)
 	s.driveRunning(ctx)
 	s.nameSessions(ctx)
@@ -266,7 +267,7 @@ func (s *Service) placeQueued(ctx context.Context) {
 				}
 			} else if isStanding(row) {
 				for _, o := range live {
-					if o.ID != row.ID {
+					if o.ID != row.ID && !(isWorker(row) && isWorker(o)) { // workerSlotFor names the workspace, shared or not
 						return nil
 					}
 				}

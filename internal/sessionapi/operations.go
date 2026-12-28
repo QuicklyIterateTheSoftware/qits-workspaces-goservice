@@ -14,6 +14,11 @@ func (a API) ListAgentSessions(ctx context.Context, call apigen.ListAgentSession
 	return calls.Refusals[apigen.ListAgentSessionsAnswer]{403: apigen.ListAgentSessions403, 404: apigen.ListAgentSessions404, 503: apigen.ListAgentSessions503}.Of(a.listAgentSessions(ctx, call))
 }
 
+// GetAgentUsage answers GET /workspaces/api/agents/{id}/usage.
+func (a API) GetAgentUsage(ctx context.Context, call apigen.GetAgentUsageCall) (apigen.GetAgentUsageAnswer, error) {
+	return calls.Refusals[apigen.GetAgentUsageAnswer]{403: apigen.GetAgentUsage403, 404: apigen.GetAgentUsage404, 503: apigen.GetAgentUsage503}.Of(a.getAgentUsage(ctx, call))
+}
+
 // GetAgentTranscript answers GET /workspaces/api/agents/{id}/sessions/{sessionId}/transcript.
 func (a API) GetAgentTranscript(ctx context.Context, call apigen.GetAgentTranscriptCall) (apigen.GetAgentTranscriptAnswer, error) {
 	return calls.Refusals[apigen.GetAgentTranscriptAnswer]{400: apigen.GetAgentTranscript400, 403: apigen.GetAgentTranscript403, 404: apigen.GetAgentTranscript404, 503: apigen.GetAgentTranscript503}.Of(a.getAgentTranscript(ctx, call))
