@@ -196,6 +196,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		known = true
 		label := s.UnheardLabel(a)
 		a.LastActivityAt = &when
+		s.agyRuns(&a)
 		if sessionID != nil {
 			a.SessionID = sessionID
 		}

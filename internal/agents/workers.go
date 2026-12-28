@@ -463,7 +463,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 	if a.State == apigen.AgentStateRemoved.String() {
 		return s.closeRemoved(ctx, w, a)
 	}
-	if w.WorkingAt == nil && a.StartedAt != nil {
+	if w.WorkingAt == nil && a.StartedAt != nil && (!agyWithoutPerson(a) || s.hasShownLife(a)) {
 		if w, err = s.changeWorker(ctx, w.AgentID, func(w *store.Worker) { w.WorkingAt = a.StartedAt }); err != nil {
 			return err
 		}

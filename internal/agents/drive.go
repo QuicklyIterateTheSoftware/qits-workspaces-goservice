@@ -329,6 +329,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = &prompt
 		}
 	}
+	if withTurn && instruction == nil && agyWithoutPerson(fresh) && nonBlank(fresh.SessionID) != nil {
+		instruction = ptr(AgyResumeText) // a harness that runs already does not get it
+	}
 	workID, entityID := fresh.Item(), fresh.EntityID
 	if isAdhoc(fresh) {
 		var qualified string
