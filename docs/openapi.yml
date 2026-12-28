@@ -2641,7 +2641,7 @@ components:
           description: "Why an ENDING worker has not ended yet, such as work that never reached the git host."
         leftOver:
           type: [string, "null"]
-          description: "What an end by force left behind, as far as its daemon could still say."
+          description: "What an end by force left behind and where it stays, or why that is not known."
         endedAt:
           type: [string, "null"]
           format: date-time
@@ -8490,7 +8490,7 @@ paths:
   /workspaces/api/workers/{id}/end:
     post:
       summary: End a worker
-      description: "Asks for the end of a worker (qits-5421), and answers at once. It is told to push and to write the state of its items on them, and once it is done and its worktrees hold nothing that never reached the git host, its agent is discarded, as AgentRemoved tells, and its workspace too, unless other workers go on in it. Until then heldBecause says what it waits for. With force it is discarded now, and leftOver says what it left; its directory stays on the node for a week. An ending worker can still be ended by force; an ended one is answered as it is."
+      description: "Asks for the end of a worker (qits-5421), and answers at once. It is told to push and to write the state of its items on them, and once it is done and its worktrees hold nothing that never reached the git host, its agent is discarded, as AgentRemoved tells, and its workspace too, unless other workers go on in it. Until then heldBecause says what it waits for. With force its harness is stopped and it is discarded, which takes up to 40 s, and leftOver says what it left; its directory stays on the node for a week. An ending worker can still be ended by force; an ended one is answered as it is."
       operationId: endWorker
       parameters:
       - name: id
