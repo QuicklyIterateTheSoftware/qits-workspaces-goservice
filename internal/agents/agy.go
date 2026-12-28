@@ -12,9 +12,12 @@ import (
 // a terminal without a turn cannot be told from one that shows a dialog, and its daemon types nothing there.
 
 const (
-	// AgyResumeText goes with the resume of a session that has nothing else to hear.
-	AgyResumeText = "You were started again, and this is the same session. Subagents and commands that ran in the background are " +
-		"gone. If you were in the middle of something, look at how far it is and carry on; if not, end your turn."
+	// AgyResumeText goes with the resume of a session that has nothing else to hear. Only the daemon sees whether
+	// the session's files are still there; without them the harness begins a new one with this text.
+	AgyResumeText = "You were started again. Subagents and commands that ran in the background are gone. If you see your earlier " +
+		"conversation above and were in the middle of something, look at how far it is and carry on; if you were not, end " +
+		"your turn. If you see none, it was lost and this is a new session: look at what you are to work on and how far it " +
+		"is, and carry on."
 
 	// agyTurnWithin is how long the first turn may take to begin. It takes seconds.
 	agyTurnWithin = 3 * time.Minute
@@ -46,15 +49,16 @@ func (s *Service) noteAgyTurns(ctx context.Context) {
 	}
 }
 
-// hasShownLife: the agent's present harness has sent a hook. ENDED is the word of the one before.
+// hasShownLife: the agent's present harness has sent a hook. A crash may leave the last word of the one before,
+// which its daemon says again when it connects.
 func (s *Service) hasShownLife(a store.AgentWorktree) bool {
-	st, ok := s.activity.stateOf(a)
-	return ok && st != apigen.AgentActivityStateEnded.String()
+	e, ok := s.activity.entryOf(a)
+	return ok && e.state != apigen.AgentActivityStateEnded.String() && e.command == deref(a.CommandID)
 }
 
-// agyRuns takes noteAgyTurns' word back from the locked row, as a hook has come.
-func (s *Service) agyRuns(a *store.AgentWorktree) {
-	if deref(a.StartRefusal) != agyNoTurn {
+// agyRuns takes noteAgyTurns' word back from the locked row, as a hook of this command has come.
+func (s *Service) agyRuns(a *store.AgentWorktree, commandID string) {
+	if deref(a.StartRefusal) != agyNoTurn || deref(a.CommandID) != commandID {
 		return
 	}
 	a.StartRefusal, a.StartRefusedAt = nil, nil

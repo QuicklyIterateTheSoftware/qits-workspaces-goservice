@@ -853,7 +853,8 @@ a machine with Docker, and an agent has neither.
   session in the workspace's own checkout, as before.
 - **Antigravity without a person** (qits-5626, `internal/agents/agy.go`) sends its first hook with its first turn, so:
   - A session that is resumed with nothing to hear gets a short text. Without a turn its daemon could type nothing.
-  - A sign-in that fails shows only in the terminal. An agent that sends no hook within 3 minutes of its start gets a
+    The text also fits a new session, which the daemon begins when the old one's files are gone.
+  - A sign-in that fails shows only in the terminal. An agent whose present harness sends no hook within 3 minutes of its start gets a
     `startRefusal` that says so, until a hook comes. A worker is STARTED, not WORKING, until its first hook, so
     qits-projects tells the desk of it as of any worker that has not run.
 - **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,

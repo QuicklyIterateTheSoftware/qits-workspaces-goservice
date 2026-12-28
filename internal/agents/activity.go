@@ -60,6 +60,7 @@ type activityEntry struct {
 
 type agentEntry struct {
 	activityEntry
+	command        string // the harness that said it
 	backgroundWork bool
 	awaitingInput  *bool
 	dialog         bool      // a dialog is open: its last frame says since when, or is the notice of one
@@ -120,7 +121,7 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 			}
 			says := last.saysDialogs || !dialogSince.IsZero()
 			dialog := !dialogSince.IsZero() || (!says && isDialog(state, hook, awaitingInput))
-			a.byAgent[agent] = agentEntry{activityEntry: e, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
+			a.byAgent[agent] = agentEntry{activityEntry: e, command: commandID, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
 				dialog: dialog, dialogSince: dialogSince, saysDialogs: says, idleAt: idleAt, freeAt: freeAt}
 		}
 	}
