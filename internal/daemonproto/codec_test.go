@@ -197,6 +197,25 @@ func TestThePushFramesProject(t *testing.T) {
 	}
 }
 
+// Since when a dialog is open is newer than the Java protocol (qits-5596): it is written last and only when
+// it is there, so the frames of an older daemon keep their bytes.
+func TestTheActivityFramesDialog(t *testing.T) {
+	const old = `{"type":"agentActivity","commandId":"c-1","sessionId":"s-1","state":"BUSY","hookEvent":"UserPromptSubmit","source":null,"transcriptPath":null,"at":1765100000123,"agentId":"a-1","backgroundWork":true}`
+	since := int64(1765100000456)
+	for in, want := range map[string]*int64{old: nil, strings.Replace(old, `true}`, `true,"dialogSince":1765100000456}`, 1): &since} {
+		m, err := Decode([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.(AgentActivity).DialogSince; (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("%s: %v", in, got)
+		}
+		if b, err := Encode(m); err != nil || string(b) != in {
+			t.Errorf("encoded %s %v", b, err)
+		}
+	}
+}
+
 func jsonNumber(s string) json.Number { return json.Number(s) }
 
 // What the Java constructors refuse cannot be encoded either.

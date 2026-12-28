@@ -14,7 +14,7 @@ import (
 )
 
 // Why an agent needs a person (Java AgentAttention and AgentAttentions,
-// epic qits-1681): six rules, the first that holds is stored on the row and
+// epic qits-1681): seven rules, the first that holds is stored on the row and
 // announced when its code or wait changes.
 
 const maxReason = 300
@@ -105,17 +105,40 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 	return overdue(open, now, c)
 }
 
-// attentionOf is evaluateAttention, and before all but a lost sign-in the message an agent does not
-// take (qits-4749): nothing else about it moves until it does.
+// attentionOf is evaluateAttention, and before all but a lost sign-in the dialog nobody answers and
+// the message an agent does not take (qits-4749): nothing else about it moves until it does.
 func (s *Service) attentionOf(a store.AgentWorktree, waits []store.AgentWait, absence *lifecycle.Absence, now time.Time) *attention {
 	found := evaluateAttention(a, waits, absence, now, s.attentionConfig())
 	if a.State != apigen.AgentStateActive.String() || (found != nil && found.code == apigen.AttentionCodeTargetLoginAbsent.String()) {
 		return found
 	}
+	if d := s.openDialog(a, now); d != nil {
+		return d
+	}
 	if u := s.unheard(a, now); u != nil {
 		return u
 	}
 	return found
+}
+
+// dialogAfter is how long a dialog may be open before the agent needs attention.
+const dialogAfter = 5 * time.Minute
+
+// openDialog is the finding that nobody answers the agent's dialog (qits-5596), for a daemon that says
+// since when it is open. An ad-hoc agent's person is there. The finding on the row stands until a frame
+// speaks against it, so a new service or a new connection of the daemon does not raise it again.
+func (s *Service) openDialog(a store.AgentWorktree, now time.Time) *attention {
+	if a.RunState != apigen.AgentRunStateRunning.String() || isAdhoc(a) {
+		return nil
+	}
+	since, known := s.activity.dialogSince(a)
+	if !known && deref(a.AttentionCode) == apigen.AttentionCodeDialogOpen.String() && a.AttentionSince != nil {
+		since = *a.AttentionSince
+	}
+	if since.IsZero() || now.Before(since.Add(dialogAfter)) {
+		return nil
+	}
+	return &attention{code: apigen.AttentionCodeDialogOpen.String(), reason: "A dialog is open since " + hhmm(since), since: &since}
 }
 
 type attentionConfig struct{ idleAfter, blockedAfter, requestOverdueAfter time.Duration }
@@ -437,7 +460,7 @@ func (s *Service) reevaluateAt(ctx context.Context, id uuid.UUID, now time.Time)
 			a.AttentionReason, a.AttentionSince = ptr(bounded(at.reason, maxReason)), micros(at.since)
 		}
 		if announced && a.State == apigen.AgentStateActive.String() {
-			event = &AttentionChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
+			event = &AttentionChanged{AgentID: a.ID.String(), AgentName: deref(a.AgentName), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
 				RepositoryID: deref(a.RepositoryID), Code: code, Reason: a.AttentionReason, Since: instantPtr(a.AttentionSince),
 				repository: a.Repository().Key(), item: a.Item()}
 			if waitID != nil {

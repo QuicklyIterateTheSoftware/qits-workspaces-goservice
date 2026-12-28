@@ -89,6 +89,9 @@ func Encode(m Message) ([]byte, error) {
 		if m.BackgroundWork != nil {
 			w.boolean("backgroundWork", *m.BackgroundWork)
 		}
+		if m.DialogSince != nil {
+			w.num("dialogSince", *m.DialogSince)
+		}
 	case AgentBranchPushed:
 		w.str("agentId", m.AgentID)
 		w.str("repository", m.Repository)
@@ -253,7 +256,7 @@ func Decode(data []byte) (Message, error) {
 			TranscriptPath: f.str("transcriptPath"), At: f.longVal("at"),
 			ExitCode: f.intObj("exitCode"), Message: f.str("message"),
 			AwaitingInput: f.boolObj("awaitingInput"), AgentID: f.str("agentId"),
-			BackgroundWork: f.boolObj("backgroundWork"),
+			BackgroundWork: f.boolObj("backgroundWork"), DialogSince: f.longObj("dialogSince"),
 		}, nil
 	case TypeAgentBranch:
 		return AgentBranchPushed{
@@ -432,6 +435,15 @@ func (f fields) longVal(key string) int64 {
 		return 0
 	}
 	return longOf(n)
+}
+
+func (f fields) longObj(key string) *int64 {
+	n, ok := f.number(key)
+	if !ok {
+		return nil
+	}
+	v := longOf(n)
+	return &v
 }
 
 func (f fields) requiredLong(key string) (int64, error) {

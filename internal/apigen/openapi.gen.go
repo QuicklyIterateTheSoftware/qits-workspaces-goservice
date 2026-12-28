@@ -1244,6 +1244,7 @@ var (
 	AttentionCodeWaitOverdue       = AttentionCode{"WAIT_OVERDUE"}
 	AttentionCodeTargetLoginAbsent = AttentionCode{"TARGET_LOGIN_ABSENT"}
 	AttentionCodeMessageUnheard    = AttentionCode{"MESSAGE_UNHEARD"}
+	AttentionCodeDialogOpen        = AttentionCode{"DIALOG_OPEN"}
 )
 
 // ParseAttentionCode is the AttentionCode that s names, or an *apicall.EnumError.
@@ -1261,6 +1262,8 @@ func ParseAttentionCode(s string) (AttentionCode, error) {
 		return AttentionCodeTargetLoginAbsent, nil
 	case "MESSAGE_UNHEARD":
 		return AttentionCodeMessageUnheard, nil
+	case "DIALOG_OPEN":
+		return AttentionCodeDialogOpen, nil
 	}
 	return AttentionCode{}, &apicall.EnumError{Enum: "AttentionCode", Value: s}
 }
