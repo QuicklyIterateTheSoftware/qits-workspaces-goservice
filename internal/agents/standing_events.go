@@ -412,7 +412,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 		was := of.holds(agent, e.previousHolder())
 		is := of.holds(agent, e.holder())
 		changed := false
-		if isAdhoc(agent) && (was || is) {
+		if namedForWork(agent) && (was || is) {
 			s.sessionNameDue(agent.ID)
 			defer s.Kick()
 		}

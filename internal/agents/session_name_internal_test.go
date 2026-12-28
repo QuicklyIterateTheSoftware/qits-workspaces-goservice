@@ -42,3 +42,16 @@ func TestSessionNameSaysTheWork(t *testing.T) {
 		}
 	}
 }
+
+func TestAWorkersNameAlwaysHasTheCounter(t *testing.T) {
+	var items []WorkItem
+	if got := workerSessionName("worker-5", items); got != "worker-5" {
+		t.Errorf("without work: %q", got)
+	}
+	for _, status := range []string{"VERIFIED", "DONE", "DROPPED", "RESOLVED", "OBSOLETE", "IMPLEMENTED"} {
+		items = append(items, WorkItem{QualifiedID: "qits-1", Status: status, Title: "x"})
+	}
+	if got := workerSessionName("worker-5", items); got != "5/6 worker-5" {
+		t.Errorf("%q", got)
+	}
+}

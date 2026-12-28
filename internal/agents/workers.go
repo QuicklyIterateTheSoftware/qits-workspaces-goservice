@@ -834,6 +834,7 @@ func (s *Service) reconcileWorkerClaims(ctx context.Context) {
 			s.warn("worker claims", err)
 			continue
 		}
+		s.sessionNameDue(a.ID)
 		if _, err := s.settleStandingClaims(ctx, a, "", ""); err != nil {
 			s.log().Warn("a worker's claims could not be settled", "agent", a.ID, "name", deref(a.AgentName), "error", err)
 			continue

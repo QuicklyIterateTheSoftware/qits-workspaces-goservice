@@ -150,7 +150,7 @@ func TestAnItemsClaimsAreFoundByItsQualifiedID(t *testing.T) {
 		must(t, "open", err)
 		n, err := q.CountOpenStandingClaimsByEntity(ctx, store.CountOpenStandingClaimsByEntityParams(key))
 		must(t, "count", err)
-		ids, err := q.ListActiveAdhocAgentIDsByClaimedEntity(ctx, store.ListActiveAdhocAgentIDsByClaimedEntityParams(key))
+		ids, err := q.ListAgentIDsNamedForClaimedEntity(ctx, store.ListAgentIDsNamedForClaimedEntityParams(key))
 		must(t, "agents", err)
 		if len(open) != len(c.agents) || int(n) != len(c.agents) || len(ids) != len(c.agents) {
 			t.Errorf("%+v: %d claims, %d counted, %d agents; want %d", c.ref, len(open), n, len(ids), len(c.agents))

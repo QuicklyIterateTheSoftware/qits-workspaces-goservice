@@ -66,7 +66,7 @@ func (c DaemonClient) Entity(ctx context.Context, rowID int64, id uuid.UUID, tit
 	return c.s.entity(ctx, rowID, id, title, status, blocked, nil)
 }
 
-// SessionName sets what an ad-hoc agent's session is called.
+// SessionName sets what the session of an ad-hoc agent or a worker is called.
 func (c DaemonClient) SessionName(ctx context.Context, rowID int64, id uuid.UUID, name string) daemonhost.Outcome {
 	return daemonhost.OutcomeOf(c.s.sessionNameOn(ctx, rowID, id, name))
 }

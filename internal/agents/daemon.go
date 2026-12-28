@@ -65,7 +65,7 @@ type StartRequest struct {
 	Instruction *string `json:"instruction,omitempty"`
 	// InstructionID makes Instruction a message with an id (message.go).
 	InstructionID *string `json:"instructionId,omitempty"`
-	// SessionName is what an ad-hoc agent's session is called (session_name.go).
+	// SessionName is what the session of an ad-hoc agent or a worker is called (session_name.go).
 	SessionName *string `json:"sessionName,omitempty"`
 	// EntityFacts are sent only when the agent knows any of its item's facts, as Java sends them.
 	*EntityFacts
