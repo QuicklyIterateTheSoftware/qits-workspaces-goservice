@@ -194,8 +194,10 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	var row store.AgentWorktree
 	var said *uuid.UUID
 	var goal []string
+	var prevSession, nextSession string
 	known, moved, anew, reached := false, false, false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
+		prevSession, nextSession = "", ""
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID ||
 			isEnded(a, sessionID) { // a late frame of the session that was ended (new_session.go)
@@ -206,6 +208,9 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		a.LastActivityAt = &when
 		s.agyRuns(&a, commandID)
 		if sessionID != nil {
+			if prev, next := deref(nonBlank(a.SessionID)), deref(nonBlank(sessionID)); !isAdhoc(a) && prev != "" && next != "" && prev != next {
+				prevSession, nextSession = prev, next
+			}
 			a.SessionID = sessionID
 		}
 		if reached, err = s.noteLimit(ctx, q, &a, limit, hookEvent, commandID, when); err != nil {
@@ -242,6 +247,20 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	}
 	if !known {
 		return
+	}
+	if prevSession != "" {
+		s.log().Error("an agent lost its conversation",
+			"agent", row.ID,
+			"name", deref(row.AgentName),
+			"workspace", rowID,
+			"harness", row.Harness,
+			"command", commandID,
+			"previousSession", prevSession,
+			"session", nextSession,
+			"hook", hookEvent,
+			"sameCommand", sameString(ptr(commandID), row.CommandID),
+			"cause", "session_changed")
+		s.audit(row, "lost its conversation ("+prevSession+" -> "+nextSession+")", "the platform", row.RunState, row.RunState)
 	}
 	if reached {
 		s.limitReached(ctx, row)
