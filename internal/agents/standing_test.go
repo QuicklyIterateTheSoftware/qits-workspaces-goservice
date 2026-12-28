@@ -357,7 +357,9 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	}
 	var discards []int64
 	var announced []string
-	e.life.read(func(f *fakeLife) { discards, announced = append([]int64(nil), f.discards...), append([]string(nil), f.removed...) })
+	e.life.read(func(f *fakeLife) {
+		discards, announced = append([]int64(nil), f.discards...), append([]string(nil), f.removed...)
+	})
 	if !slices.Contains(discards, slot.ID) {
 		t.Fatalf("expected clean dedicated slot %d to be discarded on retirement, got %v", slot.ID, discards)
 	}

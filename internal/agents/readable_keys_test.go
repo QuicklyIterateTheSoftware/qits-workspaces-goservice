@@ -185,9 +185,9 @@ func (e *env) onlyStandingOr(make func() store.AgentWorktree) store.AgentWorktre
 	return make()
 }
 
-// A second dispatch finds the item's agent whether its row has the qualified id or not, and whichever id
-// it had when it was made; and it makes no agent of an item of another project with the same number.
-func TestASecondDispatchFindsARowWithoutAReadableID(t *testing.T) {
+// A delivery and a mark find the item's agent whether its row has the qualified id or not, and whichever id they
+// name; and none of an item of another project with the same number.
+func TestAnItemsAgentIsFoundWithoutAReadableID(t *testing.T) {
 	for name, qualified := range map[string]any{"filled": "qits-100", "null": nil} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -195,29 +195,13 @@ func TestASecondDispatchFindsARowWithoutAReadableID(t *testing.T) {
 			e.projects.mu.Lock()
 			e.projects.items[eventItem] = e.projects.items["qits-100"]
 			e.projects.mu.Unlock()
-			dispatch := func() agents.Dispatch {
-				t.Helper()
-				d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: eventItem})
-				if err != nil {
-					t.Fatal(err)
-				}
-				e.idle()
-				return d
+			made, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: eventItem})
+			if err != nil {
+				t.Fatal(err)
 			}
-			first := dispatch()
-			id := first.Agent.AgentID
+			e.idle()
+			id := made.Agent.AgentID
 			e.exec(`update agent_worktree set work_qualified_id = $1`, qualified)
-			for _, away := range []bool{false, true} {
-				e.projects.mu.Lock()
-				e.projects.down = away
-				e.projects.mu.Unlock()
-				if again := dispatch(); again.Fresh || again.Agent.AgentID != id {
-					t.Errorf("away %v: a second agent: %+v", away, again.Agent)
-				}
-			}
-			e.projects.mu.Lock()
-			e.projects.down = false
-			e.projects.mu.Unlock()
 			// The delivery and the marks by either id reach it, and by the other project's item nobody.
 			for _, ref := range []string{eventItem, "qits-100", "QITS-100"} {
 				if d, err := e.svc.DeliverToWork(t.Context(), ref, "hello", false); err != nil || deref(d.AgentID) != id {
@@ -230,15 +214,12 @@ func TestASecondDispatchFindsARowWithoutAReadableID(t *testing.T) {
 			if d, err := e.svc.DeliverToWork(t.Context(), "other-100", "hello", false); err != nil || d.AgentID != nil {
 				t.Errorf("other-100: %+v, %v", d, err)
 			}
-			// Removed, it is found as such, and a new dispatch makes the item's next agent.
+			// Removed, it is found as such.
 			if _, err := e.svc.Discard(t.Context(), uuid.MustParse(id), true, "alice"); err != nil {
 				t.Fatal(err)
 			}
-			if next := dispatch(); !next.Fresh || next.Agent.AgentID == id {
-				t.Errorf("after the discard: %+v", next.Agent)
-			}
 			list, err := e.svc.Referencing(t.Context(), []string{"qits-100", "other-100"})
-			if err != nil || len(list) != 2 {
+			if err != nil || len(list) != 1 {
 				t.Errorf("the item's agents: %d, %v", len(list), err)
 			}
 		})

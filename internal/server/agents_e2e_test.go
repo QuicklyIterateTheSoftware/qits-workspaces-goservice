@@ -29,6 +29,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
@@ -70,10 +71,10 @@ func (c *daemonCalls) said(text string) bool {
 }
 
 // An agent's whole life through the real routes, the lifecycle and the daemon's control socket:
-// a dispatch creates a slot and asks qits-system for a lease; the lease runs; the daemon dials
+// a stored agent of one item gets a slot, which asks qits-system for a lease; the lease runs; the daemon dials
 // home and provisions; the agent is placed and started with its instruction; it ends its turn;
 // a prompt is said to it; it is stopped. Each step publishes its event.
-func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
+func TestAnAgentIsPlacedPromptedAndStopped(t *testing.T) {
 	env := lt.New(t, "")
 	idp := testkit.NewIdp(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -162,19 +163,17 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 		return false
 	}
 
-	code, body := call(http.MethodPost, "/agent-dispatches", map[string]any{"repositoryId": lt.RepoID,
-		"wrapperBranch": "ticket/qits-3344", "workId": workID, "instruction": "Build the agent API."})
-	if code != http.StatusOK {
-		t.Fatalf("dispatch: %d %s", code, body)
+	stored, branch, instruction := uuid.Must(uuid.NewV7()), "ticket/qits-3344", "Build the agent API."
+	refs, work, now := `["refs/heads/ticket/qits-3344"]`, workID, time.Now()
+	if _, err := store.New(pool).InsertAgent(t.Context(), store.InsertAgentParams{ID: stored, RepositoryID: lt.RepoID, WorkID: &work,
+		WrapperBranch: &branch, Harness: "CLAUDE", PendingText: &instruction, GitRefs: &refs, CreatedAt: now, QueuedAt: &now}); err != nil {
+		t.Fatal(err)
 	}
-	var dispatched struct {
-		Fresh bool
-		Agent agentView
-	}
-	_ = json.Unmarshal(body, &dispatched)
-	agent := dispatched.Agent
-	if !dispatched.Fresh || agent.WorkspaceRowID == nil || agent.RunState != "RUNNING" {
-		t.Fatalf("dispatch: %s", body)
+	a.Kick()
+	eventually(t, "a slot for the agent", func() bool { return get(stored.String()).WorkspaceRowID != nil })
+	agent := get(stored.String())
+	if agent.RunState != "RUNNING" {
+		t.Fatalf("placed: %+v", agent)
 	}
 	row := *agent.WorkspaceRowID
 	id := strconv.FormatInt(row, 10)
@@ -217,7 +216,7 @@ func TestAnAgentIsDispatchedPlacedPromptedAndStopped(t *testing.T) {
 		return v.Activity != nil && *v.Activity == apigen.AgentActivityStateWaiting.String() && published(agents.EventActivityChanged)
 	})
 
-	code, body = call(http.MethodPost, "/agents/"+agent.AgentID+"/prompt", map[string]any{"text": "Add the tests."})
+	code, body := call(http.MethodPost, "/agents/"+agent.AgentID+"/prompt", map[string]any{"text": "Add the tests."})
 	if code != http.StatusOK {
 		t.Fatalf("prompt: %d %s", code, body)
 	}

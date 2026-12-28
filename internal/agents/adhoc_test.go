@@ -546,7 +546,7 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	if err != nil || !out.WorkspaceRemoved {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if w := e.workspace(one.Workspace.ID); w.Status != apigen.WorkspaceStatusAbandoned.String() || w.LeaseID != nil {
+	if w := e.workspace(one.Workspace.ID); w.Status != apigen.WorkspaceStatusAbandoned.String() || w.LeaseID != nil || w.RemovedByLeaderAt == nil {
 		t.Fatalf("%+v", w)
 	}
 	if len(e.life.removed) != 1 {
@@ -787,6 +787,9 @@ func TestAnEmptyAdhocWorkspaceGoes(t *testing.T) {
 	if e.workspace(w.ID).Status != apigen.WorkspaceStatusAbandoned.String() || len(e.life.discards) != 0 {
 		t.Fatal("an empty ad-hoc workspace stays")
 	}
+	if e.workspace(w.ID).RemovedByLeaderAt != nil {
+		t.Fatal("the sweep counts as a removal by the leader")
+	}
 }
 
 // --- claims, notices and refs ------------------------------------------------------------------------
@@ -880,11 +883,6 @@ func TestAnAdhocAgentCreatedForAnItem(t *testing.T) {
 	if b := e.daemon.starts()[0].body; b["workId"] != adhocItem.ID || b["entityId"] != "qits-101" ||
 		!strings.Contains(fmt.Sprint(b["instruction"]), "start on qits-101") {
 		t.Fatalf("start %v", b)
-	}
-	// It is not the item's own agent: a dispatch still makes one.
-	if d, err := e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: repoID, WorkID: adhocItem.ID,
-		EntityID: ptr("qits-101"), WrapperBranch: "ticket/qits-101"}); err != nil || !d.Fresh || d.Agent.AgentID == a.AgentID {
-		t.Fatalf("dispatch %+v", d)
 	}
 }
 

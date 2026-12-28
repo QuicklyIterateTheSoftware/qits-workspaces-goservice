@@ -3,7 +3,6 @@ package agents_test
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -128,54 +127,6 @@ func sameAsks(a, b [][]string) bool {
 		return out
 	}
 	return slices.Equal(key(a), key(b))
-}
-
-func TestADispatchByEitherFormFindsEveryRow(t *testing.T) {
-	for form, sql := range forms {
-		for _, first := range []string{repoID, byName} {
-			t.Run(form+", made by "+first, func(t *testing.T) {
-				e := newEnv(t)
-				e.knowsEventItems()
-				e.projects.items[eventItem] = e.projects.items["qits-100"]
-				dispatch := func(repository string) (agents.Dispatch, error) {
-					d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repository, WrapperBranch: "ticket/qits-100",
-						WorkID: eventItem, EntityID: ptr("qits-100")})
-					e.pass()
-					return d, err
-				}
-				made, err := dispatch(first)
-				if err != nil {
-					t.Fatal(err)
-				}
-				e.up(*e.row(made.Agent.AgentID).WorkspaceID)
-				e.pass()
-				e.exec(sql)
-				before := e.ids()
-				for _, repository := range []string{repoID, byName, repoID} {
-					if d, err := dispatch(repository); err != nil || d.Fresh || d.Agent.AgentID != made.Agent.AgentID {
-						t.Errorf("by %s: %+v, %v", repository, d, err)
-					}
-					if after := e.ids(); after != before {
-						t.Errorf("by %s:\n%s\nbefore:\n%s", repository, after, before)
-					}
-				}
-				if _, err := dispatch("other"); !refusedWith(err, http.StatusConflict) {
-					t.Errorf("another repository: %v", err)
-				}
-				// While qits-projects is away it makes no second agent, though only the UUID is said.
-				e.projects.mu.Lock()
-				e.projects.down = true
-				e.projects.mu.Unlock()
-				d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: byName, WrapperBranch: "ticket/qits-100", WorkID: eventItem})
-				if d.Fresh || (err != nil && !refusedWith(err, http.StatusServiceUnavailable)) {
-					t.Errorf("while qits-projects is away: %+v, %v", d, err)
-				}
-				if n := len(e.rows()); n != 1 {
-					t.Errorf("%d agents", n)
-				}
-			})
-		}
-	}
 }
 
 func refusedWith(err error, status int) bool {

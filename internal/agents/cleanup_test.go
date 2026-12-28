@@ -108,30 +108,6 @@ func TestAnOpenItemsAgentStaysActiveAcrossAReleaseOfItsBranch(t *testing.T) {
 	}
 }
 
-func TestADispatchAfterTheReleaseClearsItsMarkAndRevivesAnObsoleteAgent(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	id, _ := e.placed("w-revive", "go")
-	e.quiet(id, 0) // its turn is over
-	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })
-	_, _ = e.svc.ResolveReleasedBranch(ctx, repoID, "ticket/w-revive", ptr("v1"), nil)
-	if e.row(id).State != apigen.AgentStateObsolete.String() {
-		t.Fatal("not obsolete")
-	}
-	d := e.dispatch("w-revive", "more work")
-	if d.Fresh || d.Agent.AgentID != id {
-		t.Fatalf("not revived: %+v", d)
-	}
-	r := e.row(id)
-	if r.State != apigen.AgentStateActive.String() || r.BranchConsumedAt != nil || r.ObsoleteAt != nil {
-		t.Fatalf("row %+v", r)
-	}
-	e.pass()
-	if !slices.Contains(e.daemon.turns(), "more work") {
-		t.Fatalf("the revived agent did not hear the instruction: %v", e.daemon.turns())
-	}
-}
-
 func TestADroppedItemsIdleCleanAgentIsRemovedWithoutARelease(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -438,17 +414,13 @@ func TestDiscardingAWaitingAgentTellsQitsProjectsItNoLongerWaitsOnce(t *testing.
 	}
 }
 
-func TestAFreshDispatchTellsQitsProjectsTheAgentDoesNotWaitAndARepressSaysNothing(t *testing.T) {
+func TestANewAgentTellsQitsProjectsThatItDoesNotWait(t *testing.T) {
 	e := newEnv(t)
 	e.leaseWaits()
 	e.dispatch("w-fresh-report", "go")
 	reports := e.projects.reports()
 	if len(reports) != 1 || reports[0].Waiting.Waiting || reports[0].workID != "w-fresh-report" {
 		t.Fatalf("reports %+v", reports)
-	}
-	e.dispatch("w-fresh-report", "go")
-	if len(e.projects.reports()) != 1 {
-		t.Fatal("a repress reported again")
 	}
 }
 

@@ -63,7 +63,7 @@ type Lifecycle interface {
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
 	StopAdhoc(ctx context.Context, id int64, by string) error
-	DiscardAdhoc(ctx context.Context, id int64, result string) error
+	DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error
 	Stop(ctx context.Context, id int64, by string) error
 	Discard(ctx context.Context, id int64, result string) error
 	AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string)
@@ -259,6 +259,8 @@ type Service struct {
 	changingSession map[uuid.UUID]bool
 	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
 	sessionEndHeld map[uuid.UUID]heldSessionEnd
+	// goalLooks is what each agent's active goal was looked at with last (goal_ends.go).
+	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
 	endedSessions map[uuid.UUID]string
 }
@@ -352,6 +354,7 @@ func New(s *Service) *Service {
 	s.cameUp = map[int64]bool{}
 	s.changingSession = map[uuid.UUID]bool{}
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
+	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
 	return s
 }
@@ -535,12 +538,6 @@ func placedIfNot(a *store.AgentWorktree, when time.Time) {
 	if a.PlacedAt == nil {
 		a.PlacedAt = &when
 	}
-}
-
-func clearConsumed(a *store.AgentWorktree) {
-	a.BranchConsumedAt = nil
-	a.ConsumedVersion = nil
-	a.ConsumedCommit = nil
 }
 
 // update writes the whole row, as a Hibernate flush of a loaded row does.

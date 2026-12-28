@@ -430,7 +430,7 @@ func TestAnAgentIsNotEndedByOneOfItsItems(t *testing.T) {
 }
 
 // qits-projects need not say an item's UUID (qits-4935): an agent whose row has only the one id of its item is
-// reached by the other, and a dispatch by either makes no second one.
+// reached by the other.
 func TestAnAgentIsNamedByItsWorkItemWhoseUUIDIsNotSaid(t *testing.T) {
 	f := startIDs(t)
 	admin := f.idp.Mint(t, api.Admin)
@@ -446,7 +446,6 @@ func TestAnAgentIsNamedByItsWorkItemWhoseUUIDIsNotSaid(t *testing.T) {
 		for _, ref := range []string{"qits-1", workOne} {
 			f.want(admin, "GET", ws+"/agents/"+ref, "", 200, mine)
 			f.want(admin, "GET", ws+"/agents?workId="+ref, "", 200, mine)
-			f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/`+workOne+`","workId":"`+ref+`"}`, 200, mine)
 		}
 		if t.Failed() {
 			t.Fatal(form)
@@ -454,14 +453,6 @@ func TestAnAgentIsNamedByItsWorkItemWhoseUUIDIsNotSaid(t *testing.T) {
 	}
 	f.want(admin, "GET", ws+"/agents/qits-3", "", 404, "No active agent works on qits-3.")
 	f.want(admin, "GET", ws+"/agents/"+workIdle, "", 404, workIdle)
-	// A new agent of such an item, by its qualified id.
-	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-3","workId":"qits-3","ticketId":"qits-3"}`, 200, `"entityId":"qits-3"`)
-	made, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{QualifiedID: "qits-3"})
-	if err != nil || made.TicketID == nil || *made.TicketID != "qits-3" {
-		t.Errorf("the ticket is %v, %v", made.TicketID, err)
-	}
-	f.want(admin, "POST", ws+"/agents/qits-3/discard", `{"force":true}`, 200, `"state":"REMOVED"`)
-	f.want(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"qits-3"}`, 200, `"entityId":"qits-3"`)
 	f.owners.down = true
 	f.want(admin, "GET", ws+"/agents/"+workUnnamed, "", 503, "qits-projects could not be asked for work item "+workUnnamed)
 }
@@ -476,52 +467,14 @@ func TestAnAgentThatCarriesAForeignQualifiedIDReceivesNothingOfIt(t *testing.T) 
 	f.want(admin, "GET", ws+"/agents/ledger-2", "", 404, "No active agent works on ledger-2.")
 }
 
-// A dispatch cannot give its agent another item's qualified id.
-func TestADispatchKeepsTheQualifiedIDOfItsItem(t *testing.T) {
-	f := startIDs(t)
-	admin := f.idp.Mint(t, api.Admin)
-	for _, work := range []string{workIdle, "qits-3"} {
-		f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/x","workId":"`+work+`","entityId":"ledger-2"}`,
-			400, "is qits-3, not ledger-2")
-		f.want(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"`+work+`","entityId":"ledger-2"}`, 400, "is qits-3, not ledger-2")
-	}
-	f.owners.down = true
-	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`","entityId":"qits-3"}`,
-		503, "qits-projects could not be asked for work item "+workIdle)
-	f.owners.down = false
-	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/x","workId":"`+workIdle+`"}`, 200, `"entityId":"qits-3"`)
-	kept := func(work string) string {
-		a, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{WorkID: work})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if a.WorkQualifiedID == nil {
-			return ""
-		}
-		return *a.WorkQualifiedID
-	}
-	if got := kept(workIdle); got != "qits-3" {
-		t.Errorf("the item is kept as %q", got)
-	}
-	unknown := uuid.NewString()
-	if code, body := f.do(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/y","workId":"`+unknown+
-		`","entityId":"ledger-2"}`); code != 200 || strings.Contains(body, "ledger-2") {
-		t.Errorf("an unknown item: %d %s", code, body)
-	}
-	if got := kept(unknown); got != "" {
-		t.Errorf("an unknown item is kept as %q", got)
-	}
-}
-
 // The resolver and the handler read one value of a body and of a query.
 func TestAnIDGivenTwiceOpensNothing(t *testing.T) {
 	f := startIDs(t)
 	desk := f.idp.MintWith(t, map[string]any{"project": lt.ProjectID}, api.DeskAdmin)
 	for _, ids := range []string{`"workId":"` + workIdle + `","WorkId":"ledger-2"`, `"workId":"` + workIdle + `","workId":"` + workTwo + `"`,
-		`"WORKID":" ledger-2"`, `"wor\u212aId":"` + workTwo + `"`, `"workId":"` + workIdle + `","EntityID":"ledger-2"`} {
-		f.want(desk, "POST", ws+"/agents", `{"repositoryId":"invoices",`+ids+`}`, 400, "once, spelled so")
+		`"WORKID":" ledger-2"`, `"wor\u212aId":"` + workTwo + `"`} {
+		f.want(desk, "POST", ws+"/agent-dispatches/delivery", `{"text":"x",`+ids+`}`, 400, "once, spelled so")
 	}
-	f.want(desk, "POST", ws+"/agents", `{"repositoryId":"invoices","RepositoryId":"ledger","workId":"qits-3"}`, 400, "must give repositoryId once")
 	f.want(desk, "GET", ws+"/history?repositoryId=ledger&repositoryId=invoices", "", 403, "only within its own project")
 	if code, body := f.do(desk, "GET", ws+"/history?repositoryId=invoices&repositoryId=ledger", ""); code != 200 || strings.Contains(body, otherRepo) {
 		t.Errorf("%d %s", code, body)
@@ -574,7 +527,6 @@ func TestAReadableIDOpensNothing(t *testing.T) {
 		f.want(desk, "POST", ws+"/agent-dispatches/delivery", body, 403, "only the agents of its own project")
 	}
 	for _, repo := range []string{"ledger", otherRepo} {
-		f.want(desk, "POST", ws+"/agents", `{"repositoryId":"`+repo+`","workId":"qits-3"}`, 403, "only within its own project")
 		f.want(desk, "GET", ws+"/history?repositoryId="+repo, "", 403, "only within its own project")
 	}
 	for _, project := range []string{"ledger", otherProject} {
@@ -764,50 +716,6 @@ func TestAListOfItemsIsAnsweredWhateverIDsItNames(t *testing.T) {
 	f.want(service, "GET", list+"workId="+workOne+"&workId=ledger-2", "", 503, "qits-projects could not be asked for work item ledger-2")
 }
 
-// A second dispatch reaches the agent the first one started, whichever id each of them names, and so
-// does every message (qits-4935).
-func TestADispatchFindsTheAgentTheOtherIDStarted(t *testing.T) {
-	for _, ids := range [][2]string{{workIdle, "qits-3"}, {"qits-3", workIdle}, {"qits-3", "qits-3"}} {
-		t.Run(ids[0]+" then "+ids[1], func(t *testing.T) {
-			f := startIDs(t)
-			service := f.idp.Mint(t, api.Admin)
-			dispatch := func(id string) string {
-				t.Helper()
-				code, body := f.do(service, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/qits-3","workId":"`+id+`"}`)
-				var out struct {
-					Agent agents.Agent `json:"agent"`
-				}
-				if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || strings.Contains(body, workIdle) ||
-					!strings.Contains(body, `"entityId":"qits-3"`) {
-					t.Fatalf("%s: %d %s", id, code, body)
-				}
-				return out.Agent.AgentID
-			}
-			first := dispatch(ids[0])
-			if again := dispatch(ids[1]); again != first {
-				t.Errorf("%s is the agent %s, %s is %s", ids[0], first, ids[1], again)
-			}
-			if _, body := f.do(service, "GET", ws+"/agents?state=active", ""); strings.Count(body, `"agentId"`) != 3 { // mine, theirs and this one
-				t.Errorf("not one agent more: %s", body)
-			}
-			f.want(service, "GET", ws+"/agents?workId="+ids[1]+"&state=active", "", 200, first)
-			f.want(service, "POST", ws+"/agent-dispatches/delivery", `{"workId":"`+ids[1]+`","text":"x"}`, 200, "")
-			f.want(service, "POST", ws+"/agent-dispatches/blocked", `{"workId":"`+ids[1]+`","blocked":true}`, 200, "")
-			f.want(service, "POST", ws+"/agent-dispatches/entity", `{"workId":"`+ids[1]+`","blocked":false}`, 200, "")
-			f.owners.down = true
-			f.want(service, "POST", ws+"/agent-dispatches", `{"repositoryId":"`+lt.RepoID+`","wrapperBranch":"ticket/qits-3","workId":"qits-3"}`,
-				200, `"agentId":"`+first+`"`) // the agent's row has both ids of its item
-			if _, err := f.life.Service.DB.Exec(t.Context(), `update agent_worktree set work_qualified_id = entity_id where work_qualified_id is null`); err != nil {
-				t.Fatal(err)
-			}
-			f.want(service, "POST", ws+"/agent-dispatches/delivery", `{"workId":"qits-3","text":"y"}`, 200, "")
-			f.want(service, "GET", ws+"/agents/QITS-3", "", 200, first)
-			f.want(service, "GET", ws+"/agent-dispatches/references?workId=qits-3&workId=qits-99", "", 200, first)
-			f.want(service, "GET", ws+"/agents/qits-99", "", 503, "qits-projects could not be asked for work item qits-99")
-		})
-	}
-}
-
 // A project's agents are stated and read by its id or its slug (qits-4935).
 func TestAProjectsAgentsAreFoundByItsSlug(t *testing.T) {
 	f := startIDs(t)
@@ -853,24 +761,10 @@ func TestASlugIsNotAnotherProjectsName(t *testing.T) {
 func TestBodiesTakeReadableIDs(t *testing.T) {
 	f := startIDs(t)
 	admin := f.idp.Mint(t, api.Admin)
-	code, body := f.do(admin, "POST", ws+"/agents", `{"repositoryId":"invoices","workId":"QITS-3","instruction":"go"}`)
-	var made struct{ Agent agents.Agent }
-	if json.Unmarshal([]byte(body), &made) != nil || code != 200 || strings.Contains(body, workIdle) || strings.Contains(body, lt.RepoID) ||
-		made.Agent.EntityID == nil || *made.Agent.EntityID != "qits-3" ||
-		made.Agent.WrapperBranch != "ticket/qits-3" || made.Agent.RepositoryName == "" || made.Agent.RepositoryName != "invoices" {
-		t.Errorf("create: %d %s", code, body)
-	}
-	f.want(admin, "POST", ws+"/agent-dispatches", `{"repositoryId":"invoices","wrapperBranch":"ticket/qits-4","workId":"qits-4","ticketId":"qits-4"}`,
-		200, `"entityId":"qits-4"`)
-	unnamed := workUnnamed
-	if row, err := f.q.FindActiveAgentByWork(t.Context(), store.FindActiveAgentByWorkParams{WorkID: unnamed}); err != nil || row.TicketID == nil || *row.TicketID != workUnnamed {
-		t.Errorf("the ticket of the dispatch is stored as %v (%v)", row.TicketID, err)
-	}
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-1","blocked":true}`, 200, "")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-99","blocked":true}`, 404, "Work item not found: qits-99")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":`, 400, "cannot be read")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{}`, 400, "workId must not be blank")
-	f.want(admin, "POST", ws+"/agents", `{"repositoryId":"nothing","workId":"qits-3"}`, 404, "Repository not found: nothing")
 	f.want(admin, "POST", ws+"/agent-dispatches/blocked", `{"workId":"qits-1","blockSource":"`+strings.Repeat("x", 1<<20)+`"}`, 413, "")
 	f.want(admin, "PUT", ws+"/agents/qits-1/prompt-draft", `{"text":"a","content":"{}"}`, 400, "give it alone")
 }

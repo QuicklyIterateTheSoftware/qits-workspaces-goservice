@@ -68,10 +68,6 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 		// The lifecycle's repository lookup.
-		find(contracts.OnOperation("createAgent")),
-		find(contracts.OnOperation("dispatchAgent")),
-		findByName(contracts.OnOperation("createAgent")),
-		findByName(contracts.OnOperation("dispatchAgent")),
 		findByName(contracts.OnOperation("putProjectAgents")),
 		find(contracts.OnOperation("sweepBranches")),
 		findByName(contracts.OnOperation("sweepBranches")),

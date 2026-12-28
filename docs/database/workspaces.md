@@ -38,6 +38,7 @@ erDiagram
   %% agent_goal: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentGoal (service)
   agent_goal {
     uuid agent_id PK, FK "not null"
+    text active
     boolean anew "not null"
     uuid anew_said
     timestamptz due_at
@@ -367,6 +368,7 @@ erDiagram
     timestamptz queued_at
     timestamptz recreate_requested_at
     text recreate_requested_by
+    timestamptz removed_by_leader_at
     varchar repository_id "length 255"
     text repository_name
     timestamptz repository_named_at

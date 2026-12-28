@@ -40,29 +40,22 @@ func eachForm(t *testing.T, test func(t *testing.T, rows string, unsaid bool)) {
 	}
 }
 
-func TestADispatchMeetsTheItemsAgentInEveryForm(t *testing.T) {
+func TestTheItemsAgentIsFoundInEveryForm(t *testing.T) {
 	eachForm(t, func(t *testing.T, rows string, unsaid bool) {
 		e := newEnv(t)
 		e.knowsEventItems()
 		e.projects.set(func(f *fakeProjects) { f.items[eventItem] = f.items["qits-100"] })
-		dispatch := func(ref string) (agents.Dispatch, error) {
-			d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: ref})
-			e.pass()
-			return d, err
-		}
-		made, err := dispatch(eventItem)
+		made, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: eventItem})
 		if err != nil {
 			t.Fatal(err)
 		}
+		e.pass()
 		e.up(*e.row(made.Agent.AgentID).WorkspaceID)
 		e.pass()
 		e.exec(rows)
 		e.projects.set(func(f *fakeProjects) { f.byEither, f.noUUIDs = true, unsaid })
 		before := e.ids()
 		for _, ref := range []string{"qits-100", eventItem} {
-			if d, err := dispatch(ref); err != nil || d.Fresh || d.Agent.AgentID != made.Agent.AgentID {
-				t.Errorf("by %s: fresh %v, %v", ref, d.Fresh, err)
-			}
 			if d, err := e.svc.DeliverToWork(t.Context(), ref, "hello", false); err != nil || deref(d.AgentID) != made.Agent.AgentID {
 				t.Errorf("by %s: delivered to %q, %v", ref, deref(d.AgentID), err)
 			}
@@ -77,47 +70,7 @@ func TestADispatchMeetsTheItemsAgentInEveryForm(t *testing.T) {
 		if d, err := e.svc.DeliverToWork(t.Context(), "other-100", "hello", false); err != nil || d.AgentID != nil {
 			t.Errorf("other-100: %+v, %v", d, err)
 		}
-		// Away, a dispatch finds the agent or is refused.
-		e.projects.set(func(f *fakeProjects) { f.down = true })
-		for _, ref := range []string{"qits-100", eventItem} {
-			if d, err := dispatch(ref); d.Fresh || err != nil && !refusedWith(err, http.StatusServiceUnavailable) {
-				t.Errorf("away, by %s: fresh %v, %v", ref, d.Fresh, err)
-			}
-		}
-		if after := e.ids(); after != before {
-			t.Errorf("after:\n%s\nbefore:\n%s", after, before)
-		}
 	})
-}
-
-// The first dispatch while qits-projects is away names the item by its qualified id: the next by the UUID,
-// before the background pass, finds its agent.
-func TestADispatchMadeWhileQitsProjectsIsAwayIsFoundByTheOtherID(t *testing.T) {
-	for _, unsaid := range []bool{false, true} {
-		e := newEnv(t)
-		e.knowsEventItems()
-		e.projects.set(func(f *fakeProjects) {
-			f.items[eventItem], f.down, f.byEither, f.noUUIDs = f.items["qits-100"], true, true, unsaid
-		})
-		first, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: "qits-100"})
-		if err != nil || !first.Fresh {
-			t.Fatalf("%+v %v", first, err)
-		}
-		for _, ref := range []string{"qits-100", eventItem} {
-			if d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: ref}); d.Fresh ||
-				err != nil && !refusedWith(err, http.StatusServiceUnavailable) {
-				t.Errorf("away, by %s: fresh %v, %v", ref, d.Fresh, err)
-			}
-		}
-		e.projects.set(func(f *fakeProjects) { f.down = false })
-		for _, ref := range []string{eventItem, "qits-100"} {
-			if d, err := e.svc.Dispatch(t.Context(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/qits-100", WorkID: ref}); err != nil ||
-				d.Fresh || d.Agent.AgentID != first.Agent.AgentID {
-				t.Errorf("unsaid %v, by %s: fresh %v, %v", unsaid, ref, d.Fresh, err)
-			}
-		}
-		e.idle()
-	}
 }
 
 func TestAStatementKeepsTheRefinementSessionInEveryForm(t *testing.T) {

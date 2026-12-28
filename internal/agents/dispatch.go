@@ -6,21 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
-
-// branchPattern is a branch git and the daemon both take.
-var branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
 // Facts are a work item's title, status and block, as a dispatch or a mark
 // states them (Java EntityFacts).
@@ -32,19 +27,6 @@ type Facts struct {
 func (f Facts) normalized() Facts {
 	return Facts{Title: trimmed(f.Title), Status: trimmed(f.Status), Blocked: f.Blocked}
 }
-
-// Request is a dispatch (Java AgentRequest, admin left out).
-type Request struct {
-	RepositoryID, WrapperBranch, WorkID string
-	EntityID, TicketID, EpicID          *string
-	// Harness is CLAUDE, KIMI or AGY; CLAUDE when empty.
-	Harness     string
-	Instruction *string
-	Facts       *Facts
-}
-
-// Dispatch is a dispatch's answer.
-type Dispatch = apigen.Dispatch
 
 // Delivery is a turn's answer.
 type Delivery = apigen.Delivery
@@ -58,145 +40,7 @@ type EntityMark = apigen.EntityMark
 // Resolution is resolveReleasedBranch's answer.
 type Resolution = apigen.Resolution
 
-// Dispatch creates the work item's agent, or finds it, and has it placed:
-// Java AgentService.dispatch.
-func (s *Service) Dispatch(ctx context.Context, r Request) (Dispatch, error) {
-	workID := trimSpace(r.WorkID)
-	if workID == "" {
-		return Dispatch{}, badRequest("A work item is required: every agent works on one (D24).")
-	}
-	branch := trimSpace(r.WrapperBranch)
-	if !branchPattern.MatchString(branch) {
-		return Dispatch{}, badRequest("Invalid wrapper branch: " + cut(r.WrapperBranch, 200))
-	}
-	if r.Harness != "" && r.Harness != apigen.AgentHarnessClaude.String() && r.Harness != apigen.AgentHarnessKimi.String() && r.Harness != apigen.AgentHarnessAgy.String() {
-		return Dispatch{}, badRequest("Unknown harness: " + cut(r.Harness, 40))
-	}
-	repo, err := s.requireRepository(ctx, r.RepositoryID)
-	if err != nil {
-		return Dispatch{}, err
-	}
-	main := defaultBranchOf(repo)
-	if branch == main {
-		return Dispatch{}, badRequest("'" + branch + "' is the repository's default branch; an agent never works on it.")
-	}
-	entityID, away, unverified := s.qualifiedID(ctx, workID, trimmed(r.EntityID))
-	if _, refused := lifecycle.AsRefusal(unverified); refused {
-		return Dispatch{}, unverified
-	}
-	work := workids.RefOf(workID, deref(entityID))
-	if s.Projects != nil && unverified == nil {
-		// An agent whose row has only the item's other id is the item's too.
-		if both, err := s.workIDs.Refs(ctx, []workids.Ref{work}); err != nil {
-			unverified = err
-		} else {
-			work = both[0]
-		}
-	}
-	stored := entityID // qits-projects' answer, or nil for the background pass (qits-4935)
-	if q := workids.Qualified(workID); away && q != "" {
-		stored = &q // which finds the agent whichever id the next dispatch has
-	}
-	if found, ok, err := s.activeOrRevived(ctx, work, branch, repo.Ref()); err != nil || ok {
-		if err != nil {
-			return Dispatch{}, err
-		}
-		return s.found(ctx, found, r)
-	}
-	if unverified != nil {
-		s.log().Warn("an agent was not created: its item's qualified id could not be checked", "work", workID, "error", unverified)
-		return Dispatch{}, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
-			Message: "qits-projects could not be asked for work item " + cut(workID, 64) + "; try again shortly."}
-	}
-	id := uuid.Must(uuid.NewV7())
-	harness := r.Harness
-	if harness == "" {
-		harness = apigen.AgentHarnessClaude.String()
-	}
-	refs, _ := json.Marshal(gitRefsFor(branch, main))
-	now := s.now()
-	a := store.AgentWorktree{}
-	s.applyFacts(&a, r.Facts, nil, nil)
-	repoProject, repoName := repo.Ref().Names()
-	_, err = s.q.InsertAgent(ctx, store.InsertAgentParams{ID: id, RepositoryID: repo.ID,
-		RepositoryProject: repoProject, RepositoryName: repoName, WorkID: &workID,
-		EntityID: entityID, TicketID: trimmed(r.TicketID), EpicID: trimmed(r.EpicID),
-		WrapperBranch: &branch, Harness: harness, PendingText: trimmed(r.Instruction), GitRefs: ptr(string(refs)),
-		EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
-		BlockedAt: a.BlockedAt, CreatedAt: now, QueuedAt: &now, CausationID: causation(ctx),
-		WorkQualifiedID: stored})
-	if err != nil {
-		found, ok, again := s.activeOrRevived(ctx, work, branch, repo.Ref())
-		if _, refused := lifecycle.AsRefusal(again); refused {
-			return Dispatch{}, again
-		}
-		if again != nil || !ok {
-			return Dispatch{}, err
-		}
-		return s.found(ctx, found, r)
-	}
-	s.log().Info("an agent was created", "agent", id, "work", workID, "branch", branch)
-	s.relayActivity(ctx, store.AgentWorktree{ID: id, WorkID: &workID}, false, causeDispatched, nil, s.now())
-	s.mintToken(ctx, id)
-	s.placeQueued(ctx)
-	s.Kick()
-	placed, err := s.require(ctx, id)
-	if err != nil {
-		return Dispatch{}, err
-	}
-	v, err := s.view(ctx, placed)
-	if err != nil {
-		return Dispatch{}, err
-	}
-	launch := apigen.AgentLaunchScheduled.String()
-	if placed.RunState == apigen.AgentRunStateQueued.String() {
-		launch = apigen.AgentLaunchQueued.String()
-	}
-	return Dispatch{Agent: v, Fresh: true, AgentLaunch: enum.Of(apigen.ParseAgentLaunch, launch), AgentIdentity: placed.CommissionedTokenSubject}, nil
-}
-
-// qualifiedID is the qualified id qits-projects gives the work item. A
-// dispatch that names another one is refused: its agent would pass as the
-// other item's. One for an item qits-projects does not know is left out, and
-// one that cannot be checked is an error, unless no agent can be missed by it: then it is away.
-func (s *Service) qualifiedID(ctx context.Context, workID string, given *string) (qualified *string, away bool, _ error) {
-	if s.Projects == nil {
-		return nil, false, nil
-	}
-	item, found, err := s.Projects.WorkItem(ctx, workID)
-	if err != nil {
-		if given == nil {
-			// The item may have an agent that only its qualified id finds: not a second one for it.
-			if missing, unread := s.q.AreWorkIDsMissing(ctx); unread == nil && !missing {
-				return nil, true, nil
-			}
-		}
-		return nil, false, err
-	}
-	if !found || item.QualifiedID == "" {
-		return nil, false, nil
-	}
-	if given != nil && !strings.EqualFold(*given, item.QualifiedID) {
-		return nil, false, badRequest("Work item " + cut(workID, 64) + " is " + item.QualifiedID + ", not " + cut(*given, 200) + ".")
-	}
-	return &item.QualifiedID, false, nil
-}
-
 func causation(ctx context.Context) *uuid.UUID { return nil }
-
-func (s *Service) requireRepository(ctx context.Context, id string) (lifecycle.Repository, error) {
-	if s.Repositories == nil || strings.TrimSpace(id) == "" {
-		return lifecycle.Repository{}, notFound("Repository not found: " + cut(id, 64))
-	}
-	r, found, err := s.Repositories.Find(ctx, id)
-	if err != nil {
-		return r, err
-	}
-	if !found {
-		return r, notFound("Repository not found: " + cut(id, 64))
-	}
-	return r, nil
-}
 
 // repositoryRef is how the rows of the repository are found: also by its project and name, for a row
 // without the UUID (qits-4935). One that is not there or cannot be looked up has the id alone.
@@ -247,142 +91,6 @@ func covers(entry, ref string) bool {
 		return strings.HasPrefix(ref, p)
 	}
 	return entry == ref
-}
-
-type foundAgent struct {
-	id      uuid.UUID
-	revived bool
-}
-
-// activeOrRevived is the work item's ACTIVE agent, or its OBSOLETE one on the
-// same branch made ACTIVE again. Both must work in repository: an ACTIVE
-// agent in another repository is refused (409), an OBSOLETE one there is
-// not revived. Java answers either: a caller bound to the repository's
-// project would reach another project's agent through its work id.
-func (s *Service) activeOrRevived(ctx context.Context, work workids.Ref, branch string, repository store.Repository) (foundAgent, bool, error) {
-	workID := cmp.Or(work.WorkID, work.QualifiedID)
-	active, err := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
-	if err == nil {
-		if !active.Repository().Is(repository) {
-			return foundAgent{}, false, otherRepository(workID)
-		}
-		return foundAgent{id: active.ID}, true, nil
-	}
-	if !isNoRows(err) {
-		return foundAgent{}, false, err
-	}
-	var revived *uuid.UUID
-	err = s.tx(ctx, func(q *store.Queries) error {
-		live, err := q.ListLiveAgentsByWork(ctx, store.ListLiveAgentsByWorkParams(work))
-		if err != nil || len(live) == 0 {
-			return err
-		}
-		a, found, err := lockAgent(ctx, q, live[0].ID)
-		if err != nil || !found || a.State != apigen.AgentStateObsolete.String() || deref(a.WrapperBranch) != branch || !a.Repository().Is(repository) {
-			return err
-		}
-		a.State = apigen.AgentStateActive.String()
-		a.ObsoleteAt, a.CleanupPromptedAt = nil, nil
-		clearConsumed(&a)
-		if isDropped(a.EntityStatus) {
-			a.EntityStatus = nil
-		}
-		revived = &a.ID
-		return update(ctx, q, a)
-	})
-	if err != nil {
-		winner, again := s.q.FindActiveAgentByWork(ctx, store.FindActiveAgentByWorkParams(work))
-		if again != nil {
-			return foundAgent{}, false, err
-		}
-		if !winner.Repository().Is(repository) {
-			return foundAgent{}, false, otherRepository(workID)
-		}
-		return foundAgent{id: winner.ID}, true, nil
-	}
-	if revived == nil {
-		return foundAgent{}, false, nil
-	}
-	s.log().Info("an agent is ACTIVE again: dispatched again after its item closed", "agent", *revived, "work", workID, "branch", branch)
-	return foundAgent{id: *revived, revived: true}, true, nil
-}
-
-func otherRepository(workID string) error {
-	return conflict(CodeOtherRepository, "Work item "+cut(workID, 200)+"'s agent works in another repository; "+
-		"a dispatch names the repository its agent works in.")
-}
-
-// found is a dispatch's answer for an agent that already works on the item.
-func (s *Service) found(ctx context.Context, f foundAgent, r Request) (Dispatch, error) {
-	instruction := trimmed(r.Instruction)
-	wasStopped := false
-	launch := apigen.AgentLaunchScheduled.String()
-	err := s.tx(ctx, func(q *store.Queries) error {
-		a, found, err := lockAgent(ctx, q, f.id)
-		if err != nil || !found {
-			return err
-		}
-		s.applyFacts(&a, r.Facts, nil, nil)
-		if b := trimSpace(r.WrapperBranch); b != "" && b == deref(a.WrapperBranch) {
-			clearConsumed(&a)
-		}
-		if isDropped(a.EntityStatus) {
-			a.EntityStatus = nil
-		}
-		switch {
-		case a.RunState == apigen.AgentRunStateStopped.String():
-			wasStopped = true
-			if instruction != nil {
-				s.appendTurn(&a, *instruction, false)
-			}
-			a.RunState = resumeState(a)
-			s.resumedAt(&a)
-		case f.revived:
-			if instruction != nil {
-				s.appendTurn(&a, *instruction, false)
-			}
-		case a.RunState == apigen.AgentRunStateRunning.String() && s.isStarted(f.id):
-			launch = apigen.AgentLaunchSkippedRunning.String()
-			return nil
-		case instruction != nil && a.PendingText == nil:
-			a.PendingText = instruction
-			a.NudgeCount = 0
-		}
-		if a.RunState == apigen.AgentRunStateQueued.String() {
-			launch = apigen.AgentLaunchQueued.String()
-		}
-		return update(ctx, q, a)
-	})
-	if err != nil {
-		return Dispatch{}, err
-	}
-	a, err := s.require(ctx, f.id)
-	if err != nil {
-		return Dispatch{}, err
-	}
-	if wasStopped {
-		s.audit(a, "dispatched", "the dispatch API", apigen.AgentRunStateStopped.String(), a.RunState)
-		if a.RunState == apigen.AgentRunStateQueued.String() {
-			s.placeQueued(ctx)
-			if a, err = s.require(ctx, f.id); err != nil {
-				return Dispatch{}, err
-			}
-			launch = apigen.AgentLaunchScheduled.String()
-			if a.RunState == apigen.AgentRunStateQueued.String() {
-				launch = apigen.AgentLaunchQueued.String()
-			}
-		}
-		s.bringUp(ctx, a)
-		s.settled(ctx, a)
-	} else if launch != apigen.AgentLaunchSkippedRunning.String() {
-		s.bringUp(ctx, a)
-	}
-	s.Kick()
-	v, err := s.view(ctx, a)
-	if err != nil {
-		return Dispatch{}, err
-	}
-	return Dispatch{Agent: v, Fresh: false, AgentLaunch: enum.Of(apigen.ParseAgentLaunch, launch), AgentIdentity: a.CommissionedTokenSubject}, nil
 }
 
 // resumeState is where a stopped agent goes back to: RUNNING in its slot,
@@ -480,7 +188,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	}
 	if a.RunState == apigen.AgentRunStateStopped.String() {
 		return Delivery{AgentID: agentID, Delivered: true, Detail: "The agent is STOPPED; this turn waits on it until a person " +
-			"prompts or restarts it, or its item is dispatched again.",
+			"prompts or restarts it.",
 			Launched: false, Resumed: false}, nil
 	}
 	if by != "" {

@@ -51,6 +51,7 @@ type AgentGoal struct {
 	Anew       bool
 	AnewSaid   *uuid.UUID
 	DueSince   *time.Time
+	Active     *string
 }
 
 type AgentPromptAttachment struct {
@@ -383,6 +384,7 @@ type Workspace struct {
 	ContainerGoneAt          *time.Time
 	ContainerOomGeneration   *int64
 	DaemonConnectedAt        *time.Time
+	RemovedByLeaderAt        *time.Time
 }
 
 type WorkspaceDirectory struct {

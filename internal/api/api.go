@@ -88,7 +88,6 @@ var Routes = []Route{
 	op(apigen.OpGetMe, readersAndSystem...),
 	op(apigen.OpReportQuota, readersAndSystem...),
 	op(apigen.OpGetAgent, readersAndSystem...),
-	op(apigen.OpCreateAgent, people...),
 	op(apigen.OpDiscardAgent, people...),
 	op(apigen.OpPromptAgent, peopleAndSystem...),
 	op(apigen.OpInterruptAgent, peopleAndSystem...),
@@ -112,8 +111,8 @@ var Routes = []Route{
 	// /adhoc/leases (qits-5350): the handler admits only the lease's holder.
 	op(apigen.OpClaimAdhocLease, holders...),
 	op(apigen.OpReportAdhocLease, holders...),
+	op(apigen.OpListRemovedAdhocLeases, holders...),
 	// AgentDispatchController: /agent-dispatches. Class: peopleAndSystem.
-	op(apigen.OpDispatchAgent, peopleAndSystem...),
 	op(apigen.OpDeliverAgentTurn, peopleAndSystem...),
 	op(apigen.OpMarkAgentDispatchBlocked, peopleAndSystem...),
 	op(apigen.OpMarkAgentDispatchEntity, peopleAndSystem...),

@@ -126,5 +126,5 @@ func (s *Service) removeWhenEmpty(ctx context.Context, rowID int64) error {
 	if err != nil || w == nil {
 		return err
 	}
-	return s.removeAdhocWorkspace(ctx, *w)
+	return s.removeAdhocWorkspace(ctx, *w, false)
 }

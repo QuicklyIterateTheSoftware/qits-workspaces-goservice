@@ -184,6 +184,19 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		row.Exact = consumes
 		return row
 	}
+	clearGoal := func(state, want string, consumes []string) contracts.GoldenRow {
+		row := call(reconcile, state, "clearAgentGoal", "", consumes,
+			func(ctx context.Context, c agents.DaemonClient, row int64, agent uuid.UUID) error {
+				if got, ended := c.ClearGoal(ctx, row, agent, "VERIFIED or later: contract-00000001-10."); got != want || ended != (want != "") {
+					return fmt.Errorf("the goal came to %q, ended %v, want %q", got, ended, want)
+				}
+				return nil
+			})
+		if want != "" {
+			row.Exact = consumes
+		}
+		return row
+	}
 	// memory is a call of the memory files' sync (qits-5408), which runs before an agent's start and on the
 	// daemon's nudge.
 	memory := func(state, op string, consumes []string, do func(ctx context.Context, v projectmemory.Volume) error) contracts.GoldenRow {
@@ -337,6 +350,8 @@ func daemonPact(t *testing.T) contracts.ConsumerPact {
 		yield(contracts.OnOperation("stopAgent")),
 		yield(contracts.OnOperation("restartAgent")),
 		// A new conversation: the old session ends at rest alone, and the start begins an empty one (qits-5513).
+		clearGoal(agentRunning, "CLEARED", []string{"state"}),
+		clearGoal(signedIn, "", unknown),
 		yieldIdle(agentAtRest, ""),
 		yieldIdle(agentInATurn, "WORKING"),
 		yieldIdle(backgroundShell, "BACKGROUND_WORK"),

@@ -49,7 +49,19 @@ where id = @id
 returning *;
 
 -- name: DeleteEndedAdhocLeases :execrows
--- One that a workspace still names stays: its end is not applied yet.
+-- One that a workspace still names stays: its end is not applied yet. So does a claimed one of a workspace that
+-- its leader may still remove, or has removed: ListRemovedAdhocLeases needs it, however late the machine asks.
 delete from adhoc_lease l
 where state = 'ENDED' and ended_at < @before::timestamptz
-  and not exists (select 1 from workspace w where w.lease_id = l.id);
+  and not exists (select 1 from workspace w where w.lease_id = l.id)
+  and not (claimant is not null and exists (
+    select 1 from workspace w where w.id = l.workspace_id and (w.status = 'ACTIVE' or w.removed_by_leader_at is not null)));
+
+-- name: ListRemovedAdhocLeases :many
+-- Those of the leases whose workspace its leader removed. Only for the leader, and for the installation that claimed
+-- the lease. Not when another installation had the workspace too: each may have files that the other never had.
+select l.id, w.workspace_id from adhoc_lease l join workspace w on w.id = l.workspace_id
+where l.id = any(@ids::uuid[]) and l.holder = @holder and l.claimant = @claimant::text
+  and w.adhoc and w.leader = @holder and w.status <> 'ACTIVE' and w.removed_by_leader_at is not null
+  and not exists (select 1 from adhoc_lease o where o.workspace_id = l.workspace_id and o.claimant <> l.claimant)
+order by l.id;

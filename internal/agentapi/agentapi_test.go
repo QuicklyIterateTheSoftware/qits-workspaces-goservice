@@ -325,7 +325,7 @@ func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader str
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	return f.end(ctx, id, apigen.WorkspaceStatusActive.String())
 }
-func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, _ string) error {
+func (f *fakeLife) DiscardAdhoc(ctx context.Context, id int64, _ string, _ bool) error {
 	return f.end(ctx, id, apigen.WorkspaceStatusAbandoned.String())
 }
 func (f *fakeLife) end(ctx context.Context, id int64, status string) error {

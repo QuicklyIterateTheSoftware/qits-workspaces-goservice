@@ -107,13 +107,14 @@ func (s *Service) StopAdhoc(ctx context.Context, id int64, by string) error {
 	return s.stop(ctx, row, by)
 }
 
-// DiscardAdhoc abandons an ad-hoc workspace. Nothing on the leader's machine is touched.
-func (s *Service) DiscardAdhoc(ctx context.Context, id int64, result string) error {
+// DiscardAdhoc abandons an ad-hoc workspace. byLeader says that its leader removed it: only then does their
+// machine delete its files (RemovedAdhocLeases). For any other end it is false.
+func (s *Service) DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error {
 	row, err := s.requireAdhoc(ctx, id)
 	if err != nil {
 		return err
 	}
-	return s.discard(ctx, row, result)
+	return s.discard(ctx, row, result, byLeader)
 }
 
 func onHost(row store.Workspace) string {

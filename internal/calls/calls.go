@@ -165,7 +165,7 @@ func Member[T any](b Bodies, raw json.RawMessage, in, name string) (*T, error) {
 // bodyNames are the names callers know the bodies by, from the message of a
 // member of another type.
 var bodyNames = map[string]string{
-	"CreateAgentRequest": "agentapi.createRequest", "DispatchAgentRequest": "agentapi.dispatchRequest",
+
 	"CreateAdhocAgentRequest": "agentapi.adhocCreateRequest", "AddAttachmentRequest": "sessionapi.imageBody",
 	"ProjectAgents": "agents.ProjectAgents", "ProjectAgent": "agents.ProjectAgent", "ProjectAgentToken": "agents.ProjectAgentToken",
 	// These had no name.

@@ -59,3 +59,10 @@ resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_event
 # sessions into (/data/workspaces/transcripts). Not the Java service's volume: nothing of the
 # Java service's storage is reused (owner ruling 2026-12-04).
 volumes: private:data:/data
+
+# Supersedes 2026.1226.135111, V0035, 2026.1226.142128 (qits-5391), and 2026.1227.113935.
+# Before going below 2026.1227.165642 (qwogs-rr-378, epic/qits-5404-lease), end running workspaces of
+# nodes and public; before going below 2026.1227.162111 (qits-5421), end all workers and disable
+# QITS_WORKSPACES_WORKERS_ENABLED.
+rollback_floor: 2026.1227.161351
+rollback_floor_reason: V0045 (qits-5404) dropped the old project ids; older versions still look for them and the data cannot be brought back

@@ -114,8 +114,8 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -134,8 +134,13 @@ type AgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -198,8 +203,8 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -218,8 +223,13 @@ type AdhocAgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -387,6 +397,26 @@ type ClaimedLeaseSpec struct {
 	Env    map[string]string       `json:"env,omitempty"`
 	User   string                  `json:"user,omitempty"`
 	Limits *ClaimedLeaseSpecLimits `json:"limits,omitempty"`
+}
+
+// RemovedAdhocLease is the document's schema.
+type RemovedAdhocLease struct {
+	LeaseID string `json:"leaseId"`
+	// The label of the workspace that was removed, such as ws-18.
+	WorkspaceID string `json:"workspaceId"`
+}
+
+// RemovedAdhocLeases is the document's schema.
+type RemovedAdhocLeases struct {
+	Removed []RemovedAdhocLease `json:"removed"`
+}
+
+// RemovedAdhocLeasesRequest is the document's schema.
+type RemovedAdhocLeasesRequest struct {
+	// The claimant of the claims.
+	Claimant string `json:"claimant"`
+	// At most 100. One that is no lease's id is left out of the answer.
+	LeaseIds []string `json:"leaseIds"`
 }
 
 // ReportAdhocLeaseRequest is the document's schema.
@@ -939,49 +969,6 @@ func (e *AgentKind) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// AgentLaunch is the document's schema.
-type AgentLaunch struct{ isAgentLaunch string }
-
-// The values of AgentLaunch. There are no others: the zero AgentLaunch is no value, and is not written.
-var (
-	AgentLaunchScheduled      = AgentLaunch{"SCHEDULED"}
-	AgentLaunchSkippedRunning = AgentLaunch{"SKIPPED_RUNNING"}
-	AgentLaunchQueued         = AgentLaunch{"QUEUED"}
-)
-
-// ParseAgentLaunch is the AgentLaunch that s names, or an *apicall.EnumError.
-func ParseAgentLaunch(s string) (AgentLaunch, error) {
-	switch s {
-	case "SCHEDULED":
-		return AgentLaunchScheduled, nil
-	case "SKIPPED_RUNNING":
-		return AgentLaunchSkippedRunning, nil
-	case "QUEUED":
-		return AgentLaunchQueued, nil
-	}
-	return AgentLaunch{}, &apicall.EnumError{Enum: "AgentLaunch", Value: s}
-}
-
-// String is the value as the document writes it, "" for the zero AgentLaunch.
-func (e AgentLaunch) String() string { return e.isAgentLaunch }
-
-// IsZero reports whether e is no value.
-func (e AgentLaunch) IsZero() bool { return e == AgentLaunch{} }
-
-// MarshalText refuses the zero AgentLaunch.
-func (e AgentLaunch) MarshalText() ([]byte, error) {
-	if e.IsZero() {
-		return nil, &apicall.EnumError{Enum: "AgentLaunch"}
-	}
-	return []byte(e.isAgentLaunch), nil
-}
-
-// UnmarshalText refuses a value the document lacks.
-func (e *AgentLaunch) UnmarshalText(text []byte) (err error) {
-	*e, err = ParseAgentLaunch(string(text))
-	return err
-}
-
 // AgentPhase is the document's schema.
 type AgentPhase struct{ isAgentPhase string }
 
@@ -1346,28 +1333,6 @@ type CleanupBranchRequest struct {
 	Result string `json:"result,omitempty"`
 }
 
-// CreateAgentRequest is the document's schema.
-type CreateAgentRequest struct {
-	// The slug of the repository's project. `repositoryName` needs it, as names are unique only
-	// within a project.
-	ProjectSlug string `json:"projectSlug,omitempty"`
-	// The repository: its name in the project `projectSlug`. Either this or `repositoryId` must
-	// be given.
-	RepositoryName string `json:"repositoryName,omitempty"`
-	// The repository: its technical id, or its name where only one project has it. Give
-	// `projectSlug` and `repositoryName` instead; where this is given too, it decides.
-	RepositoryID string `json:"repositoryId,omitempty"`
-	// The work item: its qualified id (qits-123).
-	WorkID string `json:"workId"`
-	// The item's qualified id; it may be left out. Another item's is HTTP 400.
-	EntityID      *string         `json:"entityId"`
-	Kind          string          `json:"kind,omitempty"`
-	WrapperBranch string          `json:"wrapperBranch,omitempty"`
-	Admin         *bool           `json:"admin,omitempty"`
-	Harness       json.RawMessage `json:"harness,omitempty"`
-	Instruction   *string         `json:"instruction"`
-}
-
 // CreateProjectAgentWaitRequest is the document's schema.
 type CreateProjectAgentWaitRequest = json.RawMessage
 
@@ -1400,42 +1365,6 @@ type DiscardAgentRequest struct {
 // DiscardWorkspaceRequest is the document's schema.
 type DiscardWorkspaceRequest struct {
 	Result string `json:"result,omitempty"`
-}
-
-// Dispatch is the document's schema.
-type Dispatch struct {
-	Agent         AgentDto    `json:"agent"`
-	Fresh         bool        `json:"fresh"`
-	AgentLaunch   AgentLaunch `json:"agentLaunch"`
-	AgentIdentity *string     `json:"agentIdentity"`
-}
-
-// DispatchAgentRequest is the document's schema.
-type DispatchAgentRequest struct {
-	// The slug of the repository's project. `repositoryName` needs it, as names are unique only
-	// within a project.
-	ProjectSlug string `json:"projectSlug,omitempty"`
-	// The repository: its name in the project `projectSlug`. Either this or `repositoryId` must
-	// be given.
-	RepositoryName string `json:"repositoryName,omitempty"`
-	// The repository: its technical id, or its name where only one project has it. Give
-	// `projectSlug` and `repositoryName` instead; where this is given too, it decides.
-	RepositoryID  string `json:"repositoryId,omitempty"`
-	WrapperBranch string `json:"wrapperBranch"`
-	// The work item: its qualified id (qits-123).
-	WorkID string `json:"workId"`
-	// The item's qualified id; it may be left out. Another item's is HTTP 400.
-	EntityID      *string `json:"entityId"`
-	EntityTitle   *string `json:"entityTitle"`
-	EntityStatus  *string `json:"entityStatus"`
-	EntityBlocked *bool   `json:"entityBlocked,omitempty"`
-	// The ticket: its qualified id (qits-123).
-	TicketID *string `json:"ticketId"`
-	// The epic: its qualified id (qits-123).
-	EpicID      *string         `json:"epicId"`
-	Admin       *bool           `json:"admin,omitempty"`
-	Harness     json.RawMessage `json:"harness,omitempty"`
-	Instruction *string         `json:"instruction"`
 }
 
 // EntityMark is the document's schema.
@@ -1905,8 +1834,8 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -1925,8 +1854,13 @@ type RenewedToken struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -2906,6 +2840,10 @@ type ReportedLimit struct {
 	UsedPercent float64 `json:"usedPercent"`
 	// Null when the harness does not say it, as of a limit that nobody uses.
 	ResetsAt *time.Time `json:"resetsAt"`
+	// How long before this report the session first saw this value: an idle session repeats an
+	// old one. It is an age, so that the clocks of two nodes need not agree. The value that was
+	// seen last counts, also a lower one. Without it the higher value counts within one window.
+	AgeSeconds *float64 `json:"ageSeconds"`
 }
 
 // Quotas is the document's schema.
@@ -2926,7 +2864,9 @@ type ProviderQuota struct {
 	// reportedAt where that is null, nothing is known to be used.
 	UsedPercent float64    `json:"usedPercent"`
 	ResetsAt    *time.Time `json:"resetsAt"`
-	ReportedAt  time.Time  `json:"reportedAt"`
+	// When a session first saw the value, or when it was reported where the report did not say
+	// that.
+	ReportedAt time.Time `json:"reportedAt"`
 }
 
 // HarnessQuotaGroup is the document's schema.
@@ -3322,6 +3262,57 @@ func ReplaceAdhocAgent401() ReplaceAdhocAgentAnswer {
 	return ReplaceAdhocAgentAnswer{apicall.Empty(401)}
 }
 
+// OpListRemovedAdhocLeases is the operation listRemovedAdhocLeases.
+var OpListRemovedAdhocLeases = apicall.Operation{ID: "listRemovedAdhocLeases", Pattern: "POST /workspaces/api/adhoc/leases/removed"}
+
+// ListRemovedAdhocLeasesCall is a call of listRemovedAdhocLeases.
+type ListRemovedAdhocLeasesCall struct{ isListRemovedAdhocLeasesCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c ListRemovedAdhocLeasesCall) Body(limit int64) (RemovedAdhocLeasesRequest, error) {
+	return apicall.Body[RemovedAdhocLeasesRequest](c.isListRemovedAdhocLeasesCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ListRemovedAdhocLeasesCall) ContentType() string {
+	return c.isListRemovedAdhocLeasesCall.ContentType()
+}
+
+// ListRemovedAdhocLeasesAnswer is an answer of listRemovedAdhocLeases. Only the functions below make one.
+type ListRemovedAdhocLeasesAnswer struct{ isListRemovedAdhocLeasesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListRemovedAdhocLeasesAnswer) With(name, value string) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{a.isListRemovedAdhocLeasesAnswer.With(name, value)}
+}
+
+// ListRemovedAdhocLeases200 answers 200. The leases whose workspace was removed by its
+// leader.
+func ListRemovedAdhocLeases200(body RemovedAdhocLeases) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(200, body)}
+}
+
+// ListRemovedAdhocLeases400 answers 400. No claimant, or too many leases.
+func ListRemovedAdhocLeases400(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(400, body)}
+}
+
+// ListRemovedAdhocLeases403 answers 403. ADHOC_PERSON_ONLY: the caller is not a person with
+// their own CLI sign-in.
+func ListRemovedAdhocLeases403(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(403, body)}
+}
+
+// ListRemovedAdhocLeases413 answers 413. The request body is too large.
+func ListRemovedAdhocLeases413(body APIError) ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.JSON(413, body)}
+}
+
+// ListRemovedAdhocLeases401 answers 401. Not Authorized
+func ListRemovedAdhocLeases401() ListRemovedAdhocLeasesAnswer {
+	return ListRemovedAdhocLeasesAnswer{apicall.Empty(401)}
+}
+
 // OpClaimAdhocLease is the operation claimAdhocLease.
 var OpClaimAdhocLease = apicall.Operation{ID: "claimAdhocLease", Pattern: "POST /workspaces/api/adhoc/leases/{leaseId}/claim"}
 
@@ -3460,75 +3451,6 @@ func ReportAdhocLease413(body APIError) ReportAdhocLeaseAnswer {
 // ReportAdhocLease401 answers 401. Not Authorized
 func ReportAdhocLease401() ReportAdhocLeaseAnswer { return ReportAdhocLeaseAnswer{apicall.Empty(401)} }
 
-// OpDispatchAgent is the operation dispatchAgent.
-var OpDispatchAgent = apicall.Operation{ID: "dispatchAgent", Pattern: "POST /workspaces/api/agent-dispatches"}
-
-// DispatchAgentCall is a call of dispatchAgent.
-type DispatchAgentCall struct{ isDispatchAgentCall apicall.Call }
-
-// Body is the call's body, of at most limit bytes.
-func (c DispatchAgentCall) Body(limit int64) (DispatchAgentRequest, error) {
-	return apicall.Body[DispatchAgentRequest](c.isDispatchAgentCall, limit)
-}
-
-// ContentType is the header of that name.
-func (c DispatchAgentCall) ContentType() string { return c.isDispatchAgentCall.ContentType() }
-
-// DispatchAgentAnswer is an answer of dispatchAgent. Only the functions below make one.
-type DispatchAgentAnswer struct{ isDispatchAgentAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a DispatchAgentAnswer) With(name, value string) DispatchAgentAnswer {
-	return DispatchAgentAnswer{a.isDispatchAgentAnswer.With(name, value)}
-}
-
-// DispatchAgent200 answers 200. Dispatched. `fresh:false` means the work item already had an
-// ACTIVE agent and it was answered — a re-press, not an error. `agentLaunch` is SCHEDULED
-// (the agent has a workspace and starts, or hears the instruction, once its daemon answers),
-// SKIPPED_RUNNING (it was already running; the instruction was not sent) or QUEUED (no
-// workspace slot is free; `agent.workspaceRowId` is null until one is). `agentIdentity` is
-// the subject of the agent's own credential; null while it holds none.
-func DispatchAgent200(body Dispatch) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(200, body)}
-}
-
-// DispatchAgent400 answers 400. A blank repository, wrapper branch or work item, a branch git
-// will not take, or `admin: true` (admin agents come only from `POST
-// /workspaces/api/agents`).
-func DispatchAgent400(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(400, body)}
-}
-
-// DispatchAgent404 answers 404. No such repository. Nothing was created.
-func DispatchAgent404(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(404, body)}
-}
-
-// DispatchAgent403 answers 403. A `qits:desk` or `qits:desk-admin` caller, not the platform's
-// delivery desk, whose token's `project` claim is not the repository's project. Nothing was
-// created.
-func DispatchAgent403(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(403, body)}
-}
-
-// DispatchAgent401 answers 401. Not Authorized
-func DispatchAgent401() DispatchAgentAnswer { return DispatchAgentAnswer{apicall.Empty(401)} }
-
-// DispatchAgent409 answers 409. It cannot be done now, or the name names several
-func DispatchAgent409(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(409, body)}
-}
-
-// DispatchAgent413 answers 413. The body is too large
-func DispatchAgent413(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(413, body)}
-}
-
-// DispatchAgent503 answers 503. A service this one needs is not there
-func DispatchAgent503(body APIError) DispatchAgentAnswer {
-	return DispatchAgentAnswer{apicall.JSON(503, body)}
-}
-
 // OpMarkAgentDispatchBlocked is the operation markAgentDispatchBlocked.
 var OpMarkAgentDispatchBlocked = apicall.Operation{ID: "markAgentDispatchBlocked", Pattern: "POST /workspaces/api/agent-dispatches/blocked"}
 
@@ -3619,8 +3541,8 @@ func (a DeliverAgentTurnAnswer) With(name, value string) DeliverAgentTurnAnswer 
 // `delivered` (queued for the running agent: said once it is not busy, or after the launch
 // window) or `launched` (its first turn once it starts, or a turn that starts its stopped
 // workspace again). A STOPPED agent is not started by this door (qits-1970): the turn waits
-// on it until a person prompts or restarts it or the item is dispatched again (qits-1973),
-// answered `delivered` and neither `launched` nor `resumed`.
+// on it until a person prompts or restarts it (qits-1973), answered `delivered` and neither
+// `launched` nor `resumed`.
 func DeliverAgentTurn200(body Delivery) DeliverAgentTurnAnswer {
 	return DeliverAgentTurnAnswer{apicall.JSON(200, body)}
 }
@@ -3837,69 +3759,6 @@ func ListAgents404(body APIError) ListAgentsAnswer { return ListAgentsAnswer{api
 
 // ListAgents503 answers 503. A service this one needs is not there
 func ListAgents503(body APIError) ListAgentsAnswer { return ListAgentsAnswer{apicall.JSON(503, body)} }
-
-// OpCreateAgent is the operation createAgent.
-var OpCreateAgent = apicall.Operation{ID: "createAgent", Pattern: "POST /workspaces/api/agents"}
-
-// CreateAgentCall is a call of createAgent.
-type CreateAgentCall struct{ isCreateAgentCall apicall.Call }
-
-// Body is the call's body, of at most limit bytes.
-func (c CreateAgentCall) Body(limit int64) (CreateAgentRequest, error) {
-	return apicall.Body[CreateAgentRequest](c.isCreateAgentCall, limit)
-}
-
-// ContentType is the header of that name.
-func (c CreateAgentCall) ContentType() string { return c.isCreateAgentCall.ContentType() }
-
-// CreateAgentAnswer is an answer of createAgent. Only the functions below make one.
-type CreateAgentAnswer struct{ isCreateAgentAnswer apicall.Answer }
-
-// With is a with the header name set to value.
-func (a CreateAgentAnswer) With(name, value string) CreateAgentAnswer {
-	return CreateAgentAnswer{a.isCreateAgentAnswer.With(name, value)}
-}
-
-// CreateAgent200 answers 200. The agent: created, or the item's ACTIVE agent (`fresh:false`).
-// Same answer as the dispatch door.
-func CreateAgent200(body Dispatch) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(200, body)}
-}
-
-// CreateAgent400 answers 400. No work item, or a wrapper branch git will not take.
-func CreateAgent400(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(400, body)}
-}
-
-// CreateAgent404 answers 404. No such repository.
-func CreateAgent404(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(404, body)}
-}
-
-// CreateAgent403 answers 403. A `qits:desk` or `qits:desk-admin` caller asking for an ADMIN
-// agent, or whose token's `project` claim is not the repository's project. Nothing was
-// created.
-func CreateAgent403(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(403, body)}
-}
-
-// CreateAgent401 answers 401. Not Authorized
-func CreateAgent401() CreateAgentAnswer { return CreateAgentAnswer{apicall.Empty(401)} }
-
-// CreateAgent409 answers 409. It cannot be done now, or the name names several
-func CreateAgent409(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(409, body)}
-}
-
-// CreateAgent413 answers 413. The body is too large
-func CreateAgent413(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(413, body)}
-}
-
-// CreateAgent503 answers 503. A service this one needs is not there
-func CreateAgent503(body APIError) CreateAgentAnswer {
-	return CreateAgentAnswer{apicall.JSON(503, body)}
-}
 
 // OpGetMe is the operation getMe.
 var OpGetMe = apicall.Operation{ID: "getMe", Pattern: "GET /workspaces/api/agents/me"}
@@ -7412,6 +7271,9 @@ type AdhocControllerEndpoints interface {
 	// ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 	// Replace an ad-hoc agent's container
 	ReplaceAdhocAgent(ctx context.Context, call ReplaceAdhocAgentCall) (ReplaceAdhocAgentAnswer, error)
+	// ListRemovedAdhocLeases answers POST /workspaces/api/adhoc/leases/removed.
+	// Which of these leases are of ad-hoc workspaces that their leader removed
+	ListRemovedAdhocLeases(ctx context.Context, call ListRemovedAdhocLeasesCall) (ListRemovedAdhocLeasesAnswer, error)
 	// ClaimAdhocLease answers POST /workspaces/api/adhoc/leases/{leaseId}/claim.
 	// Claim an ad-hoc workspace's lease and get its spec
 	ClaimAdhocLease(ctx context.Context, call ClaimAdhocLeaseCall) (ClaimAdhocLeaseAnswer, error)
@@ -7451,6 +7313,10 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 		a, err := h.ReplaceAdhocAgent(ctx, ReplaceAdhocAgentCall{c})
 		return a.isReplaceAdhocAgentAnswer, err
 	}, options...)))
+	mux.Handle(OpListRemovedAdhocLeases.Pattern, gate(OpListRemovedAdhocLeases, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListRemovedAdhocLeases(ctx, ListRemovedAdhocLeasesCall{c})
+		return a.isListRemovedAdhocLeasesAnswer, err
+	}, options...)))
 	mux.Handle(OpClaimAdhocLease.Pattern, gate(OpClaimAdhocLease, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ClaimAdhocLease(ctx, ClaimAdhocLeaseCall{c})
 		return a.isClaimAdhocLeaseAnswer, err
@@ -7463,9 +7329,6 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 
 // AgentDispatchControllerEndpoints are the operations of the tag Agent Dispatch Controller.
 type AgentDispatchControllerEndpoints interface {
-	// DispatchAgent answers POST /workspaces/api/agent-dispatches.
-	// Dispatch
-	DispatchAgent(ctx context.Context, call DispatchAgentCall) (DispatchAgentAnswer, error)
 	// MarkAgentDispatchBlocked answers POST /workspaces/api/agent-dispatches/blocked.
 	// Blocked
 	MarkAgentDispatchBlocked(ctx context.Context, call MarkAgentDispatchBlockedCall) (MarkAgentDispatchBlockedAnswer, error)
@@ -7483,10 +7346,6 @@ type AgentDispatchControllerEndpoints interface {
 // RegisterAgentDispatchController registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterAgentDispatchController(mux apicall.Mux, h AgentDispatchControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
-	mux.Handle(OpDispatchAgent.Pattern, gate(OpDispatchAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.DispatchAgent(ctx, DispatchAgentCall{c})
-		return a.isDispatchAgentAnswer, err
-	}, options...)))
 	mux.Handle(OpMarkAgentDispatchBlocked.Pattern, gate(OpMarkAgentDispatchBlocked, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.MarkAgentDispatchBlocked(ctx, MarkAgentDispatchBlockedCall{c})
 		return a.isMarkAgentDispatchBlockedAnswer, err
@@ -7510,9 +7369,6 @@ type AgentControllerEndpoints interface {
 	// ListAgents answers GET /workspaces/api/agents.
 	// Agents, newest first, each filter optional
 	ListAgents(ctx context.Context, call ListAgentsCall) (ListAgentsAnswer, error)
-	// CreateAgent answers POST /workspaces/api/agents.
-	// Create
-	CreateAgent(ctx context.Context, call CreateAgentCall) (CreateAgentAnswer, error)
 	// GetMe answers GET /workspaces/api/agents/me.
 	// Look up the calling agent by its token subject
 	GetMe(ctx context.Context, call GetMeCall) (GetMeAnswer, error)
@@ -7560,10 +7416,6 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpListAgents.Pattern, gate(OpListAgents, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListAgents(ctx, ListAgentsCall{c})
 		return a.isListAgentsAnswer, err
-	}, options...)))
-	mux.Handle(OpCreateAgent.Pattern, gate(OpCreateAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
-		a, err := h.CreateAgent(ctx, CreateAgentCall{c})
-		return a.isCreateAgentAnswer, err
 	}, options...)))
 	mux.Handle(OpGetMe.Pattern, gate(OpGetMe, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetMe(ctx, GetMeCall{c})

@@ -91,11 +91,11 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	one, two, three := workItem("201", "READY"), workItem("202", "READY"), workItem("203", "READY")
 	e.holds(a, one)
 	e.assigned(one, nil, &a)
-	e.namesTold("qits-201 Item 201")
+	e.namesTold("0/1 qits-201 Item 201")
 	e.holds(a, one, two, three)
 	e.assigned(two, nil, &a)
 	e.assigned(three, nil, &a)
-	e.namesTold("qits-201 Item 201", "fox 0/3") // the same name is not told twice
+	e.namesTold("0/1 qits-201 Item 201", "0/3 fox") // the same name is not told twice
 
 	one.Status = "VERIFIED" // the claim stays open
 	e.holds(a, one, two, three)
@@ -105,11 +105,19 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	e.transitioned(two, "VERIFIED")
 	three.Status = "DROPPED"
 	e.holds(a, one, two, three)
-	e.transitioned(three, "READY") // none left: the name stays
-	want := []string{"qits-201 Item 201", "fox 0/3", "fox 1/3", "qits-203 Item 203"}
+	e.transitioned(three, "READY") // none left: its name stays
+	want := []string{"0/1 qits-201 Item 201", "0/3 fox", "1/3 fox", "2/3 qits-203 Item 203", "3/3 qits-203 Item 203"}
 	e.namesTold(want...)
-	if got := e.row(a.AgentID).SessionName; got == nil || *got != "qits-203 Item 203" {
+	if got := e.row(a.AgentID).SessionName; got == nil || *got != "3/3 qits-203 Item 203" {
 		t.Fatalf("kept %v", got)
+	}
+	id, listed := uuid.MustParse(a.AgentID), []agents.Agent(nil)
+	got, err := e.svc.Get(context.Background(), id)
+	if err == nil {
+		listed, err = e.svc.List(context.Background(), nil, nil, nil, "")
+	}
+	if err != nil || got.SessionName != "3/3 qits-203 Item 203" || len(listed) != 1 || listed[0].SessionName != got.SessionName {
+		t.Fatalf("answered %q %+v %v", got.SessionName, listed, err)
 	}
 
 	// Reopened, its claim released before; then taken away.
@@ -119,7 +127,7 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	e.transitioned(two, "DONE")
 	e.holds(a, one, three)
 	e.assigned(two, &a, nil)
-	want = append(want, "fox 1/3", "qits-201 Item 201")
+	want = append(want, "1/3 fox", "1/2 qits-201 Item 201")
 	e.namesTold(want...)
 	if n := len(e.daemon.starts()); n != 1 {
 		t.Fatalf("%d starts", n)
@@ -151,7 +159,7 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	e.holds(a, one)
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
-	e.namesTold("qits-201 Item 201")
+	e.namesTold("0/1 qits-201 Item 201")
 	e.workFails(errors.New("away"))
 	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
 		t.Fatal(err)
@@ -160,11 +168,11 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	e.claimed(a.Workspace.ID)
 	e.pass()
 	starts := e.daemon.starts()
-	if len(starts) != 2 || starts[1].body["sessionName"] != "qits-201 Renamed" {
+	if len(starts) != 2 || starts[1].body["sessionName"] != "0/1 qits-201 Renamed" {
 		t.Fatalf("starts %+v", starts)
 	}
 	e.pass()
-	e.namesTold("qits-201 Item 201")
+	e.namesTold("0/1 qits-201 Item 201")
 }
 
 func TestAFailedReadIsMadeGood(t *testing.T) {
@@ -183,7 +191,7 @@ func TestAFailedReadIsMadeGood(t *testing.T) {
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
 	e.pass()
-	e.namesTold("qits-201 Item 201")
+	e.namesTold("0/1 qits-201 Item 201")
 }
 
 func TestADaemonIsToldAgainOnlyWhenItMust(t *testing.T) {
@@ -225,7 +233,7 @@ func TestADaemonIsToldAgainOnlyWhenItMust(t *testing.T) {
 	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || row.StartRefusal != nil {
 		t.Fatalf("row %+v", row)
 	}
-	says(answer(200, `{"name":"qits-201 Item 201"}`), nil)
+	says(answer(200, `{"name":"0/1 qits-201 Item 201"}`), nil)
 	passes("nothing new", 2, 0)
 	before := told()
 	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: a.Workspace.ID})

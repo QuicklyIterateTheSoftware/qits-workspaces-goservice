@@ -126,10 +126,11 @@ func TestRoles(t *testing.T) {
 			"uploadAgentImage qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			"uploadAgentImage qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			// A person holds an ad-hoc lease; a token with the agent role alone is an agent's.
-			"claimAdhocLease qits:agent":    "only the lease's holder claims it, with their own sign-in",
-			"reportAdhocLease qits:agent":   "only the lease's holder reports on it, with their own sign-in",
-			"sweepBranches qits:desk":       "the desk may only rehearse the sweep, and the recorded one deletes",
-			"sweepBranches qits:desk-admin": "the desk may only rehearse the sweep, and the recorded one deletes",
+			"claimAdhocLease qits:agent":        "only the lease's holder claims it, with their own sign-in",
+			"reportAdhocLease qits:agent":       "only the lease's holder reports on it, with their own sign-in",
+			"listRemovedAdhocLeases qits:agent": "only the leader's CLI hears of the workspaces they removed",
+			"sweepBranches qits:desk":           "the desk may only rehearse the sweep, and the recorded one deletes",
+			"sweepBranches qits:desk-admin":     "the desk may only rehearse the sweep, and the recorded one deletes",
 			// The workers are the whole platform's (qits-5421).
 			"createWorker qits:desk-admin": "only the platform's delivery desk creates one, not the desk of another project",
 			"endWorker qits:desk-admin":    "only the platform's delivery desk ends one, not the desk of another project",
@@ -407,7 +408,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				_, err := c.Commission(ctx, 7, "", "qits/qits-qits/ws-7")
 				return err
 			}),
-		withoutProject(t, "dispatchAgent", "(an agent's, no project)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
+		withoutProject(t, "renewAgentToken", "(an agent's, no project)", "workspace", "agent-"+agentActive, map[string]any{"agent": agentActive, "agent_id": agentActive},
 			func(ctx context.Context, c *lifecycle.TokenClient) error {
 				_, err := c.CommissionAgent(ctx, agentActive, "", nil, false, "")
 				return err
@@ -448,7 +449,7 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}),
 		contracts.GoldenRow{
-			Trigger: contracts.OnOperation("dispatchAgent"), State: "an agent's token whose stated Git refs are refused",
+			Trigger: contracts.OnOperation("renewAgentToken"), State: "an agent's token whose stated Git refs are refused",
 			OperationID: "commissionToken", Variant: "(refs refused)", Client: "internal/lifecycle.TokenClient.commissionOnce",
 			RequestHeaders: basic, Body: agentCommission(t, "refs/tags/contract"), BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -499,11 +500,11 @@ func tokensPact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
-// agentMinted is the agent token a dispatch mints (qits-3344): its branch's
+// agentMinted is the token of an agent of one item, as its renewal mints it (qits-3344): its branch's
 // refs, or none.
 func agentMinted(t *testing.T, variant, state string, refs ...string) contracts.GoldenRow {
 	return contracts.GoldenRow{
-		Trigger: contracts.OnOperation("dispatchAgent"), State: state, OperationID: "commissionToken", Variant: variant,
+		Trigger: contracts.OnOperation("renewAgentToken"), State: state, OperationID: "commissionToken", Variant: variant,
 		Client: "internal/lifecycle.TokenClient.commissionOnce", RequestHeaders: map[string]string{"Authorization": "{authorization}"},
 		Body: agentCommission(t, refs...), BodyType: "application/json",
 		Consumes: []string{"tokenId", "token", "subject"},

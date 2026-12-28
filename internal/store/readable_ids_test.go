@@ -34,13 +34,15 @@ func migrationsUntil(t *testing.T, name string) fs.FS {
 	return out
 }
 
-// quotaColumns puts V0046 before the migrations that a test is about: the queries of this version read its columns.
-func quotaColumns(t *testing.T, pool *db.Pool) {
+// laterColumns puts V0046 and V0048 before the migrations that a test is about: the queries of this version read its columns.
+func laterColumns(t *testing.T, pool *db.Pool) {
 	t.Helper()
-	raw, err := fs.ReadFile(migrations.FS, "V0046__provider_quota.sql")
-	must(t, "read", err)
-	_, err = pool.Exec(context.Background(), string(raw))
-	must(t, "V0046", err)
+	for _, file := range []string{"V0046__provider_quota.sql", "V0048__adhoc_removal.sql"} {
+		raw, err := fs.ReadFile(migrations.FS, file)
+		must(t, "read", err)
+		_, err = pool.Exec(context.Background(), string(raw))
+		must(t, file, err)
+	}
 }
 
 // The readable ids come to a database with rows without touching one of them, the version before may go
@@ -96,7 +98,7 @@ func TestTheReadableIDsMigrateADatabaseInUse(t *testing.T) {
 	}
 
 	old(uuid.New(), "w2")
-	quotaColumns(t, pool)
+	laterColumns(t, pool)
 	q := store.New(pool)
 	a, err := q.GetAgent(ctx, agent)
 	must(t, "get", err)

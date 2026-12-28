@@ -33,6 +33,9 @@ type harness struct {
 	seen  map[string]bool
 	typed []string
 	asked []call
+	// clear is what it answers when it is to clear a goal, "" for a daemon that cannot; cleared are those goals.
+	clear   string
+	cleared []string
 }
 
 func (h *harness) answer(c call) (*daemonhostAnswer, error) {
@@ -44,6 +47,13 @@ func (h *harness) answer(c call) (*daemonhostAnswer, error) {
 			state = `,"instructionState":"HELD"`
 		}
 		return answer(200, `{"commandId":"cmd-1","sessionId":"session-1","launched":false`+state+`}`), nil
+	}
+	if strings.HasSuffix(c.path, "/"+daemonhost.VerbClearGoal) {
+		h.cleared = append(h.cleared, fmt.Sprint(c.body["text"]))
+		if h.clear == "" {
+			return answer(404, `{"message":"No such endpoint"}`), nil
+		}
+		return answer(200, `{"state":"`+h.clear+`"}`), nil
 	}
 	if !strings.HasSuffix(c.path, "/"+daemonhost.VerbTurn) {
 		return nil, nil

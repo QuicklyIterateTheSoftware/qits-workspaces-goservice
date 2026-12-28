@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,63 +15,71 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
-// The goal (qits-5415): an agent that holds items is told, in one text, which of them wait for their next
-// phase, and to start a fresh subagent for each. An event about one of its items makes the goal due. It is
-// built only when it can be typed at once: the agent is idle and has heard everything else, since a harness
-// knows a command only at the start of a message, and Antigravity joins what waits for the end of a turn.
+// The goal (qits-5415, qits-5771): an agent that holds items is told, in one text, which status each of them is to
+// reach next. It gets one only after it has sat idle for a while, with no turn and no background work: a harness that
+// has a goal does not stop before that is met. An event about one of its items makes the goal due. It goes out only
+// when the agent has heard everything else, since a harness knows a command only at the start of a message, and
+// Antigravity joins what waits for the end of a turn.
 //
-// agent_goal.told keeps the state the agent was told of for each item, once its session took the goal. A
-// goal goes out only when an item is in a state it was not told of, so neither a restart of this service
-// nor a burst or a redelivery of events says one twice. A harness that is launched anew has lost its
-// subagents, so there everything counts as untold. agent_goal.anew says so until a goal that names everything
-// was taken there: it also names the items whose phase was running (qits-5509).
+// An item that cannot go on is in no goal: the agent has an open wait for it, or it has an unmet need, a block, or a
+// tag for a person or a condition. When that begins for an item of the goal that the session works on
+// (agent_goal.active), the platform clears the goal (endGoals), since waiting never meets it.
 //
-// agent_goal.sent is the brake for what this misses: a goal that names the same items in the same states as
-// the last one is not sent, whatever told says, unless the harness is a new one.
+// agent_goal.told keeps the target that the agent was told of for each item, once its session took the goal. A goal
+// goes out only when an item has another target, so neither a restart of this service nor a burst or a redelivery of
+// events says one twice. A goal that was cleared, and a harness that is launched anew, were told of nothing.
+//
+// agent_goal.sent is the brake for what this misses: a goal that names the same items with the same targets as the
+// last one is not sent, whatever told says, unless that one was cleared, a wait ended or the harness is a new one.
 
 const (
 	// goalRetry is how long a goal waits after the items could not be read.
 	goalRetry = 30 * time.Second
 	// goalHeldRetry is how long after a goal was held, such as for a person's draft, the next is built.
 	goalHeldRetry = time.Minute
-	// goalSlack is how much earlier than a reading of the items an event may be dated that it lacks.
-	goalSlack = 5 * time.Second
+	// goalEndRetry is how long after a goal could not be cleared it is tried again.
+	goalEndRetry = 10 * time.Second
+	// goalLookAgain is how long after it was found that the active goal can stay this is looked at again.
+	goalLookAgain = time.Minute
 	// maxGoal keeps the text below the 4,000 characters that Claude Code takes.
 	maxGoal = 3500
 
 	tagReserved       = "RESERVED_FOR_HUMAN"
 	tagCondition      = "CONDITION"
 	blockAgentWaiting = "AGENT_WAITING"
+
+	// toldNeeds is what told says of an item that the agent was told of because of its unmet need.
+	toldNeeds = "NEEDS"
 )
 
-// goalPhases are the phases that wait to be started, by the status they start from. While one runs, the
-// item has another status (goalRunning). Only refining has none.
-var goalPhases = map[string]string{
-	"REPORTED":      "refine",
-	"READY_FOR_DEV": "implement",
-	"IMPLEMENTED":   "verify, not by its implementer",
+// goalTargets are the statuses that an item is to reach, by the one it has.
+var goalTargets = map[string]string{
+	"REPORTED":      "REFINED",
+	"READY_FOR_DEV": "IMPLEMENTED",
+	"IMPLEMENTING":  "IMPLEMENTED",
+	"IMPLEMENTED":   "VERIFIED",
+	"VERIFYING":     "VERIFIED",
 }
 
-// goalRunning are the phases that run, by the status they have meanwhile. A goal names them only to a new
-// harness, since their subagents ended with the one before.
-var goalRunning = map[string]string{
-	"IMPLEMENTING": goalPhases["READY_FOR_DEV"],
-	"VERIFYING":    goalPhases["IMPLEMENTED"],
+// statusOrder are the statuses of a ticket and an epic, in their order. A dropped one has nothing left to reach.
+var statusOrder = []string{"REPORTED", "REFINED", "READY_FOR_DEV", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "VERIFIED", "DONE", "DROPPED"}
+
+func itemStatus(w WorkItem) string { return strings.ToUpper(strings.TrimSpace(w.Status)) }
+
+func reached(w WorkItem, target string) bool {
+	return slices.Index(statusOrder, itemStatus(w)) >= slices.Index(statusOrder, target)
 }
 
-// goalTold is the state of an item that the agent was told of, as it was read at At, when the item had last
-// changed at Updated. Moved: an event that may be newer came. An event is dated a little after the change it
-// tells of, so its time alone does not say whether the reading had that change already; Updated does.
-type goalTold struct {
-	State   string    `json:"state"`
-	At      time.Time `json:"at"`
-	Updated string    `json:"updated,omitempty"`
-	Moved   bool      `json:"moved,omitempty"`
-}
-
-func toldOf(raw string) map[string]goalTold {
-	told := map[string]goalTold{}
-	_ = json.Unmarshal([]byte(raw), &told)
+// toldOf reads agent_goal.told. What a version before the targets wrote there counts as nothing.
+func toldOf(raw string) map[string]string {
+	var all map[string]any
+	_ = json.Unmarshal([]byte(raw), &all)
+	told := map[string]string{}
+	for id, v := range all {
+		if target, ok := v.(string); ok {
+			told[id] = target
+		}
+	}
 	return told
 }
 
@@ -80,19 +89,13 @@ func getsGoals(a store.AgentWorktree) bool {
 	return isNamed(a) && a.State == apigen.AgentStateActive.String()
 }
 
-// goalDue has the agent's goal built soon. item, when it is one, moved at at.
-func (s *Service) goalDue(ctx context.Context, a store.AgentWorktree, item workids.Ref, at time.Time) error {
+// goalDue has the agent's goal built soon.
+func (s *Service) goalDue(ctx context.Context, a store.AgentWorktree) error {
 	if !s.Settings.Goals || !getsGoals(a) {
 		return nil
 	}
-	return s.goalDueWith(ctx, a.ID, func(g *store.AgentGoal) bool {
-		moved := false
-		g.Told = toldMoved(g.Told, item.QualifiedID, at, &moved)
-		if g.SaidTold != nil {
-			g.SaidTold = ptr(toldMoved(*g.SaidTold, item.QualifiedID, at, &moved))
-		}
-		return moved
-	})
+	due, since := s.goalTimes()
+	return s.q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: due, Since: since})
 }
 
 // goalFirst has a goal built for an agent that never had one, for items that waited before there were goals.
@@ -120,31 +123,8 @@ func (s *Service) goalTimes() (due, since time.Time) {
 	return since.Add(s.Settings.GoalSettle).Truncate(time.Microsecond), since
 }
 
-func (s *Service) goalDueWith(ctx context.Context, id uuid.UUID, change func(g *store.AgentGoal) bool) error {
-	due, since := s.goalTimes()
-	return s.tx(ctx, func(q *store.Queries) error {
-		g, err := q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: id, DueAt: due, Since: since})
-		if err != nil || !change(&g) {
-			return err
-		}
-		return q.SetAgentGoalTold(ctx, store.SetAgentGoalToldParams{AgentID: id, Told: g.Told, SaidTold: g.SaidTold})
-	})
-}
-
-// toldMoved notes in told that the item moved at at, unless that was well before it was read.
-func toldMoved(raw, item string, at time.Time, moved *bool) string {
-	told := toldOf(raw)
-	was, ok := told[item]
-	if !ok || was.Moved || !at.After(was.At.Add(-goalSlack)) {
-		return raw
-	}
-	was.Moved, *moved = true, true
-	told[item] = was
-	return toldText(told)
-}
-
-// goalsDueOn is goalDue for whoever holds the item. at is zero when it did not move.
-func (s *Service) goalsDueOn(ctx context.Context, item workids.Ref, at time.Time) error {
+// goalsDueOn is goalDue for whoever holds the item.
+func (s *Service) goalsDueOn(ctx context.Context, item workids.Ref) error {
 	if !s.Settings.Goals {
 		return nil
 	}
@@ -160,14 +140,14 @@ func (s *Service) goalsDueOn(ctx context.Context, item workids.Ref, at time.Time
 		if !found {
 			continue
 		}
-		if err := s.goalDue(ctx, a, workids.Ref{QualifiedID: c.QualifiedID}, at); err != nil {
+		if err := s.goalDue(ctx, a); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func toldText(told map[string]goalTold) string {
+func toldText(told map[string]string) string {
 	raw, _ := json.Marshal(told)
 	return string(raw)
 }
@@ -196,19 +176,20 @@ func (s *Service) sendGoals(ctx context.Context) {
 	}
 }
 
-// takesGoal: a text for the agent would be typed at once, and alone.
+// takesGoal: the agent has sat idle long enough, and a text for it would be typed at once, and alone.
 func (s *Service) takesGoal(a store.AgentWorktree) bool {
-	return a.RunState == apigen.AgentRunStateRunning.String() && a.WorkspaceID != nil && a.StartRefusal == nil &&
-		a.PendingText == nil && a.SaidID == nil && s.isStarted(a.ID) && s.daemonLive(*a.WorkspaceID) &&
-		s.readsIdle(a) && !s.dialogOpen(a) && !waitsForQuota(a)
+	if a.StartRefusal != nil || a.SaidID != nil || !s.readsIdle(a) || waitsForQuota(a) || asksToEnd(a) || s.restWaitsFor(a) != noWait {
+		return false
+	}
+	since := quietSince(a)
+	quiet := s.now().Add(-s.Settings.GoalQuiet)
+	// An older daemon does not say that Claude Code goes on for its goal, only that it has stopped again.
+	return since != nil && !since.After(quiet) && !s.activity.idleAt(a).After(quiet)
 }
 
 func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.AgentGoal, now time.Time) error {
-	var text, sent string
-	var next *time.Time
-	told := map[string]goalTold{}
+	var goal nextGoal
 	if getsGoals(a) {
-		read := s.now().Truncate(time.Microsecond)
 		waits, err := s.q.ListItemsAgentWaitsOn(ctx, store.ListItemsAgentWaitsOnParams{AgentID: a.ID, Subject: a.CommissionedTokenSubject})
 		if err != nil {
 			return err
@@ -219,30 +200,45 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 			s.warn("goals", s.q.PutOffAgentGoal(ctx, store.PutOffAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Later: &later}))
 			return err
 		}
-		held = slices.DeleteFunc(slices.Clone(held), func(w WorkItem) bool { return slices.Contains(waits, w.QualifiedID) })
-		var rest bool
-		if text, told, sent, rest = goalText(held, toldOf(g.Told), g.Anew, read); rest {
-			next = ptr(now.Add(goalRetry))
+		told := toldOf(g.Told)
+		if g.Anew {
+			clear(told) // a goal that was on its way at the launch did not say so
 		}
-		if text != "" && sent == deref(g.Sent) {
-			s.log().Info("a goal is not sent: the last one named the same", "agent", a.ID, "items", sent)
-			text = ""
+		goal = goalText(held, waits, told, g.Anew, a.Harness)
+		if goal.text != "" && goal.sent == deref(g.Sent) && !g.Anew {
+			s.log().Info("a goal is not sent: the last one named the same", "agent", a.ID, "items", goal.sent)
+			goal.text = ""
 		}
 	}
 	return s.tx(ctx, func(q *store.Queries) error {
-		if text == "" {
-			_, err := q.SettleAgentGoal(ctx, store.SettleAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Told: toldText(told)})
+		settle := func(told map[string]string) (int64, error) {
+			return q.SettleAgentGoal(ctx, store.SettleAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Told: toldText(told)})
+		}
+		if goal.text == "" && goal.note == "" {
+			_, err := settle(goal.told)
 			return err
 		}
 		row, found, err := lockAgent(ctx, q, g.AgentID)
 		if err != nil || !found || !getsGoals(row) || !s.takesGoal(row) {
 			return err
 		}
+		if goal.text == "" {
+			maps.Copy(goal.told, goal.noted)
+			if n, err := settle(goal.told); err != nil || n == 0 {
+				return err // an event came meanwhile
+			}
+			row.PendingText = &goal.note
+			return update(ctx, q, row)
+		}
 		// Its message begins here, so a notice that comes before it is typed goes out after it.
-		row.PendingText = &text
+		row.PendingText = &goal.text
 		beginMessage(&row, now)
+		var next *time.Time
+		if goal.note != "" {
+			next = &now // a message of its own, once the agent is idle again
+		}
 		if n, err := q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: g.AgentID, DueAt: g.DueAt, Next: next, SaidID: row.SaidID,
-			SaidTold: ptr(toldText(told)), Sent: &sent}); err != nil || n == 0 {
+			SaidTold: ptr(toldText(goal.told)), Sent: &goal.sent}); err != nil || n == 0 {
 			return err // an event came meanwhile
 		}
 		return update(ctx, q, row)
@@ -284,104 +280,107 @@ func (s *Service) goalDropped(ctx context.Context, agentID, id uuid.UUID) {
 	}
 }
 
-// goalText is the goal for an agent that holds held and was told of told, "" when it has heard of
-// everything that waits. anew: its harness is a new one, so a phase that runs and that it was not told of has
-// no subagent any more. next is what it has been told of then, sent the items it names with their states, and
-// rest whether something new did not fit.
-func goalText(held []WorkItem, told map[string]goalTold, anew bool, now time.Time) (text string, next map[string]goalTold, sent string, rest bool) {
-	type named struct {
-		id, line string
-		needs    bool
-		runs     bool
-		told     goalTold
-	}
-	var news, known []named
-	next = map[string]goalTold{}
+// nextGoal is what an agent is told of its items.
+type nextGoal struct {
+	text string            // the goal, "" when it has heard of everything
+	sent string            // the items that it names, with their targets
+	told map[string]string // what the agent has been told of then
+	// note tells of the items whose need is not met, once, in an ordinary message. noted is what told says of them.
+	note  string
+	noted map[string]string
+}
+
+// keptBack: nobody but a person, or what blocks it, moves the item on.
+func keptBack(w WorkItem) bool {
+	return slices.Contains(w.Tags, tagReserved) || slices.Contains(w.Tags, tagCondition) ||
+		(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting)
+}
+
+// waitedFor: the agent has an open wait for the item, or one that names no item, which may be for any.
+func waitedFor(waits []string, id string) bool {
+	return slices.Contains(waits, id) || slices.Contains(waits, "")
+}
+
+// goalText is the goal for an agent that holds held, has open waits for waits and was told of told. anew: its
+// harness is a new one.
+func goalText(held []WorkItem, waits []string, told map[string]string, anew bool, harness string) nextGoal {
+	goal := nextGoal{told: map[string]string{}, noted: map[string]string{}}
+	var news, known []string
+	needs := map[string]string{}
 	for _, w := range held {
-		status := strings.ToUpper(strings.TrimSpace(w.Status))
-		phase, runs := goalPhases[status], false
-		if phase == "" && anew {
-			phase, runs = goalRunning[status], true
-		}
-		if phase == "" || w.QualifiedID == "" || (w.Archetype != "TICKET" && w.Archetype != "EPIC") ||
-			slices.Contains(w.Tags, tagReserved) || slices.Contains(w.Tags, tagCondition) ||
-			(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting) {
+		id, target := w.QualifiedID, goalTargets[itemStatus(w)]
+		if target == "" || id == "" || (w.Archetype != "TICKET" && w.Archetype != "EPIC") || keptBack(w) || waitedFor(waits, id) {
 			continue
 		}
-		n := named{id: w.QualifiedID, line: w.QualifiedID + " (" + phase + ")", runs: runs, told: goalTold{State: status, At: now, Updated: w.UpdatedAt}}
-		once := status == "REPORTED" // nothing shows that somebody refines it
 		if unmet := unmetNeeds(w.Needs); unmet != "" {
-			n.line, n.needs, once = w.QualifiedID+" (needs "+unmet+")", true, true
-			if runs {
-				n.line = w.QualifiedID + " (go on to " + phase + "; needs " + unmet + ")"
+			if told[id] == toldNeeds {
+				goal.told[id] = toldNeeds
+			} else {
+				goal.noted[id], needs[id] = toldNeeds, id+" (needs "+unmet+")"
 			}
-			n.told.State += " NEEDS"
-		}
-		was, ok := told[w.QualifiedID]
-		switch {
-		case runs && ok: // the new harness was told of it, and started the phase
-		case !ok || was.State != n.told.State || (was.Moved && (w.UpdatedAt == "" || w.UpdatedAt != was.Updated)):
-			news = append(news, n)
 			continue
-		case !once:
-			known = append(known, n)
 		}
-		next[w.QualifiedID] = n.told
+		if goal.told[id] = target; told[id] == target {
+			known = append(known, id)
+		} else {
+			news = append(news, id)
+		}
+	}
+	gone := ""
+	if anew {
+		gone = " Your subagents from before the relaunch are gone."
+	}
+	byID := func(x, y string) int { return cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y)) }
+	if len(needs) > 0 {
+		lines, size := []string{}, 0
+		for _, id := range slices.SortedFunc(maps.Keys(needs), byID) {
+			if size += len(needs[id]) + 2; size > maxGoal {
+				lines = append(lines, "and more: `qits work list --assigned-to-me`")
+				break
+			}
+			lines = append(lines, needs[id])
+		}
+		goal.note = "What these items need is not met yet: " + strings.Join(lines, ", ") +
+			". Do only what is independent of it, or give the item back." + gone
 	}
 	if len(news) == 0 {
-		return "", next, "", false
+		return goal
 	}
-	for _, l := range [][]named{news, known} {
-		slices.SortFunc(l, func(x, y named) int {
-			return cmp.Or(cmp.Compare(len(x.id), len(y.id)), strings.Compare(x.id, y.id))
-		})
-	}
-	var phases, running, needing, all []string
-	size, more, runs := 0, false, false
-	for i, n := range append(news, known...) {
-		if size += len(n.line) + 2; size > maxGoal-1300 {
-			more, rest = true, rest || i < len(news)
+	slices.SortFunc(news, byID)
+	slices.SortFunc(known, byID)
+	named, size, more := map[string][]string{}, 0, false
+	var all []string
+	for _, id := range append(news, known...) {
+		target := goal.told[id]
+		all = append(all, id+" "+target)
+		if size += len(id) + 2; size > maxGoal-700 {
+			more = true
 			continue
 		}
-		next[n.id] = n.told
-		all = append(all, n.id+" "+n.told.State)
-		runs = runs || n.runs
-		if n.needs {
-			needing = append(needing, n.line)
-		} else if n.runs {
-			running = append(running, n.line)
-		} else {
-			phases = append(phases, n.line)
-		}
+		named[target] = append(named[target], id)
 	}
-	// Short on purpose: it is typed into the agent's session each time.
+	// Short on purpose: it is typed into the agent's session each time. Claude Code has a small model check it against
+	// the conversation after each turn.
 	var b strings.Builder
-	if len(phases) > 0 {
-		// Claude Code checks a goal only once no subagent runs, often long after the phase that it names. So this asks
-		// only for what happened, and not for the form of an answer.
-		b.WriteString("Each item got one fresh subagent in this session, finished or not: " + strings.Join(phases, ", ") + ". ")
-		if anew {
-			b.WriteString("One lost at the relaunch does not count. ")
+	b.WriteString("Reached, shown by `qits work list --assigned-to-me` or `qits work details` after the last change:")
+	for _, target := range []string{"IMPLEMENTED", "VERIFIED", "REFINED"} {
+		if ids := named[target]; len(ids) > 0 {
+			slices.SortFunc(ids, byID)
+			b.WriteString(" " + target + " or later: " + strings.Join(ids, ", ") + ".")
 		}
-	}
-	if len(running) > 0 {
-		// Not known: whether a phase began before the launch. UpdatedAt moves with every change of the item.
-		b.WriteString("After the relaunch, a running or one fresh subagent goes on from the item's thread: " +
-			strings.Join(running, ", ") + ". ")
-	}
-	if len(needing) > 0 {
-		b.WriteString("Need not met, a subagent does only what is independent of it: " + strings.Join(needing, ", ") + ". ")
-	}
-	if runs {
-		// The harness may have ended for want of memory.
-		b.WriteString("Start only as many at a time as memory allows; naming the order is enough. ")
 	}
 	if more {
-		b.WriteString("More items: `qits work list --assigned-to-me`. ")
+		b.WriteString(" There are more items in that list, for later.")
 	}
-	b.WriteString("Or you gave it back, set a need, or said what it waits for.")
+	b.WriteString(" Or dropped, or no longer yours. Waiting does not count: declare it with `qits wait`. " +
+		"Each phase gets a fresh subagent; the one that verifies did not implement the item." + gone)
+	if harness == apigen.AgentHarnessAgy.String() {
+		// Its agent alone can end a goal, and it does not stop before.
+		b.WriteString(" When all that is left waits, cancel this goal, do not complete it.")
+	}
 	slices.Sort(all)
-	return b.String(), next, strings.Join(all, ", "), rest
+	goal.text, goal.sent = b.String(), strings.Join(all, ", ")
+	return goal
 }
 
 // unmetNeeds names what an item still waits for, "" when that is nothing.

@@ -21,6 +21,12 @@
           "kind": "declared",
           "via": null,
           "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.RemovedAdhocLease",
+          "kind": "declared",
+          "via": null,
+          "site": null
         }
       ],
       "operations": [
@@ -29,6 +35,14 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/leases/{leaseId}/claim",
           "dto": "ClaimedAdhocLease",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRemovedAdhocLeases",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/leases/removed",
+          "dto": "RemovedAdhocLeases",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -89,14 +103,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -117,14 +123,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -275,26 +273,10 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "discardAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -569,14 +551,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -605,14 +579,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -779,12 +745,6 @@
           "site": null
         },
         {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Dispatch",
-          "kind": "declared",
-          "via": null,
-          "site": null
-        },
-        {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.EntityMark",
           "kind": "declared",
           "via": null,
@@ -873,14 +833,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -925,14 +877,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1609,14 +1553,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "createAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agents",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "createAgentWait",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/waits",
@@ -1653,14 +1589,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },

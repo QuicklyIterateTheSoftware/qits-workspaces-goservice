@@ -277,38 +277,36 @@ func TestWhichRowsHaveOneIDOfTheirItem(t *testing.T) {
 		_, err := pool.Exec(ctx, sql, args...)
 		must(t, sql, err)
 	}
-	want := func(what string, unnamed, unlinked, dispatchable bool, items ...string) {
+	want := func(what string, unnamed, unlinked bool, items ...string) {
 		t.Helper()
 		missing, err := q.AreReadableIDsMissing(ctx)
 		must(t, "missing", err)
 		bare, err := q.AreUUIDsMissing(ctx)
 		must(t, "uuids", err)
-		work, err := q.AreWorkIDsMissing(ctx)
-		must(t, "work ids", err)
 		list, err := q.ListItemsNamedByUUIDAlone(ctx)
 		must(t, "list", err)
-		if missing != unnamed || bare != unlinked || work != dispatchable || !slices.Equal(list, items) {
-			t.Errorf("%s: %v %v %v %q, want %v %v %v %q", what, missing, bare, work, list, unnamed, unlinked, dispatchable, items)
+		if missing != unnamed || bare != unlinked || !slices.Equal(list, items) {
+			t.Errorf("%s: %v %v %q, want %v %v %q", what, missing, bare, list, unnamed, unlinked, items)
 		}
 	}
-	want("no rows", false, false, false)
+	want("no rows", false, false)
 	a := newAgent(t, q, itemOne, 1)
-	want("an agent with the UUID", true, false, false, itemOne)
+	want("an agent with the UUID", true, false, itemOne)
 	exec(`update agent_worktree set work_qualified_id = 'qits-1'`)
-	want("with both", false, false, false)
+	want("with both", false, false)
 	exec(`update agent_worktree set work_id = null`)
-	want("with the qualified id", false, true, true)
+	want("with the qualified id", false, true)
 	exec(`update agent_worktree set work_id = 'qits-1'`)
-	want("in the UUID's place", false, true, true)
+	want("in the UUID's place", false, true)
 	exec(`update agent_worktree set work_id = $1`, itemOne)
 
 	room, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("qits"),
 		AgentName: ptr("room"), Surface: ptr("s"), TokenKind: ptr("refinement"), TokenContext: ptr("7"), TokenEntity: ptr(itemTwo),
 		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateStopped.String(), CreatedAt: at(1)})
 	must(t, "room", err)
-	want("a session with the UUID", true, false, false, itemTwo)
+	want("a session with the UUID", true, false, itemTwo)
 	exec(`update agent_worktree set token_entity = null, token_entity_qualified_id = 'qits-2' where id = $1`, room.ID)
-	want("a session with the qualified id", false, true, false)
+	want("a session with the qualified id", false, true)
 	// A statement that does not say the UUID leaves the one a row has; another item's replaces it.
 	exec(`update agent_worktree set token_entity = $2 where id = $1`, room.ID, itemTwo)
 	for _, c := range []struct {
@@ -332,8 +330,8 @@ func TestWhichRowsHaveOneIDOfTheirItem(t *testing.T) {
 		must(t, "claim", err)
 	}
 	claim(ptr(itemThree), itemThree)
-	want("a claim with the UUID", true, false, false, itemThree)
+	want("a claim with the UUID", true, false, itemThree)
 	exec(`delete from standing_agent_claim`)
 	claim(nil, "ledger-1")
-	want("a claim with the qualified id", false, true, false)
+	want("a claim with the qualified id", false, true)
 }

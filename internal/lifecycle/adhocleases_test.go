@@ -151,7 +151,7 @@ func TestAnAdhocWorkspaceWithItsLeaseHere(t *testing.T) {
 	}
 	next := again.LeaseID.String()
 	mustClaim(t, e, next)
-	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed"); err != nil {
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed", true); err != nil {
 		t.Fatal(err)
 	}
 	mustReport(t, e, next, "ENDED", "ENDED")
@@ -185,7 +185,7 @@ func TestALeaseThatIsNotHereIsOver(t *testing.T) {
 	for name, let := range map[string]func(e *lt.Env, id int64) error{
 		"reconcile": func(e *lt.Env, _ int64) error { e.Service.ReconcileLeases(ctx); return nil },
 		"stop":      func(e *lt.Env, id int64) error { return e.Service.StopAdhoc(ctx, id, "me") },
-		"remove":    func(e *lt.Env, id int64) error { return e.Service.DiscardAdhoc(ctx, id, "") },
+		"remove":    func(e *lt.Env, id int64) error { return e.Service.DiscardAdhoc(ctx, id, "", true) },
 	} {
 		e := here(t)
 		w, _ := runningHere(t, e)
@@ -465,5 +465,96 @@ func TestALeaseHereTellsNoSecret(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "an ad-hoc lease is claimed") {
 		t.Error("the claim is not logged")
+	}
+}
+
+func removedOnes(t *testing.T, e *lt.Env, holder, claimant string, ids ...string) (out []string) {
+	t.Helper()
+	said, err := e.Service.RemovedAdhocLeases(ctx, holder, apigen.RemovedAdhocLeasesRequest{Claimant: claimant, LeaseIds: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range said.Removed {
+		out = append(out, one.LeaseID+" "+one.WorkspaceID)
+	}
+	return out
+}
+
+// The files on the leader's machine go only by this answer (qits-5784).
+func TestOnlyARemovalByTheLeaderIsTold(t *testing.T) {
+	e := here(t)
+	w, id := runningHere(t, e)
+	nobody := func(when string) {
+		t.Helper()
+		if got := removedOnes(t, e, leader, cli, id); len(got) != 0 {
+			t.Fatalf("%s: %v", when, got)
+		}
+	}
+	nobody("it runs")
+	if err := e.Service.StopAdhoc(ctx, w.ID, "me"); err != nil {
+		t.Fatal(err)
+	}
+	nobody("it stops")
+	mustReport(t, e, id, "ENDED", "ENDED")
+	nobody("it is stopped")
+
+	// It is stopped for longer than an ended lease is kept, and then removed.
+	lifecycle.SetClock(e.Service, func() time.Time { return time.Now().Add(30 * 24 * time.Hour) })
+	e.Service.ReconcileLeases(ctx)
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed", true); err != nil {
+		t.Fatal(err)
+	}
+	e.Service.ReconcileLeases(ctx)
+	if got := removedOnes(t, e, leader, cli, id, uuid.NewString(), "nonsense"); len(got) != 1 || got[0] != id+" "+w.WorkspaceID {
+		t.Fatalf("the leader hears %v", got)
+	}
+	for who, got := range map[string][]string{
+		"another person":       removedOnes(t, e, "somebody-else", cli, id),
+		"nobody":               removedOnes(t, e, "", cli, id),
+		"another installation": removedOnes(t, e, leader, "installation-2", id),
+		"no lease":             removedOnes(t, e, leader, cli),
+	} {
+		if len(got) != 0 {
+			t.Errorf("%s hears %v", who, got)
+		}
+	}
+	for _, bad := range []apigen.RemovedAdhocLeasesRequest{{}, {Claimant: cli, LeaseIds: make([]string, 101)}} {
+		_, err := e.Service.RemovedAdhocLeases(ctx, leader, bad)
+		refusal(t, err, 400, "")
+	}
+}
+
+func TestAnotherEndIsNoRemoval(t *testing.T) {
+	e := here(t)
+	w, id := runningHere(t, e)
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "nobody was left", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := removedOnes(t, e, leader, cli, id); len(got) != 0 {
+		t.Fatalf("the platform's own end is told as a removal: %v", got)
+	}
+}
+
+// Each machine may have files that the other never had, and the platform asked only one for unpushed work.
+func TestAWorkspaceOfTwoInstallationsIsNotTold(t *testing.T) {
+	e := here(t)
+	w, id := runningHere(t, e)
+	if err := e.Service.StopAdhoc(ctx, w.ID, "me"); err != nil {
+		t.Fatal(err)
+	}
+	mustReport(t, e, id, "ENDED", "ENDED")
+	w, err := e.Service.StartAdhoc(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := w.LeaseID.String()
+	if _, err := claim(e, second, leader, "installation-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := append(removedOnes(t, e, leader, cli, id, second), removedOnes(t, e, leader, "installation-2", id, second)...); len(got) != 0 {
+		t.Fatalf("told %v", got)
 	}
 }

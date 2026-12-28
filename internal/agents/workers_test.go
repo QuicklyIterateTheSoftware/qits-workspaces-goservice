@@ -20,7 +20,7 @@ import (
 
 func newWorkers(t *testing.T, change ...func(*config.Agents)) *env {
 	t.Helper()
-	e := newEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.Workers, a.GoalSettle = true, 0 }}, change...)...)
+	e := newEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.Workers, a.GoalSettle, a.GoalQuiet = true, 0, 0 }}, change...)...)
 	e.projects.set(func(f *fakeProjects) {
 		f.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits", MainBranch: "main"}}
 	})
@@ -416,7 +416,7 @@ func TestOneGoalNamesAWorkersItemsOfEveryProject(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("%q", turns)
 	}
-	for _, id := range []string{"qits-1 (implement)", "ledger-4 (verify", "ci-2 (refine)"} {
+	for _, id := range []string{"IMPLEMENTED or later: qits-1.", "VERIFIED or later: ledger-4.", "REFINED or later: ci-2."} {
 		if !strings.Contains(turns[0], id) {
 			t.Errorf("%s is not in %q", id, turns[0])
 		}
@@ -440,7 +440,7 @@ func TestOneGoalNamesAWorkersItemsOfEveryProject(t *testing.T) {
 	e.turnOver(w.ID)
 	e.pass()
 	for _, turn := range e.daemon.turns() {
-		if strings.Contains(turn, "qits-7 (implement)") {
+		if strings.Contains(turn, "qits-7") {
 			t.Fatalf("an ending worker got a goal: %q", turn)
 		}
 	}

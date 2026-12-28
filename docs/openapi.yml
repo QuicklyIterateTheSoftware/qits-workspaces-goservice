@@ -152,8 +152,8 @@ components:
           type: string
           format: date-time
           description: "Since when a goal is due for an agent that leads its own items: the platform's message that
-            names the items to start a subagent for. It is built once the agent is idle, and is not sent when
-            nothing is to be named then. Left out when none is due."
+            names the status which each item is to reach. It is built once the agent has been idle for a while, and is
+            not sent when nothing is to be named then. Left out when none is due."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
         lastActivityAt:
@@ -201,6 +201,11 @@ components:
           $ref: "#/components/schemas/AgentKind"
         name:
           type: string
+        sessionName:
+          type: string
+          description: "What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+            done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix the login`).
+            Its name alone while it holds nothing. Left out for any other agent, and until it is worked out."
         projectSlug:
           type: string
         surface:
@@ -387,6 +392,36 @@ components:
             oomScoreAdj:
               type: integer
               format: int32
+    RemovedAdhocLease:
+      type: object
+      required: [leaseId, workspaceId]
+      properties:
+        leaseId:
+          type: string
+        workspaceId:
+          type: string
+          description: "The label of the workspace that was removed, such as ws-18."
+    RemovedAdhocLeases:
+      type: object
+      required: [removed]
+      properties:
+        removed:
+          type: array
+          items:
+            $ref: "#/components/schemas/RemovedAdhocLease"
+    RemovedAdhocLeasesRequest:
+      type: object
+      required: [claimant, leaseIds]
+      properties:
+        claimant:
+          type: string
+          maxLength: 255
+          description: "The claimant of the claims."
+        leaseIds:
+          type: array
+          description: "At most 100. One that is no lease's id is left out of the answer."
+          items:
+            type: string
     ReportAdhocLeaseRequest:
       type: object
       required: [claimant, state]
@@ -806,12 +841,6 @@ components:
       - ADHOC
       - PROJECT
       - WORKER
-    AgentLaunch:
-      type: string
-      enum:
-      - SCHEDULED
-      - SKIPPED_RUNNING
-      - QUEUED
     AgentPhase:
       type: string
       enum:
@@ -992,40 +1021,6 @@ components:
           pattern: \S
         result:
           type: string
-    CreateAgentRequest:
-      type: object
-      required:
-      - workId
-      properties:
-        projectSlug:
-          type: string
-          description: "The slug of the repository's project. `repositoryName` needs it, as names are unique only within a project."
-        repositoryName:
-          type: string
-          description: "The repository: its name in the project `projectSlug`. Either this or `repositoryId` must be given."
-        repositoryId:
-          type: string
-          deprecated: true
-          description: "The repository: its technical id, or its name where only one project has it. Give `projectSlug` and `repositoryName` instead; where this is given too, it decides."
-        workId:
-          type: string
-          description: "The work item: its qualified id (qits-123)."
-          pattern: \S
-        entityId:
-          type: [string, "null"]
-          description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
-        kind:
-          type: string
-        wrapperBranch:
-          type: string
-        admin:
-          type: boolean
-        harness:
-          # Refused in the service's own words, after the ids.
-          x-qits-raw: true
-          $ref: "#/components/schemas/AgentHarness"
-        instruction:
-          type: [string, "null"]
     CreateProjectAgentWaitRequest:
       # Read as a DeclareWaitRequest, which has these fields and more.
       x-qits-raw: true
@@ -1185,64 +1180,6 @@ components:
       properties:
         result:
           type: string
-    Dispatch:
-      type: object
-      required: [agent, fresh, agentLaunch, agentIdentity]
-      properties:
-        agent:
-          $ref: "#/components/schemas/AgentDto"
-        fresh:
-          type: boolean
-        agentLaunch:
-          $ref: "#/components/schemas/AgentLaunch"
-        agentIdentity:
-          type: [string, "null"]
-    DispatchAgentRequest:
-      type: object
-      required:
-      - wrapperBranch
-      - workId
-      properties:
-        projectSlug:
-          type: string
-          description: "The slug of the repository's project. `repositoryName` needs it, as names are unique only within a project."
-        repositoryName:
-          type: string
-          description: "The repository: its name in the project `projectSlug`. Either this or `repositoryId` must be given."
-        repositoryId:
-          type: string
-          deprecated: true
-          description: "The repository: its technical id, or its name where only one project has it. Give `projectSlug` and `repositoryName` instead; where this is given too, it decides."
-        wrapperBranch:
-          type: string
-          pattern: \S
-        workId:
-          type: string
-          description: "The work item: its qualified id (qits-123)."
-          pattern: \S
-        entityId:
-          type: [string, "null"]
-          description: "The item's qualified id; it may be left out. Another item's is HTTP 400."
-        entityTitle:
-          type: [string, "null"]
-        entityStatus:
-          type: [string, "null"]
-        entityBlocked:
-          type: boolean
-        ticketId:
-          type: [string, "null"]
-          description: "The ticket: its qualified id (qits-123)."
-        epicId:
-          type: [string, "null"]
-          description: "The epic: its qualified id (qits-123)."
-        admin:
-          type: boolean
-        harness:
-          # Refused in the service's own words, after the ids.
-          x-qits-raw: true
-          $ref: "#/components/schemas/AgentHarness"
-        instruction:
-          type: [string, "null"]
     EntityMark:
       type: object
       required: [agentId, applied]
@@ -2753,6 +2690,12 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Null when the harness does not say it, as of a limit that nobody uses."
+        ageSeconds:
+          type: [number, "null"]
+          format: double
+          description: "How long before this report the session first saw this value: an idle session repeats an old one.
+            It is an age, so that the clocks of two nodes need not agree. The value that was seen last counts, also a lower
+            one. Without it the higher value counts within one window."
     Quotas:
       type: object
       required: [quotas, harnesses]
@@ -2789,6 +2732,7 @@ components:
         reportedAt:
           type: string
           format: date-time
+          description: "When a session first saw the value, or when it was reported where the report did not say that."
     HarnessQuotaGroup:
       type: object
       required: [harness, group]
@@ -3206,6 +3150,53 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/adhoc/leases/removed:
+    post:
+      summary: Which of these leases are of ad-hoc workspaces that their leader removed
+      description: "It changes nothing. The leader's CLI asks before it deletes a workspace's files on their machine, and deletes only what the answer names: a workspace whose leader removed its last agent, in the app or with the CLI. A lease that is missing in the answer is no reason to delete anything: its workspace is still there, ended in another way, was removed before this service kept it, is another person's, or had another installation too. Only a person's own CLI sign-in may ask."
+      operationId: listRemovedAdhocLeases
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemovedAdhocLeasesRequest"
+        required: true
+      responses:
+        "200":
+          description: "The leases whose workspace was removed by its leader."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemovedAdhocLeases"
+        "400":
+          description: "No claimant, or too many leases."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: the caller is not a person with their own CLI sign-in."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The request body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:agent
   /workspaces/api/adhoc/leases/{leaseId}/claim:
     post:
       summary: Claim an ad-hoc workspace's lease and get its spec
@@ -3348,79 +3339,6 @@ paths:
         - qits:desk-admin
         - qits:desk
         - qits:agent
-  /workspaces/api/agent-dispatches:
-    post:
-      operationId: dispatchAgent
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DispatchAgentRequest"
-        required: true
-      responses:
-        "200":
-          description: "Dispatched. `fresh:false` means the work item already had\
-            \ an ACTIVE agent and it was answered — a re-press, not an error. `agentLaunch`\
-            \ is SCHEDULED (the agent has a workspace and starts, or hears the instruction,\
-            \ once its daemon answers), SKIPPED_RUNNING (it was already running; the\
-            \ instruction was not sent) or QUEUED (no workspace slot is free; `agent.workspaceRowId`\
-            \ is null until one is). `agentIdentity` is the subject of the agent's\
-            \ own credential; null while it holds none."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Dispatch"
-        "400":
-          description: "A blank repository, wrapper branch or work item, a branch\
-            \ git will not take, or `admin: true` (admin agents come only from `POST\
-            \ /workspaces/api/agents`)."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "404":
-          description: No such repository. Nothing was created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "403":
-          description: A `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's `project` claim is not the
-            repository's project. Nothing was created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Not Authorized
-        "409":
-          description: "It cannot be done now, or the name names several"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "413":
-          description: "The body is too large"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "503":
-          description: "A service this one needs is not there"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-      summary: Dispatch
-      tags:
-      - Agent Dispatch Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:system
-        - qits:desk
   /workspaces/api/agent-dispatches/blocked:
     post:
       operationId: markAgentDispatchBlocked
@@ -3499,7 +3417,7 @@ paths:
             \ or after the launch window) or `launched` (its first turn once it starts,\
             \ or a turn that starts its stopped workspace again). A STOPPED agent is\
             \ not started by this door (qits-1970): the turn waits on it until a person\
-            \ prompts or restarts it or the item is dispatched again (qits-1973),\
+            \ prompts or restarts it (qits-1973),\
             \ answered `delivered` and neither `launched` nor `resumed`."
           content:
             application/json:
@@ -3768,70 +3686,6 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:agent
-    post:
-      operationId: createAgent
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateAgentRequest"
-        required: true
-      responses:
-        "200":
-          description: "The agent: created, or the item's ACTIVE agent (`fresh:false`).\
-            \ Same answer as the dispatch door."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Dispatch"
-        "400":
-          description: "No work item, or a wrapper branch git will not take."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "404":
-          description: No such repository.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "403":
-          description: "A `qits:desk` or `qits:desk-admin` caller asking for an ADMIN agent, or whose token's\
-            \ `project` claim is not the repository's project. Nothing was created."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Not Authorized
-        "409":
-          description: "It cannot be done now, or the name names several"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "413":
-          description: "The body is too large"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "503":
-          description: "A service this one needs is not there"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-      summary: Create
-      tags:
-      - Agent Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:desk
   /workspaces/api/agents/me:
     get:
       summary: Look up the calling agent by its token subject

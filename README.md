@@ -18,7 +18,7 @@ daemon's sockets and the proxies are in `internal/server`.
 |---|---|---|
 | `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
 | `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 (done; see "Workspace daemons") |
-| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
+| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 14 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
 | `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
@@ -216,7 +216,7 @@ the service reaches the daemon's API through a reverse tunnel.
 - **A repository** (qits-4935) is the pair `store.Repository`: its UUID and its project's slug with its
   name. Two are the same by the UUID where both have one, else by the slug and the name. A name can
   change and be another's later, so it never outweighs a UUID. `Key()` is what a lookup takes: the
-  UUID, or `<project>/<name>`. The dispatch, the creation of an agent, the statement of a project's
+  UUID, or `<project>/<name>`. The statement of a project's
   agents (`projectSlug`, `repositoryName`) and the branch sweep (`projectSlug`, `name`) take the name;
   `repositoryId` and the sweep's `id` are deprecated and decide when both are said. A name without its
   project is 400. While the git host cannot say which repository is meant, the sweep deletes nothing.
@@ -236,8 +236,9 @@ the service reaches the daemon's API through a reverse tunnel.
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
   V0025.
-- **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
-  one that cannot be checked is 503.
+- **Nothing creates an agent for one item any more** (qits-5425): `POST /agents` and `POST /agent-dispatches` are
+  gone. Those that stand in the database (`kind` `WORK`) go on, with their turns, marks, restarts and cleanup, until
+  they are removed; the tests create them with `internal/agents/item_agent_test.go`.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
   HTTP and WebSocket, forwarded through the tunnel with the service's bearer.
 
@@ -320,7 +321,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     checked out: it gets a workspace of its own and waits for nobody.
 - **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
   - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
-    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn, a restart or another dispatch.
+    nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn or a restart.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the
@@ -339,7 +340,7 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     failure, and neither is a workspace without room. The pauses, and that the daemon connected, are in memory.
   - *Somebody stops the workspace* (`stop-container`) of an agent that never ran and has nothing to hear, also when it
     is STOPPED already for want of room or while its start waits: the agent is STOPPED with it, and its
-    `startRefusal` says who did it. A restart, a person's turn or another dispatch starts both. Every other agent
+    `startRefusal` says who did it. A restart or a person's turn starts both. Every other agent
     stays as it is, and `delete-container` and a recreate stop no agent.
 - **A container that exits by itself before its workspace is RUNNING** (qits-5440) makes the row FAILED, not
   STOPPED: a failed start, with its pause and limits. One that exits later, or that somebody stops, is STOPPED.
@@ -641,7 +642,7 @@ submodule as the repository.
 
 1. Take the workspace out of the toggle's rule, and `qits workspaces recreate 1000400`. It gets an empty volume, and
    the directory stays for a week. When it runs: `qits workspaces stop 1000400`. **From here to step 3 no agent may be
-   sent to the workspace**, by a prompt or a dispatch: that starts it.
+   sent to the workspace**, by a prompt or a delivery: that starts it.
 2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
 
    ```bash
@@ -722,9 +723,16 @@ account. `GET /workspaces/api/quotas` has the newest value of each limit, and fo
 its workers use; `GET /workspaces/api/quotas/history?harness=…&since=…` how they moved (`provider_quota_history`, a row
 for each whole point, kept for 90 days).
 
-An idle session repeats an old value for hours, so the time of a report says little. Within one window the higher value
-is the newer one, unless the same session takes its own back; a later reset is a new window (`nextQuota`,
-`internal/agents/quota.go`). An unknown window or group is left out.
+An idle session repeats an old value for hours, so the time of a report says little. Which value stays (`nextQuota`,
+`internal/agents/quota.go`):
+
+- A report says how long ago its session first saw each value (`ageSeconds`; an age, as clocks of nodes differ). The one
+  that was seen last stays, also a lower one of another session: a provider can give quota back within a window.
+  `reportedAt` is then that time.
+- Two values less than 5 seconds apart, and those of a CLI that says no age: a later reset is a new window, and within
+  one window the higher value stays, unless the same session takes its own back.
+- A stop at a limit counts as 100 % seen at that moment, so a value from before does not undo it.
+- A value whose window is over changes nothing. An unknown window or group is left out.
 
 ## Workers (qits-5421)
 
@@ -813,7 +821,7 @@ the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
 token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
-offers them. The files of a workspace removed there stay on the leader's machine. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+offers them. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
@@ -830,8 +838,12 @@ a machine with Docker, and an agent has neither.
   and each change is applied to the workspace at once. This service ends an EXITED or FAILED one itself.
   Without a report for `QITS_WORKSPACES_ADHOC_REPORT_GRACE` it ends; a restart of this service, or an
   outage of its database, gives it the full time again. Its spec has secrets and is deleted with its end,
-  the row 7 days later. A workspace that names a lease not kept here is taken as stopped. A stopped
+  the row 7 days later, but for the claimed leases of a workspace that is ACTIVE or that its leader removed. A workspace that names a lease not kept here is taken as stopped. A stopped
   workspace keeps its files on the leader's machine; the next start asks for a new lease with new tokens.
+- **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says
+  that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,
+  which only a removal of the last agent by its leader sets. The sweep of an empty workspace and the end of a deleted
+  leader's do not. An older service answers 404, and the CLI deletes nothing.
 - **An old CLI**: create, start and replace refuse a `qits` older than 2026.1226.21308, which would claim
   at qits-system (426 `CLI_TOO_OLD`), by its `User-Agent: qits/<version>`; the older ones send none of
   their own. A build from source (`qits/dev`) counts as new. List, stop and remove work with any CLI.
@@ -911,9 +923,10 @@ a machine with Docker, and an agent has neither.
 
   - A daemon that connects again also repeats the last word of a harness that crashed, in any order with the present
     one's. Of any agent, the older command's word does not count (`activity.isOutdated`).
-- **The session name** (qits-5063) of its Claude session shows its assigned work: `<agent> <done>/<all>`,
-  or the item (`qits-12 Fix the login`) when only one is not done. VERIFIED counts as done. With all done
-  the name stays (`agent_worktree.session_name`). The daemon gets it with the start and, on a change or a
+- **The session name** (qits-5063) of its Claude session shows its assigned work, the counter first (qits-5785):
+  `<done>/<all> <agent>`, or with the item (`1/2 qits-12 Fix the login`) when only one is not done, and `<agent>`
+  without any. VERIFIED counts as done. With all done the item stays (`agent_worktree.session_name`). The API
+  answers the name as `sessionName` of the agent. The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
   A worker's is `<done>/<all> <worker>`, as `1/12 worker-5`, also with one item left, and `worker-5` without
   any (qits-5619). A daemon from before qits-5619 refuses it, and the session keeps the name it has.
@@ -1313,39 +1326,43 @@ nothing. For a repository of another project than the agent's, the text names th
 `<project>/<repository>`. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
 workspace than the daemon's, is told nothing.
 
-**Goals (qits-5415).** An agent that leads its own items (a standing or an ad-hoc agent) is told in one
-message which of them wait for their next phase, so that it starts a fresh subagent for each: REPORTED
-(refine), READY_FOR_DEV (implement), IMPLEMENTED (verify). An item that is blocked, or reserved for a person
-or a condition, is left out; one with an unmet need is named once, to do the rest or to give it back. An
-agent of one item gets no goal: its dispatch tells it the phases.
+**Goals (qits-5415, qits-5771).** An agent that leads its own items (a standing or an ad-hoc agent, a worker) is told
+in one message which status each of them is to reach next: REPORTED leads to REFINED, READY_FOR_DEV and IMPLEMENTING
+to IMPLEMENTED, IMPLEMENTED and VERIFYING to VERIFIED. Neither a subagent that was started nor a declared wait meets
+that. An agent of one item gets no goal: its dispatch tells it the phases.
 
-Claude Code checks a goal when a turn ends and no subagent runs, so often long after the phase that it names. The text
-therefore asks for what happened at any time in the session, a subagent that was started or a word on the item, and never
-for the form of the last answer. Nothing clears a goal in the harness when an item moves on.
+`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the goal of its
+holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such event. So do the end
+of a wait, and a harness that is launched anew. The goal is sent when all of this holds:
 
-`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the
-goal of its holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such
-event. So do the end of a wait on an item, and a harness that is launched anew: what the agent had started is
-gone with the old one. An item with an open wait of the agent is not named. The goal is sent when the agent is
-idle and has heard every other message, never to a stopped one, and only if an item is in a state the agent was
-not told of (`agent_goal.told`, written once the session took the goal). So a restart of this service, a
-redelivered event or a burst repeats nothing.
+- The agent has sat idle for `QITS_WORKSPACES_AGENT_GOAL_QUIET` (5m), with no turn and no background work, and has
+  heard every other message. A subagent counts until it ends, a background command alone for 25 minutes.
+- An item can go on. One cannot while the agent has an open wait for it, or while it has an unmet need, a block, or the
+  tag of a person or a condition. An open wait that names no item holds back all of them.
+- An item has another target than the agent was told of (`agent_goal.told`, written once the session took the goal). So
+  a phase that begins, a restart of this service, a redelivered event or a burst repeats nothing.
 
-As a brake, a goal that would name the same items in the same states as the last one sent (`agent_goal.sent`,
-V0038) is not sent, unless the harness is a new one. So an item that comes back to its state, or whose wait
-ends, is named again only in a goal that differs from the last. An agent that holds items and never had a goal
-gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent got
-a goal" with its items.
+It names every item that can go on, since it replaces the goal before. As a brake, a goal with the same items and
+targets as the last one sent (`agent_goal.sent`, V0038) is not sent, unless that one was cleared, a wait has ended or
+the harness is a new one. An unmet need is named once, in an ordinary message. An agent that holds items and never had
+a goal gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent
+got a goal" with its items.
 
-The first goal of a harness that was launched anew, also with a resumed session, names the items in IMPLEMENTING
-and VERIFYING too: their subagents may have ended with the harness before (qits-5509). Where none works any more, a
-fresh one goes on from what the item's thread says, only as many at a time as the workspace's memory allows.
-`agent_goal.anew` (V0040) holds from the launch until the harness has taken a goal
-that left nothing out, or nothing was to be named, so a goal that is dropped, put off or split, an event and a new
-service change nothing. Later goals name no running item, also when one was blocked or waited for at the first.
+**The end of a goal** (`internal/agents/goal_ends.go`). Claude Code does not let an agent stop while its goal is unmet, so
+one that only waits would be kept going. `agent_goal.active` (V0047) holds the goal that the session works on, also over a
+relaunch, which restores it. At the end of a turn, also while background work runs, the items of the active goal are
+looked at. When one that has not reached its target cannot go on, or was given back, the daemon is asked to clear the
+goal (`POST …/clear-goal`), and the rule above sets one for the others. The daemon clears only this goal, never a
+person's. An older daemon answers `404`, and Antigravity has no such command: there the goal only counts as ended here.
+Antigravity's goal tells its agent to cancel it when all that is left waits. "an agent's goal has ended" is logged with
+the item and the daemon's answer.
+
+The first goal of a harness that was launched anew, also with a resumed session, says that the subagents from before are
+gone (qits-5509). `agent_goal.anew` (V0040) holds from the launch until the harness has taken such a goal, or nothing
+was to be named.
 
 The agent's view has `goalDueSince` while a goal is due (`agent_goal.due_since`; `due_at` moves with each event):
-the goal is built once the agent is idle, and may turn out to have nothing to name.
+the goal is built once the agent has been idle long enough, and may turn out to have nothing to name.
 
 The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
 older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not
