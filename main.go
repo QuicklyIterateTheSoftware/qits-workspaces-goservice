@@ -28,7 +28,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/eventkeep"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/ingress"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
 	"qits.wohlben.eu/qits-workspaces-goservice/migrations"
@@ -73,7 +72,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	defer shutdown(context.Background())
-	log := logs.Logger("qits-workspaces-goservice")
+	log := telemetry.Logger("qits-workspaces-goservice")
 	slog.SetDefault(log)
 
 	pool, err := db.OpenFromEnv(ctx)
@@ -104,7 +103,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	hints := hintsFor(life)
-	agentsSvc := agentService(cfg, pool, life, tokens, logs.Logger("agents"))
+	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
 	declared := waitsService(cfg, pool, tokens, hints, life, agentsSvc, log)
 	renames := &readableids.Renames{DB: pool, Repositories: life.Repositories}
@@ -115,7 +114,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Causation:     func(ctx context.Context) string { return httpx.From(ctx).CausationID },
 		WithCausation: httpx.WithCausation,
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
-		Logger:        logs.Logger("eventstream"),
+		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
 		Listeners:     certificateListener(append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener(), renames.Listener()), certificate),
 	})
@@ -142,7 +141,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Bus:    kept,
 		Log:    log,
 	}
-	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, logs.Logger("daemonhost"))
+	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
@@ -170,7 +169,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	// The readable ids beside the stored UUIDs (qits-4935), until the database closes.
 	fillCtx, stopFill := context.WithCancel(ctx)
 	filled := make(chan struct{})
-	filler := &readableids.Filler{DB: pool, Projects: agentsSvc.Projects, Repositories: life.Repositories, Log: logs.Logger("readableids")}
+	filler := &readableids.Filler{DB: pool, Projects: agentsSvc.Projects, Repositories: life.Repositories, Log: telemetry.Logger("readableids")}
 	go func() { filler.Run(fillCtx); close(filled) }()
 	defer func() { stopFill(); <-filled }()
 

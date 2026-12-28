@@ -264,9 +264,6 @@ Every refusal on these four routes is one WARN line, `refused: <reason>`, with t
 status and, where known, subject and workspace (`internal/refusal`). That covers the role check's
 401, 403 and 503 too. What a proxy forwards from a daemon is not a refusal.
 
-Log values are plain: `internal/logs` writes ids and states as strings, not as the byte lists and
-`unhandled: (T) v` text the OTLP bridge writes for them.
-
 ## Workspace lifecycle
 
 `internal/lifecycle` (qits-3341) runs a workspace slot on an execution target through a qits-system

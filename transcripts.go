@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/logs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 )
@@ -19,7 +19,7 @@ func transcriptHost(ctx context.Context, cfg config.Config, pool *db.Pool, daemo
 	if err != nil {
 		return nil, nil, err
 	}
-	log := logs.Logger("transcripthost")
+	log := telemetry.Logger("transcripthost")
 	ingest := transcripthost.NewIngest(transcripthost.Ingest{
 		Queries: store.New(pool), Store: st, Daemons: daemons.Registry, Log: log,
 		Usage: &transcripthost.Recorder{DB: pool, Store: st},
