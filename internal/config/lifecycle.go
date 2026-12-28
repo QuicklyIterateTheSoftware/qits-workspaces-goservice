@@ -103,7 +103,7 @@ type Lifecycle struct {
 	// (QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB, default 3072, qits-5402).
 	ProjectContainerMemoryMb int
 	// WorkerContainerMemoryMb is the same for a worker's workspace
-	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB, default ContainerMemoryMb, qits-5421).
+	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB, default 10240, qits-5421).
 	WorkerContainerMemoryMb int
 	// NodeVolumes are the shared volumes a node names otherwise than the runner's defaults
 	// (QITS_WORKSPACES_NODE_VOLUMES, JSON by node name, e.g. {"buildbox": {"m2": "shared_m2"}}): where
@@ -203,7 +203,7 @@ func loadLifecycle() (Lifecycle, error) {
 	}{
 		{"QITS_WORKSPACES_CONTAINER_MEMORY_MB", "6144", &l.ContainerMemoryMb},
 		{"QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "3072", &l.ProjectContainerMemoryMb},
-		{"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", get("QITS_WORKSPACES_CONTAINER_MEMORY_MB", "6144"), &l.WorkerContainerMemoryMb},
+		{"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", "10240", &l.WorkerContainerMemoryMb},
 		{"QITS_WORKSPACES_FILL_MEMORY_MB", "1024", &l.FillMemoryMb},
 	} {
 		if *m.to, err = strconv.Atoi(get(m.name, m.byDefault)); err != nil || *m.to < 16 || *m.to > 1048576 {
