@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -103,6 +104,11 @@ func TestADeletedUsersAgentsEnd(t *testing.T) {
 		t.Errorf("%d AgentRemoved", len(events))
 	}
 	// The harnesses stop, and nothing is asked that deletes a file.
+	for _, a := range theirs {
+		if !slices.ContainsFunc(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield), func(c call) bool { return strings.Contains(c.path, a.AgentID) }) {
+			t.Errorf("the harness of %s was not stopped", a.Name)
+		}
+	}
 	if n := len(e.daemon.callsTo(http.MethodDelete, "")); n != 0 {
 		t.Errorf("%d removals asked of the daemon", n)
 	}
