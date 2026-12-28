@@ -64,8 +64,8 @@ func counted(items []WorkItem, name string) string {
 // counterOf is the counter a session name begins with; the names from before qits-5785 have none there.
 var counterOf = regexp.MustCompile(`^\d+/\d+ `)
 
-// sessionName is what the session of the ad-hoc agent is called: items are all the items it holds, and last is
-// the name it had, "" when that is not known.
+// sessionName is what the session of the ad-hoc agent is called: agent is its display name, items are all the
+// items it holds, and last is the name it had, "" when that is not known.
 func sessionName(agent string, items []WorkItem, last string) string {
 	var open []WorkItem
 	for _, i := range items {
@@ -162,7 +162,7 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 	if s.Projects == nil {
 		return a.SessionName
 	}
-	agent := deref(a.AgentName)
+	agent := displayName(a)
 	call, cancel := context.WithTimeout(ctx, sessionNameWait)
 	defer cancel()
 	work, err := s.heldBy(call, a)

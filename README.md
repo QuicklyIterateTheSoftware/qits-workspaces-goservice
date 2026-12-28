@@ -919,10 +919,13 @@ a machine with Docker, and an agent has neither.
 
   - A daemon that connects again also repeats the last word of a harness that crashed, in any order with the present
     one's. Of any agent, the older command's word does not count (`activity.isOutdated`).
+- **The display name** (qits-5788) of an ad-hoc agent is `Ad hoc <n>`, or its name when a person gave it. The number
+  (`agent_worktree.adhoc_number`) is the lowest that no ACTIVE agent has, in any project. A stopped agent keeps it, a
+  removed one frees it. The API answers it as `displayName`; the name stays the identifier everywhere.
 - **The session name** (qits-5063) of its Claude session shows its assigned work, the counter first (qits-5785):
-  `<done>/<all> <agent>`, or with the item (`1/2 qits-12 Fix the login`) when only one is not done, and `<agent>`
-  without any. VERIFIED counts as done. With all done the item stays (`agent_worktree.session_name`). The API
-  answers the name as `sessionName` of the agent. The daemon gets it with the start and, on a change or a
+  `<done>/<all> <display name>`, or with the item (`1/2 qits-12 Fix the login`) when only one is not done, and the
+  display name alone without any. VERIFIED counts as done. With all done the item stays
+  (`agent_worktree.session_name`). The API answers the name as `sessionName` of the agent. The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
   A worker's is `<done>/<all> <worker>`, as `1/12 worker-5`, also with one item left, and `worker-5` without
   any (qits-5619). A daemon from before qits-5619 refuses it, and the session keeps the name it has.

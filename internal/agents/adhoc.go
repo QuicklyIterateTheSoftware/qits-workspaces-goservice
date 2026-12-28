@@ -182,6 +182,16 @@ func madeUpAdhocName() string {
 	return "adhoc-" + adhocColours[rand.IntN(len(adhocColours))] + "-" + adhocAnimals[rand.IntN(len(adhocAnimals))]
 }
 
+// displayName is what people see an agent called: `Ad hoc <n>` for an ad-hoc agent without a name from a person
+// (qits-5788), else its name. The name stays the identifier. A removed agent goes by its name again, since another
+// one may have its number.
+func displayName(a store.AgentWorktree) string {
+	if a.AdhocNumber != nil && a.State != apigen.AgentStateRemoved.String() {
+		return fmt.Sprintf("Ad hoc %d", *a.AdhocNumber)
+	}
+	return deref(a.AgentName)
+}
+
 // adhocClash says why name cannot be used beside the agent named other, ""
 // when it can. A name that continues another ("fox", "fox-red") is refused:
 // each agent may push external/<name>-*, so one could push the other's branch.
@@ -300,7 +310,8 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	in := store.InsertAdhocAgentParams{ID: uuid.Must(uuid.NewV7()), WorkspaceID: &w.ID, RepositoryID: repository.RepositoryID,
 		RepositoryProject: repoProject, RepositoryName: repoName,
 		ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
-		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin}
+		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin,
+		Numbered: trimSpace(r.Name) == ""}
 	if work := item.ref(); !work.IsZero() {
 		in.EntityID = &item.QualifiedID
 		id := cmp.Or(item.ID, work.QualifiedID)
@@ -312,6 +323,12 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		}
 	}
 	a, err := s.q.InsertAdhocAgent(ctx, in)
+	for range 3 { // another process of this service took the number
+		if !violates(err, "uq_agent_worktree_active_adhoc_number") {
+			break
+		}
+		a, err = s.q.InsertAdhocAgent(ctx, in)
+	}
 	if err != nil {
 		undo()
 		if uniqueViolation(err) {

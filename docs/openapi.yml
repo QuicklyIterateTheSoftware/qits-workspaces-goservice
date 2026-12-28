@@ -201,10 +201,15 @@ components:
           $ref: "#/components/schemas/AgentKind"
         name:
           type: string
+        displayName:
+          type: string
+          description: "What to show an ad-hoc agent as: `Ad hoc 1`, or its name when a person gave it. The number is
+            the agent's until it is removed, and another agent may get it then. Everything that names an agent to the
+            platform takes `name`. Left out for any other agent."
         sessionName:
           type: string
           description: "What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
-            done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix the login`).
+            done, then its display name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix the login`).
             Its name alone while it holds nothing. Left out for any other agent, and until it is worked out."
         projectSlug:
           type: string
@@ -3550,7 +3555,7 @@ paths:
           state: {}
         output:
           rows: agents
-          columns: [agentId, workspaceRowId, entityId, name, runState, phase, waitingOn, attention.reason,
+          columns: [agentId, workspaceRowId, entityId, name, sessionName, runState, phase, waitingOn, attention.reason,
             entityTitle]
       parameters:
       - name: projectId
@@ -3902,7 +3907,7 @@ paths:
         args:
           id: { option: --work, position: 1, label: agent, completes: agents list }
         output:
-          columns: [agentId, entityId, name, entityTitle, entityStatus, state, runState, phase, phaseDetail,
+          columns: [agentId, entityId, name, displayName, sessionName, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
             sessionId, activity, waitingOn, messageHeldReason, goalDueSince, attention.reason, createdAt, lastActivityAt]
       parameters:

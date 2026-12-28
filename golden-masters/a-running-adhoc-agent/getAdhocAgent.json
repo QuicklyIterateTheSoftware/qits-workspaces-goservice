@@ -34,6 +34,7 @@
   "slot": "HELD",
   "kind": "ADHOC",
   "name": "fox",
+  "displayName": "Ad hoc 1",
   "sessionName": "1/2 contract-qits-12 Fix the login",
   "projectSlug": "contract-qits",
   "adhoc": true,

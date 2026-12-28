@@ -1,16 +1,22 @@
 -- Ad-hoc agents: led by a person in a workspace on that person's machine (qits-4755).
 
 -- name: InsertAdhocAgent :one
--- Placed and RUNNING from the start: an ad-hoc agent never waits in the queue.
+-- Placed and RUNNING from the start: an ad-hoc agent never waits in the queue. A numbered one gets the lowest
+-- number that no ACTIVE agent has, in any project.
 insert into agent_worktree (
   id, workspace_id, repository_id, kind, project_slug, agent_name, entity_id, ticket_id, epic_id,
   wrapper_branch, harness, state, run_state, created_at, placed_at, causation_id, admin_agent,
-  repository_project, repository_name, repository_named_at
+  repository_project, repository_name, repository_named_at, adhoc_number
 ) values (
   @id, @workspace_id, nullif(@repository_id::text, ''), 'ADHOC', @project_slug, @agent_name, @entity_id, @ticket_id, @epic_id,
   @wrapper_branch, @harness, 'ACTIVE', 'RUNNING', @created_at, @placed_at, @causation_id, @admin_agent,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
-  case when sqlc.narg(repository_name)::text is not null then now() end
+  case when sqlc.narg(repository_name)::text is not null then now() end,
+  case when @numbered::boolean then (
+    select min(n)::integer
+    from generate_series(1, (select count(*) + 1 from agent_worktree where state = 'ACTIVE' and adhoc_number is not null)) n
+    where not exists (select 1 from agent_worktree a where a.state = 'ACTIVE' and a.adhoc_number = n)
+  ) end
 )
 returning *;
 
