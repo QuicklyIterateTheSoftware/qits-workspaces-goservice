@@ -134,8 +134,13 @@ type AgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -218,8 +223,13 @@ type AdhocAgentDto struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.
@@ -1824,8 +1834,13 @@ type RenewedToken struct {
 	Slot           AgentSlot      `json:"slot"`
 	Kind           AgentKind      `json:"kind,omitzero"`
 	Name           string         `json:"name,omitempty"`
-	ProjectSlug    string         `json:"projectSlug,omitempty"`
-	Surface        string         `json:"surface,omitempty"`
+	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
+	// done, then its name, or for an ad-hoc agent with one item left that item (`1/2 qits-12 Fix
+	// the login`). Its name alone while it holds nothing. Left out for any other agent, and until
+	// it is worked out.
+	SessionName string `json:"sessionName,omitempty"`
+	ProjectSlug string `json:"projectSlug,omitempty"`
+	Surface     string `json:"surface,omitempty"`
 	// True for an agent a person leads on their own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc agents only.

@@ -300,7 +300,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			StartRefusal: a.StartRefusal, StartRefusedAt: a.StartRefusedAt, Waits: waits[a.ID],
 			BlockedAt: a.BlockedAt, DeskAskedAt: a.DeskAskedAt,
 			Phase: enum.Ptr(apigen.ParseAgentPhase, ph.phase), PhaseSince: ph.since, PhaseDetail: ph.detail, Slot: enum.Of(apigen.ParseAgentSlot, slotOf(a, slot)),
-			WaitingOn: nil, WaitingOnSince: nil, Attention: nil, WaitsForQuota: quotaWaitView(a),
+			WaitingOn: nil, WaitingOnSince: nil, Attention: nil, WaitsForQuota: quotaWaitView(a), SessionName: enum.Or(a.SessionName),
 		}
 		if slot != nil {
 			v.AgentConfigurationError = enum.Or(slot.AgentConfigurationError)
