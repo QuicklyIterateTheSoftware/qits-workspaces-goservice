@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // IsStarted tells whether the scheduler holds the agent as started.
@@ -23,4 +24,13 @@ func ShortenForcedLook(cleanup func(func()), look time.Duration) {
 	was := forcedLook
 	forcedLook = look
 	cleanup(func() { forcedLook = was })
+}
+
+// IdleSince has the agent's last IDLE frame come at at.
+func (s *Service) IdleSince(a store.AgentWorktree, at time.Time) {
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	e := s.activity.byAgent[keyOf(a)]
+	e.idleAt = at
+	s.activity.byAgent[keyOf(a)] = e
 }

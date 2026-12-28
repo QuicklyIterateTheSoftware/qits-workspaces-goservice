@@ -114,8 +114,8 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -203,8 +203,8 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -1814,8 +1814,8 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the items to start a subagent for. It is built once the agent is idle, and is not
-	// sent when nothing is to be named then. Left out when none is due.
+	// names the status which each item is to reach. It is built once the agent has been idle for
+	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -2820,6 +2820,10 @@ type ReportedLimit struct {
 	UsedPercent float64 `json:"usedPercent"`
 	// Null when the harness does not say it, as of a limit that nobody uses.
 	ResetsAt *time.Time `json:"resetsAt"`
+	// How long before this report the session first saw this value: an idle session repeats an
+	// old one. It is an age, so that the clocks of two nodes need not agree. The value that was
+	// seen last counts, also a lower one. Without it the higher value counts within one window.
+	AgeSeconds *float64 `json:"ageSeconds"`
 }
 
 // Quotas is the document's schema.
@@ -2840,7 +2844,9 @@ type ProviderQuota struct {
 	// reportedAt where that is null, nothing is known to be used.
 	UsedPercent float64    `json:"usedPercent"`
 	ResetsAt    *time.Time `json:"resetsAt"`
-	ReportedAt  time.Time  `json:"reportedAt"`
+	// When a session first saw the value, or when it was reported where the report did not say
+	// that.
+	ReportedAt time.Time `json:"reportedAt"`
 }
 
 // HarnessQuotaGroup is the document's schema.

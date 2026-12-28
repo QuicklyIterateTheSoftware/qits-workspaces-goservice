@@ -38,6 +38,7 @@ erDiagram
   %% agent_goal: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentGoal (service)
   agent_goal {
     uuid agent_id PK, FK "not null"
+    text active
     boolean anew "not null"
     uuid anew_said
     timestamptz due_at

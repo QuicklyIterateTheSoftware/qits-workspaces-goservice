@@ -22,6 +22,11 @@ func limit(group, window string, used float64, resetsAt *time.Time) apigen.Repor
 	return apigen.ReportedLimit{Group: &group, Window: window, UsedPercent: used, ResetsAt: resetsAt}
 }
 
+func seen(ago time.Duration, l apigen.ReportedLimit) apigen.ReportedLimit {
+	l.AgeSeconds = ptr(ago.Seconds())
+	return l
+}
+
 func (e *env) quotas() apigen.Quotas {
 	e.t.Helper()
 	q, err := e.svc.Quotas(context.Background())
@@ -62,6 +67,36 @@ func TestTheAgentsReportTheLimitsOfTheirProvider(t *testing.T) {
 	e.report(claude, "s-2", "opus", limit("", "FIVE_HOUR", 45.1, &reset))
 	if h := e.history(apigen.AgentHarnessClaude); len(h) != 3 || h[2].UsedPercent != 45.1 || len(e.history(apigen.AgentHarnessAgy)) != 0 {
 		t.Fatalf("%+v", h)
+	}
+}
+
+// A provider gives quota back within a window: a lower value of another session counts, one that an idle session
+// repeats does not, and neither does one from before a stop at the limit (qits-5705).
+func TestALowerValueThatWasSeenLaterCounts(t *testing.T) {
+	e := newWorkers(t)
+	id, _ := e.startedAs(apigen.AgentHarnessClaude)
+	week := time.Now().Add(50 * time.Hour)
+	for _, step := range []struct {
+		session   string
+		ago       time.Duration
+		used      float64
+		want      float64
+		wantedAgo time.Duration
+	}{
+		{"s-1", 10 * time.Minute, 91, 91, 10 * time.Minute},
+		{"s-2", 5 * time.Minute, 60, 60, 5 * time.Minute},
+		{"s-1", 10 * time.Minute, 91, 60, 5 * time.Minute},
+		{"s-3", -time.Hour, 61, 61, 0}, // a clock that went back
+		{"s-4", 1e6 * time.Hour, 99, 61, 0},
+	} {
+		e.report(id, step.session, "opus", seen(step.ago, limit("", "WEEKLY", step.used, &week)))
+		q := e.quotas().Quotas[0]
+		if off := time.Since(q.ReportedAt) - step.wantedAgo; q.UsedPercent != step.want || off < 0 || off > time.Minute {
+			t.Errorf("%+v: %+v", step, q)
+		}
+	}
+	if h := e.history(apigen.AgentHarnessClaude); len(h) != 3 {
+		t.Errorf("%+v", h)
 	}
 }
 

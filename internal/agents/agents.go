@@ -259,6 +259,8 @@ type Service struct {
 	changingSession map[uuid.UUID]bool
 	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
 	sessionEndHeld map[uuid.UUID]heldSessionEnd
+	// goalLooks is what each agent's active goal was looked at with last (goal_ends.go).
+	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
 	endedSessions map[uuid.UUID]string
 }
@@ -352,6 +354,7 @@ func New(s *Service) *Service {
 	s.cameUp = map[int64]bool{}
 	s.changingSession = map[uuid.UUID]bool{}
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
+	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
 	return s
 }
