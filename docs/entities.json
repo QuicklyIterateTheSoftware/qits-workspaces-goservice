@@ -121,14 +121,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getAdhocAgent",
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents/{id}",
@@ -287,14 +279,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -609,14 +593,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getAdhocAgent",
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents/{id}",
@@ -925,14 +901,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1587,14 +1555,6 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/discard",
           "dto": "AgentDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "dispatchAgent",
-          "method": "POST",
-          "path": "/workspaces/api/agent-dispatches",
-          "dto": "Dispatch",
           "kind": "schema",
           "cardinality": "single"
         },

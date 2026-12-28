@@ -82,7 +82,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	}
 	return projects.Pact(t, "qits-workspaces-goservice", nil,
 		// The agent machinery (qits-3344).
-		contracts.GoldenRow{Trigger: contracts.OnOperation("dispatchAgent"), State: "a bug ticket in detail", OperationID: "getWork",
+		contracts.GoldenRow{Trigger: contracts.OnOperation("renewAgentToken"), State: "a bug ticket in detail", OperationID: "getWork",
 			Client: agentsProjects, Consumes: work,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, op.Params["qualifiedId"])
@@ -91,7 +91,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
-		missing(contracts.OnOperation("dispatchAgent"), "", agentsProjects, func(ctx context.Context, base, id string) error {
+		missing(contracts.OnOperation("renewAgentToken"), "", agentsProjects, func(ctx context.Context, base, id string) error {
 			w, ok, err := (&agents.ProjectsClient{URL: base}).WorkItem(ctx, id)
 			if err == nil && ok {
 				err = fmt.Errorf("the missing work item reads %+v", w)

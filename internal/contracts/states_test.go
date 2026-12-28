@@ -114,15 +114,6 @@ var stateSetups = map[string]stateSetup{
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
 		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}),
-	"a-wrapper-repository-and-a-ticket-to-dispatch-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
-		b.knowsTheTicket()
-		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
-	}),
-	"an-agent-working-on-a-ticket-that-is-dispatched-again-by-its-qualified-id": seed(func(t testing.TB, b *backend) {
-		b.knowsTheTicket()
-		slot := b.slot(t, slotOf{repo: dispatchRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
-		b.agent(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), bugTicket, dispatchRepo, time.Now())
-	}),
 	"a-running-standing-agent": seed(func(t testing.TB, b *backend) {
 		slot, err := b.q.InsertStandingSlot(context.Background(), store.InsertStandingSlotParams{RepositoryID: wrapperRepo})
 		if err != nil {
@@ -219,10 +210,6 @@ var stateSetups = map[string]stateSetup{
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),
 	"no-work-item-has-an-open-workspace": seed(func(testing.TB, *backend) {}),
 
-	"a-wrapper-repository-and-a-ticket-to-dispatch": seed(func(t testing.TB, b *backend) {
-		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
-		b.slot(t, slotOf{repo: waitingRepo, label: "contract-waiting", runtime: apigen.WorkspaceRuntimeStatusQueued.String()})
-	}),
 	"a-project-with-agents-bound-to-work-items": seed(func(t testing.TB, b *backend) {
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
 		b.byState(t, agentRemoved, &slot, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String())

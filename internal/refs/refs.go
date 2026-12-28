@@ -8,7 +8,6 @@
 package refs
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -207,13 +206,6 @@ func (r *Resolver) endsNoOther(ctx context.Context, ref, id string) error {
 	return &lifecycle.Refusal{Status: http.StatusConflict, Code: agents.CodeHoldsOtherItems, Message: fmt.Sprintf(
 		"%s is held by %s, which also holds %s. This would end its work on %s. To do it anyway, name the agent by its id: %s.",
 		named, who, which, ends, id)}
-}
-
-// Work is the id of a work item, by its qualified id: that one itself when qits-projects does not say the
-// UUID, for the handlers take either.
-func (r *Resolver) Work(ctx context.Context, ref string) (string, error) {
-	item, err := r.item(ctx, ref)
-	return cmp.Or(item.ID, item.QualifiedID), err
 }
 
 // Named is the work item ref names by either id, for a route that only looks for its agents: a qualified

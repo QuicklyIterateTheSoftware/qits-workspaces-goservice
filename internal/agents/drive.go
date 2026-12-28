@@ -230,7 +230,7 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 	delete(s.pendingSince, a.ID)
 	delete(s.firstStarts, a.ID)
 	s.mu.Unlock()
-	reason := what + ": fix the cause, lift the block of the item, then restart the agent or dispatch the item again."
+	reason := what + ": fix the cause, lift the block of the item, then restart the agent."
 	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
 	s.audit(a, "stopped", provisionFailedBy, a.RunState, apigen.AgentRunStateStopped.String())
 	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
@@ -681,7 +681,7 @@ func (s *Service) stopNeverRun(ctx context.Context, a store.AgentWorktree, rowID
 		return
 	}
 	s.recordRefusal(ctx, rowID, a, "Workspace "+itoa(rowID)+" was stopped by "+by+" before the agent ran, so the agent is stopped too. "+
-		"Restart the agent or dispatch its item again to start both.")
+		"Restart the agent to start both.")
 }
 
 // stopAsked: by stopped a slot that was STOPPED already. Its agents that never ran would have it started again, so

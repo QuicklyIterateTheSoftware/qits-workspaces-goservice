@@ -87,7 +87,6 @@ var Routes = []Route{
 	op(apigen.OpListAgents, readersAndSystem...),
 	op(apigen.OpGetMe, readersAndSystem...),
 	op(apigen.OpGetAgent, readersAndSystem...),
-	op(apigen.OpCreateAgent, people...),
 	op(apigen.OpDiscardAgent, people...),
 	op(apigen.OpPromptAgent, peopleAndSystem...),
 	op(apigen.OpInterruptAgent, peopleAndSystem...),
@@ -112,7 +111,6 @@ var Routes = []Route{
 	op(apigen.OpClaimAdhocLease, holders...),
 	op(apigen.OpReportAdhocLease, holders...),
 	// AgentDispatchController: /agent-dispatches. Class: peopleAndSystem.
-	op(apigen.OpDispatchAgent, peopleAndSystem...),
 	op(apigen.OpDeliverAgentTurn, peopleAndSystem...),
 	op(apigen.OpMarkAgentDispatchBlocked, peopleAndSystem...),
 	op(apigen.OpMarkAgentDispatchEntity, peopleAndSystem...),

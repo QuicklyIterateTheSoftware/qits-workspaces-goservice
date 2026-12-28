@@ -49,8 +49,8 @@ func TestFailed(t *testing.T) {
 // The texts of a body that is refused name the types its callers know.
 func TestBody(t *testing.T) {
 	bodies := calls.Bodies{Invalid: func(err error) string { return "bad: " + err.Error() }}
-	read := func(raw string) func(int64) (apigen.CreateAgentRequest, error) {
-		return func(int64) (v apigen.CreateAgentRequest, err error) {
+	read := func(raw string) func(int64) (apigen.CreateAdhocAgentRequest, error) {
+		return func(int64) (v apigen.CreateAdhocAgentRequest, err error) {
 			if raw == "" {
 				return v, io.EOF
 			}
@@ -60,8 +60,8 @@ func TestBody(t *testing.T) {
 	}
 	for raw, want := range map[string]string{
 		"": "", "{}": "", "{": "bad: unexpected end of JSON input",
-		`{"admin":1}`: "bad: json: cannot unmarshal number into Go struct field createRequest.admin of type bool",
-		`[]`:          "bad: json: cannot unmarshal array into Go value of type agentapi.createRequest",
+		`{"admin":1}`: "bad: json: cannot unmarshal number into Go struct field adhocCreateRequest.admin of type bool",
+		`[]`:          "bad: json: cannot unmarshal array into Go value of type agentapi.adhocCreateRequest",
 	} {
 		_, err := calls.Body(bodies, read(raw))
 		if got := fmt.Sprint(err); want == "" && err != nil || want != "" && got != want {
@@ -79,8 +79,8 @@ func TestBody(t *testing.T) {
 	} else if status, _ := refused.Answer(); status != http.StatusRequestEntityTooLarge {
 		t.Error(status)
 	}
-	if _, err := calls.Member[string](bodies, json.RawMessage("1"), "CreateAgentRequest", "harness"); err == nil ||
-		err.Error() != "bad: json: cannot unmarshal number into Go struct field createRequest.harness of type string" {
+	if _, err := calls.Member[string](bodies, json.RawMessage("1"), "CreateAdhocAgentRequest", "harness"); err == nil ||
+		err.Error() != "bad: json: cannot unmarshal number into Go struct field adhocCreateRequest.harness of type string" {
 		t.Error(err)
 	}
 }

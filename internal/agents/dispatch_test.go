@@ -23,11 +23,11 @@ import (
 
 // Ported from Java AgentServiceTest: dispatch, placement and the phases.
 
-func TestARegularAgentQueuesWhileALeaseWaitsAndARepressAnswersIt(t *testing.T) {
+func TestARegularAgentQueuesWhileALeaseWaits(t *testing.T) {
 	e := newEnv(t)
 	e.leaseWaits()
 	first := e.dispatch("w-queued", "go")
-	if !first.Fresh || first.AgentLaunch.String() != apigen.AgentLaunchQueued.String() || first.Agent.WorkspaceRowID != nil ||
+	if first.Agent.WorkspaceRowID != nil ||
 		first.Agent.RunState.String() != apigen.AgentRunStateQueued.String() || first.Agent.Slot.String() != "QUEUED" {
 		t.Fatalf("a lease waits already: %+v", first)
 	}
@@ -35,10 +35,6 @@ func TestARegularAgentQueuesWhileALeaseWaitsAndARepressAnswersIt(t *testing.T) {
 	_ = json.Unmarshal([]byte(*e.row(first.Agent.AgentID).GitRefs), &refs)
 	if !slices.Equal(refs, []string{"refs/heads/ticket/w-queued", "refs/heads/ticket/w-queued-*"}) {
 		t.Fatalf("git refs %v", refs)
-	}
-	again := e.dispatch("w-queued", "go")
-	if again.Fresh || again.Agent.AgentID != first.Agent.AgentID {
-		t.Fatalf("a repress: %+v", again)
 	}
 }
 
@@ -122,42 +118,6 @@ func TestAnAgentsPhaseTimesFollowItsPlacementStartStopAndRequeue(t *testing.T) {
 	}
 	if !slices.Contains(e.events(), agents.EventRequeued) {
 		t.Fatalf("no AgentRequeued: %v", e.events())
-	}
-}
-
-func TestAnAgentNeedsAWorkItemAndABranchOtherThanTheDefault(t *testing.T) {
-	e := newEnv(t)
-	if _, err := e.dispatchErr(" ", ""); err == nil {
-		t.Fatal("a blank work item")
-	} else {
-		refusal(t, err, http.StatusBadRequest)
-	}
-	_, err := e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: repoID, WrapperBranch: "main", WorkID: "w-main"})
-	refusal(t, err, http.StatusBadRequest)
-	_, err = e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: "nope", WrapperBranch: "ticket/x", WorkID: "x"})
-	refusal(t, err, http.StatusNotFound)
-	_, err = e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: repoID, WrapperBranch: "ticket/x", WorkID: "x", Harness: "GPT"})
-	refusal(t, err, http.StatusBadRequest)
-}
-
-// qits-3344 review: a work item's agent in another repository is never the
-// answer to a dispatch naming this one; an OBSOLETE one there is not revived.
-func TestADispatchNeverReachesTheItemsAgentInAnotherRepository(t *testing.T) {
-	e := newEnv(t)
-	e.leaseWaits()
-	other, err := e.svc.Dispatch(context.Background(), agents.Request{RepositoryID: "other", WrapperBranch: "ticket/w-x", WorkID: "w-x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.idle()
-	_, err = e.dispatchErr("w-x", "go")
-	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeOtherRepository {
-		t.Fatalf("code %s", r.Code)
-	}
-	e.setAgent(other.Agent.AgentID, func(a *store.AgentWorktree) { a.State = apigen.AgentStateObsolete.String() })
-	d := e.dispatch("w-x", "go")
-	if !d.Fresh || d.Agent.AgentID == other.Agent.AgentID || e.row(other.Agent.AgentID).State != apigen.AgentStateObsolete.String() {
-		t.Fatalf("the obsolete agent of another repository was revived: %+v", d)
 	}
 }
 
@@ -293,27 +253,6 @@ func TestAMachineDeliveryLeavesAStoppedAgentStopped(t *testing.T) {
 	}
 }
 
-func TestADispatchOfAStoppedAgentsItemStartsItAgainWithEveryWaitingTurn(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	id, _ := e.placed("w-restart-dispatch", "go")
-	_, _ = e.svc.Stop(ctx, uuid.MustParse(id), "alice")
-	_, _ = e.svc.DeliverToWork(ctx, "w-restart-dispatch", "first", false)
-	e.daemon.forget()
-	d := e.dispatch("w-restart-dispatch", "second")
-	if d.Fresh || d.Agent.AgentID != id {
-		t.Fatalf("%+v", d)
-	}
-	e.pass()
-	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() {
-		t.Fatalf("row %+v", r)
-	}
-	said := strings.Join(append(e.daemon.turns(), startInstructions(e)...), "\n")
-	if !strings.Contains(said, "first") || !strings.Contains(said, "second") {
-		t.Fatalf("said %q", said)
-	}
-}
-
 func startInstructions(e *env) []string {
 	var out []string
 	for _, c := range e.daemon.starts() {
@@ -322,19 +261,6 @@ func startInstructions(e *env) []string {
 		}
 	}
 	return out
-}
-
-func TestADispatchOfAnAgentStoppedWhileQueuedQueuesItAgain(t *testing.T) {
-	e := newEnv(t)
-	e.leaseWaits()
-	d := e.dispatch("w-stop-queued", "go")
-	if _, err := e.svc.Stop(context.Background(), uuid.MustParse(d.Agent.AgentID), "alice"); err != nil {
-		t.Fatal(err)
-	}
-	again := e.dispatch("w-stop-queued", "")
-	if again.AgentLaunch.String() != apigen.AgentLaunchQueued.String() || e.row(d.Agent.AgentID).RunState != apigen.AgentRunStateQueued.String() {
-		t.Fatalf("%+v", again)
-	}
 }
 
 func TestAStopWithNoDaemonAnsweringStillStops(t *testing.T) {

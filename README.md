@@ -18,7 +18,7 @@ daemon's sockets and the proxies are in `internal/server`.
 |---|---|---|
 | `/workspaces/api/workspaces…` (lifecycle, reads) | 8 | qits-3341 |
 | `/workspaces/daemon/{id}`, `/workspaces/daemon/stream/…`, `/workspaces/container/…`, `/workspaces/agent/…` | 4 | qits-3342 (done; see "Workspace daemons") |
-| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 16 | qits-3344 |
+| `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 15 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
 | `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
@@ -216,7 +216,7 @@ the service reaches the daemon's API through a reverse tunnel.
 - **A repository** (qits-4935) is the pair `store.Repository`: its UUID and its project's slug with its
   name. Two are the same by the UUID where both have one, else by the slug and the name. A name can
   change and be another's later, so it never outweighs a UUID. `Key()` is what a lookup takes: the
-  UUID, or `<project>/<name>`. The dispatch, the creation of an agent, the statement of a project's
+  UUID, or `<project>/<name>`. The creation of an agent, the statement of a project's
   agents (`projectSlug`, `repositoryName`) and the branch sweep (`projectSlug`, `name`) take the name;
   `repositoryId` and the sweep's `id` are deprecated and decide when both are said. A name without its
   project is 400. While the git host cannot say which repository is meant, the sweep deletes nothing.
@@ -236,7 +236,9 @@ the service reaches the daemon's API through a reverse tunnel.
   but the first version with them writes the UUIDs everywhere. The version before it cannot read a row
   whose `repository_id` is null, so UUIDs may be left out only once a rollback goes to a version with
   V0025.
-- **A dispatch** stores the qualified id qits-projects gives its item. Another `entityId` is 400, and
+- **An agent for one item** is created by `POST /workspaces/api/agents` alone; the dispatch of qits-projects and
+  its route `POST /agent-dispatches` are gone (qits-5425), and the routes below it serve the agents of one item
+  and the workers. The creation stores the qualified id qits-projects gives the item. Another `entityId` is 400, and
   one that cannot be checked is 503.
 - **`internal/daemonproxy`**: `/workspaces/container/<id>/…` and `/workspaces/agent/<uuid>/…`,
   HTTP and WebSocket, forwarded through the tunnel with the service's bearer.

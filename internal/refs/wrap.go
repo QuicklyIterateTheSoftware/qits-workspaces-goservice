@@ -20,7 +20,6 @@ type kind int
 
 const (
 	agent kind = iota
-	work
 	project
 	repository
 	// named is a work item whose agents are looked for: Resolver.Named.
@@ -50,8 +49,6 @@ const projectQuery = "project"
 // routes are the ids beside an agent's own, which fieldsOf finds in the path.
 var routes = map[string]fields{
 	"GET " + prefix + "/agents":                      {query: map[string]kind{"workId": named, "projectId": project}},
-	"POST " + prefix + "/agents":                     {body: map[string]kind{"workId": work, "repositoryId": repository}},
-	"POST " + prefix + "/agent-dispatches":           {body: map[string]kind{"workId": work, "ticketId": work, "epicId": work, "repositoryId": repository}},
 	"POST " + prefix + "/agent-dispatches/delivery":  {body: map[string]kind{"workId": named}},
 	"POST " + prefix + "/agent-dispatches/blocked":   {body: map[string]kind{"workId": named}},
 	"POST " + prefix + "/agent-dispatches/entity":    {body: map[string]kind{"workId": named}},
@@ -123,8 +120,6 @@ func (r *Resolver) resolve(ctx context.Context, k kind, project, ref string) (st
 	switch k {
 	case agent:
 		return r.Agent(ctx, ref)
-	case work:
-		return r.Work(ctx, ref)
 	case named:
 		return r.Named(ctx, ref)
 	case repository:

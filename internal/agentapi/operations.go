@@ -19,11 +19,6 @@ func (a API) ListAgents(ctx context.Context, call apigen.ListAgentsCall) (apigen
 	return calls.Refusals[apigen.ListAgentsAnswer]{404: apigen.ListAgents404, 503: apigen.ListAgents503}.Of(a.listAgents(ctx, call))
 }
 
-// CreateAgent answers POST /workspaces/api/agents.
-func (a API) CreateAgent(ctx context.Context, call apigen.CreateAgentCall) (apigen.CreateAgentAnswer, error) {
-	return calls.Refusals[apigen.CreateAgentAnswer]{400: apigen.CreateAgent400, 403: apigen.CreateAgent403, 404: apigen.CreateAgent404, 409: apigen.CreateAgent409, 413: apigen.CreateAgent413, 503: apigen.CreateAgent503}.Of(a.createAgent(ctx, call))
-}
-
 // GetAgent answers GET /workspaces/api/agents/{id}.
 func (a API) GetAgent(ctx context.Context, call apigen.GetAgentCall) (apigen.GetAgentAnswer, error) {
 	return calls.Refusals[apigen.GetAgentAnswer]{404: apigen.GetAgent404, 503: apigen.GetAgent503}.Of(a.getAgent(ctx, call))
@@ -62,11 +57,6 @@ func (a API) RestartAgent(ctx context.Context, call apigen.RestartAgentCall) (ap
 // StopAgent answers POST /workspaces/api/agents/{id}/stop.
 func (a API) StopAgent(ctx context.Context, call apigen.StopAgentCall) (apigen.StopAgentAnswer, error) {
 	return calls.Refusals[apigen.StopAgentAnswer]{403: apigen.StopAgent403, 404: apigen.StopAgent404, 409: apigen.StopAgent409, 503: apigen.StopAgent503}.Of(a.stopAgent(ctx, call))
-}
-
-// DispatchAgent answers POST /workspaces/api/agent-dispatches.
-func (a API) DispatchAgent(ctx context.Context, call apigen.DispatchAgentCall) (apigen.DispatchAgentAnswer, error) {
-	return calls.Refusals[apigen.DispatchAgentAnswer]{400: apigen.DispatchAgent400, 403: apigen.DispatchAgent403, 404: apigen.DispatchAgent404, 409: apigen.DispatchAgent409, 413: apigen.DispatchAgent413, 503: apigen.DispatchAgent503}.Of(a.dispatchAgent(ctx, call))
 }
 
 // MarkAgentDispatchBlocked answers POST /workspaces/api/agent-dispatches/blocked.

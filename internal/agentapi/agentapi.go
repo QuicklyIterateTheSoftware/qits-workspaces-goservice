@@ -62,13 +62,6 @@ const (
 	ownProject  = desk.OwnProject
 	// deskPromptsOwnProject is the dispatch API's refusal of another project's item.
 	deskPromptsOwnProject = "The delivery desk may prompt only the agents of its own project."
-	noAdminAgent          = "The delivery desk may not create an admin agent: it would hold a workspace-admin " +
-		"credential, pushes included."
-	// adminNotPorted refuses admin: true to everyone else: admin agents are not ported (owner ruling).
-	adminNotPorted = "This API creates no admin agent: an admin agent would hold the host's docker socket, " +
-		"and this service has none."
-	dispatchNoAdmin = "This API never creates an admin agent: an admin agent holds the host's docker socket and " +
-		"comes only from a person's API, POST /workspaces/api/agents."
 )
 
 // requireProject refuses a bound desk that does not serve project.
@@ -109,43 +102,6 @@ func (a API) requireWorkItem(ctx context.Context, workID string) error {
 	}
 	for _, p := range projects {
 		if err := requireProject(ctx, p, deskPromptsOwnProject); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// requireDispatch checks a bound desk's dispatch against what it can act
-// on, not only the repository it names: every existing agent of the work
-// item (requireWorkItem; Dispatch also refuses an agent in another
-// repository) and the own project, at qits-projects, of the work item and of
-// each item in also. An item qits-projects does not know, or cannot be asked
-// about, is refused.
-func (a API) requireDispatch(ctx context.Context, repositoryID, workID string, also ...*string) error {
-	if !desk.Bound(ctx) {
-		return nil
-	}
-	if err := a.requireRepository(ctx, repositoryID); err != nil {
-		return err
-	}
-	if err := a.requireWorkItem(ctx, workID); err != nil {
-		return err
-	}
-	ids := []string{workID}
-	for _, v := range also {
-		if id := strings.TrimSpace(enum.Or(v)); id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	for _, id := range ids {
-		project, found, err := a.Service.ProjectOfWorkItem(ctx, id)
-		if err != nil {
-			return calls.Refuse(http.StatusForbidden, ownProject)
-		}
-		if !found {
-			return notFound("Work item not found: ", id)
-		}
-		if err := requireProject(ctx, project, ownProject); err != nil {
 			return err
 		}
 	}
@@ -286,58 +242,6 @@ func (a API) getAgent(ctx context.Context, call apigen.GetAgentCall) (none apige
 	return apigen.GetAgent200(v), err
 }
 
-func (a API) createAgent(ctx context.Context, call apigen.CreateAgentCall) (none apigen.CreateAgentAnswer, _ error) {
-	b, err := calls.Body(bodies, call.Body)
-	if err != nil {
-		return none, err
-	}
-	wanted, err := calls.Member[string](bodies, b.Harness, "CreateAgentRequest", "harness")
-	if err != nil {
-		return none, err
-	}
-	if b.RepositoryID, err = repositoryKey(b.RepositoryID, b.ProjectSlug, b.RepositoryName); err != nil {
-		return none, err
-	}
-	if err := requiredWorkItem(&b.WorkID); err != nil {
-		return none, err
-	}
-	if enum.Or(b.Admin) {
-		if desk.Bound(ctx) {
-			return none, calls.Refuse(http.StatusForbidden, noAdminAgent)
-		}
-		return none, badRequest(adminNotPorted)
-	}
-	harness, err := harnessOf(wanted)
-	if err != nil {
-		return none, err
-	}
-	if err := a.requireDispatch(ctx, b.RepositoryID, b.WorkID); err != nil {
-		return none, err
-	}
-	epic := strings.EqualFold(b.Kind, "EPIC")
-	branch := b.WrapperBranch
-	if strings.TrimSpace(branch) == "" {
-		item := enum.Or(b.EntityID)
-		if strings.TrimSpace(item) == "" {
-			item = b.WorkID
-		}
-		if epic {
-			branch = "epic/" + item
-		} else {
-			branch = "ticket/" + item
-		}
-	}
-	req := agents.Request{RepositoryID: b.RepositoryID, WrapperBranch: branch, WorkID: b.WorkID, EntityID: b.EntityID,
-		Harness: harness, Instruction: b.Instruction}
-	if epic {
-		req.EpicID = &b.WorkID
-	} else {
-		req.TicketID = &b.WorkID
-	}
-	d, err := a.Service.Dispatch(ctx, req)
-	return apigen.CreateAgent200(d), err
-}
-
 func (a API) discardAgent(ctx context.Context, call apigen.DiscardAgentCall) (none apigen.DiscardAgentAnswer, _ error) {
 	id, err := a.boundAgent(ctx, call.ID())
 	if err != nil {
@@ -442,50 +346,6 @@ func (a API) getAgentActiveProcess(ctx context.Context, call apigen.GetAgentActi
 		out.TechnicalProcessID = &p
 	}
 	return apigen.GetAgentActiveProcess200(out), err
-}
-
-func (a API) dispatchAgent(ctx context.Context, call apigen.DispatchAgentCall) (none apigen.DispatchAgentAnswer, _ error) {
-	b, err := calls.Body(bodies, call.Body)
-	if err != nil {
-		return none, err
-	}
-	wanted, err := calls.Member[string](bodies, b.Harness, "DispatchAgentRequest", "harness")
-	if err != nil {
-		return none, err
-	}
-	if b.RepositoryID, err = repositoryKey(b.RepositoryID, b.ProjectSlug, b.RepositoryName); err != nil {
-		return none, err
-	}
-	for _, f := range []struct{ name, v string }{{"wrapperBranch", b.WrapperBranch}, {"workId", b.WorkID}} {
-		if err := required(f.name, f.v); err != nil {
-			return none, err
-		}
-	}
-	for _, v := range []*string{&b.WorkID, b.TicketID, b.EpicID} {
-		if v == nil || strings.TrimSpace(*v) == "" {
-			continue
-		}
-		if err := workItem(v); err != nil {
-			return none, err
-		}
-	}
-	if enum.Or(b.Admin) {
-		return none, badRequest(dispatchNoAdmin)
-	}
-	harness, err := harnessOf(wanted)
-	if err != nil {
-		return none, err
-	}
-	if err := a.requireDispatch(ctx, b.RepositoryID, b.WorkID, b.TicketID, b.EpicID); err != nil {
-		return none, err
-	}
-	req := agents.Request{RepositoryID: b.RepositoryID, WrapperBranch: b.WrapperBranch, WorkID: b.WorkID,
-		EntityID: b.EntityID, TicketID: b.TicketID, EpicID: b.EpicID, Harness: harness, Instruction: b.Instruction}
-	if b.EntityTitle != nil || b.EntityStatus != nil || b.EntityBlocked != nil {
-		req.Facts = &agents.Facts{Title: b.EntityTitle, Status: b.EntityStatus, Blocked: enum.Or(b.EntityBlocked)}
-	}
-	d, err := a.Service.Dispatch(ctx, req)
-	return apigen.DispatchAgent200(d), err
 }
 
 func (a API) deliverAgentTurn(ctx context.Context, call apigen.DeliverAgentTurnCall) (none apigen.DeliverAgentTurnAnswer, _ error) {

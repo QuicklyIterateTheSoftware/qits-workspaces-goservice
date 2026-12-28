@@ -49,9 +49,6 @@ const (
 	CodeBusy             = "AGENT_BUSY"
 	CodeHoldsOtherItems  = "AGENT_HOLDS_OTHER_ITEMS"
 	CodeLeftoverWork     = "AGENT_HAS_LEFTOVER_WORK"
-	// CodeOtherRepository: the work item's agent works in another repository
-	// than the dispatch names (qits-3344 review; Java answers that agent).
-	CodeOtherRepository = "AGENT_IN_OTHER_REPOSITORY"
 	// CodeStandingAgent: refusing to discard an active standing agent without force=true.
 	CodeStandingAgent = "STANDING_AGENT"
 	// CodeNoToken: a token renewal of an agent that holds no token (qits-4742).

@@ -17,7 +17,6 @@ import (
 // The causes relayed to qits-projects with an agent-waiting report.
 const (
 	causeRemoved     = "AgentRemoved"
-	causeDispatched  = "AgentDispatched"
 	causeStaleIdle   = "StaleIdle"
 	causeHarnessDied = "HarnessDied"
 	causeWait        = "Wait"
