@@ -369,3 +369,65 @@ func TestTheEndOfASession(t *testing.T) {
 		t.Fatalf("a ticket agent was asked: %d %v", n, err)
 	}
 }
+
+// A noted token renewal (V0054) keeps its first request, and is over with the token it was for.
+func TestATokenRenewalIsNoted(t *testing.T) {
+	ctx, q := context.Background(), store.New(testkit.Database(t))
+	noted := func(want ...store.AgentWorktree) {
+		t.Helper()
+		l, err := q.ListTokenRenewals(ctx)
+		must(t, "list", err)
+		sameAgents(t, "noted", l, want...)
+	}
+	ask := func(a store.AgentWorktree, minute int, by string) (store.AgentWorktree, error) {
+		return q.AskTokenRenewal(ctx, store.AskTokenRenewalParams{ID: a.ID, AskedAt: at(minute), AskedBy: by})
+	}
+	a, b := newAgent(t, q, "1", 1), newAgent(t, q, "2", 2)
+	if _, err := ask(a, 1, "alice"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("an agent without a token: %v", err)
+	}
+	a.CommissionedTokenID, a.CommissionedToken = ptr("tok"), ptr("one")
+	b.CommissionedTokenID, b.CommissionedToken = ptr("tok-b"), ptr("b")
+	save(t, q, a)
+	save(t, q, b)
+	for minute, by := range []string{5: "alice", 6: "bob"} {
+		if by == "" {
+			continue
+		}
+		if got, err := ask(a, minute, by); err != nil || *got.TokenRenewalRequestedBy != "alice" || !got.TokenRenewalRequestedAt.Equal(at(5)) {
+			t.Fatalf("asked by %s: %v %v %v", by, got.TokenRenewalRequestedBy, got.TokenRenewalRequestedAt, err)
+		}
+	}
+	_, err := ask(b, 3, "bob")
+	must(t, "ask", err)
+	noted(b, a)
+	for want := int32(1); want < 3; want++ {
+		if n, err := q.FailTokenRenewal(ctx, store.FailTokenRenewalParams{ID: a.ID, FailedAt: at(7), Error: "why"}); err != nil || n != want {
+			t.Fatalf("failure %d: %d %v", want, n, err)
+		}
+	}
+	save(t, q, a) // a row that was read before it was noted
+	if got, err := q.GetAgent(ctx, a.ID); err != nil || got.TokenRenewalFailures != 2 || *got.TokenRenewalError != "why" || got.TokenRenewalRequestedAt == nil {
+		t.Fatalf("a write that keeps the token: %+v %v", got.TokenRenewalFailures, err)
+	}
+	a.CommissionedToken = ptr("two") // the same id: rotated in place
+	save(t, q, a)
+	if got, err := q.GetAgent(ctx, a.ID); err != nil || got.TokenRenewalFailures != 0 || got.TokenRenewalError != nil || got.TokenRenewalFailedAt != nil ||
+		got.TokenRenewalRequestedAt != nil || got.TokenRenewalRequestedBy != nil {
+		t.Fatalf("a new token: %v", err)
+	}
+	noted(b)
+	if _, err := q.FailTokenRenewal(ctx, store.FailTokenRenewalParams{ID: a.ID, FailedAt: at(8), Error: "why"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a failure of nothing: %v", err)
+	}
+	for _, want := range []int64{1, 0} {
+		if n, err := q.CancelTokenRenewal(ctx, b.ID); err != nil || n != want {
+			t.Fatalf("taken back: %d %v", n, err)
+		}
+	}
+	_, err = ask(b, 9, "bob")
+	must(t, "ask", err)
+	b.State = apigen.AgentStateRemoved.String()
+	save(t, q, b)
+	noted()
+}

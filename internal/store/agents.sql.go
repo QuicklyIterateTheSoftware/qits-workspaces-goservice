@@ -26,7 +26,7 @@ type AskTokenRenewalParams struct {
 	ID      uuid.UUID
 }
 
-// Notes that the agent gets a new token once it is at rest (V0053). Asked again, the first request stays.
+// Notes that the agent gets a new token once it is at rest (V0054). Asked again, the first request stays.
 func (q *Queries) AskTokenRenewal(ctx context.Context, arg AskTokenRenewalParams) (AgentWorktree, error) {
 	row := q.db.QueryRow(ctx, askTokenRenewal, arg.AskedAt, arg.AskedBy, arg.ID)
 	var i AgentWorktree
@@ -3220,7 +3220,7 @@ type UpdateAgentParams struct {
 // Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 // does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
 // the end of a session (V0044), which AskEndSession and EndSession write, and the number of an ad-hoc agent (V0049).
-// A noted token renewal (V0053) is over with every change of the token, and else left alone.
+// A noted token renewal (V0054) is over with every change of the token, and else left alone.
 func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateAgent,
 		arg.WorkspaceID,

@@ -334,6 +334,19 @@ func TestWhatHappensWhileTheHarnessIsBeingStopped(t *testing.T) {
 			t.Fatalf("%d mints, launched %v, waits for %q", b.mints(), b.h.launched(), b.waits())
 		}
 	})
+	t.Run("started by another process", func(t *testing.T) {
+		b := newBusy(t)
+		b.during(func(ctx context.Context) error {
+			b.setAgent(b.id.String(), func(a *store.AgentWorktree) { a.StartedAt, a.CommandID = ptr(time.Now()), ptr("cmd-of-another") })
+			return nil
+		})
+		if b.mints() != 1 || b.waits() == "-" { // that harness has the old token
+			t.Fatalf("%d mints, waits for %q", b.mints(), b.waits())
+		}
+		b.rests()
+		b.pass()
+		b.nth("-2")
+	})
 	t.Run("the token was let go", func(t *testing.T) {
 		b := newBusy(t)
 		b.during(func(ctx context.Context) error {

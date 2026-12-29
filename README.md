@@ -1027,6 +1027,21 @@ a machine with Docker, and an agent has neither.
   - *The ended session does not come back* (`agent_worktree.ended_session_id`): a late frame of it is ignored, a start that
     answers it is not recorded, the harness is stopped again before the new session begins, and a new agent does not
     resume it. So `/resume` of it in the agent's terminal is not recorded either.
+- **A token renewal waits for the end of the turn** (qits-5534, `internal/agents/renew_noted.go`). `POST /agents/{id}/renew-token` of
+  an agent whose harness runs is noted on its row (`agent_worktree.token_renewal_*`), and answers `renewed: false` while the agent
+  works. One that is at rest is renewed within the call.
+  - *When*: by the wait of a new conversation, without its 5 minutes: a pass finds nothing in the way, and the daemon looks last
+    and stops the harness in the same step (`yield-idle`). Then the token is minted and stored, the old one revoked, and the same
+    pass starts the agent again on its session, with what it still has to hear. The stop comes first, as qits-idp rotates some tokens
+    in place. There is no longest wait: `tokenRenewal` of the agent says what it waits for, `force` renews at once and cuts the turn
+    off, and `DELETE /agents/{id}/renew-token` takes the request back.
+  - *Messages*: a new one is held for 15 s after the end of a turn at most while a renewal is noted, or it would begin the next
+    turn first. It stays in `pending_text`.
+  - *Failure*: the agent goes on with its old token, and the next try comes after 1, 2, 4 ... at most 30 minutes, at a moment of rest.
+    The third failure in a row logs one ERROR.
+  - *It is over* with every change of the token, whoever makes it (`UpdateAgent`, `UpdateProjectAgent`). An agent that is stopped
+    meanwhile is renewed without being started. An ad-hoc agent's is never noted, since it would end its leader's terminal:
+    409 `AGENT_BUSY` while it works.
 - **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
   reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
   cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every

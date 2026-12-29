@@ -36,7 +36,7 @@ select * from agent_worktree where id = $1 for update;
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 -- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
 -- the end of a session (V0044), which AskEndSession and EndSession write, and the number of an ad-hoc agent (V0049).
--- A noted token renewal (V0053) is over with every change of the token, and else left alone.
+-- A noted token renewal (V0054) is over with every change of the token, and else left alone.
 update agent_worktree set
   workspace_id = @workspace_id,
   work_id = @work_id,
@@ -259,7 +259,7 @@ where state = 'ACTIVE' and kind in ('WORK', 'ADHOC') and wrapper_branch is not n
 order by length(wrapper_branch) desc, created_at;
 
 -- name: AskTokenRenewal :one
--- Notes that the agent gets a new token once it is at rest (V0053). Asked again, the first request stays.
+-- Notes that the agent gets a new token once it is at rest (V0054). Asked again, the first request stays.
 update agent_worktree set
   token_renewal_requested_at = coalesce(token_renewal_requested_at, @asked_at::timestamptz),
   token_renewal_requested_by = case when token_renewal_requested_at is null then @asked_by::text else token_renewal_requested_by end
