@@ -15,7 +15,7 @@ import (
 
 // The removal of an ad-hoc agent that resolves its leftover work first (qits-5852): the cleanup of the agents that
 // hold an item (cleanup.go), but asked for by the leader, so there is no wait for idleness and one prompt only. It
-// is on the agent's row (V0053) and goes on in the scheduler's passes, whoever's terminal is closed.
+// is on the agent's row (V0054) and goes on in the scheduler's passes, whoever's terminal is closed.
 
 // CodeAdhocCannotResolve: the agent has leftover work, and cannot be told to resolve it.
 const CodeAdhocCannotResolve = "ADHOC_CANNOT_RESOLVE"
@@ -63,11 +63,14 @@ func foundBy(c cleanupCheck) string {
 
 // ResolveAdhoc removes an agent as RemoveAdhoc does without force. One that would lose work, or is busy, is told to
 // resolve that instead, and the scheduler removes it afterwards (resolveRemoval).
-func (s *Service) ResolveAdhoc(ctx context.Context, leader, ref, by string) (none apigen.AskedAdhocRemoval, _ error) {
+func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by string) (none apigen.AskedAdhocRemoval, _ error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
-	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	a, w, err := s.ownAdhoc(ctx, caller, ref)
 	if err != nil {
+		return none, err
+	}
+	if err := notItself(caller, a, "remove"); err != nil {
 		return none, err
 	}
 	removed, answer, err := s.removeAdhoc(ctx, a, w, false, by)
@@ -117,9 +120,12 @@ func cannotResolve(a store.AgentWorktree) string {
 }
 
 // KeepAdhoc calls the removal of an agent off.
-func (s *Service) KeepAdhoc(ctx context.Context, leader, ref string) (AdhocAgent, error) {
-	a, _, err := s.ownAdhoc(ctx, leader, ref)
+func (s *Service) KeepAdhoc(ctx context.Context, caller AdhocCaller, ref string) (AdhocAgent, error) {
+	a, _, err := s.ownAdhoc(ctx, caller, ref)
 	if err != nil {
+		return AdhocAgent{}, err
+	}
+	if err := notItself(caller, a, "keep"); err != nil {
 		return AdhocAgent{}, err
 	}
 	if err := s.CallOffRemoval(ctx, a.ID); err != nil {

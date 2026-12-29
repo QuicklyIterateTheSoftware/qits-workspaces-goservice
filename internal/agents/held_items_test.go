@@ -552,7 +552,7 @@ func TestAnAdhocAgentsDaemonIsToldTheOtherProjects(t *testing.T) {
 	}
 	e.sent(a.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &a.AgentID, CommandID: row.CommandID})
 	e.wantRefs("renewed", row, slices.Concat(own, ledgerRefs))
-	if _, err := e.svc.StartAdhoc(t.Context(), alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(t.Context(), agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()

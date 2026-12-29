@@ -188,6 +188,9 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 	if waitsForQuota(a) && !(asks && a.UsageLimitCommand != nil) {
 		return // a daemon that knows of the limit types nothing when it is asked what became of a message
 	}
+	if s.restsAfterError(a) {
+		return // a later pass says it
+	}
 	if !given && s.heldWhileBusy(a, now) {
 		return
 	}

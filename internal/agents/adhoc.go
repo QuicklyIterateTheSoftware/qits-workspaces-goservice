@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -69,12 +70,13 @@ const CodeAdhocAdminOnly = "ADHOC_ADMIN_ONLY"
 
 // MayUseAdmin refuses an admin agent to a caller without qits:admin: at the
 // create, at each start and at a turn, for its leader may have lost the role.
+// An admin agent may use one as its person may (qits-5614).
 func MayUseAdmin(admin bool, c *auth.Claims) error {
-	if !admin || (c != nil && c.HasRole(auth.RoleAdmin)) {
+	if !admin || (c != nil && c.HasRole(auth.RoleAdmin)) || isAdminAgents(c) {
 		return nil
 	}
 	return &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly,
-		Message: "Only a person with qits:admin may start or prompt an admin agent."}
+		Message: "Only a person with qits:admin, or an admin agent in its own workspace, may start or prompt an admin agent."}
 }
 
 // MayPrompt refuses a turn to an ad-hoc agent from anyone but its leader and
@@ -95,24 +97,152 @@ func (s *Service) MayPrompt(ctx context.Context, id uuid.UUID, c *auth.Claims) e
 		if w != nil && leader.Leads(c, *w) {
 			return MayUseAdmin(a.AdminAgent, c)
 		}
+		by, isAgent, err := s.AdhocAdminAgent(ctx, c)
+		if err != nil {
+			return err
+		}
+		if isAgent && w != nil && by.workspace == w.ID && by.agent != a.ID {
+			return MayUseAdmin(a.AdminAgent, c)
+		}
 	}
 	return notLeader("this agent")
 }
 
+// AdhocCaller is who asks for something on ad-hoc agents: the person who leads
+// them, or an admin agent for that person, in the workspace it runs in itself
+// (qits-5614).
+type AdhocCaller struct {
+	// Leader is the person's qits-idp subject.
+	Leader string
+	// agent is the admin agent that asks and workspace the row it is in; both
+	// zero for the person.
+	agent     uuid.UUID
+	workspace int64
+}
+
+// AdhocPerson is the person with this subject.
+func AdhocPerson(subject string) AdhocCaller { return AdhocCaller{Leader: subject} }
+
+func (c AdhocCaller) isAgent() bool { return c.agent != uuid.Nil }
+
+// startedBy is the record of who started an agent. Nothing is decided by it.
+func (c AdhocCaller) startedBy() string {
+	if c.isAgent() {
+		return "agent:" + c.agent.String()
+	}
+	return c.Leader
+}
+
+// kindAdminAgent is the context kind of an admin agent's own token.
+const kindAdminAgent = "workspace-admin"
+
+// isAdminAgents: the token is of an admin agent's kind and no delegate's. That
+// the agent is still there says only AdhocAdminAgent.
+func isAdminAgents(c *auth.Claims) bool {
+	return c != nil && c.ContextKind == kindAdminAgent && c.HasRole(roleAdminAgent) && len(c.Act) == 0
+}
+
+const roleAdminAgent = "qits:admin-agent"
+
+// AdhocAdminAgent is the caller as an admin agent, false when they are none.
+// The agent is found by the subject of its token, never by a claim.
+func (s *Service) AdhocAdminAgent(ctx context.Context, c *auth.Claims) (none AdhocCaller, _ bool, _ error) {
+	if !isAdminAgents(c) || strings.TrimSpace(c.Subject) == "" {
+		return none, false, nil
+	}
+	a, err := s.q.FindActiveAgentByTokenSubject(ctx, c.Subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, false, nil
+	}
+	if err != nil || !isAdhoc(a) || !a.AdminAgent || a.WorkspaceID == nil {
+		return none, false, err
+	}
+	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
+	if err != nil || w == nil || !w.Adhoc || strings.TrimSpace(deref(w.Leader)) == "" {
+		return none, false, err
+	}
+	return AdhocCaller{Leader: *w.Leader, agent: a.ID, workspace: w.ID}, true, nil
+}
+
+// CodeAdhocOtherWorkspace refuses an admin agent what is outside its own workspace.
+const CodeAdhocOtherWorkspace = "ADHOC_OTHER_WORKSPACE"
+
+// CodeAdhocItself refuses an admin agent to start, stop or remove itself.
+const CodeAdhocItself = "ADHOC_ITSELF"
+
+// CodeAdhocWorkspaceFull refuses an admin agent one more agent in its workspace.
+const CodeAdhocWorkspaceFull = "ADHOC_WORKSPACE_FULL"
+
+// CodeAdhocWorkspaceStopped refuses an admin agent a start that would need a new lease.
+const CodeAdhocWorkspaceStopped = "ADHOC_WORKSPACE_STOPPED"
+
+// adhocAgentsMax is how many live agents a workspace may have for an admin
+// agent to add one: the person's CLI has keys for that many. A person may add more.
+const adhocAgentsMax = 10
+
+// mayReach refuses an admin agent every workspace but its own. It is asked
+// under adhocLock before each change, so an agent removed meanwhile changes
+// nothing, and the workspace is never left without an agent by one.
+func (s *Service) mayReach(ctx context.Context, by AdhocCaller, w store.Workspace) error {
+	if !by.isAgent() {
+		return nil
+	}
+	self, found, err := s.getAgent(ctx, by.agent)
+	if err != nil {
+		return err
+	}
+	if !found || self.State != apigen.AgentStateActive.String() || by.workspace != w.ID {
+		return &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocOtherWorkspace,
+			Message: "An admin agent may use only the ad-hoc agents of the workspace it runs in."}
+	}
+	return nil
+}
+
+// notItself refuses an admin agent a verb on its own agent.
+func notItself(by AdhocCaller, a store.AgentWorktree, verb string) error {
+	if by.agent != a.ID {
+		return nil
+	}
+	return conflict(CodeAdhocItself, "An agent may not "+verb+" itself; its person does that.")
+}
+
+// needsNoLease refuses an admin agent a start in a workspace that is not up:
+// the lease that it needs is for the person's CLI to claim.
+func needsNoLease(by AdhocCaller, w store.Workspace) error {
+	if !by.isAgent() || liveRuntime(w) {
+		return nil
+	}
+	return conflict(CodeAdhocWorkspaceStopped, "Workspace "+w.WorkspaceID+" is stopped; its person starts it.")
+}
+
+// roomForAnother refuses an admin agent the agent after the tenth.
+func (s *Service) roomForAnother(ctx context.Context, by AdhocCaller, w store.Workspace) error {
+	if !by.isAgent() {
+		return nil
+	}
+	live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
+	if err != nil || len(live) < adhocAgentsMax {
+		return err
+	}
+	return conflict(CodeAdhocWorkspaceFull, fmt.Sprintf("Workspace %s has %d agents, stopped ones included, and an agent may add none beyond %d. Remove one first.",
+		w.WorkspaceID, len(live), adhocAgentsMax))
+}
+
 // AdhocRequest creates an ad-hoc agent.
 type AdhocRequest struct {
-	// Leader is the person's qits-idp subject, By their name for the log.
-	Leader, By string
-	ProjectID  string
+	// Caller asks for the agent; By is their name for the log.
+	Caller    AdhocCaller
+	By        string
+	ProjectID string
 	// Name is the agent's; "" makes one up.
 	Name string
 	// Workspace is the leader's ad-hoc workspace to put it in, by its id or
-	// its label (ws-18); "" opens a new one.
+	// its label (ws-18); "" opens a new one, and is its own for an admin agent.
 	Workspace string
 	WorkID    string
 	Harness   string
-	// Admin makes an admin agent. The caller has checked that a person with
-	// qits:admin asks.
+	// Admin makes an admin agent. The API has checked with MayUseAdmin that
+	// the caller may.
 	Admin bool
 }
 
@@ -300,11 +430,14 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		return AdhocAgent{}, err
 	}
 	var w store.Workspace
+	if r.Caller.isAgent() && trimSpace(r.Workspace) == "" {
+		r.Workspace = itoa(r.Caller.workspace)
+	}
 	fresh := trimSpace(r.Workspace) == ""
 	if fresh {
-		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Leader, r.Admin)
+		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Caller.Leader, r.Admin)
 	} else {
-		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Leader)
+		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Caller)
 	}
 	if err != nil {
 		return AdhocAgent{}, err
@@ -317,6 +450,12 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if !w.Repository().Is(repository) {
 		return AdhocAgent{}, conflict(CodeAdhocOtherRepo, "Workspace "+w.WorkspaceID+" is of another project than "+proj.slug+".")
 	}
+	if err := needsNoLease(r.Caller, w); err != nil {
+		return AdhocAgent{}, err
+	}
+	if err := s.roomForAnother(ctx, r.Caller, w); err != nil {
+		return AdhocAgent{}, err
+	}
 	if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
 		undo()
 		return AdhocAgent{}, err
@@ -327,7 +466,7 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		RepositoryProject: repoProject, RepositoryName: repoName,
 		ProjectSlug: &proj.slug, AgentName: &name, WrapperBranch: ptr(adhocBranchSpace + name),
 		Harness: r.Harness, CreatedAt: now, PlacedAt: &now, CausationID: causation(ctx), AdminAgent: r.Admin,
-		Numbered: trimSpace(r.Name) == ""}
+		Numbered: trimSpace(r.Name) == "", StartedBy: ptr(r.Caller.startedBy())}
 	if work := item.ref(); !work.IsZero() {
 		in.EntityID = &item.QualifiedID
 		id := cmp.Or(item.ID, work.QualifiedID)
@@ -399,8 +538,8 @@ func (s *Service) adhocProject(ctx context.Context, ref string) (none projectRef
 	return p, all[i].StandingAgents, nil
 }
 
-// adhocWorkspace is the leader's own ad-hoc workspace, by its id or its label.
-func (s *Service) adhocWorkspace(ctx context.Context, ref, leader string) (store.Workspace, error) {
+// adhocWorkspace is an ad-hoc workspace the caller may use, by its id or its label.
+func (s *Service) adhocWorkspace(ctx context.Context, ref string, by AdhocCaller) (store.Workspace, error) {
 	unknown := notFound("Ad-hoc workspace not found: " + cut(ref, 64))
 	var id int64
 	digits := strings.TrimPrefix(trimSpace(ref), "ws-")
@@ -414,48 +553,60 @@ func (s *Service) adhocWorkspace(ctx context.Context, ref, leader string) (store
 	if w == nil || !w.Adhoc {
 		return store.Workspace{}, unknown
 	}
-	if leader == "" || deref(w.Leader) != leader {
+	if by.Leader == "" || deref(w.Leader) != by.Leader {
 		return *w, notLeader("workspace " + w.WorkspaceID)
 	}
-	return *w, nil
+	return *w, s.mayReach(ctx, by, *w)
 }
 
 func notLeader(what string) error { return leader.Refused(what) }
 
-// AdhocAgents are the leader's own live agents, newest first.
-func (s *Service) AdhocAgents(ctx context.Context, leader string) ([]AdhocAgent, error) {
-	rows, err := s.q.ListLiveAdhocAgentsByLeader(ctx, leader)
+// AdhocAgents are the live agents that the caller may use, newest first: a
+// person's own, or for an admin agent those of its workspace, itself included.
+func (s *Service) AdhocAgents(ctx context.Context, by AdhocCaller) ([]AdhocAgent, error) {
+	rows, err := s.q.ListLiveAdhocAgentsByLeader(ctx, by.Leader)
 	if err != nil {
 		return nil, err
+	}
+	if by.isAgent() {
+		rows = slices.DeleteFunc(rows, func(a store.AgentWorktree) bool { return !by.shares(a) })
 	}
 	return s.adhocViews(ctx, rows)
 }
 
-// AdhocAgent is one of the leader's own agents, by its id or its name.
-func (s *Service) AdhocAgent(ctx context.Context, leader, ref string) (AdhocAgent, error) {
-	a, _, err := s.ownAdhoc(ctx, leader, ref)
+// shares: the agent is in the workspace of the admin agent that asks.
+func (c AdhocCaller) shares(a store.AgentWorktree) bool {
+	return a.WorkspaceID != nil && *a.WorkspaceID == c.workspace
+}
+
+// AdhocAgent is one of the agents that the caller may use, by its id or its name.
+func (s *Service) AdhocAgent(ctx context.Context, by AdhocCaller, ref string) (AdhocAgent, error) {
+	a, _, err := s.ownAdhoc(ctx, by, ref)
 	if err != nil {
 		return AdhocAgent{}, err
 	}
 	return s.adhocByID(ctx, a.ID)
 }
 
-// ownAdhoc is the leader's own live agent named by ref, and its workspace.
-func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.AgentWorktree, store.Workspace, error) {
+// ownAdhoc is the live agent named by ref that the caller may use, and its workspace.
+func (s *Service) ownAdhoc(ctx context.Context, by AdhocCaller, ref string) (store.AgentWorktree, store.Workspace, error) {
 	none := func(err error) (store.AgentWorktree, store.Workspace, error) {
 		return store.AgentWorktree{}, store.Workspace{}, err
 	}
 	unknown := notFound("Ad-hoc agent not found: " + cut(ref, 64))
-	if leader == "" {
+	if by.Leader == "" {
 		return none(notLeader("this agent"))
 	}
 	id, err := uuid.Parse(ref)
 	if err != nil {
-		own, err := s.q.ListLiveAdhocAgentsByLeader(ctx, leader)
+		own, err := s.q.ListLiveAdhocAgentsByLeader(ctx, by.Leader)
 		if err != nil {
 			return none(err)
 		}
 		own = slices.DeleteFunc(own, func(a store.AgentWorktree) bool { return !strings.EqualFold(deref(a.AgentName), ref) })
+		if by.isAgent() && slices.ContainsFunc(own, by.shares) { // another project's agent of that name is none of its business
+			own = slices.DeleteFunc(own, func(a store.AgentWorktree) bool { return !by.shares(a) })
+		}
 		switch len(own) {
 		case 0:
 			return none(unknown)
@@ -480,8 +631,11 @@ func (s *Service) ownAdhoc(ctx context.Context, leader, ref string) (store.Agent
 	if w == nil {
 		return none(unknown)
 	}
-	if deref(w.Leader) != leader {
+	if deref(w.Leader) != by.Leader {
 		return none(notLeader("this agent"))
+	}
+	if err := s.mayReach(ctx, by, *w); err != nil {
+		return none(err)
 	}
 	return a, *w, nil
 }
@@ -498,15 +652,21 @@ func liveRuntime(w store.Workspace) bool {
 // StartAdhoc brings an agent back: its workspace has a lease to claim or runs,
 // and its harness is started on its session once the daemon is there. An agent
 // that runs is left alone.
-func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (AdhocAgent, error) {
+func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
-	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	a, w, err := s.ownAdhoc(ctx, caller, ref)
 	if err != nil {
+		return AdhocAgent{}, err
+	}
+	if err := notItself(caller, a, "start"); err != nil {
 		return AdhocAgent{}, err
 	}
 	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
 		return s.adhocByID(ctx, a.ID)
+	}
+	if err := needsNoLease(caller, w); err != nil {
+		return AdhocAgent{}, err
 	}
 	if s.mintToken(ctx, a.ID) { // before anything starts
 		return AdhocAgent{}, leaderGone()
@@ -543,11 +703,14 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 // StopAdhoc stops an agent's harness; its worktree and session stay. The
 // workspace stops with its last running agent. command names the run that the
 // stop is for, "" any: a stop that comes late does not end the next run (qits-5470).
-func (s *Service) StopAdhoc(ctx context.Context, leader, ref, command, by string) (AdhocAgent, error) {
+func (s *Service) StopAdhoc(ctx context.Context, caller AdhocCaller, ref, command, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
-	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	a, w, err := s.ownAdhoc(ctx, caller, ref)
 	if err != nil {
+		return AdhocAgent{}, err
+	}
+	if err := notItself(caller, a, "stop"); err != nil {
 		return AdhocAgent{}, err
 	}
 	stopped, err := s.stopWhen(ctx, a.ID, by, func(row store.AgentWorktree) bool {
@@ -567,11 +730,14 @@ func (s *Service) StopAdhoc(ctx context.Context, leader, ref, command, by string
 
 // RemoveAdhoc removes an agent, without force only when nothing in its
 // worktree would be lost. Its workspace goes with its last agent.
-func (s *Service) RemoveAdhoc(ctx context.Context, leader, ref string, force bool, by string) (AdhocRemoval, error) {
+func (s *Service) RemoveAdhoc(ctx context.Context, caller AdhocCaller, ref string, force bool, by string) (AdhocRemoval, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
-	a, w, err := s.ownAdhoc(ctx, leader, ref)
+	a, w, err := s.ownAdhoc(ctx, caller, ref)
 	if err != nil {
+		return AdhocRemoval{}, err
+	}
+	if err := notItself(caller, a, "remove"); err != nil {
 		return AdhocRemoval{}, err
 	}
 	out, _, err := s.removeAdhoc(ctx, a, w, force, by)

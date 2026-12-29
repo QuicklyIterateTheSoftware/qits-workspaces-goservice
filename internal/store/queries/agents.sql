@@ -36,7 +36,7 @@ select * from agent_worktree where id = $1 for update;
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 -- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
 -- the end of a session (V0044), which AskEndSession and EndSession write, and the number (V0049) and the asked removal
--- (V0053) of an ad-hoc agent.
+-- (V0054) of an ad-hoc agent.
 update agent_worktree set
   workspace_id = @workspace_id,
   work_id = @work_id,

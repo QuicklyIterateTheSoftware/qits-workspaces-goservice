@@ -202,3 +202,41 @@ func TestAnAgentAtItsLimitKeepsItsGoal(t *testing.T) {
 		t.Fatalf("cleared %q", got)
 	}
 }
+
+// Nor is a goal given or cleared just after an error that may be a usage limit; a moment later it is.
+func TestAGoalWaitsAfterAnErrorThatMayBeALimit(t *testing.T) {
+	for name, given := range map[string]bool{"to be given": false, "to be cleared": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newGoals(t)
+			g.h.set(func(h *harness) { h.clear = "CLEARED" })
+			if given {
+				g.has(item("qits-1", "IMPLEMENTING"))
+				g.want(1)
+			}
+			fails := func(ago time.Duration) {
+				t.Helper()
+				r := g.row(g.id)
+				g.svc.Listener().DaemonFrame(*r.WorkspaceID, daemonproto.AgentActivity{CommandID: r.CommandID, SessionID: ptr("session-1"), State: ptr("IDLE"),
+					HookEvent: ptr("Stop"), At: time.Now().Add(-ago).UnixMilli(), AgentID: &g.id, AwaitingInput: ptr(true), StoppedOnError: ptr(true)})
+				g.idle()
+			}
+			typed := func() int { return len(g.goals()) + len(g.clearedGoals()) }
+			before := typed()
+			fails(0)
+			if given {
+				g.declares("BranchDeliveryChanged", "qits-1", false)
+			} else {
+				g.holds(item("qits-1", "IMPLEMENTING"))
+			}
+			g.passes()
+			if n := typed(); n != before {
+				t.Fatalf("%d goals were typed or cleared after the error", n-before)
+			}
+			fails(2 * time.Minute)
+			g.passes()
+			if n := typed(); n != before+1 {
+				t.Fatalf("%d goals were typed or cleared a moment later", n-before)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -272,6 +273,209 @@ func TestAnErrorOfAntigravityWithAUsedUpLimit(t *testing.T) {
 		if l.worker(l.id).WaitsForQuota != nil {
 			t.Fatal("a turn after the reset does not end it")
 		}
+	}
+}
+
+// fails is a turn of Antigravity that ends now with an error that names no quota.
+func (l *limited) fails() {
+	l.t.Helper()
+	l.frame(daemonproto.AgentActivity{State: ptr("IDLE"), HookEvent: ptr("Stop"), AwaitingInput: ptr(true), StoppedOnError: ptr(true)})
+}
+
+// tells has the agent something to hear, and lets two passes go by.
+func (l *limited) tells(text string) {
+	l.t.Helper()
+	if _, err := l.svc.Deliver(context.Background(), l.row(l.id).ID, text, false, ""); err != nil {
+		l.t.Fatal(err)
+	}
+	l.pass()
+	l.pass()
+}
+
+func (l *limited) wantTurns(what string, n int) {
+	l.t.Helper()
+	if got := l.daemon.turns(); len(got) != n {
+		l.t.Fatalf("%s: %d turns were typed, want %d: %q", what, len(got), n, got)
+	}
+}
+
+// The status line reports the used-up limit only after the stop, and maybe only that of another agent (qits-5705).
+func TestALimitReportedAfterTheErrorIsWaitedFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		early, late time.Duration // of a message without a report yet, and of the report
+		other       bool
+	}{
+		"2 s later":                       {late: 2 * time.Second},
+		"after a message that waited":     {early: time.Second, late: 30 * time.Second},
+		"long after, by another's report": {late: 20 * time.Minute, other: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLimited(t, apigen.AgentHarnessAgy)
+			reset, by := l.start.Add(time.Hour), l.id
+			l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 97, &reset))
+			if c.other {
+				by = l.newWorker("go").ID
+				l.setAgent(by, func(a *store.AgentWorktree) {
+					a.Harness, a.CommissionedTokenSubject = apigen.AgentHarnessAgy.String(), ptr("another")
+				})
+			}
+			l.fails()
+			turns := len(l.daemon.turns())
+			if c.early > 0 {
+				l.after(c.early)
+				l.tells("an early message")
+				l.wantTurns("before the report", turns)
+			}
+			l.after(c.late)
+			l.report(by, "session-2", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset))
+			l.tells("a message")
+			l.wantTurns("at the limit", turns)
+			if w := l.waits(&reset); !w.Since.Equal(l.start) || *w.Window != apigen.QuotaWindowFiveHour {
+				t.Fatalf("%+v", w)
+			}
+			l.after(59 * time.Minute)
+			l.pass()
+			l.wantTurns("before the reset", turns)
+			l.after(61 * time.Minute)
+			l.pass()
+			l.pass()
+			l.wantStarts(2)
+			if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+				t.Fatalf("started again with %q", said)
+			}
+			l.pass()
+			if w := l.worker(l.id); w.WaitsForQuota != nil {
+				t.Fatalf("it waits again for the same stop: %+v", w.WaitsForQuota)
+			}
+		})
+	}
+}
+
+// The daemon says its last frame again to a service that is new, with the time it had.
+func TestARestartOfTheServiceKeepsTheErrorInMind(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessAgy)
+	reset := l.start.Add(time.Hour)
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 97, &reset))
+	l.fails()
+	turns := len(l.daemon.turns())
+	l.cancel()
+	l.svc.Wait()
+	l.svc = (&talk{env: l.env}).replica()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); l.svc.Wait() })
+	l.cancel = cancel
+	l.svc.Run(ctx)
+	l.idle()
+	l.after(0)
+	l.connected(l.slot, 0)
+	l.fails()
+	l.after(10 * time.Second)
+	l.tells("a message")
+	l.wantTurns("before the report", turns)
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset))
+	l.after(5 * time.Minute)
+	l.pass()
+	l.pass()
+	l.waits(&reset)
+	l.wantTurns("at the limit", turns)
+	for _, s := range l.daemon.starts()[1:] {
+		if said := s.body["instruction"]; said != nil && said != agents.AgyResumeText { // a harness that runs does not get that one
+			t.Fatalf("told %v", said)
+		}
+	}
+}
+
+// An error that has nothing to do with quota holds a message up for a moment only, and is forgotten with the next turn.
+func TestAnOrdinaryErrorOfAntigravityHoldsNobodyUp(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessAgy)
+	reset := l.start.Add(time.Hour)
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 50, &reset))
+	l.fails()
+	turns := len(l.daemon.turns())
+	l.after(89 * time.Second)
+	l.tells("a message")
+	l.wantTurns("just after the error", turns)
+	l.after(90 * time.Second)
+	l.pass()
+	l.wantTurns("after a moment", turns+1)
+	l.after(2 * time.Minute)
+	l.hook("BUSY", "PreInvocation")
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset))
+	l.pass()
+	if w := l.worker(l.id); w.WaitsForQuota != nil {
+		t.Fatalf("a working agent waits: %+v", w.WaitsForQuota)
+	}
+	l.hook("IDLE", "Stop")
+	l.pass()
+	if w := l.worker(l.id); w.WaitsForQuota != nil {
+		t.Fatalf("its turn ended well, and it waits: %+v", w.WaitsForQuota)
+	}
+	l.tells("another message")
+	l.wantTurns("after a good turn", turns+2)
+}
+
+// A name is typed as a /rename, so it waits like a message; and so do the facts of an item.
+func TestNoNameIsTypedAfterAnErrorOfAntigravity(t *testing.T) {
+	for _, used := range []float64{50, 100} {
+		l := newLimited(t, apigen.AgentHarnessAgy)
+		reset := l.start.Add(time.Hour)
+		l.fails()
+		l.after(time.Second)
+		l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", used, &reset))
+		w := l.worker(l.id)
+		one := workItem("201", "READY")
+		l.workerHolds(w, one)
+		l.assigned(one, nil, &agents.AdhocAgent{AgentID: w.ID, Name: w.Name})
+		l.pass()
+		l.namesTold()
+		l.after(2 * time.Minute)
+		l.pass()
+		if used == 100 {
+			l.waits(&reset)
+			l.namesTold()
+			l.connected(l.slot, 0) // it is attached to again, and that says the name it has
+			l.fails()
+			l.pass()
+			if s := l.daemon.starts(); len(s) != 2 || s[1].body["sessionName"] != w.Name {
+				t.Fatalf("%d starts, the last with %+v", len(s), s[len(s)-1].body)
+			}
+			continue
+		}
+		l.namesTold("0/1 " + w.Name)
+	}
+}
+
+func TestTheFactsOfAnItemWaitAfterAnErrorOfAntigravity(t *testing.T) {
+	k := newTalk(t, false)
+	k.pass()
+	k.setAgent(k.id, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
+	k.svc.Listener().DaemonFrame(k.slot, daemonproto.AgentActivity{CommandID: k.row(k.id).CommandID, SessionID: ptr("session-1"), State: ptr("IDLE"),
+		HookEvent: ptr("Stop"), At: k.now().UnixMilli(), AgentID: ptr(k.id), AwaitingInput: ptr(true), StoppedOnError: ptr(true)})
+	k.idle()
+	starts, work := len(k.daemon.starts()), deref(k.row(k.id).WorkID)
+	m, err := k.svc.MarkEntity(context.Background(), work, agents.Facts{Title: ptr("Another title"), Status: ptr("IMPLEMENTING")}, nil, nil)
+	if err != nil || m.AgentID == nil || m.Applied {
+		t.Fatalf("%+v, %v", m, err)
+	}
+	k.pass()
+	if n := len(k.daemon.callsTo(http.MethodPost, "/entity")); n != 0 || len(k.daemon.starts()) != starts {
+		t.Fatalf("told %d times, %d starts", n, len(k.daemon.starts())-starts)
+	}
+	k.later(2 * time.Minute)
+	k.pass()
+	if s := k.daemon.starts(); len(s) != starts+1 || s[starts].body["entityTitle"] != "Another title" {
+		t.Fatalf("%d starts more: %+v", len(s)-starts, s[len(s)-1].body)
+	}
+}
+
+func TestAPromptToAnAgentAtItsLimitSaysThatItWaits(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessClaude)
+	reset := l.start.Add(time.Hour)
+	l.stops(&reset, ptr("WEEKLY"))
+	d, err := l.svc.Deliver(context.Background(), l.row(l.id).ID, "a message", false, "alice")
+	if want := "Queued: the agent waits for the reset of the weekly limit at " + reset.UTC().Format("2006-01-02 15:04") +
+		" UTC, and hears this after that."; err != nil || !d.Delivered || d.Detail != want {
+		t.Fatalf("%+v, %v", d, err)
 	}
 }
 

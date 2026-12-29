@@ -191,6 +191,7 @@ erDiagram
     text start_refusal
     timestamptz start_refused_at
     timestamptz started_at
+    text started_by
     bigint started_workspace_id
     varchar state "not null, length 16"
     text surface

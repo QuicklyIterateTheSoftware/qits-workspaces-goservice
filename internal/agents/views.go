@@ -312,7 +312,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			v.GoalDueSince = &since
 		}
 		if isAdhoc(a) {
-			v.Adhoc, v.DisplayName, v.Removal = enum.Set(true), displayName(a), removalView(a)
+			v.Adhoc, v.DisplayName, v.StartedBy, v.Removal = enum.Set(true), displayName(a), enum.Or(a.StartedBy), removalView(a)
 			if slot != nil {
 				v.Leader, v.Host = enum.Or(slot.Leader), enum.Or(slot.Host)
 			}

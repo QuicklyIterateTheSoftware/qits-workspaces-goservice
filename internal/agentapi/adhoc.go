@@ -17,7 +17,8 @@ import (
 
 // The ad-hoc agents' API (qits-4755): a person creates and runs agents in a
 // workspace on their own machine. The caller is the leader; each verb reaches
-// only their own agents, and no answer holds a secret.
+// only their own agents, and no answer holds a secret. An admin agent has the
+// verbs that need nothing of that machine, in its own workspace (qits-5614).
 
 // credentialCLI is the credential_type of a person's own CLI sign-in.
 const credentialCLI = "cli"
@@ -25,7 +26,7 @@ const credentialCLI = "cli"
 const (
 	// CodeAdhocPersonOnly refuses a caller that is not a person's own sign-in.
 	CodeAdhocPersonOnly = "ADHOC_PERSON_ONLY"
-	adhocPersonOnly     = "Only a person signed in with the qits CLI may lead ad-hoc agents."
+	adhocPersonOnly     = "Only a person signed in with the qits CLI, or an admin agent in its own ad-hoc workspace, may use ad-hoc agents."
 
 	// CodeCLITooOld refuses a start by a CLI that looks for the lease at qits-system.
 	CodeCLITooOld = "CLI_TOO_OLD"
@@ -54,6 +55,17 @@ func anyPerson(ctx context.Context) string {
 		return ""
 	}
 	return strings.TrimSpace(c.Subject)
+}
+
+// caller is the admin agent that calls, else the person that person finds.
+// Replace and the lease calls do not ask here: they are the machine's side.
+func (a API) caller(ctx context.Context, person func(context.Context) (string, error)) (agents.AdhocCaller, error) {
+	by, isAgent, err := a.Service.AdhocAdminAgent(ctx, auth.ClaimsFrom(ctx))
+	if err != nil || isAgent {
+		return by, err
+	}
+	p, err := person(ctx)
+	return agents.AdhocPerson(p), err
 }
 
 // leader is the person who calls; everyone else is refused.
@@ -100,23 +112,19 @@ func tooOld(userAgent string) bool {
 	return len(parts) == len(firstCLI) && slices.Compare(parts, firstCLI) < 0
 }
 
-// adminLeader is startingLeader for an operation that starts the agent: a leader
-// starts an admin agent only while they hold qits:admin. An agent's sort never
-// changes, so it may be read ahead of the call.
-func (a API) adminLeader(ctx context.Context, id string) (string, error) {
-	p, err := startingLeader(ctx)
+// mayStart tells whether by may start the agent: a leader starts an admin agent
+// only while they hold qits:admin. An agent's sort never changes, so it may be
+// read ahead of the call.
+func (a API) mayStart(ctx context.Context, by agents.AdhocCaller, id string) error {
+	v, err := a.Service.AdhocAgent(ctx, by, id)
 	if err != nil {
-		return "", err
+		return err
 	}
-	v, err := a.Service.AdhocAgent(ctx, p, id)
-	if err != nil {
-		return "", err
-	}
-	return p, agents.MayUseAdmin(v.Admin, auth.ClaimsFrom(ctx))
+	return agents.MayUseAdmin(v.Admin, auth.ClaimsFrom(ctx))
 }
 
 func (a API) listAdhocAgents(ctx context.Context, _ apigen.ListAdhocAgentsCall) (none apigen.ListAdhocAgentsAnswer, _ error) {
-	p, err := leader(ctx)
+	p, err := a.caller(ctx, leader)
 	if err != nil {
 		return none, err
 	}
@@ -125,7 +133,7 @@ func (a API) listAdhocAgents(ctx context.Context, _ apigen.ListAdhocAgentsCall) 
 }
 
 func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentCall) (none apigen.CreateAdhocAgentAnswer, _ error) {
-	p, err := startingLeader(ctx)
+	p, err := a.caller(ctx, startingLeader)
 	if err != nil {
 		return none, err
 	}
@@ -138,7 +146,7 @@ func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentC
 		return none, err
 	}
 	admin := enum.Or(b.Admin)
-	if err := agents.MayUseAdmin(admin, auth.ClaimsFrom(ctx)); err != nil { // leader checked that it is a person
+	if err := agents.MayUseAdmin(admin, auth.ClaimsFrom(ctx)); err != nil { // caller checked who asks
 		return none, err
 	}
 	if err := required("projectId", b.ProjectID); err != nil {
@@ -153,13 +161,13 @@ func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentC
 	if err != nil {
 		return none, err
 	}
-	v, err := a.Service.CreateAdhoc(ctx, agents.AdhocRequest{Leader: p, By: principal(ctx), ProjectID: b.ProjectID,
+	v, err := a.Service.CreateAdhoc(ctx, agents.AdhocRequest{Caller: p, By: principal(ctx), ProjectID: b.ProjectID,
 		Name: b.Name, Workspace: b.WorkspaceID, WorkID: b.WorkID, Harness: harness, Admin: admin})
 	return apigen.CreateAdhocAgent200(v), err
 }
 
 func (a API) getAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (none apigen.GetAdhocAgentAnswer, _ error) {
-	p, err := leader(ctx)
+	p, err := a.caller(ctx, leader)
 	if err != nil {
 		return none, err
 	}
@@ -168,8 +176,11 @@ func (a API) getAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (
 }
 
 func (a API) startAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCall) (none apigen.StartAdhocAgentAnswer, _ error) {
-	p, err := a.adminLeader(ctx, call.ID())
+	p, err := a.caller(ctx, startingLeader)
 	if err != nil {
+		return none, err
+	}
+	if err := a.mayStart(ctx, p, call.ID()); err != nil {
 		return none, err
 	}
 	v, err := a.Service.StartAdhoc(ctx, p, call.ID(), principal(ctx))
@@ -177,7 +188,7 @@ func (a API) startAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCal
 }
 
 func (a API) stopAdhocAgent(ctx context.Context, call apigen.StopAdhocAgentCall) (none apigen.StopAdhocAgentAnswer, _ error) {
-	p, err := endingLeader(ctx)
+	p, err := a.caller(ctx, endingLeader)
 	if err != nil {
 		return none, err
 	}
@@ -186,8 +197,12 @@ func (a API) stopAdhocAgent(ctx context.Context, call apigen.StopAdhocAgentCall)
 }
 
 func (a API) replaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (none apigen.ReplaceAdhocAgentAnswer, _ error) {
-	p, err := a.adminLeader(ctx, call.ID())
+	person, err := startingLeader(ctx)
 	if err != nil {
+		return none, err
+	}
+	p := agents.AdhocPerson(person)
+	if err := a.mayStart(ctx, p, call.ID()); err != nil {
 		return none, err
 	}
 	force, err := forced(ctx)
@@ -213,7 +228,7 @@ func forced(ctx context.Context) (bool, error) {
 }
 
 func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentCall) (none apigen.RemoveAdhocAgentAnswer, _ error) {
-	p, err := endingLeader(ctx)
+	p, err := a.caller(ctx, endingLeader)
 	if err != nil {
 		return none, err
 	}
@@ -226,7 +241,7 @@ func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentC
 }
 
 func (a API) resolveAdhocRemoval(ctx context.Context, call apigen.ResolveAdhocRemovalCall) (none apigen.ResolveAdhocRemovalAnswer, _ error) {
-	p, err := endingLeader(ctx)
+	p, err := a.caller(ctx, endingLeader)
 	if err != nil {
 		return none, err
 	}
@@ -235,7 +250,7 @@ func (a API) resolveAdhocRemoval(ctx context.Context, call apigen.ResolveAdhocRe
 }
 
 func (a API) keepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall) (none apigen.KeepAdhocAgentAnswer, _ error) {
-	p, err := endingLeader(ctx)
+	p, err := a.caller(ctx, endingLeader)
 	if err != nil {
 		return none, err
 	}

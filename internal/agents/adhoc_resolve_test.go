@@ -51,7 +51,7 @@ func newResolving(t *testing.T) *resolving {
 
 func (r *resolving) ask() apigen.AskedAdhocRemoval {
 	r.t.Helper()
-	out, err := r.svc.ResolveAdhoc(context.Background(), alice, "fox", "alice")
+	out, err := r.svc.ResolveAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", "alice")
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -159,13 +159,13 @@ func TestAnAdhocAgentThatCannotBeAskedStays(t *testing.T) {
 	r := newResolving(t)
 	ctx := context.Background()
 	r.daemon.setLive(r.a.Workspace.ID, false)
-	_, err := r.svc.ResolveAdhoc(ctx, alice, "fox", "alice")
+	_, err := r.svc.ResolveAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice")
 	if got := refusal(t, err, 409); got.Code != agents.CodeUnreachable {
 		t.Fatalf("%+v", got)
 	}
 	r.daemon.setLive(r.a.Workspace.ID, true)
 	r.setAgent(r.a.AgentID, func(a *store.AgentWorktree) { a.RunState = apigen.AgentRunStateStopped.String() })
-	_, err = r.svc.ResolveAdhoc(ctx, alice, "fox", "alice")
+	_, err = r.svc.ResolveAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice")
 	if got := refusal(t, err, 409); got.Code != agents.CodeAdhocCannotResolve || !strings.Contains(got.Message, "it is stopped") {
 		t.Fatalf("%+v", got)
 	}
@@ -173,14 +173,14 @@ func TestAnAdhocAgentThatCannotBeAskedStays(t *testing.T) {
 	if _, err := r.db.Exec(ctx, "update agent_worktree set usage_limit_since = now(), usage_limit_window = 'WEEKLY'"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = r.svc.ResolveAdhoc(ctx, alice, "fox", "alice")
+	_, err = r.svc.ResolveAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice")
 	if got := refusal(t, err, 409); got.Code != agents.CodeAdhocCannotResolve || !strings.Contains(got.Message, "the weekly limit") {
 		t.Fatalf("%+v", got)
 	}
 	if v := r.adhocOf(r.a.AgentID); v.Removal != nil || len(r.daemon.turns()) != 0 {
 		t.Fatalf("a refusal began something: %+v", v.Removal)
 	}
-	if _, err := r.svc.ResolveAdhoc(ctx, bob, "fox", "bob"); err == nil {
+	if _, err := r.svc.ResolveAdhoc(ctx, agents.AdhocPerson(bob), "fox", "bob"); err == nil {
 		t.Fatal("another person's agent")
 	}
 }
@@ -190,7 +190,7 @@ func TestAnAdhocAgentThatStopsBeforeItIsDoneStays(t *testing.T) {
 	r.message.Store(`{"state":"HELD","reason":"WORKING"}`)
 	r.ask()
 	r.pass()
-	if _, err := r.svc.StopAdhoc(context.Background(), alice, "fox", "", "alice"); err != nil {
+	if _, err := r.svc.StopAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	r.pass()
@@ -275,7 +275,7 @@ func TestAnAskedRemovalIsCalledOff(t *testing.T) {
 		r.ask()
 		r.pass()
 		r.works()
-		v, err := r.svc.KeepAdhoc(ctx, alice, "fox")
+		v, err := r.svc.KeepAdhoc(ctx, agents.AdhocPerson(alice), "fox")
 		if err != nil || v.Removal != nil {
 			t.Fatalf("%+v %v", v.Removal, err)
 		}
@@ -293,7 +293,7 @@ func TestAnAskedRemovalIsCalledOff(t *testing.T) {
 	t.Run("only by its leader", func(t *testing.T) {
 		r := newResolving(t)
 		r.ask()
-		if _, err := r.svc.KeepAdhoc(ctx, bob, r.a.AgentID); err == nil {
+		if _, err := r.svc.KeepAdhoc(ctx, agents.AdhocPerson(bob), r.a.AgentID); err == nil {
 			t.Fatal("bob kept alice's agent")
 		}
 	})

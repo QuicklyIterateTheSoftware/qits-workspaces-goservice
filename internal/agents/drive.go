@@ -82,6 +82,22 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 	s.say(ctx, fresh, w.ID)
 }
 
+// tellFacts tells the placed agent's daemon its item's facts, and whether that took them. A daemon types a new title as
+// a /rename, so they wait while its terminal may show the menu of a usage limit: the next start tells them.
+func (s *Service) tellFacts(ctx context.Context, a store.AgentWorktree, title, status *string, blocked bool, blockSource *string) bool {
+	if s.untold(a) {
+		if !waitsForQuota(a) { // else it is started again after the reset
+			s.mu.Lock()
+			delete(s.started, a.ID)
+			s.mu.Unlock()
+		}
+		return false
+	}
+	s.noteFacts(a.ID) // before and after: the daemon may type the /rename during the call
+	defer s.noteFacts(a.ID)
+	return s.entity(ctx, *a.WorkspaceID, a.ID, title, status, blocked, blockSource) == outcomeOK
+}
+
 // noteFacts: the agent's daemon gets its entity facts.
 func (s *Service) noteFacts(id uuid.UUID) {
 	now := s.now()
@@ -223,8 +239,11 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 }
 
 // stopForFailures tells that the agent was written STOPPED after times failures in a row, and blocks its item
-// with the reason: what happened, and what to do.
+// with the reason: what happened, and what to do. AgentStopped goes out last: who is woken by it finds the reason
+// and the block, and does not restart the agent on an item that is about to be blocked (qits-5571).
 func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, rowID int64, what string, times int32, now time.Time) {
+	ctx, cancel := outlast(ctx)
+	defer cancel()
 	s.mu.Lock()
 	delete(s.requeued, a.ID)
 	delete(s.gaveUp, a.ID)
@@ -234,8 +253,6 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 	reason := what + ": fix the cause, lift the block of the item, then restart the agent."
 	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
 	s.audit(a, "stopped", provisionFailedBy, a.RunState, apigen.AgentRunStateStopped.String())
-	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	s.recordRefusal(ctx, rowID, a, reason)
 	if s.Projects != nil && a.Item() != "" {
 		outcome, err := s.Projects.Block(ctx, a.Item(), reason)
@@ -246,9 +263,22 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 			s.log().Info("a stopped agent's work item", "work", a.Item(), "agent", a.ID, "outcome", outcome)
 		}
 	}
+	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
+		WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
 		s.settled(ctx, row)
 	}
+}
+
+// finishWithin is how long what an event speaks of may still be written once the service ends.
+const finishWithin = 5 * time.Second
+
+// outlast is ctx, but ended finishWithin after it: for the rest of a change whose first part is committed, which
+// no later pass does again.
+func outlast(ctx context.Context) (context.Context, context.CancelFunc) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(finishWithin, cancel) })
+	return longer, func() { stop(); cancel() }
 }
 
 // noteProvisionFailure logs one ERROR when a repository's workspaces failed
@@ -287,7 +317,7 @@ func (s *Service) noteProvisionFailure(repositoryID, cause string, now time.Time
 // over a start (qits-1970).
 func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Workspace, withTurn bool) {
 	fresh, found, err := s.getAgent(ctx, a.ID)
-	if err != nil || !found || halted(fresh) {
+	if err != nil || !found || halted(fresh) || s.restsAfterError(fresh) { // its harness may still run, and would be told
 		return
 	}
 	if !holdsToken(fresh) {
@@ -352,7 +382,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	var name *string
 	project := roomProject(fresh, entityID)
 	connected := s.daemonSeen(w.ID).connectedAt
-	if namedForWork(fresh) {
+	switch {
+	case s.untold(fresh): // nothing new, which would be typed
+		name, facts = fresh.SessionName, nil
+	case namedForWork(fresh):
 		name = s.workOutSessionName(ctx, fresh)
 	}
 	// The text that waits goes along as a message with an id; the platform's own first turns have none.

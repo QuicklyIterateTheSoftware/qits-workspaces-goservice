@@ -43,5 +43,6 @@
   "projectSlug": "contract-qits",
   "adhoc": true,
   "leader": "contract-caller",
-  "host": "contract-laptop"
+  "host": "contract-laptop",
+  "startedBy": "contract-caller"
 }

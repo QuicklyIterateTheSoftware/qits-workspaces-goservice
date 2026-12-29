@@ -774,6 +774,9 @@ agent whose stored limit is used up, that is a usage limit too.
 - The wait is on the agent's row (`usage_limit_*`) and shown as `waitsForQuota` on an agent and a worker; the field is
   missing for any other. The agent reads IDLE, and its item waits on `the reset of the weekly limit at 2026-12-27 20:00 UTC`.
 - It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
+- The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
+  again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
+  or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
 - Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
   (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
   Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a
@@ -884,15 +887,14 @@ worker by force.
 A person runs a workspace container on their own machine and leads its agents from a terminal, with
 the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and removes these agents
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
-delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
+delegated, not an agent's, not `qits:system`) or an admin agent, and only for the agents they lead: the leader is the
 token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
 offers them. So does a removal that the agent prepares. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
 An admin agent has here what another person with `qits:admin` has (qits-5558): it sees these agents, and every
-verb on them is their leader's. It leads none of its own: a lease is claimed by a CLI signed in as a person, on
-a machine with Docker, and an agent has neither.
+verb on them is their leader's, but for those in its own workspace, see below.
 
 - **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its
   environment picks the guide that sends it to no work by itself. It works on what it is asked to, on
@@ -908,12 +910,12 @@ a machine with Docker, and an agent has neither.
 - **A removal that the agent prepares** (qits-5852, `internal/agents/adhoc_resolve.go`). A removal is refused while work
   would be lost. `POST …/{id}/removal` has the agent resolve it instead: it is told once what the check found, and to push
   or discard it. When it has ended that turn and nothing is left, the next pass removes it as a removal without force does.
-  With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0053), so it outlives the
+  With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0054), so it outlives the
   terminal and a restart of this service. The agent's answer has it as `removal`, and `removal.keptBecause` says why the
   agent stayed: work was still left, it was stopped, a usage limit holds it, it did not take the message for
   `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, text in its input line, or notifications that its leader blocked), or for 10 minutes its daemon did not
   answer or its background work did not end. Then the request is over. One that is stopped or waits for a usage limit is refused (409
-  `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off. What the leader types
+  `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off; one of an admin agent does not. What the leader types
   into the agent's terminal is not known here from what the platform or a background task prompts, so the CLI calls it off then.
 - **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says
   that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,
@@ -931,11 +933,20 @@ a machine with Docker, and an agent has neither.
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
-  so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask, and
+  so it also holds `qits:admin-agent`. Only a person with `qits:admin`, or an admin agent, may ask, and
   its leader needs the role again at each start, replace and prompt (403 `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
   token of the agent follows it. It shares a workspace with normal agents (qits-5390), and agents of one
   workspace can read each other's token: whoever runs beside an admin agent can use its role.
   `workspace.admin_agents` only says that the first agent was an admin agent. It has nothing to do with Docker, which only the CLI gives and knows of.
+- **An admin agent uses ad-hoc agents too** (qits-5614): it creates, lists, reads, starts, stops, removes and prompts
+  those in the workspace it runs in itself, admin agents included. Its token has the
+  kind and the role of one, and the token's subject finds the agent (`Service.AdhocAdminAgent`), never the claim
+  `agent_id`. It acts for the person who leads the workspace. It asks for no lease:
+  the harness starts in the container that runs (409 `ADHOC_WORKSPACE_STOPPED` when none does). Another workspace is
+  refused (403 `ADHOC_OTHER_WORKSPACE`), the same person's too, and so is itself (409 `ADHOC_ITSELF`), so it never removes
+  a workspace. It adds no agent to 10 live ones (409 `ADHOC_WORKSPACE_FULL`). `replace` and the lease calls stay a person's.
+- **Who started it** (`agent_worktree.started_by`, `startedBy` in the API) is `agent:<id>` or the person's subject,
+  written with the insert. It is a record, and nothing is decided by it.
 - **Its leader** (qits-5568) is named to qits-idp in each commission of its token (`userId`), when
   `workspace.leader` is a user id; any other value is left out, and the token names nobody. A leader who was
   deleted gets no agent and no token (409 `ADHOC_LEADER_GONE`). The listener

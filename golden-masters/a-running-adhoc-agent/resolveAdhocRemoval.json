@@ -45,6 +45,7 @@
     "adhoc": true,
     "leader": "contract-caller",
     "host": "contract-laptop",
+    "startedBy": "contract-caller",
     "commandId": "00000000-0000-4000-8000-000000000100",
     "workItems": [],
     "workspace": {
