@@ -340,12 +340,10 @@ func TestWhatHappensWhileTheHarnessIsBeingStopped(t *testing.T) {
 			b.setAgent(b.id.String(), func(a *store.AgentWorktree) { a.StartedAt, a.CommandID = ptr(time.Now()), ptr("cmd-of-another") })
 			return nil
 		})
-		if b.mints() != 1 || b.waits() == "-" { // that harness has the old token
-			t.Fatalf("%d mints, waits for %q", b.mints(), b.waits())
-		}
-		b.rests()
-		b.pass()
 		b.nth("-2")
+		if b.mints() != 2 || b.yields() != 2 { // that harness had the old token, so it was stopped first
+			t.Fatalf("%d mints after %d stops", b.mints(), b.yields())
+		}
 	})
 	t.Run("the token was let go", func(t *testing.T) {
 		b := newBusy(t)
