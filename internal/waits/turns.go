@@ -96,7 +96,7 @@ func matchedTurn(w store.AgentWait, sel selection.Selection, payload any) string
 			w.SubjectRef = &subject.Ref
 		}
 		return closedLine(outcomeLine(subject.Kind, outcomeName(w, subject.Kind, payload), state, nil,
-			placeIn(subject.Kind, payload)), w)
+			placeIn(subject.Kind, payload), detailIn(subject.Kind, payload)), w)
 	}
 	what := "Wait closed: " + sel.Event
 	if values := matchedValues(sel, payload); len(values) > 0 {
@@ -189,8 +189,8 @@ func collect(node any, segs []string, out *[]any) {
 
 // lookedUpTurn is the wake of a wait a lookup matched. It says since when the
 // state holds, as it may be an old one.
-func lookedUpTurn(w store.AgentWait, kind string, in place) string {
-	return closedLine(outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), w.SubjectStateAt, in), w)
+func lookedUpTurn(w store.AgentWait, kind string, in place, detail string) string {
+	return closedLine(outcomeLine(kind, outcomeName(w, kind, nil), deref(w.SubjectState), w.SubjectStateAt, in, detail), w)
 }
 
 // brokenTurn is the wake of a wait that broke. The hint says only what the

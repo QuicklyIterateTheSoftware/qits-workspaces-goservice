@@ -175,16 +175,93 @@ func TestALabelAndAReasonStayOnOneLine(t *testing.T) {
 func TestALookedUpMatchSaysSinceWhen(t *testing.T) {
 	since := time.Date(2026, 11, 8, 18, 13, 30, 0, time.UTC)
 	w := store.AgentWait{Label: "run done", SubjectRef: ptr("108974123"), SubjectState: ptr("SUCCEEDED"), SubjectStateAt: &since}
-	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindCiRun.String(), place{}),
+	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindCiRun.String(), place{}, ""),
 		`Wait closed: step run 108974123 is SUCCEEDED since 18:13 UTC. Your label: "run done"`)
 	w.SubjectQualifiedID, w.SubjectState = ptr("qits-qits-rr-3"), ptr("FINALIZED")
-	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindReleaseRequest.String(), place{}),
+	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindReleaseRequest.String(), place{}, ""),
 		`Wait closed: qits-qits-rr-3 is FINALIZED since 18:13 UTC. Your label: "run done"`)
 	w = store.AgentWait{Label: "l", SubjectRef: ptr("ticket/qits-1"), SubjectState: ptr("CONFLICTED"), SubjectStateAt: &since}
-	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindBranch.String(), place{"qits-ci-service", "qcis-rr-3"}),
+	pEq(t, lookedUpTurn(w, apigen.WaitSubjectKindBranch.String(), place{"qits-ci-service", "qcis-rr-3"}, ""),
 		`Wait closed: ticket/qits-1 in qits-ci-service is CONFLICTED since 18:13 UTC (qcis-rr-3): merge main and push. Your label: "l"`)
 	none := store.AgentWait{Label: "x", SubjectState: ptr("DONE")}
-	pEq(t, lookedUpTurn(none, apigen.WaitSubjectKindWorkItem.String(), place{}), `Wait closed: x is DONE. Your label: "x"`)
+	pEq(t, lookedUpTurn(none, apigen.WaitSubjectKindWorkItem.String(), place{}, ""), `Wait closed: x is DONE. Your label: "x"`)
+}
+
+func TestAReleaseRequestTurnSaysItsDetail(t *testing.T) {
+	w := store.AgentWait{Label: "l"}
+	for _, c := range []struct {
+		state  string
+		detail string
+		want   string
+	}{
+		{"REJECTED", "CI build failed on unit tests",
+			`qrels-rr-450 is REJECTED: "CI build failed on unit tests"; push to fold it again.`},
+		{"CONFLICTED", "merge conflict in internal/waits/turns.go",
+			`qrels-rr-450 is CONFLICTED: "merge conflict in internal/waits/turns.go"; merge main into the source it names and push.`},
+		{"FAILED", "deploy timed out waiting for rollout",
+			"qrels-rr-450 is FAILED: \"deploy timed out waiting for rollout\"; read its failed step, then `qits release-request rerun` or push."},
+		{"READY", "waiting for manual approval",
+			`qrels-rr-450 is READY: "waiting for manual approval".`},
+		// Blank detail falls back to the static outcomeHint.
+		{"REJECTED", "  \t\n ",
+			"qrels-rr-450 is REJECTED: red build, failed automation or declined approval; push to fold it again."},
+		{"CONFLICTED", "",
+			"qrels-rr-450 is CONFLICTED: merge main into the source it names and push."},
+		{"FAILED", " \u2028 ",
+			"qrels-rr-450 is FAILED: tag, publish or deployment failed; read its failed step, then `qits release-request rerun` or push."},
+		{"FINALIZED", "  ",
+			"qrels-rr-450 is FINALIZED."},
+	} {
+		payload := map[string]any{"releaseRequestQualifiedId": "qrels-rr-450", "state": c.state, "detail": c.detail}
+		pEq(t, matchedTurn(w, requestSel(t, c.state), payload), "Wait closed: "+c.want+` Your label: "l"`)
+	}
+
+	// BranchDeliveryChanged has no detail field and ignores any unexpected detail key.
+	pEq(t, matchedTurn(w, branchSel(t, "FAILED"),
+		map[string]any{"branch": "ticket/qits-5515", "repository": "qits-projects-goservice", "step": "FAILED", "qualifiedId": "qprgs-rr-300", "detail": "ignored"}),
+		`Wait closed: ticket/qits-5515 in qits-projects-goservice is FAILED (qprgs-rr-300): its fold or release failed; read its failed step. Your label: "l"`)
+}
+
+func TestALookedUpReleaseRequestTurnSaysItsDetail(t *testing.T) {
+	since := time.Date(2026, 11, 8, 18, 13, 30, 0, time.UTC)
+	kind := apigen.WaitSubjectKindReleaseRequest.String()
+	for _, c := range []struct {
+		state  string
+		detail string
+		want   string
+	}{
+		{"REJECTED", "CI build failed",
+			`qits-qits-rr-3 is REJECTED since 18:13 UTC: "CI build failed"; push to fold it again.`},
+		{"CONFLICTED", "merge conflict on main",
+			`qits-qits-rr-3 is CONFLICTED since 18:13 UTC: "merge conflict on main"; merge main into the source it names and push.`},
+		{"FAILED", "publish returned 502",
+			"qits-qits-rr-3 is FAILED since 18:13 UTC: \"publish returned 502\"; read its failed step, then `qits release-request rerun` or push."},
+		{"READY", "queued",
+			`qits-qits-rr-3 is READY since 18:13 UTC: "queued".`},
+		{"REJECTED", "   ",
+			"qits-qits-rr-3 is REJECTED since 18:13 UTC: red build, failed automation or declined approval; push to fold it again."},
+	} {
+		w := store.AgentWait{Label: "l", SubjectQualifiedID: ptr("qits-qits-rr-3"), SubjectState: ptr(c.state), SubjectStateAt: &since}
+		pEq(t, lookedUpTurn(w, kind, place{}, c.detail), "Wait closed: "+c.want+` Your label: "l"`)
+	}
+}
+
+func TestAHostileOrOverlongDetailStaysOneQuotedBoundedLine(t *testing.T) {
+	w := store.AgentWait{Label: "l"}
+	since := time.Date(2026, 11, 8, 18, 13, 30, 0, time.UTC)
+	kind := apigen.WaitSubjectKindReleaseRequest.String()
+	sel := requestSel(t, "REJECTED")
+	for _, v := range hostile {
+		q := quotedDetail(v)
+		turn := matchedTurn(w, sel, map[string]any{"releaseRequestQualifiedId": "qrels-rr-450", "state": "REJECTED", "detail": v})
+		oneSafeLine(t, turn)
+		pEq(t, turn, "Wait closed: qrels-rr-450 is REJECTED: "+q+`; push to fold it again. Your label: "l"`)
+
+		lw := store.AgentWait{Label: "l", SubjectQualifiedID: ptr("qrels-rr-450"), SubjectState: ptr("FAILED"), SubjectStateAt: &since}
+		lturn := lookedUpTurn(lw, kind, place{}, v)
+		oneSafeLine(t, lturn)
+		pEq(t, lturn, "Wait closed: qrels-rr-450 is FAILED since 18:13 UTC: "+q+"; read its failed step, then `qits release-request rerun` or push. Your label: \"l\"")
+	}
 }
 
 func TestABrokenWaitSaysWhyAndHintsOnlyWhatTheReasonDoesNot(t *testing.T) {
