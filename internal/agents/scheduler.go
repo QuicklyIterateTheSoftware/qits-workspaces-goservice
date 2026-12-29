@@ -414,10 +414,14 @@ func (s *Service) giveUpSlot(ctx context.Context, a store.AgentWorktree, w store
 	s.sayRequeued(ctx, a, w, "Workspace "+itoa(w.ID)+" is not started again in place: "+why+"; the agent is queued for another workspace.")
 }
 
+// sayRequeued writes on the agent why it is queued again, and then says it: who is woken by the AgentRequeued
+// finds the reason on the agent (qits-5571).
 func (s *Service) sayRequeued(ctx context.Context, a store.AgentWorktree, w store.Workspace, detail string) {
+	ctx, cancel := outlast(ctx)
+	defer cancel()
+	s.recordRefusal(ctx, w.ID, a, detail)
 	s.announce(ctx, EventRequeued, s.now(), a.Repository().Key(), a.Item(), &Requeued{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
 		WorkspaceID: ptr(itoa(w.ID)), RepositoryID: deref(a.RepositoryID), Reason: RequeuedWorkspaceFailed, Detail: detail})
-	s.recordRefusal(ctx, w.ID, a, detail)
 }
 
 // startsNow tells whether a start of the slot is under way, which leaves a FAILED row FAILED until its

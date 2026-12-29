@@ -239,8 +239,11 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 }
 
 // stopForFailures tells that the agent was written STOPPED after times failures in a row, and blocks its item
-// with the reason: what happened, and what to do.
+// with the reason: what happened, and what to do. AgentStopped goes out last: who is woken by it finds the reason
+// and the block, and does not restart the agent on an item that is about to be blocked (qits-5571).
 func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, rowID int64, what string, times int32, now time.Time) {
+	ctx, cancel := outlast(ctx)
+	defer cancel()
 	s.mu.Lock()
 	delete(s.requeued, a.ID)
 	delete(s.gaveUp, a.ID)
@@ -250,8 +253,6 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 	reason := what + ": fix the cause, lift the block of the item, then restart the agent."
 	s.log().Warn("an agent is STOPPED after provision failures in a row", "agent", a.ID, "work", a.Item(), "failures", times, "reason", reason)
 	s.audit(a, "stopped", provisionFailedBy, a.RunState, apigen.AgentRunStateStopped.String())
-	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	s.recordRefusal(ctx, rowID, a, reason)
 	if s.Projects != nil && a.Item() != "" {
 		outcome, err := s.Projects.Block(ctx, a.Item(), reason)
@@ -262,9 +263,22 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 			s.log().Info("a stopped agent's work item", "work", a.Item(), "agent", a.ID, "outcome", outcome)
 		}
 	}
+	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
+		WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
 	if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
 		s.settled(ctx, row)
 	}
+}
+
+// finishWithin is how long what an event speaks of may still be written once the service ends.
+const finishWithin = 5 * time.Second
+
+// outlast is ctx, but ended finishWithin after it: for the rest of a change whose first part is committed, which
+// no later pass does again.
+func outlast(ctx context.Context) (context.Context, context.CancelFunc) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(finishWithin, cancel) })
+	return longer, func() { stop(); cancel() }
 }
 
 // noteProvisionFailure logs one ERROR when a repository's workspaces failed
