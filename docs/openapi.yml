@@ -5825,7 +5825,10 @@ paths:
       x-qits-raw: "the body may be gzip, and is counted while it inflates"
       requestBody:
         description: "The capture library's payload, plain or gzip. `identity` names the
-          repository in `qits.repository.id`."
+          repository in `qits.repository.id`. Accepts optional `note` and `screenshot`
+          alongside `dom`, `selection`, and `state`; frozen HTML, any screenshot, and
+          large state are uploaded as work item attachments rather than embedded in
+          the ticket impetus."
         content:
           application/json:
             schema:

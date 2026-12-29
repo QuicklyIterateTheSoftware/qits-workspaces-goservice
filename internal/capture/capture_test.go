@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,10 +29,17 @@ import (
 
 type filing struct{ project, title, impetus string }
 
+type uploaded struct {
+	qualifiedID string
+	attachment  capture.Attachment
+}
+
 type filer struct {
-	mu   sync.Mutex
-	all  []filing
-	fail error
+	mu          sync.Mutex
+	all         []filing
+	attachments []uploaded
+	fail        error
+	attachFail  error
 }
 
 func (f *filer) File(_ context.Context, project, title, impetus string) (capture.Filed, error) {
@@ -42,6 +50,16 @@ func (f *filer) File(_ context.Context, project, title, impetus string) (capture
 	}
 	f.all = append(f.all, filing{project, title, impetus})
 	return capture.Filed{QualifiedID: "qits-1"}, nil
+}
+
+func (f *filer) Attach(_ context.Context, qualifiedID string, attachment capture.Attachment) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.attachFail != nil {
+		return f.attachFail
+	}
+	f.attachments = append(f.attachments, uploaded{qualifiedID, attachment})
+	return nil
 }
 
 func (f *filer) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.all) }
@@ -136,16 +154,97 @@ func TestCaptureFilesATicketAndCreatesNoWorkspace(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, raw)
 	}
 	f := s.filer.all[0]
-	if f.project != lt.ProjectID || f.title != "Captured: Greeting" {
+	if f.project != lt.ProjectID || f.title != "Captured: greeting/:name (app-greeting)" {
 		t.Fatalf("%+v", f)
 	}
 	for _, want := range []string{"greeting/:name", "http://app.example:4200/greeting/anna", "## App state at capture",
-		"**Picked**: `button` in `app-greeting` — `#go`", "hello anna",
+		"**Picked**: `button` in `app-greeting` — `#go`", "## Attachments", "`capture.html`",
 		"# Captured from the running app — 2026-07-14 14:32 UTC", "\"cart\" : {\n    \"items\" : 2\n  }",
 		"**Viewport**: 1440×900 @2x, dark"} {
 		if !strings.Contains(f.impetus, want) {
 			t.Fatalf("no %q in\n%s", want, f.impetus)
 		}
+	}
+	if strings.Contains(f.impetus, "hello anna") {
+		t.Fatalf("frozen HTML must not be embedded in impetus:\n%s", f.impetus)
+	}
+	if len(s.filer.attachments) != 1 || s.filer.attachments[0].qualifiedID != "qits-1" ||
+		s.filer.attachments[0].attachment.Filename != "capture.html" ||
+		!strings.Contains(string(s.filer.attachments[0].attachment.Data), "hello anna") {
+		t.Fatalf("attachments: %+v", s.filer.attachments)
+	}
+}
+
+func TestCaptureWithNoteScreenshotAndLargeStateUploadsAttachments(t *testing.T) {
+	s := start(t, 0)
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-png-bytes")
+	html := `<html data-qits-picked="true"><body>picked element first</body></html>`
+	bigState := map[string]any{"items": strings.Repeat("x", capture.StateInlineMaxBytes+200)}
+	body, _ := json.Marshal(map[string]any{
+		"capturedAt": "2026-07-14T14:32:11Z",
+		"note":       "Header overlaps table\nSeen on Firefox.",
+		"identity":   map[string]any{"qits.repository.id": lt.RepoID, "qits.workspace.id": "main"},
+		"page": map[string]any{"url": "http://app.example/work/qits-1", "appPath": "work/qits-1",
+			"routePattern": "work/:id", "title": "The qits platform"},
+		"environment": map[string]any{"viewport": map[string]any{"width": 1280, "height": 720}},
+		"screenshot": map[string]any{
+			"mimeType":   "image/png",
+			"dataBase64": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+			"width":      1280,
+			"height":     720,
+		},
+		"dom":       map[string]any{"html": html, "truncated": false, "bytes": len(html)},
+		"selection": map[string]any{"selector": "table.list", "tag": "table", "component": "app-work-list"},
+		"state":     bigState,
+	})
+	res := s.post(t, s.admin, body, nil)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("%d", res.StatusCode)
+	}
+	f := s.filer.all[0]
+	if f.title != "Captured: Header overlaps table" {
+		t.Fatalf("title: %q", f.title)
+	}
+	if len(f.impetus) > 2048 {
+		t.Fatalf("impetus too large: %d bytes", len(f.impetus))
+	}
+	if !strings.Contains(f.impetus, "Header overlaps table") ||
+		!strings.Contains(f.impetus, "`screenshot.png`") ||
+		!strings.Contains(f.impetus, "`capture.html`") ||
+		!strings.Contains(f.impetus, "`state.json`") {
+		t.Fatalf("impetus missing expected parts:\n%s", f.impetus)
+	}
+	if strings.Contains(f.impetus, "picked element first") || strings.Contains(f.impetus, "## App state at capture") {
+		t.Fatalf("impetus should not inline HTML or large state:\n%s", f.impetus)
+	}
+	if len(s.filer.attachments) != 3 {
+		t.Fatalf("want 3 attachments, got %d: %+v", len(s.filer.attachments), s.filer.attachments)
+	}
+	if s.filer.attachments[0].attachment.Filename != "screenshot.png" || !bytes.Equal(s.filer.attachments[0].attachment.Data, pngBytes) {
+		t.Fatalf("screenshot attachment: %+v", s.filer.attachments[0])
+	}
+	if s.filer.attachments[1].attachment.Filename != "capture.html" || string(s.filer.attachments[1].attachment.Data) != html {
+		t.Fatalf("html attachment: %+v", s.filer.attachments[1])
+	}
+	if s.filer.attachments[2].attachment.Filename != "state.json" || s.filer.attachments[2].attachment.MimeType != "application/json" {
+		t.Fatalf("state attachment: %+v", s.filer.attachments[2])
+	}
+}
+
+func TestCaptureAcceptsScreenshotAsDataURLString(t *testing.T) {
+	s := start(t, 0)
+	pngBytes := []byte("\x89PNG\r\n\x1a\nstring-shot")
+	body, _ := json.Marshal(map[string]any{
+		"identity":   map[string]any{"qits.repository.id": lt.RepoID},
+		"screenshot": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes),
+	})
+	res := s.post(t, s.admin, body, nil)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("%d", res.StatusCode)
+	}
+	if len(s.filer.attachments) != 1 || s.filer.attachments[0].attachment.Filename != "screenshot.png" ||
+		!bytes.Equal(s.filer.attachments[0].attachment.Data, pngBytes) {
+		t.Fatalf("attachments: %+v", s.filer.attachments)
 	}
 }
 
@@ -215,7 +314,8 @@ func TestMalformedPayloadsAre400(t *testing.T) {
 		"a wrong type":   {[]byte(`{"identity":"x"}`), "Malformed capture payload"},
 		"a broken gzip":  {append([]byte{0x1f, 0x8b}, []byte("not gzip at all")...), "Malformed gzip payload"},
 		"a cut gzip":     {gz(t, payload(lt.RepoID))[:40], "Malformed gzip payload"},
-		"a broken state": {[]byte(`{"identity":{"qits.repository.id":"` + lt.RepoID + `"},"state":` + strings.Repeat("[", 300) + strings.Repeat("]", 300) + `}`), "Malformed capture state"},
+		"a broken state":      {[]byte(`{"identity":{"qits.repository.id":"` + lt.RepoID + `"},"state":` + strings.Repeat("[", 300) + strings.Repeat("]", 300) + `}`), "Malformed capture state"},
+		"a broken screenshot": {[]byte(`{"identity":{"qits.repository.id":"` + lt.RepoID + `"},"screenshot":{"dataBase64":"!!!not-base64!!!"}}`), "Malformed capture screenshot"},
 	} {
 		res := s.post(t, s.admin, c.body, nil)
 		if got := message(t, res); res.StatusCode != http.StatusBadRequest || got != c.want {
@@ -309,12 +409,18 @@ func TestCaptureBindsTheDesk(t *testing.T) {
 	}
 }
 
-// A ticket qits-projects did not file is a 500 that names no detail.
+// A ticket qits-projects did not file (or attach to) is a 500 that names no detail.
 func TestAFilerThatFailsIs500(t *testing.T) {
 	s := start(t, 0)
 	s.filer.fail = errors.New("qits-projects answered 503 with a secret")
 	res := s.post(t, s.admin, payload(lt.RepoID), nil)
 	if got := message(t, res); res.StatusCode != http.StatusInternalServerError || got != "The capture could not be filed." {
 		t.Fatalf("%d %q", res.StatusCode, got)
+	}
+	s.filer.fail = nil
+	s.filer.attachFail = errors.New("qits-projects answered 503 on attach")
+	res = s.post(t, s.admin, payload(lt.RepoID), nil)
+	if got := message(t, res); res.StatusCode != http.StatusInternalServerError || got != "The capture could not be filed." {
+		t.Fatalf("attach failure: %d %q", res.StatusCode, got)
 	}
 }

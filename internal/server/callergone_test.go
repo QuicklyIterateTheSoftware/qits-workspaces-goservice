@@ -83,6 +83,9 @@ func (b beneath) FindWithProject(context.Context, string) (lifecycle.RepositoryW
 func (b beneath) File(context.Context, string, string, string) (capture.Filed, error) {
 	return capture.Filed{}, b()
 }
+func (b beneath) Attach(context.Context, string, capture.Attachment) error {
+	return b()
+}
 func (b beneath) FetchURL(context.Context, string) (string, error) { return "", b() }
 func (b beneath) PushURL(context.Context, string) (string, error)  { return "", b() }
 func (b beneath) Bearer(context.Context) (string, error)           { return "", b() }
