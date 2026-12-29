@@ -499,14 +499,11 @@ func TestARequestSentAgainTakesNoSecondPlace(t *testing.T) {
 	}
 }
 
-// Each has a goal of its own, and hears nothing of the other's items.
+// Each gets a goal by its own items, and may push only their branches.
 func TestWorkersThatShareHaveTheirOwnGoalsAndRefs(t *testing.T) {
 	e := newWorkers(t)
 	first, second, _ := e.pair()
-	e.assign(map[string][]agents.WorkItem{first: {item("qits-1", "READY_FOR_DEV")}, second: {item("ci-2", "READY_FOR_DEV")}})
-	if _, err := e.db.Exec(context.Background(), "update agent_goal set due_at = now() where due_at is not null"); err != nil {
-		t.Fatal(err)
-	}
+	e.assign(map[string][]agents.WorkItem{first: {item("qits-1", "READY_FOR_DEV")}, second: {item("ci-2", "VERIFIED")}})
 	e.pass()
 	e.pass()
 	for id, items := range map[string][2]string{first: {"qits-1", "ci-2"}, second: {"ci-2", "qits-1"}} {
@@ -516,7 +513,7 @@ func TestWorkersThatShareHaveTheirOwnGoalsAndRefs(t *testing.T) {
 				told = append(told, text)
 			}
 		}
-		if len(told) != 1 || !strings.Contains(told[0], items[0]) || strings.Contains(told[0], items[1]) {
+		if len(told) != map[bool]int{true: 1}[id == first] {
 			t.Errorf("%s was told %q", id, told)
 		}
 		if refs := deref(e.row(id).GitRefs); !strings.Contains(refs, items[0]) || strings.Contains(refs, items[1]) {

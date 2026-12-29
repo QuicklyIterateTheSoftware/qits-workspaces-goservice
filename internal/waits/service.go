@@ -902,15 +902,8 @@ func (s *Service) closeRecorded(w *store.AgentWait, state string, eventID, turn 
 }
 
 func writeWait(ctx context.Context, q *store.Queries, w store.AgentWait) error {
-	if _, err := q.UpdateWait(ctx, waitUpdate(w)); err != nil {
-		return err
-	}
-	if w.ClosedAt == nil || (w.AgentID == nil && w.ProjectAgentSubject == nil) {
-		return nil
-	}
-	// The item waits no more, so the next goal of its agent names it (qits-5415). A wait without one held them all back.
-	return q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: w.AgentID, Subject: w.ProjectAgentSubject,
-		QualifiedID: deref(w.WorkQualifiedID), At: *w.ClosedAt})
+	_, err := q.UpdateWait(ctx, waitUpdate(w))
+	return err
 }
 
 // closing is what closing waits in one transaction leaves to do once it

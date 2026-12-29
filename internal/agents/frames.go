@@ -192,7 +192,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 	}
 	var row store.AgentWorktree
 	var said *uuid.UUID
-	var goal []string
+	goal := false
 	var prevSession, nextSession string
 	known, moved, anew, reached := false, false, false, false
 	err = s.tx(ctx, func(q *store.Queries) error {
