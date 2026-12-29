@@ -669,7 +669,9 @@ func TestARemovalWithoutAnAnswerIsNotTakenBack(t *testing.T) {
 			for range 3 {
 				r.pass()
 			}
-			r.setWorkspace(r.a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
+			if at := r.workspace(r.a.Workspace.ID).RuntimeStatus; at != apigen.WorkspaceRuntimeStatusRunning.String() {
+				t.Fatalf("its workspace is %s, and its daemon can tell nothing", at)
+			}
 			next := r.otherInstance() // which has started no agent yet
 			next.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: r.a.Workspace.ID})
 			next.Reconcile(context.Background())
@@ -703,7 +705,7 @@ func TestARemovalWithoutAnAnswerIsNotTakenBack(t *testing.T) {
 	t.Run("no answer ever", func(t *testing.T) {
 		r := newResolving(t)
 		r.done()
-		r.loses(nil, func() (*daemonhostAnswer, error) { return nil, context.DeadlineExceeded })
+		r.loses(r.exits, func() (*daemonhostAnswer, error) { return nil, context.DeadlineExceeded })
 		r.pass()
 		for _, minutes := range []time.Duration{1, 5, 10} {
 			r.later(minutes * time.Minute)
@@ -713,6 +715,10 @@ func TestARemovalWithoutAnAnswerIsNotTakenBack(t *testing.T) {
 		r.later(12 * time.Minute)
 		r.pass()
 		r.stays("it is not known whether it is gone")
+		r.pass()
+		if at := r.workspace(r.a.Workspace.ID).RuntimeStatus; at == apigen.WorkspaceRuntimeStatusRunning.String() {
+			t.Fatal("its workspace runs on with no agent")
+		}
 		if err := r.keeps(); err != nil {
 			t.Fatal(err)
 		}
@@ -728,6 +734,23 @@ func TestARemovalWithoutAnAnswerIsNotTakenBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// The agent gets a work item while nobody knows whether its daemon removed it, and the daemon did not.
+func TestAnAssignmentDuringAnUnknownRemovalKeepsTheAgent(t *testing.T) {
+	r := newResolving(t)
+	r.done()
+	r.loses(nil, func() (*daemonhostAnswer, error) { return answer(409, runsCheck), nil })
+	r.pass()
+	r.later(10 * time.Second)
+	if err := r.assigned(r.svc); err != nil {
+		t.Fatal(err)
+	}
+	r.goesOn("no answer yet")
+	r.later(time.Minute)
+	r.pass()
+	r.pass()
+	r.stays("the work item " + adhocItem.QualifiedID + " was assigned to it")
 }
 
 // The instance that removed the agent died between the deletion and its mark.

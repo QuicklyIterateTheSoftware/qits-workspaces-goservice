@@ -788,14 +788,15 @@ func (s *Service) removeAdhocWorkspace(ctx context.Context, w store.Workspace, b
 	return nil
 }
 
-// endAdhocWhenQuiet ends the lease of an ad-hoc workspace no agent runs in.
+// endAdhocWhenQuiet ends the lease of an ad-hoc workspace no agent runs in. It waits for a removal whose end is not
+// known: only the daemon in there can tell it.
 func (s *Service) endAdhocWhenQuiet(ctx context.Context, rowID int64, by string) error {
 	w, err := s.activeWorkspace(ctx, rowID)
 	if err != nil || w == nil || !liveRuntime(*w) {
 		return err
 	}
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
-	if err != nil || len(live) == 0 || !allStopped(live) {
+	if err != nil || len(live) == 0 || !allStopped(live) || slices.ContainsFunc(live, claimedForRemoval) {
 		return err
 	}
 	s.log().Info("an ad-hoc workspace stops: no agent runs in it", "workspace", rowID)
