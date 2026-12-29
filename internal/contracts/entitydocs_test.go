@@ -23,7 +23,7 @@ var entityDocs = entitydocs.Options{
 	Units:   []entitydocs.Unit{{Name: "workspaces", Schema: "migrations"}},
 	OpenAPI: contracts.OpenAPIFile,
 	Tables: map[string]entitydocs.Marking{
-		"workspace": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent",
+		"workspace": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait",
 			"createAgentWait", "createDeskWait", "deleteWorkspaceContainer", "discardAgent",
 			"ensureWorkspaceContainer", "getAgent", "getAgentActiveProcess",
@@ -38,7 +38,7 @@ var entityDocs = entitydocs.Options{
 			readapi.HistoryEntry{}, readapi.HistoryDetail{}, readapi.WorkItemWorkspace{}),
 		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease", "listRemovedAdhocLeases").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}, apigen.RemovedAdhocLease{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
-		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent",
+		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
 			"cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgentWait", "createDeskWait",
 			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "getAgent", "getMe",

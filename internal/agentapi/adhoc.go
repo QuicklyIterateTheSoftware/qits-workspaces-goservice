@@ -225,6 +225,24 @@ func (a API) removeAdhocAgent(ctx context.Context, call apigen.RemoveAdhocAgentC
 	return apigen.RemoveAdhocAgent200(v), err
 }
 
+func (a API) resolveAdhocRemoval(ctx context.Context, call apigen.ResolveAdhocRemovalCall) (none apigen.ResolveAdhocRemovalAnswer, _ error) {
+	p, err := endingLeader(ctx)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.ResolveAdhoc(ctx, p, call.ID(), principal(ctx))
+	return apigen.ResolveAdhocRemoval200(v), err
+}
+
+func (a API) keepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall) (none apigen.KeepAdhocAgentAnswer, _ error) {
+	p, err := endingLeader(ctx)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.KeepAdhoc(ctx, p, call.ID())
+	return apigen.KeepAdhocAgent200(v), err
+}
+
 // claimAdhocLease and reportAdhocLease are the CLI's side of a lease
 // (qits-5350). Who is no person is no holder either, and is refused as such.
 func (a API) claimAdhocLease(ctx context.Context, call apigen.ClaimAdhocLeaseCall) (none apigen.ClaimAdhocLeaseAnswer, _ error) {

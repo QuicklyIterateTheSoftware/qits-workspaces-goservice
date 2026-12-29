@@ -114,6 +114,16 @@ func (a API) GetAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (
 	return calls.Refusals[apigen.GetAdhocAgentAnswer]{403: apigen.GetAdhocAgent403, 404: apigen.GetAdhocAgent404, 409: apigen.GetAdhocAgent409}.Of(a.getAdhocAgent(ctx, call))
 }
 
+// ResolveAdhocRemoval answers POST /workspaces/api/adhoc/agents/{id}/removal.
+func (a API) ResolveAdhocRemoval(ctx context.Context, call apigen.ResolveAdhocRemovalCall) (apigen.ResolveAdhocRemovalAnswer, error) {
+	return calls.Refusals[apigen.ResolveAdhocRemovalAnswer]{403: apigen.ResolveAdhocRemoval403, 404: apigen.ResolveAdhocRemoval404, 409: apigen.ResolveAdhocRemoval409}.Of(a.resolveAdhocRemoval(ctx, call))
+}
+
+// KeepAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}/removal.
+func (a API) KeepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall) (apigen.KeepAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.KeepAdhocAgentAnswer]{403: apigen.KeepAdhocAgent403, 404: apigen.KeepAdhocAgent404, 409: apigen.KeepAdhocAgent409}.Of(a.keepAdhocAgent(ctx, call))
+}
+
 // ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 func (a API) ReplaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (apigen.ReplaceAdhocAgentAnswer, error) {
 	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{400: apigen.ReplaceAdhocAgent400, 403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 426: apigen.ReplaceAdhocAgent426, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))

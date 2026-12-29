@@ -886,7 +886,7 @@ the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
 delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
 token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
-offers them. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
+offers them. So does a removal that the agent prepares. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
@@ -905,6 +905,16 @@ a machine with Docker, and an agent has neither.
   outage of its database, gives it the full time again. Its spec has secrets and is deleted with its end,
   the row 7 days later, but for the claimed leases of a workspace that is ACTIVE or that its leader removed. A workspace that names a lease not kept here is taken as stopped. A stopped
   workspace keeps its files on the leader's machine; the next start asks for a new lease with new tokens.
+- **A removal that the agent prepares** (qits-5852, `internal/agents/adhoc_resolve.go`). A removal is refused while work
+  would be lost. `POST …/{id}/removal` has the agent resolve it instead: it is told once what the check found, and to push
+  or discard it. When it has ended that turn and nothing is left, the next pass removes it as a removal without force does.
+  With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0053), so it outlives the
+  terminal and a restart of this service. The agent's answer has it as `removal`, and `removal.keptBecause` says why the
+  agent stayed: work was still left, it was stopped, a usage limit holds it, it did not take the message for
+  `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, or text in its input line), or for 10 minutes its daemon did not
+  answer or its background work did not end. Then the request is over. One that is stopped or waits for a usage limit is refused (409
+  `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off. What the leader types
+  into the agent's terminal is not known here from what the platform or a background task prompts, so the CLI calls it off then.
 - **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says
   that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,
   which only a removal of the last agent by its leader sets. The sweep of an empty workspace and the end of a deleted
@@ -933,8 +943,8 @@ a machine with Docker, and an agent has neither.
   from the beginning of the log, and removes that person's agents (`AgentRemoved`, `DISCARDED`) and their
   workspaces. The files on their machine and the pushed branches stay. It logs one INFO line per event with
   the number of agents, also 0.
-- **The scheduler** never puts another agent there, never starts, moves, restarts, nudges or removes
-  one of these agents. A turn for a stopped agent waits until its leader starts it. The workspace
+- **The scheduler** never puts another agent there, never starts, moves, restarts or nudges
+  one of these agents, and removes one only when its leader asked for that. A turn for a stopped agent waits until its leader starts it. The workspace
   stops with its last running agent and is removed with its last agent.
 - **An agent** has the branch `external/<name>`, and its name is unique in the project. Work items
   assigned to it are its claims, as for a standing agent: they give it Git refs and notices. An item

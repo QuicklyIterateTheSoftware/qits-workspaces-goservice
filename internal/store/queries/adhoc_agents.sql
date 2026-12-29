@@ -46,3 +46,18 @@ select a.* from agent_worktree a
 join workspace w on w.id = a.workspace_id
 where a.kind = 'ADHOC' and a.state <> 'REMOVED' and w.leader = @leader::text
 order by a.created_at desc;
+
+-- name: SetAdhocRemoval :exec
+-- The one writer of the removal that the leader asked for (V0053): UpdateAgent leaves it alone.
+update agent_worktree set
+  removal_asked_at = @asked_at,
+  removal_asked_by = @asked_by,
+  removal_prompt = @prompt,
+  removal_kept_because = @kept_because
+where id = @id and kind = 'ADHOC';
+
+-- name: ListAdhocRemovals :many
+-- The agents whose asked removal goes on.
+select * from agent_worktree
+where kind = 'ADHOC' and state = 'ACTIVE' and removal_asked_at is not null and removal_kept_because is null
+order by removal_asked_at;

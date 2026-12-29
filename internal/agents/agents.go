@@ -231,6 +231,8 @@ type Service struct {
 	provisionAlarmedAt     map[string]time.Time
 	// adhocExits is the last command of an ad-hoc agent that ended before its row named it.
 	adhocExits map[uuid.UUID]string
+	// removalAway is what an asked removal waits for, and since when (adhoc_resolve.go).
+	removalAway map[uuid.UUID]removalWait
 	// replacing: the replaces of a container that are under way, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
@@ -344,6 +346,7 @@ func New(s *Service) *Service {
 	s.provisionFailures = map[string][]time.Time{}
 	s.provisionAlarmedAt = map[string]time.Time{}
 	s.adhocExits = map[uuid.UUID]string{}
+	s.removalAway = map[uuid.UUID]removalWait{}
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}

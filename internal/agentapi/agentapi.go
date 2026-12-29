@@ -270,6 +270,11 @@ func (a API) promptAgent(ctx context.Context, call apigen.PromptAgentCall) (none
 	if err := a.Service.MayPrompt(ctx, id, auth.ClaimsFrom(ctx)); err != nil {
 		return none, err
 	}
+	if anyPerson(ctx) != "" { // who writes to an ad-hoc agent wants it to go on (qits-5852)
+		if err := a.Service.CallOffRemoval(ctx, id); err != nil {
+			return none, err
+		}
+	}
 	by := principal(ctx)
 	if by == "" {
 		by = "an unnamed caller"

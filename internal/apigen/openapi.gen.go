@@ -119,6 +119,7 @@ type AgentDto struct {
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval  `json:"removal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -213,6 +214,7 @@ type AdhocAgentDto struct {
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval  `json:"removal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -440,6 +442,21 @@ type ReportAdhocLeaseRequest struct {
 	Detail *string `json:"detail"`
 	// The container's exit code, for EXITED, FAILED and ENDED.
 	ExitCode *int32 `json:"exitCode"`
+}
+
+// AgentRemoval: The removal that an ad-hoc agent's leader asked for, with the agent resolving
+// first what it has that is not pushed. Left out when none is asked for.
+type AgentRemoval struct {
+	AskedAt Instant `json:"askedAt"`
+	// Why the agent stayed, in words: the removal is over. Left out while it goes on.
+	KeptBecause string `json:"keptBecause,omitempty"`
+}
+
+// AskedAdhocRemoval: One of the two: the agent is removed, or it was told to resolve what it
+// has and is removed after that.
+type AskedAdhocRemoval struct {
+	Removed *AdhocRemoval  `json:"removed,omitempty"`
+	Agent   *AdhocAgentDto `json:"agent,omitempty"`
 }
 
 // AdhocRemoval is the document's schema.
@@ -1855,6 +1872,7 @@ type RenewedToken struct {
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval  `json:"removal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -3100,6 +3118,92 @@ func RemoveAdhocAgent401() RemoveAdhocAgentAnswer { return RemoveAdhocAgentAnswe
 // RemoveAdhocAgent400 answers 400. A malformed request
 func RemoveAdhocAgent400(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(400, body)}
+}
+
+// OpResolveAdhocRemoval is the operation resolveAdhocRemoval.
+var OpResolveAdhocRemoval = apicall.Operation{ID: "resolveAdhocRemoval", Pattern: "POST /workspaces/api/adhoc/agents/{id}/removal"}
+
+// ResolveAdhocRemovalCall is a call of resolveAdhocRemoval.
+type ResolveAdhocRemovalCall struct{ isResolveAdhocRemovalCall apicall.Call }
+
+// ID is the path parameter id. The agent, by its id or its name.
+func (c ResolveAdhocRemovalCall) ID() string { return c.isResolveAdhocRemovalCall.Text("path", "id") }
+
+// ResolveAdhocRemovalAnswer is an answer of resolveAdhocRemoval. Only the functions below make one.
+type ResolveAdhocRemovalAnswer struct{ isResolveAdhocRemovalAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ResolveAdhocRemovalAnswer) With(name, value string) ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{a.isResolveAdhocRemovalAnswer.With(name, value)}
+}
+
+// ResolveAdhocRemoval200 answers 200. The agent is removed, or resolves what it has.
+func ResolveAdhocRemoval200(body AskedAdhocRemoval) ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{apicall.JSON(200, body)}
+}
+
+// ResolveAdhocRemoval404 answers 404. No such ad-hoc agent.
+func ResolveAdhocRemoval404(body APIError) ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{apicall.JSON(404, body)}
+}
+
+// ResolveAdhocRemoval403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
+// ADHOC_NOT_LEADER: another person leads it.
+func ResolveAdhocRemoval403(body APIError) ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{apicall.JSON(403, body)}
+}
+
+// ResolveAdhocRemoval401 answers 401. Not Authorized
+func ResolveAdhocRemoval401() ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{apicall.Empty(401)}
+}
+
+// ResolveAdhocRemoval409 answers 409. ADHOC_CANNOT_RESOLVE: it has work that is not pushed,
+// and is stopped or waits for a usage limit, so it cannot resolve it.
+// AGENT_DAEMON_UNREACHABLE: its daemon cannot be asked. Nothing is changed.
+func ResolveAdhocRemoval409(body APIError) ResolveAdhocRemovalAnswer {
+	return ResolveAdhocRemovalAnswer{apicall.JSON(409, body)}
+}
+
+// OpKeepAdhocAgent is the operation keepAdhocAgent.
+var OpKeepAdhocAgent = apicall.Operation{ID: "keepAdhocAgent", Pattern: "DELETE /workspaces/api/adhoc/agents/{id}/removal"}
+
+// KeepAdhocAgentCall is a call of keepAdhocAgent.
+type KeepAdhocAgentCall struct{ isKeepAdhocAgentCall apicall.Call }
+
+// ID is the path parameter id. The agent, by its id or its name.
+func (c KeepAdhocAgentCall) ID() string { return c.isKeepAdhocAgentCall.Text("path", "id") }
+
+// KeepAdhocAgentAnswer is an answer of keepAdhocAgent. Only the functions below make one.
+type KeepAdhocAgentAnswer struct{ isKeepAdhocAgentAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a KeepAdhocAgentAnswer) With(name, value string) KeepAdhocAgentAnswer {
+	return KeepAdhocAgentAnswer{a.isKeepAdhocAgentAnswer.With(name, value)}
+}
+
+// KeepAdhocAgent200 answers 200. The agent stays.
+func KeepAdhocAgent200(body AdhocAgentDto) KeepAdhocAgentAnswer {
+	return KeepAdhocAgentAnswer{apicall.JSON(200, body)}
+}
+
+// KeepAdhocAgent404 answers 404. No such ad-hoc agent.
+func KeepAdhocAgent404(body APIError) KeepAdhocAgentAnswer {
+	return KeepAdhocAgentAnswer{apicall.JSON(404, body)}
+}
+
+// KeepAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
+// ADHOC_NOT_LEADER: another person leads it.
+func KeepAdhocAgent403(body APIError) KeepAdhocAgentAnswer {
+	return KeepAdhocAgentAnswer{apicall.JSON(403, body)}
+}
+
+// KeepAdhocAgent401 answers 401. Not Authorized
+func KeepAdhocAgent401() KeepAdhocAgentAnswer { return KeepAdhocAgentAnswer{apicall.Empty(401)} }
+
+// KeepAdhocAgent409 answers 409. The name names several agents.
+func KeepAdhocAgent409(body APIError) KeepAdhocAgentAnswer {
+	return KeepAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
 // OpStartAdhocAgent is the operation startAdhocAgent.
@@ -7286,6 +7390,12 @@ type AdhocControllerEndpoints interface {
 	// RemoveAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}.
 	// Remove an ad-hoc agent
 	RemoveAdhocAgent(ctx context.Context, call RemoveAdhocAgentCall) (RemoveAdhocAgentAnswer, error)
+	// ResolveAdhocRemoval answers POST /workspaces/api/adhoc/agents/{id}/removal.
+	// Remove an ad-hoc agent once it has resolved its leftover work
+	ResolveAdhocRemoval(ctx context.Context, call ResolveAdhocRemovalCall) (ResolveAdhocRemovalAnswer, error)
+	// KeepAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}/removal.
+	// Call off the removal of an ad-hoc agent
+	KeepAdhocAgent(ctx context.Context, call KeepAdhocAgentCall) (KeepAdhocAgentAnswer, error)
 	// StartAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/start.
 	// Start an ad-hoc agent again
 	StartAdhocAgent(ctx context.Context, call StartAdhocAgentCall) (StartAdhocAgentAnswer, error)
@@ -7324,6 +7434,14 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 	mux.Handle(OpRemoveAdhocAgent.Pattern, gate(OpRemoveAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RemoveAdhocAgent(ctx, RemoveAdhocAgentCall{c})
 		return a.isRemoveAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpResolveAdhocRemoval.Pattern, gate(OpResolveAdhocRemoval, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ResolveAdhocRemoval(ctx, ResolveAdhocRemovalCall{c})
+		return a.isResolveAdhocRemovalAnswer, err
+	}, options...)))
+	mux.Handle(OpKeepAdhocAgent.Pattern, gate(OpKeepAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.KeepAdhocAgent(ctx, KeepAdhocAgentCall{c})
+		return a.isKeepAdhocAgentAnswer, err
 	}, options...)))
 	mux.Handle(OpStartAdhocAgent.Pattern, gate(OpStartAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.StartAdhocAgent(ctx, StartAdhocAgentCall{c})

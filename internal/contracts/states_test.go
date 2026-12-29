@@ -153,16 +153,15 @@ var stateSetups = map[string]stateSetup{
 	"an-adhoc-agent-whose-lease-waits-for-its-claim": seed(func(t testing.TB, b *backend) {
 		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusQueued.String(), leases.StateQueued)
 	}),
-	"a-running-adhoc-agent": seed(func(t testing.TB, b *backend) {
-		slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), leases.StateRunning)
-		b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
-		b.exec(t, `update agent_worktree set session_name = '1/2 contract-qits-12 Fix the login' where id = $1`, agentActive)
-		b.change(t, agentActive, func(a *store.AgentWorktree) {
-			a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
-		})
-		b.daemon.serve(slot)
-		// Its daemon is the image's own (qits-4990).
-		b.agents.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, DaemonVersion: imageVersion})
+	"a-running-adhoc-agent": seed(runningAdhocAgent),
+	// Its leader asked for its removal (qits-5852).
+	"an-adhoc-agent-that-resolves-its-work-before-its-removal": seed(func(t testing.TB, b *backend) {
+		runningAdhocAgent(t, b)
+		b.askedRemoval(t, nil)
+	}),
+	"an-adhoc-agent-that-stayed-with-its-leftover-work": seed(func(t testing.TB, b *backend) {
+		runningAdhocAgent(t, b)
+		b.askedRemoval(t, ptr("it ended its turn, and still has work that is not pushed: uncommitted changes in qits-ci-service"))
 	}),
 	"a-stopped-adhoc-agent":                seed(stoppedAdhocAgent),
 	"a-stopped-adhoc-agent-and-an-old-cli": seed(stoppedAdhocAgent),
@@ -953,6 +952,28 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 		t.Fatal(err)
 	}
 	return w.ID
+}
+
+// runningAdhocAgent is contractPerson's ad-hoc agent fox at work on their machine.
+func runningAdhocAgent(t testing.TB, b *backend) {
+	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), leases.StateRunning)
+	b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
+	b.exec(t, `update agent_worktree set session_name = '1/2 contract-qits-12 Fix the login' where id = $1`, agentActive)
+	b.change(t, agentActive, func(a *store.AgentWorktree) {
+		a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
+	})
+	b.daemon.serve(slot)
+	// Its daemon is the image's own (qits-4990).
+	b.agents.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot, DaemonVersion: imageVersion})
+}
+
+// askedRemoval has its leader ask for the removal of the ad-hoc agent; kept is why it stayed, nil while it goes on.
+func (b *backend) askedRemoval(t testing.TB, kept *string) {
+	t.Helper()
+	if err := b.q.SetAdhocRemoval(context.Background(), store.SetAdhocRemovalParams{ID: uuid.MustParse(agentActive),
+		AskedAt: ptr(time.Now()), AskedBy: ptr(contractPerson), Prompt: ptr("Resolve it."), KeptBecause: kept}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func stoppedAdhocAgent(t testing.TB, b *backend) {

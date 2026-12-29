@@ -170,6 +170,10 @@ erDiagram
     text quota_model
     timestamptz quota_model_at
     timestamptz readable_id_unknown_at
+    timestamptz removal_asked_at
+    text removal_asked_by
+    text removal_kept_because
+    text removal_prompt
     timestamptz removed_at
     varchar repository_id "length 255"
     text repository_name

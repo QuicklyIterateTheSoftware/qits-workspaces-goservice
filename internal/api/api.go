@@ -110,6 +110,8 @@ var Routes = []Route{
 	op(apigen.OpStopAdhocAgent, people...),
 	op(apigen.OpReplaceAdhocAgent, people...),
 	op(apigen.OpRemoveAdhocAgent, people...),
+	op(apigen.OpResolveAdhocRemoval, people...),
+	op(apigen.OpKeepAdhocAgent, people...),
 	// /adhoc/leases (qits-5350): the handler admits only the lease's holder.
 	op(apigen.OpClaimAdhocLease, holders...),
 	op(apigen.OpReportAdhocLease, holders...),

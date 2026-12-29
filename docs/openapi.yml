@@ -156,6 +156,8 @@ components:
             item can go on then. Left out when none is due, and until the time for the next one after a goal."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
+        removal:
+          $ref: "#/components/schemas/AgentRemoval"
         lastActivityAt:
           type: [string, "null"]
           format: date-time
@@ -453,6 +455,25 @@ components:
           type: [integer, "null"]
           format: int32
           description: "The container's exit code, for EXITED, FAILED and ENDED."
+    AgentRemoval:
+      type: object
+      description: "The removal that an ad-hoc agent's leader asked for, with the agent resolving first what it has that
+        is not pushed. Left out when none is asked for."
+      required: [askedAt]
+      properties:
+        askedAt:
+          $ref: "#/components/schemas/Instant"
+        keptBecause:
+          type: string
+          description: "Why the agent stayed, in words: the removal is over. Left out while it goes on."
+    AskedAdhocRemoval:
+      type: object
+      description: "One of the two: the agent is removed, or it was told to resolve what it has and is removed after that."
+      properties:
+        removed:
+          $ref: "#/components/schemas/AdhocRemoval"
+        agent:
+          $ref: "#/components/schemas/AdhocAgentDto"
     AdhocRemoval:
       type: object
       required: [agentId, workspaceId, workspaceRemoved]
@@ -2965,6 +2986,99 @@ paths:
           description: Not Authorized
         "400":
           description: "A malformed request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/adhoc/agents/{id}/removal:
+    post:
+      summary: Remove an ad-hoc agent once it has resolved its leftover work
+      description: "Removes the agent at once when nothing of it would be lost. Else the agent is told what was found, and to push or discard it; once it is idle and nothing is left, it is removed without another question, as removeAdhocAgent does. If something is still left after its turn, or it cannot be asked, it stays, and its removal.keptBecause says why. Asked again while it goes on, nothing changes. A message of its leader, or keepAdhocAgent, calls it off. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
+      operationId: resolveAdhocRemoval
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent is removed, or resolves what it has."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AskedAdhocRemoval"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "409":
+          description: "ADHOC_CANNOT_RESOLVE: it has work that is not pushed, and is stopped or waits for a usage limit, so it cannot resolve it. AGENT_DAEMON_UNREACHABLE: its daemon cannot be asked. Nothing is changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    delete:
+      summary: Call off the removal of an ad-hoc agent
+      description: "Ends what resolveAdhocRemoval began: the agent stays, and is told so when it has heard of the removal. It also clears why an earlier one ended. Without a removal nothing changes. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
+      operationId: keepAdhocAgent
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent stays."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdhocAgentDto"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "409":
+          description: "The name names several agents."
           content:
             application/json:
               schema:

@@ -220,6 +220,52 @@ func TestOnlyAPersonsOwnSignInLeadsAdhocAgents(t *testing.T) {
 	}
 }
 
+// Their agent resolves its work before its removal; a message of the leader calls that off, the platform's does not
+// (qits-5852).
+func TestTheLeaderAsksForARemovalAndWritesToTheAgent(t *testing.T) {
+	s := startAdhoc(t)
+	mint := func(claims map[string]any, roles ...string) string { return s.idp.MintWith(t, claims, roles...) }
+	_, a, _ := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"fox"}`)
+	removal := adhocPath + "/fox/removal"
+	for _, verb := range []string{"POST", "DELETE"} {
+		if code, v, raw := s.adhoc(verb, adhocPath+"/"+a.AgentID+"/removal", s.signedIn("bob"), ""); code != http.StatusForbidden || v.Code != agents.CodeAdhocNotLeader {
+			t.Errorf("bob: %s %d %s", verb, code, raw)
+		}
+		if code, _, raw := s.adhoc(verb, removal, s.signedIn("alice", map[string]any{"context_kind": "workspace"}), ""); code != http.StatusForbidden {
+			t.Errorf("an agent of alice: %s %d %s", verb, code, raw)
+		}
+	}
+	asked := func() bool {
+		row, err := s.q.GetAgent(t.Context(), mustUUID(a.AgentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.RemovalAskedAt != nil
+	}
+	ask := func() {
+		now, by, prompt := time.Now(), "alice", "resolve it"
+		if err := s.q.SetAdhocRemoval(t.Context(), store.SetAdhocRemovalParams{ID: mustUUID(a.AgentID), AskedAt: &now, AskedBy: &by, Prompt: &prompt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := "/workspaces/api/agents/" + a.AgentID + "/prompt"
+	ask()
+	if code, _, raw := s.adhoc("POST", prompt, mint(map[string]any{"sub": "qits-projects"}, api.System), `{"text":"a notice"}`); code != http.StatusOK || !asked() {
+		t.Fatalf("the platform's message: %d %s, asked %v", code, raw, asked())
+	}
+	if code, _, raw := s.adhoc("POST", prompt, mint(map[string]any{"sub": "alice", "credential_type": "session"}, api.Admin), `{"text":"wait"}`); code != http.StatusOK || asked() {
+		t.Fatalf("alice's message: %d %s, asked %v", code, raw, asked())
+	}
+	ask()
+	if code, _, raw := s.adhoc("DELETE", removal, mint(map[string]any{"sub": "alice", "credential_type": "session"}, api.Admin), ""); code != http.StatusOK || asked() {
+		t.Fatalf("alice keeps it in the browser: %d %s, asked %v", code, raw, asked())
+	}
+	// Nothing was started there, so nothing is left.
+	if code, _, raw := s.adhoc("POST", removal, s.signedIn("alice"), ""); code != http.StatusOK || !strings.Contains(raw, `"workspaceRemoved":true`) {
+		t.Fatalf("%d %s", code, raw)
+	}
+}
+
 func TestTheLeaderStopsAndRemovesInTheBrowser(t *testing.T) {
 	s := startAdhoc(t)
 	code, a, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"fox"}`)

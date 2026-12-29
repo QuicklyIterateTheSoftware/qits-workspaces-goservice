@@ -937,6 +937,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "keepAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listAdhocAgents",
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
@@ -1077,6 +1085,14 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/renew-token",
           "dto": "RenewedToken",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "resolveAdhocRemoval",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AskedAdhocRemoval",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1677,6 +1693,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "keepAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "listAdhocAgents",
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
@@ -1825,6 +1849,14 @@
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/renew-token",
           "dto": "RenewedToken",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "resolveAdhocRemoval",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AskedAdhocRemoval",
           "kind": "schema",
           "cardinality": "single"
         },

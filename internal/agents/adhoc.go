@@ -29,10 +29,10 @@ import (
 // claims, Git refs, notices and waits follow them on the same paths
 // (standing.go, standing_events.go, threads.go, deliveries.go).
 //
-// The scheduler never places, starts, restarts, nudges or removes one. Its
-// only steps here are: start the harness the person asked for once the
-// daemon is there, say the turns that wait, and write down that something
-// stopped.
+// The scheduler never places, starts, restarts or nudges one. Its only steps
+// here are: start the harness the person asked for once the daemon is there,
+// say the turns that wait, write down that something stopped, and end a
+// removal that the person asked for (adhoc_resolve.go).
 
 // The codes of the ad-hoc API's refusals.
 const (
@@ -525,6 +525,11 @@ func (s *Service) StartAdhoc(ctx context.Context, leader, ref, by string) (Adhoc
 		row.PlacedAt, row.StartedAt = ptr(s.now()), nil
 		row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
 		a = row
+		if row.RemovalKeptBecause != nil { // why it stayed is of its last run
+			if err := q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID}); err != nil {
+				return err
+			}
+		}
 		return update(ctx, q, row)
 	}); err != nil {
 		return AdhocAgent{}, err
@@ -569,11 +574,25 @@ func (s *Service) RemoveAdhoc(ctx context.Context, leader, ref string, force boo
 	if err != nil {
 		return AdhocRemoval{}, err
 	}
+	out, _, err := s.removeAdhoc(ctx, a, w, force, by)
+	return out, err
+}
+
+// removeAdhoc is RemoveAdhoc of an agent that was read, and what its daemon found. The caller holds adhocLock.
+func (s *Service) removeAdhoc(ctx context.Context, a store.AgentWorktree, w store.Workspace, force bool, by string) (none AdhocRemoval, _ cleanupAnswer, _ error) {
 	// Nothing was ever started there, so there is no worktree to ask about.
 	force = force || !mayHoldWorktree(a, w.ID)
-	if err := s.discard(ctx, a, force, by); err != nil {
-		return AdhocRemoval{}, err
+	answer, err := s.mayDiscard(ctx, a, force)
+	if err != nil {
+		return none, answer, err
 	}
+	s.discardNow(ctx, a, answer, "discarded by a person", by)
+	out, err := s.afterAdhoc(ctx, a, w, by)
+	return out, answer, err
+}
+
+// afterAdhoc ends what a removed agent leaves: its workspace goes with its last agent.
+func (s *Service) afterAdhoc(ctx context.Context, a store.AgentWorktree, w store.Workspace, by string) (AdhocRemoval, error) {
 	out := AdhocRemoval{AgentID: a.ID.String(), WorkspaceID: w.WorkspaceID, WorkspaceRemoved: false}
 	left, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)
 	if err != nil {
@@ -618,6 +637,7 @@ func (s *Service) sweepAdhoc(ctx context.Context) {
 		return
 	}
 	defer s.adhocLock.Unlock()
+	s.resolveRemovals(ctx)
 	slots, err := s.q.ListActiveSlots(ctx)
 	if err != nil {
 		s.warn("ad-hoc", err)

@@ -209,6 +209,10 @@ type AgentWorktree struct {
 	UsageLimitCommand        *string
 	UsageLimitOver           *time.Time
 	AdhocNumber              *int32
+	RemovalAskedAt           *time.Time
+	RemovalAskedBy           *string
+	RemovalPrompt            *string
+	RemovalKeptBecause       *string
 }
 
 type BranchDeliveryNotice struct {

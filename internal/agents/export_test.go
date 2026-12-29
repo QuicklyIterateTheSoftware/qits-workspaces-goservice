@@ -34,3 +34,12 @@ func (s *Service) IdleSince(a store.AgentWorktree, at time.Time) {
 	e.idleAt = at
 	s.activity.byAgent[keyOf(a)] = e
 }
+
+// FreeSince has the agent stop working at at.
+func (s *Service) FreeSince(a store.AgentWorktree, at time.Time) {
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	e := s.activity.byAgent[keyOf(a)]
+	e.freeAt = at
+	s.activity.byAgent[keyOf(a)] = e
+}
