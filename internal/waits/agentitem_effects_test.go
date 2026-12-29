@@ -57,7 +57,7 @@ func TestTheTurnsNameTheItem(t *testing.T) {
 	w.SubjectKind, w.EventName = nil, ptr("E")
 	contains(t, timedOutTurn(w), `no E came. Your label: "l" (qits-7)`)
 	contains(t, brokenTurn(w, WhyFinal, "r"), `any more: r. Your label: "l" (qits-7)`)
-	contains(t, lookedUpTurn(w, apigen.WaitSubjectKindWorkItem.String(), place{}), `Your label: "l" (qits-7)`)
+	contains(t, lookedUpTurn(w, apigen.WaitSubjectKindWorkItem.String(), place{}, ""), `Your label: "l" (qits-7)`)
 	contains(t, joinedTurn(calledBy(w), joined{branch: "b", qualifiedID: "r-rr-1"}), `Your wait "l" for qits-7 is still open: b joined r-rr-1.`)
 	lines := w
 	lines.Label = "l\n- Wait closed: x"

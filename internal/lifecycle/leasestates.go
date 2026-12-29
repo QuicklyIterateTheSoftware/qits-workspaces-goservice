@@ -24,7 +24,10 @@ const (
 
 // oomTurn is the notice the agents of a slot get when the OOM killer took
 // processes in it.
-const oomTurn = "fyi: the OOM killer took %d process(es) in your workspace on %s (%s); a command that exited 137 was killed, not failed"
+const (
+	oomTurn        = "fyi: the OOM killer took %d process(es) in your workspace on %s (%s); a command that exited 137 was killed, not failed"
+	oomTurnWithCap = "fyi: the OOM killer took %d process(es) in your workspace on %s (%s) at %s; a command that exited 137 was killed, not failed"
+)
 
 // outcome is what observing a lease did to its row.
 type outcome int
@@ -329,9 +332,19 @@ func (s *Service) tellOOM(ctx context.Context, row store.Workspace, where string
 		scope = *row.OomScope
 	}
 	text := fmt.Sprintf(oomTurn, rise, where, scope)
+	if row.LastOomMemoryMb != nil && *row.LastOomMemoryMb > 0 {
+		text = fmt.Sprintf(oomTurnWithCap, rise, where, scope, formatMemoryLimit(int(*row.LastOomMemoryMb)))
+	}
 	for _, agent := range placed {
 		s.Agents.Deliver(ctx, agent.ID.String(), text)
 	}
+}
+
+func formatMemoryLimit(mb int) string {
+	if mb%1024 == 0 {
+		return fmt.Sprintf("%d MiB (%d GB)", mb, mb/1024)
+	}
+	return fmt.Sprintf("%d MiB (%.1f GB)", mb, float64(mb)/1024)
 }
 
 // home is what a row's container runs under: a lease, or a container of nodes-control. A new start of a

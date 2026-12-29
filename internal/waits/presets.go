@@ -254,10 +254,23 @@ func staleLookup(w store.AgentWait, kind string, before *string) bool {
 }
 
 // outcomeHint is why a state is no success and what to do next, in a few
-// words; "" for a state that says it all.
-func outcomeHint(kind, state string) string {
+// words; "" for a state that says it all. When a release request carries a
+// detail, that replaces the generic cause while keeping the next-step hint.
+func outcomeHint(kind, state, detail string) string {
 	switch kind {
 	case apigen.WaitSubjectKindReleaseRequest.String():
+		if q := quotedDetail(detail); q != "" {
+			switch state {
+			case "REJECTED":
+				return q + "; push to fold it again"
+			case "CONFLICTED":
+				return q + "; merge main into the source it names and push"
+			case "FAILED":
+				return q + "; read its failed step, then `qits release-request rerun` or push"
+			default:
+				return q
+			}
+		}
 		switch state {
 		case "REJECTED":
 			return "red build, failed automation or declined approval; push to fold it again"
@@ -285,7 +298,7 @@ type place struct{ repository, request string }
 
 // outcomeLine is what a wait on a known subject closed on:
 // "Wait closed: <name>[ in <repository>] is <STATE>[ since HH:mm UTC][ (<request>)][: <hint>]."
-func outcomeLine(kind, name, state string, since *time.Time, in place) string {
+func outcomeLine(kind, name, state string, since *time.Time, in place, detail string) string {
 	line := "Wait closed: " + name
 	if in.repository != "" {
 		line += " in " + shown(in.repository)
@@ -297,10 +310,20 @@ func outcomeLine(kind, name, state string, since *time.Time, in place) string {
 	if in.request != "" {
 		line += " (" + shown(in.request) + ")"
 	}
-	if hint := outcomeHint(kind, state); hint != "" {
+	if hint := outcomeHint(kind, state, detail); hint != "" {
 		line += ": " + hint
 	}
 	return line + "."
+}
+
+// detailIn is the reason a release request's event says; "" for any other kind.
+func detailIn(kind string, payload any) string {
+	obj, ok := payload.(map[string]any)
+	if !ok || kind != apigen.WaitSubjectKindReleaseRequest.String() {
+		return ""
+	}
+	detail, _ := text(obj, "detail")
+	return detail
 }
 
 // outcomeName is how an outcome line names the subject.

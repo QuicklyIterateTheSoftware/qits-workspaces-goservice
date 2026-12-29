@@ -57,6 +57,8 @@ type Lifecycle interface {
 	CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error)
 	// WorkerRoom is how many more workers can start now, a refusal when none could be filled.
 	WorkerRoom(ctx context.Context, repositoryID string) (int, error)
+	// ReconcileWorkerMemory adjusts a running worker container's memory limit to its current target (qits-5866).
+	ReconcileWorkerMemory(ctx context.Context, workspaceID int64)
 	Start(ctx context.Context, id int64) (string, error)
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
@@ -170,6 +172,8 @@ type Service struct {
 	// ImageVersion is the workspace image's tag a new lease gets now: the
 	// version of the daemon baked into it (config.Lifecycle.ImageVersion).
 	ImageVersion string
+	// WorkerMemoryMb is the full container memory size in MiB captured when a worker is created (qits-5866).
+	WorkerMemoryMb int
 	// ActiveProcess is the technical process narrating row id now, "" when none.
 	ActiveProcess func(rowID int64) string
 	// OnChange, when set, hears a change hint for the workspace event stream

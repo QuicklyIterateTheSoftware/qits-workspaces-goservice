@@ -40,6 +40,7 @@ func agentService(cfg config.Config, pool *db.Pool, life *lifecycle.Service, tok
 		AgyTermsAccepted: life.AgyTermsAccepted,
 		AgentConfigs:     life.AgentConfigurations,
 		ImageVersion:     cfg.Lifecycle.ImageVersion,
+		WorkerMemoryMb:   cfg.Lifecycle.WorkerContainerMemoryMb,
 		Log:              log,
 	})
 	a.ActiveProcess = func(rowID int64) string { return life.Processes.ActiveFor(rowID) }

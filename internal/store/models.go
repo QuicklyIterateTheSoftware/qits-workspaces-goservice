@@ -315,17 +315,18 @@ type ProviderQuotaHistory struct {
 }
 
 type StandingAgentClaim struct {
-	ID          uuid.UUID
-	AgentID     uuid.UUID
-	EntityID    *string
-	QualifiedID string
-	Archetype   string
-	Title       string
-	ClaimedBy   *string
-	ClaimedAt   time.Time
-	ReleasedAt  *time.Time
-	ReleasedBy  *string
-	ReleasedOn  *string
+	ID           uuid.UUID
+	AgentID      uuid.UUID
+	EntityID     *string
+	QualifiedID  string
+	Archetype    string
+	Title        string
+	ClaimedBy    *string
+	ClaimedAt    time.Time
+	ReleasedAt   *time.Time
+	ReleasedBy   *string
+	ReleasedOn   *string
+	EntityStatus *string
 }
 
 type StandingAgentNotice struct {
@@ -363,23 +364,25 @@ type WaitNotice struct {
 }
 
 type Worker struct {
-	AgentID      uuid.UUID
-	WorkspaceID  *int64
-	CreatedAt    time.Time
-	CreatedBy    string
-	RequestKey   *string
-	WorkingAt    *time.Time
-	EndingAt     *time.Time
-	EndingBy     *string
-	EndingReason *string
-	ToldAt       *time.Time
-	ToldLeft     *string
-	CheckedAt    *time.Time
-	HeldBecause  *string
-	LeftOver     *string
-	RemovedEvent *string
-	AnnouncedAt  *time.Time
-	EndedAt      *time.Time
+	AgentID          uuid.UUID
+	WorkspaceID      *int64
+	CreatedAt        time.Time
+	CreatedBy        string
+	RequestKey       *string
+	WorkingAt        *time.Time
+	EndingAt         *time.Time
+	EndingBy         *string
+	EndingReason     *string
+	ToldAt           *time.Time
+	ToldLeft         *string
+	CheckedAt        *time.Time
+	HeldBecause      *string
+	LeftOver         *string
+	RemovedEvent     *string
+	AnnouncedAt      *time.Time
+	EndedAt          *time.Time
+	InitialPerWorker *int32
+	InitialMemoryMb  *int32
 }
 
 type Workspace struct {
@@ -423,6 +426,11 @@ type Workspace struct {
 	ContainerOomGeneration   *int64
 	DaemonConnectedAt        *time.Time
 	RemovedByLeaderAt        *time.Time
+	ContainerMemoryMb        *int32
+	ContainerMemoryTargetMb  *int32
+	ContainerMemoryWaits     *string
+	LastOomAt                *time.Time
+	LastOomMemoryMb          *int32
 }
 
 type WorkspaceDirectory struct {
