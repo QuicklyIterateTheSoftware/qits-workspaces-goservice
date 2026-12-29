@@ -413,6 +413,9 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 		case !found:
 			return nil, "", errors.New("nodes-control does not know it any more")
 		}
+		if p := s.stoppedMeanwhile(ctx, c); p != nil {
+			return nil, "", p
+		}
 		switch c.State {
 		case nodescontrol.StatePulling:
 			if time.Since(asked) >= pullLimit {

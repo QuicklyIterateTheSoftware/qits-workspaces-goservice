@@ -374,6 +374,9 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 		return
 	}
 	forgotten := errText == slotForgotten
+	if errText != "" && !forgotten && !slot.failed && s.heldByMaintenance(ctx, h) {
+		return // the watch begins a new wait once the container runs again
+	}
 	to := apigen.WorkspaceRuntimeStatusRunning.String()
 	if errText != "" && !forgotten {
 		to = apigen.WorkspaceRuntimeStatusFailed.String()

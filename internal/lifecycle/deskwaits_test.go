@@ -560,6 +560,10 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
 	notRenewed := "not renewed yet: its new image is not on the node, and the old container runs on; it is tried again (node ws-proof has less than the 16 MiB free that a pull takes)"
+	window := "stopped by the maintenance of node ws-proof until 2026-12-29 18:00 UTC (kernel upgrade); it goes on by itself then"
+	refused := "no space available: node ws-proof is in maintenance until 2026-12-29 18:00 UTC (kernel upgrade); it starts by itself once a node has room"
+	waitsForWindow := "The desk is down: workspace 7 waits for the end of the maintenance of node ws-proof (until 2026-12-29 18:00 UTC (kernel upgrade)). " +
+		"That may change: `qits workspaces show 7` tells. The desk then goes on and this issue closes by itself."
 	for name, c := range map[string]struct {
 		text, want string
 		cut        bool
@@ -574,10 +578,13 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			"and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself.", false},
 		"renewal": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &notRenewed}, "RENEWAL"), "The desk runs on an old image: workspace 7 cannot get the new one on node ws-proof " +
 			"(node ws-proof has less than the 16 MiB free that a pull takes). It is tried again. Once that works, this issue closes by itself.", false},
-		"longest renewal": {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
-		"longest memory":  {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
-		"longest failed":  {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
-		"longest passed":  {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
+		"maintenance":          {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &window}, "MAINTENANCE"), waitsForWindow, false},
+		"maintenance, refused": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &refused}, "MAINTENANCE"), waitsForWindow, false},
+		"longest maintenance":  {lifecycle.DeskIssueText(longest(), "MAINTENANCE"), "", true},
+		"longest renewal":      {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
+		"longest memory":       {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
+		"longest failed":       {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
+		"longest passed":       {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := utf8.RuneCountInString(c.text)

@@ -400,6 +400,9 @@ func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, 
 		case !found:
 			return failed("nodes-control does not know it any more")
 		}
+		if p := s.stoppedMeanwhile(ctx, c); p != nil {
+			return p
+		}
 		switch c.State {
 		case nodescontrol.StatePulling:
 			until = time.Now().Add(timeout) // the time is for the container, not for its image
@@ -571,6 +574,22 @@ func bestRefusal(refusals []*nodescontrol.Problem) *nodescontrol.Problem {
 
 // noSpaceText is what the row and the caller read when no node took the container.
 func noSpaceText(refusals []*nodescontrol.Problem, unknown []string) string {
+	var open []*nodescontrol.Problem
+	var closed []string
+	for _, p := range refusals {
+		if len(p.Maintenance) == 0 {
+			open = append(open, p)
+		} else {
+			closed = append(closed, strings.TrimPrefix(closedBy(p).Message, noSpacePrefix+": "))
+		}
+	}
+	if len(closed) > 0 {
+		windows := strings.Join(closed, "; ")
+		if len(open) == 0 {
+			return noSpacePrefix + ": " + windows
+		}
+		return noSpaceText(open, nil) + "; " + windows
+	}
 	if p := bestRefusal(refusals); p != nil {
 		msg := strings.TrimSpace(p.Message)
 		if p.Code == nodescontrol.CodeNoSpace {
@@ -754,7 +773,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		on := room.applies(node)
 		full := noRoomOn(room, s, node, size)
 		waitsForRoom = waitsForRoom || on && full != nil
-		if p := full; p != nil && (!on || fullAsked || p.OthersFirst && p.TurnMb == 0) {
+		if p := full; p != nil && (!on || fullAsked || len(p.Maintenance) > 0 || p.OthersFirst && p.TurnMb == 0) {
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -778,7 +797,9 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			if p.Code == nodescontrol.CodeNoSpace && !on {
 				on = s.mayApply(ctx, node) // switched on since
 			}
-			if p.Code == nodescontrol.CodeNoSpace && on {
+			if len(p.Maintenance) > 0 {
+				p, waitsForRoom = closedBy(p), waitsForRoom || on // nothing to keep a turn for
+			} else if p.Code == nodescontrol.CodeNoSpace && on {
 				s.noteAsked(row.ID)
 				waitsForRoom, fullAsked = true, fullAsked || full != nil
 				p = toldByShare(p, node)
@@ -865,7 +886,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		case ok && (p.Code == nodescontrol.CodeNoSpace || p.Code == nodescontrol.CodeNodeUnfit):
 			on = on || now
 			refused(p)
-			if again && p.Code == nodescontrol.CodeNoSpace {
+			if again && p.Code == nodescontrol.CodeNoSpace && len(p.Maintenance) == 0 {
 				// Only now, since it takes a while: the turn goes from the request before.
 				if err := makeReady(); err != nil {
 					s.log().Info("a waiting workspace could not be made ready again; the next try does it", "workspace", row.ID, "node", node, "error", err)
@@ -967,7 +988,7 @@ func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, nod
 		}
 		on = room.applies(node)
 		p := noRoomOn(room, s, node, size)
-		if p != nil && (!on || p.OthersFirst && p.TurnMb == 0) {
+		if p != nil && (!on || len(p.Maintenance) > 0 || p.OthersFirst && p.TurnMb == 0) {
 			refused = p
 			return nil
 		}
@@ -1092,6 +1113,11 @@ func (s *Service) GiveUpPlacement(ctx context.Context, rowID int64, by string) e
 // With restart its next start waits (qits-5432), from the same write on. A caller that went away once
 // nodes-control took the giving-up does not stop the rest.
 func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, restart bool) error {
+	return s.giveUpThen(ctx, row, why, func(store.Workspace) bool { return restart })
+}
+
+// giveUpThen is giveUp, where restart tells of the row as it is when its container is taken off it.
+func (s *Service) giveUpThen(ctx context.Context, row store.Workspace, why string, restart func(w store.Workspace) bool) error {
 	if s.Containers == nil {
 		return nodesUnavailable(row.ID, "give its placement up", errors.New("this service has no nodes-control"))
 	}
@@ -1116,13 +1142,14 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, r
 		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
 			return err
 		}
+		again := restart(w)
 		was, token = w.RuntimeStatus, clearToken(&w)
 		clearContainer(&w)
 		if active = w.Status == apigen.WorkspaceStatusActive.String(); active {
 			since := w.QueuedAt
 			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			clearRecreate(&w)
-			if restart {
+			if again {
 				s.setWaiting(&w, since, waitingFor(deref(row.Node)))
 			}
 		}

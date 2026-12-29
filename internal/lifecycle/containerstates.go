@@ -24,6 +24,8 @@ import (
 //	           started again by one process, and by another one after 5 minutes when that ended meanwhile (qits-5836)
 //	node-away  left alone, the row says "node away"
 //
+// Whatever its state, one that a maintenance of its node has stopped is left alone, and the row says until when (maintenance.go).
+//
 // An outOfMemory is told to the row's agents as a lease's OOM kill is.
 
 // containerApplied is what a container's state did to its row, and what has to happen once that is
@@ -42,6 +44,8 @@ type containerApplied struct {
 	stray bool
 	// left is what this process still keeps of a start that is over, nil when nothing.
 	left *leftOver
+	// held: a maintenance has stopped the container just now. goesOn: that is over, and it runs again.
+	held, goesOn bool
 }
 
 // leftOver is the slot and the narrated process of a start that another process ended (qits-5492).
@@ -89,6 +93,10 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		return noRow
 	}
 	var a *containerApplied
+	held := ""
+	if c.StoppedByMaintenance {
+		held = s.stoppedText(ctx, c)
+	}
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := q.LockWorkspaceByContainer(ctx, *id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -104,7 +112,7 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		if row.Node == nil && !live(row.RuntimeStatus) {
 			return s.giveBack(ctx, q, row, c)
 		}
-		a = s.containerToActive(row, c)
+		a = s.containerToActive(row, c, held)
 		if !a.changed {
 			return nil
 		}
@@ -146,8 +154,9 @@ func (s *Service) giveBack(ctx context.Context, q *store.Queries, row store.Work
 	return err
 }
 
-// containerToActive is what a container's state makes of its ACTIVE row.
-func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Container) *containerApplied {
+// containerToActive is what a container's state makes of its ACTIVE row. held is what the row says when a maintenance has stopped the
+// container, "" when that could not be told.
+func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Container, held string) *containerApplied {
 	before := row
 	was := row.RuntimeStatus
 	isLive := live(was)
@@ -182,10 +191,23 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if isNotRenewed(row) && (c.State != nodescontrol.StateRunning || s.hasItsImage(row)) {
 		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
 	}
+	wasHeld, state := isStoppedByMaintenance(row), c.State
+	switch {
+	case c.StoppedByMaintenance:
+		// Its state says nothing of the workspace now. One that does not run is stopped by this service too, so that it stays stopped.
+		state = ""
+		a.stray = !isLive && row.CommissionedTokenID == nil
+		if isLive && (held != "" || !wasHeld) {
+			row.RuntimeError = truncated(cmp.Or(held, stoppedByMaintenance+"node "+c.Node.Target+"; it goes on by itself after that"))
+			a.held = !wasHeld
+		}
+	case wasHeld:
+		row.RuntimeError, a.goesOn = nil, state == nodescontrol.StateRunning
+	}
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
 	// No daemon of a container that ended connects late (qits-5438): without its token nothing waits for it.
 	_, late := s.lateSince(row)
-	switch c.State {
+	switch state {
 	case nodescontrol.StateRunning:
 		if starting(was) && s.beginWait(row) {
 			row.RuntimeStatus, row.QueuedAt, row.RuntimeError = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil, nil
@@ -280,6 +302,15 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	if a.oomRise > 0 {
 		s.tellOOM(ctx, row, "node "+cmp.Or(deref(row.Node), c.Node.Target), a.oomRise)
 	}
+	if a.held {
+		s.log().Info("the maintenance of its node stops a workspace", "workspace", row.ID, "node", deref(row.Node), "why", deref(row.RuntimeError))
+	}
+	if a.goesOn {
+		s.log().Info("a workspace goes on after the maintenance of its node", "workspace", row.ID, "node", deref(row.Node), "generation", c.Generation)
+		if starting(row.RuntimeStatus) && a.follow == followNothing && !s.Registry.Connected(row.ID) {
+			s.forgetProvision(row.ID) // a wait from before begins anew, with all its time (awaitDaemon)
+		}
+	}
 	s.mu.Lock()
 	process := s.starts[row.ID]
 	s.mu.Unlock()
@@ -350,11 +381,13 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 	ctx = context.WithoutCancel(ctx) // else the end of this process loses what became of it
 	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
 	p, _ := nodescontrol.AsProblem(err)
+	p = closedBy(p)
 	forDesk := noSpace && p.OthersFirst
+	closed := noSpace && len(p.Maintenance) > 0 // it waits for the end of that, on every node
 	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go). Refused for the desk it waits on
 	// every node: without the desk it would run.
-	waits := forDesk || nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
-	if waits && !forDesk {
+	waits := forDesk || closed || nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
+	if waits && !forDesk && !closed {
 		s.noteAsked(row.ID)
 	}
 	var was, token string
@@ -376,7 +409,10 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 			w.RuntimeStatus, w.QueuedAt, w.ContainerGoneAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			w.RuntimeError = truncated(noSpaceText([]*nodescontrol.Problem{p}, nil))
 			if waits {
-				refusals := []*nodescontrol.Problem{toldByShare(p, deref(w.Node))}
+				refusals := []*nodescontrol.Problem{p}
+				if !closed {
+					refusals[0] = toldByShare(p, deref(w.Node))
+				}
 				s.setWaiting(&w, nil, noSpaceText(refusals, nil)+waitsOn(refusals))
 			}
 		default:
@@ -512,6 +548,16 @@ func (s *Service) ReconcileContainers(ctx context.Context) {
 		if _, err := s.Containers.GiveUpContainer(ctx, id); err != nil {
 			s.log().Warn("could not give up a container no workspace names", "container", id, "error", err)
 		}
+	}
+	for _, row := range rows {
+		if !row.ProjectAgents || row.Status != apigen.WorkspaceStatusActive.String() {
+			continue
+		}
+		went, err := s.deskElsewhere(ctx, row.ID)
+		if err != nil {
+			s.log().Warn("could not have a desk leave its node in maintenance; the next pass tries it again", "workspace", row.ID, "error", err)
+		}
+		moved = moved || went
 	}
 	if moved {
 		s.Agents.Kick()

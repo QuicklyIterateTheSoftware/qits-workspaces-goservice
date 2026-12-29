@@ -564,6 +564,8 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		note := "Already " + strings.ToLower(row.RuntimeStatus) + " — nothing to do."
 		if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String() && strings.TrimSpace(deref(row.RuntimeError)) != "" {
 			note = "Waiting for a workspace slot: " + *row.RuntimeError
+		} else if isStoppedByMaintenance(row) {
+			note = "Its container is " + *row.RuntimeError + "."
 		}
 		p.CompleteNoOp(segQueued, note)
 		return p.ID, nil
@@ -1277,6 +1279,11 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 	later, err := s.isProjectAgentOf(ctx, subject, id)
 	if err != nil {
 		return Recreation{}, err
+	}
+	if !later { // first, since a daemon that a maintenance has stopped cannot be asked
+		if err := s.staysFor(ctx, row); err != nil {
+			return Recreation{}, err
+		}
 	}
 	if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate", later); r != nil {
 		return Recreation{}, r

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -102,15 +103,21 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 	}
 	size, room := int64(max(s.Settings.WorkerContainerMemoryMb, 1))*mib, 0
 	var refusals []*nodescontrol.Problem
+	var closed []string
 	for _, c := range nodes {
 		if p := s.whyNotFilled(m, c.node); p != nil {
 			refusals = append(refusals, p)
-		} else if r := m.room(s, c.node.Target); r.unfit == "" && r.room != nil {
+		} else if r := m.room(s, c.node.Target); r.closed != nil {
+			closed = append(closed, r.unfit)
+		} else if r.unfit == "" && r.room != nil {
 			room += int(max(*r.room, 0) / size)
 		}
 	}
 	if len(refusals) == len(nodes) {
 		return 0, workerNotFilled(whyNoNode(refusals, unknown))
+	}
+	if room == 0 && len(closed) > 0 {
+		return 0, &Refusal{Status: http.StatusConflict, Code: CodeNoSpace, Message: "No node takes another worker now: " + strings.Join(closed, "; ")}
 	}
 	return room, nil
 }

@@ -328,6 +328,8 @@ func (s *Service) measure(ctx context.Context, row *store.Workspace) (measured, 
 type nodeRoom struct {
 	// unfit says why the node can take no container now; "" when it can.
 	unfit string
+	// closed is the refusal of a node in maintenance, which is unfit too; nil else.
+	closed *nodescontrol.Problem
 	// free is its available memory less what the containers there may still take (nodes-control's rule).
 	free int64
 	// kept is what a node that is a qits-system target keeps for it, its release budget and node
@@ -364,6 +366,8 @@ func (m measured) whole(s *Service, name string) nodeRoom {
 	switch {
 	case i < 0:
 		return nodeRoom{unfit: "nodes-control has no node " + name}
+	case m.known[i].Maintenance != nil: // before the rest: its machine may be off for that
+		return nodeRoom{unfit: inMaintenance(name, m.known[i].Maintenance), closed: closedNode(name, m.known[i].Maintenance)}
 	case !m.known[i].Capabilities.Docker:
 		return nodeRoom{unfit: "node " + name + " has no Docker that answers"}
 	case j < 0 || m.resources[j].Memory == nil:
@@ -455,6 +459,8 @@ func dockerBytes(v string) (int64, bool) {
 func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Problem {
 	r := m.room(s, node)
 	switch {
+	case r.closed != nil:
+		return r.closed
 	case r.unfit != "":
 		return nil
 	case r.room == nil:
@@ -479,7 +485,12 @@ func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Pro
 // ending one counts while it may still run. One of this service with an exit code has ended: the node's
 // agent sends the code only for a container that does not run, and this service's have the restart
 // policy no. Another consumer's may carry one while it waits to be restarted, so it counts.
+//
+// One that a maintenance has stopped keeps its memory reserved.
 func takesMemory(c nodescontrol.Container) bool {
+	if c.StoppedByMaintenance {
+		return true
+	}
 	switch c.State {
 	case nodescontrol.StatePulling, nodescontrol.StateStarting, nodescontrol.StateRunning, nodescontrol.StateRestarting,
 		nodescontrol.StateStopping:
@@ -492,10 +503,11 @@ func takesMemory(c nodescontrol.Container) bool {
 	return false
 }
 
-// restOf is what a container that takes memory may still take: up to its limit, never below 0.
+// restOf is what a container that takes memory may still take: up to its limit, never below 0. What one used that a maintenance has
+// stopped is available now, so its whole limit counts.
 func restOf(c nodescontrol.Container) int64 {
 	rest := int64(c.MemoryMb) * mib
-	if c.MemoryUsedBytes != nil {
+	if c.MemoryUsedBytes != nil && !c.StoppedByMaintenance {
 		rest -= *c.MemoryUsedBytes
 	}
 	return max(rest, 0)

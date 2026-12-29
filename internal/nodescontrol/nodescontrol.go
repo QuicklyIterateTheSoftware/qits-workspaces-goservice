@@ -88,6 +88,8 @@ type Problem struct {
 	// TurnMb is how much this service has to ask for to have its turn on a node where allotments apply, 0 when no asking helps. It
 	// is there when this service refused it itself.
 	TurnMb int64 `json:"-"`
+	// Maintenance are the nodes that only their maintenance keeps from taking it, with CodeNoSpace. Empty when it is not the reason.
+	Maintenance []NodeInMaintenance
 }
 
 func (p *Problem) Error() string {
@@ -197,6 +199,9 @@ type Container struct {
 	ReportedAt  *time.Time `json:"reportedAt"`
 	// MemoryUsedBytes is what it used when its node last reported; nil before.
 	MemoryUsedBytes *int64 `json:"memoryUsedBytes"`
+	// StoppedByMaintenance: a maintenance of its node has stopped it and starts it again at its end, as a new generation. Its memory
+	// stays reserved. False once anybody else stops it or gives it up, and from a nodes-control from before the windows.
+	StoppedByMaintenance bool `json:"stoppedByMaintenance,omitempty"`
 }
 
 // LogLine is a line of a container's logs.
@@ -227,6 +232,25 @@ type Node struct {
 	// AllotmentsApply: the allotments of the services decide what each gets there. False too from a nodes-control
 	// from before them.
 	AllotmentsApply bool `json:"allotmentsApply"`
+	// Maintenance is the maintenance that holds now, nil when there is none.
+	Maintenance *Maintenance `json:"maintenance"`
+}
+
+// Maintenance is a maintenance of a node that holds (Maintenance, contract section 14.13). It may end earlier than it says, or be
+// made longer.
+type Maintenance struct {
+	// Until is nil when it lasts until somebody ends it.
+	Until  *time.Time `json:"until"`
+	Reason *string    `json:"reason"`
+	// Containers is what becomes of the containers there: keep or stop.
+	Containers string `json:"containers"`
+}
+
+// NodeInMaintenance is a node that its maintenance keeps from taking a container (NodeInMaintenance).
+type NodeInMaintenance struct {
+	Node   NodeRef    `json:"node"`
+	Until  *time.Time `json:"until"`
+	Reason *string    `json:"reason"`
 }
 
 // ServiceMemory is what one service has of the memory of a node, in MiB (ServiceMemory, contract section 14.11).
@@ -431,12 +455,13 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	}
 	p := &Problem{Status: res.StatusCode}
 	var body2 struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Needed  *int64 `json:"freeMemoryNeededMb"`
+		Code    string              `json:"code"`
+		Message string              `json:"message"`
+		Needed  *int64              `json:"freeMemoryNeededMb"`
+		Closed  []NodeInMaintenance `json:"maintenance"`
 	}
 	if json.Unmarshal(raw, &body2) == nil {
-		p.Code, p.Message, p.FreeMemoryNeededMb = body2.Code, body2.Message, body2.Needed
+		p.Code, p.Message, p.FreeMemoryNeededMb, p.Maintenance = body2.Code, body2.Message, body2.Needed, body2.Closed
 	}
 	return res.StatusCode, p
 }

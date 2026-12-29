@@ -112,6 +112,7 @@ func (n *NodesControl) memory(node, id string) (free, used int64) {
 	for _, c := range n.containers {
 		busy := !slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone, nodescontrol.StateStopped}, c.c.State) &&
 			(c.c.State != nodescontrol.StateEnding || c.c.ExitCode == nil)
+		busy = busy || c.c.StoppedByMaintenance
 		if c.c.Node.Target != node || c.c.ID == id || !busy {
 			continue
 		}
@@ -168,7 +169,11 @@ func (n *NodesControl) allotments(w http.ResponseWriter, r *http.Request) {
 		if sh.Off {
 			now = free
 		}
-		out = append(out, nodescontrol.ServiceMemory{Node: ref, Service: Subject, Applies: !sh.Off, Percent: &sh.Percent, AllottedMb: &allotted, UsedMb: used, NewPermanentMb: &now})
+		most := &now
+		if nd.Maintenance != nil {
+			most = nil
+		}
+		out = append(out, nodescontrol.ServiceMemory{Node: ref, Service: Subject, Applies: !sh.Off, Percent: &sh.Percent, AllottedMb: &allotted, UsedMb: used, NewPermanentMb: most})
 	}
 	answer(w, 200, out)
 }
@@ -238,6 +243,9 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			if n.refusedEnded(w, c.c.ID) {
 				return
 			}
+			if n.refusedByMaintenance(w, c.c.Node.Target) {
+				return
+			}
 			if n.StartNoSpace {
 				problem(w, 409, nodescontrol.CodeNoSpace, "no space available: 6144 MiB were asked for, and the most that a fitting node has free is 512 MiB")
 				return
@@ -257,14 +265,14 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			if n.refusedEnded(w, c.c.ID) {
 				return
 			}
-			c.c.Wanted, c.c.State = "stopped", nodescontrol.StateStopped
+			c.c.Wanted, c.c.State, c.c.StoppedByMaintenance = "stopped", nodescontrol.StateStopped, false
 			answer(w, 200, c.c)
 		})
 	})
 	mux.HandleFunc("DELETE /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
 			n.GiveUps = append(n.GiveUps, c.c.ID)
-			c.c.Wanted, c.c.State = "ended", nodescontrol.StateEnding
+			c.c.Wanted, c.c.State, c.c.StoppedByMaintenance = "ended", nodescontrol.StateEnding, false
 			n.ended[c.c.ID] = true
 			w.WriteHeader(http.StatusAccepted)
 		})
@@ -325,6 +333,9 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node := req.Node
+	if n.refusedByMaintenance(w, node) {
+		return
+	}
 	if free, ok := n.NoSpace[node]; ok {
 		problem(w, 409, nodescontrol.CodeNoSpace, fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", req.MemoryMb, free))
 		return
@@ -438,6 +449,54 @@ func (n *NodesControl) seen(c *fakeContainer, as nodescontrol.Container) nodesco
 		as.State, as.ExitCode = nodescontrol.StatePulling, nil
 	}
 	return as
+}
+
+// Maintain begins a maintenance of node, or changes the one that holds; until is nil until somebody ends it. With stop its containers
+// stop, as those do that a window which only kept them gets on the way to one that stops them.
+func (n *NodesControl) Maintain(node string, until *time.Time, reason string, stop bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	word := map[bool]string{true: "stop", false: "keep"}[stop]
+	for i := range n.Nodes {
+		if n.Nodes[i].Target == node {
+			n.Nodes[i].Maintenance = &nodescontrol.Maintenance{Until: until, Reason: &reason, Containers: word}
+		}
+	}
+	for _, c := range n.containers {
+		if stop && c.c.Node.Target == node && c.c.Wanted == "running" && c.c.State != nodescontrol.StateExited {
+			c.c.Wanted, c.c.State, c.c.StoppedByMaintenance = "stopped", nodescontrol.StateStopped, true
+		}
+	}
+}
+
+// EndMaintenance ends that of node: what it stopped runs again, as a new generation.
+func (n *NodesControl) EndMaintenance(node string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i := range n.Nodes {
+		if n.Nodes[i].Target == node {
+			n.Nodes[i].Maintenance = nil
+		}
+	}
+	for _, c := range n.containers {
+		if c.c.StoppedByMaintenance && c.c.Node.Target == node {
+			c.c.Generation++
+			c.c.Wanted, c.c.State, c.c.StoppedByMaintenance = "running", nodescontrol.StateRunning, false
+			n.pull(c)
+		}
+	}
+}
+
+// refusedByMaintenance answers as nodes-control does while node is in maintenance, and says whether it did.
+func (n *NodesControl) refusedByMaintenance(w http.ResponseWriter, node string) bool {
+	for _, nd := range n.Nodes {
+		if m := nd.Maintenance; nd.Target == node && m != nil {
+			answer(w, 409, map[string]any{"code": nodescontrol.CodeNoSpace, "message": "no space available: no node takes it now. The node " + node + " is in maintenance",
+				"maintenance": []nodescontrol.NodeInMaintenance{{Node: nodescontrol.NodeRef{ID: nd.ID, Target: node}, Until: m.Until, Reason: m.Reason}}})
+			return true
+		}
+	}
+	return false
 }
 
 // Set changes container id as change says; false when the fake has no such container.

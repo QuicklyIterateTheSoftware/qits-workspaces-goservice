@@ -32,12 +32,19 @@ import (
 //
 //	RENEWAL   its renewal has been put off for renewalAlarm. That lasts until its row does not say so any more
 
+//
+// And one that the maintenance of its node keeps from running, which could go to no other node (maintenance.go):
+//
+//	MAINTENANCE  that has lasted for deskWaitAlarm. It goes on until the maintenance is over, or the desk starts elsewhere
+
 const (
 	troubleMemory = "MEMORY"
 	troubleFailed = "FAILED"
 	troublePassed = "PASSED"
 	// The version before takes a RENEWAL for a trouble that is over: it resolves the issue and deletes the row.
 	troubleRenewal = "RENEWAL"
+	// So it does with a MAINTENANCE.
+	troubleMaintenance = "MAINTENANCE"
 	// renewalAlarm is how long the renewal of a desk is put off before somebody is told: pullRefusedFor and more are over then.
 	renewalAlarm = 3 * time.Hour
 	// deskWaitAlarm is how long a project workspace waits for memory before somebody is told.
@@ -84,7 +91,7 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			continue
 		}
 		desks[row.ID] = row
-		for kind, since := range map[string]*time.Time{troubleMemory: row.QueuedAt, troubleFailed: nil, troubleRenewal: nil} {
+		for kind, since := range map[string]*time.Time{troubleMemory: row.QueuedAt, troubleFailed: nil, troubleRenewal: nil, troubleMaintenance: nil} {
 			if !hasTrouble(row, kind) {
 				continue
 			}
@@ -167,17 +174,22 @@ func hasTrouble(row store.Workspace, kind string) bool {
 	case troubleFailed:
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 	case troublePassed:
-		return waitsToStart(row)
+		return waitsToStart(row) && !refusedForMaintenance(row) // which ends by itself
 	case troubleRenewal:
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && isNotRenewed(row)
+	case troubleMaintenance:
+		return isStoppedByMaintenance(row) || refusedForMaintenance(row)
 	}
-	return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && strings.HasPrefix(deref(row.RuntimeError), noSpacePrefix)
+	return !refusedForMaintenance(row) && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && strings.HasPrefix(deref(row.RuntimeError), noSpacePrefix)
 }
 
 // stillTrouble tells whether a trouble that began goes on. A STOPPED row whose start does not wait and that has no reason was stopped.
 func stillTrouble(row store.Workspace, kind string) bool {
 	if kind == troubleRenewal { // its node may be away, which the row says then
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil
+	}
+	if kind == troubleMaintenance {
+		return hasTrouble(row, kind)
 	}
 	switch row.RuntimeStatus {
 	case apigen.WorkspaceRuntimeStatusStopped.String():
@@ -189,7 +201,8 @@ func stillTrouble(row store.Workspace, kind string) bool {
 }
 
 func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.DeskTrouble, now time.Time) error {
-	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps, troubleRenewal: renewalAlarm}[t.Kind]
+	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps, troubleRenewal: renewalAlarm,
+		troubleMaintenance: deskWaitAlarm}[t.Kind]
 	if now.Before(t.Since.Add(after)) || t.Issue != nil || !hasTrouble(row, t.Kind) {
 		return nil
 	}
@@ -210,6 +223,8 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 		what := "a desk, or a workspace whose start waits for long, does not run"
 		if t.Kind == troubleRenewal {
 			what = "a desk runs on an old image, as its renewal has been put off for long"
+		} else if t.Kind == troubleMaintenance {
+			what = "a desk does not run, as its node is in maintenance"
 		}
 		s.log().Warn(what, detail...)
 	}
@@ -254,6 +269,8 @@ func DeskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
 		what = "does not start"
 	case troubleRenewal:
 		what = "is not renewed"
+	case troubleMaintenance:
+		what = "is stopped by the maintenance of its node"
 	}
 	return "The desk of " + deref(row.RepositoryProject) + " " + what + since
 }
@@ -276,6 +293,12 @@ func DeskIssueText(row store.Workspace, kind string) string {
 		after = ". It is tried again. Once that works, this issue closes by itself."
 		if _, reason, ok := strings.Cut(why, notRenewedWhy); ok {
 			why = strings.TrimSuffix(reason, ")")
+		}
+	case troubleMaintenance:
+		before += " waits for the end of the maintenance of node " + shortened(deref(row.Node), issueNodeLimit)
+		after = ". That may change: `qits workspaces show " + id + "` tells. The desk then goes on and this issue closes by itself."
+		if _, until, ok := strings.Cut(why, " until "); ok {
+			why, _, _ = strings.Cut("until "+until, "; it ")
 		}
 	case troubleFailed:
 		before += " fails to start"
@@ -418,6 +441,8 @@ func whyOver(row store.Workspace, kind string) string {
 	switch {
 	case kind == troubleRenewal:
 		return "The renewal of the desk is not put off any more."
+	case kind == troubleMaintenance:
+		return "The maintenance does not keep the desk from running any more."
 	case kind == troubleFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String():
 		return "The desk ran. It has failed again since, which is told of anew if it lasts."
 	case kind == troublePassed && live(row.RuntimeStatus):

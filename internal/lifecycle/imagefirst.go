@@ -223,6 +223,15 @@ func (s *Service) ImageReady(ctx context.Context, rowID int64) (bool, error) {
 	if s.Containers == nil || row.LeaseID != nil || !placedOnNodes(row) || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		return true, nil
 	}
+	// The image may be there, but the node starts no container now.
+	if m, err := s.maintenanceOf(ctx, *row.Node); err != nil {
+		return false, s.noteNotRenewed(ctx, row, "nodes-control could not be asked ("+err.Error()+")")
+	} else if m != nil {
+		if isStoppedByMaintenance(row) {
+			return false, nil
+		}
+		return false, s.noteNotRenewed(ctx, row, inMaintenance(*row.Node, m))
+	}
 	p := s.imageOn(rowID, *row.Node, s.newImage(), pullAgain)
 	if !p.isDone() {
 		return false, nil
@@ -277,7 +286,11 @@ func (m measured) takes(s *Service, node string, size int64) bool {
 func (s *Service) noteNotRenewed(ctx context.Context, row store.Workspace, why string) error {
 	var note *string
 	if why != "" {
-		note = truncated(notRenewed + ": its new image is not on the node, and the old container runs on; " + notRenewedWhy + why + ")")
+		what := "its new image is not on the node"
+		if strings.HasPrefix(why, "node "+deref(row.Node)+" is in maintenance ") {
+			what = "its node takes no new container now"
+		}
+		note = truncated(notRenewed + ": " + what + ", and the old container runs on; " + notRenewedWhy + why + ")")
 	}
 	written, other := false, false
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -305,7 +318,7 @@ func (s *Service) noteNotRenewed(ctx context.Context, row store.Workspace, why s
 	}
 	s.mu.Unlock()
 	if why != "" && (written || other && isNew) {
-		s.log().Warn("a workspace is not renewed: its new image could not be pulled, and its old container runs on", "workspace", row.ID, "node", deref(row.Node), "why", why)
+		s.log().Warn("a workspace is not renewed, and its old container runs on", "workspace", row.ID, "node", deref(row.Node), "why", why)
 	}
 	if written {
 		s.changedHint(row.Repository().Key(), row.ID)
@@ -351,8 +364,7 @@ func (s *Service) nextNode(ctx context.Context, row store.Workspace) (node, why 
 		if !placedOnNodes(row) {
 			return "", why, nil
 		}
-		return "", "", &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, Message: fmt.Sprintf(
-			"Workspace %d is not recreated, and its old container stays: %s. Recreate it when that is over, or stop it", row.ID, why)}
+		return "", "", notRecreated(row.ID, why)
 	}
 	if nodes, err := s.placesOnNodes(ctx); err != nil {
 		return unknown("the placement nodes could not be read (" + err.Error() + ")")
@@ -381,12 +393,8 @@ func (s *Service) nextNode(ctx context.Context, row store.Workspace) (node, why 
 	if err != nil {
 		return unknown("its memory could not be told (" + err.Error() + ")")
 	}
-	size := int64(mb) * mib
-	filled := s.FillFromMirror != nil && s.FillFromMirror(ctx, row.ID)
-	for _, c := range room.roomFirst(s, cands, size) {
-		if room.takes(s, c.node.Target, size) && (!filled || s.whyNotFilled(room, c.node) == nil) {
-			return c.node.Target, "", nil
-		}
+	if to := s.firstWithRoom(ctx, row, room, cands, int64(mb)*mib); to != "" {
+		return to, "", nil
 	}
 	return "", "no node can take the next container now", nil
 }
@@ -486,6 +494,9 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 		if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate", false); r != nil {
 			err = r
 		}
+	}
+	if err == nil {
+		err = s.staysFor(ctx, now) // one may have begun since
 	}
 	if ends() {
 		return same, nil

@@ -94,6 +94,7 @@ func directoriesRequest(reference string, args ...string) nodescontrol.Request {
 
 // What the lifecycle reads of a container, and of a refusal.
 var (
+	closedReads    = []string{"maintenance[].node.target", "maintenance[].until", "maintenance[].reason"}
 	containerReads = []string{"id", "node.target", "generation", "wanted", "state", "exitCode", "outOfMemory", "problem", "stateSince", "requestedAt"}
 	problemReads   = []string{"code", "message"}
 )
@@ -188,6 +189,11 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				return expect(err, wantErr, func() error { return nil })
 			}}
 	}
+	// closed is a refusal that names the node in maintenance (qits-5833).
+	closed := func(r contracts.GoldenRow) contracts.GoldenRow {
+		r.Consumes = append(append([]string{}, r.Consumes...), closedReads...)
+		return r
+	}
 	const (
 		running      = "a running container, asked by an admin"
 		stopped      = "a stopped container, asked by an admin"
@@ -208,15 +214,17 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		someNodes    = "nodes, asked by an admin"
 		noNodes      = "no nodes, asked by an admin"
 		theResources = "the resources of nodes, asked by an agent of the platform"
+		maintained   = "a node in maintenance, asked by an admin"
 		logs         = "a running container whose node answers for its logs, asked by an admin"
 	)
 	listNodes := func(trigger contracts.Trigger, state, variant string, want int) contracts.GoldenRow {
-		reads := []string{"$[*].id", "$[*].target", "$[*].capabilities.docker", "$[*].allotmentsApply"}
+		reads := []string{"$[*].id", "$[*].target", "$[*].capabilities.docker", "$[*].allotmentsApply", "$[*].maintenance"}
+		keeps := []string{"$"} // one of them has a maintenance, the others none: each as it is
 		if want == 0 {
-			reads = []string{"$"}
+			reads, keeps = []string{"$"}, nil
 		}
 		return contracts.GoldenRow{Trigger: trigger, State: state, OperationID: "listNodes", Variant: variant, Client: nodesClient,
-			RequestHeaders: auth, Consumes: reads,
+			RequestHeaders: auth, Consumes: reads, KeepsElements: keeps,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				nodes, err := nodesOf(base, op).ListNodes(ctx)
 				if err == nil && (len(nodes) != want || want > 0 && (nodes[0].ID == "" || nodes[0].Target == "")) {
@@ -248,6 +256,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
+		closed(put(maintained, "(its node is in maintenance)", "container", workspaceRequest("laptop"), nodescontrol.CodeNoSpace)),
 		put(tooLarge, "(its node has too many large requests)", "other", workspaceRequest(""), nodescontrol.CodeTooLarge),
 		allotments(start, "(what the workspaces may use there)"),
 		allotments(capacity, "(what the workspaces may use there, for the capacity)"),
@@ -329,6 +338,15 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		get(watch, running, "(running)", nodescontrol.StateRunning),
 		get(watch, stopped, "(stopped)", nodescontrol.StateStopped),
 		get(watch, awayRunning, "(its node is away)", nodescontrol.StateNodeAway),
+		contracts.GoldenRow{Trigger: watch, State: maintained, OperationID: "getContainer", Variant: "(stopped by the maintenance of its node)", Client: nodesClient,
+			RequestHeaders: auth, Consumes: append([]string{"stoppedByMaintenance"}, containerReads...), Exact: []string{"stoppedByMaintenance", "wanted"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, found, err := nodesOf(base, op).GetContainer(ctx, op.Params["container"])
+				if err == nil && (!found || !c.StoppedByMaintenance) {
+					err = fmt.Errorf("the container reads %v %+v, want one that a maintenance has stopped", found, c)
+				}
+				return err
+			}},
 		contracts.GoldenRow{Trigger: watch, State: noSuch, OperationID: "getContainer", Variant: "(missing)", Client: nodesClient,
 			RequestHeaders: auth, Consumes: problemReads, Exact: []string{"code"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -341,6 +359,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		verb(watch, ended, "(gone: started once more)", "startContainer", ""),
 		verb(watch, stopped, "(gone: started once more, stopped)", "startContainer", ""),
 		verb(watch, fullStopped, "(gone: no node has the memory now)", "startContainer", nodescontrol.CodeNoSpace),
+		closed(verb(watch, maintained, "(gone: its node is in maintenance)", "startContainer", nodescontrol.CodeNoSpace)),
 		verb(watch, noSuch, "(gone: nodes-control does not know it)", "startContainer", nodescontrol.CodeUnknownContainer),
 	)
 }

@@ -6499,7 +6499,7 @@ paths:
           on each placement node as many containers as its free memory holds."
         notes:
         - "A node's free memory is its available memory less what the containers there may still take up to their
-          limits. A node away, without Docker or not known to nodes-control can take none, and says why."
+          limits. A node away, in maintenance, without Docker or not known to nodes-control can take none, and says why."
         - "When qits-system cannot be asked while placement nodes are listed, its targets count as none and the row
           qits-system says why; without placement nodes the call fails (HTTP 503)."
         - Any credential may read it, qits:agent included.
@@ -7928,7 +7928,7 @@ paths:
         - "The old container runs until the node of the new one has its image. When that takes longer
           than 10 seconds, the answer comes before: the workspace is still RUNNING, and the process
           tells the rest. When the image cannot be pulled, or the node of the old container
-          cannot be asked, that container stays (WORKSPACE_IMAGE_NOT_PULLED, HTTP 409, or the
+          cannot be asked or is in maintenance, that container stays (WORKSPACE_IMAGE_NOT_PULLED, HTTP 409, or the
           process fails). It can still be stopped."
         examples:
         - qits workspaces recreate 1

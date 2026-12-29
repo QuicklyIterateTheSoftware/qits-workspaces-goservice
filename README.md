@@ -458,7 +458,7 @@ is unchanged and stays the default.
   `floor(free / QITS_WORKSPACES_CONTAINER_MEMORY_MB)`, where free is its available memory less, for
   each container there that takes memory (pulling, starting, running, restarting, stopping, ending, or
   waiting while wanted running), its limit less what it uses, never below 0: nodes-control's own rule.
-  A listed node away, without Docker or unknown grants 0 and says why.
+  A listed node away, in maintenance, without Docker or unknown grants 0 and says why.
   `held` is the lease targets' held leases plus this service's workspace containers that take memory on
   any node (a node that holds one and is no placement node is a row granting 0). A listed node's row
   `held` also counts the held WORKSPACE leases of the qits-system target it replaces (this service's own
@@ -521,7 +521,7 @@ is unchanged and stays the default.
     the old container stays, since nobody could tell what becomes of the next one. It can still be stopped.
   - *The old way*, the stop before the pull, is left where there is no memory for the job, where no node can take the next container now, and for a workspace that
     is on a lease or goes to one. Each is in the log with its reason.
-    When nodes-control itself refuses, as in a maintenance, the old container runs on.
+    When nodes-control itself refuses, the old container runs on.
   - *A restart of this service during the pull* leaves the old container running. The scheduler begins anew; a recreate has to be asked for again. Once the old
     container is being given up, the end of the service waits until the next start is noted.
   - The log line `a workspace has a container again` has the time `without` one, from the stop until the next one runs.
@@ -535,6 +535,25 @@ is unchanged and stays the default.
   STOPPED without it. The answer shows `home` and `node`. A container that was granted and that no start recorded on its row
   (it was taken back, or an answer was lost; qits-5839) is given up and binds the workspace to nothing: only a recorded one sets the node.
   The next start takes another container, on any node, with the directory that was filled or in use.
+
+### The maintenance windows of a node (qits-5833)
+
+nodes-control's contract, section 14.13; `internal/lifecycle/maintenance.go`. While a window holds, its node takes no new container and starts no
+stopped one. One that stops the containers keeps their memory and starts them again at its end.
+
+- **A workspace that a window stopped** (`stoppedByMaintenance`) keeps its state and its token. Its `runtimeError` says `stopped by the maintenance of
+  node <node> until <time> (<reason>)`, and follows a window that is made longer or ends early. When the container runs again the text goes, the daemon connects, and
+  the agents are started again with their sessions. That is read at each look of the watch, so it holds over a restart of this service, for two
+  processes, and for a machine that is off during the window. A start that waits for its daemon does not fail in the window, and has all its time after it.
+- **A person can end it during the window** (`qits workspaces stop <n>`): nodes-control then does not start it again. A container that is given up
+  or stopped there during the window is STOPPED here, as at any time.
+- **A start on such a node** is refused with `node <node> is in maintenance until …`, and nothing is requested there; where the percentages apply it
+  waits. A new worker is refused in the same way when no other node has room. A container that went during the window waits for its end.
+- **A renewal and a recreate wait**: they do not end the old container, since the next one could not start. The renewal says `not renewed yet: …`, the recreate is
+  409 `WORKSPACE_IMAGE_NOT_PULLED` with the reason.
+- **The desk** goes to another node of the list when that has room now and the maintenance goes on for another 15 minutes at least, or without a known end. It begins there with a new
+  `/workspace` and without the sessions and the memory of its agents, which are on the node, and does not come back by itself. Else it waits like the others.
+  After 5 minutes there is a WARN and an issue in its project with until when (`desk_trouble`, kind `MAINTENANCE`), which is resolved when it is over.
 
 ### The memory percentages of a node (qits-5808)
 
