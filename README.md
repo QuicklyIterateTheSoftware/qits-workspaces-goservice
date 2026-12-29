@@ -925,7 +925,8 @@ a machine with Docker, and an agent has neither.
     one's. Of any agent, the older command's word does not count (`activity.isOutdated`).
 - **The display name** (qits-5788) of an ad-hoc agent is `Ad hoc <n>`, or its name when a person gave it. The number
   (`agent_worktree.adhoc_number`) is the lowest that no ACTIVE agent has, in any project. A stopped agent keeps it, a
-  removed one frees it. The API answers it as `displayName`; the name stays the identifier everywhere.
+  removed one frees it. The API answers it as `displayName`; the name stays the identifier everywhere. A removed
+  agent is answered with its name in place of the number, also in its `sessionName`; its row keeps both.
 - **The session name** (qits-5063) of its Claude session shows its assigned work, the counter first (qits-5785):
   `<done>/<all> <display name>`, or with the item (`1/2 qits-12 Fix the login`) when only one is not done, and the
   display name alone without any. VERIFIED counts as done. With all done the item stays

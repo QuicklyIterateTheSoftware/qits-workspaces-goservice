@@ -187,9 +187,25 @@ func madeUpAdhocName() string {
 // one may have its number.
 func displayName(a store.AgentWorktree) string {
 	if a.AdhocNumber != nil && a.State != apigen.AgentStateRemoved.String() {
-		return fmt.Sprintf("Ad hoc %d", *a.AdhocNumber)
+		return numberedName(*a.AdhocNumber)
 	}
 	return deref(a.AgentName)
+}
+
+func numberedName(number int32) string { return fmt.Sprintf("Ad hoc %d", number) }
+
+// shownSessionName is the session name kept on the agent's row, as it is answered: a removed agent's has its name
+// where its number was, as displayName. The row keeps what the session was called.
+func shownSessionName(a store.AgentWorktree) string {
+	name := deref(a.SessionName)
+	if a.AdhocNumber == nil || a.State != apigen.AgentStateRemoved.String() {
+		return name
+	}
+	counter := counterOf.FindString(name)
+	if name[len(counter):] != numberedName(*a.AdhocNumber) {
+		return name // it names an item
+	}
+	return counter + displayName(a)
 }
 
 // adhocClash says why name cannot be used beside the agent named other, ""

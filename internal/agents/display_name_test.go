@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -82,4 +83,44 @@ func TestTheSessionNameHasTheDisplayName(t *testing.T) {
 	e.holds(a, one, two)
 	e.transitioned(one, "VERIFIED")
 	e.namesTold("0/2 Ad hoc 1", "1/2 qits-202 Item 202")
+}
+
+// The number of a removed agent may be another one's; an item in the title stays.
+func TestARemovedAgentsSessionNameHasNoNumber(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+	removed := func(title string, items ...agents.WorkItem) (agents.AdhocAgent, string) {
+		t.Helper()
+		a := e.runningAdhoc("")
+		if len(items) > 0 {
+			e.holds(a, items...)
+			e.assigned(items[0], nil, &a)
+		}
+		id := uuid.MustParse(a.AgentID)
+		if got, err := e.svc.Get(ctx, id); err != nil || got.SessionName != title {
+			t.Fatalf("active: %q %v, want %q", got.SessionName, err, title)
+		}
+		told := len(e.daemon.callsTo(http.MethodPost, sessionNamePath))
+		if _, err := e.svc.RemoveAdhoc(ctx, alice, a.AgentID, true, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		e.idle()
+		if n := len(e.daemon.callsTo(http.MethodPost, sessionNamePath)); n != told {
+			t.Fatalf("the daemon was told a name for the removal")
+		}
+		got, err := e.svc.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, got.SessionName
+	}
+	if a, got := removed("Ad hoc 1"); got != a.Name {
+		t.Errorf("without items: %q", got)
+	}
+	if a, got := removed("1/3 Ad hoc 1", workItem("201", "READY"), workItem("202", "READY"), workItem("203", "DONE")); got != "1/3 "+a.Name {
+		t.Errorf("with items: %q", got)
+	}
+	if _, got := removed("0/1 qits-204 Item 204", workItem("204", "READY")); got != "0/1 qits-204 Item 204" {
+		t.Errorf("with one item: %q", got)
+	}
 }
