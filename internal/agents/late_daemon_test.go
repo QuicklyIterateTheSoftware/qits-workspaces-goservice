@@ -55,10 +55,15 @@ func TestAnAgentWithNoWorktreeStaysWhileItsDaemonIsLate(t *testing.T) {
 	e.daemon.setLive(slot, true)
 	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: slot})
 	e.idle()
-	e.runtime(slot, apigen.WorkspaceRuntimeStatusProvisioning.String())
-	e.pass()
-	if len(e.daemon.starts()) != 0 {
-		t.Fatal("started before the workspace runs")
+	for _, status := range []string{
+		apigen.WorkspaceRuntimeStatusQueued.String(),
+		apigen.WorkspaceRuntimeStatusProvisioning.String(),
+	} {
+		e.runtime(slot, status)
+		e.pass()
+		if len(e.daemon.starts()) != 0 {
+			t.Fatalf("started while workspace is %s", status)
+		}
 	}
 	e.runtime(slot, apigen.WorkspaceRuntimeStatusRunning.String())
 	e.svc.Kick() // as the lifecycle does

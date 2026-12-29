@@ -61,26 +61,30 @@ func TestEveryRefusalIsOneWarning(t *testing.T) {
 		name   string
 		call   func() int
 		status int
+		level  string
 		reason string
 	}{
 		{"control socket, no bearer", func() int { return socket("/workspaces/daemon/"+id, "") },
-			401, "refused: bearer token required"},
+			401, "WARN", "refused: bearer token required"},
 		{"control socket, a ci run", func() int { return socket("/workspaces/daemon/"+id, env.Idp.Mint(t, "qits:ci-run")) },
-			403, "refused: the token's roles do not allow this"},
+			403, "WARN", "refused: the token's roles do not allow this"},
 		{"control socket, another agent", func() int { return socket("/workspaces/daemon/"+id, agentToken) },
-			403, "refused: the control socket: the agent is not the identity bound to the workspace"},
+			403, "WARN", "refused: the control socket: the agent is not the identity bound to the workspace"},
 		{"tunnel, an unknown nonce", func() int { return socket(daemonhost.StreamPathPrefix+"unknown", "") },
-			404, "refused: the daemon tunnel: an unknown or used nonce"},
+			404, "INFO", "refused: the daemon tunnel: an unknown or used nonce"},
 		{"tunnel, an invalid bearer", func() int { return socket(daemonhost.StreamPathPrefix+"unknown", "not-a-jwt") },
-			401, "refused: invalid bearer token"},
+			401, "WARN", "refused: invalid bearer token"},
+		{"container proxy, memory files", func() int {
+			return get(daemonhost.ContainerBase(w.ID)+"memory-files/notes.md", env.Idp.Mint(t, "qits:system"))
+		}, 403, "INFO", "refused: the workspace proxy: The memory files of a project are not served here."},
 		{"container proxy, another agent", func() int { return get(daemonhost.ContainerBase(w.ID)+"x", agentToken) },
-			403, "refused: the workspace proxy: Not permitted to reach this workspace."},
+			403, "WARN", "refused: the workspace proxy: Not permitted to reach this workspace."},
 		{"agent proxy, a ci run", func() int {
 			return get("/workspaces/agent/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b/files", env.Idp.Mint(t, "qits:ci-run"))
-		}, 403, "refused: the token's roles do not allow this"},
+		}, 403, "WARN", "refused: the token's roles do not allow this"},
 		{"control socket, its own agent", func() int {
 			return socket("/workspaces/daemon/"+id, env.Idp.MintSubject(t, "tok-workspace-bound", "qits:agent"))
-		}, 101, ""},
+		}, 101, "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,9 +106,10 @@ func TestEveryRefusalIsOneWarning(t *testing.T) {
 				}
 				return
 			}
-			if len(refusals) != 1 || !strings.Contains(refusals[0], "level=WARN") ||
+			wantLevel := "level=" + c.level
+			if len(refusals) != 1 || !strings.Contains(refusals[0], wantLevel) ||
 				!strings.Contains(refusals[0], c.reason) || !strings.Contains(refusals[0], fmt.Sprintf("status=%d", c.status)) {
-				t.Fatalf("logged %q, want one WARN %q", refusals, c.reason)
+				t.Fatalf("logged %q, want one %s %q", refusals, c.level, c.reason)
 			}
 		})
 	}

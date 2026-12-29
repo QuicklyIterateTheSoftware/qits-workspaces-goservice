@@ -174,7 +174,12 @@ func (s *Service) startOnDaemon(ctx context.Context, rowID int64, req StartReque
 		return started{outcome: outcomeRefused, detail: body}
 	}
 	if a.Status < 200 || a.Status >= 300 {
-		s.log().Warn("a daemon refused to start an agent", "workspace", rowID, "agent", req.AgentID, "status", a.Status, "detail", cut(body, 500))
+		if a.Status == http.StatusServiceUnavailable {
+			s.log().Info("a daemon refused to start an agent", "workspace", rowID, "agent", req.AgentID, "status", a.Status, "detail", cut(body, 500))
+			return started{outcome: outcomeUnreachable, detail: body}
+		}
+		s.log().Warn("a daemon refused to start an agent; check the workspace daemon log and agent configuration",
+			"workspace", rowID, "agent", req.AgentID, "status", a.Status, "detail", cut(body, 500))
 		if a.Status >= 500 {
 			return started{outcome: outcomeUnreachable, detail: body}
 		}

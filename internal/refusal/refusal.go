@@ -26,15 +26,16 @@ type note struct {
 	admitted bool
 	reason   string
 	attrs    []any
+	level    slog.Level
 }
 
-// Watch logs one WARN for each refusal next answers on route.
+// Watch logs one line (WARN by default, or INFO via RefuseInfo) for each refusal next answers on route.
 func Watch(log *slog.Logger, route string, next http.Handler) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := &note{}
+		n := &note{level: slog.LevelWarn}
 		rec := &recorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), key{}, n)))
 		reason, attrs := n.reason, n.attrs
@@ -46,7 +47,7 @@ func Watch(log *slog.Logger, route string, next http.Handler) http.Handler {
 		}
 		args := append([]any{"route", route, "path", r.URL.Path, "status", rec.status,
 			"bearer", r.Header.Get("Authorization") != ""}, attrs...)
-		log.WarnContext(r.Context(), "refused: "+reason, args...)
+		log.Log(r.Context(), n.level, "refused: "+reason, args...)
 	})
 }
 
@@ -62,14 +63,24 @@ func Admitted(next http.Handler) http.Handler {
 
 // Refuse records why the route refuses r. Without Watch in front it logs the WARN itself on log.
 func Refuse(r *http.Request, log *slog.Logger, reason string, attrs ...any) {
+	refuseAt(r, log, slog.LevelWarn, reason, attrs...)
+}
+
+// RefuseInfo records a routine refusal of r logged at INFO rather than WARN (qits-5517).
+// Without Watch in front it logs the INFO itself on log.
+func RefuseInfo(r *http.Request, log *slog.Logger, reason string, attrs ...any) {
+	refuseAt(r, log, slog.LevelInfo, reason, attrs...)
+}
+
+func refuseAt(r *http.Request, log *slog.Logger, level slog.Level, reason string, attrs ...any) {
 	if n, ok := r.Context().Value(key{}).(*note); ok {
-		n.reason, n.attrs = reason, attrs
+		n.reason, n.attrs, n.level = reason, attrs, level
 		return
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	log.WarnContext(r.Context(), "refused: "+reason, append([]any{"path", r.URL.Path}, attrs...)...)
+	log.Log(r.Context(), level, "refused: "+reason, append([]any{"path", r.URL.Path}, attrs...)...)
 }
 
 func guardRefusal(status int) bool {
