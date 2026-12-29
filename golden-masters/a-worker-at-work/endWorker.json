@@ -23,5 +23,11 @@
   "activity": null,
   "waitingSince": "2026-01-01T00:00:00Z",
   "lastActivityAt": "2026-01-01T00:00:00Z",
-  "startRefusal": null
+  "startRefusal": null,
+  "memoryMb": 8192,
+  "memoryTargetMb": 8192,
+  "initialMemoryMb": 10240,
+  "oomKills": 1,
+  "lastOomMemoryMb": 4096,
+  "lastOomAt": "2026-01-01T00:00:00Z"
 }

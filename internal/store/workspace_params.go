@@ -13,6 +13,8 @@ func (w Workspace) UpdateParams() UpdateWorkspaceParams {
 		RecreateRequestedAt: w.RecreateRequestedAt, RecreateRequestedBy: w.RecreateRequestedBy,
 		Home: w.Home, ContainerID: w.ContainerID, Node: w.Node, ContainerGeneration: w.ContainerGeneration,
 		ContainerGoneAt: w.ContainerGoneAt, ContainerOomGeneration: w.ContainerOomGeneration,
+		ContainerMemoryMb: w.ContainerMemoryMb, ContainerMemoryTargetMb: w.ContainerMemoryTargetMb,
+		ContainerMemoryWaits: w.ContainerMemoryWaits, LastOomAt: w.LastOomAt, LastOomMemoryMb: w.LastOomMemoryMb,
 		RemovedByLeaderAt: w.RemovedByLeaderAt,
 	}
 }

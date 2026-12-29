@@ -1775,7 +1775,11 @@ func (s *Service) resolveLocked(ctx context.Context, waitID uuid.UUID, asked tim
 		if reached {
 			s.log().Info("a wait matched on its lookup", "wait", w.ID, "label", w.Label, "kind", kind, "ref", ref,
 				"state", deref(w.SubjectState))
-			turn := lookedUpTurn(w, kind, in)
+			detail := ""
+			if kind == apigen.WaitSubjectKindReleaseRequest.String() {
+				detail = read.Detail
+			}
+			turn := lookedUpTurn(w, kind, in, detail)
 			if err := accountLookup(ctx, q, w, met, broke); err != nil {
 				return err
 			}

@@ -63,9 +63,9 @@ select pg_advisory_xact_lock(hashtextextended('standing-reconcile:' || current_s
 
 -- name: InsertStandingClaim :one
 insert into standing_agent_claim (
-  id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at
+  id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, entity_status
 ) values (
-  @id, @agent_id, @entity_id, @qualified_id, @archetype, @title, @claimed_by, @claimed_at
+  @id, @agent_id, @entity_id, @qualified_id, @archetype, @title, @claimed_by, @claimed_at, sqlc.narg(entity_status)::text
 )
 returning *;
 
@@ -150,8 +150,24 @@ where agent_id = @agent_id
 update standing_agent_claim set
   released_at = @released_at,
   released_by = @released_by,
-  released_on = @released_on
+  released_on = @released_on,
+  entity_status = coalesce(@released_on, entity_status)
 where id = @id;
+
+-- name: UpdateStandingClaimStatus :execrows
+update standing_agent_claim set
+  entity_status = sqlc.narg(entity_status)::text
+where id = @id;
+
+-- name: HasAnyStandingClaimByAgent :one
+select exists (select 1 from standing_agent_claim where agent_id = @agent_id);
+
+-- name: CountOpenWorkItemsByAgent :one
+select count(*) from standing_agent_claim
+where agent_id = @agent_id
+  and released_at is null
+  and upper(trim(archetype)) in ('EPIC', 'TICKET')
+  and upper(trim(coalesce(entity_status, ''))) not in ('VERIFIED', 'DONE', 'DROPPED', 'RESOLVED', 'OBSOLETE');
 
 -- name: ClearStandingClaimReleasedOn :execrows
 update standing_agent_claim set
