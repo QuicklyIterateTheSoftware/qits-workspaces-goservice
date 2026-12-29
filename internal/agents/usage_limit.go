@@ -214,8 +214,44 @@ func (s *Service) lateLimit(ctx context.Context, a store.AgentWorktree) error {
 	})
 	if err == nil && began {
 		s.limitReached(ctx, a)
+		s.tellLimit(ctx, a)
 	}
 	return err
+}
+
+// toldLimit is the stop that a daemon was told, and on which connection.
+type toldLimit struct{ since, connected time.Time }
+
+// tellLimit tells the agent's daemon, once on each connection, of a wait that this service found out: the daemon types by
+// itself what it holds. An older daemon drops the frame, and types that as before.
+func (s *Service) tellLimit(ctx context.Context, a store.AgentWorktree) {
+	if s.TellDaemon == nil || a.UsageLimitCommand != nil || a.WorkspaceID == nil || !s.daemonLive(*a.WorkspaceID) {
+		return
+	}
+	e, ok := s.activity.entryOf(a)
+	if !ok {
+		return // its daemon has not said yet which harness runs
+	}
+	now := toldLimit{*a.UsageLimitSince, s.daemonSeen(*a.WorkspaceID).connectedAt}
+	s.mu.Lock()
+	told := s.limitTold[a.ID]
+	s.mu.Unlock()
+	if told.since.Equal(now.since) && told.connected.Equal(now.connected) {
+		return
+	}
+	limit := daemonproto.UsageLimit{Since: a.UsageLimitSince.UnixMilli(), Window: a.UsageLimitWindow}
+	if a.UsageLimitUntil != nil {
+		limit.ResetsAt = ptr(a.UsageLimitUntil.UnixMilli())
+	}
+	call, cancel := context.WithTimeout(ctx, sessionNameWait)
+	defer cancel()
+	if err := s.TellDaemon(call, *a.WorkspaceID, daemonproto.AgentUsageLimit{CommandID: &e.command, UsageLimit: limit}); err != nil {
+		s.warn("quota", err) // the next pass tells it again
+		return
+	}
+	s.mu.Lock()
+	s.limitTold[a.ID] = now
+	s.mu.Unlock()
 }
 
 // wakeFromQuota starts the agents again whose usage limit has reset and that did not go on by themselves. Before that
@@ -227,10 +263,12 @@ func (s *Service) wakeFromQuota(ctx context.Context) {
 		return
 	}
 	for _, a := range placed {
-		switch {
-		case !waitsForQuota(a):
+		if !waitsForQuota(a) {
 			s.warn("quota", s.lateLimit(ctx, a))
-		case wokenAfterReset(a):
+			continue
+		}
+		s.tellLimit(ctx, a)
+		if wokenAfterReset(a) {
 			s.warn("quota", s.wake(ctx, a))
 		}
 	}
