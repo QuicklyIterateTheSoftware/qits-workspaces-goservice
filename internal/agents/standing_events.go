@@ -432,9 +432,6 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 			if opened {
 				gained = append(gained, agent.ID)
 			}
-			if err := s.goalDue(ctx, agent); err != nil {
-				failed = append(failed, err)
-			}
 			if notifyText != "" {
 				if _, err := s.queueStandingTurn(ctx, agent.ID, eventID, notifyText); err != nil {
 					failed = append(failed, err)
@@ -680,10 +677,6 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			}
 		}
 
-		if err := s.goalsDueOn(ctx, item); err != nil {
-			return err
-		}
-
 		// Collect NEED turns for holders of roots needing this item.
 		held, order, err := s.heldNeeding(ctx, item, ent.NeededBy, ent.NeededByQualifiedIDs)
 		if err != nil {
@@ -694,9 +687,6 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 			agent, found, err := s.getAgent(ctx, agentID)
 			if err != nil || !found || !hearsOf(agent, item) {
 				continue
-			}
-			if err := s.goalDue(ctx, agent); err != nil { // its need may be met now
-				return err
 			}
 			if ent.ChangedBy != nil && agent.CommissionedTokenSubject != nil && *ent.ChangedBy == *agent.CommissionedTokenSubject {
 				continue
@@ -822,9 +812,6 @@ func (s *Service) OnStandingEntityBlockChanged(ctx context.Context, eventID stri
 	}
 	direct, err := s.openClaimsOn(ctx, item)
 	if err != nil {
-		return err
-	}
-	if err := s.goalsDueOn(ctx, item); err != nil {
 		return err
 	}
 	holders := map[uuid.UUID]bool{}
