@@ -27,9 +27,10 @@ import (
 
 // What a daemon answers of a message with an id.
 const (
-	messageHeld  = "HELD"
-	messageTyped = "TYPED"
-	messageTaken = "TAKEN"
+	messageHeld        = "HELD"
+	messageHeldWorking = "WORKING"
+	messageTyped       = "TYPED"
+	messageTaken       = "TAKEN"
 )
 
 const (
@@ -41,6 +42,8 @@ const (
 	repeatAfter = time.Minute
 	// ... and never more often than this in all.
 	maxTries = 3
+	// workingUnheardAfter bounds how long a daemon's HELD WORKING suppresses MESSAGE_UNHEARD (qits-5876).
+	workingUnheardAfter = 30 * time.Minute
 
 	hookPrompt        = "UserPromptSubmit"
 	hookPreInvocation = "PreInvocation"
@@ -477,6 +480,7 @@ func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uui
 	s.mu.Lock()
 	delete(s.pendingSince, a.ID)
 	delete(s.told, a.ID)
+	delete(s.workingEnded, a.ID)
 	delete(s.labelled, a.ID)
 	s.mu.Unlock()
 	if a.AttentionCode != nil {
@@ -484,12 +488,22 @@ func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uui
 	}
 }
 
+// workingEnd is when a daemon stopped answering HELD WORKING for message.
+type workingEnd struct {
+	message uuid.UUID
+	at      time.Time
+}
+
 // noteTold logs what a daemon says of a message, once per change.
 func (s *Service) noteTold(a store.AgentWorktree, state, reason string) {
 	now := strings.TrimSpace(state + " " + reason)
+	at := s.now()
 	s.mu.Lock()
 	before := s.told[a.ID]
 	s.told[a.ID] = now
+	if before == messageHeld+" "+messageHeldWorking && now != before && a.SaidID != nil {
+		s.workingEnded[a.ID] = workingEnd{message: *a.SaidID, at: at}
+	}
 	s.mu.Unlock()
 	if before != now && state != messageTaken {
 		s.log().Info("an agent's message is not taken yet", "agent", a.ID, "message", *a.SaidID, "state", state, "reason", reason)
@@ -682,19 +696,40 @@ func (s *Service) unheard(a store.AgentWorktree, now time.Time) *attention {
 	}
 	known := deref(a.AttentionCode) == apigen.AttentionCodeMessageUnheard.String() && sameTime(micros(a.SaidFirstAt), a.AttentionSince)
 	if !known {
-		since := *a.SaidFirstAt
-		if a.WaitingSince != nil && a.WaitingSince.After(since) {
-			since = *a.WaitingSince
+		baseSince := *a.SaidFirstAt
+		if a.WaitingSince != nil && a.WaitingSince.After(baseSince) {
+			baseSince = *a.WaitingSince
 		}
 		// The time it worked never counts, also when the row does not show the end of its turn yet (qits-5071).
-		if f := s.activity.freeAt(a); f.After(since) {
-			since = f
+		if f := s.activity.freeAt(a); f.After(baseSince) {
+			baseSince = f
 		}
-		if c := s.daemonSeen(*a.WorkspaceID).connectedAt; c.After(since) {
-			since = c
+		if c := s.daemonSeen(*a.WorkspaceID).connectedAt; c.After(baseSince) {
+			baseSince = c
 		}
-		if !s.isStarted(a.ID) || !s.daemonLive(*a.WorkspaceID) || since.Add(after).After(now) {
+		if !s.isStarted(a.ID) || !s.daemonLive(*a.WorkspaceID) {
 			return nil
+		}
+		workingCap := max(after, workingUnheardAfter)
+		if deref(a.SaidHeldReason) == messageHeldWorking {
+			if baseSince.Add(workingCap).After(now) {
+				return nil
+			}
+		} else {
+			since := baseSince
+			s.mu.Lock()
+			w := s.workingEnded[a.ID]
+			s.mu.Unlock()
+			if w.message == *a.SaidID && w.at.After(since) {
+				if limit := baseSince.Add(workingCap); w.at.After(limit) {
+					since = limit
+				} else {
+					since = w.at
+				}
+			}
+			if since.Add(after).After(now) {
+				return nil
+			}
 		}
 	}
 	reason := "The platform's message of " + hhmm(*a.SaidFirstAt) + " was "
