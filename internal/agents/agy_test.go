@@ -45,8 +45,17 @@ func TestAResumedAntigravityWorkerGetsATurn(t *testing.T) {
 		t.Run(harness.String(), func(t *testing.T) {
 			e := newWorkers(t)
 			id, slot := e.startedAs(harness)
-			if got := e.daemon.starts()[0].body["instruction"]; got != "go" {
-				t.Fatalf("first told %v", got)
+			got, _ := e.daemon.starts()[0].body["instruction"].(string)
+			if harness == apigen.AgentHarnessClaude {
+				if got != "go" {
+					t.Fatalf("first told %q", got)
+				}
+			} else if !strings.HasPrefix(got, "go\n\n") ||
+				!strings.Contains(got, "/claude-home/.claude/projects/-workspace-base-qits/memory") ||
+				!strings.Contains(got, "MEMORY.md") ||
+				!strings.Contains(got, "summarised") ||
+				!strings.Contains(got, "qits help guide") {
+				t.Fatalf("first told %q", got)
 			}
 			e.turnOver(id)
 			e.pass()
@@ -162,8 +171,84 @@ func TestTheOldHarnesssWordSaidAgainDoesNotHideThePresentOnes(t *testing.T) {
 
 // Only the daemon sees that a session's files are gone; it then begins a new one with the same text.
 func TestTheResumeTextFitsANewSession(t *testing.T) {
-	if s := agents.AgyResumeText; strings.Contains(s, "this is the same session") || !strings.Contains(s, "this is a new session") {
+	if s := agents.AgyResumeText; strings.Contains(s, "this is the same session") ||
+		!strings.Contains(s, "this is a new session") ||
+		!strings.Contains(s, "qits help guide") ||
+		!strings.Contains(s, "MEMORY.md") {
 		t.Fatal(s)
+	}
+}
+
+// A worker created with no prompt falls back to the standing initial prompt; on Antigravity it still gets the notes hint (qits-5912).
+func TestAnEmptyPromptWorkerGetsTheNotesHintOnlyOnAntigravity(t *testing.T) {
+	for _, harness := range []apigen.AgentHarness{apigen.AgentHarnessAgy, apigen.AgentHarnessClaude} {
+		t.Run(harness.String(), func(t *testing.T) {
+			e := newWorkers(t)
+			w := e.newWorker("")
+			e.setAgent(w.ID, func(a *store.AgentWorktree) { a.Harness = harness.String() })
+			slot := *e.row(w.ID).WorkspaceID
+			e.up(slot)
+			e.pass()
+			e.pass()
+			starts := e.daemon.starts()
+			if len(starts) != 1 {
+				t.Fatalf("%d starts", len(starts))
+			}
+			got, _ := starts[0].body["instruction"].(string)
+			if harness == apigen.AgentHarnessClaude {
+				if got != agents.DefaultStandingInitialPrompt {
+					t.Fatalf("claude told %q", got)
+				}
+				return
+			}
+			if !strings.HasPrefix(got, agents.DefaultStandingInitialPrompt+"\n\n") ||
+				!strings.Contains(got, "/claude-home/.claude/projects/-workspace-base-qits/memory") ||
+				!strings.Contains(got, "MEMORY.md") ||
+				!strings.Contains(got, "summarised") {
+				t.Fatalf("agy told %q", got)
+			}
+		})
+	}
+}
+
+// Retrying a failed Antigravity worker start must not duplicate the shared notes hint (qits-5912).
+func TestARetriedAntigravityWorkerStartDoesNotDuplicateTheNotesHint(t *testing.T) {
+	e := newWorkers(t)
+	accepted := false
+	e.svc.AgyTermsAccepted = func(context.Context) bool { return accepted }
+	e.daemon.on(func(c call) (*daemonhost.Answer, error) {
+		if c.method != "POST" || c.path != daemonhost.AgentWorktrees || c.body["agyTermsAccepted"] == true {
+			return nil, nil
+		}
+		return &daemonhost.Answer{Status: 409, Body: []byte(`{"message":"Antigravity asks for its terms"}`)}, nil
+	})
+	id := e.newWorker("go").ID
+	e.setAgent(id, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
+	slot := *e.row(id).WorkspaceID
+	e.up(slot)
+	e.pass()
+	e.pass()
+	accepted = true
+	e.later(time.Minute)
+	e.pass()
+	starts := e.daemon.starts()
+	if len(starts) < 2 {
+		t.Fatalf("%d starts", len(starts))
+	}
+	first, _ := starts[0].body["instruction"].(string)
+	for i, s := range starts {
+		got, _ := s.body["instruction"].(string)
+		if got != first {
+			t.Fatalf("start %d instruction changed:\nfirst: %q\ngot:   %q", i, first, got)
+		}
+	}
+	if !strings.HasPrefix(first, "go\n\n") ||
+		strings.Count(first, "/claude-home/.claude/projects/-workspace-base-qits/memory") != 1 ||
+		strings.Count(first, "Shared notes:") != 1 {
+		t.Fatalf("unexpected retried instruction: %q", first)
+	}
+	if got := e.worker(id).StartRefusal; got != nil {
+		t.Fatalf("still refused: %s", *got)
 	}
 }
 

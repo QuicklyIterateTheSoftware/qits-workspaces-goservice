@@ -407,6 +407,9 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction, messageID = message.SaidText, ptr(message.SaidID.String())
 		}
 	}
+	if withTurn && agyWithoutPerson(fresh) && nonBlank(fresh.SessionID) == nil && isStanding(fresh) && instruction != nil {
+		instruction = ptr(*instruction + "\n\n" + agyNotesHint(fresh))
+	}
 	req := StartRequest{AgentID: fresh.ID.String(), Standing: isStanding(fresh) || isProject(fresh), Adhoc: isAdhoc(fresh), WorkID: workID, EntityID: entityID,
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, NewSession: anew, Instruction: instruction, InstructionID: messageID, SessionName: name,
