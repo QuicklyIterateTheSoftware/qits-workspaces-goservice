@@ -172,8 +172,12 @@ erDiagram
     timestamptz readable_id_unknown_at
     timestamptz removal_asked_at
     text removal_asked_by
+    timestamptz removal_claimed_at
+    timestamptz removal_heard_at
+    timestamptz removal_idle_at
     text removal_kept_because
     text removal_prompt
+    timestamptz removal_seen_at
     timestamptz removed_at
     varchar repository_id "length 255"
     text repository_name
