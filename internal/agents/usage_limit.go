@@ -43,8 +43,11 @@ func waitsForQuota(a store.AgentWorktree) bool {
 	return a.UsageLimitSince != nil && a.State != apigen.AgentStateRemoved.String() && a.RunState == apigen.AgentRunStateRunning.String()
 }
 
-// wokenAfterReset: nobody is at the agent's terminal, so the platform starts it again.
-func wokenAfterReset(a store.AgentWorktree) bool { return !isAdhoc(a) && !isProject(a) }
+// wokenAfterReset: nobody is at the agent's terminal, so the platform starts it again. A project's agent on Claude Code
+// goes on by itself; Antigravity does not.
+func wokenAfterReset(a store.AgentWorktree) bool {
+	return !isAdhoc(a) && (!isProject(a) || agyWithoutPerson(a))
+}
 
 // restsAfterError: the agent's last turn ended just now with an error, and it is not known yet whether that was a limit.
 func (s *Service) restsAfterError(a store.AgentWorktree) bool {

@@ -84,7 +84,7 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 			said, background, awaiting = apigen.AgentActivityStateIdle.String(), false, ptr(true)
 		}
 		of := cut(agentID, 64)
-		if s.saidOfEnded(agentID, nonBlank(m.SessionID)) {
+		if s.saidOfEnded(agentID, nonBlank(m.SessionID), command) {
 			of = "" // likewise
 		}
 		flipped = s.activity.record(rowID, cut(command, 200), of, said, daemonproto.V(m.HookEvent), background, awaiting, dialogSinceOf(m), m.At,
@@ -200,7 +200,7 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		prevSession, nextSession = "", ""
 		a, found, err := lockAgent(ctx, q, id)
 		if err != nil || !found || a.State == apigen.AgentStateRemoved.String() || a.WorkspaceID == nil || *a.WorkspaceID != rowID ||
-			isEnded(a, sessionID) { // a late frame of the session that was ended (new_session.go)
+			isEnded(a, sessionID) || s.isEndedCommand(id, commandID) { // a late frame of the session that was ended (new_session.go)
 			return err
 		}
 		known = true

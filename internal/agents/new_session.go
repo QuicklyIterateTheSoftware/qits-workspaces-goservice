@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,10 +33,24 @@ const (
 	endSessionPatience = 3 * time.Hour
 )
 
-// EndSession asks to end a session of a project agent, asked for first at AskedAt.
+// EndSession asks to end a session of a project agent, asked for first at AskedAt. With Force it ends at once, and
+// SessionID may be left out (forcedEndWaitsFor).
 type EndSession struct {
 	SessionID string
 	AskedAt   time.Time
+	Force     bool
+}
+
+// askedAt is AskedAt as the database keeps it.
+func (e *EndSession) askedAt() time.Time { return e.AskedAt.Truncate(time.Microsecond) }
+
+// ends: the request is about this session, which an agent that is new here would resume.
+func (e *EndSession) ends(session string) bool {
+	if e == nil {
+		return false
+	}
+	named := strings.TrimSpace(e.SessionID)
+	return named == session || (e.Force && named == "")
 }
 
 // noWait is the zero EndSessionWait: nothing stands in the way.
@@ -58,9 +73,12 @@ func startsAnew(a store.AgentWorktree) bool {
 	return nonBlank(a.EndedSessionID) != nil && (nonBlank(a.SessionID) == nil || isEnded(a, a.SessionID))
 }
 
-// asksToEnd: the row's request is about the session it has.
+// asksToEnd: the row's request is about the session it has. A forced one that names none is about any (AskEndSession).
 func asksToEnd(a store.AgentWorktree) bool {
-	return a.EndSessionID != nil && sameString(a.EndSessionID, a.SessionID)
+	if a.EndSessionID == nil {
+		return a.EndSessionAskedAt != nil && a.EndSessionForce
+	}
+	return sameString(a.EndSessionID, a.SessionID)
 }
 
 // endSessions ends the sessions that shall end and can.
@@ -73,16 +91,44 @@ func (s *Service) endSessions(ctx context.Context) {
 	for _, a := range asked {
 		if !asksToEnd(a) {
 			// It has another session by now, such as after a /clear.
-			_, err := s.q.AskEndSession(ctx, store.AskEndSessionParams{ID: a.ID, SessionID: nil, AskedAt: nil})
+			_, err := s.q.WithdrawEndSession(ctx, store.WithdrawEndSessionParams{ID: a.ID, AskedAt: *a.EndSessionAskedAt})
 			s.warn("end sessions", err)
 			continue
 		}
-		if why := s.sessionEndWaitsFor(a); why != noWait {
+		w, err := s.forcedIn(ctx, a)
+		if err != nil {
+			s.warn("end sessions", err)
+			continue
+		}
+		if why := s.sessionEndWaitsFor(a, w); why != noWait {
 			s.noteSessionEnd(a, why, false)
 			continue
 		}
-		s.warn("end sessions", s.endSession(ctx, a.ID, *a.EndSessionID))
+		s.warn("end sessions", s.endSession(ctx, a, w))
 	}
+}
+
+// forcedIn is the ACTIVE workspace of an agent whose session is ended by force, nil when there is none.
+func (s *Service) forcedIn(ctx context.Context, a store.AgentWorktree) (*store.Workspace, error) {
+	if !a.EndSessionForce || a.WorkspaceID == nil {
+		return nil, nil
+	}
+	return s.activeWorkspace(ctx, *a.WorkspaceID)
+}
+
+// forcedEndWaitsFor is what a forced end waits for (qits-5859): only that the daemon can stop the harness. Where none
+// can run, since the agent or its container is stopped, there is nothing to stop. No start of this process is under
+// way, as a pass does both; one of another process is found by endedSessionGone.
+func (s *Service) forcedEndWaitsFor(a store.AgentWorktree, w *store.Workspace) apigen.EndSessionWait {
+	switch {
+	case a.RunState != apigen.AgentRunStateRunning.String() || w == nil:
+		return noWait
+	case s.replaceBegun(w.ID):
+		return apigen.EndSessionWaitStarting
+	case !s.daemonLive(w.ID) && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String():
+		return apigen.EndSessionWaitDaemonUnreachable
+	}
+	return noWait
 }
 
 // restWaitsFor is what this service knows of an agent that is not at rest, noWait when it is. More than for a
@@ -119,8 +165,11 @@ func (s *Service) restWaitsFor(a store.AgentWorktree, message bool) apigen.EndSe
 func quietSince(a store.AgentWorktree) *time.Time { return cmp.Or(a.WaitingSince, a.LastActivityAt) }
 
 // sessionEndWaitsFor is what this service knows that stands in the way of ending the agent's session. ENDED is no
-// reason to wait: no harness runs, and the daemon makes sure of it.
-func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
+// reason to wait: no harness runs, and the daemon makes sure of it. w is forcedIn.
+func (s *Service) sessionEndWaitsFor(a store.AgentWorktree, w *store.Workspace) apigen.EndSessionWait {
+	if a.EndSessionForce {
+		return s.forcedEndWaitsFor(a, w)
+	}
 	if why := s.restWaitsFor(a, a.PendingText != nil); why != noWait {
 		return why
 	}
@@ -135,17 +184,18 @@ func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWai
 	return noWait
 }
 
-// endSession ends the agent's session if it still can be when its row is locked.
-func (s *Service) endSession(ctx context.Context, id uuid.UUID, session string) error {
+// endSession ends the session of the agent, read as before, if it still can be when its row is locked. w is forcedIn.
+func (s *Service) endSession(ctx context.Context, before store.AgentWorktree, w *store.Workspace) error {
 	var a store.AgentWorktree
-	ready := false
+	id, ready := before.ID, false
 	defer s.sessionChanges(id, false)
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, id)
-		if err != nil || !found || row.State != apigen.AgentStateActive.String() || !asksToEnd(row) || *row.EndSessionID != session {
-			return err
+		if err != nil || !found || row.State != apigen.AgentStateActive.String() || !asksToEnd(row) ||
+			!sameString(row.SessionID, before.SessionID) || row.EndSessionForce != before.EndSessionForce || !sameInt(row.WorkspaceID, before.WorkspaceID) {
+			return err // a later pass sees what it is now
 		}
-		if why := s.sessionEndWaitsFor(row); why != noWait {
+		if why := s.sessionEndWaitsFor(row, w); why != noWait {
 			s.noteSessionEnd(row, why, false)
 			return nil
 		}
@@ -157,6 +207,16 @@ func (s *Service) endSession(ctx context.Context, id uuid.UUID, session string) 
 	}); err != nil || !ready {
 		return err
 	}
+	session := deref(a.SessionID)
+	if a.EndSessionForce {
+		if a.RunState == apigen.AgentRunStateRunning.String() && w != nil && s.daemonLive(w.ID) {
+			if o := s.yieldOn(ctx, w.ID, id); o != outcomeOK && o != outcomeUnknownAgent {
+				s.noteSessionEnd(a, apigen.EndSessionWaitDaemonUnreachable, true)
+				return nil
+			}
+		}
+		return s.sessionEnded(context.WithoutCancel(ctx), a)
+	}
 	switch why, unknown := s.yieldIdleOn(ctx, *a.WorkspaceID, id, session); {
 	case unknown:
 		// The daemon has not started it, so it is started again on its session, and ended later.
@@ -167,17 +227,18 @@ func (s *Service) endSession(ctx context.Context, id uuid.UUID, session string) 
 		s.noteSessionEnd(a, why, true)
 		return nil
 	}
-	return s.sessionEnded(context.WithoutCancel(ctx), a, session)
+	return s.sessionEnded(context.WithoutCancel(ctx), a)
 }
 
 // sessionEnded writes that the harness of a's session was stopped. A request that was withdrawn meanwhile leaves the
 // agent its session. A row that names another start than a does was started again by another process: nothing is
 // written, and the request stands.
-func (s *Service) sessionEnded(ctx context.Context, a store.AgentWorktree, session string) error {
-	ended, stopped := false, false
+func (s *Service) sessionEnded(ctx context.Context, a store.AgentWorktree) error {
+	session, harness := deref(a.SessionID), a.Harness
+	ended, stopped, nameless := false, false, a.EndSessionForce && nonBlank(a.SessionID) == nil
 	err := s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
-		if err != nil || !found || row.State != apigen.AgentStateActive.String() || deref(row.SessionID) != session ||
+		if err != nil || !found || row.State != apigen.AgentStateActive.String() || (deref(row.SessionID) != session && !nameless) ||
 			(row.StartedAt != nil && (!sameTime(row.StartedAt, a.StartedAt) || !sameString(row.CommandID, a.CommandID))) {
 			return err
 		}
@@ -187,6 +248,12 @@ func (s *Service) sessionEnded(ctx context.Context, a store.AgentWorktree, sessi
 			return update(ctx, q, row)
 		}
 		ended = true
+		session, harness = deref(row.SessionID), deref(cmp.Or(row.NextHarness, &row.Harness)) // it may have named one meanwhile
+		if nameless && a.CommandID != nil {
+			s.mu.Lock()
+			s.endedCommands[a.ID] = *a.CommandID // before the row is free: a late frame waits for it
+			s.mu.Unlock()
+		}
 		_, err = q.EndSession(ctx, store.EndSessionParams{ID: a.ID, SessionID: session})
 		return err
 	})
@@ -199,10 +266,19 @@ func (s *Service) sessionEnded(ctx context.Context, a store.AgentWorktree, sessi
 	delete(s.sessionEndHeld, a.ID)
 	if ended {
 		s.endedSessions[a.ID] = session
+		delete(s.lastRefusal, a.ID) // the row's is gone, and the new harness may be refused for the same
+		delete(s.agyAlarms, a.ID)
 	}
 	s.mu.Unlock()
 	if ended {
-		s.audit(a, "gets a new conversation, and its session "+session+" is ended", projectWantedBy, a.RunState, a.RunState)
+		how := ""
+		if a.EndSessionForce {
+			how = " at once, whatever it did"
+		}
+		if harness != a.Harness {
+			how += ", on " + harness + " in place of " + a.Harness
+		}
+		s.audit(a, "gets a new conversation"+how+", and its session "+cmp.Or(session, "without a name")+" is ended", projectWantedBy, a.RunState, a.RunState)
 	}
 	s.changed(a.Repository().Key(), a.WorkspaceID, TopicAgents)
 	return nil
@@ -243,12 +319,19 @@ func (s *Service) yieldIdleOn(ctx context.Context, rowID int64, id uuid.UUID, se
 func (s *Service) endedSessionGone(ctx context.Context, a store.AgentWorktree, rowID int64) bool {
 	why, unknown := s.yieldIdleOn(ctx, rowID, a.ID, *a.EndedSessionID)
 	switch {
+	case why == apigen.EndSessionWaitStarting && a.Harness == apigen.AgentHarnessAgy.String():
+		// The new one, which names its session only with its first turn. If it is the ended one after all, the start
+		// answers with that session.
+		return true
 	case unknown || why == noWait || why == apigen.EndSessionWaitOtherSession: // the new one may run: the start attaches to it
 		return true
 	case why == apigen.EndSessionWaitDaemonTooOld && a.StartedWorkspaceID == nil:
 		return true // a new agent, of which no daemon remembers a session
 	case why == apigen.EndSessionWaitWorking || why == apigen.EndSessionWaitBackgroundWork || why == apigen.EndSessionWaitDialog ||
 		why == apigen.EndSessionWaitDraft || why == apigen.EndSessionWaitDaemonTooOld:
+		if a.EndSessionForce && a.EndSessionAskedAt == nil { // it was cut off, and so it is here
+			return s.yieldOn(ctx, rowID, a.ID) == outcomeOK
+		}
 		s.recordRefusal(ctx, rowID, a, "The agent begins a new conversation once its ended one, which runs again, can be stopped: "+why.String()+".")
 	}
 	return false
@@ -256,7 +339,7 @@ func (s *Service) endedSessionGone(ctx context.Context, a store.AgentWorktree, r
 
 // noteSessionEnd keeps why the session was not ended, and logs it once for each new reason.
 func (s *Service) noteSessionEnd(a store.AgentWorktree, why apigen.EndSessionWait, daemon bool) {
-	held := heldSessionEnd{session: *a.EndSessionID, why: why, daemon: daemon}
+	held := heldSessionEnd{session: deref(a.EndSessionID), why: why, daemon: daemon}
 	s.mu.Lock()
 	before := s.sessionEndHeld[a.ID]
 	s.sessionEndHeld[a.ID] = held
@@ -267,18 +350,20 @@ func (s *Service) noteSessionEnd(a store.AgentWorktree, why apigen.EndSessionWai
 }
 
 // endSessionWaitsFor is what the view says: nil when nothing is asked for, or it is done.
-func (s *Service) endSessionWaitsFor(a store.AgentWorktree) *apigen.EndSessionWait {
+func (s *Service) endSessionWaitsFor(ctx context.Context, a store.AgentWorktree) *apigen.EndSessionWait {
 	if !asksToEnd(a) {
 		return nil
 	}
-	why := s.sessionEndWaitsFor(a)
+	w, err := s.forcedIn(ctx, a)
+	s.warn("end sessions", err)
+	why := s.sessionEndWaitsFor(a, w)
 	if why == noWait {
 		// What only the daemon sees, as it said last. Without that the change is about to begin, or under way.
 		s.mu.Lock()
 		held := s.sessionEndHeld[a.ID]
 		s.mu.Unlock()
 		why = apigen.EndSessionWaitStarting
-		if held.session == *a.EndSessionID && held.daemon {
+		if held.session == deref(a.EndSessionID) && held.daemon {
 			why = held.why
 		}
 	}
@@ -302,10 +387,24 @@ func (s *Service) isChangingSession(id uuid.UUID) bool {
 	return s.changingSession[id]
 }
 
+// isEndedCommand: this process ended the harness before it had named its session.
+func (s *Service) isEndedCommand(id uuid.UUID, command string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ended, ok := s.endedCommands[id]
+	return ok && ended == command
+}
+
 // saidOfEnded: the frame is a late one of a session that this process ended.
-func (s *Service) saidOfEnded(agentID string, session *string) bool {
+func (s *Service) saidOfEnded(agentID string, session *string, command string) bool {
 	id, err := uuid.Parse(agentID)
-	if err != nil || session == nil {
+	if err != nil {
+		return false
+	}
+	if s.isEndedCommand(id, command) {
+		return true
+	}
+	if session == nil {
 		return false
 	}
 	s.mu.Lock()
