@@ -38,7 +38,7 @@ const cutOffTurn = "(your workspace was updated while you were working: go on; w
 // force, while an agent is mid-turn; with force that turn is cut off and the
 // agent is told to go on (qits-5151). One that finds the last lease still ending answers
 // lifecycle.CodeStillStopping, and asked again, goes on where it stopped.
-func (s *Service) ReplaceAdhoc(ctx context.Context, leader, ref string, force bool, by string) (AdhocAgent, error) {
+func (s *Service) ReplaceAdhoc(ctx context.Context, leader AdhocCaller, ref string, force bool, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
 	// No pass drives the workspace's agents halfway through.

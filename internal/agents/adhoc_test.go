@@ -46,7 +46,7 @@ func adhocProject(s *agents.Service) {
 
 func (e *env) adhoc(name string, change ...func(*agents.AdhocRequest)) agents.AdhocAgent {
 	e.t.Helper()
-	r := agents.AdhocRequest{Leader: alice, By: "alice", ProjectID: "qits", Name: name}
+	r := agents.AdhocRequest{Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits", Name: name}
 	for _, c := range change {
 		c(&r)
 	}
@@ -83,7 +83,7 @@ func (e *env) runningAdhoc(name string, change ...func(*agents.AdhocRequest)) ag
 
 func (e *env) adhocOf(id string) agents.AdhocAgent {
 	e.t.Helper()
-	a, err := e.svc.AdhocAgent(context.Background(), alice, id)
+	a, err := e.svc.AdhocAgent(context.Background(), agents.AdhocPerson(alice), id)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestAnAdhocNameIsUniqueInItsProject(t *testing.T) {
 	e.projects.mu.Unlock()
 	e.adhoc("fox")
 	create := func(name string) error {
-		_, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Leader: bob, ProjectID: projectID, Name: name})
+		_, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Caller: agents.AdhocPerson(bob), ProjectID: projectID, Name: name})
 		return err
 	}
 	for _, name := range []string{"fox", "fox-red", "keeper", "desk"} {
@@ -188,7 +188,7 @@ func TestAnAdhocNameIsUniqueInItsProject(t *testing.T) {
 		t.Fatalf("%d slots, %v", len(slots), err)
 	}
 	// The name is free again once its agent is removed.
-	if _, err := e.svc.RemoveAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
+	if _, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := create("fox"); err != nil {
@@ -258,7 +258,7 @@ func TestACreateThatCannotBeDone(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
 	create := func(change func(r *agents.AdhocRequest)) error {
-		r := agents.AdhocRequest{Leader: alice, ProjectID: "qits", Name: "fox"}
+		r := agents.AdhocRequest{Caller: agents.AdhocPerson(alice), ProjectID: "qits", Name: "fox"}
 		change(&r)
 		_, err := e.svc.CreateAdhoc(ctx, r)
 		return err
@@ -298,25 +298,25 @@ func TestSeveralAgentsShareAnAdhocWorkspace(t *testing.T) {
 		t.Fatal("one token for two agents")
 	}
 	// Another person's workspace is not theirs to use.
-	_, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Leader: bob, ProjectID: "qits", Name: "newt", Workspace: one.Workspace.WorkspaceID})
+	_, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Caller: agents.AdhocPerson(bob), ProjectID: "qits", Name: "newt", Workspace: one.Workspace.WorkspaceID})
 	if r := refusal(t, err, 403); r.Code != agents.CodeAdhocNotLeader {
 		t.Fatalf("%+v", r)
 	}
 	// Nor is a workspace on a node.
 	slot := e.slot(apigen.WorkspaceRuntimeStatusRunning.String())
-	_, err = e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Leader: alice, ProjectID: "qits", Name: "newt", Workspace: fmt.Sprint(slot)})
+	_, err = e.svc.CreateAdhoc(ctx, agents.AdhocRequest{Caller: agents.AdhocPerson(alice), ProjectID: "qits", Name: "newt", Workspace: fmt.Sprint(slot)})
 	refusal(t, err, 404)
 
 	// The workspace stops with the last one that runs.
 	for i, name := range []string{"fox", "owl"} {
-		if a, err := e.svc.StopAdhoc(ctx, alice, name, "", "alice"); err != nil || a.RunState.String() != apigen.AgentRunStateStopped.String() || a.CommandID != nil {
+		if a, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), name, "", "alice"); err != nil || a.RunState.String() != apigen.AgentRunStateStopped.String() || a.CommandID != nil {
 			t.Fatalf("stop %+v %v", a, err)
 		}
 		if len(e.life.adhocStops) != 0 {
 			t.Fatalf("the workspace stopped after %d of 3", i+1)
 		}
 	}
-	a, err := e.svc.StopAdhoc(ctx, alice, "crane", "", "alice")
+	a, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "crane", "", "alice")
 	if err != nil || a.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusStopped.String() || a.Workspace.LeaseID != nil {
 		t.Fatalf("stop %+v %v", a, err)
 	}
@@ -329,7 +329,7 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
 	a := e.runningAdhoc("fox")
-	if again, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil || again.CommandID == nil {
+	if again, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil || again.CommandID == nil {
 		t.Fatalf("a start of a running agent: %+v %v", again, err)
 	}
 	e.pass()
@@ -337,12 +337,12 @@ func TestAnAdhocAgentComesBackOnItsSession(t *testing.T) {
 		t.Fatalf("%d starts", n)
 	}
 	first := *a.Workspace.LeaseID
-	if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), a.AgentID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.daemon.setLive(a.Workspace.ID, false)
 	e.pass()
-	back, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice")
+	back, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice")
 	if err != nil || back.RunState.String() != apigen.AgentRunStateRunning.String() || back.Workspace.LeaseID == nil || *back.Workspace.LeaseID == first ||
 		back.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() || back.CommandID != nil {
 		t.Fatalf("back %+v %v", back, err)
@@ -363,7 +363,9 @@ func TestAStopIsForItsRun(t *testing.T) {
 	ctx := context.Background()
 	a := e.runningAdhoc("fox")
 	first := *e.adhocOf("fox").CommandID
-	stop := func(command string) error { return errOf(e.svc.StopAdhoc(ctx, alice, "fox", command, "alice")) }
+	stop := func(command string) error {
+		return errOf(e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "fox", command, "alice"))
+	}
 	goesOn := func(when string) {
 		t.Helper()
 		if r := refusal(t, stop(first), 409); r.Code != agents.CodeAdhocOtherRun {
@@ -380,7 +382,7 @@ func TestAStopIsForItsRun(t *testing.T) {
 	}
 	e.daemon.setLive(a.Workspace.ID, false)
 	e.pass()
-	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()
@@ -410,10 +412,13 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 	ctx := context.Background()
 	a := e.runningAdhoc("fox")
 	verbs := map[string]func(leader, ref string) error{
-		"get":    func(l, r string) error { _, err := e.svc.AdhocAgent(ctx, l, r); return err },
-		"start":  func(l, r string) error { _, err := e.svc.StartAdhoc(ctx, l, r, l); return err },
-		"stop":   func(l, r string) error { _, err := e.svc.StopAdhoc(ctx, l, r, "", l); return err },
-		"remove": func(l, r string) error { _, err := e.svc.RemoveAdhoc(ctx, l, r, true, l); return err },
+		"get":   func(l, r string) error { _, err := e.svc.AdhocAgent(ctx, agents.AdhocPerson(l), r); return err },
+		"start": func(l, r string) error { _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(l), r, l); return err },
+		"stop":  func(l, r string) error { _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(l), r, "", l); return err },
+		"remove": func(l, r string) error {
+			_, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(l), r, true, l)
+			return err
+		},
 	}
 	work, _ := e.placed("work-1", "do it")
 	for name, verb := range verbs {
@@ -426,10 +431,10 @@ func TestOnlyTheLeaderReachesAnAdhocAgent(t *testing.T) {
 		refusal(t, verb(alice, uuid.NewString()), 404)
 		refusal(t, verb(alice, work), 404)
 	}
-	if list, err := e.svc.AdhocAgents(ctx, bob); err != nil || len(list) != 0 {
+	if list, err := e.svc.AdhocAgents(ctx, agents.AdhocPerson(bob)); err != nil || len(list) != 0 {
 		t.Fatalf("bob's agents %v %v", list, err)
 	}
-	if list, err := e.svc.AdhocAgents(ctx, alice); err != nil || len(list) != 1 || list[0].AgentID != a.AgentID {
+	if list, err := e.svc.AdhocAgents(ctx, agents.AdhocPerson(alice)); err != nil || len(list) != 1 || list[0].AgentID != a.AgentID {
 		t.Fatalf("alice's agents %v %v", list, err)
 	}
 	// The agent API's verbs are not for it, whoever asks.
@@ -464,7 +469,7 @@ func TestTwoAgentsOfOneNameInTwoProjects(t *testing.T) {
 	e.projects.repos = []lifecycle.Repository{{ID: "other", Name: "ledger-ledger"}}
 	e.projects.mu.Unlock()
 	b := e.adhoc("fox", func(r *agents.AdhocRequest) { r.ProjectID = "ledger" })
-	_, err := e.svc.AdhocAgent(context.Background(), alice, "fox")
+	_, err := e.svc.AdhocAgent(context.Background(), agents.AdhocPerson(alice), "fox")
 	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocNameUnclear {
 		t.Fatalf("%+v", r)
 	}
@@ -472,7 +477,7 @@ func TestTwoAgentsOfOneNameInTwoProjects(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// A workspace holds the agents of one project.
-	_, err = e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Leader: alice, ProjectID: "ledger", Name: "owl", Workspace: a.Workspace.WorkspaceID})
+	_, err = e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Caller: agents.AdhocPerson(alice), ProjectID: "ledger", Name: "owl", Workspace: a.Workspace.WorkspaceID})
 	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocOtherRepo {
 		t.Fatalf("%+v", r)
 	}
@@ -494,11 +499,11 @@ func TestTheLastAdhocAgentAnswersForTheWorkspaceDespiteAForgottenOne(t *testing.
 		return answer(200, `{"clean":true,"dirty":[],"unpushed":[]}`), nil // it knows another agent
 	})
 	e.daemon.setLive(one.Workspace.ID, false)
-	if out, err := e.svc.RemoveAdhoc(ctx, alice, "fox", true, "alice"); err != nil || out.WorkspaceRemoved {
+	if out, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "fox", true, "alice"); err != nil || out.WorkspaceRemoved {
 		t.Fatalf("%+v %v", out, err)
 	}
 	e.daemon.setLive(one.Workspace.ID, true)
-	out, err := e.svc.RemoveAdhoc(ctx, alice, "owl", false, "alice")
+	out, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "owl", false, "alice")
 	if err == nil {
 		t.Fatalf("the work in the base clones is not looked for: %+v", out)
 	}
@@ -508,7 +513,7 @@ func TestTheLastAdhocAgentAnswersForTheWorkspaceDespiteAForgottenOne(t *testing.
 	if w := e.workspace(one.Workspace.ID); w.Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("%+v", w)
 	}
-	if out, err := e.svc.RemoveAdhoc(ctx, alice, "owl", true, "alice"); err != nil || !out.WorkspaceRemoved {
+	if out, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "owl", true, "alice"); err != nil || !out.WorkspaceRemoved {
 		t.Fatalf("by force: %+v %v", out, err)
 	}
 }
@@ -525,14 +530,14 @@ func TestARemovedAdhocAgent(t *testing.T) {
 		}
 		return nil, nil
 	})
-	_, err := e.svc.RemoveAdhoc(ctx, alice, "fox", false, "alice")
+	_, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeLeftoverWork || !strings.HasSuffix(r.Message, ". Remove with force to throw it away.") {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := e.svc.StopAdhoc(ctx, alice, "owl", "", "alice"); err != nil || len(e.payloads(agents.EventRemoved)) != 0 {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "owl", "", "alice"); err != nil || len(e.payloads(agents.EventRemoved)) != 0 {
 		t.Fatalf("a refusal or a stop would free the items: %v", err)
 	}
-	out, err := e.svc.RemoveAdhoc(ctx, alice, "fox", true, "alice")
+	out, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "fox", true, "alice")
 	if err != nil || out.WorkspaceRemoved || out.WorkspaceID != one.Workspace.WorkspaceID {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -541,11 +546,11 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	}
 	// A machine that is off cannot be asked, so it takes force.
 	e.daemon.setLive(one.Workspace.ID, false)
-	_, err = e.svc.RemoveAdhoc(ctx, alice, "owl", false, "alice")
+	_, err = e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "owl", false, "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeUnreachable || !strings.HasSuffix(r.Message, "; remove with force to remove the agent anyway.") {
 		t.Fatalf("%+v", r)
 	}
-	out, err = e.svc.RemoveAdhoc(ctx, alice, "owl", true, "alice")
+	out, err = e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), "owl", true, "alice")
 	if err != nil || !out.WorkspaceRemoved {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -637,14 +642,14 @@ func TestATurnThatWaitedIsSaidOnTheNextStart(t *testing.T) {
 	e := newAdhocEnv(t)
 	ctx := context.Background()
 	a := e.runningAdhoc("fox")
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Deliver(ctx, uuid.MustParse(a.AgentID), "the build is green", false, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()
-	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()
@@ -835,10 +840,10 @@ func TestAnAdhocAgentFollowsTheWorkAssignedToItsName(t *testing.T) {
 		}
 	}
 	// The next start names the only item assigned.
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()
@@ -986,11 +991,11 @@ func TestEveryTokenOfAnAdminAgentHasTheRole(t *testing.T) {
 			if e.mintedAdmin(a.AgentID) != admin {
 				t.Error("the start of the harness")
 			}
-			if _, err := e.svc.StopAdhoc(ctx, alice, a.AgentID, "", "alice"); err != nil {
+			if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), a.AgentID, "", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			lost()
-			back, err := e.svc.StartAdhoc(ctx, alice, a.AgentID, "alice")
+			back, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), a.AgentID, "alice")
 			if err != nil || back.Admin != admin || e.mintedAdmin(a.AgentID) != admin {
 				t.Errorf("the restore: %+v %v", back, err)
 			}
@@ -1030,7 +1035,7 @@ func TestAnAdhocAgentsProjectByEitherID(t *testing.T) {
 		}
 	}
 	create := func(ref string) error {
-		return errOf(e.svc.CreateAdhoc(t.Context(), agents.AdhocRequest{Leader: alice, ProjectID: ref, Name: "elk"}))
+		return errOf(e.svc.CreateAdhoc(t.Context(), agents.AdhocRequest{Caller: agents.AdhocPerson(alice), ProjectID: ref, Name: "elk"}))
 	}
 	for _, ref := range []string{"nowhere", uuid.NewString(), "ledger"} { // no project declares ledger here
 		refusal(t, create(ref), 404)
@@ -1070,7 +1075,7 @@ func TestARenewalStopsAnAdhocAgentAndItsNextStartHasTheNewToken(t *testing.T) {
 	if n := len(e.daemon.starts()); n != 1 {
 		t.Fatalf("%d starts: only its leader starts it", n)
 	}
-	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()

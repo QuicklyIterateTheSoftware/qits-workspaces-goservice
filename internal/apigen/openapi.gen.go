@@ -151,6 +151,10 @@ type AgentDto struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Who started this ad-hoc agent, as a record only: `agent:<id>` for an admin agent, else the
+	// person's qits-idp subject. Left out for any other agent, and for one from before this was
+	// written down.
+	StartedBy string `json:"startedBy,omitempty"`
 	// Why its workspace runs without the agent configuration: the agent has none of its
 	// configured prompts and MCP servers until the workspace is stopped and started again. Left
 	// out when the workspace has the configuration.
@@ -244,6 +248,10 @@ type AdhocAgentDto struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Who started this ad-hoc agent, as a record only: `agent:<id>` for an admin agent, else the
+	// person's qits-idp subject. Left out for any other agent, and for one from before this was
+	// written down.
+	StartedBy string `json:"startedBy,omitempty"`
 	// Why its workspace runs without the agent configuration: the agent has none of its
 	// configured prompts and MCP servers until the workspace is stopped and started again. Left
 	// out when the workspace has the configuration.
@@ -452,14 +460,15 @@ type AdhocRemoval struct {
 // CreateAdhocAgentRequest is the document's schema.
 type CreateAdhocAgentRequest struct {
 	// Make an admin agent: its token also holds qits:admin-agent, for as long as the agent
-	// exists. Only a person with qits:admin may ask. It may share a workspace with other agents,
-	// and agents of one workspace can read each other's token.
+	// exists. Only a person with qits:admin or an admin agent may ask. It may share a workspace
+	// with other agents, and agents of one workspace can read each other's token.
 	Admin *bool `json:"admin,omitempty"`
 	// The project, by its id or slug.
 	ProjectID string `json:"projectId"`
 	// The agent's name, unique in the project. Left out: one is made up.
 	Name string `json:"name,omitempty"`
-	// Your ad-hoc workspace to put the agent in, by its id or label (ws-18). Left out: a new one.
+	// Your ad-hoc workspace to put the agent in, by its id or label (ws-18). Left out: a new one,
+	// or for an admin agent the one it runs in, the only one it may name.
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	// The work item the agent starts on, by its id or qualified id. It is not assigned to the
 	// agent.
@@ -1885,6 +1894,10 @@ type RenewedToken struct {
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc agents only.
 	Host string `json:"host,omitempty"`
+	// Who started this ad-hoc agent, as a record only: `agent:<id>` for an admin agent, else the
+	// person's qits-idp subject. Left out for any other agent, and for one from before this was
+	// written down.
+	StartedBy string `json:"startedBy,omitempty"`
 	// Why its workspace runs without the agent configuration: the agent has none of its
 	// configured prompts and MCP servers until the workspace is stopped and started again. Left
 	// out when the workspace has the configuration.
@@ -2927,8 +2940,9 @@ func ListAdhocAgents200(body AdhocAgentList) ListAdhocAgentsAnswer {
 	return ListAdhocAgentsAnswer{apicall.JSON(200, body)}
 }
 
-// ListAdhocAgents403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
-// ADHOC_NOT_LEADER: another person leads it.
+// ListAdhocAgents403 answers 403. ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor
+// an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace.
 func ListAdhocAgents403(body APIError) ListAdhocAgentsAnswer {
 	return ListAdhocAgentsAnswer{apicall.JSON(403, body)}
 }
@@ -2974,8 +2988,10 @@ func CreateAdhocAgent404(body APIError) CreateAdhocAgentAnswer {
 }
 
 // CreateAdhocAgent409 answers 409. ADHOC_NAME_TAKEN: the name is used, or too close to
-// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE:
-// the caller was deleted at qits-idp, so the agent gets no token; none is created.
+// another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_WORKSPACE_FULL: an admin agent
+// asks, and its workspace has 10 agents. ADHOC_WORKSPACE_STOPPED: an admin agent asks, and
+// its workspace is not up. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE: the caller was deleted at
+// qits-idp, so the agent gets no token; none is created.
 func CreateAdhocAgent409(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(409, body)}
 }
@@ -2992,8 +3008,10 @@ func CreateAdhocAgent503(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(503, body)}
 }
 
-// CreateAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
-// ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: admin without qits:admin.
+// CreateAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor
+// an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: a person without qits:admin
+// asks for an admin agent.
 func CreateAdhocAgent403(body APIError) CreateAdhocAgentAnswer {
 	return CreateAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -3033,8 +3051,9 @@ func GetAdhocAgent404(body APIError) GetAdhocAgentAnswer {
 	return GetAdhocAgentAnswer{apicall.JSON(404, body)}
 }
 
-// GetAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
-// ADHOC_NOT_LEADER: another person leads it.
+// GetAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor an
+// admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace.
 func GetAdhocAgent403(body APIError) GetAdhocAgentAnswer {
 	return GetAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -3080,13 +3099,15 @@ func RemoveAdhocAgent404(body APIError) RemoveAdhocAgentAnswer {
 }
 
 // RemoveAdhocAgent409 answers 409. The worktree holds work that is not pushed, or the agent
-// is busy, or its daemon cannot be asked. Send force=true to remove it anyway.
+// is busy, or its daemon cannot be asked. Send force=true to remove it anyway. ADHOC_ITSELF:
+// an admin agent asks to remove itself; force does not help.
 func RemoveAdhocAgent409(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
-// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
-// ADHOC_NOT_LEADER: another person leads it.
+// RemoveAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own sign-in nor an
+// admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace.
 func RemoveAdhocAgent403(body APIError) RemoveAdhocAgentAnswer {
 	return RemoveAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -3128,7 +3149,8 @@ func StartAdhocAgent404(body APIError) StartAdhocAgentAnswer {
 
 // StartAdhocAgent409 answers 409. ADHOC_STILL_STOPPING: the workspace's last container is
 // still stopping; ask again in a moment. ADHOC_LEADER_GONE: the caller was deleted at
-// qits-idp, so the agent gets no token and does not start.
+// qits-idp, so the agent gets no token and does not start. ADHOC_ITSELF: an admin agent asks
+// to start itself. ADHOC_WORKSPACE_STOPPED: an admin agent asks, and its workspace is not up.
 func StartAdhocAgent409(body APIError) StartAdhocAgentAnswer {
 	return StartAdhocAgentAnswer{apicall.JSON(409, body)}
 }
@@ -3145,9 +3167,10 @@ func StartAdhocAgent503(body APIError) StartAdhocAgentAnswer {
 	return StartAdhocAgentAnswer{apicall.JSON(503, body)}
 }
 
-// StartAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own CLI sign-in.
-// ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: an admin agent, and its leader
-// no longer has qits:admin.
+// StartAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor
+// an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: an admin agent, and its
+// leader no longer has qits:admin.
 func StartAdhocAgent403(body APIError) StartAdhocAgentAnswer {
 	return StartAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -3192,8 +3215,9 @@ func StopAdhocAgent404(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(404, body)}
 }
 
-// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: not a person's own sign-in.
-// ADHOC_NOT_LEADER: another person leads it.
+// StopAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own sign-in nor an
+// admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace.
 func StopAdhocAgent403(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -3202,8 +3226,8 @@ func StopAdhocAgent403(body APIError) StopAdhocAgentAnswer {
 func StopAdhocAgent401() StopAdhocAgentAnswer { return StopAdhocAgentAnswer{apicall.Empty(401)} }
 
 // StopAdhocAgent409 answers 409. ADHOC_OTHER_RUN: the run that command names is over, and the
-// agent was started again; nothing is stopped. Else it cannot be done now, or the name names
-// several.
+// agent was started again; nothing is stopped. ADHOC_ITSELF: an admin agent asks to stop
+// itself. Else it cannot be done now, or the name names several.
 func StopAdhocAgent409(body APIError) StopAdhocAgentAnswer {
 	return StopAdhocAgentAnswer{apicall.JSON(409, body)}
 }

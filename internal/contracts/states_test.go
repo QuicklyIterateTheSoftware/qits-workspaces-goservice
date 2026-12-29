@@ -949,7 +949,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	now := time.Now()
 	if _, err := b.q.InsertAdhocAgent(ctx, store.InsertAdhocAgentParams{ID: uuid.MustParse(agentActive), WorkspaceID: &w.ID,
 		RepositoryID: adhocRepo, ProjectSlug: ptr("contract-qits"), AgentName: ptr("fox"),
-		WrapperBranch: ptr("external/fox"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now, Numbered: true}); err != nil {
+		WrapperBranch: ptr("external/fox"), Harness: apigen.AgentHarnessClaude.String(), CreatedAt: now, PlacedAt: &now, Numbered: true, StartedBy: ptr("contract-caller")}); err != nil {
 		t.Fatal(err)
 	}
 	return w.ID
