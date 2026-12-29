@@ -431,7 +431,7 @@ func TestAResumedAntigravityDeskGetsATurn(t *testing.T) {
 }
 
 func TestAnAntigravityDeskThatDoesNotRunIsAnIssue(t *testing.T) {
-	const line = "does not run on Antigravity"
+	const line = "the desk does not run on Antigravity"
 	for name, refused := range map[string]bool{"no turn": false, "a refused start": true} {
 		t.Run(name, func(t *testing.T) {
 			d := newDesk(t)
