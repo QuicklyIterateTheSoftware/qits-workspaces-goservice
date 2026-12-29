@@ -436,24 +436,27 @@ func TestAnAgentIsNamedByItsWorkItemWhoseUUIDIsNotSaid(t *testing.T) {
 	admin := f.idp.Mint(t, api.Admin)
 	f.owners.unsaid = true
 	mine := `"agentId":"` + f.mine.ID.String() + `"`
-	for form, sql := range map[string]string{
-		"the UUID alone":         `update agent_worktree set work_qualified_id = null, work_id = '` + workOne + `' where id = $1`,
-		"the qualified id alone": `update agent_worktree set work_qualified_id = 'qits-1', work_id = null where id = $1`,
+	const qualifiedOnly = `update agent_worktree set work_qualified_id = 'qits-1', work_id = null where id = $1`
+	for _, tc := range []struct{ form, sql string }{
+		{"the qualified id alone", qualifiedOnly},
+		{"the UUID alone", `update agent_worktree set work_qualified_id = null, work_id = '` + workOne + `' where id = $1`},
 	} {
-		if _, err := f.life.Service.DB.Exec(t.Context(), sql, f.mine.ID); err != nil {
-			t.Fatal(err)
-		}
+		f.exec(tc.sql, f.mine.ID)
 		for _, ref := range []string{"qits-1", workOne} {
 			f.want(admin, "GET", ws+"/agents/"+ref, "", 200, mine)
 			f.want(admin, "GET", ws+"/agents?workId="+ref, "", 200, mine)
 		}
 		if t.Failed() {
-			t.Fatal(form)
+			t.Fatal(tc.form)
 		}
 	}
 	f.want(admin, "GET", ws+"/agents/qits-3", "", 404, "No active agent works on qits-3.")
 	f.want(admin, "GET", ws+"/agents/"+workIdle, "", 404, workIdle)
 	f.owners.down = true
+	// With no row lacking a work_id, qits-projects is not asked for an unknown UUID.
+	f.want(admin, "GET", ws+"/agents/"+workUnnamed, "", 404, workUnnamed)
+	// Once a row lacks its work_id, qits-projects must be asked and its outage surfaces as 503.
+	f.exec(qualifiedOnly, f.mine.ID)
 	f.want(admin, "GET", ws+"/agents/"+workUnnamed, "", 503, "qits-projects could not be asked for work item "+workUnnamed)
 }
 

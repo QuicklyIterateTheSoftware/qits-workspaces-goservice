@@ -774,7 +774,7 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, toke
 	if err == nil && found != startOurs {
 		return s.leaveAlone(row, found, why, process, narrate)
 	}
-	s.log().Error("a workspace cannot be placed on a target", "workspace", row.ID, "reason", why)
+	s.log().Info("a workspace cannot be placed on a target", "workspace", row.ID, "reason", why)
 	if err != nil {
 		return "", err
 	}

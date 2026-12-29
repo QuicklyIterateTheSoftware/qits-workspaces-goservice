@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -149,6 +150,75 @@ func TestWhatElseEndsTheGoal(t *testing.T) {
 				t.Fatalf("cleared %q, want %v", got, c.ends)
 			}
 		})
+	}
+}
+
+// An agent that needs a person's answer blocks the item, as its goal says. That ends the goal and brings no other for
+// the item, until the agent lifts the block. The answer itself comes in the session, where nothing tells of it.
+func TestABlockForAPersonsAnswerPausesTheItem(t *testing.T) {
+	for kind, state := range map[string]string{apigen.AgentHarnessClaude.String(): "CLEARED", apigen.AgentHarnessAgy.String(): "UNSUPPORTED"} {
+		for _, standing := range []bool{false, true} {
+			for _, other := range []bool{false, true} { // whether it holds another item that can go on
+				t.Run(fmt.Sprintf("%s standing=%v other=%v", kind, standing, other), func(t *testing.T) {
+					g := newGoalsOf(t, standing, false)
+					g.setAgent(g.id, func(a *store.AgentWorktree) { a.Harness = kind })
+					g.h.set(func(h *harness) { h.clear = state })
+					items := []agents.WorkItem{item("qits-1", "IMPLEMENTING")}
+					if other {
+						items = append(items, item("qits-2", "IMPLEMENTED"))
+					}
+					g.holds(items...)
+					g.hears(g.moved("qits-1", "IMPLEMENTING"))
+					text, goals := g.want(1, "IMPLEMENTED or later: qits-1.", "qits work block --entity ID"), 1
+					g.turn()
+
+					g.blocks("qits-1", true)
+					g.turn()
+					g.passes()
+					if got := g.clearedGoals(); !slices.Equal(got, []string{text}) {
+						t.Fatalf("cleared %q, want %q", got, text)
+					}
+					if other {
+						goals++
+						g.want(goals, "VERIFIED or later: qits-2.", "!qits-1")
+					}
+					for range 3 { // nothing more comes while the question is open
+						g.turn()
+						g.passes()
+						g.dueNow()
+					}
+					g.want(goals)
+
+					g.blocks("qits-1", false)
+					g.passes()
+					if again := g.want(goals + 1); again != text {
+						t.Fatalf("%q, want %q", again, text)
+					}
+					g.turn()
+					g.passes()
+					if g.want(goals + 1); len(g.clearedGoals()) != 1 {
+						t.Fatalf("cleared %q", g.clearedGoals())
+					}
+				})
+			}
+		}
+	}
+}
+
+// blocks: the agent blocks its item, or lifts the block, and the event of it comes.
+func (g *goals) blocks(qid string, blocked bool) {
+	g.t.Helper()
+	i := slices.IndexFunc(g.held, func(w agents.WorkItem) bool { return w.QualifiedID == qid })
+	g.held[i].Blocked, g.held[i].BlockSource = &blocked, nil
+	if blocked {
+		g.held[i].BlockSource = ptr("EXPLICIT")
+	}
+	g.changes(qid)
+	g.holds(g.held...)
+	g.n++
+	if err := g.svc.OnStandingEntityBlockChanged(context.Background(), fmt.Sprintf("ev-%d", g.n), agents.EntityBlockChangedEvent{
+		QualifiedID: qid, Blocked: blocked, ChangedBy: g.row(g.id).CommissionedTokenSubject}); err != nil {
+		g.t.Fatal(err)
 	}
 }
 

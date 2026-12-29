@@ -185,7 +185,8 @@ func TestAGoalNamesEveryItemThatWaits(t *testing.T) {
 		reserved, condition, blocked, waiting, feature, item("qits-10", "REFINED"), item("qits-11", "VERIFYING"), item("qits-12", "VERIFIED"))
 	g.hears(g.moved("qits-2", "READY_FOR_DEV"), g.moved("qits-3", "IMPLEMENTED"))
 	text := g.want(1, "IMPLEMENTED or later: qits-2, qits-4, qits-8. VERIFIED or later: qits-3, qits-11. REFINED or later: qits-1. Or dropped",
-		"Waiting does not count", "the one that verifies did not implement the item.", "!relaunch", "!cancel this goal",
+		"Waiting does not count: declare it with `qits wait`, or for a person's answer with `qits work block --entity ID --reason '...'`, "+
+			"and `qits work unblock --entity ID` once you have it, unless your guide has you give the item back.", "the one that verifies did not implement the item.", "!relaunch", "!cancel this goal",
 		"!qits-5", "!qits-6", "!qits-7", "!qits-9", "!qits-10", "!qits-12")
 	if strings.ContainsAny(text, "\n<>") || len(text) > 4000 {
 		t.Fatalf("not one plain line: %q", text)
@@ -467,7 +468,7 @@ func TestAGoalOfManyItems(t *testing.T) {
 	g.want(2, "IMPLEMENTED or later: qits-9999. VERIFIED or later: qits-5000,")
 }
 
-// 15 items take about 600 characters.
+// 15 items take about 800 characters.
 func TestAGoalOfFifteenItems(t *testing.T) {
 	g := newGoals(t)
 	var items []agents.WorkItem
@@ -476,7 +477,7 @@ func TestAGoalOfFifteenItems(t *testing.T) {
 	}
 	g.holds(items...)
 	g.hears(g.moved("qits-5700", "IMPLEMENTING"))
-	if text := g.want(1, "!more items"); len(text) > 650 {
+	if text := g.want(1, "!more items"); len(text) > 850 {
 		t.Fatalf("%d characters: %s", len(text), text)
 	}
 }
@@ -487,7 +488,7 @@ func TestOnlyAntigravityIsToldToCancel(t *testing.T) {
 	g.setAgent(g.id, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
 	g.holds(item("qits-1", "IMPLEMENTING"))
 	g.hears(g.moved("qits-1", "IMPLEMENTING"))
-	g.want(1, "IMPLEMENTED or later: qits-1.", "When all that is left waits, cancel this goal, do not complete it.")
+	g.want(1, "IMPLEMENTED or later: qits-1.", "When all that is left waits or is blocked, cancel this goal, do not complete it.")
 }
 
 // lastSaid is the last text that was typed.

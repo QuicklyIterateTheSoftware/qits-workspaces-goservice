@@ -192,3 +192,13 @@ func (p *Proxies) refuse(w http.ResponseWriter, r *http.Request, status int, msg
 	refusal.Refuse(r, p.log, "the "+what+" proxy: "+msg, "subject", subject, "roles", strings.Join(roles, ","), what, fmt.Sprint(id))
 	respond(w, status, msg)
 }
+
+// refuseInfo answers a routine refusal logged at INFO rather than WARN (qits-5517).
+func (p *Proxies) refuseInfo(w http.ResponseWriter, r *http.Request, status int, msg string, c *auth.Claims, what string, id any) {
+	subject, roles := "", []string(nil)
+	if c != nil {
+		subject, roles = c.Subject, c.Groups
+	}
+	refusal.RefuseInfo(r, p.log, "the "+what+" proxy: "+msg, "subject", subject, "roles", strings.Join(roles, ","), what, fmt.Sprint(id))
+	respond(w, status, msg)
+}

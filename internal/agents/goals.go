@@ -353,14 +353,16 @@ func goalText(held []WorkItem, waits []string, told map[string]string, anew bool
 	for _, id := range append(news, known...) {
 		target := goal.told[id]
 		all = append(all, id+" "+target)
-		if size += len(id) + 2; size > maxGoal-700 {
+		if size += len(id) + 2; size > maxGoal-900 {
 			more = true
 			continue
 		}
 		named[target] = append(named[target], id)
 	}
 	// Short on purpose: it is typed into the agent's session each time. Claude Code has a small model check it against
-	// the conversation after each turn.
+	// the conversation after each turn. The platform cannot see that an agent waits for the answer to a question that it
+	// asked in its session, so it is told to block the item, which goalTargets' statuses all allow. A worker's guide has
+	// it file an issue and give the item back instead.
 	var b strings.Builder
 	b.WriteString("Reached, shown by `qits work list --assigned-to-me` or `qits work details` after the last change:")
 	for _, target := range []string{"IMPLEMENTED", "VERIFIED", "REFINED"} {
@@ -372,11 +374,12 @@ func goalText(held []WorkItem, waits []string, told map[string]string, anew bool
 	if more {
 		b.WriteString(" There are more items in that list, for later.")
 	}
-	b.WriteString(" Or dropped, or no longer yours. Waiting does not count: declare it with `qits wait`. " +
-		"Each phase gets a fresh subagent; the one that verifies did not implement the item." + gone)
+	b.WriteString(" Or dropped, or no longer yours. Waiting does not count: declare it with `qits wait`, or for a person's answer " +
+		"with `qits work block --entity ID --reason '...'`, and `qits work unblock --entity ID` once you have it, unless your guide " +
+		"has you give the item back. Each phase gets a fresh subagent; the one that verifies did not implement the item." + gone)
 	if harness == apigen.AgentHarnessAgy.String() {
 		// Its agent alone can end a goal, and it does not stop before.
-		b.WriteString(" When all that is left waits, cancel this goal, do not complete it.")
+		b.WriteString(" When all that is left waits or is blocked, cancel this goal, do not complete it.")
 	}
 	slices.Sort(all)
 	goal.text, goal.sent = b.String(), strings.Join(all, ", ")
