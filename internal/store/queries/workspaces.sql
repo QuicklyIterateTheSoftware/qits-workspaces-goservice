@@ -105,6 +105,11 @@ update workspace set
   container_generation = @container_generation,
   container_gone_at = @container_gone_at,
   container_oom_generation = @container_oom_generation,
+  container_memory_mb = @container_memory_mb,
+  container_memory_target_mb = @container_memory_target_mb,
+  container_memory_waits = @container_memory_waits,
+  last_oom_at = @last_oom_at,
+  last_oom_memory_mb = @last_oom_memory_mb,
   removed_by_leader_at = @removed_by_leader_at
 where id = @id;
 

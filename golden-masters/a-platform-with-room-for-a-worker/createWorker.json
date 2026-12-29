@@ -21,5 +21,11 @@
   "activity": null,
   "waitingSince": null,
   "lastActivityAt": null,
-  "startRefusal": null
+  "startRefusal": null,
+  "memoryMb": null,
+  "memoryTargetMb": null,
+  "initialMemoryMb": 10240,
+  "oomKills": null,
+  "lastOomMemoryMb": null,
+  "lastOomAt": null
 }

@@ -406,6 +406,8 @@ func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
 	return f.room, f.roomErr
 }
 
+func (f *fakeLife) ReconcileWorkerMemory(context.Context, int64) {}
+
 func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

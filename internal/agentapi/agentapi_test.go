@@ -310,6 +310,8 @@ func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
 	return 10, nil
 }
 
+func (f *fakeLife) ReconcileWorkerMemory(context.Context, int64) {}
+
 // StartAdhoc is Start's; a slot whose lease lives keeps it.
 func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	w, err := f.q.GetWorkspace(ctx, id)

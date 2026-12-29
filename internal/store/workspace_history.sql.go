@@ -15,7 +15,7 @@ update workspace set
   preamble = coalesce($1::text, preamble),
   result = coalesce($2::text, result)
 where id = $3
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb
 `
 
 type UpdateWorkspaceNarrativeParams struct {
@@ -70,6 +70,11 @@ func (q *Queries) UpdateWorkspaceNarrative(ctx context.Context, arg UpdateWorksp
 		&i.ContainerOomGeneration,
 		&i.DaemonConnectedAt,
 		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
 	)
 	return i, err
 }

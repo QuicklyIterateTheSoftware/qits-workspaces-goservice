@@ -171,6 +171,12 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 		}
 		// outOfMemory is its own memoryMb, what a lease calls LEASE.
 		row.OomKills, row.OomScope = &kills, nullable("LEASE")
+		now := s.now().UTC()
+		row.LastOomAt = &now
+		if effectiveMb := c.EffectiveMemoryMb(); effectiveMb > 0 {
+			mb := int32(effectiveMb)
+			row.LastOomMemoryMb = &mb
+		}
 		if isLive || c.State == nodescontrol.StateExited {
 			a.oomRise = 1
 		}
@@ -278,6 +284,18 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 		s.Tokens.Delete(ctx, a.token)
 	}
 	if a.oomRise > 0 {
+		var oomKills int64
+		if row.OomKills != nil {
+			oomKills = *row.OomKills
+		}
+		s.log().Warn("workspace container hit OOM kill",
+			"workspace", row.ID,
+			"container", c.ID,
+			"node", cmp.Or(deref(row.Node), c.Node.Target),
+			"memoryMb", c.EffectiveMemoryMb(),
+			"requestedMemoryMb", c.MemoryMb,
+			"oomKills", oomKills,
+		)
 		s.tellOOM(ctx, row, "node "+cmp.Or(deref(row.Node), c.Node.Target), a.oomRise)
 	}
 	s.mu.Lock()
@@ -497,6 +515,7 @@ func (s *Service) ReconcileContainers(ctx context.Context) {
 		switch {
 		case ok:
 			moved = s.applyContainer(ctx, c) == changed || moved
+			s.reconcileWorkerContainerMemory(ctx, row, c)
 		case row.Status != apigen.WorkspaceStatusActive.String():
 			s.releaseContainer(ctx, row)
 		case row.Node != nil:

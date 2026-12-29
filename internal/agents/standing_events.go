@@ -454,6 +454,7 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 	// Sync dynamic git-refs outside transactions.
 	for _, agentID := range moved {
 		s.syncStandingAgentByID(ctx, agentID)
+		s.reconcileWorkerMemoryForAgent(ctx, agentID)
 	}
 	for _, agentID := range gained {
 		s.bringWorktrees(ctx, agentID, nil)
@@ -572,14 +573,15 @@ func (s *Service) openStandingClaimForMove(ctx context.Context, agent store.Agen
 		by = strings.TrimSpace(*e.ChangedBy)
 	}
 	_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
-		ID:          uuid.Must(uuid.NewV7()),
-		AgentID:     agent.ID,
-		EntityID:    trimmed(&stored.WorkID),
-		QualifiedID: qid,
-		Archetype:   arch,
-		Title:       e.Title,
-		ClaimedBy:   &by,
-		ClaimedAt:   at,
+		ID:           uuid.Must(uuid.NewV7()),
+		AgentID:      agent.ID,
+		EntityID:     trimmed(&stored.WorkID),
+		QualifiedID:  qid,
+		Archetype:    arch,
+		Title:        e.Title,
+		ClaimedBy:    &by,
+		ClaimedAt:    at,
+		EntityStatus: upperStatus(e.Status),
 	})
 	if err != nil {
 		if uniqueViolation(err) {
@@ -607,11 +609,22 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 	}
 	at := microsTime(e.TransitionedAt, occurredAt)
 	movedSet := map[uuid.UUID]bool{}
-	var moved, gained []uuid.UUID
+	memorySet := map[uuid.UUID]bool{}
+	var moved, gained, memoryMoved []uuid.UUID
 	addMoved := func(id uuid.UUID) {
 		if !movedSet[id] {
 			movedSet[id] = true
 			moved = append(moved, id)
+		}
+		if !memorySet[id] {
+			memorySet[id] = true
+			memoryMoved = append(memoryMoved, id)
+		}
+	}
+	addMemoryMoved := func(id uuid.UUID) {
+		if !memorySet[id] {
+			memorySet[id] = true
+			memoryMoved = append(memoryMoved, id)
 		}
 	}
 	needLines := map[uuid.UUID][]string{}
@@ -655,32 +668,53 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 					addMoved(c.AgentID)
 				}
 			}
-		} else if ent.StatusBefore != nil && isClosedClaimStatus(*ent.StatusBefore) {
-			count, err := s.q.CountOpenStandingClaimsByEntity(ctx,
-				store.CountOpenStandingClaimsByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
-			if err != nil {
-				return err
-			}
-			if count == 0 {
-				last, err := s.q.FindLatestStandingClaimByEntity(ctx,
-					store.FindLatestStandingClaimByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
-				if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
-					agent, found, err := s.getAgent(ctx, last.AgentID)
-					if err == nil && found && hearsOf(agent, item) {
-						_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
-							ID:          uuid.Must(uuid.NewV7()),
-							AgentID:     last.AgentID,
-							EntityID:    last.EntityID,
-							QualifiedID: last.QualifiedID,
-							Archetype:   last.Archetype,
-							Title:       last.Title,
-							ClaimedBy:   &by,
-							ClaimedAt:   at,
-						})
-						if err == nil {
-							addMoved(last.AgentID)
-							gained = append(gained, last.AgentID)
+		} else {
+			if ent.StatusBefore != nil && isClosedClaimStatus(*ent.StatusBefore) {
+				count, err := s.q.CountOpenStandingClaimsByEntity(ctx,
+					store.CountOpenStandingClaimsByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
+				if err != nil {
+					return err
+				}
+				if count == 0 {
+					last, err := s.q.FindLatestStandingClaimByEntity(ctx,
+						store.FindLatestStandingClaimByEntityParams{QualifiedID: item.QualifiedID, EntityID: item.WorkID})
+					if err == nil && last.ReleasedOn != nil && last.ReleasedAt != nil && last.ReleasedAt.Before(at) {
+						agent, found, err := s.getAgent(ctx, last.AgentID)
+						if err == nil && found && hearsOf(agent, item) {
+							_, err = s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
+								ID:           uuid.Must(uuid.NewV7()),
+								AgentID:      last.AgentID,
+								EntityID:     last.EntityID,
+								QualifiedID:  last.QualifiedID,
+								Archetype:    last.Archetype,
+								Title:        last.Title,
+								ClaimedBy:    &by,
+								ClaimedAt:    at,
+								EntityStatus: upperStatus(ent.Status),
+							})
+							if err == nil {
+								addMoved(last.AgentID)
+								gained = append(gained, last.AgentID)
+							}
 						}
+					}
+				}
+			}
+			// Keep entity_status current on open claims (e.g. IMPLEMENTING -> VERIFIED or VERIFIED -> IMPLEMENTING).
+			if st := upperStatus(ent.Status); st != nil {
+				open, err := s.openClaimsOn(ctx, item)
+				if err != nil {
+					return err
+				}
+				for _, c := range open {
+					if deref(c.EntityStatus) != *st {
+						if _, err := s.q.UpdateStandingClaimStatus(ctx, store.UpdateStandingClaimStatusParams{
+							ID:           c.ID,
+							EntityStatus: st,
+						}); err != nil {
+							return err
+						}
+						addMemoryMoved(c.AgentID)
 					}
 				}
 			}
@@ -714,6 +748,9 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 
 	for _, agentID := range moved {
 		s.syncStandingAgentByID(ctx, agentID)
+	}
+	for _, agentID := range memoryMoved {
+		s.reconcileWorkerMemoryForAgent(ctx, agentID)
 	}
 	for _, agentID := range gained {
 		s.bringWorktrees(ctx, agentID, nil)

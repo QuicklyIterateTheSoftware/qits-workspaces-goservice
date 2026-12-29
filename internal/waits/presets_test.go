@@ -176,6 +176,33 @@ func TestALaterLookupThatFindsTheNextOutcomeAnswersIt(t *testing.T) {
 	contains(t, e.pending(id), "Wait closed: qits-ci-service-rr-12 is CONFLICTED since "+hhmm(conflicted)+" UTC: merge main")
 }
 
+func TestAReleaseRequestWaitIncludesDetailFromEventAndLookup(t *testing.T) {
+	e := newEnv(t)
+	id := e.agent("w-rr-detail")
+
+	// Event-matched with detail.
+	w1 := must(e.s.Create(e.ctx(), id, rrPreset(t)))(t)
+	now := time.Now()
+	must(e.s.OnEvent(e.ctx(), uuid.NewString(), ReleaseRequestStateChanged, &now,
+		`{"releaseRequestQualifiedId":"`+presetRR+`","state":"REJECTED","detail":"build failed on TestFoo"}`))(t)
+	eq(t, e.wait(w1.ID).State, apigen.AgentWaitStateMatched.String())
+	contains(t, e.pending(id), `Wait closed: qits-ci-service-rr-12 is REJECTED: "build failed on TestFoo"; push to fold it again.`)
+
+	// Looked-up with detail.
+	id2 := e.agent("w-rr-lookup-detail")
+	pending := time.Now().Add(-time.Minute)
+	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "PENDING", StateAt: &pending})
+	w2 := must(e.s.Create(e.ctx(), id2, rrPreset(t)))(t)
+	eq(t, w2.State, apigen.AgentWaitStateOpen.String())
+
+	failed := time.Now()
+	e.resolver.answer(presetRR, Resolved{SubjectQualifiedID: presetRR, State: "FAILED", StateAt: &failed, Detail: "deployment rollout timed out"})
+	e.s.resolveSubject(e.ctx(), w2.ID, time.Now())
+	eq(t, e.wait(w2.ID).State, apigen.AgentWaitStateMatched.String())
+	contains(t, e.pending(id2), "Wait closed: qits-ci-service-rr-12 is FAILED since "+hhmm(failed)+
+		" UTC: \"deployment rollout timed out\"; read its failed step, then `qits release-request rerun` or push.")
+}
+
 func TestAFinalizedRequestAnswersAtOnceAndAWithdrawnOneBreaks(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-rr")

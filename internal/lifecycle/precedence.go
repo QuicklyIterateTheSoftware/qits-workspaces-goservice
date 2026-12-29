@@ -309,14 +309,25 @@ func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodesco
 		if now.State != nodescontrol.StateGone {
 			return fmt.Errorf("the container is %s now", now.State)
 		}
+		targetMb := now.MemoryMb
+		if mb, isWorker, err := s.workerWorkspaceTargetMb(ctx, row.ID); err != nil {
+			return err
+		} else if isWorker && mb > 0 {
+			targetMb = mb
+		}
 		room, err := s.measure(ctx, &row)
 		if err != nil {
 			return err
 		}
-		size, free := int64(c.MemoryMb)*mib, room.room(s, c.Node.Target)
+		size, free := int64(targetMb)*mib, room.room(s, c.Node.Target)
 		if free.forTheDesk(size) {
 			refused = noRoomOn(room, s, c.Node.Target, size)
 			return nil
+		}
+		if targetMb != now.MemoryMb {
+			if _, err := s.Containers.PutContainerMemory(ctx, c.ID, targetMb); err != nil {
+				return err
+			}
 		}
 		got, err = s.Containers.StartContainer(ctx, c.ID)
 		if _, no := nodescontrol.AsProblem(err); no || free.fits(size) {

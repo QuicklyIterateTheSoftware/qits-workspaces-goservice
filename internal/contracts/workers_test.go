@@ -24,6 +24,7 @@ func (b *backend) mayHaveWorkers(t testing.TB) {
 	b.life.PlaceOn(t, lt.NodeLab)
 	b.life.FillFromMirror(lt.NodeLab)
 	b.agents.Settings.Workers = true
+	b.agents.WorkerMemoryMb = 10240
 	b.life.Repos.Byid[platformWrapper] = lifecycle.RepositoryWithProject{Repository: lifecycle.Repository{ID: platformWrapper,
 		Name: "qits-qits", MainBranch: "main", ProjectSlug: "qits"}, ProjectID: lt.PlatformProjectID}
 }
@@ -45,8 +46,8 @@ func aWorkerAtWork(t testing.TB, b *backend) {
 		t.Fatal(err)
 	}
 	b.rowIDs = append(b.rowIDs, slot.ID)
-	b.exec(t, "update workspace set runtime_status = 'RUNNING', node = $2 where id = $1", slot.ID, lt.NodeLab)
-	b.exec(t, "update worker set workspace_id = $1, working_at = $2 where agent_id = $3", slot.ID, at, id)
+	b.exec(t, "update workspace set runtime_status = 'RUNNING', node = $2, container_memory_mb = 8192, container_memory_target_mb = 8192, oom_kills = 1, last_oom_memory_mb = 4096, last_oom_at = $3 where id = $1", slot.ID, lt.NodeLab, at)
+	b.exec(t, "update worker set workspace_id = $1, working_at = $2, initial_per_worker = 15, initial_memory_mb = 10240 where agent_id = $3", slot.ID, at, id)
 	b.change(t, workerID, func(a *store.AgentWorktree) {
 		a.WorkspaceID, a.StartedWorkspaceID, a.RunState = &slot.ID, &slot.ID, apigen.AgentRunStateRunning.String()
 		a.StartedAt, a.WaitingSince, a.LastActivityAt = &at, &at, &at

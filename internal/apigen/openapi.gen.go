@@ -2771,6 +2771,10 @@ type CreateWorkerRequest struct {
 	// The harness it runs, for as long as it lives (qits-5618). Without it CLAUDE. A request that
 	// is sent again with its requestKey keeps the harness of the worker it made.
 	Harness *AgentHarness `json:"harness"`
+	// How many open work items this worker starts with at full memory (qits-5866). Captured at
+	// creation so later changes to the setting do not resize running workers. Without it, the
+	// worker keeps a fixed memory size.
+	PerWorker *int32 `json:"perWorker"`
 }
 
 // EndWorkerRequest is the document's schema.
@@ -2863,7 +2867,19 @@ type Worker struct {
 	WaitingSince   *time.Time          `json:"waitingSince"`
 	LastActivityAt *time.Time          `json:"lastActivityAt"`
 	StartRefusal   *string             `json:"startRefusal"`
-	WaitsForQuota  *WaitsForQuota      `json:"waitsForQuota,omitempty"`
+	// The container memory limit currently in force, in MiB.
+	MemoryMb *int32 `json:"memoryMb"`
+	// The target container memory limit computed for the worker's workspace, in MiB.
+	MemoryTargetMb *int32 `json:"memoryTargetMb"`
+	// The full memory size captured when the worker was created, in MiB.
+	InitialMemoryMb *int32 `json:"initialMemoryMb"`
+	// Number of OOM kills observed on the worker's workspace.
+	OomKills *int64 `json:"oomKills"`
+	// The container memory limit in force at the moment of the last OOM kill, in MiB.
+	LastOomMemoryMb *int32 `json:"lastOomMemoryMb"`
+	// When the last OOM kill on the worker's workspace was observed.
+	LastOomAt     *time.Time     `json:"lastOomAt"`
+	WaitsForQuota *WaitsForQuota `json:"waitsForQuota,omitempty"`
 }
 
 // WaitsForQuota: The agent's harness stopped at a usage limit of its provider and waits for
