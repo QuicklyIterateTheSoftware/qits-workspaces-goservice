@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
@@ -94,6 +96,7 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.forgetRefusals(troubles)
 	for _, t := range troubles {
 		row, wanted := desks[t.WorkspaceID]
 		goesOn := wanted && stillTrouble(row, t.Kind)
@@ -182,15 +185,48 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 		return err
 	}
 	if n == 1 {
-		s.log().Warn("a desk, or a workspace whose start waits for long, does not run", "workspace", row.ID, "project", deref(row.RepositoryProject), "trouble", t.Kind, "since", t.Since, "why", deref(row.RuntimeError))
+		// The issue has no room for all of this.
+		detail := []any{"workspace", row.ID, "project", deref(row.RepositoryProject), "trouble", t.Kind, "since", t.Since, "node", deref(row.Node), "why", deref(row.RuntimeError)}
+		if t.Kind == troublePassed {
+			mb, nodes, err := s.passedNeeds(ctx, row)
+			detail = append(detail, "memoryMb", mb, "nodes", nodes)
+			if err != nil {
+				detail = append(detail, "unread", err)
+			}
+		}
+		s.log().Warn("a desk, or a workspace whose start waits for long, does not run", detail...)
 	}
 	if err := s.fileDeskIssue(ctx, row, t, now); err != nil {
-		s.log().Warn("no issue could be filed for a workspace that does not run; it is tried again", "workspace", row.ID, "error", err)
+		level := slog.LevelDebug
+		if s.newRefusal(t.ID, err.Error()) {
+			level = slog.LevelWarn
+		}
+		s.log().Log(ctx, level, "no issue could be filed for a workspace that does not run; it is tried again, and only a new reason is told of", "workspace", row.ID,
+			"trouble", t.Kind, "error", err)
 	}
 	return nil
 }
 
-func deskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
+// newRefusal notes why no issue could be filed for the trouble, and tells whether this process has not just said so.
+func (s *Service) newRefusal(trouble int64, why string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, said := s.unfiled[trouble]
+	s.unfiled[trouble] = why
+	return !said || last != why
+}
+
+// forgetRefusals forgets those of the troubles that have an issue, or are gone.
+func (s *Service) forgetRefusals(troubles []store.DeskTrouble) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.unfiled, func(id int64, _ string) bool {
+		return !slices.ContainsFunc(troubles, func(t store.DeskTrouble) bool { return t.ID == id && t.Issue == nil })
+	})
+}
+
+// DeskIssueTitle is the title of the issue, by which it is found again. qits-projects has no limit for it.
+func DeskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
 	since := " since " + t.Since.UTC().Format("2006-01-02 15:04:05 UTC")
 	if t.Kind == troublePassed {
 		return "The workspace " + row.WorkspaceID + " waits for memory" + since
@@ -202,37 +238,82 @@ func deskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
 	return "The desk of " + deref(row.RepositoryProject) + " " + what + since
 }
 
-func deskIssueText(row store.Workspace, t store.DeskTrouble) string {
+// issueLimit is the most characters that qits-projects takes in the description of an issue. It refuses a longer one with 400.
+const issueLimit = 280
+
+// issueNodeLimit is the most characters of a node's name in an issue.
+const issueNodeLimit = 24
+
+// DeskIssueText is the description of the issue of a desk that waits for memory or failed. The reason gets the room that is left.
+func DeskIssueText(row store.Workspace, kind string) string {
 	id := strconv.FormatInt(row.ID, 10)
-	text := "The workspace " + row.WorkspaceID + " of the desk (number " + id + ") does not run, so the desk does not answer. " + upperFirst(deref(row.RuntimeError)) + ".\n\n"
-	if t.Kind == troubleFailed {
-		return text + "It is started again by itself, with longer and longer pauses. Remove the cause, then `qits workspaces start " + id + "` starts it at once. " +
-			"Its memory was kept for it for 15 minutes and is not any more, so it may have to wait for memory then. This issue is resolved by itself once the desk runs."
+	before := "The desk is down: workspace " + id
+	var after string
+	if kind == troubleFailed {
+		before += " fails to start"
+		after = ". It is tried again by itself. With the cause gone, `qits workspaces start " + id + "` starts it at once. This issue then closes by itself."
+	} else {
+		where := "its nodes"
+		if node := deref(row.Node); node != "" {
+			where = "node " + shortened(node, issueNodeLimit)
+		}
+		before += " waits for memory on " + where
+		after = ". Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself."
 	}
-	return text + "It goes before every other workspace, so stopping one on that node helps (`qits workspaces list`, `qits workspaces stop`), or, where the " +
-		"percentages of the memory are on, a larger one for the workspaces (`qits nodes allotments set`). This issue is resolved by itself once the desk has its memory."
+	why := strings.TrimLeft(strings.TrimPrefix(deref(row.RuntimeError), noSpacePrefix), ": ")
+	if why = shortened(strings.TrimRight(why, ". "), issueLimit-utf8.RuneCountInString(before+after)-len(" ()")); why != "" {
+		before += " (" + why + ")"
+	}
+	return before + after
 }
 
-// passedIssueText is the text for a start that others may pass.
-func (s *Service) passedIssueText(ctx context.Context, row store.Workspace) (string, error) {
-	mb, err := s.containerMemoryMb(ctx, row)
-	if err != nil {
-		return "", err
+// PassedIssueText is the description of the issue of a start that others may pass. It needs mb MiB on one of the nodes, whose names get
+// the room that is left.
+func PassedIssueText(row store.Workspace, mb int, nodes []string) string {
+	before := fmt.Sprintf("Workspace %d has waited over %d minutes for %d MiB of memory on ", row.ID, int(firstKeeps.Minutes()), mb)
+	after := ", and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself."
+	return before + someOf(nodes, issueLimit-utf8.RuneCountInString(before+after)) + after
+}
+
+// someOf are the names in at most limit characters. It says how many it leaves out.
+func someOf(names []string, limit int) string {
+	if len(names) == 0 {
+		return "its nodes"
+	}
+	short := make([]string, len(names))
+	for i, n := range names {
+		short[i] = shortened(n, issueNodeLimit)
+	}
+	for n := len(short); ; n-- {
+		text := strings.Join(short[:n], ", ")
+		if n < len(short) {
+			text += fmt.Sprintf(" and %d more", len(short)-n)
+		}
+		if n == 1 || utf8.RuneCountInString(text) <= limit {
+			return text
+		}
+	}
+}
+
+// shortened is text on one line and without backticks, which would open code in the issue, in at most limit characters. A cut ends in "…".
+func shortened(text string, limit int) string {
+	r := []rune(strings.Join(strings.Fields(strings.ReplaceAll(text, "`", "'")), " "))
+	if len(r) <= limit {
+		return string(r)
+	}
+	return strings.TrimRight(string(r[:limit-1]), " ") + "…"
+}
+
+// passedNeeds are the MiB that a start needs which others may pass, and the nodes that it may go to.
+func (s *Service) passedNeeds(ctx context.Context, row store.Workspace) (mb int, names []string, err error) {
+	if mb, err = s.containerMemoryMb(ctx, row); err != nil {
+		return 0, nil, err
 	}
 	nodes, err := s.mayGoTo(ctx, row)
-	if err != nil {
-		return "", err
+	for _, n := range nodes {
+		names = append(names, n.Target)
 	}
-	names := make([]string, len(nodes))
-	for i, n := range nodes {
-		names[i] = n.Target
-	}
-	id := strconv.FormatInt(row.ID, 10)
-	return fmt.Sprintf("The workspace %s (number %s) needs %d MiB on one of these nodes: %s. Its start has waited for longer than %d minutes, so memory is not kept for it any more, "+
-		"and smaller ones may start before it. %s.\n\nIt still starts by itself when it fits. Stopping others on such a node helps "+
-		"(`qits workspaces list`, `qits workspaces stop`), or a larger percentage of the memory for the workspaces (`qits nodes allotments set`). If nobody needs it, "+
-		"`qits workspaces stop %s` ends the wait. This issue is resolved by itself once it starts, or does not wait any more.",
-		row.WorkspaceID, id, mb, strings.Join(names, ", "), int(firstKeeps.Minutes()), upperFirst(deref(row.RuntimeError)), id), nil
+	return mb, names, err
 }
 
 // fileDeskIssue files the issue unless it is there, or another process is at it.
@@ -245,17 +326,19 @@ func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t stor
 		return err
 	}
 	// It is there when the answer was lost, or when the version before filed it during the deploy.
-	title := deskIssueTitle(row, t)
+	title := DeskIssueTitle(row, t)
 	issue, err := s.Issues.FindOpenIssue(ctx, title)
 	if err != nil {
 		return err
 	}
 	if issue == "" {
-		text := deskIssueText(row, t)
+		text := DeskIssueText(row, t.Kind)
 		if t.Kind == troublePassed {
-			if text, err = s.passedIssueText(ctx, row); err != nil {
+			mb, nodes, err := s.passedNeeds(ctx, row)
+			if err != nil {
 				return err
 			}
+			text = PassedIssueText(row, mb, nodes)
 		}
 		if issue, err = s.Issues.OpenIssue(ctx, *row.RepositoryProject, title, text); err != nil {
 			return err
@@ -277,7 +360,7 @@ func (s *Service) settleDeskTrouble(ctx context.Context, t store.DeskTrouble) {
 				if s.now().Before(t.FilingAt.Add(deskIssueRetry)) {
 					return nil // it may be on its way
 				}
-				if issue, err = s.Issues.FindOpenIssue(ctx, deskIssueTitle(row, t)); err != nil {
+				if issue, err = s.Issues.FindOpenIssue(ctx, DeskIssueTitle(row, t)); err != nil {
 					return err
 				}
 			}

@@ -155,7 +155,9 @@ type Service struct {
 	// prepare, fill or clean and were refused (allotments.go).
 	turns       map[int64]*turn
 	refusedJobs map[string]refusedJob
-	wake        chan struct{}
+	// unfiled is why no issue could be filed last, by trouble (deskwaits.go).
+	unfiled map[int64]string
+	wake    chan struct{}
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -198,6 +200,7 @@ func New(s *Service) *Service {
 	s.unfilled = map[string]unfilledNode{}
 	s.turns, s.refusedJobs = map[int64]*turn{}, map[string]refusedJob{}
 	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
+	s.unfiled = map[int64]string{}
 	s.wake = make(chan struct{}, 1)
 	return s
 }

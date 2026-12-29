@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
@@ -19,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/capture"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
@@ -57,6 +60,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return call(ctx, base, op.Params["ticketId"])
 			}}
 	}
+	deskTitle, deskText := longestDeskIssue()
 	reconcile := contracts.OnSchedule("AgentService.reconcile")
 	// known is the project's UUID by its slug, which has its own row below.
 	known := func(context.Context, string) (string, bool, error) { return projectID, true, nil }
@@ -220,14 +224,14 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 
-		// The issue of a desk that waits for memory (qits-5823).
+		// The issue of a desk that waits for memory (qits-5823), with the longest text it can have (qits-5861).
 		contracts.GoldenRow{Trigger: contracts.OnSchedule("lifecycle.Service.TellOfDeskWaits"), State: "a project with no work", OperationID: "createWork",
 			Variant: "(an issue)", Client: agentsProjects, Consumes: []string{"qualifiedId"},
 			Body: mustJSON(t, map[string]string{"archetype": "ISSUE", "project": "00000000-0000-4000-8000-000000000001",
-				"title": "The desk waits for memory", "description": "It has no container."}),
+				"title": deskTitle, "description": deskText}),
 			BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				_, err := (&agents.ProjectsClient{URL: base}).OpenIssue(ctx, op.Params["projectId"], "The desk waits for memory", "It has no container.")
+				_, err := (&agents.ProjectsClient{URL: base}).OpenIssue(ctx, op.Params["projectId"], deskTitle, deskText)
 				return err
 			}},
 		contracts.GoldenRow{Trigger: contracts.OnSchedule("lifecycle.Service.TellOfDeskWaits"), State: "two projects with open issues", OperationID: "listWork",
@@ -295,6 +299,13 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 					SessionID: ptr("s-1"), At: 1234, WaitingOn: ptr("ci-run 7")})
 			}),
 	)
+}
+
+// longestDeskIssue is the issue of a desk that waits for memory whose names, number and reason are as long as they can be.
+func longestDeskIssue() (title, text string) {
+	project, node, why := strings.Repeat("p", 40), strings.Repeat("n", 255), "no space available: "+strings.Repeat("10240 MiB were asked for. ", 80)
+	row := store.Workspace{ID: math.MaxInt64, RepositoryProject: &project, Node: &node, RuntimeError: &why}
+	return lifecycle.DeskIssueTitle(row, store.DeskTrouble{Kind: "MEMORY", Since: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)}), lifecycle.DeskIssueText(row, "MEMORY")
 }
 
 // developerID is the id the recording gives the agent "developer". It is read

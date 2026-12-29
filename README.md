@@ -572,6 +572,9 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   `internal/lifecycle/deskwaits.go`): when it has waited for memory for 5 minutes, also without percentages, where its start is refused and the scheduler
   of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs. What cannot be resolved is
   tried again at every look, with one WARN.
+- **qits-projects refuses an issue whose description has more than 280 characters** (qits-5861). So each text is made to fit: the reason and the names of the
+  nodes get the room that is left, and a cut ends in "…" or "and 3 more". The WARN has all of it. An issue that is refused is asked for again every 2 minutes;
+  the reason is in the log as a WARN when it is new, in each process, and at DEBUG after that.
 
 ## Tokens without a project (qits-5404)
 
@@ -776,7 +779,7 @@ agent whose stored limit is used up, that is a usage limit too.
 - It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
 - The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
   again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
-  or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
+  or `/rename`. A used-up limit without a reset time counts too. This is in memory only: a daemon says its last frame again on a new connection.
 - A daemon types by itself what it holds, so it is told of a limit that it does not know, once on each connection:
   `{"type":"agentUsageLimit","commandId":…,"usageLimit":{…}}`, with the `at` of the error's frame as `since`. An older daemon
   drops the frame.

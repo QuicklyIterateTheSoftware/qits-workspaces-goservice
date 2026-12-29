@@ -2,13 +2,19 @@ package lifecycle_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -16,16 +22,75 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// issues is a fake of the issues of qits-projects.
+// issues is a fake of the issues of qits-projects. It refuses what that refuses.
 type issues struct {
 	filed []issue
 	// lost: the issue is filed, and the answer does not arrive. noResolve: none can be resolved.
 	lost, noResolve bool
+	// refuses, when it is not "", is why every issue is refused; asked counts the requests for one.
+	refuses string
+	asked   int
+}
+
+// refusal is why qits-projects refuses the issue, "" when it does not (its internal/work/create.go: requireShortIssue, intake, resolveProject).
+func (i *issues) refusal(project, title, text string) string {
+	switch {
+	case i.refuses != "":
+		return i.refuses
+	case strings.TrimSpace(project) == "":
+		return "projectId is required"
+	case strings.TrimSpace(title) == "":
+		return "title is required"
+	case utf8.RuneCountInString(text) > 280:
+		return "An issue's description holds at most 280 characters. Put the analysis on the related work item."
+	}
+	return ""
+}
+
+// serve is a qits-projects that has these issues, and its client.
+func (i *issues) serve(t *testing.T) *agents.ProjectsClient {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := func(status int, v any) {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /projects/api/work":
+			open := []map[string]string{}
+			for n, f := range i.filed {
+				if f.resolved == "" {
+					open = append(open, map[string]string{"title": f.title, "qualifiedId": fmt.Sprint(n)})
+				}
+			}
+			answer(200, map[string]any{"entities": open})
+		case "POST /projects/api/work":
+			var b struct{ Archetype, Project, Title, Description string }
+			if err := json.NewDecoder(r.Body).Decode(&b); err != nil || b.Archetype != "ISSUE" {
+				t.Errorf("%+v %v", b, err)
+			}
+			id, err := i.OpenIssue(r.Context(), b.Project, b.Title, b.Description)
+			if err != nil {
+				answer(400, map[string]string{"message": err.Error()})
+				return
+			}
+			answer(201, map[string]string{"qualifiedId": id})
+		default:
+			t.Errorf("asked %s %s", r.Method, r.URL)
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &agents.ProjectsClient{URL: srv.URL}
 }
 
 type issue struct{ title, text, resolved string }
 
 func (i *issues) OpenIssue(_ context.Context, project, title, text string) (string, error) {
+	i.asked++
+	if why := i.refusal(project, title, text); why != "" {
+		return "", errors.New(why)
+	}
 	i.filed = append(i.filed, issue{title: title, text: project + ": " + text})
 	if i.lost {
 		i.lost = false
@@ -150,7 +215,7 @@ func TestADeskThatWaitsForMemoryIsToldOf(t *testing.T) {
 				t.Fatalf("%+v", filed)
 			}
 			if f := filed.filed[0]; !strings.HasPrefix(f.title, "The desk of billing waits for memory since ") || !strings.HasPrefix(f.text, "billing: ") ||
-				!strings.Contains(f.text, "o space available") || !strings.Contains(f.text, "`qits nodes allotments set`") || strings.Contains(f.text, "qits nodes memory") {
+				!strings.Contains(f.text, " MiB were asked for") || !strings.Contains(f.text, "node nas ") || !strings.Contains(f.text, "`qits workspaces stop <number>`") {
 				t.Fatalf("%+v", f)
 			}
 			e.Nodes.Forget("c1")
@@ -289,7 +354,7 @@ func TestAFailedDeskKeepsItsMemoryFor15Minutes(t *testing.T) {
 			if len(filed.filed) != 1 || !strings.HasPrefix(filed.filed[0].title, "The desk of billing does not start since ") {
 				t.Fatalf("%+v", filed)
 			}
-			for _, part := range []string{d.WorkspaceID, "The image does not exist", fmt.Sprintf("`qits workspaces start %d`", d.ID)} {
+			for _, part := range []string{fmt.Sprintf("workspace %d ", d.ID), "(the image does not exist)", fmt.Sprintf("`qits workspaces start %d`", d.ID)} {
 				if !strings.Contains(filed.filed[0].text, part) {
 					t.Fatalf("%q is not in %s", part, filed.filed[0].text)
 				}
@@ -441,8 +506,8 @@ func TestAStartThatOthersMayPassIsToldOf(t *testing.T) {
 			if !strings.HasPrefix(f.title, "The workspace "+w.WorkspaceID+" waits for memory since ") {
 				t.Fatal(f.title)
 			}
-			for _, part := range []string{"billing: ", fmt.Sprintf("number %d", w.ID), "10240 MiB", "nodes: nas", "o space available",
-				"`qits nodes allotments set`", fmt.Sprintf("`qits workspaces stop %d`", w.ID)} {
+			for _, part := range []string{"billing: ", fmt.Sprintf("Workspace %d has waited over 60 minutes", w.ID), "10240 MiB of memory on nas,",
+				"`qits workspaces stop <number>`"} {
 				if !strings.Contains(f.text, part) {
 					t.Fatalf("%q is not in %s", part, f.text)
 				}
@@ -478,5 +543,103 @@ func TestAStartThatWaitsWithoutPercentagesIsNotToldOf(t *testing.T) {
 	look(2 * time.Hour)
 	if len(filed.filed) != 0 {
 		t.Fatalf("%+v", filed)
+	}
+}
+
+// longest is a workspace whose issue has the longest variable parts that can be.
+func longest() store.Workspace {
+	why, node := "no space available: "+strings.Repeat("`größer` 😀 ", 200), strings.Repeat("n", 255)
+	return store.Workspace{ID: math.MaxInt64, WorkspaceID: fmt.Sprintf("ws-%d", int64(math.MaxInt64)), RuntimeError: &why, Node: &node}
+}
+
+// Every issue fits into the limit of qits-projects, tells what is wrong, why and what helps, and marks a cut.
+func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
+	manyNodes := slices.Repeat([]string{strings.Repeat("n", 255)}, 100)
+	node, why := "ws-proof", "no space available: 10240 MiB were asked for, and the most that a fitting node has free is 512 MiB"
+	row := store.Workspace{ID: 1000178, RuntimeError: &why, Node: &node}
+	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
+	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
+	for name, c := range map[string]struct {
+		text, want string
+		cut        bool
+	}{
+		"memory": {lifecycle.DeskIssueText(row, "MEMORY"), "The desk is down: workspace 1000178 waits for memory on node ws-proof (10240 MiB were asked for, and the most that a " +
+			"fitting node has free is 512 MiB). Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself.", false},
+		"failed": {lifecycle.DeskIssueText(failed, "FAILED"), "The desk is down: workspace 1000178 fails to start (the image registry.example/qits-workspace:2026.1229.1 does not exist). " +
+			"It is tried again by itself. With the cause gone, `qits workspaces start 1000178` starts it at once. This issue then closes by itself.", false},
+		"failed, no reason": {lifecycle.DeskIssueText(store.Workspace{ID: 7}, "FAILED"), "The desk is down: workspace 7 fails to start. " +
+			"It is tried again by itself. With the cause gone, `qits workspaces start 7` starts it at once. This issue then closes by itself.", false},
+		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
+			"and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself.", false},
+		"longest memory": {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
+		"longest failed": {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
+		"longest passed": {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := utf8.RuneCountInString(c.text)
+			t.Logf("%d: %s", n, c.text)
+			if why := (&issues{}).refusal("billing", "It waits", c.text); why != "" {
+				t.Fatalf("%d characters: %s", n, why)
+			}
+			if c.want != "" && c.text != c.want {
+				t.Fatalf("want %s", c.want)
+			}
+			if strings.Contains(c.text, "…") != c.cut || strings.Count(c.text, "`") != 2 || !strings.HasSuffix(c.text, " by itself.") {
+				t.Fatal("not as it should be")
+			}
+		})
+	}
+	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes); !strings.Contains(text, "… and 99 more,") {
+		t.Fatal(text)
+	}
+}
+
+// What qits-projects refuses is in the log once with its reason, though it is asked again as ever, and a new reason once more. The
+// detail that the issue has no room for is there too.
+func TestARefusedIssueIsLoggedOnceWithItsReason(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	split(e, 8000)
+	filed := &issues{refuses: "Not today."}
+	d, _, _ := told(t, e, filed)
+	pass := clock(e)
+	e.Service.Issues = filed.serve(t)
+	fails(t, e, d.ID)
+	out := logging(e)
+	look := func(d time.Duration) {
+		pass(d)
+		e.Service.TellOfDeskWaits(ctx)
+	}
+	refused := func(why string, want, asked int) {
+		t.Helper()
+		n := 0
+		for line := range strings.Lines(out.String()) {
+			if strings.Contains(line, "level=WARN") && strings.Contains(line, "no issue could be filed") && strings.Contains(line, why) {
+				n++
+			}
+		}
+		if n != want || filed.asked != asked {
+			t.Fatalf("%d WARNs, want %d; asked %d times, want %d: %s", n, want, filed.asked, asked, out)
+		}
+	}
+	look(time.Second)
+	look(16 * time.Minute)
+	refused("Not today.", 1, 1)
+	for range 4 {
+		look(2*time.Minute + time.Second)
+	}
+	refused("Not today.", 1, 5)
+	filed.refuses = "Not here."
+	for range 2 {
+		look(2*time.Minute + time.Second)
+	}
+	refused("Not here.", 1, 7)
+	filed.refuses = ""
+	look(2*time.Minute + time.Second)
+	refused("", 2, 8)
+	if len(filed.filed) != 1 || !strings.Contains(filed.filed[0].text, "(the image does not exist)") {
+		t.Fatalf("%+v", filed)
+	}
+	if n := strings.Count(out.String(), "does not run\" "); n != 1 || !strings.Contains(out.String(), `why="the image does not exist"`) {
+		t.Fatalf("%d: %s", n, out)
 	}
 }
