@@ -294,8 +294,9 @@ func (s *Service) sweepQuotaHistory(ctx context.Context) {
 }
 
 // usedUpLimit is the limit of the agent's provider that is used up now, the one that resets last when there are
-// several. window, when it is not "", is the one asked for.
-func (s *Service) usedUpLimit(ctx context.Context, q *store.Queries, a store.AgentWorktree, window string, now time.Time) (*store.ProviderQuota, error) {
+// several. One whose reset is not known counts only when blind, and after any other. window, when it is not "", is the one
+// asked for.
+func (s *Service) usedUpLimit(ctx context.Context, q *store.Queries, a store.AgentWorktree, window string, blind bool, now time.Time) (*store.ProviderQuota, error) {
 	group, ok := quotaGroupOf(a.Harness, deref(a.QuotaModel))
 	if !ok {
 		return nil, nil
@@ -307,10 +308,10 @@ func (s *Service) usedUpLimit(ctx context.Context, q *store.Queries, a store.Age
 	var last *store.ProviderQuota
 	for _, r := range rows {
 		if r.Harness != a.Harness || r.QuotaGroup != group || (window != "" && r.QuotaWindow != window) || r.UsedPercent < usedUp ||
-			r.ResetsAt == nil || !r.ResetsAt.After(now) {
+			(r.ResetsAt == nil && !blind) || !quotaEnd(r.ResetsAt, r.ReportedAt, r.QuotaWindow).After(now) {
 			continue
 		}
-		if last == nil || r.ResetsAt.After(*last.ResetsAt) {
+		if last == nil || (r.ResetsAt != nil && (last.ResetsAt == nil || r.ResetsAt.After(*last.ResetsAt))) {
 			last = &r
 		}
 	}

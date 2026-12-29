@@ -779,7 +779,7 @@ agent whose stored limit is used up, that is a usage limit too.
 - It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
 - The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
   again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
-  or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
+  or `/rename`. A used-up limit without a reset time counts too. This is in memory only: a daemon says its last frame again on a new connection.
 - A daemon types by itself what it holds, so it is told of a limit that it does not know, once on each connection:
   `{"type":"agentUsageLimit","commandId":…,"usageLimit":{…}}`, with the `at` of the error's frame as `since`. An older daemon
   drops the frame.

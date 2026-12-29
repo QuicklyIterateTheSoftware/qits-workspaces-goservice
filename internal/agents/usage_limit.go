@@ -123,7 +123,7 @@ func (s *Service) noteLimit(ctx context.Context, q *store.Queries, a *store.Agen
 			window = nil
 		}
 		if until == nil {
-			used, err := s.usedUpLimit(ctx, q, *a, deref(window), now)
+			used, err := s.usedUpLimit(ctx, q, *a, deref(window), false, now)
 			if err != nil {
 				return false, err
 			}
@@ -148,7 +148,7 @@ func (s *Service) noteLimit(ctx context.Context, q *store.Queries, a *store.Agen
 	if !f.failed || (a.UsageLimitOver != nil && !when.After(*a.UsageLimitOver)) {
 		return false, nil
 	}
-	used, err := s.usedUpLimit(ctx, q, *a, "", now)
+	used, err := s.usedUpLimit(ctx, q, *a, "", true, now)
 	if err != nil || used == nil {
 		return false, err
 	}
@@ -205,7 +205,7 @@ func (s *Service) lateLimit(ctx context.Context, a store.AgentWorktree) error {
 			(row.UsageLimitOver != nil && !at.After(*row.UsageLimitOver)) {
 			return err
 		}
-		used, err := s.usedUpLimit(ctx, q, row, "", s.now())
+		used, err := s.usedUpLimit(ctx, q, row, "", true, s.now())
 		if err != nil || used == nil {
 			return err
 		}
@@ -277,7 +277,7 @@ func (s *Service) wakeFromQuota(ctx context.Context) {
 func (s *Service) wake(ctx context.Context, a store.AgentWorktree) error {
 	now := s.now()
 	if a.UsageLimitUntil == nil { // a status line may have said it since
-		used, err := s.usedUpLimit(ctx, s.q, a, deref(a.UsageLimitWindow), now)
+		used, err := s.usedUpLimit(ctx, s.q, a, deref(a.UsageLimitWindow), false, now)
 		if err != nil {
 			return err
 		}

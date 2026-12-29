@@ -604,3 +604,59 @@ func TestTheDaemonIsNotToldWhatItSaid(t *testing.T) {
 	l.pass()
 	l.waits(&reset)
 }
+
+// A used-up limit whose reset is not known is waited for as any other such wait: it is tried each hour.
+func TestAUsedUpLimitWithoutAResetIsTriedEachHour(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessAgy)
+	l.setIdleRow()
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 97, nil))
+	l.fails()
+	turns := len(l.daemon.turns())
+	l.after(5 * time.Second)
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, nil))
+	l.tells("a message")
+	if w := l.waits(nil); *w.Window != apigen.QuotaWindowFiveHour {
+		t.Fatalf("%+v", w)
+	}
+	l.after(59 * time.Minute)
+	l.pass()
+	l.wantTurns("in the first hour", turns)
+	l.wantStarts(1)
+	l.after(time.Hour)
+	l.pass()
+	l.pass()
+	l.wantStarts(2)
+	if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+		t.Fatalf("started again with %q", said)
+	}
+	l.after(time.Hour + time.Minute) // it stops again
+	l.hook("BUSY", "PreInvocation")
+	l.after(time.Hour + 2*time.Minute)
+	l.fails()
+	l.waits(nil)
+	l.after(2 * time.Hour)
+	l.pass()
+	l.wantStarts(2)
+	l.after(2*time.Hour + 2*time.Minute)
+	l.pass()
+	l.pass()
+	l.wantStarts(3)
+
+	// The value is one of a window that is over: an error is no stop at it.
+	l.after(6 * time.Hour)
+	l.hook("BUSY", "PreInvocation")
+	l.after(6*time.Hour + time.Minute)
+	l.fails()
+	l.pass()
+	if w := l.worker(l.id); w.WaitsForQuota != nil {
+		t.Fatalf("it waits for a limit of an earlier window: %+v", w.WaitsForQuota)
+	}
+}
+
+func TestAKnownResetCountsBeforeAnUnknownOne(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessAgy)
+	reset := l.start.Add(time.Hour)
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset), limit("gemini", "WEEKLY", 100, nil))
+	l.fails()
+	l.waits(&reset)
+}
