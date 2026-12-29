@@ -31,13 +31,13 @@ var bodies = calls.Bodies{Invalid: calls.Saying(notThisJSON)}
 func refuse(message string) error { return calls.Refuse(http.StatusBadRequest, message) }
 
 // person is the BranchController's own refusal in the method body, as Java
-// keeps it beside the class's roles. qits:system passes too (owner ruling,
-// qits-3092).
+// keeps it beside the class's roles. It admits a person, an admin agent, and
+// qits:system too (owner ruling, qits-3092).
 func person(ctx context.Context, route string) error {
 	if desk.HasAnyRole(ctx, auth.RoleAdmin, "qits:admin-agent", auth.RoleSystem) {
 		return nil
 	}
-	return calls.Refuse(http.StatusForbidden, route+" is a person's API: it wants qits:admin, and this token carries only machine roles")
+	return calls.Refuse(http.StatusForbidden, route+" takes qits:admin or qits:admin-agent, and this token has neither")
 }
 
 func (a API) mergeBranch(ctx context.Context, call apigen.MergeBranchCall) (none apigen.MergeBranchAnswer, _ error) {
