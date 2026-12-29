@@ -2152,6 +2152,60 @@
       ]
     },
     {
+      "name": "an agent whose token renewal is noted",
+      "slug": "an-agent-whose-token-renewal-is-noted",
+      "params": {
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "workspaceId": "1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{agentId}",
+          "status": 200,
+          "file": "an-agent-whose-token-renewal-is-noted/getAgent.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [
+              "$.tokenRenewal.requestedAt",
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{agentId}/renew-token",
+          "status": 200,
+          "file": "an-agent-whose-token-renewal-is-noted/cancelAgentTokenRenewal.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "an agent in the middle of a turn",
       "slug": "an-agent-in-the-middle-of-a-turn",
       "params": {
