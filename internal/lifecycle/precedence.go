@@ -22,8 +22,12 @@ import (
 //	the longest waiting    where the percentages apply: of the waiting starts that can fit there at all, the first one has its
 //	                       memory kept on one node, the one with the most room for it, until it has waited for firstKeeps
 //
-// Any other start gets what is beside that. Without such room it does not ask nodes-control for its memory alone, not even for the
-// turn: it could be granted what becomes free in that moment (allotments.go).
+// Any other start gets what is beside that. Memory becomes free at any moment, also between the measurement and the request, so without
+// such room it asks for so much that a grant leaves the whole of what the others need: not only what they miss now, but also what their
+// old containers still have (whole). Where the percentage does not allow that, it does not ask. With such room it asks for its own size:
+// that was free beside the others already. The containers are read after the rooms for that (measure), so an old container that ends in
+// between makes the room too small and never too large. What no measurement shows, a desk that
+// goes just then, is looked for after the grant (takenBack).
 
 const (
 	// failedKeeps is how long a project workspace that failed keeps its memory. Then somebody is told (deskwaits.go).
@@ -34,18 +38,20 @@ const (
 
 // claim is what is kept on a node for those that come before a start.
 type claim struct {
-	// desk: a project workspace without a container may go there. desks is what it still needs, 0 while its old container has it.
-	desk  bool
-	desks int64
+	// desks is what the project workspaces without a container that may go there still need, desksOld what their old containers have of it.
+	desks, desksOld int64
 	// running is the memory of the project workspaces that have their container there.
 	running int64
-	// first is what the longest waiting start still needs.
-	first int64
+	// first and firstOld are the same of the longest waiting start.
+	first, firstOld int64
 	// who is it for, "" when nothing is claimed.
 	who string
 }
 
 func (c claim) kept() int64 { return c.desks + c.first }
+
+// whole is what they need in all.
+func (c claim) whole() int64 { return c.kept() + c.desksOld + c.firstOld }
 
 // readClaims reads what others may claim before the start of row, nil for a new workspace. A project workspace waits for nobody.
 func (m *measured) readClaims(ctx context.Context, s *Service, row *store.Workspace, containers []nodescontrol.Container) error {
@@ -76,8 +82,10 @@ func (m *measured) readClaims(ctx context.Context, s *Service, row *store.Worksp
 		}
 		for _, n := range nodes {
 			c := m.claims[n.Target]
-			c.desk, c.who = true, "the project workspace "+d.WorkspaceID
-			c.desks += max(size-heldBy(containers, d, n.Target), 0)
+			old := min(heldBy(containers, d, n.Target), size)
+			c.who = "the project workspace " + d.WorkspaceID
+			c.desks += size - old
+			c.desksOld += old
 			m.claims[n.Target] = c
 		}
 	}
@@ -140,7 +148,8 @@ func (m *measured) readFirst(ctx context.Context, s *Service, row *store.Workspa
 		}
 		taken[on] = true
 		c := m.claims[on]
-		c.first = max(size-heldBy(containers, w, on), 0)
+		c.firstOld = min(heldBy(containers, w, on), size)
+		c.first = size - c.firstOld
 		c.who = cmp.Or(c.who, "the workspace "+w.WorkspaceID+", which has waited longest")
 		m.claims[on] = c
 	}
@@ -161,7 +170,7 @@ func (m measured) besideDesks(s *Service, node string) int64 {
 func (m measured) canEverFit(node string, size int64) bool {
 	mine, on := m.shares[node]
 	c := m.claims[node]
-	return on && mine.row != nil && mine.row.AllottedMb != nil && *mine.row.AllottedMb*mib-c.running-c.desks >= size
+	return on && mine.row != nil && mine.row.AllottedMb != nil && *mine.row.AllottedMb*mib-c.running-c.desks-c.desksOld >= size
 }
 
 // longestWaiting orders waiting starts, the project workspaces before all others.
@@ -238,9 +247,23 @@ func (r nodeRoom) forOthers(size int64) string {
 	return "What is free there goes first to " + r.claim.who
 }
 
-// forTheDesk tells whether size bytes would fit but for a project workspace.
+// forTheDesk tells whether size bytes would fit but for a project workspace, now or once its old container has ended.
 func (r nodeRoom) forTheDesk(size int64) bool {
-	return r.room != nil && *r.room+r.claim.kept() >= size && *r.room+r.claim.first < size
+	return r.room != nil && *r.room+r.claim.kept()+r.claim.desksOld >= size && *r.room+r.claim.first < size
+}
+
+func (r nodeRoom) fits(size int64) bool { return r.room != nil && *r.room >= size }
+
+// takenBack stops the row's container on node again, under the node's lock, when it was granted size bytes that a project workspace needs:
+// that one went, or the node came back, between the measurement and the request. nil when it may stay.
+func (s *Service) takenBack(ctx context.Context, row store.Workspace, node string, size int64) (*nodescontrol.Problem, error) {
+	room, err := s.measure(ctx, &row)
+	if err != nil || !room.room(s, node).forTheDesk(size) {
+		return nil, err
+	}
+	s.log().Info("a workspace's container was granted the memory of a project workspace; it is stopped", "workspace", row.ID, "node", node)
+	_, err = s.Containers.StopContainer(ctx, row.ContainerID.String())
+	return noRoomOn(room, s, node, size), err
 }
 
 // lockedNode runs fn under the lock of node, as placeOn does, so that it does not fall between the measurement and the request of
@@ -274,11 +297,14 @@ func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodesco
 		if err != nil {
 			return err
 		}
-		if size := int64(c.MemoryMb) * mib; room.room(s, c.Node.Target).forTheDesk(size) {
+		size, now := int64(c.MemoryMb)*mib, room.room(s, c.Node.Target)
+		if now.forTheDesk(size) {
 			refused = noRoomOn(room, s, c.Node.Target, size)
 			return nil
 		}
-		got, err = s.Containers.StartContainer(ctx, c.ID)
+		if got, err = s.Containers.StartContainer(ctx, c.ID); err == nil && !now.fits(size) {
+			refused, err = s.takenBack(ctx, row, c.Node.Target, size)
+		}
 		return err
 	})
 	if err == nil && refused != nil {

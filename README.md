@@ -539,6 +539,8 @@ nodes-control from before them, all of the above stays as it is: `GET /nodes/api
   for one start. One that can never fit, that is, whose memory is more than the percentage leaves beside the desks, is passed over and blocks
   nobody, and so is one that no node can fill now. **It holds back others until it has waited for an hour** (`queued_at`). Then they pass it; it still waits
   and starts when it fits, tried before those that came later. Its name is in the `runtimeError` of the others; stopping it lets them go on.
+  **A start that still waits after its hour is reported** once, by a WARN and an issue in its project: which workspace, how much memory, on which nodes
+  and what helps. The issue is resolved when it starts or does not wait any more.
 - **What a person sees:** `runtimeError`, the refusal and the capacity's `detail` have the sentence "The percentage of the workspaces on node
   ws-proof is the reason, not its memory", or "The memory of node ws-proof is the reason, not the percentage of the workspaces".
 
@@ -550,8 +552,11 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   to: after a recreate, a renewal to a new image, or when its container went. Any other start gets only what is beside that, and
   does not ask nodes-control for its memory otherwise. It is refused or waits as on a full node, and says that the desk goes first. Where the percentages apply
   it asks for its own memory and the desk's together: that is refused while only one of them fits, and keeps the turn there, also while the desk itself does not ask.
+- **The desk's memory may become free at any moment**, also between the measurement of another start and its request. So that start asks for the desk's whole
+  memory on top, also while the old container still has it, and does not ask while the percentage is too small for that. A desk whose container goes by itself
+  just then is seen after the grant: the other container is stopped again, and its start waits. The same whole is asked for on top for the longest waiting start.
 - **A desk that failed keeps its memory for 15 minutes** from the first failure on. Then others get it. When its next start finds no memory, it comes first
-  again until it has some; when that start fails too, the 15 minutes do not begin anew. They do once it ran, or was stopped.
+  again until it has some; when that start fails too, the 15 minutes do not begin anew. They do once it ran, however short, or was stopped.
 - A container that went, of another workspace, is started again without a look at the split, as ever. Only when it would fit but for the desk it is not, and then
   its start waits, on every node.
 - It is read from the rows and the containers under the node's advisory lock, and the desk's container is stopped under the same lock, so it holds for
@@ -559,7 +564,8 @@ A project workspace, the desk's, gets its memory before every other workspace, o
 - It holds among the workspaces only: another service can still take the memory.
 - **A desk that does not run is reported**, as it cannot tell of it itself: a WARN and an issue in its project, once for each time (`desk_trouble`,
   `internal/lifecycle/deskwaits.go`): when it has waited for memory for 5 minutes, also without percentages, where its start is refused and the scheduler
-  of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs.
+  of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs. What cannot be resolved is
+  tried again at every look, with one WARN.
 
 ## Tokens without a project (qits-5404)
 

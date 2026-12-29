@@ -3,6 +3,7 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -508,4 +509,231 @@ func TestAStartThatIsGrantedTheMemoryOfBoth(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs(t, e, d.ID)
+}
+
+// moment is a nodes-control where something happens at a point between the measurements and the requests: before the first request for
+// a workspace's container, or before the n-th read of the containers or of the percentages.
+type moment struct {
+	lifecycle.Containers
+	at    string
+	n     int
+	event func()
+}
+
+func (m *moment) reach(point string) {
+	if m.at != point || m.event == nil {
+		return
+	}
+	if m.n--; m.n <= 0 {
+		event := m.event
+		m.event = nil
+		event()
+	}
+}
+
+func (m *moment) PutContainer(ctx context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, bool, error) {
+	if !r.Job {
+		m.reach("request")
+	}
+	return m.Containers.PutContainer(ctx, id, r)
+}
+
+func (m *moment) StartContainer(ctx context.Context, id string) (nodescontrol.Container, error) {
+	m.reach("request")
+	return m.Containers.StartContainer(ctx, id)
+}
+
+func (m *moment) ListAllotments(ctx context.Context, node string) ([]nodescontrol.ServiceMemory, error) {
+	m.reach("percentages")
+	return m.Containers.ListAllotments(ctx, node)
+}
+
+func (m *moment) ListContainers(ctx context.Context, consumer string) ([]nodescontrol.Container, error) {
+	if consumer == "" {
+		m.reach("containers")
+	}
+	return m.Containers.ListContainers(ctx, consumer)
+}
+
+// moments are all of them for one try of a waiting start, which measures three times: before it, when it chooses a node, and under the
+// lock.
+var moments = []moment{{at: "request"}, {at: "percentages", n: 1}, {at: "percentages", n: 2}, {at: "percentages", n: 3},
+	{at: "containers", n: 1}, {at: "containers", n: 2}, {at: "containers", n: 3}}
+
+// The memory of the node is short, and that of the desk becomes free in the moment of another start: its old container ends, after a
+// recreate or a renewal, or it goes by itself. Whenever that is, the desk has its memory afterwards. 50 % leave enough for both, 24 %
+// for no more than the two.
+func TestNoMomentGivesTheMemoryOfTheDeskAway(t *testing.T) {
+	set := func(e *lt.Env, d store.Workspace, state string) {
+		e.Nodes.Set(d.ContainerID.String(), func(c *nodescontrol.Container) { c.State = state })
+	}
+	for name, c := range map[string]struct {
+		// before is what happened to the desk before the try, event what does in the moment, back how the desk starts.
+		before, event, back func(t *testing.T, e *lt.Env, d store.Workspace)
+	}{
+		"recreated": {
+			func(t *testing.T, e *lt.Env, d store.Workspace) { recreate(t, e, d.ID) },
+			func(_ *testing.T, e *lt.Env, d store.Workspace) { hasEnded(e, d.ContainerID.String()) },
+			func(_ *testing.T, e *lt.Env, _ store.Workspace) { e.Service.StartWaiting(ctx) },
+		},
+		"renewed": {
+			func(t *testing.T, e *lt.Env, d store.Workspace) {
+				if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
+					t.Fatal(err)
+				}
+				set(e, d, nodescontrol.StateStopping)
+			},
+			func(_ *testing.T, e *lt.Env, d store.Workspace) { set(e, d, nodescontrol.StateStopped) },
+			func(t *testing.T, e *lt.Env, d store.Workspace) {
+				if _, err := e.Service.Start(ctx, d.ID); err != nil {
+					t.Errorf("the desk: %v", err)
+				}
+			},
+		},
+		"went": {
+			func(*testing.T, *lt.Env, store.Workspace) {},
+			func(_ *testing.T, e *lt.Env, d store.Workspace) { set(e, d, nodescontrol.StateGone) },
+			func(_ *testing.T, e *lt.Env, _ store.Workspace) { e.Service.ReconcileContainers(ctx) },
+		},
+	} {
+		for _, percent := range []int{50, 24} {
+			for _, m := range moments {
+				t.Run(fmt.Sprintf("%s/%d/%s%d", name, percent, m.at, m.n), func(t *testing.T) {
+					e := shared(t, percent)
+					pass := clock(e)
+					d := desk(t, e)
+					another(e, "c1", 32000) // 4928 MiB are free beside the desk, 8000 without it
+					w := startRefused(t, e, memoryIs)
+					c.before(t, e, d)
+					if name != "went" {
+						e.Daemons.Disconnect(d.ID)
+					}
+					// Below the 2 minutes that the desk waits for its old container, and above those of the worker's turn.
+					pass(119 * time.Second)
+					e.Service.StartWaiting(ctx)
+					if _, err := e.Service.DB.Exec(ctx, "update workspace set queued_at = queued_at + interval '100 seconds' where id = $1", d.ID); err != nil {
+						t.Fatal(err)
+					}
+					pass(2*time.Minute - 21*time.Second)
+					m.Containers, m.event = e.Service.Containers, func() { c.event(t, e, d) }
+					e.Service.Containers = &m
+					for range 3 {
+						e.Service.StartWaiting(ctx)
+						if status(t, e, w.ID) != apigen.WorkspaceRuntimeStatusStopped.String() {
+							t.Fatal("the worker took the memory of the desk")
+						}
+						pass(30 * time.Second)
+					}
+					if m.event != nil {
+						m.event()
+					}
+					c.back(t, e, d)
+					got := row(t, e, d.ID)
+					if k, _, ok := e.Nodes.Container(got.ContainerID.String()); !ok || k.State != nodescontrol.StateRunning {
+						t.Fatalf("the desk: %s %s, its container %s", got.RuntimeStatus, str(got.RuntimeError), k.State)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The same for the longest waiting start, which was recreated and whose old container ends in the moment of a smaller one that waits.
+func TestNoMomentGivesTheMemoryOfTheLongestWaitingAway(t *testing.T) {
+	for _, m := range moments {
+		t.Run(fmt.Sprintf("%s%d", m.at, m.n), func(t *testing.T) {
+			e := shared(t, 50)
+			e.Service.Settings.WorkerContainerMemoryMb = 10240
+			long := slot(t, e)
+			if _, err := q(e).SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &long.ID, AgentID: newWorker(t, e)}); err != nil {
+				t.Fatal(err)
+			}
+			startedOnNodes2(t, e, long.ID)
+			long = row(t, e, long.ID)
+			another(e, "c1", 28000) // 1760 MiB are free
+			pass := clock(e)
+			recreate(t, e, long.ID)
+			e.Daemons.Disconnect(long.ID)
+			pass(time.Second)
+			small := startRefused(t, e, "no space available")
+			pass(119 * time.Second)
+			// It still waits for its old container, and the small one tries.
+			if _, err := e.Service.DB.Exec(ctx, "update workspace set queued_at = queued_at + interval '60 seconds' where id in ($1, $2)", long.ID, small.ID); err != nil {
+				t.Fatal(err)
+			}
+			pass(2 * time.Second)
+			m.Containers, m.event = e.Service.Containers, func() { hasEnded(e, long.ContainerID.String()) }
+			e.Service.Containers = &m
+			e.Service.StartWaiting(ctx)
+			waits(t, e, small.ID, "no space available")
+			if m.event != nil {
+				m.event()
+			}
+			pass(2 * time.Second)
+			e.Service.StartWaiting(ctx)
+			if got := row(t, e, long.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+				t.Fatalf("the longest waiting: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+			}
+		})
+	}
+}
+
+// A container of a worker that went is not started again on the memory of the desk either, when that becomes free in the same moment: its
+// start waits.
+func TestNoMomentStartsAWorkerAgainOnTheMemoryOfTheDesk(t *testing.T) {
+	for _, state := range []string{nodescontrol.StateStopping, nodescontrol.StateRunning} {
+		for _, m := range []moment{{at: "request"}, {at: "percentages", n: 1}, {at: "containers", n: 1}, {at: "containers", n: 2}} {
+			t.Run(fmt.Sprintf("%s/%s%d", state, m.at, m.n), func(t *testing.T) {
+				e := shared(t, 50)
+				d := desk(t, e)
+				w := startedOnNodes(t, e)
+				if state == nodescontrol.StateStopping {
+					if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				set := func(id, state string) { e.Nodes.Set(id, func(c *nodescontrol.Container) { c.State = state }) }
+				set(d.ContainerID.String(), state)
+				e.Daemons.Disconnect(d.ID)
+				gone(e, w)
+				another(e, "c1", 32000)
+				m.Containers, m.event = e.Service.Containers, func() { set(d.ContainerID.String(), nodescontrol.StateGone) }
+				e.Service.Containers = &m
+				e.Service.ReconcileContainers(ctx)
+				waited := row(t, e, w.ID)
+				if waited.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || waited.QueuedAt == nil {
+					t.Fatalf("the worker: %s %s", waited.RuntimeStatus, str(waited.RuntimeError))
+				}
+				if state == nodescontrol.StateStopping {
+					if _, err := e.Service.Start(ctx, d.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				e.Service.ReconcileContainers(ctx)
+				if k, _, _ := e.Nodes.Container(row(t, e, d.ID).ContainerID.String()); k.State != nodescontrol.StateRunning {
+					t.Fatalf("the desk's container is %s", k.State)
+				}
+			})
+		}
+	}
+}
+
+// The node comes back in the moment of the request, and nobody could tell its room before: the worker gives the memory of the desk back.
+func TestANodeThatComesBackInTheMomentKeepsTheDesksMemory(t *testing.T) {
+	e := shared(t, 50)
+	pass := clock(e)
+	d := desk(t, e)
+	another(e, "c1", 32000)
+	w := startRefused(t, e, memoryIs)
+	gone(e, d)
+	node := func(state string) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].State = state }) }
+	node("lost")
+	e.Service.Containers = &moment{Containers: e.Service.Containers, at: "request", event: func() { node("current") }}
+	pass(2*time.Minute + time.Second)
+	e.Service.StartWaiting(ctx)
+	waits(t, e, w.ID, forTheDesk+d.WorkspaceID)
+	e.Service.ReconcileContainers(ctx)
+	if k, _, _ := e.Nodes.Container(d.ContainerID.String()); k.State != nodescontrol.StateRunning {
+		t.Fatalf("the desk's container is %s", k.State)
+	}
 }

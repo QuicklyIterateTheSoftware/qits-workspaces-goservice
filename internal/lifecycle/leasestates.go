@@ -436,6 +436,12 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 			s.noteLate(row, slot)
 			then = goOnLate
 		}
+		if to == apigen.WorkspaceRuntimeStatusRunning.String() && row.ProjectAgents {
+			// Here, as it may fail again before the next look (deskwaits.go).
+			if err := q.EndDeskFailure(ctx, store.EndDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
+				return err
+			}
+		}
 		written = &row
 		_, err = q.UpdateWorkspace(ctx, updateOf(row))
 		return err

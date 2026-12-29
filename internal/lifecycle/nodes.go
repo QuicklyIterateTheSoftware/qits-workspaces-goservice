@@ -951,7 +951,7 @@ var errOvertaken = errors.New("it was stopped before its container was requested
 // partition. The lock is held for the measurement and the request only. A node without room comes back
 // as a no-space problem and no error. One whose percentages apply, which on tells, is asked all the same: nodes-control
 // decides there, and its refusal keeps this service's turn. When another start comes first (precedence.go), it is asked for the memory
-// of both, if the percentage leaves that.
+// of both, if the percentage leaves that. One that is granted without room for it here may be taken back.
 //
 // The start's token is read under the lock too: the container's id is the row's, so the request of a
 // start that was stopped meanwhile would replace the container of a newer one. That is errOvertaken.
@@ -990,7 +990,9 @@ func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, nod
 			}
 			// Both fit by now: the container gets its own size, and the other one has the rest.
 		}
-		got, _, err = s.Containers.PutContainer(ctx, row.ContainerID.String(), req)
+		if got, _, err = s.Containers.PutContainer(ctx, row.ContainerID.String(), req); err == nil && !room.room(s, node).fits(size) {
+			refused, err = s.takenBack(ctx, row, node, size)
+		}
 		return err
 	})
 	return got, refused, on, err

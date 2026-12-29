@@ -28,3 +28,11 @@ update desk_trouble set over_at = @over_at::timestamptz where id = @id and over_
 
 -- name: ForgetDeskTrouble :exec
 delete from desk_trouble where id = @id;
+
+-- name: EndDeskFailure :exec
+-- The workspace runs, however short: when it fails again, that is a new trouble.
+update desk_trouble set over_at = @over_at::timestamptz where workspace_id = @workspace_id and kind = 'FAILED' and over_at is null;
+
+-- name: WarnUnsettledDeskTrouble :execrows
+-- 1 for the one process that warns that it could not be settled.
+update desk_trouble set unsettled_at = @unsettled_at::timestamptz where id = @id and unsettled_at is null;

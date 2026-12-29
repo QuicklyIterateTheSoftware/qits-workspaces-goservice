@@ -114,8 +114,8 @@ func reasonOn(name string, byAllotment bool) string {
 func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
 	reason := r.forOthers(size)
 	p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: r.claim.who != ""}
-	// With what is kept for others on top, nodes-control grants it only when all of them fit.
-	if all := size + r.claim.kept(); *r.left >= all {
+	// With all that the others need on top, nodes-control grants it only when all of them fit (precedence.go).
+	if all := size + r.claim.whole(); *r.left >= all {
 		p.TurnMb = all / mib
 	}
 	if reason == "" {

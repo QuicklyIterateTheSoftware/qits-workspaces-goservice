@@ -1146,7 +1146,7 @@
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.DeskTrouble",
       "table": "desk_trouble",
       "marking": "technical",
-      "reason": "What keeps a desk from running and since when, so that each time is told of once and its memory is not kept for ever (qits-5823); bookkeeping no API hands out",
+      "reason": "What keeps a desk, or a start that waits for long, from running and since when, so that each time is told of once and the desk's memory is not kept for ever (qits-5823); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

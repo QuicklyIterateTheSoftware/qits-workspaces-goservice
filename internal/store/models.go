@@ -235,6 +235,7 @@ type DeskTrouble struct {
 	FilingAt    *time.Time
 	Issue       *string
 	OverAt      *time.Time
+	UnsettledAt *time.Time
 }
 
 type KeptWorkVolume struct {

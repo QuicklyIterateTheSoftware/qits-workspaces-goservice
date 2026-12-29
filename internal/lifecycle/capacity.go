@@ -279,11 +279,12 @@ func (s *Service) measure(ctx context.Context, row *store.Workspace) (measured, 
 	if m.resources, err = s.Containers.ListResources(ctx); err != nil {
 		return m, err
 	}
-	containers, err := s.Containers.ListContainers(ctx, "")
-	if err != nil {
+	if err := m.readShares(ctx, s); err != nil {
 		return m, err
 	}
-	if err := m.readShares(ctx, s); err != nil {
+	// After the rooms: one that ends in between is no room yet, and what is kept does not count on its memory any more (precedence.go).
+	containers, err := s.Containers.ListContainers(ctx, "")
+	if err != nil {
 		return m, err
 	}
 	for _, c := range containers {

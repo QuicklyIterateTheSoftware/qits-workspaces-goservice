@@ -348,3 +348,135 @@ func TestAFailedDeskKeepsItsMemoryForAgentsThatNeverRan(t *testing.T) {
 	look(2 * time.Minute)
 	startedOnNodes2(t, e, w.ID)
 }
+
+// A desk that failed, was repaired and ran for less than the time between two looks has its full 15 minutes when it fails again, and
+// the issue of the first time is resolved.
+func TestARepairedDeskThatFailsAgainHasItsFull15Minutes(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	split(e, 8000)
+	filed := &issues{}
+	d, other, look := told(t, e, filed)
+	fails(t, e, d.ID)
+	look(time.Second)
+	look(16 * time.Minute)
+	if len(filed.filed) != 1 {
+		t.Fatalf("%+v", filed)
+	}
+	if _, err := e.Service.Start(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	runs(t, e, d.ID)
+	fails(t, e, d.ID) // no look saw it run
+	w := slot(t, e)
+	for range 14 {
+		look(time.Minute)
+		if _, err := other.Start(ctx, w.ID); !lifecycle.IsNoSpace(err) {
+			t.Fatalf("the worker took the memory of the desk: %v", err)
+		}
+	}
+	if len(filed.filed) != 1 || !strings.HasPrefix(filed.filed[0].resolved, "The desk ran.") {
+		t.Fatalf("%+v", filed)
+	}
+	look(2 * time.Minute)
+	if len(filed.filed) != 2 || filed.filed[1].resolved != "" {
+		t.Fatalf("%+v", filed)
+	}
+	startedOnNodes2(t, e, w.ID)
+}
+
+// An issue that cannot be resolved gives one WARN of two processes, however long that lasts.
+func TestAnIssueThatCannotBeResolvedWarnsOnce(t *testing.T) {
+	e := shared(t, 20)
+	filed := &issues{noResolve: true}
+	d, other, look := told(t, e, filed)
+	fails(t, e, d.ID)
+	look(time.Second)
+	look(16 * time.Minute)
+	if _, err := e.Service.Start(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	runs(t, e, d.ID)
+	out := logging(e)
+	other.Log = e.Service.Log
+	for range 20 {
+		look(30 * time.Second)
+	}
+	if n := strings.Count(out.String(), "level=WARN"); n != 1 {
+		t.Fatalf("%d: %s", n, out)
+	}
+	filed.noResolve = false
+	look(30 * time.Second)
+	if filed.filed[0].resolved != "The desk runs." {
+		t.Fatalf("%+v", filed)
+	}
+}
+
+// A start that waits where the percentages apply is told of once, by whichever of two processes, when it has waited for its hour. The
+// issue is resolved when it starts, or when somebody stops it.
+func TestAStartThatOthersMayPassIsToldOf(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprint("stopped ", stopped), func(t *testing.T) {
+			e := shared(t, 50)
+			filed := &issues{}
+			_, _, look := told(t, e, filed)
+			ours(e, "c1", 12000)
+			w := waitingWorker(t, e, percentIs)
+			if _, err := e.Service.DB.Exec(ctx, "update workspace set repository_project = 'billing' where id = $1", w.ID); err != nil {
+				t.Fatal(err)
+			}
+			for range 59 {
+				look(time.Minute)
+			}
+			if len(filed.filed) != 0 {
+				t.Fatalf("told too early: %+v", filed)
+			}
+			for range 10 {
+				look(time.Minute)
+				e.Service.StartWaiting(ctx)
+			}
+			if len(filed.filed) != 1 || filed.filed[0].resolved != "" {
+				t.Fatalf("%+v", filed)
+			}
+			f := filed.filed[0]
+			if !strings.HasPrefix(f.title, "The workspace "+w.WorkspaceID+" waits for memory since ") {
+				t.Fatal(f.title)
+			}
+			for _, part := range []string{"billing: ", fmt.Sprintf("number %d", w.ID), "10240 MiB", "nodes: nas", "o space available",
+				"`qits nodes allotments set`", fmt.Sprintf("`qits workspaces stop %d`", w.ID)} {
+				if !strings.Contains(f.text, part) {
+					t.Fatalf("%q is not in %s", part, f.text)
+				}
+			}
+			want := "The workspace has its memory."
+			if stopped {
+				want = "Its start does not wait any more."
+				if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.Nodes.Forget("c1")
+				look(2 * time.Minute)
+				e.Service.StartWaiting(ctx)
+			}
+			look(30 * time.Second)
+			look(30 * time.Second)
+			if len(filed.filed) != 1 || filed.filed[0].resolved != want {
+				t.Fatalf("%+v", filed)
+			}
+		})
+	}
+}
+
+// Without percentages there is no hour, and nothing is told.
+func TestAStartThatWaitsWithoutPercentagesIsNotToldOf(t *testing.T) {
+	e := shared(t, 50)
+	filed := &issues{}
+	_, _, look := told(t, e, filed)
+	another(e, "c1", 36000)
+	startRefused(t, e, memoryIs)
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { delete(n.Shares, lt.NodeNas) })
+	look(2 * time.Hour)
+	if len(filed.filed) != 0 {
+		t.Fatalf("%+v", filed)
+	}
+}

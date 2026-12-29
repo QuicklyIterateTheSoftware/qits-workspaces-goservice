@@ -230,6 +230,7 @@ erDiagram
     timestamptz over_at
     timestamptz since "not null"
     timestamptz told_at
+    timestamptz unsettled_at
     bigint workspace_id FK "not null"
   }
   %% kept_work_volume: qits.wohlben.eu/qits-workspaces-goservice/internal/store.KeptWorkVolume (service)

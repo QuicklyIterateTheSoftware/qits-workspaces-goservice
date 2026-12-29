@@ -46,6 +46,21 @@ func (q *Queries) ClaimDeskTroubleFiling(ctx context.Context, arg ClaimDeskTroub
 	return result.RowsAffected(), nil
 }
 
+const endDeskFailure = `-- name: EndDeskFailure :exec
+update desk_trouble set over_at = $1::timestamptz where workspace_id = $2 and kind = 'FAILED' and over_at is null
+`
+
+type EndDeskFailureParams struct {
+	OverAt      time.Time
+	WorkspaceID int64
+}
+
+// The workspace runs, however short: when it fails again, that is a new trouble.
+func (q *Queries) EndDeskFailure(ctx context.Context, arg EndDeskFailureParams) error {
+	_, err := q.db.Exec(ctx, endDeskFailure, arg.OverAt, arg.WorkspaceID)
+	return err
+}
+
 const endDeskTrouble = `-- name: EndDeskTrouble :execrows
 update desk_trouble set over_at = $1::timestamptz where id = $2 and over_at is null
 `
@@ -86,7 +101,7 @@ func (q *Queries) ForgetDeskTrouble(ctx context.Context, id int64) error {
 }
 
 const listDeskTroubles = `-- name: ListDeskTroubles :many
-select id, workspace_id, kind, since, told_at, filing_at, issue, over_at from desk_trouble order by id
+select id, workspace_id, kind, since, told_at, filing_at, issue, over_at, unsettled_at from desk_trouble order by id
 `
 
 // Also those that are over and whose issue is still to be resolved.
@@ -108,6 +123,7 @@ func (q *Queries) ListDeskTroubles(ctx context.Context) ([]DeskTrouble, error) {
 			&i.FilingAt,
 			&i.Issue,
 			&i.OverAt,
+			&i.UnsettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -145,6 +161,24 @@ type TellDeskTroubleParams struct {
 // 1 for the one process that tells of it.
 func (q *Queries) TellDeskTrouble(ctx context.Context, arg TellDeskTroubleParams) (int64, error) {
 	result, err := q.db.Exec(ctx, tellDeskTrouble, arg.ToldAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const warnUnsettledDeskTrouble = `-- name: WarnUnsettledDeskTrouble :execrows
+update desk_trouble set unsettled_at = $1::timestamptz where id = $2 and unsettled_at is null
+`
+
+type WarnUnsettledDeskTroubleParams struct {
+	UnsettledAt time.Time
+	ID          int64
+}
+
+// 1 for the one process that warns that it could not be settled.
+func (q *Queries) WarnUnsettledDeskTrouble(ctx context.Context, arg WarnUnsettledDeskTroubleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, warnUnsettledDeskTrouble, arg.UnsettledAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

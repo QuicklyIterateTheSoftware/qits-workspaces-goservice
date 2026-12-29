@@ -73,7 +73,7 @@ var entityDocs = entitydocs.Options{
 			"is purged a week later (qits-5400); bookkeeping no API hands out"),
 		"desk_memory_wait": entitydocs.Technical("What the version before desk_trouble told of the desks that wait for memory (qits-5823); " +
 			"nothing uses it any more, and a later migration drops it"),
-		"desk_trouble": entitydocs.Technical("What keeps a desk from running and since when, so that each time is told of once and its " +
+		"desk_trouble": entitydocs.Technical("What keeps a desk, or a start that waits for long, from running and since when, so that each time is told of once and the desk's " +
 			"memory is not kept for ever (qits-5823); bookkeeping no API hands out"),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),

@@ -2,11 +2,15 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -17,10 +21,15 @@ import (
 //	MEMORY    no node has the memory for it, whether its start waits (queued_at) or the scheduler of the agents asks again
 //	FAILED    it failed. That lasts until it runs, or is stopped, so a start in between that fails too is the same trouble. It is told
 //	          of when its memory is not kept any more (failedTooLong)
+//
+// The start of any other workspace is told of in the same way when it waits where the percentages apply and others may pass it:
+//
+//	PASSED    it has waited for firstKeeps (precedence.go). That lasts until it starts, or does not wait any more
 
 const (
 	troubleMemory = "MEMORY"
 	troubleFailed = "FAILED"
+	troublePassed = "PASSED"
 	// deskWaitAlarm is how long a project workspace waits for memory before somebody is told.
 	deskWaitAlarm = 5 * time.Minute
 	// deskCheck is the time between two looks.
@@ -77,14 +86,23 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			}
 		}
 	}
+	waiting, unread, err := s.noteOfPassed(ctx, now)
+	if err != nil {
+		return err
+	}
 	troubles, err := s.q.ListDeskTroubles(ctx)
 	if err != nil {
 		return err
 	}
 	for _, t := range troubles {
 		row, wanted := desks[t.WorkspaceID]
+		goesOn := wanted && stillTrouble(row, t.Kind)
+		if t.Kind == troublePassed {
+			row, wanted = waiting[t.WorkspaceID]
+			goesOn = wanted && row.QueuedAt.Equal(t.Since)
+		}
 		switch {
-		case t.OverAt == nil && wanted && stillTrouble(row, t.Kind):
+		case t.OverAt == nil && goesOn:
 			err = s.tellOfDesk(ctx, row, t, now)
 		case t.OverAt == nil:
 			var n int64
@@ -98,14 +116,47 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return unread
+}
+
+// noteOfPassed notes the waiting starts that others may pass, and answers all that wait, but for those of the desks. unread is why
+// it could not be told where some of them go, which keeps no desk from being told of.
+func (s *Service) noteOfPassed(ctx context.Context, now time.Time) (waiting map[int64]store.Workspace, unread, err error) {
+	slots, err := s.q.ListActiveSlots(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	waiting = map[int64]store.Workspace{}
+	for _, w := range slots {
+		if !waitsToStart(w) || w.ProjectAgents {
+			continue
+		}
+		waiting[w.ID] = w
+		if now.Before(w.QueuedAt.Add(firstKeeps)) {
+			continue
+		}
+		nodes, err := s.mayGoTo(ctx, w)
+		if err != nil {
+			unread = err
+		}
+		if !slices.ContainsFunc(nodes, func(n nodescontrol.Node) bool { return n.AllotmentsApply }) {
+			continue
+		}
+		if err := s.q.BeginDeskTrouble(ctx, store.BeginDeskTroubleParams{WorkspaceID: w.ID, Kind: troublePassed, Since: *w.QueuedAt}); err != nil {
+			return nil, nil, err
+		}
+	}
+	return waiting, unread, nil
 }
 
 // hasTrouble tells whether the row says now that it has the trouble. While a try is under way, it still says why the one before was
 // refused.
 func hasTrouble(row store.Workspace, kind string) bool {
-	if kind == troubleFailed {
+	switch kind {
+	case troubleFailed:
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
+	case troublePassed:
+		return waitsToStart(row)
 	}
 	return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && strings.HasPrefix(deref(row.RuntimeError), noSpacePrefix)
 }
@@ -122,10 +173,7 @@ func stillTrouble(row store.Workspace, kind string) bool {
 }
 
 func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.DeskTrouble, now time.Time) error {
-	after := deskWaitAlarm
-	if t.Kind == troubleFailed {
-		after = failedKeeps
-	}
+	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps}[t.Kind]
 	if now.Before(t.Since.Add(after)) || t.Issue != nil || !hasTrouble(row, t.Kind) {
 		return nil
 	}
@@ -134,20 +182,24 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 		return err
 	}
 	if n == 1 {
-		s.log().Warn("a desk does not run", "workspace", row.ID, "project", deref(row.RepositoryProject), "trouble", t.Kind, "since", t.Since, "why", deref(row.RuntimeError))
+		s.log().Warn("a desk, or a workspace whose start waits for long, does not run", "workspace", row.ID, "project", deref(row.RepositoryProject), "trouble", t.Kind, "since", t.Since, "why", deref(row.RuntimeError))
 	}
 	if err := s.fileDeskIssue(ctx, row, t, now); err != nil {
-		s.log().Warn("no issue could be filed for a desk that does not run; it is tried again", "workspace", row.ID, "error", err)
+		s.log().Warn("no issue could be filed for a workspace that does not run; it is tried again", "workspace", row.ID, "error", err)
 	}
 	return nil
 }
 
 func deskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
+	since := " since " + t.Since.UTC().Format("2006-01-02 15:04:05 UTC")
+	if t.Kind == troublePassed {
+		return "The workspace " + row.WorkspaceID + " waits for memory" + since
+	}
 	what := "waits for memory"
 	if t.Kind == troubleFailed {
 		what = "does not start"
 	}
-	return "The desk of " + deref(row.RepositoryProject) + " " + what + " since " + t.Since.UTC().Format("2006-01-02 15:04:05 UTC")
+	return "The desk of " + deref(row.RepositoryProject) + " " + what + since
 }
 
 func deskIssueText(row store.Workspace, t store.DeskTrouble) string {
@@ -159,6 +211,28 @@ func deskIssueText(row store.Workspace, t store.DeskTrouble) string {
 	}
 	return text + "It goes before every other workspace, so stopping one on that node helps (`qits workspaces list`, `qits workspaces stop`), or, where the " +
 		"percentages of the memory are on, a larger one for the workspaces (`qits nodes allotments set`). This issue is resolved by itself once the desk has its memory."
+}
+
+// passedIssueText is the text for a start that others may pass.
+func (s *Service) passedIssueText(ctx context.Context, row store.Workspace) (string, error) {
+	mb, err := s.containerMemoryMb(ctx, row)
+	if err != nil {
+		return "", err
+	}
+	nodes, err := s.mayGoTo(ctx, row)
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, len(nodes))
+	for i, n := range nodes {
+		names[i] = n.Target
+	}
+	id := strconv.FormatInt(row.ID, 10)
+	return fmt.Sprintf("The workspace %s (number %s) needs %d MiB on one of these nodes: %s. Its start has waited for longer than %d minutes, so memory is not kept for it any more, "+
+		"and smaller ones may start before it. %s.\n\nIt still starts by itself when it fits. Stopping others on such a node helps "+
+		"(`qits workspaces list`, `qits workspaces stop`), or a larger percentage of the memory for the workspaces (`qits nodes allotments set`). If nobody needs it, "+
+		"`qits workspaces stop %s` ends the wait. This issue is resolved by itself once it starts, or does not wait any more.",
+		row.WorkspaceID, id, mb, strings.Join(names, ", "), int(firstKeeps.Minutes()), upperFirst(deref(row.RuntimeError)), id), nil
 }
 
 // fileDeskIssue files the issue unless it is there, or another process is at it.
@@ -177,7 +251,13 @@ func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t stor
 		return err
 	}
 	if issue == "" {
-		if issue, err = s.Issues.OpenIssue(ctx, *row.RepositoryProject, title, deskIssueText(row, t)); err != nil {
+		text := deskIssueText(row, t)
+		if t.Kind == troublePassed {
+			if text, err = s.passedIssueText(ctx, row); err != nil {
+				return err
+			}
+		}
+		if issue, err = s.Issues.OpenIssue(ctx, *row.RepositoryProject, title, text); err != nil {
 			return err
 		}
 	}
@@ -208,17 +288,29 @@ func (s *Service) settleDeskTrouble(ctx context.Context, t store.DeskTrouble) {
 			}
 		}
 		if t.ToldAt != nil {
-			s.log().Info("the trouble of a desk is over", "workspace", t.WorkspaceID, "trouble", t.Kind, "since", t.Since)
+			s.log().Info("the trouble of a workspace is over", "workspace", t.WorkspaceID, "trouble", t.Kind, "since", t.Since)
 		}
 		return s.q.ForgetDeskTrouble(ctx, t.ID)
 	}()
-	if err != nil {
-		s.log().Warn("could not settle the trouble of a desk that is over; the next pass does", "workspace", t.WorkspaceID, "issue", deref(t.Issue), "error", err)
+	if err == nil || ctx.Err() != nil {
+		return
 	}
+	level := slog.LevelDebug
+	if n, warnErr := s.q.WarnUnsettledDeskTrouble(ctx, store.WarnUnsettledDeskTroubleParams{ID: t.ID, UnsettledAt: s.now().UTC()}); warnErr != nil || n == 1 {
+		level = slog.LevelWarn
+	}
+	s.log().Log(ctx, level, "could not settle the trouble of a workspace that is over; every pass tries it again, and only the first says so", "workspace", t.WorkspaceID,
+		"issue", deref(t.Issue), "error", err)
 }
 
 func whyOver(row store.Workspace, kind string) string {
 	switch {
+	case kind == troubleFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String():
+		return "The desk ran. It has failed again since, which is told of anew if it lasts."
+	case kind == troublePassed && live(row.RuntimeStatus):
+		return "The workspace has its memory."
+	case kind == troublePassed:
+		return "Its start does not wait any more."
 	case row.Status != apigen.WorkspaceStatusActive.String() || !live(row.RuntimeStatus):
 		return "The start of the desk does not wait any more."
 	case kind == troubleFailed:
