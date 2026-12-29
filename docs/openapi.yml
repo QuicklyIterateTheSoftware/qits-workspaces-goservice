@@ -7926,8 +7926,9 @@ paths:
           recreate or the refusal at once."
         - "The old container runs until the node of the new one has its image. When that takes longer
           than 10 seconds, the answer comes before: the workspace is still RUNNING, and the process
-          tells the rest. When the image cannot be pulled, the old container runs on
-          (WORKSPACE_IMAGE_NOT_PULLED, HTTP 409, or the process fails)."
+          tells the rest. When the image cannot be pulled, or the node of the old container
+          cannot be asked, that container stays (WORKSPACE_IMAGE_NOT_PULLED, HTTP 409, or the
+          process fails). It can still be stopped."
         examples:
         - qits workspaces recreate 1
         args:

@@ -157,6 +157,8 @@ type Service struct {
 	pullWithin time.Duration
 	recreates  map[int64]*recreating
 	without    map[int64]time.Time
+	// notRenewedFor is why a row was last told not to be renewed, by row.
+	notRenewedFor map[int64]string
 	// turns are the starts that a node refused whose percentages apply, by row; refusedJobs the ids of the containers that
 	// prepare, fill or clean and were refused (allotments.go).
 	turns       map[int64]*turn
@@ -209,6 +211,7 @@ func New(s *Service) *Service {
 	s.unfiled = map[int64]string{}
 	s.pulls, s.pullWithin = map[string]*imagePull{}, pullLimit
 	s.recreates, s.without = map[int64]*recreating{}, map[int64]time.Time{}
+	s.notRenewedFor = map[int64]string{}
 	s.wake = make(chan struct{}, 1)
 	return s
 }
@@ -1282,8 +1285,15 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 		at, err := s.requestRecreate(ctx, id, by)
 		return Recreation{RequestedAt: at}, err
 	}
-	if node := s.nextNode(ctx, row); node != "" {
+	node, why, err := s.nextNode(ctx, row)
+	if err != nil {
+		return Recreation{}, err
+	}
+	if node != "" {
 		return s.recreateAfterPull(ctx, row, node, by)
+	}
+	if why != "" {
+		s.log().Info("a workspace's old container is stopped before anybody pulls the image of the next one", "workspace", row.ID, "node", deref(row.Node), "why", why)
 	}
 	if err := s.deleteOnTarget(ctx, row, reason("recreate", by), true); err != nil {
 		return Recreation{}, err

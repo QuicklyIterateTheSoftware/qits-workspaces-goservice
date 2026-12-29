@@ -260,6 +260,9 @@ type measured struct {
 	shares map[string]share
 	// claims is what is kept on a node for those that come before the start this was measured for, by name (precedence.go).
 	claims map[string]claim
+	// ownUsed is what the container of the row uses that this was measured for, and ownNode where it is.
+	ownNode string
+	ownUsed int64
 }
 
 // measure reads the nodes, their resources and every container for the start of row, without the row's own container, which
@@ -291,6 +294,9 @@ func (s *Service) measure(ctx context.Context, row *store.Workspace) (measured, 
 		if mine, on := m.shares[c.Node.Target]; on && c.ID == without && takesMemory(c) {
 			mine.ownMb = int64(c.MemoryMb)
 			m.shares[c.Node.Target] = mine
+		}
+		if c.ID == without && takesMemory(c) && c.MemoryUsedBytes != nil {
+			m.ownNode, m.ownUsed = c.Node.Target, *c.MemoryUsedBytes
 		}
 		if !takesMemory(c) || c.ID == without {
 			continue

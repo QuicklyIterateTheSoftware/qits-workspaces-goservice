@@ -559,6 +559,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	row := store.Workspace{ID: 1000178, RuntimeError: &why, Node: &node}
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
+	notRenewed := "not renewed yet: its new image is not on the node, and the old container runs on; it is tried again (node ws-proof has less than the 16 MiB free that a pull takes)"
 	for name, c := range map[string]struct {
 		text, want string
 		cut        bool
@@ -571,9 +572,12 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			"It is tried again by itself. With the cause gone, `qits workspaces start 7` starts it at once. This issue then closes by itself.", false},
 		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
 			"and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself.", false},
-		"longest memory": {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
-		"longest failed": {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
-		"longest passed": {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
+		"renewal": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &notRenewed}, "RENEWAL"), "The desk runs on an old image: workspace 7 cannot get the new one on node ws-proof " +
+			"(node ws-proof has less than the 16 MiB free that a pull takes). It is tried again. Once that works, this issue closes by itself.", false},
+		"longest renewal": {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
+		"longest memory":  {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
+		"longest failed":  {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
+		"longest passed":  {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := utf8.RuneCountInString(c.text)
@@ -584,7 +588,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			if c.want != "" && c.text != c.want {
 				t.Fatalf("want %s", c.want)
 			}
-			if strings.Contains(c.text, "…") != c.cut || strings.Count(c.text, "`") != 2 || !strings.HasSuffix(c.text, " by itself.") {
+			if strings.Contains(c.text, "…") != c.cut || strings.Count(c.text, "`") != map[bool]int{true: 0, false: 2}[strings.HasSuffix(name, "renewal")] || !strings.HasSuffix(c.text, " by itself.") {
 				t.Fatal("not as it should be")
 			}
 		})

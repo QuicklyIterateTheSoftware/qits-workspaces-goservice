@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -180,7 +179,7 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}
-	if c.State != nodescontrol.StateRunning && strings.HasPrefix(deref(row.RuntimeError), notRenewed) {
+	if isNotRenewed(row) && (c.State != nodescontrol.StateRunning || s.hasItsImage(row)) {
 		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
 	}
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil

@@ -511,11 +511,19 @@ is unchanged and stays the default.
   - *Nobody waits for it*: the scheduler of the agents asks `ImageReady` in each pass and goes on. A recreate answers after 10 seconds at most; the row is
     then still RUNNING, its process tells the rest, and what happened to the workspace meanwhile goes first (a stop, an agent that works).
   - *It fails, or does not end in time*: the old container runs on. A renewal is tried again every 5 minutes, and the row's `runtimeError` says `not renewed
-    yet: …`, with one WARN for each new reason. A recreate is 409 `WORKSPACE_IMAGE_NOT_PULLED`, or its process fails, and has to be asked for again.
+    yet: …`, with one WARN for each new reason, also when the row says something else, which stays. The text goes when the desk is renewed, or when the image
+    goes back to the one that it runs. A renewal that is put off for 3 hours gets an issue in the desk's project, once (`desk_trouble`, kind `RENEWAL`), which
+    is resolved when it is over. A recreate is 409 `WORKSPACE_IMAGE_NOT_PULLED`, or its process fails, and has to be asked for again.
   - *No memory for the job*: it is not requested while the node has less than 16 MiB free, or while a desk waits for memory there. A recreate then goes as
-    before, with the pull after the stop. A renewal waits for an hour, and then goes that way too, if the node has the memory for the workspace again.
+    before, with the pull after the stop. A renewal waits for an hour, and then goes that way too, if the node has the memory for the workspace again; what the
+    old container uses counts as free for that.
+  - *The node of the old container is away or cannot be measured*, or nodes-control or qits-system does not answer: a recreate is refused with the same 409, and
+    the old container stays, since nobody could tell what becomes of the next one. It can still be stopped.
+  - *The old way*, the stop before the pull, is left where there is no memory for the job, where no node can take the next container now, and for a workspace that
+    is on a lease or goes to one. Each is in the log with its reason.
     When nodes-control itself refuses, as in a maintenance, the old container runs on.
-  - *A restart of this service during the pull* leaves the old container running. The scheduler begins anew; a recreate has to be asked for again.
+  - *A restart of this service during the pull* leaves the old container running. The scheduler begins anew; a recreate has to be asked for again. Once the old
+    container is being given up, the end of the service waits until the next start is noted.
   - The log line `a workspace has a container again` has the time `without` one, from the stop until the next one runs.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited

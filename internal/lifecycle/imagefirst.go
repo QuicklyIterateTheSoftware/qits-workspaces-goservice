@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,8 @@ const (
 	pullRefusedFor = time.Hour
 	// notRenewed starts the runtime detail of a RUNNING row whose new image is not on its node.
 	notRenewed = "not renewed yet"
+	// notRenewedWhy is what comes before the reason in it.
+	notRenewedWhy = "it is tried again ("
 	// codeImageNotPulled: the container was not recreated, since its node could not get the image.
 	codeImageNotPulled = "WORKSPACE_IMAGE_NOT_PULLED"
 )
@@ -240,6 +243,20 @@ func (s *Service) ImageReady(ctx context.Context, rowID int64) (bool, error) {
 	return false, s.noteNotRenewed(ctx, row, p.err.Error())
 }
 
+// onceEnded is m as it will be once the container has ended that it was measured without: what that uses now is available then. nodes-control's
+// percentages count it already (share.ownMb).
+func (m measured) onceEnded() measured {
+	m.resources = slices.Clone(m.resources)
+	for i, r := range m.resources {
+		if r.Target == m.ownNode && r.Memory != nil {
+			memory := *r.Memory
+			memory.AvailableBytes += m.ownUsed
+			m.resources[i].Memory = &memory
+		}
+	}
+	return m
+}
+
 // fitsAgain tells whether the row's node has the memory for its next container once the present one has ended.
 func (s *Service) fitsAgain(ctx context.Context, row store.Workspace) (bool, error) {
 	mb, err := s.containerMemoryMb(ctx, row)
@@ -247,7 +264,7 @@ func (s *Service) fitsAgain(ctx context.Context, row store.Workspace) (bool, err
 		return false, err
 	}
 	room, err := s.measure(ctx, &row)
-	return err == nil && room.takes(s, *row.Node, int64(mb)*mib), err
+	return err == nil && room.onceEnded().takes(s, *row.Node, int64(mb)*mib), err
 }
 
 // takes tells whether node can take a container of size bytes now.
@@ -255,86 +272,141 @@ func (m measured) takes(s *Service, node string, size int64) bool {
 	return m.room(s, node).unfit == "" && noRoomOn(m, s, node, size) == nil
 }
 
-// noteNotRenewed has the RUNNING row say why it still has its old container, "" for nothing any more. It is logged when it is new.
+// noteNotRenewed has the RUNNING row say why it still has its old container, "" for nothing any more. It is logged when it is new, also
+// when the row says something else, which stays.
 func (s *Service) noteNotRenewed(ctx context.Context, row store.Workspace, why string) error {
 	var note *string
 	if why != "" {
-		note = truncated(notRenewed + ": its new image is not on the node, and the old container runs on; it is tried again (" + why + ")")
+		note = truncated(notRenewed + ": its new image is not on the node, and the old container runs on; " + notRenewedWhy + why + ")")
 	}
-	written := false
+	written, other := false, false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, row.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		if err != nil || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || deref(w.RuntimeError) == deref(note) ||
-			w.RuntimeError != nil && !strings.HasPrefix(*w.RuntimeError, notRenewed) {
+		if err != nil || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || deref(w.RuntimeError) == deref(note) {
 			return err
+		}
+		if other = w.RuntimeError != nil && !isNotRenewed(w); other {
+			return nil
 		}
 		w.RuntimeError, written = note, true
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
 		return err
 	})
-	if err != nil || !written {
+	if err != nil {
 		return err
 	}
-	if why != "" {
+	s.mu.Lock()
+	isNew := s.notRenewedFor[row.ID] != why
+	if s.notRenewedFor[row.ID] = why; why == "" {
+		delete(s.notRenewedFor, row.ID)
+	}
+	s.mu.Unlock()
+	if why != "" && (written || other && isNew) {
 		s.log().Warn("a workspace is not renewed: its new image could not be pulled, and its old container runs on", "workspace", row.ID, "node", deref(row.Node), "why", why)
 	}
-	s.changedHint(row.Repository().Key(), row.ID)
+	if written {
+		s.changedHint(row.Repository().Key(), row.ID)
+	}
 	return nil
+}
+
+// isNotRenewed tells whether the row says that it still has its old container.
+func isNotRenewed(row store.Workspace) bool {
+	return strings.HasPrefix(deref(row.RuntimeError), notRenewed)
+}
+
+// hasItsImage tells whether the RUNNING row's daemon is the one of the present image, and nobody asked for another container: then nothing
+// asks for its renewal any more, as after the image went back to the one before. What this process does not know counts as no.
+func (s *Service) hasItsImage(row store.Workspace) bool {
+	info, ok := s.Registry.Info(row.ID)
+	return ok && row.RecreateRequestedAt == nil && info.Version != "" && info.Version == strings.TrimSpace(s.Settings.ImageVersion)
 }
 
 // --- a recreate ------------------------------------------------------------------------------------
 
 // recreating is a recreate that waits for its image. out and err are there once done is closed.
 type recreating struct {
+	row     store.Workspace
 	process *Process
 	done    chan struct{}
 	out     Recreation
 	err     error
 }
 
-// nextNode is the node that the container of the RUNNING row would go to after a recreate, as far as that can be told while the old one
-// runs; "" when it goes to a lease, or to no node now. With a wrong guess the image is pulled after the stop, as before.
-func (s *Service) nextNode(ctx context.Context, row store.Workspace) string {
-	if row.Adhoc || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !s.PlacesOnNodes(ctx) {
-		return ""
+// nextNode is the node that the container of the row would go to after a recreate, as far as that can be told while the old one runs. ""
+// is when that cannot be told, or is no node, and why is then the reason, "" when there is no container that a pull would keep running. A
+// refusal is for a row whose own node cannot be asked: its old container stays, since nobody could tell what becomes of the next one.
+// With a wrong guess the image is pulled after the stop, as before.
+func (s *Service) nextNode(ctx context.Context, row store.Workspace) (node, why string, refused error) {
+	if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
+		return "", "", nil
+	}
+	if row.Adhoc {
+		return "", "it goes to a lease", nil
+	}
+	unknown := func(why string) (string, string, error) {
+		if !placedOnNodes(row) {
+			return "", why, nil
+		}
+		return "", "", &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, Message: fmt.Sprintf(
+			"Workspace %d is not recreated, and its old container stays: %s. Recreate it when that is over, or stop it", row.ID, why)}
+	}
+	if nodes, err := s.placesOnNodes(ctx); err != nil {
+		return unknown("the placement nodes could not be read (" + err.Error() + ")")
+	} else if !nodes {
+		return "", "it goes to a lease", nil
+	}
+	room, err := s.measure(ctx, &row)
+	if err != nil {
+		return unknown("nodes-control could not be asked (" + err.Error() + ")")
+	}
+	room = room.onceEnded()
+	if placedOnNodes(row) {
+		if own := room.whole(s, *row.Node); own.unfit != "" {
+			return unknown(own.unfit)
+		} else if own.room == nil {
+			return unknown(own.keeps)
+		}
 	}
 	anew := row
 	anew.Node = nil // the placement is given up
 	cands, _, err := s.candidates(ctx, anew)
 	if err != nil {
-		return ""
-	}
-	room, err := s.measure(ctx, &row)
-	if err != nil {
-		return ""
+		return unknown("the nodes could not be read (" + err.Error() + ")")
 	}
 	mb, err := s.containerMemoryMb(ctx, row)
 	if err != nil {
-		return ""
+		return unknown("its memory could not be told (" + err.Error() + ")")
 	}
 	size := int64(mb) * mib
 	filled := s.FillFromMirror != nil && s.FillFromMirror(ctx, row.ID)
 	for _, c := range room.roomFirst(s, cands, size) {
 		if room.takes(s, c.node.Target, size) && (!filled || s.whyNotFilled(room, c.node) == nil) {
-			return c.node.Target
+			return c.node.Target, "", nil
 		}
 	}
-	return ""
+	return "", "no node can take the next container now", nil
 }
 
 // recreateAfterPull recreates the row's container once node has the image. The caller gets the outcome when it is there within
-// answerWithin, else the process that goes on telling. A second recreate meanwhile joins the first.
+// answerWithin, else the process that goes on telling. A second recreate meanwhile joins the first when that is for the same container.
 func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, node, by string) (Recreation, error) {
+	waits := func() *recreating { // s.mu is held
+		if r := s.recreates[row.ID]; r != nil && sameRun(r.row, row) {
+			return r
+		}
+		return nil // one for a container from before finds that out itself
+	}
 	s.mu.Lock()
-	r := s.recreates[row.ID]
+	r := waits()
 	s.mu.Unlock()
 	if r == nil {
-		mine := &recreating{process: s.Processes.Begin(row.ID), done: make(chan struct{})}
+		mine := &recreating{row: row, process: s.Processes.Begin(row.ID), done: make(chan struct{})}
 		s.mu.Lock()
-		if r = s.recreates[row.ID]; r == nil {
+		if r = waits(); r == nil {
 			r, s.recreates[row.ID] = mine, mine
 		}
 		s.mu.Unlock()
@@ -354,7 +426,9 @@ func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, no
 						r.process.FailProvision(r.err.Error())
 					}
 					s.mu.Lock()
-					delete(s.recreates, row.ID)
+					if s.recreates[row.ID] == mine {
+						delete(s.recreates, row.ID)
+					}
 					s.mu.Unlock()
 					close(r.done)
 				}()
@@ -381,8 +455,14 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 	case <-p.done:
 	case <-ctx.Done():
 	}
-	if ctx.Err() != nil || s.background().Err() != nil {
+	ends := func() bool {
+		if ctx.Err() == nil && s.background().Err() == nil {
+			return false
+		}
 		process.FailProvision(serviceStopped + "; the old container runs on. Recreate it again.")
+		return true
+	}
+	if ends() {
 		return same, nil
 	}
 	var none *noRoomToPull
@@ -407,6 +487,10 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 			err = r
 		}
 	}
+	if ends() {
+		return same, nil
+	}
+	ctx = context.WithoutCancel(ctx) // no end of the service comes between the end of the old container and the note of the next start
 	if err == nil {
 		err = s.deleteOnTarget(ctx, now, reason("recreate", by), true)
 	}

@@ -27,11 +27,19 @@ import (
 // The start of any other workspace is told of in the same way when it waits where the percentages apply and others may pass it:
 //
 //	PASSED    it has waited for firstKeeps (precedence.go). That lasts until it starts, or does not wait any more
+//
+// And a desk that runs, but on an old image (imagefirst.go), as nobody else sees that:
+//
+//	RENEWAL   its renewal has been put off for renewalAlarm. That lasts until its row does not say so any more
 
 const (
 	troubleMemory = "MEMORY"
 	troubleFailed = "FAILED"
 	troublePassed = "PASSED"
+	// The version before takes a RENEWAL for a trouble that is over: it resolves the issue and deletes the row.
+	troubleRenewal = "RENEWAL"
+	// renewalAlarm is how long the renewal of a desk is put off before somebody is told: pullRefusedFor and more are over then.
+	renewalAlarm = 3 * time.Hour
 	// deskWaitAlarm is how long a project workspace waits for memory before somebody is told.
 	deskWaitAlarm = 5 * time.Minute
 	// deskCheck is the time between two looks.
@@ -76,7 +84,7 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			continue
 		}
 		desks[row.ID] = row
-		for kind, since := range map[string]*time.Time{troubleMemory: row.QueuedAt, troubleFailed: nil} {
+		for kind, since := range map[string]*time.Time{troubleMemory: row.QueuedAt, troubleFailed: nil, troubleRenewal: nil} {
 			if !hasTrouble(row, kind) {
 				continue
 			}
@@ -160,12 +168,17 @@ func hasTrouble(row store.Workspace, kind string) bool {
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 	case troublePassed:
 		return waitsToStart(row)
+	case troubleRenewal:
+		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && isNotRenewed(row)
 	}
 	return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && strings.HasPrefix(deref(row.RuntimeError), noSpacePrefix)
 }
 
 // stillTrouble tells whether a trouble that began goes on. A STOPPED row whose start does not wait and that has no reason was stopped.
 func stillTrouble(row store.Workspace, kind string) bool {
+	if kind == troubleRenewal { // its node may be away, which the row says then
+		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil
+	}
 	switch row.RuntimeStatus {
 	case apigen.WorkspaceRuntimeStatusStopped.String():
 		return row.QueuedAt != nil || row.RuntimeError != nil
@@ -176,7 +189,7 @@ func stillTrouble(row store.Workspace, kind string) bool {
 }
 
 func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.DeskTrouble, now time.Time) error {
-	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps}[t.Kind]
+	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps, troubleRenewal: renewalAlarm}[t.Kind]
 	if now.Before(t.Since.Add(after)) || t.Issue != nil || !hasTrouble(row, t.Kind) {
 		return nil
 	}
@@ -194,14 +207,18 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 				detail = append(detail, "unread", err)
 			}
 		}
-		s.log().Warn("a desk, or a workspace whose start waits for long, does not run", detail...)
+		what := "a desk, or a workspace whose start waits for long, does not run"
+		if t.Kind == troubleRenewal {
+			what = "a desk runs on an old image, as its renewal has been put off for long"
+		}
+		s.log().Warn(what, detail...)
 	}
 	if err := s.fileDeskIssue(ctx, row, t, now); err != nil {
 		level := slog.LevelDebug
 		if s.newRefusal(t.ID, err.Error()) {
 			level = slog.LevelWarn
 		}
-		s.log().Log(ctx, level, "no issue could be filed for a workspace that does not run; it is tried again, and only a new reason is told of", "workspace", row.ID,
+		s.log().Log(ctx, level, "no issue could be filed for the trouble of a workspace; it is tried again, and only a new reason is told of", "workspace", row.ID,
 			"trouble", t.Kind, "error", err)
 	}
 	return nil
@@ -232,8 +249,11 @@ func DeskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
 		return "The workspace " + row.WorkspaceID + " waits for memory" + since
 	}
 	what := "waits for memory"
-	if t.Kind == troubleFailed {
+	switch t.Kind {
+	case troubleFailed:
 		what = "does not start"
+	case troubleRenewal:
+		what = "is not renewed"
 	}
 	return "The desk of " + deref(row.RepositoryProject) + " " + what + since
 }
@@ -244,15 +264,23 @@ const issueLimit = 280
 // issueNodeLimit is the most characters of a node's name in an issue.
 const issueNodeLimit = 24
 
-// DeskIssueText is the description of the issue of a desk that waits for memory or failed. The reason gets the room that is left.
+// DeskIssueText is the description of the issue of a desk that waits for memory, failed or is not renewed. The reason gets the room that is left.
 func DeskIssueText(row store.Workspace, kind string) string {
 	id := strconv.FormatInt(row.ID, 10)
 	before := "The desk is down: workspace " + id
+	why := strings.TrimPrefix(deref(row.RuntimeError), noSpacePrefix)
 	var after string
-	if kind == troubleFailed {
+	switch kind {
+	case troubleRenewal:
+		before = "The desk runs on an old image: workspace " + id + " cannot get the new one on node " + shortened(deref(row.Node), issueNodeLimit)
+		after = ". It is tried again. Once that works, this issue closes by itself."
+		if _, reason, ok := strings.Cut(why, notRenewedWhy); ok {
+			why = strings.TrimSuffix(reason, ")")
+		}
+	case troubleFailed:
 		before += " fails to start"
 		after = ". It is tried again by itself. With the cause gone, `qits workspaces start " + id + "` starts it at once. This issue then closes by itself."
-	} else {
+	default:
 		where := "its nodes"
 		if node := deref(row.Node); node != "" {
 			where = "node " + shortened(node, issueNodeLimit)
@@ -260,7 +288,7 @@ func DeskIssueText(row store.Workspace, kind string) string {
 		before += " waits for memory on " + where
 		after = ". Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself."
 	}
-	why := strings.TrimLeft(strings.TrimPrefix(deref(row.RuntimeError), noSpacePrefix), ": ")
+	why = strings.TrimLeft(why, ": ")
 	if why = shortened(strings.TrimRight(why, ". "), issueLimit-utf8.RuneCountInString(before+after)-len(" ()")); why != "" {
 		before += " (" + why + ")"
 	}
@@ -388,6 +416,8 @@ func (s *Service) settleDeskTrouble(ctx context.Context, t store.DeskTrouble) {
 
 func whyOver(row store.Workspace, kind string) string {
 	switch {
+	case kind == troubleRenewal:
+		return "The renewal of the desk is not put off any more."
 	case kind == troubleFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String():
 		return "The desk ran. It has failed again since, which is told of anew if it lasts."
 	case kind == troublePassed && live(row.RuntimeStatus):
