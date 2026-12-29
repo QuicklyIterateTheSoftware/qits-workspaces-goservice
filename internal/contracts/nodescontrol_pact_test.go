@@ -65,7 +65,7 @@ func prepareRequest(node string) nodescontrol.Request {
 		Command: []string{"-c", "set -u", "qits-prepare", ".claude/projects"}, User: "1000",
 		Environment: map[string]string{"HOME": "/claude-home", "CLAUDE_CONFIG_DIR": "/claude-home/.claude"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
-		Job: true,
+		Job:         true,
 		SharedVolumes: []nodescontrol.Mount{
 			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
 			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/workspace"},
@@ -248,7 +248,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
-		put(tooLarge, "(its node has too many large requests)", "container", workspaceRequest(""), nodescontrol.CodeTooLarge),
+		put(tooLarge, "(its node has too many large requests)", "other", workspaceRequest(""), nodescontrol.CodeTooLarge),
 		allotments(start, "(what the workspaces may use there)"),
 		allotments(capacity, "(what the workspaces may use there, for the capacity)"),
 		put(awayStopped, "(its node is away)", "container", workspaceRequest(""), nodescontrol.CodeNodeUnfit),

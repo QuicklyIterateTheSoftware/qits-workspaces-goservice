@@ -444,7 +444,8 @@ is unchanged and stays the default.
 - **No space.** A node without the memory (`no-space`) or unfit (`node-unfit`) passes the start to the
   next. When none takes it the row stays STOPPED with `no space available: …` and the best free MiB, the
   start is 409 `NO_SPACE_AVAILABLE`, and nothing is queued: the agent scheduler does not hold workspaces
-  back for qits-system's slots while nodes are listed, and asks again on a later pass.
+  back for qits-system's slots while nodes are listed, and asks again on a later pass. Where the percentages of
+  a node apply, the start waits instead: see "The memory percentages of a node".
 - **The desk's capacity.** `GET /workspaces/api/capacity` (any role, `qits workspaces capacity`) says
   how many more workspaces can start now, in the shape of qits-system's
   `GET /system/api/targets/capacity?slotType=WORKSPACE`, which qits-projects read before and reads
@@ -500,13 +501,37 @@ is unchanged and stays the default.
   says for what. Refused for room, it goes on waiting and is tried again at most once a minute; any other
   failure is that of an ordinary start. A stop, a delete or a discard ends the wait. It is on the row
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
-  refused at once.
+  refused at once, but for a node whose percentages apply.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited
   before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
   that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
   STOPPED without it. The answer shows `home` and `node`.
+
+### The memory percentages of a node (qits-5808)
+
+An admin can switch on, for a node, that nodes-control gives each service a percentage of its memory (contract section 14.11 of
+nodes-control-goservice; `allotmentsApply` of the node). `internal/lifecycle/allotments.go` works with them. On every other node, and with a
+nodes-control from before them, all of the above stays as it is: `GET /nodes/api/allotments` is not even called.
+
+- **Workspaces are permanent containers** and never go past the percentage. **The containers that prepare, fill and clean are jobs**
+  (`job: true`, on every node; an older nodes-control ignores it): they may, while memory is free.
+- **No split there.** What a workspace may take is this service's own row, `newPermanentMb`. The release budget, the node reserve and the
+  leases of qits-system do not count, `releaseReserveMb` and `partitionMb` of the capacity are null, and `freeMb` is what nodes-control
+  has free for containers. So the percentages have to leave the releases their part. The row is that of `QITS_RESOURCE_IDP_CLIENT_ID`,
+  the subject of this service's token. Without a row the workspaces get nothing there.
+- **A refused start waits**, also that of a new workspace and of a container that went: the answer is 409 `NO_SPACE_AVAILABLE`, and the row
+  has `queuedAt` and says why. The first try prepares and fills the workspace, though it has no room yet; the next ones, for an hour,
+  only ask for its container, always with the same id.
+  - **The memory of the node is the reason:** it is asked for again every 2 minutes, though there is no room. nodes-control keeps this service's turn
+    for 3 minutes, in which services past their percentage get nothing new there. Once there is room, it starts within about a minute.
+  - **The percentage is the reason:** no asking helps. The start waits for the row, which is read every
+    `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`.
+  - Between two tries there is always a minute, whoever asks. A start within it is answered with the reason of before.
+  - `too-large` fails the start (`WORKSPACE_REQUEST_TOO_LARGE`), as asking again does not help.
+- **What a person sees:** `runtimeError`, the refusal and the capacity's `detail` have the sentence "The percentage of the workspaces on node
+  ws-proof is the reason, not its memory", or "The memory of node ws-proof is the reason, not the percentage of the workspaces".
 
 ## Tokens without a project (qits-5404)
 

@@ -1562,16 +1562,20 @@ type WorkspaceCapacityTarget struct {
 	Home WorkspaceCapacityTargetHome `json:"home"`
 	Held int32                       `json:"held"`
 	// A node: its room divided by memoryMb, rounded down: freeMb, or on a qits-system target the
-	// smaller of freeMb and partitionMb; 0 when it cannot take a container now.
+	// smaller of freeMb and partitionMb; 0 when it cannot take a container now. Where the memory
+	// percentages of nodes-control apply (qits-5808): what the workspaces may still use there,
+	// divided by memoryMb.
 	Grantable int32 `json:"grantable"`
 	// A node: its available memory less what the containers there may still take up to their
-	// limits, as nodes-control counts it. Null for a lease target, and for a node whose memory is
-	// not known now.
+	// limits, as nodes-control counts it. Where the memory percentages apply: what nodes-control
+	// has free for containers, whoever asks. Null for a lease target, and for a node whose memory
+	// is not known now.
 	FreeMb *int64 `json:"freeMb"`
 	// A node that is also a qits-system target: what it keeps for qits-system, which does not see
 	// the containers of nodes-control: its release budget (releaseMemory.total, read as MiB) and
 	// its node reserve (memory.nodeMemoryReserveBytes). Null for a lease target, a node that is
-	// no target, and a node whose memory or reserve is not known now.
+	// no target, a node whose memory or reserve is not known now, and one where the memory
+	// percentages of nodes-control apply.
 	ReleaseReserveMb *int64 `json:"releaseReserveMb"`
 	// A node that is also a qits-system target: what of its memory.memoryMaxBytes is left for
 	// workspace containers, a static partition as the runner sizes its slots: less
@@ -1581,7 +1585,9 @@ type WorkspaceCapacityTarget struct {
 	// qits-system tells no memoryMaxBytes: then freeMb less releaseReserveMb and the leases'
 	// limits counts.
 	PartitionMb *int64 `json:"partitionMb"`
-	// Why it grants no more; empty when it does.
+	// Why it grants no more; empty when it does. Where the memory percentages of nodes-control
+	// apply it says how much the workspaces may use there, and whether that or the memory of the
+	// node is the reason.
 	Detail string `json:"detail"`
 }
 
