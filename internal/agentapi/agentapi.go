@@ -311,11 +311,13 @@ func (a API) restartAgent(ctx context.Context, call apigen.RestartAgentCall) (no
 }
 
 // noSystemRenewal refuses a token renewal to the system credential, which the
-// role check admits on every route: a renewal is a person's (qits-4742).
-const noSystemRenewal = "A token renewal is a person's: the platform's system credential renews no agent's token."
+// role check admits on every route: renewal takes qits:admin, qits:admin-agent,
+// qits:desk-admin or qits:desk (qits-4742).
+const noSystemRenewal = "Renewing an agent's token takes qits:admin, qits:admin-agent, qits:desk-admin or qits:desk: the platform's system credential renews no agent's token."
 
 // systemOnly: a caller whose only power here is qits:system, which the role
-// check admits on every route. One holding a person's role as well is that person.
+// check admits on every route. One holding qits:admin, qits:admin-agent,
+// qits:desk-admin or qits:desk as well is admitted.
 func systemOnly(ctx context.Context) bool {
 	c := auth.ClaimsFrom(ctx)
 	return c == nil || c.HasRole(auth.RoleSystem) &&

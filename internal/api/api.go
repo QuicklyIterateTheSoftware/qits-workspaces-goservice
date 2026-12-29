@@ -95,7 +95,7 @@ var Routes = []Route{
 	op(apigen.OpInterruptAgent, peopleAndSystem...),
 	op(apigen.OpStopAgent, peopleAndSystem...),
 	op(apigen.OpRestartAgent, peopleAndSystem...),
-	// A token renewal (qits-4742): a person's, never the platform's own.
+	// A token renewal (qits-4742): qits:admin, qits:admin-agent, qits:desk-admin or qits:desk, never the platform's own system credential.
 	op(apigen.OpRenewAgentToken, people...),
 	op(apigen.OpCancelAgentTokenRenewal, people...),
 	op(apigen.OpListAgentSessions, everyone...),
