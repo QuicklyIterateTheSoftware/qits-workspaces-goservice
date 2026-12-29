@@ -648,3 +648,93 @@ func TestARepeatedResultOfARunningWorkspaceChangesNothing(t *testing.T) {
 		t.Fatalf("row: %s %s, events %v", got.RuntimeStatus, str(got.RuntimeError), e.Names())
 	}
 }
+
+// seesAsBefore is a nodes-control whose list of containers is one from before: that of a process whose pass began then.
+type seesAsBefore struct {
+	lifecycle.Containers
+	list []nodescontrol.Container
+}
+
+func (s *seesAsBefore) ListContainers(ctx context.Context, consumer string) ([]nodescontrol.Container, error) {
+	if consumer != "" {
+		return s.list, nil
+	}
+	return s.Containers.ListContainers(ctx, consumer)
+}
+
+// Two processes see the same container gone (qits-5836). While one starts it again, or after that, also when the answer was lost, the
+// other one comes with what it saw before, and finds no memory for it. The row ends as the container is, and keeps its token.
+func TestTwoProcessesStartAGoneContainerOnce(t *testing.T) {
+	for _, when := range []string{"during", "after", "after a lost answer"} {
+		t.Run(when, func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas)
+			w := startedOnNodes(t, e)
+			gone(e, w)
+			other := otherProcess(t, e)
+			before, err := e.Service.Containers.ListContainers(ctx, lifecycle.Consumer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other.Containers = &seesAsBefore{other.Containers, before}
+			switch when {
+			case "during":
+				e.Service.Containers = &moment{Containers: e.Service.Containers, at: "request", event: func() { other.ReconcileContainers(ctx) }}
+			case "after a lost answer":
+				e.Service.Containers = &breaks{Containers: e.Service.Containers, call: "grant"}
+			}
+			e.Service.ReconcileContainers(ctx)
+			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.StartNoSpace = true })
+			for range 2 {
+				other.ReconcileContainers(ctx)
+				e.Service.ReconcileContainers(ctx)
+			}
+			got := row(t, e, w.ID)
+			k, _, _ := e.Nodes.Container(w.ContainerID.String())
+			if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || str(got.CommissionedTokenID) != str(w.CommissionedTokenID) ||
+				got.CommissionedTokenID == nil || *got.ContainerGeneration != k.Generation {
+				t.Fatalf("the row: %s %s, token %v, generation %d of %d", got.RuntimeStatus, str(got.RuntimeError), got.CommissionedTokenID != nil,
+					*got.ContainerGeneration, k.Generation)
+			}
+			if k.State != nodescontrol.StateRunning || len(e.Nodes.Starts) != 1 {
+				t.Fatalf("the container is %s after %d starts", k.State, len(e.Nodes.Starts))
+			}
+		})
+	}
+}
+
+// The process that was to start a gone container again ended before it did: another one does after 5 minutes.
+func TestARestartThatItsProcessDidNotMake(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	pass := clock(e)
+	w := startedOnNodes(t, e)
+	gone(e, w)
+	if _, err := e.Service.DB.Exec(ctx, "update workspace set container_gone_at = $2, container_generation = container_generation + 1 where id = $1", w.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.Service.ReconcileContainers(ctx)
+	if got := status(t, e, w.ID); got != apigen.WorkspaceRuntimeStatusRunning.String() || len(e.Nodes.Starts) != 0 {
+		t.Fatalf("%s after %d starts", got, len(e.Nodes.Starts))
+	}
+	pass(5*time.Minute + time.Second)
+	e.Service.ReconcileContainers(ctx)
+	if got := status(t, e, w.ID); got != apigen.WorkspaceRuntimeStatusRunning.String() || len(e.Nodes.Starts) != 1 {
+		t.Fatalf("%s after %d starts", got, len(e.Nodes.Starts))
+	}
+}
+
+// Somebody stops the workspace while its gone container is started again, which is refused: its start does not wait then.
+func TestAStopDuringTheRestartOfAGoneContainer(t *testing.T) {
+	e := shared(t, 50)
+	w := startedOnNodes(t, e)
+	another(e, "c1", 36000)
+	gone(e, w)
+	e.Service.Containers = &moment{Containers: e.Service.Containers, at: "request", event: func() {
+		if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.Service.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt != nil || got.RuntimeError != nil {
+		t.Fatalf("%s queued %v %s", got.RuntimeStatus, got.QueuedAt, str(got.RuntimeError))
+	}
+}

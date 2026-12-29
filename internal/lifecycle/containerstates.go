@@ -20,7 +20,8 @@ import (
 //	running    the row runs once its daemon dialed home and said its result, whichever process started it (qits-5492)
 //	exited     STOPPED, as a lease's EXITED; stopped too. By itself before the row ran: FAILED (beforeItRan)
 //	failed     FAILED, with nodes-control's problem; started anew when only its registry login had ended
-//	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED
+//	gone       started again once, with the same volumes; gone again within 5 minutes: FAILED. The one generation that went is
+//	           started again by one process, and by another one after 5 minutes when that ended meanwhile (qits-5836)
 //	node-away  left alone, the row says "node away"
 //
 // An outOfMemory is told to the row's agents as a lease's OOM kill is.
@@ -238,8 +239,9 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 				deref(row.Node), javaDuration(s.now().Sub(*row.ContainerGoneAt).Truncate(time.Second))))
 			a.follow = followFailed
 		case !recent:
-			now := s.now().UTC()
-			row.ContainerGoneAt = &now
+			// The row names the generation that is asked for now: whoever still sees the one that went, another process say, leaves it alone.
+			now, next := s.now().UTC(), max(*row.ContainerGeneration, c.Generation+1)
+			row.ContainerGoneAt, row.ContainerGeneration = &now, &next
 			a.restart = true
 		}
 	case nodescontrol.StateNodeAway:
@@ -338,7 +340,7 @@ func upperFirst(s string) string {
 // restartGone starts a gone container again, once: a new generation with the same volumes. When no node
 // has the memory now, the row is STOPPED with "no space available", as a start would leave it, and its start
 // waits where that of a start would; any other
-// failure is asked again on the watch's next pass.
+// failure is asked again on the watch's next pass. A row that has another start or generation by then is left alone.
 func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
 	got, err := s.startAgain(ctx, row, c)
 	ctx = context.WithoutCancel(ctx) // else the end of this process loses what became of it
@@ -352,11 +354,14 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 		s.noteAsked(row.ID)
 	}
 	var was, token string
+	written := false
 	txErr := s.tx(ctx, func(q *store.Queries) error {
 		w, err2 := q.LockWorkspace(ctx, row.ID)
-		if err2 != nil || w.ContainerID == nil || w.ContainerID.String() != c.ID || w.Status != apigen.WorkspaceStatusActive.String() {
+		if err2 != nil || w.ContainerID == nil || w.ContainerID.String() != c.ID || w.Status != apigen.WorkspaceStatusActive.String() ||
+			!sameInt(w.ContainerGeneration, row.ContainerGeneration) || deref(w.CommissionedTokenID) != deref(row.CommissionedTokenID) {
 			return err2
 		}
+		written = true
 		switch {
 		case err == nil:
 			g := got.Generation
@@ -371,13 +376,16 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 				s.setWaiting(&w, nil, noSpaceText(refusals, nil)+waitsOn(refusals))
 			}
 		default:
-			w.ContainerGoneAt = nil
+			w.ContainerGeneration, w.ContainerGoneAt = &c.Generation, nil
 		}
 		_, err2 = q.UpdateWorkspace(ctx, updateOf(w))
 		return err2
 	})
 	if txErr != nil && !errors.Is(txErr, pgx.ErrNoRows) {
 		s.log().Warn("could not write the restart of a gone container", "workspace", row.ID, "error", txErr)
+	}
+	if !written || txErr != nil {
+		return
 	}
 	switch {
 	case err == nil:

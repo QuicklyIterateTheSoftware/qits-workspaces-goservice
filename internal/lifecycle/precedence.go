@@ -295,17 +295,22 @@ func (s *Service) ending(ctx context.Context, row store.Workspace, call func() e
 func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodescontrol.Container) (got nodescontrol.Container, err error) {
 	var refused *nodescontrol.Problem
 	err = s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
+		now, found, err := s.Containers.GetContainer(ctx, c.ID)
+		if err != nil || found && now.State != nodescontrol.StateGone {
+			got = now // it was started again already: by another process, or by a call whose answer was lost
+			return err
+		}
 		room, err := s.measure(ctx, &row)
 		if err != nil {
 			return err
 		}
-		size, now := int64(c.MemoryMb)*mib, room.room(s, c.Node.Target)
-		if now.forTheDesk(size) {
+		size, free := int64(c.MemoryMb)*mib, room.room(s, c.Node.Target)
+		if free.forTheDesk(size) {
 			refused = noRoomOn(room, s, c.Node.Target, size)
 			return nil
 		}
 		got, err = s.Containers.StartContainer(ctx, c.ID)
-		if _, no := nodescontrol.AsProblem(err); no || now.fits(size) {
+		if _, no := nodescontrol.AsProblem(err); no || free.fits(size) {
 			return err
 		}
 		// It was granted, or its answer was lost.

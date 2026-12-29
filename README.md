@@ -505,7 +505,9 @@ is unchanged and stays the default.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited
   before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container
-  that went (`gone`) is started once more; gone again within 5 minutes is FAILED. A node away is left
+  that went (`gone`) is started once more; gone again within 5 minutes is FAILED. Of two processes that see it gone one starts it again: it first writes
+  the next generation on the row, and the other one leaves what it saw of the generation before alone (qits-5836). If that process ends before it asked,
+  the container is started again after the 5 minutes. A node away is left
   alone, and `runtimeError` says `node away`. A container nodes-control does not know any more is
   STOPPED without it. The answer shows `home` and `node`. A container that was granted and that no start recorded on its row
   (it was taken back, or an answer was lost; qits-5839) is given up and binds the workspace to nothing: only a recorded one sets the node.
