@@ -46,7 +46,7 @@ func TestARenewalGivesARunningAgentANewTokenAndRestartsItOnItsSession(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.OldTokenDeleted || r.AgentID != id {
+	if !r.Renewed || !r.OldTokenDeleted || r.AgentID != id {
 		t.Fatalf("answer %+v", r)
 	}
 	after := e.row(id)
@@ -57,7 +57,7 @@ func TestARenewalGivesARunningAgentANewTokenAndRestartsItOnItsSession(t *testing
 	if got := e.tokens.revokedIDs(); !slices.Equal(got, []string{old}) {
 		t.Fatalf("revoked %v, want %v", got, old)
 	}
-	if len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYield)) != 1 {
+	if len(e.daemon.callsTo(http.MethodPost, "/"+daemonhost.VerbYieldIdle)) != 1 {
 		t.Fatal("the harness was not stopped")
 	}
 	e.pass()
@@ -71,48 +71,6 @@ func TestARenewalGivesARunningAgentANewTokenAndRestartsItOnItsSession(t *testing
 }
 
 func sameSession(a, b *string) bool { return deref(a) == deref(b) }
-
-func TestARenewalOfABusyAgentNeedsForce(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	id, _ := e.placed("w-renew-busy", "go")
-	old := deref(e.row(id).CommissionedTokenID)
-
-	// A turn running.
-	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), false, "alice")
-	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy {
-		t.Fatalf("code %q", r.Code)
-	}
-	// Idle, but busy in the background.
-	e.idleTurn(id)
-	e.daemon.on(func(c call) (*daemonhostAnswer, error) {
-		if strings.HasSuffix(c.path, "/"+daemonhost.VerbCleanupCheck) {
-			return answer(200, `{"clean":true,"dirty":[],"unpushed":[],"inRelease":[],"busy":true}`), nil
-		}
-		return nil, nil
-	})
-	_, err = e.svc.RenewToken(ctx, uuid.MustParse(id), false, "alice")
-	if r := refusal(t, err, http.StatusConflict); r.Code != agents.CodeBusy {
-		t.Fatalf("code %q", r.Code)
-	}
-	if deref(e.row(id).CommissionedTokenID) != old || len(e.tokens.revokedIDs()) != 0 {
-		t.Fatal("a refused renewal changed the token")
-	}
-	e.tokens.mu.Lock()
-	n := e.tokens.commission[id]
-	e.tokens.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("a refused renewal minted: %d commissions", n)
-	}
-
-	r, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice")
-	if err != nil || !r.OldTokenDeleted {
-		t.Fatalf("%+v %v", r, err)
-	}
-	if deref(e.row(id).CommissionedTokenID) == old {
-		t.Fatal("not renewed")
-	}
-}
 
 func TestARenewalLeavesAStoppedAgentStopped(t *testing.T) {
 	e := newEnv(t)
@@ -186,7 +144,7 @@ func TestARenewalThatQitsIdpRefusesChangesNothing(t *testing.T) {
 	e.tokens.mu.Lock()
 	e.tokens.fail = true
 	e.tokens.mu.Unlock()
-	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), false, "alice")
+	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice")
 	if r := refusal(t, err, http.StatusBadGateway); r.Code != agents.CodeTokenUnavailable {
 		t.Fatalf("code %q", r.Code)
 	}
@@ -251,7 +209,7 @@ func TestARenewalWhoseDaemonDoesNotAnswerStillRevokesTheOldToken(t *testing.T) {
 		}
 		return nil, nil
 	})
-	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), false, "alice")
+	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice")
 	if r := refusal(t, err, http.StatusServiceUnavailable); r.Code != agents.CodeUnreachable {
 		t.Fatalf("code %q", r.Code)
 	}

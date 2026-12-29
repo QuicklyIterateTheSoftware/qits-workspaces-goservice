@@ -335,6 +335,19 @@ func (a API) renewAgentToken(ctx context.Context, call apigen.RenewAgentTokenCal
 	return apigen.RenewAgentToken200(v), err
 }
 
+// cancelAgentTokenRenewal takes a noted renewal back (qits-5534).
+func (a API) cancelAgentTokenRenewal(ctx context.Context, call apigen.CancelAgentTokenRenewalCall) (none apigen.CancelAgentTokenRenewalAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	if systemOnly(ctx) {
+		return none, calls.Refuse(http.StatusForbidden, noSystemRenewal)
+	}
+	v, err := a.Service.CancelTokenRenewal(ctx, id, principal(ctx))
+	return apigen.CancelAgentTokenRenewal200(v), err
+}
+
 func (a API) getAgentActiveProcess(ctx context.Context, call apigen.GetAgentActiveProcessCall) (none apigen.GetAgentActiveProcessAnswer, _ error) {
 	id, err := agentID(call.ID())
 	if err != nil {

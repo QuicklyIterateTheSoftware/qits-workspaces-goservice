@@ -1,6 +1,18 @@
 {
   "version": 1,
   "commands": {
+    "agents cancel-renew-token": {
+      "args": [
+        {
+          "names": [
+            "--work",
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "agents discard": {
       "args": [
         {

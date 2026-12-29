@@ -194,6 +194,9 @@ func (s *Service) say(ctx context.Context, a store.AgentWorktree, rowID int64) {
 	if !given && s.heldWhileBusy(a, now) {
 		return
 	}
+	if !given && s.heldForRenewal(a, now) {
+		return
+	}
 	var claim messageClaim
 	if !asks {
 		if given && !s.mayRepeat(a, rowID, now) {

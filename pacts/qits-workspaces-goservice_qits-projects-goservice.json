@@ -3270,9 +3270,9 @@
         "body": {
           "content": {
             "archetype": "ISSUE",
-            "description": "It has no container.",
+            "description": "The desk is down: workspace 9223372036854775807 waits for memory on node nnnnnnnnnnnnnnnnnnnnnnn… (10240 MiB were asked for. 10240 MiB were asked for. 10240 MiB…). Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself.",
             "project": "00000000-0000-4000-8000-000000000001",
-            "title": "The desk waits for memory"
+            "title": "The desk of pppppppppppppppppppppppppppppppppppppppp waits for memory since 2026-12-29 10:00:00 UTC"
           },
           "contentType": "application/json",
           "encoded": false

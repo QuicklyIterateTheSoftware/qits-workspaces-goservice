@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -546,4 +547,60 @@ func TestAnAdhocAgentAtItsLimitIsShownAndNeverStartedAgain(t *testing.T) {
 	if strings.Contains(deref(v.WaitingOn), "message") {
 		t.Fatalf("it waits on %q", deref(v.WaitingOn))
 	}
+}
+
+// A daemon types by itself what it holds, so it hears of a limit that it cannot know: once on each connection.
+func TestTheDaemonIsToldOfALimitThatItDoesNotKnow(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessAgy)
+	var told []daemonproto.AgentUsageLimit
+	down := false
+	l.svc.TellDaemon = func(_ context.Context, slot int64, m daemonproto.Message) error {
+		if down {
+			return errors.New("the socket is gone")
+		}
+		if slot != l.slot {
+			t.Errorf("told workspace %d", slot)
+		}
+		told = append(told, m.(daemonproto.AgentUsageLimit))
+		return nil
+	}
+	reset := l.start.Add(time.Hour)
+	l.fails()
+	l.pass()
+	if len(told) != 0 {
+		t.Fatalf("an ordinary error: %+v", told)
+	}
+	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset))
+	down = true
+	l.pass()
+	down = false
+	l.pass()
+	l.pass()
+	if len(told) != 1 || deref(told[0].CommandID) != deref(l.row(l.id).CommandID) || told[0].UsageLimit.Since != l.start.UnixMilli() ||
+		*told[0].UsageLimit.ResetsAt != reset.UnixMilli() || deref(told[0].UsageLimit.Window) != "FIVE_HOUR" {
+		t.Fatalf("%+v", told)
+	}
+	// From now on its frames say it too, and the wait stays the same one.
+	l.since = &told[0].UsageLimit
+	l.hook("BUSY", "PreInvocation")
+	l.waits(&reset)
+	l.since = nil
+	l.after(time.Minute)
+	l.connected(l.slot, 0)
+	l.hook("IDLE", "Notification")
+	l.pass()
+	l.pass()
+	if len(told) != 2 {
+		t.Fatalf("told %d times on two connections", len(told))
+	}
+}
+
+// Claude Code's daemon says the limit itself.
+func TestTheDaemonIsNotToldWhatItSaid(t *testing.T) {
+	l := newLimited(t, apigen.AgentHarnessClaude)
+	l.svc.TellDaemon = func(_ context.Context, _ int64, m daemonproto.Message) error { t.Errorf("told %+v", m); return nil }
+	reset := l.start.Add(time.Hour)
+	l.stops(&reset, ptr("WEEKLY"))
+	l.pass()
+	l.waits(&reset)
 }

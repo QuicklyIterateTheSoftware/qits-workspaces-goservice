@@ -573,6 +573,9 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   `internal/lifecycle/deskwaits.go`): when it has waited for memory for 5 minutes, also without percentages, where its start is refused and the scheduler
   of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs. What cannot be resolved is
   tried again at every look, with one WARN.
+- **qits-projects refuses an issue whose description has more than 280 characters** (qits-5861). So each text is made to fit: the reason and the names of the
+  nodes get the room that is left, and a cut ends in "…" or "and 3 more". The WARN has all of it. An issue that is refused is asked for again every 2 minutes;
+  the reason is in the log as a WARN when it is new, in each process, and at DEBUG after that.
 
 ## Tokens without a project (qits-5404)
 
@@ -778,6 +781,9 @@ agent whose stored limit is used up, that is a usage limit too.
 - The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
   again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
   or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
+- A daemon types by itself what it holds, so it is told of a limit that it does not know, once on each connection:
+  `{"type":"agentUsageLimit","commandId":…,"usageLimit":{…}}`, with the `at` of the error's frame as `since`. An older daemon
+  drops the frame.
 - Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
   (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
   Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a
@@ -1040,6 +1046,21 @@ verb on them is their leader's, but for those in its own workspace, see below.
   - *The ended session does not come back* (`agent_worktree.ended_session_id`): a late frame of it is ignored, a start that
     answers it is not recorded, the harness is stopped again before the new session begins, and a new agent does not
     resume it. So `/resume` of it in the agent's terminal is not recorded either.
+- **A token renewal waits for the end of the turn** (qits-5534, `internal/agents/renew_noted.go`). `POST /agents/{id}/renew-token` of
+  an agent whose harness runs is noted on its row (`agent_worktree.token_renewal_*`), and answers `renewed: false` while the agent
+  works. One that is at rest is renewed within the call.
+  - *When*: by the wait of a new conversation, without its 5 minutes: a pass finds nothing in the way, and the daemon looks last
+    and stops the harness in the same step (`yield-idle`). Then the token is minted and stored, the old one revoked, and the same
+    pass starts the agent again on its session, with what it still has to hear. The stop comes first, as qits-idp rotates some tokens
+    in place. There is no longest wait: `tokenRenewal` of the agent says what it waits for, `force` renews at once and cuts the turn
+    off, and `DELETE /agents/{id}/renew-token` takes the request back.
+  - *Messages*: a new one is held for 15 s after the end of a turn at most while a renewal is noted, or it would begin the next
+    turn first. It stays in `pending_text`.
+  - *Failure*: the agent goes on with its old token, and the next try comes after 1, 2, 4 ... at most 30 minutes, at a moment of rest.
+    The third failure in a row logs one ERROR.
+  - *It is over* with every change of the token, whoever makes it (`UpdateAgent`, `UpdateProjectAgent`). An agent that is stopped
+    meanwhile is renewed without being started. An ad-hoc agent's is never noted, since it would end its leader's terminal:
+    409 `AGENT_BUSY` while it works.
 - **One bad entry of a statement is skipped alone** (qits-5404), with a WARN that names the agent and the
   reason: a wrong name, state, surface or token, the later of two of one name, an item that is not there or
   cannot be looked up, a write that is refused. A known agent of the name is left as it is, also when every

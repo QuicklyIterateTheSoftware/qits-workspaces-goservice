@@ -62,7 +62,12 @@ update agent_worktree set
   readable_id_unknown_at = case when @new_item::boolean then null else readable_id_unknown_at end,
   commissioned_token_id = case when @drop_token::boolean then null else commissioned_token_id end,
   commissioned_token_subject = case when @drop_token::boolean then null else commissioned_token_subject end,
-  commissioned_token = case when @drop_token::boolean then null else commissioned_token end
+  commissioned_token = case when @drop_token::boolean then null else commissioned_token end,
+  token_renewal_requested_at = case when @drop_token::boolean then null else token_renewal_requested_at end,
+  token_renewal_requested_by = case when @drop_token::boolean then null else token_renewal_requested_by end,
+  token_renewal_failures = case when @drop_token::boolean then 0 else token_renewal_failures end,
+  token_renewal_failed_at = case when @drop_token::boolean then null else token_renewal_failed_at end,
+  token_renewal_error = case when @drop_token::boolean then null else token_renewal_error end
 where id = @id and kind = 'PROJECT' and state = 'ACTIVE';
 
 -- name: AskEndSession :execrows

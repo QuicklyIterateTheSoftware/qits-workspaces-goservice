@@ -49,6 +49,11 @@ func (a API) RenewAgentToken(ctx context.Context, call apigen.RenewAgentTokenCal
 	return calls.Refusals[apigen.RenewAgentTokenAnswer]{400: apigen.RenewAgentToken400, 403: apigen.RenewAgentToken403, 404: apigen.RenewAgentToken404, 409: apigen.RenewAgentToken409, 413: apigen.RenewAgentToken413, 502: apigen.RenewAgentToken502, 503: apigen.RenewAgentToken503}.Of(a.renewAgentToken(ctx, call))
 }
 
+// CancelAgentTokenRenewal answers DELETE /workspaces/api/agents/{id}/renew-token.
+func (a API) CancelAgentTokenRenewal(ctx context.Context, call apigen.CancelAgentTokenRenewalCall) (apigen.CancelAgentTokenRenewalAnswer, error) {
+	return calls.Refusals[apigen.CancelAgentTokenRenewalAnswer]{403: apigen.CancelAgentTokenRenewal403, 404: apigen.CancelAgentTokenRenewal404, 503: apigen.CancelAgentTokenRenewal503}.Of(a.cancelAgentTokenRenewal(ctx, call))
+}
+
 // RestartAgent answers POST /workspaces/api/agents/{id}/restart.
 func (a API) RestartAgent(ctx context.Context, call apigen.RestartAgentCall) (apigen.RestartAgentAnswer, error) {
 	return calls.Refusals[apigen.RestartAgentAnswer]{403: apigen.RestartAgent403, 404: apigen.RestartAgent404, 409: apigen.RestartAgent409, 503: apigen.RestartAgent503}.Of(a.restartAgent(ctx, call))

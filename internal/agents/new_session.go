@@ -86,8 +86,9 @@ func (s *Service) endSessions(ctx context.Context) {
 }
 
 // restWaitsFor is what this service knows of an agent that is not at rest, noWait when it is. More than for a
-// replace (busyForReplace) counts: any message it has not taken, and background work however long it runs.
-func (s *Service) restWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
+// replace (busyForReplace) counts: background work however long it runs, and a message it has not taken, as far as
+// the caller says so with message.
+func (s *Service) restWaitsFor(a store.AgentWorktree, message bool) apigen.EndSessionWait {
 	switch {
 	case a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil:
 		return apigen.EndSessionWaitNotRunning
@@ -95,7 +96,7 @@ func (s *Service) restWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
 		return apigen.EndSessionWaitDaemonUnreachable
 	case a.StartedAt == nil || !s.isStarted(a.ID) || s.replaceBegun(*a.WorkspaceID):
 		return apigen.EndSessionWaitStarting
-	case a.PendingText != nil:
+	case message:
 		return apigen.EndSessionWaitUnheardMessage
 	}
 	e, known := s.activity.entryOf(a)
@@ -120,7 +121,7 @@ func quietSince(a store.AgentWorktree) *time.Time { return cmp.Or(a.WaitingSince
 // sessionEndWaitsFor is what this service knows that stands in the way of ending the agent's session. ENDED is no
 // reason to wait: no harness runs, and the daemon makes sure of it.
 func (s *Service) sessionEndWaitsFor(a store.AgentWorktree) apigen.EndSessionWait {
-	if why := s.restWaitsFor(a); why != noWait {
+	if why := s.restWaitsFor(a, a.PendingText != nil); why != noWait {
 		return why
 	}
 	now := s.now()
@@ -284,7 +285,7 @@ func (s *Service) endSessionWaitsFor(a store.AgentWorktree) *apigen.EndSessionWa
 	return &why
 }
 
-// sessionChanges marks the agent while its harness is stopped for a new session.
+// sessionChanges marks the agent while its harness is stopped for a new session or a new token.
 func (s *Service) sessionChanges(id uuid.UUID, on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

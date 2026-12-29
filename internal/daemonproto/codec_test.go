@@ -306,3 +306,20 @@ func TestJavaBlank(t *testing.T) {
 		}
 	}
 }
+
+// The daemon's internal/workspacemode has the same lines.
+func TestTheFrameThatTellsAUsageLimit(t *testing.T) {
+	for _, line := range []string{`{"type":"agentUsageLimit","commandId":"c-1","usageLimit":{"since":1765100000123}}`,
+		`{"type":"agentUsageLimit","commandId":"c-1","usageLimit":{"since":1765100000123,"resetsAt":1765200000000,"window":"WEEKLY"}}`} {
+		m, err := Decode([]byte(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := Encode(m); err != nil || string(raw) != line {
+			t.Errorf("%s %v", raw, err)
+		}
+	}
+	if m, err := Decode([]byte(`{"type":"agentUsageLimit","commandId":"c-1"}`)); err == nil {
+		t.Errorf("%+v", m)
+	}
+}

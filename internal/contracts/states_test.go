@@ -295,6 +295,13 @@ var stateSetups = map[string]stateSetup{
 		b.exec(t, `update agent_worktree set commissioned_token_id = '00000000-0000-4000-8000-000000000024',
 			commissioned_token = 'qits_tok_contract-agent' where id = $1`, agentActive)
 	}),
+	// The renewal waits for the agent's rest, here for a daemon that would tell of it (qits-5534).
+	"an-agent-whose-token-renewal-is-noted": seed(func(t testing.TB, b *backend) {
+		slot := agentInARunningSlot(t, b)
+		b.exec(t, `update agent_worktree set commissioned_token_id = '00000000-0000-4000-8000-000000000024',
+			commissioned_token = 'qits_tok_contract-agent', started_workspace_id = $2, started_at = now(),
+			token_renewal_requested_at = now(), token_renewal_requested_by = 'alice' where id = $1`, agentActive, slot)
+	}),
 	"a-stopped-workspace-slot-with-no-agents": seed(func(t testing.TB, b *backend) {
 		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String()})
 	}),
