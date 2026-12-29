@@ -520,6 +520,72 @@ func TestNoWorkerDuringAMaintenance(t *testing.T) {
 	}
 }
 
+// A worker's memory follows its open items (qits-5866). In a window that keeps the containers it still gets more. One that a window has
+// stopped is left alone until it runs again.
+func TestTheMemoryOfAWorkerDuringAMaintenance(t *testing.T) {
+	for name, stop := range map[string]bool{"it runs on": false, "it is stopped": true} {
+		t.Run(name, func(t *testing.T) {
+			e := filled(t, lt.NodeLab)
+			e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+			pass := clock(e)
+			id := newScaledWorker(t, e, time.Now().UTC().Truncate(time.Microsecond), int32Ptr(15), int32Ptr(10240))
+			w, container := setupWorkerContainer(t, e, id, 4096)
+			for _, item := range []string{"1", "2", "3", "4", "5", "6", "7"} {
+				addWorkerClaim(t, e, id, "qits-"+item, "TICKET", "IMPLEMENTING", false)
+			}
+			pass(3 * time.Minute)
+			until, _ := inHours(2)
+			e.Nodes.Maintain(lt.NodeLab, until, upgrade, stop)
+			look := func(want int) {
+				t.Helper()
+				e.Service.ReconcileContainers(ctx)
+				e.Service.ReconcileWorkerMemory(ctx, w.ID)
+				if c, _, _ := e.Nodes.Container(container); c.MemoryMb != want || c.StoppedByMaintenance != (want == 4096) {
+					t.Fatalf("%d MiB, stopped by it: %v, want %d", c.MemoryMb, c.StoppedByMaintenance, want)
+				}
+				if got := row(t, e, w.ID); (want == 4096) != strings.HasPrefix(str(got.RuntimeError), "stopped by the maintenance") {
+					t.Fatalf("the row says %q", str(got.RuntimeError))
+				}
+			}
+			if stop {
+				look(4096)
+				e.Nodes.EndMaintenance(lt.NodeLab)
+			}
+			look(5120)
+		})
+	}
+}
+
+// A worker's container that went in a window is not changed there. Its start waits, and has the memory of its open items then.
+func TestTheContainerOfAWorkerGoesDuringAMaintenance(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	pass := clock(e)
+	id := newScaledWorker(t, e, time.Now().UTC().Truncate(time.Microsecond), int32Ptr(15), int32Ptr(10240))
+	w, container := setupWorkerContainer(t, e, id, 10240)
+	addWorkerClaim(t, e, id, "qits-1", "TICKET", "IMPLEMENTING", false)
+	pass(3 * time.Minute)
+	until, said := inHours(2)
+	e.Nodes.Maintain(lt.NodeLab, until, upgrade, false)
+	gone(e, w)
+	e.Service.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); got.QueuedAt == nil || !strings.HasPrefix(str(got.RuntimeError), "no space available: node lab is in maintenance until "+said) {
+		t.Fatalf("%s queued %v %q", got.RuntimeStatus, got.QueuedAt, str(got.RuntimeError))
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		if len(n.MemoryPuts) != 0 || len(n.Starts) != 0 {
+			t.Fatalf("memory %v, starts %v", n.MemoryPuts, n.Starts)
+		}
+	})
+	e.Nodes.EndMaintenance(lt.NodeLab)
+	pass(2 * time.Minute)
+	e.Service.StartWaiting(ctx)
+	runs(t, e, w.ID)
+	if c, _, _ := e.Nodes.Container(container); c.MemoryMb != 4096 || c.State != nodescontrol.StateRunning {
+		t.Fatalf("%+v", c)
+	}
+}
+
 // A workspace that is no desk stays, whatever room there is elsewhere.
 func TestOnlyTheDeskLeavesANodeInMaintenance(t *testing.T) {
 	e := onNodes(t, lt.NodeNas, lt.NodeLab)

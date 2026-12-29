@@ -81,6 +81,7 @@ const (
 // Containers is the part of nodes-control's client the lifecycle uses. *nodescontrol.Client is one.
 type Containers interface {
 	PutContainer(ctx context.Context, id string, req nodescontrol.Request) (nodescontrol.Container, bool, error)
+	PutContainerMemory(ctx context.Context, id string, memoryMb int) (nodescontrol.Container, error)
 	GetContainer(ctx context.Context, id string) (nodescontrol.Container, bool, error)
 	ListContainers(ctx context.Context, consumer string) ([]nodescontrol.Container, error)
 	StartContainer(ctx context.Context, id string) (nodescontrol.Container, error)
@@ -1202,4 +1203,5 @@ func (s *Service) forgetContainer(ctx context.Context, rowID int64, id uuid.UUID
 func clearContainer(row *store.Workspace) {
 	row.ContainerID, row.Node, row.ContainerGeneration, row.ContainerGoneAt = nil, nil, nil, nil
 	row.ContainerOomGeneration = nil
+	row.ContainerMemoryMb, row.ContainerMemoryTargetMb, row.ContainerMemoryWaits = nil, nil, nil
 }

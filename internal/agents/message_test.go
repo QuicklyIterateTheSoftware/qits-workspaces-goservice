@@ -709,6 +709,93 @@ func TestAMessageBehindADialogOrAWorkingAgentIsNoAlarm(t *testing.T) {
 	}
 }
 
+// qits-5876: a daemon holding a message as HELD WORKING suppresses MESSAGE_UNHEARD up to 30m and
+// grants UnheardAfter after transitioning out of HELD WORKING; other HELD reasons still alarm.
+func TestAMessageHeldWorkingSuppressesAlarmUntilCapOrGrace(t *testing.T) {
+	t.Run("held working past UnheardAfter then typed and taken", func(t *testing.T) {
+		k := newTalk(t, false)
+		k.on("Stop")
+		k.h.set(func(h *harness) { h.state, h.reason = "HELD", "WORKING" })
+		k.deliver("more")
+		k.later(6 * time.Minute)
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("while HELD WORKING at 6m: attention %q, %d errors", c, k.errors.count())
+		}
+		k.h.set(func(h *harness) { h.state, h.reason = "TYPED", "" })
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("right after TYPED: attention %q, %d errors", c, k.errors.count())
+		}
+		k.h.set(func(h *harness) { h.state = "" })
+		k.pass()
+		k.wantPending("")
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("after TAKEN: attention %q, %d errors", c, k.errors.count())
+		}
+	})
+
+	t.Run("stuck held working alarms past 30m cap", func(t *testing.T) {
+		k := newTalk(t, false)
+		k.on("Stop")
+		k.h.set(func(h *harness) { h.state, h.reason = "HELD", "WORKING" })
+		k.deliver("more")
+		k.later(29 * time.Minute)
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("at 29m: attention %q, %d errors", c, k.errors.count())
+		}
+		k.later(2 * time.Minute)
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
+			t.Fatalf("at 31m: attention %q, %d errors", c, k.errors.count())
+		}
+	})
+
+	t.Run("held working then typed without taken alarms after UnheardAfter", func(t *testing.T) {
+		k := newTalk(t, false)
+		k.on("Stop")
+		k.h.set(func(h *harness) { h.state, h.reason = "HELD", "WORKING" })
+		k.deliver("more")
+		k.later(6 * time.Minute)
+		k.pass()
+		k.h.set(func(h *harness) { h.state, h.reason = "TYPED", "" })
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("right after TYPED: attention %q, %d errors", c, k.errors.count())
+		}
+		k.later(4 * time.Minute)
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+			t.Fatalf("4m after TYPED: attention %q, %d errors", c, k.errors.count())
+		}
+		k.later(2 * time.Minute)
+		k.pass()
+		if c := deref(k.row(k.id).AttentionCode); c != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
+			t.Fatalf("6m after TYPED: attention %q, %d errors", c, k.errors.count())
+		}
+	})
+
+	for _, reason := range []string{"DRAFT", "MENU", "DIALOG"} {
+		t.Run("other held reason "+reason+" alarms at UnheardAfter", func(t *testing.T) {
+			k := newTalk(t, false)
+			k.on("Stop")
+			k.h.set(func(h *harness) { h.state, h.reason = "HELD", reason })
+			k.deliver("more")
+			k.later(4 * time.Minute)
+			k.pass()
+			if c := deref(k.row(k.id).AttentionCode); c != "" || k.errors.count() != 0 {
+				t.Fatalf("at 4m (%s): attention %q, %d errors", reason, c, k.errors.count())
+			}
+			k.later(2 * time.Minute)
+			k.pass()
+			if c := deref(k.row(k.id).AttentionCode); c != apigen.AttentionCodeMessageUnheard.String() || k.errors.count() != 1 {
+				t.Fatalf("at 6m (%s): attention %q, %d errors", reason, c, k.errors.count())
+			}
+		})
+	}
+}
+
 // The start's launch prompt is a message too.
 func TestALaunchCarriesTheMessageUntilItIsTaken(t *testing.T) {
 	for name, c := range map[string]struct {

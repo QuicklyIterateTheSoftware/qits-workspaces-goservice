@@ -123,10 +123,15 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 }
 
 // containerMemoryMb is what the row's container may use on a node: a project workspace, the desk's, needs
-// less than one that builds (qits-5402), and a worker's has a setting of its own.
+// less than one that builds (qits-5402), and a worker's scales with its open items (qits-5866).
 func (s *Service) containerMemoryMb(ctx context.Context, row store.Workspace) (int, error) {
 	if row.ProjectAgents {
 		return s.Settings.ProjectContainerMemoryMb, nil
+	}
+	if target, isWorker, err := s.workerWorkspaceTargetMb(ctx, row.ID); err != nil {
+		return 0, err
+	} else if isWorker {
+		return target, nil
 	}
 	if worker, err := s.q.IsWorkerWorkspace(ctx, row.ID); err != nil || worker {
 		return s.Settings.WorkerContainerMemoryMb, err

@@ -2618,6 +2618,12 @@ components:
           - $ref: "#/components/schemas/AgentHarness"
           - type: "null"
           description: "The harness it runs, for as long as it lives (qits-5618). Without it CLAUDE. A request that is sent again with its requestKey keeps the harness of the worker it made."
+        perWorker:
+          type: [integer, "null"]
+          format: int32
+          minimum: 1
+          maximum: 50
+          description: "How many open work items this worker starts with at full memory (qits-5866). Captured at creation so later changes to the setting do not resize running workers. Without it, the worker keeps a fixed memory size."
     EndWorkerRequest:
       type: object
       properties:
@@ -2641,7 +2647,7 @@ components:
       type: object
       required: [id, name, harness, state, createdAt, createdBy, workingAt, endingAt, endingBy, endingReason, heldBecause,
         leftOver, endedAt, openItems, workspaceId, node, runtimeStatus, connected, runState, activity, waitingSince,
-        lastActivityAt, startRefusal]
+        lastActivityAt, startRefusal, memoryMb, memoryTargetMb, initialMemoryMb, oomKills, lastOomMemoryMb, lastOomAt]
       properties:
         id:
           type: string
@@ -2712,6 +2718,30 @@ components:
           format: date-time
         startRefusal:
           type: [string, "null"]
+        memoryMb:
+          type: [integer, "null"]
+          format: int32
+          description: "The container memory limit currently in force, in MiB."
+        memoryTargetMb:
+          type: [integer, "null"]
+          format: int32
+          description: "The target container memory limit computed for the worker's workspace, in MiB."
+        initialMemoryMb:
+          type: [integer, "null"]
+          format: int32
+          description: "The full memory size captured when the worker was created, in MiB."
+        oomKills:
+          type: [integer, "null"]
+          format: int64
+          description: "Number of OOM kills observed on the worker's workspace."
+        lastOomMemoryMb:
+          type: [integer, "null"]
+          format: int32
+          description: "The container memory limit in force at the moment of the last OOM kill, in MiB."
+        lastOomAt:
+          type: [string, "null"]
+          format: date-time
+          description: "When the last OOM kill on the worker's workspace was observed."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
     WaitsForQuota:

@@ -323,15 +323,50 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		verb(giveUp, unheard, "(one its node never heard of)", "giveUpContainer", ""),
 		verb(giveUp, awayRunning, "(on a node that is away)", "giveUpContainer", ""),
 		verb(giveUp, noSuch, "(nodes-control does not know it)", "giveUpContainer", ""),
-		// The watch: the list, a container confirmed missing, and a start of one that went.
+		// The watch: the list, a container confirmed missing, live memory resize, and a start of one that went.
 		contracts.GoldenRow{Trigger: watch, State: running, OperationID: "listContainers", Variant: "(this service's containers)", Client: nodesClient,
 			RequestHeaders: auth, Query: map[string]string{"consumer": lifecycle.Consumer},
-			Consumes: []string{"$[*].id", "$[*].consumer", "$[*].node.target", "$[*].generation", "$[*].wanted", "$[*].state",
-				"$[*].exitCode", "$[*].outOfMemory", "$[*].problem", "$[*].requestedAt"},
+			Consumes: []string{"$[*].id", "$[*].consumer", "$[*].node.target", "$[*].memoryMb", "$[*].generation", "$[*].wanted", "$[*].state",
+				"$[*].exitCode", "$[*].outOfMemory", "$[*].problem", "$[*].requestedAt", "$[*].memoryInForce.memoryMb"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				list, err := nodesOf(base, op).ListContainers(ctx, lifecycle.Consumer)
-				if err == nil && (len(list) != 1 || list[0].ID != op.Params["container"] || list[0].State != nodescontrol.StateRunning) {
+				if err == nil && (len(list) != 1 || list[0].ID != op.Params["container"] || list[0].State != nodescontrol.StateRunning || list[0].EffectiveMemoryMb() <= 0) {
 					err = fmt.Errorf("the containers read %+v", list)
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: watch, State: running, OperationID: "putContainerMemory", Variant: "(resize a running worker container)", Client: nodesClient,
+			RequestHeaders: auth, Body: []byte(`{"memoryMb":4096}`), BodyType: "application/json",
+			Consumes: append([]string{"memoryMb", "memoryInForce.memoryMb"}, containerReads...), Exact: []string{"state"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, err := nodesOf(base, op).PutContainerMemory(ctx, op.Params["container"], 4096)
+				if err == nil && (c.ID != op.Params["container"] || c.MemoryMb != 4096 || c.EffectiveMemoryMb() <= 0) {
+					err = fmt.Errorf("the container reads %+v", c)
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: watch, State: fullRunning, OperationID: "putContainerMemory", Variant: "(resize refused: no space)", Client: nodesClient,
+			RequestHeaders: auth, Body: []byte(`{"memoryMb":8192}`), BodyType: "application/json",
+			Consumes: problemReads, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := nodesOf(base, op).PutContainerMemory(ctx, op.Params["container"], 8192)
+				return expect(err, nodescontrol.CodeNoSpace, func() error { return nil })
+			}},
+		contracts.GoldenRow{Trigger: watch, State: awayRunning, OperationID: "putContainerMemory", Variant: "(resize refused: node away)", Client: nodesClient,
+			RequestHeaders: auth, Body: []byte(`{"memoryMb":8192}`), BodyType: "application/json",
+			Consumes: problemReads, Exact: []string{"code"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := nodesOf(base, op).PutContainerMemory(ctx, op.Params["container"], 8192)
+				return expect(err, nodescontrol.CodeNodeUnfit, func() error { return nil })
+			}},
+		contracts.GoldenRow{Trigger: watch, State: "a running container whose lower memory limit waits, asked by an admin", OperationID: "getContainer", Variant: "(lower memory limit waits)", Client: nodesClient,
+			RequestHeaders: auth,
+			Consumes:       append([]string{"memoryMb", "memoryInForce.memoryMb", "memoryWaits.countedMb", "memoryWaits.reason"}, containerReads...),
+			Exact:          []string{"state"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c, found, err := nodesOf(base, op).GetContainer(ctx, op.Params["container"])
+				if err == nil && (!found || c.MemoryInForce == nil || c.MemoryWaits == nil || c.MemoryWaits.Reason == "") {
+					err = fmt.Errorf("the container reads %+v", c)
 				}
 				return err
 			}},

@@ -898,6 +898,7 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	delete(s.firstStarts, id)
 	delete(s.lastSkip, id)
 	delete(s.told, id)
+	delete(s.workingEnded, id)
 	delete(s.labelled, id)
 	delete(s.unheardRaised, id)
 	delete(s.worktreesIn, id)

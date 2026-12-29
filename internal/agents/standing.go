@@ -51,6 +51,14 @@ func isClosedClaimStatus(status string) bool {
 	return closedClaimStatuses[strings.ToUpper(strings.TrimSpace(status))]
 }
 
+func upperStatus(status string) *string {
+	s := strings.ToUpper(strings.TrimSpace(status))
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 func surfaceOrDefault(s *string) string {
 	if s == nil || strings.TrimSpace(*s) == "" {
 		return DefaultStandingSurface
@@ -456,6 +464,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 
 	seenOpen := map[uuid.UUID]bool{}
 	changed := false
+	statusChanged := false
 	for i, item := range items {
 		if isOwnItem(agent, refs[i]) {
 			for _, c := range openOn(refs[i]) {
@@ -478,9 +487,19 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			}
 			continue
 		}
+		itemStatus := upperStatus(item.Status)
 		held := openOn(refs[i])
 		for _, c := range held {
 			seenOpen[c.ID] = true
+			if itemStatus != nil && deref(c.EntityStatus) != *itemStatus {
+				if _, err := s.q.UpdateStandingClaimStatus(ctx, store.UpdateStandingClaimStatusParams{
+					ID:           c.ID,
+					EntityStatus: itemStatus,
+				}); err != nil {
+					return changed, err
+				}
+				statusChanged = true
+			}
 		}
 		if len(held) == 0 {
 			qid := strings.TrimSpace(item.QualifiedID)
@@ -492,14 +511,15 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 				arch = "UNKNOWN"
 			}
 			_, err := s.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
-				ID:          uuid.Must(uuid.NewV7()),
-				AgentID:     agent.ID,
-				EntityID:    trimmed(&refs[i].WorkID),
-				QualifiedID: qid,
-				Archetype:   arch,
-				Title:       item.Title,
-				ClaimedBy:   ptr(standingReconcileBy),
-				ClaimedAt:   now,
+				ID:           uuid.Must(uuid.NewV7()),
+				AgentID:      agent.ID,
+				EntityID:     trimmed(&refs[i].WorkID),
+				QualifiedID:  qid,
+				Archetype:    arch,
+				Title:        item.Title,
+				ClaimedBy:    ptr(standingReconcileBy),
+				ClaimedAt:    now,
+				EntityStatus: itemStatus,
 			})
 			if err != nil && !uniqueViolation(err) {
 				return changed, err
@@ -528,6 +548,9 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 			return changed, err
 		}
 		changed = true
+	}
+	if (changed || statusChanged) && isWorker(agent) {
+		s.reconcileWorkerMemoryForAgent(ctx, agent.ID)
 	}
 	return changed, s.goalFirst(ctx, agent, items)
 }

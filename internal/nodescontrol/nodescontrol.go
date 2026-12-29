@@ -179,6 +179,18 @@ type NodeRef struct {
 	Target string `json:"target"`
 }
 
+// MemoryInForce is the memory limit the node's agent last reported as in force (nodes-68).
+type MemoryInForce struct {
+	MemoryMb int   `json:"memoryMb"`
+	Change   int64 `json:"change"`
+}
+
+// MemoryWaits says why a lower memory limit is not in force yet (nodes-69).
+type MemoryWaits struct {
+	CountedMb int    `json:"countedMb"`
+	Reason    string `json:"reason"`
+}
+
 // Container is a placement as nodes-control shows it (Container), the fields
 // this service reads.
 type Container struct {
@@ -202,6 +214,19 @@ type Container struct {
 	// StoppedByMaintenance: a maintenance of its node has stopped it and starts it again at its end, as a new generation. Its memory
 	// stays reserved. False once anybody else stops it or gives it up, and from a nodes-control from before the windows.
 	StoppedByMaintenance bool `json:"stoppedByMaintenance,omitempty"`
+	// MemoryInForce is the limit currently enforced on the container; nil before reported.
+	MemoryInForce *MemoryInForce `json:"memoryInForce"`
+	// MemoryWaits explains why a lower requested limit is waiting before taking effect.
+	MemoryWaits *MemoryWaits `json:"memoryWaits"`
+}
+
+// EffectiveMemoryMb returns the container memory limit currently in force, falling back to
+// the requested MemoryMb when MemoryInForce is not reported.
+func (c Container) EffectiveMemoryMb() int {
+	if c.MemoryInForce != nil && c.MemoryInForce.MemoryMb > 0 {
+		return c.MemoryInForce.MemoryMb
+	}
+	return c.MemoryMb
 }
 
 // LogLine is a line of a container's logs.
@@ -331,6 +356,19 @@ func (c *Client) ListContainers(ctx context.Context, consumer string) ([]Contain
 		return nil, errors.New("nodes-control answered no list of containers")
 	}
 	return out, nil
+}
+
+// PutContainerMemory changes container id's memory limit (PUT /nodes/api/containers/{id}/memory).
+func (c *Client) PutContainerMemory(ctx context.Context, id string, memoryMb int) (Container, error) {
+	var out Container
+	body := struct {
+		MemoryMb int `json:"memoryMb"`
+	}{MemoryMb: memoryMb}
+	_, err := c.do(ctx, http.MethodPut, containerPath(id)+"/memory", nil, body, &out, http.StatusOK)
+	if err == nil && out.ID == "" {
+		err = errors.New("nodes-control answered a container without an id")
+	}
+	return out, err
 }
 
 // StartContainer starts container id again (POST .../start): a new

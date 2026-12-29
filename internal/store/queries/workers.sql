@@ -13,7 +13,8 @@ insert into agent_worktree (
 returning *;
 
 -- name: InsertWorker :one
-insert into worker (agent_id, created_at, created_by, request_key) values (@agent_id, @created_at, @created_by, sqlc.narg(request_key))
+insert into worker (agent_id, created_at, created_by, request_key, initial_per_worker, initial_memory_mb)
+values (@agent_id, @created_at, @created_by, sqlc.narg(request_key), sqlc.narg(initial_per_worker)::integer, sqlc.narg(initial_memory_mb)::integer)
 returning *;
 
 -- name: GetWorker :one
@@ -71,6 +72,9 @@ order by c.claimed_at, c.id;
 
 -- name: ListLiveWorkers :many
 select * from worker where ended_at is null order by created_at, agent_id;
+
+-- name: ListLiveWorkersByWorkspace :many
+select * from worker where workspace_id = @workspace_id::bigint and ended_at is null order by created_at, agent_id;
 
 -- name: ListWorkers :many
 -- The living ones, and the ended ones too, newest first, when they are asked for.

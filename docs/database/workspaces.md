@@ -317,6 +317,7 @@ erDiagram
     timestamptz claimed_at "not null"
     text claimed_by
     text entity_id
+    text entity_status
     text qualified_id "not null"
     timestamptz released_at
     text released_by
@@ -369,6 +370,8 @@ erDiagram
     text ending_by
     text ending_reason
     text held_because
+    integer initial_memory_mb
+    integer initial_per_worker
     text left_over
     text removed_event
     text request_key UK
@@ -390,12 +393,17 @@ erDiagram
     bigint container_generation
     timestamptz container_gone_at
     uuid container_id
+    integer container_memory_mb
+    integer container_memory_target_mb
+    text container_memory_waits
     bigint container_oom_generation
     timestamptz created_at "not null"
     text daemon_api_token
     timestamptz daemon_connected_at
     text home
     text host
+    timestamptz last_oom_at
+    integer last_oom_memory_mb
     text leader
     uuid lease_id
     text node
