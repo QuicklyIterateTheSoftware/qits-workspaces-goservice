@@ -102,7 +102,8 @@ var Routes = []Route{
 	op(apigen.OpGetAgentUsage, everyone...),
 	op(apigen.OpGetAgentActiveProcess, everyone...),
 	// adhocController: /adhoc/agents (qits-4755), which Java has not. The handler
-	// admits only a person's own CLI sign-in, and only to their own agents.
+	// admits only a person's own CLI sign-in, and only to their own agents, and an
+	// admin agent to those of its own workspace (qits-5614).
 	op(apigen.OpListAdhocAgents, people...),
 	op(apigen.OpCreateAdhocAgent, people...),
 	op(apigen.OpGetAdhocAgent, people...),

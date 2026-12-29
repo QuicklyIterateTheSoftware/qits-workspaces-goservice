@@ -82,6 +82,22 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 	s.say(ctx, fresh, w.ID)
 }
 
+// tellFacts tells the placed agent's daemon its item's facts, and whether that took them. A daemon types a new title as
+// a /rename, so they wait while its terminal may show the menu of a usage limit: the next start tells them.
+func (s *Service) tellFacts(ctx context.Context, a store.AgentWorktree, title, status *string, blocked bool, blockSource *string) bool {
+	if s.untold(a) {
+		if !waitsForQuota(a) { // else it is started again after the reset
+			s.mu.Lock()
+			delete(s.started, a.ID)
+			s.mu.Unlock()
+		}
+		return false
+	}
+	s.noteFacts(a.ID) // before and after: the daemon may type the /rename during the call
+	defer s.noteFacts(a.ID)
+	return s.entity(ctx, *a.WorkspaceID, a.ID, title, status, blocked, blockSource) == outcomeOK
+}
+
 // noteFacts: the agent's daemon gets its entity facts.
 func (s *Service) noteFacts(id uuid.UUID) {
 	now := s.now()
@@ -301,7 +317,7 @@ func (s *Service) noteProvisionFailure(repositoryID, cause string, now time.Time
 // over a start (qits-1970).
 func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Workspace, withTurn bool) {
 	fresh, found, err := s.getAgent(ctx, a.ID)
-	if err != nil || !found || halted(fresh) {
+	if err != nil || !found || halted(fresh) || s.restsAfterError(fresh) { // its harness may still run, and would be told
 		return
 	}
 	if !holdsToken(fresh) {
@@ -366,7 +382,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	var name *string
 	project := roomProject(fresh, entityID)
 	connected := s.daemonSeen(w.ID).connectedAt
-	if namedForWork(fresh) {
+	switch {
+	case s.untold(fresh): // nothing new, which would be typed
+		name, facts = fresh.SessionName, nil
+	case namedForWork(fresh):
 		name = s.workOutSessionName(ctx, fresh)
 	}
 	// The text that waits goes along as a message with an id; the platform's own first turns have none.

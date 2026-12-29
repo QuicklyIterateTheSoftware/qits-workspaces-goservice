@@ -87,7 +87,8 @@ func (s *Service) onActivityFrame(rowID int64, m daemonproto.AgentActivity) {
 		if s.saidOfEnded(agentID, nonBlank(m.SessionID)) {
 			of = "" // likewise
 		}
-		flipped = s.activity.record(rowID, cut(command, 200), of, said, daemonproto.V(m.HookEvent), background, awaiting, dialogSinceOf(m), m.At)
+		flipped = s.activity.record(rowID, cut(command, 200), of, said, daemonproto.V(m.HookEvent), background, awaiting, dialogSinceOf(m), m.At,
+			limitFrameOf(m).failed)
 	}
 	if agentID != "" {
 		asked := s.daemonSeen(rowID).takesIDs // such a daemon says itself what was taken

@@ -203,6 +203,10 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	}
 	switch a.RunState {
 	case apigen.AgentRunStateRunning.String():
+		if waitsForQuota(a) {
+			return Delivery{AgentID: agentID, Delivered: true, Detail: "Queued: the agent waits for " + quotaLabel(a) + ", and hears this after that.",
+				Launched: false, Resumed: false}, nil
+		}
 		if s.isStarted(id) {
 			return Delivery{AgentID: agentID, Delivered: true, Detail: "Queued: said at once if the agent is idle, else when its " +
 				"current turn ends, and after " + s.turnWindowPhrase() + " regardless.",
@@ -498,10 +502,7 @@ func (s *Service) mark(ctx context.Context, work workids.Ref, f Facts, blockSour
 	a := live[0]
 	applied := false
 	if a.WorkspaceID != nil && s.isStarted(a.ID) && s.Daemon != nil {
-		s.noteFacts(a.ID) // before and after: the daemon may type the /rename during the call
-		applied = s.entity(ctx, *a.WorkspaceID, a.ID, a.EntityTitle, a.EntityStatus,
-			a.EntityBlocked != nil && *a.EntityBlocked, a.BlockSource) == outcomeOK
-		s.noteFacts(a.ID)
+		applied = s.tellFacts(ctx, a, a.EntityTitle, a.EntityStatus, a.EntityBlocked != nil && *a.EntityBlocked, a.BlockSource)
 	}
 	s.Kick()
 	return EntityMark{AgentID: ptr(a.ID.String()), Applied: applied}, nil

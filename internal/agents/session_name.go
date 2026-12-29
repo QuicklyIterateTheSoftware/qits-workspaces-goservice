@@ -140,6 +140,9 @@ func (s *Service) nameSessions(ctx context.Context) {
 		return
 	}
 	for _, a := range rows {
+		if s.untold(a) {
+			continue // a daemon types a new name; it stays due
+		}
 		s.mu.Lock()
 		due := s.nameDue[a.ID]
 		s.mu.Unlock()

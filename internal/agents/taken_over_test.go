@@ -259,7 +259,7 @@ func TestAnAdhocAgentIsToldThatItsItemWasTaken(t *testing.T) {
 		t.Fatalf("turns %q", said)
 	}
 	// A stopped one hears it when its leader starts it.
-	if _, err := e.svc.StopAdhoc(context.Background(), alice, "fox", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()

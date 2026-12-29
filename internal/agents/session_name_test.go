@@ -150,7 +150,7 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	one := workItem("201", "READY")
 	e.holds(a, one)
 	e.assigned(one, nil, &a)
-	if _, err := e.svc.StopAdhoc(ctx, alice, "fox", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()
@@ -161,7 +161,7 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	e.idle()
 	e.namesTold("0/1 qits-201 Item 201")
 	e.workFails(errors.New("away"))
-	if _, err := e.svc.StartAdhoc(ctx, alice, "fox", "alice"); err != nil {
+	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.idle()

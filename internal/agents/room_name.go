@@ -69,8 +69,6 @@ func (s *Service) tellRooms(ctx context.Context, item workids.Ref, f Facts, bloc
 		if title == nil {
 			title = a.Description
 		}
-		s.noteFacts(a.ID) // before and after, as in mark
-		s.entity(ctx, *a.WorkspaceID, a.ID, title, n.Status, n.Blocked, trimmed(blockSource))
-		s.noteFacts(a.ID)
+		s.tellFacts(ctx, a, title, n.Status, n.Blocked, trimmed(blockSource))
 	}
 }

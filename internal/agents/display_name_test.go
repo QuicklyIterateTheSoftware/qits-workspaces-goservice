@@ -29,17 +29,17 @@ func TestAnAdhocAgentIsShownByItsNumber(t *testing.T) {
 	shown(one, "Ad hoc 1")
 	shown(e.adhoc("fox"), "fox")
 	shown(e.adhoc("adhoc-teal-owl"), "adhoc-teal-owl") // a person chose it
-	shown(e.adhoc("", func(r *agents.AdhocRequest) { r.ProjectID, r.Leader = "ledger", alice }), "Ad hoc 2")
+	shown(e.adhoc("", func(r *agents.AdhocRequest) { r.ProjectID, r.Caller = "ledger", agents.AdhocPerson(alice) }), "Ad hoc 2")
 	if one.WrapperBranch != "external/"+one.Name {
 		t.Fatalf("branch %s of %s", one.WrapperBranch, one.Name)
 	}
 
-	if _, err := e.svc.StopAdhoc(ctx, alice, one.AgentID, "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), one.AgentID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	shown(e.adhoc(""), "Ad hoc 3")
 	shown(one, "Ad hoc 1")
-	if _, err := e.svc.RemoveAdhoc(ctx, alice, one.AgentID, true, "alice"); err != nil {
+	if _, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), one.AgentID, true, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	shown(e.adhoc(""), "Ad hoc 1")
@@ -55,7 +55,7 @@ func TestAdhocAgentsCreatedAtOnceHaveTheirOwnNumbers(t *testing.T) {
 	var all sync.WaitGroup
 	for i := range names {
 		all.Go(func() {
-			a, err := e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Leader: alice, By: "alice", ProjectID: "qits"})
+			a, err := e.svc.CreateAdhoc(context.Background(), agents.AdhocRequest{Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits"})
 			if err != nil {
 				t.Error(err)
 			}
@@ -101,7 +101,7 @@ func TestARemovedAgentsSessionNameHasNoNumber(t *testing.T) {
 			t.Fatalf("active: %q %v, want %q", got.SessionName, err, title)
 		}
 		told := len(e.daemon.callsTo(http.MethodPost, sessionNamePath))
-		if _, err := e.svc.RemoveAdhoc(ctx, alice, a.AgentID, true, "alice"); err != nil {
+		if _, err := e.svc.RemoveAdhoc(ctx, agents.AdhocPerson(alice), a.AgentID, true, "alice"); err != nil {
 			t.Fatal(err)
 		}
 		e.idle()
