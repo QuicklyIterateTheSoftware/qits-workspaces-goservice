@@ -260,8 +260,8 @@ func (f *fixture) postRaw(t *testing.T, path, bearer string, body any) (int, map
 	return res.StatusCode, v
 }
 
-// The merge and the cleanup are a person's APIs: an agent, a desk and a
-// stranger are refused before anything runs.
+// The merge and the cleanup take qits:admin or qits:admin-agent: an agent, a
+// desk and a stranger are refused before anything runs.
 func TestMergeAndCleanupAreAPersonsAPIs(t *testing.T) {
 	f := start(t)
 	for _, role := range []string{api.Agent, api.Desk, api.DeskAdmin, "qits:ci-run"} {
