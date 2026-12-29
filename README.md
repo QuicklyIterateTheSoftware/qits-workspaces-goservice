@@ -774,6 +774,9 @@ agent whose stored limit is used up, that is a usage limit too.
 - The wait is on the agent's row (`usage_limit_*`) and shown as `waitsForQuota` on an agent and a worker; the field is
   missing for any other. The agent reads IDLE, and its item waits on `the reset of the weekly limit at 2026-12-27 20:00 UTC`.
 - It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
+- The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
+  again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
+  or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
 - Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
   (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
   Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a
