@@ -533,10 +533,12 @@ nodes-control from before them, all of the above stays as it is: `GET /nodes/api
   - The turn lasts for hours too. After an hour the workspace is made ready anew, right after a refusal and not before the next request.
   - A start under way while the percentages are switched on waits like any other, and so does one when nodes-control cannot say just then
     whether they are.
-- **The longest waiting start goes first** (`internal/lifecycle/precedence.go`). What it needs is kept for it: any other start gets only what is
-  beside that, so smaller ones that keep coming do not starve a worker. One that can never fit, that is, whose memory is more than the percentage
-  leaves beside the desks, is passed over and blocks nobody, and so is one that no node can fill now. One that can fit has no time limit:
-  while it waits, smaller ones wait too. Its name is in their `runtimeError`; stopping it lets them go on.
+- **The longest waiting start goes first** (`internal/lifecycle/precedence.go`). What it needs is kept for it on **one** node: the one of its nodes
+  that has the most room for it now, and at the same room the first in their order. No later workspace takes anything there
+  meanwhile. Every start that came later gets only what is beside that, so smaller ones that keep coming do not starve a worker. A node keeps
+  for one start. One that can never fit, that is, whose memory is more than the percentage leaves beside the desks, is passed over and blocks
+  nobody, and so is one that no node can fill now. **It holds back others until it has waited for an hour** (`queued_at`). Then they pass it; it still waits
+  and starts when it fits, tried before those that came later. Its name is in the `runtimeError` of the others; stopping it lets them go on.
 - **What a person sees:** `runtimeError`, the refusal and the capacity's `detail` have the sentence "The percentage of the workspaces on node
   ws-proof is the reason, not its memory", or "The memory of node ws-proof is the reason, not the percentage of the workspaces".
 
@@ -546,12 +548,18 @@ A project workspace, the desk's, gets its memory before every other workspace, o
 
 - **While it has no container that runs, its memory is kept for it** (`QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB`) on the nodes that it may go
   to: after a recreate, a renewal to a new image, or when its container went. Any other start gets only what is beside that, and
-  does not ask nodes-control otherwise. It is refused or waits as on a full node, and says that the desk goes first.
+  does not ask nodes-control for its memory otherwise. It is refused or waits as on a full node, and says that the desk goes first. Where the percentages apply
+  it asks for its own memory and the desk's together: that is refused while only one of them fits, and keeps the turn there, also while the desk itself does not ask.
+- **A desk that failed keeps its memory for 15 minutes** from the first failure on. Then others get it. When its next start finds no memory, it comes first
+  again until it has some; when that start fails too, the 15 minutes do not begin anew. They do once it ran, or was stopped.
+- A container that went, of another workspace, is started again without a look at the split, as ever. Only when it would fit but for the desk it is not, and then
+  its start waits, on every node.
 - It is read from the rows and the containers under the node's advisory lock, and the desk's container is stopped under the same lock, so it holds for
   two processes of this service. A desk that is stopped and whose agents are all stopped keeps nothing.
 - It holds among the workspaces only: another service can still take the memory.
-- **A desk whose start has waited for memory for 5 minutes is reported**, as it cannot tell of it itself: a WARN and an issue in its project, once for each
-  wait (`desk_memory_wait`, `internal/lifecycle/deskwaits.go`). The issue is resolved when the wait is over.
+- **A desk that does not run is reported**, as it cannot tell of it itself: a WARN and an issue in its project, once for each time (`desk_trouble`,
+  `internal/lifecycle/deskwaits.go`): when it has waited for memory for 5 minutes, also without percentages, where its start is refused and the scheduler
+  of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs.
 
 ## Tokens without a project (qits-5404)
 

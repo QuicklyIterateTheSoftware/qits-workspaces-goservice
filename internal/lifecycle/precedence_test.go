@@ -312,3 +312,200 @@ func TestAStartKeepsItsTurnForHours(t *testing.T) {
 	now = now.Add(3 * time.Minute)
 	startsNow(t, e, store.Workspace{ID: w.ID})
 }
+
+// Without percentages, the container of a worker that went is started again by nodes-control alone, whatever the split says, also while a
+// desk has none. Only when the worker would fit but for the desk it is refused, and then it waits and starts later.
+func TestAWorkerWhoseContainerWentWhileADeskIsAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		room  int64
+		waits bool
+	}{
+		"the node is short anyway": {3000, false},
+		"both fit":                 {3072 + 6144, false},
+		"the desk is the reason":   {3072 + 6143, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas)
+			split(e, 12400)
+			pass := clock(e)
+			d := desk(t, e)
+			w := startedOnNodes(t, e)
+			split(e, c.room)
+			if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
+				t.Fatal(err)
+			}
+			e.Daemons.Disconnect(d.ID)
+			e.Nodes.Set(w.ContainerID.String(), func(c *nodescontrol.Container) { c.State = nodescontrol.StateGone })
+			e.Service.ReconcileContainers(ctx)
+			got := row(t, e, w.ID)
+			if !c.waits {
+				if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || len(e.Nodes.Starts) != 1 {
+					t.Fatalf("%s %s, asked %d times", got.RuntimeStatus, str(got.RuntimeError), len(e.Nodes.Starts))
+				}
+				return
+			}
+			if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt == nil || len(e.Nodes.Starts) != 0 ||
+				!strings.Contains(str(got.RuntimeError), forTheDesk+d.WorkspaceID) || !strings.HasSuffix(str(got.RuntimeError), itself) {
+				t.Fatalf("%s %s", got.RuntimeStatus, str(got.RuntimeError))
+			}
+			e.Daemons.Disconnect(w.ID)
+			if _, err := e.Service.Start(ctx, d.ID); err != nil {
+				t.Fatal(err)
+			}
+			runs(t, e, d.ID)
+			pass(2 * time.Minute)
+			e.Service.StartWaiting(ctx)
+			if got = row(t, e, w.ID); got.QueuedAt == nil {
+				t.Fatalf("it does not wait any more: %s", str(got.RuntimeError))
+			}
+			split(e, 12400)
+			pass(2 * time.Minute)
+			e.Service.StartWaiting(ctx)
+			if got = row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || *got.ContainerID != *w.ContainerID {
+				t.Fatalf("%s %s", got.RuntimeStatus, str(got.RuntimeError))
+			}
+		})
+	}
+}
+
+// oursOn is another workspace's container of this service on node.
+func oursOn(e *lt.Env, node, id string, memoryMb int) {
+	e.Nodes.Add(nodescontrol.Container{ID: id, Consumer: lifecycle.Consumer, Reference: ref(id), Node: nodescontrol.NodeRef{Target: node},
+		MemoryMb: memoryMb, Wanted: "running", State: nodescontrol.StateRunning})
+}
+
+// The longest waiting start keeps memory on one of two nodes, the one with the most room, for every process. A smaller one gets the other.
+func TestTheLongestWaitingKeepsOneNode(t *testing.T) {
+	for most, other := range map[string]string{lt.NodeNas: lt.NodeLab, lt.NodeLab: lt.NodeNas} {
+		t.Run(most, func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas, lt.NodeLab)
+			for _, n := range []string{lt.NodeNas, lt.NodeLab} {
+				e.Nodes.Shares[n] = &lt.Share{UsableMb: 40000, Percent: 50}
+			}
+			pass := clock(e)
+			oursOn(e, most, "c1", 12000)
+			oursOn(e, other, "c2", 12500)
+			large := waitingWorker(t, e, "no space available")
+			pass(time.Second)
+			second := otherProcess(t, e)
+			second.Subject, second.TargetReserves = lt.Subject, e.Reserves
+			small := slot(t, e)
+			if _, err := second.Start(ctx, small.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := row(t, e, small.ID); str(got.Node) != other {
+				t.Fatalf("on %s", str(got.Node))
+			}
+			startRefused(t, e, "no space available")
+			e.Nodes.Forget("c1")
+			pass(2*time.Minute + time.Second)
+			e.Service.StartWaiting(ctx)
+			if got := row(t, e, large.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || str(got.Node) != most {
+				t.Fatalf("%s %s", got.RuntimeStatus, str(got.RuntimeError))
+			}
+		})
+	}
+}
+
+// The longest waiting start holds back others for an hour, whether the percentage or the memory of the node is short. Then they pass it,
+// and it still starts when it fits.
+func TestTheLongestWaitingHoldsBackForAnHour(t *testing.T) {
+	for name, fill := range map[string]func(e *lt.Env, id string, mb int){"the percentage": ours, "the memory": another} {
+		t.Run(name, func(t *testing.T) {
+			e := shared(t, 50) // 20000 MiB
+			mb := 12000
+			if name == "the memory" {
+				mb = 32000
+			}
+			fill(e, "c1", mb) // 8000 MiB are left
+			pass := clock(e)
+			large := waitingWorker(t, e, "no space available")
+			pass(time.Second)
+			small := startRefused(t, e, forTheLong)
+			for range 28 { // 59 minutes and 30 seconds
+				pass(2*time.Minute + 7*time.Second)
+				e.Service.StartWaiting(ctx)
+				waits(t, e, small.ID, forTheLong)
+			}
+			pass(2*time.Minute + 7*time.Second)
+			e.Service.StartWaiting(ctx)
+			if got := row(t, e, small.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+				t.Fatalf("after an hour: %s", str(got.RuntimeError))
+			}
+			waits(t, e, large.ID, "no space available")
+			e.Nodes.Forget("c1")
+			pass(2*time.Minute + time.Second)
+			e.Service.StartWaiting(ctx)
+			if got := row(t, e, large.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+				t.Fatalf("it does not start though it fits: %s", str(got.RuntimeError))
+			}
+		})
+	}
+}
+
+// While a desk that failed keeps its memory, nobody asks for it. A start that waits for the memory of the node asks for both, so the turn
+// does not lapse, and gets nothing of the desk's.
+func TestTheTurnIsKeptWhileADeskFailed(t *testing.T) {
+	e := shared(t, 50)
+	pass := clock(e)
+	d := desk(t, e)
+	another(e, "c1", 32000) // 4928 MiB are free beside the desk, 8000 without it
+	w := startRefused(t, e, memoryIs)
+	fails(t, e, d.ID)
+	last, asked := time.Duration(0), len(e.Nodes.WorkspacePuts())
+	for at := 10 * time.Second; at < 14*time.Minute; at += 10 * time.Second {
+		pass(10 * time.Second)
+		e.Service.StartWaiting(ctx)
+		waits(t, e, w.ID, "")
+		puts := e.Nodes.WorkspacePuts()
+		if len(puts) != asked {
+			if p := puts[len(puts)-1]; p.ID != puts[1].ID || p.Request.MemoryMb != 6144+3072 || len(puts) != asked+1 {
+				t.Fatalf("%d requests more, for %d MiB", len(puts)-asked, p.Request.MemoryMb)
+			}
+			last, asked = at, len(puts)
+			waits(t, e, w.ID, forTheDesk+d.WorkspaceID)
+		} else if at-last >= 3*time.Minute {
+			t.Fatalf("not asked for %s: the turn lapsed", at-last)
+		}
+	}
+	if last == 0 {
+		t.Fatal("never asked")
+	}
+}
+
+// freeing is a nodes-control where memory becomes free between the measurement and the request for both.
+type freeing struct {
+	lifecycle.Containers
+	free func()
+}
+
+func (f *freeing) PutContainer(ctx context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, bool, error) {
+	if r.MemoryMb == 6144+3072 {
+		f.free()
+	}
+	return f.Containers.PutContainer(ctx, id, r)
+}
+
+// Both fit all of a sudden: the workspace gets its own size, and the desk has its memory.
+func TestAStartThatIsGrantedTheMemoryOfBoth(t *testing.T) {
+	e := shared(t, 24) // 9600 MiB: the two, and no more
+	pass := clock(e)
+	d := desk(t, e)
+	another(e, "c1", 32000)
+	w := startRefused(t, e, memoryIs)
+	fails(t, e, d.ID)
+	e.Service.Containers = &freeing{e.Service.Containers, func() { e.Nodes.Forget("c1") }}
+	pass(2*time.Minute + time.Second)
+	e.Service.StartWaiting(ctx)
+	got := row(t, e, w.ID)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		t.Fatalf("%s %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+	if c, _, _ := e.Nodes.Container(got.ContainerID.String()); c.MemoryMb != 6144 {
+		t.Fatalf("it has %d MiB", c.MemoryMb)
+	}
+	if _, err := e.Service.Start(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	runs(t, e, d.ID)
+}

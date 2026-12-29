@@ -3,9 +3,13 @@ package lifecycle
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -14,12 +18,19 @@ import (
 // process of this service, and every start asks for it again under the lock of the node (placeOn).
 //
 //	a project workspace    the desk's, on every node: while it is wanted and has no container that runs, however that came,
-//	                       its memory is kept for it on the nodes that it may go to
+//	                       its memory is kept for it on the nodes that it may go to. One that failed keeps it for failedKeeps
 //	the longest waiting    where the percentages apply: of the waiting starts that can fit there at all, the first one has its
-//	                       memory kept
+//	                       memory kept on one node, the one with the most room for it, until it has waited for firstKeeps
 //
-// Any other start gets what is beside that. Without such room it does not ask nodes-control either, not even for the turn:
-// it could be granted what becomes free in that moment.
+// Any other start gets what is beside that. Without such room it does not ask nodes-control for its memory alone, not even for the
+// turn: it could be granted what becomes free in that moment (allotments.go).
+
+const (
+	// failedKeeps is how long a project workspace that failed keeps its memory. Then somebody is told (deskwaits.go).
+	failedKeeps = 15 * time.Minute
+	// firstKeeps is how long a waiting start holds back others, from its queued_at on. Then it only waits.
+	firstKeeps = time.Hour
+)
 
 // claim is what is kept on a node for those that come before a start.
 type claim struct {
@@ -54,6 +65,11 @@ func (m *measured) readClaims(ctx context.Context, s *Service, row *store.Worksp
 			m.claims[node] = c
 			continue
 		}
+		if over, err := s.failedTooLong(ctx, d); err != nil {
+			return err
+		} else if over {
+			continue
+		}
 		nodes, err := s.mayGoTo(ctx, d)
 		if err != nil {
 			return err
@@ -68,8 +84,21 @@ func (m *measured) readClaims(ctx context.Context, s *Service, row *store.Worksp
 	return m.readFirst(ctx, s, row, containers)
 }
 
-// readFirst finds the longest waiting start on each node whose percentages apply. One that can never fit there is passed over, so
-// that it blocks nobody.
+// failedTooLong tells whether the project workspace d is FAILED and does not keep its memory any more. When it is started again and
+// then waits for memory, it comes first again; when it fails again, the time goes on from the first failure.
+func (s *Service) failedTooLong(ctx context.Context, d store.Workspace) (bool, error) {
+	if d.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+		return false, nil
+	}
+	since, err := s.q.FindDeskFailure(ctx, d.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // it failed just now
+	}
+	return err == nil && !s.now().Before(since.Add(failedKeeps)), err
+}
+
+// readFirst finds what the starts that have waited longer than row keep: each on one node whose percentages apply, and a node keeps
+// for one. One that can never fit there is passed over, so that it blocks nobody.
 func (m *measured) readFirst(ctx context.Context, s *Service, row *store.Workspace, containers []nodescontrol.Container) error {
 	if len(m.shares) == 0 {
 		return nil
@@ -82,8 +111,11 @@ func (m *measured) readFirst(ctx context.Context, s *Service, row *store.Workspa
 	slices.SortStableFunc(slots, longestWaiting)
 	taken := map[string]bool{}
 	for _, w := range slots {
-		if len(taken) == len(m.shares) {
+		if row != nil && w.ID == row.ID || len(taken) == len(m.shares) {
 			return nil
+		}
+		if !s.now().Before(w.QueuedAt.Add(firstKeeps)) {
+			continue
 		}
 		nodes, err := s.mayGoTo(ctx, w)
 		if err != nil {
@@ -94,21 +126,34 @@ func (m *measured) readFirst(ctx context.Context, s *Service, row *store.Workspa
 			return err
 		}
 		size := int64(mb) * mib
+		on, most := "", int64(-1)
 		for _, n := range nodes {
 			if taken[n.Target] || !m.canEverFit(n.Target, size) || s.whyNotFilled(*m, n) != nil && s.isFilled(ctx, w) {
 				continue
 			}
-			taken[n.Target] = true
-			if row != nil && w.ID == row.ID {
-				continue
+			if room := m.besideDesks(s, n.Target); room > most {
+				on, most = n.Target, room
 			}
-			c := m.claims[n.Target]
-			c.first = max(size-heldBy(containers, w, n.Target), 0)
-			c.who = cmp.Or(c.who, "the workspace "+w.WorkspaceID+", which has waited longest")
-			m.claims[n.Target] = c
 		}
+		if on == "" {
+			continue
+		}
+		taken[on] = true
+		c := m.claims[on]
+		c.first = max(size-heldBy(containers, w, on), 0)
+		c.who = cmp.Or(c.who, "the workspace "+w.WorkspaceID+", which has waited longest")
+		m.claims[on] = c
 	}
 	return nil
+}
+
+// besideDesks is the room on node that the project workspaces leave, -1 when it takes nothing now.
+func (m measured) besideDesks(s *Service, node string) int64 {
+	r := m.whole(s, node)
+	if r.room == nil {
+		return -1
+	}
+	return max(*r.room-m.claims[node].desks, 0)
 }
 
 // canEverFit tells whether size bytes fit on node into the percentage of the workspaces beside the project workspaces, which are
@@ -193,6 +238,11 @@ func (r nodeRoom) forOthers(size int64) string {
 	return "What is free there goes first to " + r.claim.who
 }
 
+// forTheDesk tells whether size bytes would fit but for a project workspace.
+func (r nodeRoom) forTheDesk(size int64) bool {
+	return r.room != nil && *r.room+r.claim.kept() >= size && *r.room+r.claim.first < size
+}
+
 // lockedNode runs fn under the lock of node, as placeOn does, so that it does not fall between the measurement and the request of
 // another start.
 func (s *Service) lockedNode(ctx context.Context, node string, fn func(q *store.Queries) error) error {
@@ -215,7 +265,8 @@ func (s *Service) ending(ctx context.Context, row store.Workspace, call func() e
 	return s.lockedNode(ctx, *row.Node, func(*store.Queries) error { return call() })
 }
 
-// startAgain has nodes-control start the gone container c of the row again, unless another one comes first for the memory.
+// startAgain has nodes-control start the gone container c of the row again. Only what is kept for a project workspace is a reason not
+// to ask: the row had its memory before, so nothing else is counted against it here.
 func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodescontrol.Container) (got nodescontrol.Container, err error) {
 	var refused *nodescontrol.Problem
 	err = s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
@@ -223,8 +274,8 @@ func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodesco
 		if err != nil {
 			return err
 		}
-		if p := noRoomOn(room, s, c.Node.Target, int64(c.MemoryMb)*mib); p != nil && p.OthersFirst {
-			refused = p
+		if size := int64(c.MemoryMb) * mib; room.room(s, c.Node.Target).forTheDesk(size) {
+			refused = noRoomOn(room, s, c.Node.Target, size)
 			return nil
 		}
 		got, err = s.Containers.StartContainer(ctx, c.ID)

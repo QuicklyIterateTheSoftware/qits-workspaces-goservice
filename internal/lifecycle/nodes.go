@@ -754,7 +754,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		on := room.applies(node)
 		full := noRoomOn(room, s, node, size)
 		waitsForRoom = waitsForRoom || on && full != nil
-		if p := full; p != nil && (!on || fullAsked || p.OthersFirst) {
+		if p := full; p != nil && (!on || fullAsked || p.OthersFirst && p.TurnMb == 0) {
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -950,7 +950,8 @@ var errOvertaken = errors.New("it was stopped before its container was requested
 // preparation before it ran without the lock, and nodes-control knows only the measured memory, not the
 // partition. The lock is held for the measurement and the request only. A node without room comes back
 // as a no-space problem and no error. One whose percentages apply, which on tells, is asked all the same: nodes-control
-// decides there, and its refusal keeps this service's turn. Not when another start comes first (precedence.go).
+// decides there, and its refusal keeps this service's turn. When another start comes first (precedence.go), it is asked for the memory
+// of both, if the percentage leaves that.
 //
 // The start's token is read under the lock too: the container's id is the row's, so the request of a
 // start that was stopped meanwhile would replace the container of a newer one. That is errOvertaken.
@@ -965,7 +966,8 @@ func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, nod
 			return err
 		}
 		on = room.applies(node)
-		if p := noRoomOn(room, s, node, size); p != nil && (!on || p.OthersFirst) {
+		p := noRoomOn(room, s, node, size)
+		if p != nil && (!on || p.OthersFirst && p.TurnMb == 0) {
 			refused = p
 			return nil
 		}
@@ -975,6 +977,18 @@ func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, nod
 		}
 		if deref(now.CommissionedTokenID) != tokenID {
 			return errOvertaken
+		}
+		if p != nil && p.OthersFirst {
+			both := req
+			both.MemoryMb = int(p.TurnMb)
+			_, _, err = s.Containers.PutContainer(ctx, row.ContainerID.String(), both)
+			if nodescontrol.Is(err, nodescontrol.CodeNoSpace) {
+				return p // its own text names a size that nobody asked for
+			}
+			if err != nil {
+				return err
+			}
+			// Both fit by now: the container gets its own size, and the other one has the rest.
 		}
 		got, _, err = s.Containers.PutContainer(ctx, row.ContainerID.String(), req)
 		return err

@@ -271,9 +271,13 @@ where id = @id and status = 'ACTIVE' and runtime_status in ('STOPPED', 'FAILED')
 
 -- name: ListWantedProjectWorkspaces :many
 -- The project workspaces that go to a node and that somebody wants to run (qits-5823): they run, a start of them waits or is under
--- way, or they have an agent that is not stopped, which has them started again.
+-- way, or they have an agent that is not stopped, which has them started again. After a start that failed, an agent that never ran
+-- there is QUEUED without a workspace; it goes to the one of its repository, as FindProjectSlot finds it.
 select * from workspace w
 where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
   and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
-    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED'))
+    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED')
+    or exists (select 1 from agent_worktree a where a.workspace_id is null and a.kind = 'PROJECT' and a.state = 'ACTIVE' and a.run_state = 'QUEUED'
+      and (a.repository_id = w.repository_id or (a.repository_project = w.repository_project and a.repository_name = w.repository_name
+        and (a.repository_id is null or w.repository_id is null)))))
 order by w.id;

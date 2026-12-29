@@ -266,7 +266,7 @@ func (s *Service) Run(ctx context.Context) {
 	wg.Go(func() { s.followLeases(ctx) })
 	if s.Containers != nil && s.Settings.ContainerReconcile > 0 {
 		every(s.Settings.ContainerReconcile, s.ReconcileContainers)
-		every(deskWaitCheck, s.TellOfDeskWaits)
+		every(deskCheck, s.TellOfDeskWaits)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

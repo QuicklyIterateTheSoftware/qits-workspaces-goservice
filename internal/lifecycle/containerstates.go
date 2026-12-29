@@ -321,10 +321,12 @@ func upperFirst(s string) string {
 func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
 	got, err := s.startAgain(ctx, row, c)
 	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
-	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go).
-	waits := nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
 	p, _ := nodescontrol.AsProblem(err)
-	if waits && !p.OthersFirst {
+	forDesk := noSpace && p.OthersFirst
+	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go). Refused for the desk it waits on
+	// every node: without the desk it would run.
+	waits := forDesk || nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
+	if waits && !forDesk {
 		s.noteAsked(row.ID)
 	}
 	var was, token string

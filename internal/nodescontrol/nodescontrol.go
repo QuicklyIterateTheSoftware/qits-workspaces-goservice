@@ -85,6 +85,9 @@ type Problem struct {
 	ByAllotment bool `json:"-"`
 	// OthersFirst: this service refused it itself, since another of its workspaces comes first for the memory.
 	OthersFirst bool `json:"-"`
+	// TurnMb is how much this service has to ask for to have its turn on a node where allotments apply, 0 when no asking helps. It
+	// is there when this service refused it itself.
+	TurnMb int64 `json:"-"`
 }
 
 func (p *Problem) Error() string {
