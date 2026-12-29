@@ -48,7 +48,7 @@ where a.kind = 'ADHOC' and a.state <> 'REMOVED' and w.leader = @leader::text
 order by a.created_at desc;
 
 -- name: SetAdhocRemoval :exec
--- The one writer of the removal that the leader asked for (V0054): UpdateAgent leaves it alone.
+-- The one writer of the removal that the leader asked for (V0055): UpdateAgent leaves it alone.
 update agent_worktree set
   removal_asked_at = @asked_at,
   removal_asked_by = @asked_by,

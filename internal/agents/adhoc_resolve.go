@@ -15,7 +15,7 @@ import (
 
 // The removal of an ad-hoc agent that resolves its leftover work first (qits-5852): the cleanup of the agents that
 // hold an item (cleanup.go), but asked for by the leader, so there is no wait for idleness and one prompt only. It
-// is on the agent's row (V0054) and goes on in the scheduler's passes, whoever's terminal is closed.
+// is on the agent's row (V0055) and goes on in the scheduler's passes, whoever's terminal is closed.
 
 // CodeAdhocCannotResolve: the agent has leftover work, and cannot be told to resolve it.
 const CodeAdhocCannotResolve = "ADHOC_CANNOT_RESOLVE"

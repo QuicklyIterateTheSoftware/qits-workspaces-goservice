@@ -148,6 +148,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
+	agentsSvc.TellDaemon = d.Daemons.Registry.Send
 	d.Daemons.Registry.Listen(agentsSvc.Listener())
 	d.Agents = agentsSvc
 	d.Feed = pages

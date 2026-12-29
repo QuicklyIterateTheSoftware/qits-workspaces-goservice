@@ -79,6 +79,14 @@
       ],
       "operations": [
         {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "cancelAgentWait",
           "method": "DELETE",
           "path": "/workspaces/api/agents/{agentId}/waits/{waitId}",
@@ -264,6 +272,14 @@
         }
       ],
       "operations": [
+        {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
         {
           "operationId": "createAdhocAgent",
           "method": "POST",
@@ -518,6 +534,14 @@
         }
       ],
       "operations": [
+        {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
         {
           "operationId": "cancelAgentWait",
           "method": "DELETE",
@@ -800,6 +824,14 @@
         }
       ],
       "operations": [
+        {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
         {
           "operationId": "cancelAgentWait",
           "method": "DELETE",
@@ -1564,6 +1596,14 @@
         }
       ],
       "operations": [
+        {
+          "operationId": "cancelAgentTokenRenewal",
+          "method": "DELETE",
+          "path": "/workspaces/api/agents/{id}/renew-token",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
         {
           "operationId": "cancelAgentWait",
           "method": "DELETE",

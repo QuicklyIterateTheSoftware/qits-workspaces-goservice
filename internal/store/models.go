@@ -210,6 +210,11 @@ type AgentWorktree struct {
 	UsageLimitOver           *time.Time
 	AdhocNumber              *int32
 	StartedBy                *string
+	TokenRenewalRequestedAt  *time.Time
+	TokenRenewalRequestedBy  *string
+	TokenRenewalFailures     int32
+	TokenRenewalFailedAt     *time.Time
+	TokenRenewalError        *string
 	RemovalAskedAt           *time.Time
 	RemovalAskedBy           *string
 	RemovalPrompt            *string

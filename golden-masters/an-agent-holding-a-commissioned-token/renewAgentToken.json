@@ -32,5 +32,6 @@
   "phaseSince": null,
   "phaseDetail": null,
   "slot": "NONE",
+  "renewed": true,
   "oldTokenDeleted": true
 }

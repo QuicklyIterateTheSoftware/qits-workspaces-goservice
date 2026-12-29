@@ -200,6 +200,11 @@ erDiagram
     text token_entity
     text token_entity_qualified_id
     text token_kind
+    text token_renewal_error
+    timestamptz token_renewal_failed_at
+    integer token_renewal_failures "not null"
+    timestamptz token_renewal_requested_at
+    text token_renewal_requested_by
     text usage_limit_command
     timestamptz usage_limit_over
     timestamptz usage_limit_since

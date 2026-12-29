@@ -121,17 +121,26 @@ func projectTokenKind(a store.AgentWorktree) string {
 }
 
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
+	mint, err := s.projectMint(ctx, a)
+	if err != nil {
+		return lifecycle.Token{}, err
+	}
+	return mint(ctx)
+}
+
+// projectMint reads what the token of a project agent states; the answer mints it.
+func (s *Service) projectMint(ctx context.Context, a store.AgentWorktree) (func(context.Context) (lifecycle.Token, error), error) {
 	project, tokenContext := "", deref(a.TokenContext)
 	without := s.WithoutProject.For(ctx, projectTokenKind(a))
 	if without && deref(a.TokenKind) == kindRefinement {
 		if _, err := roomItem(a); err != nil { // its claim entity needs one
-			return lifecycle.Token{}, err
+			return nil, err
 		}
 	}
 	if !without || tokenContext == "" { // a row without a context has the project for it
 		var err error
 		if project, err = s.tokenProject(ctx, a); err != nil {
-			return lifecycle.Token{}, err
+			return nil, err
 		}
 		tokenContext = cmp.Or(tokenContext, project)
 	}
@@ -140,7 +149,9 @@ func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) 
 	}
 	// The claim names the item by its qualified id; qits-projects takes either (qits-4935).
 	entity := cmp.Or(deref(a.TokenEntityQualifiedID), deref(a.TokenEntity))
-	return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), tokenContext, project, entity)
+	return func(ctx context.Context) (lifecycle.Token, error) {
+		return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), tokenContext, project, entity)
+	}, nil
 }
 
 // mintProjectToken gives a project agent without a token its own. One another
