@@ -844,6 +844,9 @@ a machine with Docker, and an agent has neither.
   that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,
   which only a removal of the last agent by its leader sets. The sweep of an empty workspace and the end of a deleted
   leader's do not. An older service answers 404, and the CLI deletes nothing.
+- **The work items of a removed agent** need nothing here or in the CLI: qits-projects hears its `AgentRemoved`
+  (`DISCARDED`) and unassigns those that it still holds by its id and that are not VERIFIED, DONE or DROPPED. The outbox
+  and the listener try again. Were the event lost, the items would show as orphaned. A stopped agent keeps its items.
 - **An old CLI**: create, start and replace refuse a `qits` older than 2026.1226.21308, which would claim
   at qits-system (426 `CLI_TOO_OLD`), by its `User-Agent: qits/<version>`; the older ones send none of
   their own. A build from source (`qits/dev`) counts as new. List, stop and remove work with any CLI.

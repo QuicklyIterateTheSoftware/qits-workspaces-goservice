@@ -526,8 +526,11 @@ func TestARemovedAdhocAgent(t *testing.T) {
 		return nil, nil
 	})
 	_, err := e.svc.RemoveAdhoc(ctx, alice, "fox", false, "alice")
-	if r := refusal(t, err, 409); r.Code != agents.CodeLeftoverWork {
+	if r := refusal(t, err, 409); r.Code != agents.CodeLeftoverWork || !strings.HasSuffix(r.Message, ". Remove with force to throw it away.") {
 		t.Fatalf("%+v", r)
+	}
+	if _, err := e.svc.StopAdhoc(ctx, alice, "owl", "", "alice"); err != nil || len(e.payloads(agents.EventRemoved)) != 0 {
+		t.Fatalf("a refusal or a stop would free the items: %v", err)
 	}
 	out, err := e.svc.RemoveAdhoc(ctx, alice, "fox", true, "alice")
 	if err != nil || out.WorkspaceRemoved || out.WorkspaceID != one.Workspace.WorkspaceID {
@@ -539,7 +542,7 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	// A machine that is off cannot be asked, so it takes force.
 	e.daemon.setLive(one.Workspace.ID, false)
 	_, err = e.svc.RemoveAdhoc(ctx, alice, "owl", false, "alice")
-	if r := refusal(t, err, 409); r.Code != agents.CodeUnreachable {
+	if r := refusal(t, err, 409); r.Code != agents.CodeUnreachable || !strings.HasSuffix(r.Message, "; remove with force to remove the agent anyway.") {
 		t.Fatalf("%+v", r)
 	}
 	out, err = e.svc.RemoveAdhoc(ctx, alice, "owl", true, "alice")
@@ -551,6 +554,16 @@ func TestARemovedAdhocAgent(t *testing.T) {
 	}
 	if len(e.life.removed) != 1 {
 		t.Fatalf("removed %v", e.life.removed)
+	}
+	// By these qits-projects unassigns the open items of each.
+	said := e.payloads(agents.EventRemoved)
+	if len(said) != 2 || said[0]["agentId"] != one.AgentID {
+		t.Fatalf("AgentRemoved %v", said)
+	}
+	for _, p := range said {
+		if p["reason"] != agents.RemovedDiscarded || p["discardedBy"] != "alice" {
+			t.Fatalf("AgentRemoved %v", p)
+		}
 	}
 }
 

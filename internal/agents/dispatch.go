@@ -733,15 +733,19 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 			answer = s.checkCleanup(ctx, *a.WorkspaceID, id, whole)
 		}
 		if !force {
+			verb, Verb := "discard", "Discard"
+			if isAdhoc(a) { // its leader removes it (qits-5784)
+				verb, Verb = "remove", "Remove"
+			}
 			switch {
 			case answer.unread:
 				return answer, conflict(CodeUnreachable, "The agent's worktrees cannot be checked: "+answer.detail+
-					". Discard with force to remove the agent anyway.")
+					". "+Verb+" with force to remove the agent anyway.")
 			case !answer.found && !answer.unknownAgent && !s.leftOnAStoppedSlot(ctx, a):
 				return answer, conflict(CodeUnreachable, "The agent's workspace daemon does not answer, so its worktrees cannot be "+
-					"checked; discard with force to remove the agent anyway.")
+					"checked; "+verb+" with force to remove the agent anyway.")
 			case answer.found && answer.check.busy:
-				return answer, conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; discard with force to stop it anyway.")
+				return answer, conflict(CodeBusy, "The agent "+s.activity.workOf(a).String()+"; "+verb+" with force to stop it anyway.")
 			case answer.found && !answer.check.clean:
 				where := "The agent's worktrees hold"
 				if answer.shared {
@@ -750,7 +754,7 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 					where = "The agent's worktrees, or the rest of the workspace, which ends with this agent, hold"
 				}
 				return answer, conflict(CodeLeftoverWork, where+" work that never reached the git host: "+
-					describe(answer.check)+". Discard with force to throw it away.")
+					describe(answer.check)+". "+Verb+" with force to throw it away.")
 			case answer.shared && (!answer.check.whole || answer.check.cut):
 				return answer, conflict(CodeUnreachable, "It is not known what the worker leaves in the workspace that it shares: "+
 					notWhole(answer)+". End it by force to remove it anyway.")
