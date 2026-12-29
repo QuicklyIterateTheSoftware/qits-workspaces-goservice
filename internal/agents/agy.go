@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -17,8 +18,9 @@ const (
 	// the session's files are still there; without them the harness begins a new one with this text.
 	AgyResumeText = "You were started again. Subagents and commands that ran in the background are gone. If you see your earlier " +
 		"conversation above and were in the middle of something, look at how far it is and carry on; if you were not, end " +
-		"your turn. If you see none, it was lost and this is a new session: look at what you are to work on and how far it " +
-		"is, and carry on."
+		"your turn. If you see none, it was lost and this is a new session: run `qits help guide`, read your shared notes " +
+		"(beginning with MEMORY.md in /claude-home/.claude/projects/-workspace-base-<project>/memory, e.g. -workspace-base-qits/memory), " +
+		"look at what you are to work on and how far it is, and carry on."
 
 	// agyTurnWithin is how long the first turn may take to begin. It takes seconds.
 	agyTurnWithin = 3 * time.Minute
@@ -36,6 +38,17 @@ const (
 // desk (qits-5859), but not a refinement session, which a person leads.
 func agyWithoutPerson(a store.AgentWorktree) bool {
 	return a.Harness == apigen.AgentHarnessAgy.String() && !isAdhoc(a) && !(isProject(a) && deref(a.TokenKind) == kindRefinement)
+}
+
+// agyNotesHint tells an Antigravity worker or standing agent where the shared notes live, since Antigravity does not
+// load MEMORY.md automatically as Claude Code does (qits-5912).
+func agyNotesHint(a store.AgentWorktree) string {
+	project := cmp.Or(deref(a.ProjectSlug), deref(a.RepositoryProject), lifecycle.PlatformProject)
+	notes := "/claude-home/.claude/projects/" + lifecycle.ClaudeFolder(project) + "/memory"
+	return "Shared notes: nothing loads them for you on Antigravity. Read the files in " + notes + ", beginning with MEMORY.md, " +
+		"and open what you need (when working in another project <slug>, also check /claude-home/.claude/projects/-workspace-base-<slug>/memory if it exists). " +
+		"Write there what future sessions need to know and add a line for it to MEMORY.md, and pass relevant notes or the notes path in subagent briefs when useful. " +
+		"Each time your earlier conversation was summarised, run `qits help guide` and read MEMORY.md again: the summary keeps only the gist."
 }
 
 // agyFirstTurn is what a project's agent hears first in an empty Antigravity session: without a turn it names no
