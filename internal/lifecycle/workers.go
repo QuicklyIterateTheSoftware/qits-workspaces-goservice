@@ -93,7 +93,7 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 	if err != nil {
 		return 0, err
 	}
-	m, err := s.measure(ctx, "")
+	m, err := s.measure(ctx, nil)
 	if err == nil {
 		err = m.targetsErr // it tells which nodes have a mirror
 	}

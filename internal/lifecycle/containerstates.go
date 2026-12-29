@@ -319,11 +319,12 @@ func upperFirst(s string) string {
 // waits where that of a start would; any other
 // failure is asked again on the watch's next pass.
 func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
-	got, err := s.Containers.StartContainer(ctx, c.ID)
+	got, err := s.startAgain(ctx, row, c)
 	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
 	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go).
-	waits := nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.sharesApplyOn(ctx, deref(row.Node))
-	if waits {
+	waits := nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
+	p, _ := nodescontrol.AsProblem(err)
+	if waits && !p.OthersFirst {
 		s.noteAsked(row.ID)
 	}
 	var was, token string
@@ -337,14 +338,12 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 			g := got.Generation
 			w.ContainerGeneration = &g
 		case noSpace:
-			p, _ := nodescontrol.AsProblem(err)
 			was, token = w.RuntimeStatus, clearToken(&w)
 			clearRecreate(&w)
 			w.RuntimeStatus, w.QueuedAt, w.ContainerGoneAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			w.RuntimeError = truncated(noSpaceText([]*nodescontrol.Problem{p}, nil))
 			if waits {
-				told := measured{shares: map[string]share{deref(w.Node): {}}}.told(p, deref(w.Node))
-				refusals := []*nodescontrol.Problem{told}
+				refusals := []*nodescontrol.Problem{toldByShare(p, deref(w.Node))}
 				s.setWaiting(&w, nil, noSpaceText(refusals, nil)+waitsOn(refusals))
 			}
 		default:

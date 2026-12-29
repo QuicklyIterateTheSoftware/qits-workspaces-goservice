@@ -220,6 +220,35 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 
+		// The issue of a desk that waits for memory (qits-5823).
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("lifecycle.Service.TellOfDeskWaits"), State: "a project with no work", OperationID: "createWork",
+			Variant: "(an issue)", Client: agentsProjects, Consumes: []string{"qualifiedId"},
+			Body: mustJSON(t, map[string]string{"archetype": "ISSUE", "project": "00000000-0000-4000-8000-000000000001",
+				"title": "The desk waits for memory", "description": "It has no container."}),
+			BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := (&agents.ProjectsClient{URL: base}).OpenIssue(ctx, op.Params["projectId"], "The desk waits for memory", "It has no container.")
+				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("lifecycle.Service.TellOfDeskWaits"), State: "two projects with open issues", OperationID: "listWork",
+			Client: agentsProjects, Consumes: []string{"entities[].title", "entities[].qualifiedId"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				id, err := (&agents.ProjectsClient{URL: base}).FindOpenIssue(ctx, "Decide the retention of the logs")
+				if err == nil && id == "" {
+					err = errors.New("the issue is not found by its title")
+				}
+				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnSchedule("lifecycle.Service.TellOfDeskWaits"), State: "a project with an open issue", OperationID: "setWorkStatus",
+			Client: agentsProjects,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				var ask struct{ Reason string }
+				if err := json.Unmarshal(op.Body, &ask); err != nil {
+					return err
+				}
+				return (&agents.ProjectsClient{URL: base}).ResolveIssue(ctx, op.Params["qualifiedId"], ask.Reason)
+			}},
+
 		// The waits (qits-3346).
 		contracts.GoldenRow{Trigger: waitCreated, State: "a bug ticket in detail", OperationID: "getWork", Variant: "(waits)",
 			Client: waitsProjects, Consumes: append([]string{"updatedAt"}, work...),

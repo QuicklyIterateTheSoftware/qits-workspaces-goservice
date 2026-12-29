@@ -89,6 +89,8 @@ type Service struct {
 	Containers Containers
 	// Subject is the subject of this service's own token, by which nodes-control names its percentages (allotments.go).
 	Subject string
+	// Issues, when set, files the issue of a desk that waits for memory (deskwaits.go); nil leaves it at the WARN.
+	Issues Issues
 	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
 	CredentialVolumes CredentialVolumes
 	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil

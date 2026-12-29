@@ -52,6 +52,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 		svc.CredentialVolumes, svc.TargetReserves = targets, targets
 		svc.FillProjects, svc.ProjectID = projects.FillProjects, projects.ProjectID
+		svc.Issues = projects
 		if asked, err := toggles.New(lifecycle.ToggleOptions(tokens)); err != nil {
 			log.Warn("qits-toggles cannot be asked; no workspace is filled from the mirror", "error", err)
 		} else {

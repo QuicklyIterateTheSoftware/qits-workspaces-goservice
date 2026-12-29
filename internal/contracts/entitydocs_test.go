@@ -71,6 +71,8 @@ var entityDocs = entitydocs.Options{
 			"ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out"),
 		"kept_work_volume": entitydocs.Technical("The work volumes that a recreate left behind and when, so that each " +
 			"is purged a week later (qits-5400); bookkeeping no API hands out"),
+		"desk_memory_wait": entitydocs.Technical("The desks that wait for memory for so long that somebody was told, so that each " +
+			"wait is told of once (qits-5823); bookkeeping no API hands out"),
 		"agent_prompt_attachment": entitydocs.Domain("addAgentPromptAttachment",
 			"listAgentPromptAttachments", "updateAgentPromptAttachment").Through(sessionapi.ImageView{}, sessionapi.ImageData{}),
 		"agent_usage": entitydocs.Domain("getAgentUsage").Through(apigen.ModelUsageDto{}),

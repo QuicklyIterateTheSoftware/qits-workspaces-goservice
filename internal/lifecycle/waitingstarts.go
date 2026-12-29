@@ -207,7 +207,7 @@ func (s *Service) runWaiting(ctx context.Context) {
 	}
 }
 
-// StartWaiting is one pass over the starts that wait, the longest first: each is tried once the row's old
+// StartWaiting is one pass over the starts that wait, those of the project workspaces first and then the longest: each is tried once the row's old
 // container has ended, or after oldContainerWait, and a node has room. One that is refused goes on waiting,
 // and its row says why; one that fails is FAILED, as any start. It answers whether one still waits for an
 // old container.
@@ -225,7 +225,7 @@ func (s *Service) StartWaiting(ctx context.Context) bool {
 	if len(rows) == 0 {
 		return false
 	}
-	slices.SortStableFunc(rows, func(a, b store.Workspace) int { return a.QueuedAt.Compare(*b.QueuedAt) })
+	slices.SortStableFunc(rows, longestWaiting)
 	forOld := false
 	for _, row := range rows {
 		// Each on its own list: a start before it takes minutes.
@@ -294,11 +294,7 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suff
 	if err != nil {
 		return "", "", false, err
 	}
-	without := ""
-	if row.ContainerID != nil {
-		without = row.ContainerID.String()
-	}
-	room, err := s.measure(ctx, without)
+	room, err := s.measure(ctx, &row)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -309,7 +305,7 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suff
 	var refusals []*nodescontrol.Problem
 	for _, c := range cands {
 		p := noRoomOn(room, s, c.node.Target, int64(memoryMb)*mib)
-		waits := p != nil && room.applies(c.node.Target) && !p.ByAllotment
+		waits := p != nil && room.applies(c.node.Target) && !p.ByAllotment && !p.OthersFirst
 		if p == nil || waits {
 			if q := s.whyNotFilled(room, c.node); q != nil && s.isFilled(ctx, row) {
 				p, waits = q, false

@@ -730,7 +730,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	if len(cands) > 0 {
 		credentials = s.credentialVolumes(ctx)
 		// What each node keeps for qits-system's releases is no room for a workspace (qits-5341).
-		if room, err = s.measure(ctx, id.String()); err != nil {
+		if room, err = s.measure(ctx, &current); err != nil {
 			return unavailableNow(err)
 		}
 	}
@@ -754,7 +754,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		on := room.applies(node)
 		full := noRoomOn(room, s, node, size)
 		waitsForRoom = waitsForRoom || on && full != nil
-		if p := full; p != nil && (!on || fullAsked) {
+		if p := full; p != nil && (!on || fullAsked || p.OthersFirst) {
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -775,21 +775,25 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			like.directory = dir.path
 		}
 		refused := func(p *nodescontrol.Problem) {
+			if p.Code == nodescontrol.CodeNoSpace && !on {
+				on = s.mayApply(ctx, node) // switched on since
+			}
 			if p.Code == nodescontrol.CodeNoSpace && on {
 				s.noteAsked(row.ID)
 				waitsForRoom, fullAsked = true, fullAsked || full != nil
+				p = toldByShare(p, node)
 			}
-			p = room.told(p, node)
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
 			refusals = append(refusals, p)
 		}
-		if ready := on && s.isReady(ctx, row.ID, like, filling); !ready {
+		makeReady := func() error {
 			if process != nil {
 				process.AppendLine(segQueued, "Making the shared volumes ready on node "+node+".")
 			}
 			login, forgetLogin := s.imageLogin(ctx, workKey(row.ID)+" preparation", node, spec.Image)
+			defer forgetLogin() // both have ended
 			// Both take seconds, so the directory is filled meanwhile.
 			prepared := make(chan error, 1)
 			go func() {
@@ -810,9 +814,14 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 					process.AppendLine(segQueued, said)
 				}
 			}
-			err := cmp.Or(<-prepared, unfilled)
-			forgetLogin() // both have ended
-			if err != nil {
+			return cmp.Or(<-prepared, unfilled)
+		}
+		ready, again := false, false
+		if on {
+			ready, again = s.isReady(ctx, row.ID, like, filling)
+		}
+		if !ready {
+			if err := makeReady(); err != nil {
 				if p, ok := nodescontrol.AsProblem(err); ok {
 					refused(p)
 					continue
@@ -830,7 +839,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		}
 		var forgetLogin func()
 		request.RegistryLogin, forgetLogin = s.imageLogin(ctx, workKey(row.ID), node, spec.Image)
-		got, p, err := s.placeOn(ctx, row.ID, tokenID, id.String(), node, size, request)
+		got, p, now, err := s.placeOn(ctx, current, tokenID, node, size, request)
 		if _, no := nodescontrol.AsProblem(err); no || p != nil || errors.Is(err, errOvertaken) {
 			forgetLogin() // nothing pulls with it
 		}
@@ -843,7 +852,8 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			break
 		}
 		if p != nil {
-			// Another start took the room while this one prepared.
+			// Another start took the room while this one prepared, or comes first.
+			waitsForRoom = waitsForRoom || now
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -853,8 +863,18 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		p, ok := nodescontrol.AsProblem(err)
 		switch {
 		case ok && (p.Code == nodescontrol.CodeNoSpace || p.Code == nodescontrol.CodeNodeUnfit):
+			on = on || now
 			refused(p)
-		case ok && on && p.Code == nodescontrol.CodeTooLarge:
+			if again && p.Code == nodescontrol.CodeNoSpace {
+				// Only now, since it takes a while: the turn goes from the request before.
+				if err := makeReady(); err != nil {
+					s.log().Info("a waiting workspace could not be made ready again; the next try does it", "workspace", row.ID, "node", node, "error", err)
+					s.forgetReady(row.ID, like)
+				} else {
+					s.noteReady(row.ID, like)
+				}
+			}
+		case ok && (on || now) && p.Code == nodescontrol.CodeTooLarge:
 			giveUp()
 			return s.failUnplaceable(ctx, row, tokenID, tooLarge(node, p), process, narrate)
 		case ok && p.Code == nodescontrol.CodeEnded:
@@ -929,43 +949,37 @@ var errOvertaken = errors.New("it was stopped before its container was requested
 // advisory lock so that two starts, in this process or another, cannot both take the last place: the
 // preparation before it ran without the lock, and nodes-control knows only the measured memory, not the
 // partition. The lock is held for the measurement and the request only. A node without room comes back
-// as a no-space problem and no error. One whose percentages apply is asked all the same: nodes-control
-// decides there, and its refusal keeps this service's turn.
+// as a no-space problem and no error. One whose percentages apply, which on tells, is asked all the same: nodes-control
+// decides there, and its refusal keeps this service's turn. Not when another start comes first (precedence.go).
 //
 // The start's token is read under the lock too: the container's id is the row's, so the request of a
 // start that was stopped meanwhile would replace the container of a newer one. That is errOvertaken.
 //
 // The transaction holds a connection while it waits for the lock, and measure needs a second one, so
 // starts that came at once would take the whole pool: one at a time in this process.
-func (s *Service) placeOn(ctx context.Context, rowID int64, tokenID, id, node string, size int64, req nodescontrol.Request) (nodescontrol.Container, *nodescontrol.Problem, error) {
-	var got nodescontrol.Container
-	var refused *nodescontrol.Problem
-	s.placeLock.Lock()
-	defer s.placeLock.Unlock()
-	err := s.tx(ctx, func(q *store.Queries) error {
-		if err := q.LockNodePlacement(ctx, node); err != nil {
-			return err
-		}
-		room, err := s.measure(ctx, id)
+func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, node string, size int64, req nodescontrol.Request) (
+	got nodescontrol.Container, refused *nodescontrol.Problem, on bool, err error) {
+	err = s.lockedNode(ctx, node, func(q *store.Queries) error {
+		room, err := s.measure(ctx, &row)
 		if err != nil {
 			return err
 		}
-		if !room.applies(node) {
-			if refused = noRoomOn(room, s, node, size); refused != nil {
-				return nil
-			}
+		on = room.applies(node)
+		if p := noRoomOn(room, s, node, size); p != nil && (!on || p.OthersFirst) {
+			refused = p
+			return nil
 		}
-		now, err := q.GetWorkspace(ctx, rowID)
+		now, err := q.GetWorkspace(ctx, row.ID)
 		if err != nil {
 			return err
 		}
 		if deref(now.CommissionedTokenID) != tokenID {
 			return errOvertaken
 		}
-		got, _, err = s.Containers.PutContainer(ctx, id, req)
+		got, _, err = s.Containers.PutContainer(ctx, row.ContainerID.String(), req)
 		return err
 	})
-	return got, refused, err
+	return got, refused, on, err
 }
 
 // follow reads a container just requested until it runs, or its row is not PROVISIONING under it any
@@ -1003,7 +1017,7 @@ func (s *Service) follow(ctx context.Context, containerID string, rowID int64) {
 func (s *Service) stopOnNodes(ctx context.Context, row store.Workspace, by string) error {
 	why := reason("stop-container", by)
 	id := *row.ContainerID
-	_, err := s.Containers.StopContainer(ctx, id.String())
+	err := s.ending(ctx, row, func() error { _, err := s.Containers.StopContainer(ctx, id.String()); return err })
 	unknown := nodescontrol.Is(err, nodescontrol.CodeUnknownContainer) || nodescontrol.Is(err, nodescontrol.CodeEnded)
 	if err != nil && !unknown {
 		return nodesUnavailable(row.ID, "stop", err)
@@ -1063,7 +1077,7 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, r
 		return nodesUnavailable(row.ID, "give its placement up", errors.New("this service has no nodes-control"))
 	}
 	id := *row.ContainerID
-	if _, err := s.Containers.GiveUpContainer(ctx, id.String()); err != nil {
+	if err := s.ending(ctx, row, func() error { _, err := s.Containers.GiveUpContainer(ctx, id.String()); return err }); err != nil {
 		return nodesUnavailable(row.ID, "give its placement up", err)
 	}
 	ctx = context.WithoutCancel(ctx)

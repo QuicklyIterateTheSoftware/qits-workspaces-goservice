@@ -1006,6 +1006,77 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 	return items, nil
 }
 
+const listWantedProjectWorkspaces = `-- name: ListWantedProjectWorkspaces :many
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at from workspace w
+where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
+  and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
+    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED'))
+order by w.id
+`
+
+// The project workspaces that go to a node and that somebody wants to run (qits-5823): they run, a start of them waits or is under
+// way, or they have an agent that is not stopped, which has them started again.
+func (q *Queries) ListWantedProjectWorkspaces(ctx context.Context) ([]Workspace, error) {
+	rows, err := q.db.Query(ctx, listWantedProjectWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Workspace
+	for rows.Next() {
+		var i Workspace
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RepositoryID,
+			&i.Status,
+			&i.RuntimeStatus,
+			&i.RuntimeError,
+			&i.Preamble,
+			&i.Result,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.CausationID,
+			&i.CommissionedTokenID,
+			&i.CommissionedTokenSubject,
+			&i.CommissionedToken,
+			&i.LeaseID,
+			&i.TargetID,
+			&i.OomKills,
+			&i.OomScope,
+			&i.QueuedAt,
+			&i.Standing,
+			&i.Adhoc,
+			&i.Leader,
+			&i.Host,
+			&i.DaemonApiToken,
+			&i.ProjectAgents,
+			&i.AdminAgents,
+			&i.RepositoryProject,
+			&i.RepositoryName,
+			&i.RepositoryNamedAt,
+			&i.AgentConfigurationError,
+			&i.RecreateRequestedAt,
+			&i.RecreateRequestedBy,
+			&i.Home,
+			&i.ContainerID,
+			&i.Node,
+			&i.ContainerGeneration,
+			&i.ContainerGoneAt,
+			&i.ContainerOomGeneration,
+			&i.DaemonConnectedAt,
+			&i.RemovedByLeaderAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspacesByIDs = `-- name: ListWorkspacesByIDs :many
 select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at from workspace where id = any($1::bigint[]) order by id
 `

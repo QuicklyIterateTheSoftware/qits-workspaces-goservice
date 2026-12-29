@@ -82,7 +82,9 @@ type Problem struct {
 	FreeMemoryNeededMb *int64
 	// ByAllotment: the allotment of the service is the reason. Whoever knows that allotments apply on the node sets it: a refusal
 	// does not say so itself.
-	ByAllotment bool
+	ByAllotment bool `json:"-"`
+	// OthersFirst: this service refused it itself, since another of its workspaces comes first for the memory.
+	OthersFirst bool `json:"-"`
 }
 
 func (p *Problem) Error() string {

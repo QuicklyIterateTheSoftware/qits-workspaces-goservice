@@ -218,6 +218,14 @@ type BranchDeliveryNotice struct {
 	NoticedAt time.Time
 }
 
+type DeskMemoryWait struct {
+	WorkspaceID int64
+	Since       time.Time
+	ToldAt      time.Time
+	FilingAt    *time.Time
+	Issue       *string
+}
+
 type KeptWorkVolume struct {
 	WorkspaceID int64
 	EndedAt     time.Time

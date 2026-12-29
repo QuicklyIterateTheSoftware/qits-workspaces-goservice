@@ -32,7 +32,8 @@ const (
 	keepTurn = 2 * time.Minute
 	// turnFor is how long nodes-control keeps a turn: afterwards the id of a refused job is no use any more.
 	turnFor = 3 * time.Minute
-	// readyFor is how long a workspace that was made ready on a node, and then refused there, is not made ready again.
+	// readyFor is how long a workspace that was made ready on a node, and then refused there, is not made ready again. Then it is,
+	// but only after its container was asked for: making it ready may take longer than the turn is kept.
 	readyFor = time.Hour
 	// codeTooLarge starts a runtime error: the requests on the node are together too large, which asking again does not change.
 	codeTooLarge = "WORKSPACE_REQUEST_TOO_LARGE"
@@ -121,10 +122,10 @@ func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
 	return p
 }
 
-// told is a refusal of nodes-control as people read it: on a node whose percentages apply it says what the reason is.
-func (m measured) told(p *nodescontrol.Problem, node string) *nodescontrol.Problem {
-	if p.Code != nodescontrol.CodeNoSpace || !m.applies(node) {
-		return p
+// toldByShare is a refusal for memory as people read it on a node whose percentages apply: it says what the reason is.
+func toldByShare(p *nodescontrol.Problem, node string) *nodescontrol.Problem {
+	if p.OthersFirst {
+		return p // it says so
 	}
 	t := *p
 	t.ByAllotment = t.FreeMemoryNeededMb == nil
@@ -144,12 +145,6 @@ func (m measured) roomFirst(s *Service, cands []candidate, size int64) []candida
 		}
 	}
 	return append(first, last...)
-}
-
-// sharesApplyOn tells whether the percentages of node apply now; not when that cannot be read.
-func (s *Service) sharesApplyOn(ctx context.Context, node string) bool {
-	known, err := s.Containers.ListNodes(ctx)
-	return err == nil && slices.ContainsFunc(known, func(n nodescontrol.Node) bool { return n.Target == node && n.AllotmentsApply })
 }
 
 // --- a start that was refused where the percentages apply ------------------------------------------
@@ -203,18 +198,28 @@ func (s *Service) askedSince(rowID int64, d time.Duration) bool {
 	return t != nil && s.now().Before(t.asked.Add(d))
 }
 
-// isReady tells whether the workspace was made ready like r lately. A directory that was filled then has to be there still:
-// the end of a placement ends it.
-func (s *Service) isReady(ctx context.Context, rowID int64, r readiness, filled bool) bool {
+func (s *Service) forgetReady(rowID int64, r readiness) {
+	s.turnOf(rowID, func(t *turn) { delete(t.ready, r) })
+}
+
+// isReady tells whether the workspace was made ready like r, and with again that this is so long ago that it has to be done again
+// when its container is refused. A directory that was filled then has to be there still: the end of a placement ends it.
+func (s *Service) isReady(ctx context.Context, rowID int64, r readiness, filled bool) (ready, again bool) {
 	s.mu.Lock()
-	t := s.turns[rowID]
-	ready := t != nil && s.now().Before(t.ready[r].Add(readyFor))
+	if t := s.turns[rowID]; t != nil {
+		var at time.Time
+		if at, ready = t.ready[r]; ready {
+			old := !s.now().Before(at.Add(readyFor))
+			// Without a turn to keep, it is made ready before.
+			ready, again = !old || s.now().Before(t.asked.Add(turnFor)), old
+		}
+	}
 	s.mu.Unlock()
 	if !ready || !filled {
-		return ready
+		return ready, again
 	}
 	open, err := s.q.IsWorkspaceBeingFilled(ctx, rowID)
-	return err == nil && open
+	return err == nil && open, again
 }
 
 // pausedStart is why a waiting start is not tried again yet, "" when it can be: whoever asks, there is a pause between two

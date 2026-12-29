@@ -268,3 +268,12 @@ select * from workspace where container_id = @container_id::uuid for update;
 -- workspace could not be discarded automatically; qits-5680). Answers 0 or 1.
 update workspace set runtime_error = @runtime_error::text
 where id = @id and status = 'ACTIVE' and runtime_status in ('STOPPED', 'FAILED');
+
+-- name: ListWantedProjectWorkspaces :many
+-- The project workspaces that go to a node and that somebody wants to run (qits-5823): they run, a start of them waits or is under
+-- way, or they have an agent that is not stopped, which has them started again.
+select * from workspace w
+where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
+  and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
+    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED'))
+order by w.id;
