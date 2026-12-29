@@ -72,6 +72,19 @@ func workerLeftoverText(what string) string {
 
 func isWorker(a store.AgentWorktree) bool { return a.Kind == apigen.AgentKindWorker.String() }
 
+// reconcileWorkerMemoryForAgent triggers a live container memory check for agentID when it is a live worker
+// with an active workspace (qits-5866).
+func (s *Service) reconcileWorkerMemoryForAgent(ctx context.Context, agentID uuid.UUID) {
+	if s.Lifecycle == nil {
+		return
+	}
+	w, err := s.q.GetWorker(ctx, agentID)
+	if err != nil || w.EndedAt != nil || w.WorkspaceID == nil {
+		return
+	}
+	s.Lifecycle.ReconcileWorkerMemory(ctx, *w.WorkspaceID)
+}
+
 // heldBy are the work items a named agent holds; a worker's name alone makes none its own.
 func (s *Service) heldBy(ctx context.Context, a store.AgentWorktree) ([]WorkItem, error) {
 	if isWorker(a) {
@@ -86,7 +99,8 @@ type Worker = apigen.Worker
 // CreateWorker makes a worker, which is placed and started after that. prompt is its first turn. key, when it is
 // not "", names the request: sent again, it is answered with the worker that it made. perWorkspace is how many workers
 // may share a workspace (shared_workers.go). harness is what it runs, for as long as it lives; the zero one is CLAUDE.
-func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int, harness apigen.AgentHarness) (Worker, error) {
+// perWorker (1..50, or 0 when omitted) is the initial work-item target captured for memory scaling (qits-5866).
+func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perWorkspace int, harness apigen.AgentHarness, perWorker ...int) (Worker, error) {
 	if w, found, err := s.requestedWorker(ctx, key); err != nil || found {
 		return w, err
 	}
@@ -114,6 +128,15 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perW
 		harness = apigen.AgentHarnessClaude
 	}
 	var w store.Worker
+	var initialPerWorker, initialMemoryMb *int32
+	if len(perWorker) > 0 && perWorker[0] > 0 {
+		v := int32(perWorker[0])
+		initialPerWorker = &v
+	}
+	if s.WorkerMemoryMb > 0 {
+		v := int32(s.WorkerMemoryMb)
+		initialMemoryMb = &v
+	}
 	now := s.now().Truncate(time.Microsecond)
 	insert := func(q *store.Queries) error {
 		a, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: wrapper.RepositoryID,
@@ -122,7 +145,14 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perW
 		if err != nil {
 			return err
 		}
-		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{AgentID: a.ID, CreatedAt: now, CreatedBy: by, RequestKey: trimmed(&key)})
+		w, err = q.InsertWorker(ctx, store.InsertWorkerParams{
+			AgentID:          a.ID,
+			CreatedAt:        now,
+			CreatedBy:        by,
+			RequestKey:       trimmed(&key),
+			InitialPerWorker: initialPerWorker,
+			InitialMemoryMb:  initialMemoryMb,
+		})
 		return err
 	}
 	joined, err := s.joinWorkspace(ctx, perWorkspace, insert, func() uuid.UUID { return w.AgentID })
@@ -230,7 +260,8 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		WorkingAt: w.WorkingAt, EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, HeldBecause: w.HeldBecause,
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
-		StartRefusal: a.StartRefusal, Node: nil, RuntimeStatus: nil, Connected: false, Activity: nil, WaitsForQuota: quotaWaitView(a)}
+		StartRefusal: a.StartRefusal, Node: nil, RuntimeStatus: nil, Connected: false, Activity: nil, WaitsForQuota: quotaWaitView(a),
+		InitialMemoryMb: w.InitialMemoryMb}
 	if w.EndedAt != nil {
 		return v, nil
 	}
@@ -249,6 +280,11 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		if row != nil {
 			v.Node, v.RuntimeStatus = row.Node, enum.Ptr(apigen.ParseWorkspaceRuntimeStatus, &row.RuntimeStatus)
 			v.Connected = s.daemonLive(row.ID)
+			v.MemoryMb = row.ContainerMemoryMb
+			v.MemoryTargetMb = row.ContainerMemoryTargetMb
+			v.OomKills = row.OomKills
+			v.LastOomMemoryMb = row.LastOomMemoryMb
+			v.LastOomAt = row.LastOomAt
 			if a.State == apigen.AgentStateActive.String() && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() &&
 				!mayHoldWorktree(a, row.ID) && s.othersWorkedIn(ctx, a.ID, row.ID) { // see workerSlotFor
 				v.StartRefusal = ptr("Its workspace failed to start" + inBrackets(row.RuntimeError) + ". It holds the work of another worker, so it is not " +

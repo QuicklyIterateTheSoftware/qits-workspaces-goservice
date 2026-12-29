@@ -96,6 +96,21 @@ func (q *Queries) CountOpenStandingClaimsByEntity(ctx context.Context, arg Count
 	return count, err
 }
 
+const countOpenWorkItemsByAgent = `-- name: CountOpenWorkItemsByAgent :one
+select count(*) from standing_agent_claim
+where agent_id = $1
+  and released_at is null
+  and upper(trim(archetype)) in ('EPIC', 'TICKET')
+  and upper(trim(coalesce(entity_status, ''))) not in ('VERIFIED', 'DONE', 'DROPPED', 'RESOLVED', 'OBSOLETE')
+`
+
+func (q *Queries) CountOpenWorkItemsByAgent(ctx context.Context, agentID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenWorkItemsByAgent, agentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const findActiveAgentByClaim = `-- name: FindActiveAgentByClaim :one
 select a.id, a.workspace_id, a.repository_id, a.work_id, a.entity_id, a.ticket_id, a.epic_id, a.wrapper_branch, a.harness, a.state, a.run_state, a.session_id, a.command_id, a.entity_title, a.entity_status, a.entity_blocked, a.block_source, a.block_author, a.pending_text, a.pending_compact, a.commissioned_token_id, a.commissioned_token_subject, a.commissioned_token, a.git_refs, a.waiting_since, a.last_activity_at, a.cleanup_prompted_at, a.obsolete_at, a.branch_consumed_at, a.consumed_version, a.consumed_commit, a.start_refusal, a.start_refused_at, a.started_workspace_id, a.nudged_at, a.nudge_count, a.blocked_at, a.desk_asked_at, a.attention_code, a.attention_reason, a.attention_since, a.attention_wait_id, a.placed_at, a.started_at, a.queued_at, a.provision_failures, a.provision_failure_cause, a.provision_failure_slots, a.created_at, a.removed_at, a.causation_id, a.kind, a.project_slug, a.agent_name, a.surface, a.description, a.said_id, a.said_text, a.said_at, a.said_first_at, a.said_tries, a.token_kind, a.token_context, a.token_entity, a.session_name, a.admin_agent, a.work_qualified_id, a.token_entity_qualified_id, a.readable_id_unknown_at, a.repository_project, a.repository_name, a.repository_named_at, a.said_held_reason, a.end_session_id, a.end_session_asked_at, a.ended_session_id, a.quota_model, a.quota_model_at, a.usage_limit_since, a.usage_limit_until, a.usage_limit_window, a.usage_limit_command, a.usage_limit_over, a.adhoc_number, a.started_by, a.token_renewal_requested_at, a.token_renewal_requested_by, a.token_renewal_failures, a.token_renewal_failed_at, a.token_renewal_error, a.next_harness, a.end_session_force, a.ended_session_asked_at, a.removal_asked_at, a.removal_asked_by, a.removal_prompt, a.removal_kept_because, a.removal_heard_at, a.removal_idle_at, a.removal_seen_at, a.removal_claimed_at from agent_worktree a
 join standing_agent_claim c on c.agent_id = a.id
@@ -347,7 +362,7 @@ func (q *Queries) FindActiveStandingAgentByProjectAndName(ctx context.Context, a
 }
 
 const findLatestStandingClaimByAgentAndEntity = `-- name: FindLatestStandingClaimByAgentAndEntity :one
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where agent_id = $1
   and (qualified_id = nullif($2::text, '')
        or (entity_id = $3::text
@@ -377,12 +392,13 @@ func (q *Queries) FindLatestStandingClaimByAgentAndEntity(ctx context.Context, a
 		&i.ReleasedAt,
 		&i.ReleasedBy,
 		&i.ReleasedOn,
+		&i.EntityStatus,
 	)
 	return i, err
 }
 
 const findLatestStandingClaimByEntity = `-- name: FindLatestStandingClaimByEntity :one
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where (qualified_id = nullif($1::text, '')
        or (entity_id = $2::text
            and ($1::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
@@ -410,12 +426,13 @@ func (q *Queries) FindLatestStandingClaimByEntity(ctx context.Context, arg FindL
 		&i.ReleasedAt,
 		&i.ReleasedBy,
 		&i.ReleasedOn,
+		&i.EntityStatus,
 	)
 	return i, err
 }
 
 const findOpenStandingClaimByAgentAndEntity = `-- name: FindOpenStandingClaimByAgentAndEntity :one
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where agent_id = $1 and released_at is null
   and (qualified_id = nullif($2::text, '')
        or (entity_id = $3::text
@@ -444,8 +461,20 @@ func (q *Queries) FindOpenStandingClaimByAgentAndEntity(ctx context.Context, arg
 		&i.ReleasedAt,
 		&i.ReleasedBy,
 		&i.ReleasedOn,
+		&i.EntityStatus,
 	)
 	return i, err
+}
+
+const hasAnyStandingClaimByAgent = `-- name: HasAnyStandingClaimByAgent :one
+select exists (select 1 from standing_agent_claim where agent_id = $1)
+`
+
+func (q *Queries) HasAnyStandingClaimByAgent(ctx context.Context, agentID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyStandingClaimByAgent, agentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertStandingAgent = `-- name: InsertStandingAgent :one
@@ -602,22 +631,23 @@ func (q *Queries) InsertStandingAgent(ctx context.Context, arg InsertStandingAge
 const insertStandingClaim = `-- name: InsertStandingClaim :one
 
 insert into standing_agent_claim (
-  id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at
+  id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, entity_status
 ) values (
-  $1, $2, $3, $4, $5, $6, $7, $8
+  $1, $2, $3, $4, $5, $6, $7, $8, $9::text
 )
-returning id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on
+returning id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status
 `
 
 type InsertStandingClaimParams struct {
-	ID          uuid.UUID
-	AgentID     uuid.UUID
-	EntityID    *string
-	QualifiedID string
-	Archetype   string
-	Title       string
-	ClaimedBy   *string
-	ClaimedAt   time.Time
+	ID           uuid.UUID
+	AgentID      uuid.UUID
+	EntityID     *string
+	QualifiedID  string
+	Archetype    string
+	Title        string
+	ClaimedBy    *string
+	ClaimedAt    time.Time
+	EntityStatus *string
 }
 
 // --- claims -----------------------------------------------------------------------------------
@@ -635,6 +665,7 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 		arg.Title,
 		arg.ClaimedBy,
 		arg.ClaimedAt,
+		arg.EntityStatus,
 	)
 	var i StandingAgentClaim
 	err := row.Scan(
@@ -649,6 +680,7 @@ func (q *Queries) InsertStandingClaim(ctx context.Context, arg InsertStandingCla
 		&i.ReleasedAt,
 		&i.ReleasedBy,
 		&i.ReleasedOn,
+		&i.EntityStatus,
 	)
 	return i, err
 }
@@ -1042,7 +1074,7 @@ func (q *Queries) ListActiveStandingAgents(ctx context.Context) ([]AgentWorktree
 }
 
 const listOpenOrReopenableStandingClaimsByAgent = `-- name: ListOpenOrReopenableStandingClaimsByAgent :many
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where agent_id = $1 and (released_at is null or released_on is not null)
 order by claimed_at, id
 `
@@ -1068,6 +1100,7 @@ func (q *Queries) ListOpenOrReopenableStandingClaimsByAgent(ctx context.Context,
 			&i.ReleasedAt,
 			&i.ReleasedBy,
 			&i.ReleasedOn,
+			&i.EntityStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1080,7 +1113,7 @@ func (q *Queries) ListOpenOrReopenableStandingClaimsByAgent(ctx context.Context,
 }
 
 const listOpenStandingClaimsByAgent = `-- name: ListOpenStandingClaimsByAgent :many
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where agent_id = $1 and released_at is null
 order by claimed_at, id
 `
@@ -1106,6 +1139,7 @@ func (q *Queries) ListOpenStandingClaimsByAgent(ctx context.Context, agentID uui
 			&i.ReleasedAt,
 			&i.ReleasedBy,
 			&i.ReleasedOn,
+			&i.EntityStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1118,7 +1152,7 @@ func (q *Queries) ListOpenStandingClaimsByAgent(ctx context.Context, agentID uui
 }
 
 const listOpenStandingClaimsByEntity = `-- name: ListOpenStandingClaimsByEntity :many
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where (qualified_id = nullif($1::text, '')
        or (entity_id = $2::text
            and ($1::text = '' or qualified_id = entity_id or qualified_id !~ '-[1-9][0-9]*$')))
@@ -1152,6 +1186,7 @@ func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, arg ListOp
 			&i.ReleasedAt,
 			&i.ReleasedBy,
 			&i.ReleasedOn,
+			&i.EntityStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1164,7 +1199,7 @@ func (q *Queries) ListOpenStandingClaimsByEntity(ctx context.Context, arg ListOp
 }
 
 const listStandingClaimsByAgent = `-- name: ListStandingClaimsByAgent :many
-select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on from standing_agent_claim
+select id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, released_at, released_by, released_on, entity_status from standing_agent_claim
 where agent_id = $1
 order by claimed_at, id
 `
@@ -1191,6 +1226,7 @@ func (q *Queries) ListStandingClaimsByAgent(ctx context.Context, agentID uuid.UU
 			&i.ReleasedAt,
 			&i.ReleasedBy,
 			&i.ReleasedOn,
+			&i.EntityStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1217,7 +1253,8 @@ const releaseStandingClaim = `-- name: ReleaseStandingClaim :execrows
 update standing_agent_claim set
   released_at = $1,
   released_by = $2,
-  released_on = $3
+  released_on = $3,
+  entity_status = coalesce($3, entity_status)
 where id = $4
 `
 
@@ -1273,6 +1310,25 @@ func (q *Queries) UpdateStandingAgentMeta(ctx context.Context, arg UpdateStandin
 		arg.RepositoryName,
 		arg.ID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateStandingClaimStatus = `-- name: UpdateStandingClaimStatus :execrows
+update standing_agent_claim set
+  entity_status = $1::text
+where id = $2
+`
+
+type UpdateStandingClaimStatusParams struct {
+	EntityStatus *string
+	ID           uuid.UUID
+}
+
+func (q *Queries) UpdateStandingClaimStatus(ctx context.Context, arg UpdateStandingClaimStatusParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateStandingClaimStatus, arg.EntityStatus, arg.ID)
 	if err != nil {
 		return 0, err
 	}

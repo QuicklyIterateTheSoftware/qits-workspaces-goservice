@@ -17,8 +17,9 @@ const (
 	platformDeskOnly = "The workers are the platform's: a project's own desk creates and ends none."
 	maxWorkerPrompt  = 65536
 	maxWorkerReason  = 1000
-	maxRequestKey    = 200
-	maxPerWorkspace  = 10
+	maxRequestKey   = 200
+	maxPerWorkspace = 10
+	maxPerWorker    = 50
 )
 
 func requirePlatform(ctx context.Context) error {
@@ -51,9 +52,15 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 	if err != nil {
 		return none, err
 	}
-	key, perWorkspace := enum.Or(b.RequestKey), 1
+	key, perWorkspace, perWorker := enum.Or(b.RequestKey), 1, 0
 	if b.WorkersPerWorkspace != nil {
 		perWorkspace = int(*b.WorkersPerWorkspace)
+	}
+	if b.PerWorker != nil {
+		perWorker = int(*b.PerWorker)
+		if perWorker < 1 || perWorker > maxPerWorker {
+			return none, badRequest("perWorker must be 1 to 50")
+		}
 	}
 	switch {
 	case strings.TrimSpace(b.Prompt) == "":
@@ -65,7 +72,7 @@ func (a API) createWorker(ctx context.Context, call apigen.CreateWorkerCall) (no
 	case perWorkspace < 1 || perWorkspace > maxPerWorkspace:
 		return none, badRequest("workersPerWorkspace must be 1 to 10")
 	}
-	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx), perWorkspace, enum.Or(b.Harness))
+	w, err := a.Service.CreateWorker(ctx, b.Prompt, key, principal(ctx), perWorkspace, enum.Or(b.Harness), perWorker)
 	return apigen.CreateWorker200(w), err
 }
 

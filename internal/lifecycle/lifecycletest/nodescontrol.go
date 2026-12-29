@@ -31,6 +31,12 @@ type Put struct {
 	Request nodescontrol.Request
 }
 
+// MemoryPut is one PUT /nodes/api/containers/{id}/memory the fake was asked.
+type MemoryPut struct {
+	ID       string
+	MemoryMb int
+}
+
 // NodesControl is a fake nodes-control: the container API, the nodes and their resources. A
 // preparation container (its reference ends in " preparation") exits at once with PrepareExit; any
 // other container runs at once. A container given up stays listed, wanted ended and ending with the
@@ -44,11 +50,15 @@ type NodesControl struct {
 	Resources  []nodescontrol.Resources
 	containers map[string]*fakeContainer
 	order      []string
-	// Puts are every request, in order; Starts, Stops and GiveUps the ids those calls named.
-	Puts    []Put
-	Starts  []string
-	Stops   []string
-	GiveUps []string
+	// Puts are every request, in order; MemoryPuts are every memory update; Starts, Stops and GiveUps the ids those calls named.
+	Puts       []Put
+	MemoryPuts []MemoryPut
+	Starts     []string
+	Stops      []string
+	GiveUps    []string
+	// LowerWaits, when true, simulates nodes-69 safe lowering: MemoryMb updates to the lower target
+	// while MemoryInForce keeps the previous limit and MemoryWaits explains why.
+	LowerWaits bool
 	// NoSpace answers no-space to a request pinned to one of these nodes, with the MiB it has free.
 	NoSpace map[string]int
 	// Unfit answers node-unfit to a request pinned to one of these nodes.
@@ -211,6 +221,7 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	})
 	mux.HandleFunc("GET /nodes/api/allotments", n.allotments)
 	mux.HandleFunc("PUT /nodes/api/containers/{id}", n.put)
+	mux.HandleFunc("PUT /nodes/api/containers/{id}/memory", n.putMemory)
 	mux.HandleFunc("GET /nodes/api/containers", n.list)
 	mux.HandleFunc("GET /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
@@ -387,6 +398,55 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	n.containers[id] = c
 	n.order = append(n.order, id)
 	answer(w, 201, c.c)
+}
+
+func (n *NodesControl) putMemory(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MemoryMb int `json:"memoryMb"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		problem(w, 400, nodescontrol.CodeInvalidRequest, err.Error())
+		return
+	}
+	if body.MemoryMb < 16 || body.MemoryMb > 1048576 {
+		problem(w, 400, nodescontrol.CodeInvalidRequest, "memoryMb must be 16 to 1048576")
+		return
+	}
+	n.with(w, r, func(c *fakeContainer) {
+		n.MemoryPuts = append(n.MemoryPuts, MemoryPut{ID: c.c.ID, MemoryMb: body.MemoryMb})
+		if n.refusedEnded(w, c.c.ID) {
+			return
+		}
+		node := c.c.Node.Target
+		running := c.c.State == nodescontrol.StateRunning || c.c.State == nodescontrol.StateStarting || c.c.State == nodescontrol.StatePulling || c.c.State == nodescontrol.StateWaiting
+		if running && body.MemoryMb > c.c.MemoryMb {
+			if free, ok := n.NoSpace[node]; ok {
+				problem(w, 409, nodescontrol.CodeNoSpace, fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", body.MemoryMb, free))
+				return
+			}
+			if n.Unfit[node] {
+				problem(w, 409, nodescontrol.CodeNodeUnfit, "the node "+node+" cannot take it: it is away")
+				return
+			}
+			if n.refusedByShare(w, c.c.ID, node, body.MemoryMb, c.req.Job) {
+				return
+			}
+		}
+		prevMb := c.c.EffectiveMemoryMb()
+		c.c.MemoryMb = body.MemoryMb
+		c.req.MemoryMb = body.MemoryMb
+		if running && body.MemoryMb < prevMb && n.LowerWaits {
+			c.c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: prevMb, Change: 1}
+			c.c.MemoryWaits = &nodescontrol.MemoryWaits{
+				CountedMb: prevMb,
+				Reason:    fmt.Sprintf("its memory limit goes down to %d MiB once that kills nothing", body.MemoryMb),
+			}
+		} else {
+			c.c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: body.MemoryMb, Change: 2}
+			c.c.MemoryWaits = nil
+		}
+		answer(w, 200, c.c)
+	})
 }
 
 // pull fails the container when no node has the image and its login does not open the registry.

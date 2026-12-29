@@ -105,6 +105,12 @@ type Lifecycle struct {
 	// WorkerContainerMemoryMb is the same for a worker's workspace
 	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB, default 10240, qits-5421).
 	WorkerContainerMemoryMb int
+	// WorkerContainerMemoryFloorMb is the lowest memory limit a worker container scales down to
+	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_FLOOR_MB, default 4096, qits-5866).
+	WorkerContainerMemoryFloorMb int
+	// WorkerContainerMemoryStepMb is the step size in MiB for scaling a worker container's memory limit
+	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_STEP_MB, default 1024, qits-5866).
+	WorkerContainerMemoryStepMb int
 	// NodeVolumes are the shared volumes a node names otherwise than the runner's defaults
 	// (QITS_WORKSPACES_NODE_VOLUMES, JSON by node name, e.g. {"buildbox": {"m2": "shared_m2"}}): where
 	// an operator set QITS_SYSTEM_RUNNER_M2_VOLUME or _PNPM_VOLUME on that node's runner. The credential
@@ -209,6 +215,21 @@ func loadLifecycle() (Lifecycle, error) {
 		if *m.to, err = strconv.Atoi(get(m.name, m.byDefault)); err != nil || *m.to < 16 || *m.to > 1048576 {
 			return l, fmt.Errorf("%s: not a number of MiB from 16 to 1048576", m.name)
 		}
+	}
+	for _, m := range []struct {
+		name, byDefault string
+		to              *int
+	}{
+		{"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_FLOOR_MB", "4096", &l.WorkerContainerMemoryFloorMb},
+		{"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_STEP_MB", "1024", &l.WorkerContainerMemoryStepMb},
+	} {
+		if *m.to, err = strconv.Atoi(get(m.name, m.byDefault)); err != nil || *m.to <= 0 || *m.to > 1048576 {
+			return l, fmt.Errorf("%s: not a positive number of MiB up to 1048576", m.name)
+		}
+	}
+	if l.WorkerContainerMemoryFloorMb > l.WorkerContainerMemoryMb {
+		return l, fmt.Errorf("QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_FLOOR_MB (%d) exceeds QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB (%d)",
+			l.WorkerContainerMemoryFloorMb, l.WorkerContainerMemoryMb)
 	}
 	if l.NodeVolumes, err = nodeVolumes(); err != nil {
 		return l, err
