@@ -777,6 +777,9 @@ agent whose stored limit is used up, that is a usage limit too.
 - The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
   again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
   or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
+- A daemon types by itself what it holds, so it is told of a limit that it does not know, once on each connection:
+  `{"type":"agentUsageLimit","commandId":…,"usageLimit":{…}}`, with the `at` of the error's frame as `since`. An older daemon
+  drops the frame.
 - Claude Code goes on by itself after the reset, and a frame without the field ends the wait. If none comes for 5 minutes
   (1 minute for another harness; an hour after the stop when the reset is not known), the agent is started again on its session.
   Its first turn is what it has to hear, or `QuotaWakeText`. An agent with a person at its terminal, an ad-hoc or a

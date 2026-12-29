@@ -34,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -148,14 +149,16 @@ type Service struct {
 	Settings config.Agents
 	// Domain is QITS_DOMAIN: the agents' Git identity is agent-<id>@qits.<domain>.
 	// A blank or local one mints no agent token, as there is no edge.
-	Domain                 string
-	DB                     DB
-	Lifecycle              Lifecycle
-	Repositories           lifecycle.Repositories
-	Projects               Projects
-	Daemon                 Daemon
-	Tokens                 Tokens
-	WithoutProject         lifecycle.WithoutProject       // which tokens name no project
+	Domain         string
+	DB             DB
+	Lifecycle      Lifecycle
+	Repositories   lifecycle.Repositories
+	Projects       Projects
+	Daemon         Daemon
+	Tokens         Tokens
+	WithoutProject lifecycle.WithoutProject // which tokens name no project
+	// TellDaemon sends a frame to a workspace's daemon; nil: none is sent.
+	TellDaemon             func(ctx context.Context, rowID int64, m daemonproto.Message) error
 	AgyTermsAccepted       func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not
 	AgentConfigs           lifecycle.AgentConfigurations
 	Bus                    lifecycle.Publisher
@@ -213,6 +216,7 @@ type Service struct {
 	nameDue                map[uuid.UUID]bool      // the ad-hoc agents whose session name is to be worked out
 	workIDs                workids.IDs             // what the qualified ids of the events stand for
 	nameTold               map[uuid.UUID]toldName  // the session name a daemon was told last
+	limitTold              map[uuid.UUID]toldLimit // the usage limit a daemon was told last
 	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
 	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
@@ -324,6 +328,7 @@ func New(s *Service) *Service {
 	s.started = map[uuid.UUID]int64{}
 	s.pendingSince = map[uuid.UUID]time.Time{}
 	s.factsAt = map[uuid.UUID]time.Time{}
+	s.limitTold = map[uuid.UUID]toldLimit{}
 	s.lastRefusal = map[uuid.UUID]string{}
 	s.daemons = map[int64]daemonSeen{}
 	s.told = map[uuid.UUID]string{}
@@ -436,6 +441,7 @@ func (s *Service) forget(id uuid.UUID) {
 	delete(s.factsAt, id)
 	delete(s.told, id)
 	delete(s.nameTold, id)
+	delete(s.limitTold, id)
 	delete(s.worktreesIn, id)
 }
 

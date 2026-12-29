@@ -92,17 +92,8 @@ func Encode(m Message) ([]byte, error) {
 		if m.DialogSince != nil {
 			w.num("dialogSince", *m.DialogSince)
 		}
-		if l := m.UsageLimit; l != nil {
-			in := &writer{b: []byte{'{'}}
-			in.num("since", l.Since)
-			if l.ResetsAt != nil {
-				in.num("resetsAt", *l.ResetsAt)
-			}
-			if l.Window != nil {
-				in.str("window", l.Window)
-			}
-			w.key("usageLimit")
-			w.b = append(append(w.b, in.b...), '}')
+		if m.UsageLimit != nil {
+			w.usageLimit(*m.UsageLimit)
 		}
 		if m.StoppedOnError != nil {
 			w.boolean("stoppedOnError", *m.StoppedOnError)
@@ -205,6 +196,9 @@ func Encode(m Message) ([]byte, error) {
 		w.str("sessionId", m.SessionID)
 		w.str("file", m.File)
 		w.num("size", m.Size)
+	case AgentUsageLimit:
+		w.str("commandId", m.CommandID)
+		w.usageLimit(m.UsageLimit)
 	default:
 		return nil, fmt.Errorf("daemonproto: cannot encode %T", m)
 	}
@@ -356,6 +350,12 @@ func Decode(data []byte) (Message, error) {
 			return nil, errors.New("daemonproto: transcript resync size is negative")
 		}
 		return m, nil
+	case TypeAgentUsageLimit:
+		limit := f.usageLimit("usageLimit")
+		if limit == nil {
+			return nil, errors.New("daemonproto: the frame has no usage limit")
+		}
+		return AgentUsageLimit{CommandID: f.str("commandId"), UsageLimit: *limit}, nil
 	}
 	return nil, fmt.Errorf("daemonproto: unknown message type %q", *typ)
 }
@@ -460,6 +460,19 @@ func (f fields) longObj(key string) *int64 {
 	}
 	v := longOf(n)
 	return &v
+}
+
+func (w *writer) usageLimit(l UsageLimit) {
+	in := &writer{b: []byte{'{'}}
+	in.num("since", l.Since)
+	if l.ResetsAt != nil {
+		in.num("resetsAt", *l.ResetsAt)
+	}
+	if l.Window != nil {
+		in.str("window", l.Window)
+	}
+	w.key("usageLimit")
+	w.b = append(append(w.b, in.b...), '}')
 }
 
 // usageLimit is nil for anything but an object that says since when.
