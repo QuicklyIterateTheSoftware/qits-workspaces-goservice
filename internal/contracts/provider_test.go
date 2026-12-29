@@ -398,6 +398,7 @@ type fakeFiler struct{}
 func (fakeFiler) File(context.Context, string, string, string) (capture.Filed, error) {
 	return capture.Filed{QualifiedID: "contract-00000001-12"}, nil
 }
+func (fakeFiler) Attach(context.Context, string, capture.Attachment) error { return nil }
 
 // fakeProjects is qits-projects as the agents ask it.
 type fakeProjects struct {

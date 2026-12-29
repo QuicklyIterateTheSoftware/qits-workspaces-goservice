@@ -1,8 +1,7 @@
-// Package capture is the capture ingest (qits-3347): a running app's browser
-// posts a snapshot of its page, and the service files a ticket in
-// qits-projects with the rendered snapshot as its impetus (qits-1152, D25). No
-// workspace, no branch and no agent. It is the Java CaptureResource,
-// CaptureCorsRoute, CaptureService, CaptureGoalRenderer and HttpWorkFiler.
+// Package capture is the capture ingest (qits-3347, qits-5882): a running app's
+// browser posts a snapshot of its page, and the service files a ticket in
+// qits-projects with a short impetus and uploads the screenshot, frozen HTML,
+// and large state as work item attachments. No workspace, no branch and no agent.
 package capture
 
 import (
@@ -16,17 +15,33 @@ import (
 	"unicode/utf8"
 )
 
-// Content is a capture's content (Java CaptureContent). Every field may be
-// absent.
+// Content is a capture's content (Java CaptureContent, extended in qits-5882).
+// Every field may be absent.
 type Content struct {
 	CapturedAt        *string
 	SourceWorkspaceID *string
+	Note              *string
 	Page              *Page
 	Environment       *Environment
+	Screenshot        *Screenshot
 	DOM               *Fragment
 	Selection         *Selection
 	// StateJSON is the app's state, pretty-printed.
 	StateJSON *string
+}
+
+// Screenshot is a decoded image captured in the browser.
+type Screenshot struct {
+	MimeType      string
+	Data          []byte
+	Width, Height *int64
+}
+
+// Attachment is a file uploaded to the filed work item.
+type Attachment struct {
+	Filename string
+	MimeType string
+	Data     []byte
 }
 
 // Page is where the capture was taken.
@@ -55,41 +70,152 @@ type Selection struct {
 	Selector, Tag, Component *string
 }
 
-// DefaultDOMMaxBytes caps each fragment in the goal (qits.capture.goal-dom-max-bytes).
+// DefaultDOMMaxBytes caps each fragment when rendered directly (kept for compatibility).
 const DefaultDOMMaxBytes = 262_144
 
-// Renderer renders a capture into the ticket's markdown.
+// StateInlineMaxBytes is the maximum size of pretty-printed app state inlined
+// in the impetus; larger state is uploaded as state.json instead (qits-5882).
+const StateInlineMaxBytes = 2048
+
+// maxNoteRunes bounds the user note rendered into the impetus so ticket details
+// always stay well under 10 KB.
+const maxNoteRunes = 4096
+
+// Renderer renders a capture into the ticket's short markdown impetus.
 type Renderer struct {
-	// DOMMaxBytes caps each embedded fragment, in UTF-8 bytes.
+	// DOMMaxBytes is retained for compatibility; frozen HTML is stored as an
+	// attachment rather than embedded in the impetus.
 	DOMMaxBytes int
 }
 
-// Render is the goal: a header with the receive time, where and how the page
-// was captured, the app's state as fenced JSON, and the frozen fragments in
-// collapsed blocks. It stays well-formed markdown whatever the payload holds:
-// a fence is longer than any backtick run in its body, and a fragment is cut
-// before its closing fence is written.
+// AttachmentsOf derives the files to upload to the filed work item:
+// screenshot.png (when provided), capture.html (when frozen HTML is provided),
+// and state.json (when pretty-printed state exceeds StateInlineMaxBytes).
+func AttachmentsOf(c Content) []Attachment {
+	var out []Attachment
+	if c.Screenshot != nil && len(c.Screenshot.Data) > 0 {
+		mime := screenshotMimeType(c.Screenshot.MimeType)
+		out = append(out, Attachment{
+			Filename: screenshotFilename(mime),
+			MimeType: mime,
+			Data:     c.Screenshot.Data,
+		})
+	}
+	if html := frozenHTML(c); html != "" {
+		out = append(out, Attachment{
+			Filename: "capture.html",
+			MimeType: "text/html",
+			Data:     []byte(html),
+		})
+	}
+	if c.StateJSON != nil && len(*c.StateJSON) > StateInlineMaxBytes {
+		out = append(out, Attachment{
+			Filename: "state.json",
+			MimeType: "application/json",
+			Data:     []byte(*c.StateJSON),
+		})
+	}
+	return out
+}
+
+func screenshotMimeType(mime string) string {
+	m := strings.ToLower(strings.TrimSpace(mime))
+	if m == "" {
+		return "image/png"
+	}
+	return m
+}
+
+func screenshotFilename(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/jpeg", "image/jpg":
+		return "screenshot.jpg"
+	case "image/webp":
+		return "screenshot.webp"
+	case "image/gif":
+		return "screenshot.gif"
+	default:
+		return "screenshot.png"
+	}
+}
+
+// frozenHTML builds the capture.html content, placing the picked selection first
+// when an older capture button sent selection and DOM separately.
+func frozenHTML(c Content) string {
+	hasDOM := c.DOM != nil && len(c.DOM.HTML) > 0
+	hasSel := c.Selection != nil && len(c.Selection.HTML) > 0
+	switch {
+	case hasDOM && hasSel && !strings.Contains(c.DOM.HTML, "data-qits-picked"):
+		return "<!-- Selected component -->\n" + c.Selection.HTML + "\n<!-- Rendered DOM -->\n" + c.DOM.HTML
+	case hasDOM:
+		return c.DOM.HTML
+	case hasSel:
+		return c.Selection.HTML
+	default:
+		return ""
+	}
+}
+
+// Render builds a short markdown impetus describing the capture: receive time,
+// optional note, page location, picked element, browser/workspace provenance,
+// a brief list of uploaded attachments, and small inline state (<= 2 KiB).
+// Frozen HTML is never embedded in the impetus.
 func (r Renderer) Render(c Content, receivedAt time.Time) string {
 	var goal strings.Builder
 	goal.WriteString("# Captured from the running app — " + receivedAt.UTC().Format("2006-01-02 15:04") + " UTC\n\n")
+	if c.Note != nil {
+		if note := strings.TrimSpace(*c.Note); note != "" {
+			goal.WriteString("## Note\n\n" + truncateRunes(note, maxNoteRunes) + "\n\n")
+		}
+	}
 	if line, ok := whereLine(c.Page); ok {
 		goal.WriteString(line + "\n")
 	}
-	goal.WriteString(provenanceLine(c) + "\n")
-	if c.StateJSON != nil {
-		goal.WriteString("\n## App state at capture\n\n" + FencedBlock("json", *c.StateJSON) + "\n")
-	}
 	if c.Selection != nil {
-		goal.WriteString("\n## Selected component (style-frozen)\n\n" + selectionProvenance(*c.Selection) + "\n\n" +
-			r.frozenSection(c.Selection.Fragment, "selection"))
+		goal.WriteString(selectionProvenance(*c.Selection) + "\n")
 	}
-	goal.WriteString("\n## Rendered DOM (style-frozen)\n\n")
-	if c.DOM == nil {
-		goal.WriteString("*No DOM captured.*\n")
-	} else {
-		goal.WriteString(r.frozenSection(*c.DOM, "DOM"))
+	goal.WriteString(provenanceLine(c) + "\n")
+	atts := AttachmentsOf(c)
+	if len(atts) > 0 {
+		goal.WriteString("\n## Attachments\n\n")
+		for _, att := range atts {
+			goal.WriteString(attachmentLine(att, c) + "\n")
+		}
+	} else if c.DOM == nil && c.Selection == nil {
+		goal.WriteString("\n*No DOM captured.*\n")
+	}
+	if c.StateJSON != nil && len(*c.StateJSON) <= StateInlineMaxBytes {
+		goal.WriteString("\n## App state at capture\n\n" + FencedBlock("json", *c.StateJSON))
 	}
 	return goal.String()
+}
+
+func attachmentLine(att Attachment, c Content) string {
+	details := []string{codeSpan(att.MimeType), formatBytes(int64(len(att.Data)))}
+	if strings.HasPrefix(att.Filename, "screenshot.") && c.Screenshot != nil &&
+		c.Screenshot.Width != nil && c.Screenshot.Height != nil {
+		details = append(details, fmt.Sprintf("%d×%d", *c.Screenshot.Width, *c.Screenshot.Height))
+	}
+	if att.Filename == "capture.html" &&
+		((c.DOM != nil && c.DOM.ClientTruncated) || (c.Selection != nil && c.Selection.ClientTruncated)) {
+		details = append(details, "truncated client-side")
+	}
+	return "- " + codeSpan(att.Filename) + " (" + strings.Join(details, ", ") + ")"
+}
+
+func formatBytes(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("~%d kB", kiB(n))
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:maxRunes]) + "…"
 }
 
 func selectionProvenance(s Selection) string {

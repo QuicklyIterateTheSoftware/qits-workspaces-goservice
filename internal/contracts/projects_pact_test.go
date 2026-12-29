@@ -29,6 +29,7 @@ import (
 const (
 	agentsProjects = "internal/agents.ProjectsClient.do"
 	captureFiler   = "internal/capture.WorkFiler.File"
+	captureAttach  = "internal/capture.WorkFiler.Attach"
 	waitsProjects  = "internal/waits.doJSON"
 )
 
@@ -210,7 +211,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}},
 
-		// The capture's ticket (qits-3347).
+		// The capture's ticket and its file attachments (qits-3347, qits-5882).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("captureWork"), State: "a project with no work", OperationID: "createWork",
 			Client: captureFiler, Consumes: []string{"qualifiedId"},
 			Body: mustJSON(t, map[string]string{"archetype": "TICKET", "project": "00000000-0000-4000-8000-000000000001",
@@ -222,6 +223,18 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 					err = fmt.Errorf("the filed ticket reads %+v", filed)
 				}
 				return err
+			}},
+		contracts.GoldenRow{Trigger: contracts.OnOperation("captureWork"), State: "a work item with an attachment", OperationID: "addWorkAttachment",
+			Client: captureAttach, Consumes: []string{"id"},
+			Body: mustJSON(t, map[string]string{"filename": "capture.html", "mimeType": "text/html",
+				"dataBase64": "PGh0bWw+PGJvZHk+aGVsbG88L2JvZHk+PC9odG1sPg=="}),
+			BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return (&capture.WorkFiler{URL: base}).Attach(ctx, op.Params["qualifiedId"], capture.Attachment{
+					Filename: "capture.html",
+					MimeType: "text/html",
+					Data:     []byte("<html><body>hello</body></html>"),
+				})
 			}},
 
 		// The issue of a desk that waits for memory (qits-5823), with the longest text it can have (qits-5861).

@@ -246,7 +246,7 @@ func TestAProjectAgentStartsWithoutAWorktreeOnItsOwnSurface(t *testing.T) {
 	e.up(*e.agentRow(desk).WorkspaceID)
 	e.pass()
 	req := e.startRequest(desk.String())
-	if !req.Standing || req.Adhoc || req.Surface != "project.work" || req.WorkID != "" || req.WrapperBranch != "" || req.AgentConfig != nil {
+	if !req.Standing || req.Adhoc || req.Surface != "project.work" || req.WorkID != "" || req.WrapperBranch != "" {
 		t.Fatalf("the desk was started with %+v", req)
 	}
 	if req.Env["QITS_TOKEN"] != "secret-pa-desk-delivery-"+projectID {

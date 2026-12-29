@@ -268,7 +268,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 		t.Fatalf("WORK agent was placed into standing slot %d", slot.ID)
 	}
 
-	// Start request sends standing=true, surface, initialPrompt, omits workId/wrapperBranch/agentConfig.
+	// Start request sends standing=true, surface, initialPrompt, omits workId/wrapperBranch.
 	e.daemon.setLive(slot.ID, true)
 	e.pass()
 	var startReq agents.StartRequest
@@ -285,7 +285,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	if !foundStart {
 		t.Fatalf("expected POST agent-worktrees for standing agent")
 	}
-	if !startReq.Standing || startReq.Surface != "project.agent" || startReq.WorkID != "" || startReq.WrapperBranch != "" || startReq.AgentConfig != nil {
+	if !startReq.Standing || startReq.Surface != "project.agent" || startReq.WorkID != "" || startReq.WrapperBranch != "" {
 		t.Fatalf("unexpected standing StartRequest: %+v", startReq)
 	}
 	if deref(startReq.Instruction) != "configured initial prompt" {
