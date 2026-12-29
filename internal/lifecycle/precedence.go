@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -289,7 +290,8 @@ func (s *Service) ending(ctx context.Context, row store.Workspace, call func() e
 }
 
 // startAgain has nodes-control start the gone container c of the row again. Only what is kept for a project workspace is a reason not
-// to ask: the row had its memory before, so nothing else is counted against it here.
+// to ask: the row had its memory before, so nothing else is counted against it here. When it got the memory and nobody can tell whether a
+// project workspace needs it, that is a refusal too: the row then waits, and the watch stops the container.
 func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodescontrol.Container) (got nodescontrol.Container, err error) {
 	var refused *nodescontrol.Problem
 	err = s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
@@ -302,13 +304,21 @@ func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodesco
 			refused = noRoomOn(room, s, c.Node.Target, size)
 			return nil
 		}
-		if got, err = s.Containers.StartContainer(ctx, c.ID); err == nil && !now.fits(size) {
-			refused, err = s.takenBack(ctx, row, c.Node.Target, size)
+		got, err = s.Containers.StartContainer(ctx, c.ID)
+		if _, no := nodescontrol.AsProblem(err); no || now.fits(size) {
+			return err
 		}
+		// It was granted, or its answer was lost.
+		p, unknown := s.takenBack(ctx, row, c.Node.Target, size)
+		if p == nil && unknown != nil && err == nil {
+			p = &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: true,
+				Message: "no space available: it could not be told whether a project workspace needs the memory (" + unknown.Error() + ")"}
+		}
+		refused = p
 		return err
 	})
-	if err == nil && refused != nil {
-		err = refused
+	if refused != nil {
+		return got, refused
 	}
 	return got, err
 }

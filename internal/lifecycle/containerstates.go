@@ -100,6 +100,9 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 			a = &containerApplied{row: row, release: c.Wanted != "ended"}
 			return nil
 		}
+		if row.Node == nil && !live(row.RuntimeStatus) {
+			return s.giveBack(ctx, q, row, c)
+		}
 		a = s.containerToActive(row, c)
 		if !a.changed {
 			return nil
@@ -122,6 +125,24 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		return changed
 	}
 	return unchanged
+}
+
+// giveBack gives up a container that was granted to a start of the row and never recorded as its placement (qits-5839): it was
+// taken back, or an answer was lost. A place at nodes-control never moves, so with its id the workspace could go to no other node. The
+// row's directories stay. A start that has the row may still record it. The row is locked, so none begins with the id meanwhile.
+func (s *Service) giveBack(ctx context.Context, q *store.Queries, row store.Workspace, c nodescontrol.Container) error {
+	if row.CommissionedTokenID != nil {
+		return nil
+	}
+	if c.Wanted != "ended" {
+		if _, err := s.Containers.GiveUpContainer(ctx, c.ID); err != nil {
+			return err
+		}
+		s.log().Info("a container that no start of its workspace recorded was given up", "workspace", row.ID, "container", c.ID, "node", c.Node.Target)
+	}
+	clearContainer(&row)
+	_, err := q.UpdateWorkspace(ctx, updateOf(row))
+	return err
 }
 
 // containerToActive is what a container's state makes of its ACTIVE row.
@@ -320,6 +341,7 @@ func upperFirst(s string) string {
 // failure is asked again on the watch's next pass.
 func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
 	got, err := s.startAgain(ctx, row, c)
+	ctx = context.WithoutCancel(ctx) // else the end of this process loses what became of it
 	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
 	p, _ := nodescontrol.AsProblem(err)
 	forDesk := noSpace && p.OthersFirst
