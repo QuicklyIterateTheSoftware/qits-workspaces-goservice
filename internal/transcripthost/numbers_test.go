@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -144,15 +146,16 @@ func TestTheNumbersAreThoseOfTheWholeTranscripts(t *testing.T) {
 				files[fmt.Sprintf("session-%d/subagents/agent-s%d", s, sub)] = &randomFile{r: r, agy: agy, sub: true}
 			}
 		}
+		names := slices.Sorted(maps.Keys(files))
 		for range 12 {
-			for name, f := range files {
+			for _, name := range names {
 				if r.IntN(3) > 0 {
-					grow(t, filepath.Join(dir, name+jsonl), f.more(r.IntN(40)))
+					grow(t, filepath.Join(dir, name+jsonl), files[name].more(r.IntN(40)))
 				}
 			}
 			switch r.IntN(5) {
 			case 0:
-				for name := range files {
+				for _, name := range names {
 					if session, sub, ok := strings.Cut(name, "/subagents/"); ok {
 						_ = st.countNew(t.Context(), agent, session, "subagents/"+sub+jsonl)
 					} else {
@@ -160,7 +163,7 @@ func TestTheNumbersAreThoseOfTheWholeTranscripts(t *testing.T) {
 					}
 				}
 			case 1:
-				for name := range files { // a few lines only
+				for _, name := range names { // a few lines only
 					_, _ = count(t.Context(), transcriptAt(filepath.Join(dir, name+jsonl)), int64(r.IntN(3000)))
 				}
 			}
@@ -177,7 +180,7 @@ func TestTheNumbersAreThoseOfTheWholeTranscripts(t *testing.T) {
 			if describe(got) != describe(want) {
 				t.Fatalf("%s\nwant\n%s", describe(got), describe(want))
 			}
-			for name := range files {
+			for _, name := range names {
 				if strings.Contains(name, "/") {
 					continue
 				}
@@ -196,6 +199,45 @@ func value(s *string) string {
 		return "nothing"
 	}
 	return *s
+}
+
+func TestUnterminatedTailWithCarriageReturn(t *testing.T) {
+	first := textLine("user", "2026-12-01T00:00:00Z", "first")
+	second := textLine("assistant", "2026-12-01T00:00:01Z", "second")
+	third := textLine("user", "2026-12-01T00:00:02Z", "third")
+	for _, tc := range []struct {
+		name      string
+		tail      string
+		wantCount int32
+		wantEnd   time.Time
+	}{
+		{
+			name:      "complete lines separated by carriage return",
+			tail:      second + "\r" + third,
+			wantCount: 3,
+			wantEnd:   at("2026-12-01T00:00:02Z"),
+		},
+		{
+			name:      "complete line followed by carriage return and partial line",
+			tail:      second + "\r" + `{"type":"user","timestamp":"2026-12-01T00:00:03Z","message":`,
+			wantCount: 2,
+			wantEnd:   at("2026-12-01T00:00:01Z"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dir := archiveDir(t)
+			path := filepath.Join(dir, "s-1.jsonl")
+			grow(t, path, first+"\n"+tc.tail)
+			a := ArchiveOf(dir)
+			got, want := sessionsOf(a), a.wholeSessions()
+			if describe(got) != describe(want) {
+				t.Fatalf("%s\nwant\n%s", describe(got), describe(want))
+			}
+			if len(got) != 1 || got[0].MessageCount != tc.wantCount || got[0].EndedAt == nil || !got[0].EndedAt.Equal(tc.wantEnd) {
+				t.Fatalf("got %+v, want count=%d end=%v", got, tc.wantCount, tc.wantEnd)
+			}
+		})
+	}
 }
 
 func one(t *testing.T, dir string) Session {

@@ -117,8 +117,13 @@ func numbersOf(ctx context.Context, t transcript, least int64, left *int64) (cou
 		return c, false
 	}
 	*left -= min(*left, c.read)
-	if json.Valid([]byte(c.tail)) { // else the daemon is still sending it
-		_ = eachLine(strings.NewReader(c.tail), func(l string) bool { c.take(l); return true })
+	if c.tail != "" {
+		_ = eachLine(strings.NewReader(c.tail), func(l string) bool {
+			if json.Valid([]byte(l)) { // else the daemon is still sending it
+				c.take(l)
+			}
+			return true
+		})
 	}
 	return c, true
 }
