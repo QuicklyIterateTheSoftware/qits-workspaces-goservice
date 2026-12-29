@@ -486,12 +486,12 @@ func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work strin
 }
 
 // workOfSubject is the item of an agent's wait that names none: the one it is
-// on, or the one its branch is worked for (qits-5109). Nobody asked for it, so
+// on, whose comments it waits for, or the one its branch is worked for (qits-5109). Nobody asked for it, so
 // one that is not there or cannot be read soon is nil.
 func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject Subject) *HeldFor {
 	var ref string
 	switch subject.Kind {
-	case apigen.WaitSubjectKindWorkItem.String():
+	case apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String():
 		ref = subject.Ref
 	case apigen.WaitSubjectKindBranch.String():
 		ref = itemNamedBy(subject.Ref)

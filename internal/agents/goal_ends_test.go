@@ -108,11 +108,12 @@ func TestWhatElseEndsTheGoal(t *testing.T) {
 		"an unmet need":          {[]agents.WorkItem{needs("qits-1", "IMPLEMENTING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"})}, true},
 		"a block":                {[]agents.WorkItem{blocked("qits-1", "IMPLEMENTING", "EXPLICIT")}, true},
 		"a tag":                  {[]agents.WorkItem{reserved}, true},
-		"a tag, and the rest is": {[]agents.WorkItem{reserved, item("qits-2", "VERIFIED")}, true},
+		"a tag, and the rest is": {[]agents.WorkItem{reserved, item("qits-2", "VERIFIED"), item("qits-3", "REFINED")}, true},
 		"another can go on":      {[]agents.WorkItem{reserved, item("qits-2", "VERIFYING")}, false},
 		// These reach it, which its own check finds.
 		"given back": {nil, false},
 		"VERIFIED":   {[]agents.WorkItem{item("qits-1", "VERIFIED")}, false},
+		"REFINED":    {[]agents.WorkItem{item("qits-1", "REFINED")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newGoals(t)

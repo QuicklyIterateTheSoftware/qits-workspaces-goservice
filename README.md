@@ -1398,24 +1398,25 @@ nothing. For a repository of another project than the agent's, the text names th
 workspace than the daemon's, is told nothing.
 
 **Goals (qits-5415, qits-5771).** An agent that leads its own items (a standing or an ad-hoc agent, a worker) has one
-goal, in the same words for all: `qits work list --assigned-to-me`, run after its last change, shows only VERIFIED epics
-and tickets, or none. It names no item, so nothing is sent when an item comes, moves or goes. An agent of one item gets no
-goal: its dispatch tells it the phases.
+goal, in the same words for all: `qits work list --assigned-to-me`, run after its last change, shows only VERIFIED or
+REFINED epics and tickets, or none. It names no item, so nothing is sent when an item comes, moves or goes. An
+agent of one item gets no goal: its dispatch tells it the phases.
 
 `internal/agents/goals.go` sends it when all of this holds:
 
 - The agent has sat idle for `QITS_WORKSPACES_AGENT_GOAL_QUIET` (5m), with no turn and no background work, and has
   heard every other message. A subagent counts until it ends, a background command alone for 25 minutes.
-- An epic or a ticket that it holds is not VERIFIED and not paused.
+- An epic or a ticket that it holds is neither VERIFIED nor paused, and not REFINED: who asked only for that is not
+  pushed on.
 - The last goal was sent at least 30 minutes ago (`goalAgain`), or was cleared, or the harness was launched anew since.
   An agent that sits idle beside an item that can go on does not work on its goal, whatever became of that, so it gets
   the goal again, at most twice an hour.
 
 **What pauses an item**: an unmet need, a block, the tag of a person or a condition, or an open wait of the agent on
-`BranchDeliveryChanged`, `ReleaseRequestStateChanged`, `ReleaseRequestStepChanged` or `ReleaseRequestPhaseEnded`: a
-release or a branch's delivery that is under way. (A wait on a branch that is in no release request, or whose delivery
-is stuck, ends by itself.) Such a wait that names no item pauses all of them. A timer, or a wait for anything else, pauses
-nothing. An unmet need is named once, in an ordinary message before the goal (`agent_goal.told`).
+`BranchDeliveryChanged`, `ReleaseRequestStateChanged`, `ReleaseRequestStepChanged` or `ReleaseRequestPhaseEnded`, a
+release or a branch's delivery that is under way, or on `EntityCommented`, an answer that somebody was asked for. (A wait
+on a branch that is in no release request, or whose delivery is stuck, ends by itself.) Such a wait that names no item pauses all of them. A timer, or a wait for anything else, such as
+another item, pauses nothing. An unmet need is named once, in an ordinary message before the goal (`agent_goal.told`).
 
 The reconciliation of the claims (`QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL`, 2m) finds who holds an item that can go
 on, and makes a goal due in `agent_goal` (V0034); no event does. After a goal, `due_at` is when the next one may go out.

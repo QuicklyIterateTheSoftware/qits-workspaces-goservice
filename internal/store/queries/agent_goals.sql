@@ -68,10 +68,11 @@ update agent_goal set active = null, due_at = null, due_since = null
 where agent_id = @agent_id and active = sqlc.narg(active)::text and said_id is null;
 
 -- name: ListItemsPausedByWaits :many
--- The items that the agent has an OPEN wait for on a release or on a branch's delivery, whether it holds the wait as an
--- agent or, as a standing agent does, by its credential's subject. '' is a wait that names no item. Such a wait ends
--- by itself when its delivery fails, gets stuck or was never asked for, so an open one is under way.
+-- The items that the agent has an OPEN wait for on a release, on a branch's delivery or on an answer in a comment thread,
+-- whether it holds the wait as an agent or, as a standing agent does, by its credential's subject. '' is a wait that names
+-- no item. A wait on a delivery ends by itself when that fails, gets stuck or was never asked for, so an open one is under way.
 select distinct coalesce(work_qualified_id, '')::text from agent_wait
 where state = 'OPEN'
-  and event_name in ('BranchDeliveryChanged', 'ReleaseRequestStateChanged', 'ReleaseRequestStepChanged', 'ReleaseRequestPhaseEnded')
+  and event_name in ('BranchDeliveryChanged', 'ReleaseRequestStateChanged', 'ReleaseRequestStepChanged', 'ReleaseRequestPhaseEnded',
+    'EntityCommented')
   and (agent_id = @agent_id::uuid or project_agent_subject = sqlc.narg(subject)::text);

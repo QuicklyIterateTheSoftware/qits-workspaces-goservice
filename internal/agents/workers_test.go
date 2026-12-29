@@ -413,7 +413,7 @@ func TestAWorkerHasOneGoalForItsItemsOfEveryProject(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("%q", turns)
 	}
-	if !strings.Contains(turns[0], "only VERIFIED epics and tickets, or none") {
+	if !strings.Contains(turns[0], "only VERIFIED or REFINED epics and tickets, or none") {
 		t.Fatalf("no goal: %q", turns[0])
 	}
 	if got := e.worker(w.ID).OpenItems; len(got) != 3 {
@@ -434,7 +434,7 @@ func TestAWorkerHasOneGoalForItsItemsOfEveryProject(t *testing.T) {
 	e.pass()
 	e.turnOver(w.ID)
 	e.pass()
-	if n := strings.Count(strings.Join(e.daemon.turns(), "\n"), "only VERIFIED epics and tickets"); n != 1 {
+	if n := strings.Count(strings.Join(e.daemon.turns(), "\n"), "only VERIFIED or REFINED epics and tickets"); n != 1 {
 		t.Fatalf("an ending worker got a goal: %q", e.daemon.turns())
 	}
 }

@@ -114,7 +114,7 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// asks it to bring all its items to VERIFIED. It is sent once the agent has been idle for a
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
@@ -208,7 +208,7 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// asks it to bring all its items to VERIFIED. It is sent once the agent has been idle for a
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
@@ -1850,7 +1850,7 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// asks it to bring all its items to VERIFIED. It is sent once the agent has been idle for a
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`

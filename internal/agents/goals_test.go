@@ -212,7 +212,7 @@ func TestTheGoalsText(t *testing.T) {
 			g := newGoalsOf(t, standing, false)
 			g.setAgent(g.id, func(a *store.AgentWorktree) { a.Harness = harness })
 			g.has(item("qits-1", "IMPLEMENTING"), blocked("qits-2", "VERIFYING", "EXPLICIT"))
-			text := g.want(1, "`qits work list --assigned-to-me`, run after your last change and shown here", "only VERIFIED epics and tickets, or none",
+			text := g.want(1, "`qits work list --assigned-to-me`, run after your last change and shown here", "only VERIFIED or REFINED epics and tickets, or none",
 				"Do yourself whatever you can: start it, test it, fix it.", "with a need that says what it waits for", "A timer or any other wait pauses nothing.",
 				"`qits work block --entity ID --reason '...'`, and `qits work unblock --entity ID`", "the one that verifies did not implement the item.",
 				"!qits-1", "!qits-2", "!relaunch")
@@ -239,7 +239,7 @@ func TestWhatBringsAGoal(t *testing.T) {
 		item agents.WorkItem
 		goal bool
 	}{
-		"reported": {item("qits-1", "REPORTED"), true}, "refined": {item("qits-1", "REFINED"), true},
+		"reported": {item("qits-1", "REPORTED"), true}, "refined": {item("qits-1", "REFINED"), false},
 		"ready": {item("qits-1", "READY_FOR_DEV"), true}, "implementing": {item("qits-1", "IMPLEMENTING"), true},
 		"implemented": {item("qits-1", "IMPLEMENTED"), true}, "verifying": {item("qits-1", "VERIFYING"), true},
 		"verified": {item("qits-1", "VERIFIED"), false}, "dropped": {item("qits-1", "DROPPED"), false},
@@ -263,7 +263,7 @@ func TestWhatBringsAGoal(t *testing.T) {
 // Only a wait for a release or a branch's delivery pauses an item; one that names no item pauses them all.
 func TestWhichWaitsPause(t *testing.T) {
 	for event, pauses := range map[string]bool{"BranchDeliveryChanged": true, "ReleaseRequestStateChanged": true, "ReleaseRequestStepChanged": true,
-		"ReleaseRequestPhaseEnded": true, "": false, "EntityTransitioned": false, "EntityCommented": false, "AgentPlaced": false,
+		"ReleaseRequestPhaseEnded": true, "": false, "EntityTransitioned": false, "EntityCommented": true, "AgentPlaced": false,
 		"ReleaseRequestThreadCommented": false} {
 		for _, on := range []string{"qits-1", ""} {
 			for _, bySubject := range []bool{false, true} { // as a standing agent holds its waits, each for an item
