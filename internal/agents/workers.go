@@ -261,7 +261,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
 		StartRefusal: a.StartRefusal, Node: nil, RuntimeStatus: nil, Connected: false, Activity: nil, WaitsForQuota: quotaWaitView(a),
-		InitialMemoryMb: w.InitialMemoryMb}
+		InitialMemoryMb: w.InitialMemoryMb, MemoryMb: nil, MemoryTargetMb: nil, OomKills: nil, LastOomMemoryMb: nil, LastOomAt: nil}
 	if w.EndedAt != nil {
 		return v, nil
 	}
