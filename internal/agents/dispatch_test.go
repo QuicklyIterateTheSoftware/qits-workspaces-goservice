@@ -139,7 +139,7 @@ func TestAStartCarriesTheAgentsOwnCommitIdentityAndItsToken(t *testing.T) {
 		t.Fatalf("start %v", starts[0].body)
 	}
 	if _, ok := starts[0].body["agentConfig"]; ok {
-		t.Fatal("no agentConfig while its properties are blank")
+		t.Fatal("a start names no agentConfig: qits-agent-config is retired (qits-5845)")
 	}
 	if r := e.row(id); r.PendingText != nil || r.CommandID == nil || r.SessionID == nil || *r.SessionID != "session-1" {
 		t.Fatalf("row %+v", r)
@@ -152,22 +152,6 @@ func TestAStartCarriesTheAgentsOwnCommitIdentityAndItsToken(t *testing.T) {
 func fmtEnv(env map[string]any) string {
 	raw, _ := json.Marshal(env)
 	return string(raw)
-}
-
-func TestAStartCarriesTheAgentConfigWhenBothPropertiesAreSet(t *testing.T) {
-	e := newEnv(t, func(c *configAgents) {
-		c.AgentConfigRepositoryID, c.AgentConfigRepositoryPath = "cfg", "/config"
-	})
-	e.placed("w-config", "go")
-	cfg, _ := e.daemon.starts()[0].body["agentConfig"].(map[string]any)
-	if cfg["repositoryId"] != "cfg" || cfg["repositoryPath"] != "/config" {
-		t.Fatalf("agentConfig %v", cfg)
-	}
-	e2 := newEnv(t, func(c *configAgents) { c.AgentConfigRepositoryID = "cfg" })
-	e2.placed("w-config-half", "go")
-	if _, ok := e2.daemon.starts()[0].body["agentConfig"]; ok {
-		t.Fatal("one property alone sends nothing")
-	}
 }
 
 func TestADeliveryReachesARunningAgentAtItsNextTurn(t *testing.T) {

@@ -411,11 +411,6 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		WrapperBranch: deref(fresh.WrapperBranch), Harness: fresh.Harness, Env: s.agentEnv(fresh), Surface: surface,
 		Mode: startMode, SessionID: fresh.SessionID, NewSession: anew, Instruction: instruction, InstructionID: messageID, SessionName: name,
 		EntityFacts: facts, BlockSource: blockSource, Projects: s.projectsToStart(ctx, fresh, w.ID), Project: project}
-	if !isStanding(fresh) && !isProject(fresh) {
-		if id, path := strings.TrimSpace(s.Settings.AgentConfigRepositoryID), strings.TrimSpace(s.Settings.AgentConfigRepositoryPath); id != "" && path != "" {
-			req.AgentConfig = &AgentConfig{RepositoryID: id, RepositoryPath: path}
-		}
-	}
 	isAgy := fresh.Harness == apigen.AgentHarnessAgy.String()
 	req.AgyTermsAccepted = isAgy && s.AgyTermsAccepted != nil && s.AgyTermsAccepted(ctx)
 	answer := s.startOnDaemon(ctx, w.ID, req)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,9 +33,10 @@ const maxRepositoryID = 255
 // Filed is the ticket qits-projects filed.
 type Filed = apigen.CapturedWork
 
-// Filer files a ticket in a project. *WorkFiler is one.
+// Filer files a ticket in a project and uploads its attachments. *WorkFiler is one.
 type Filer interface {
 	File(ctx context.Context, projectID, title, impetus string) (Filed, error)
+	Attach(ctx context.Context, qualifiedID string, attachment Attachment) error
 }
 
 // Ingest is the capture route.
@@ -74,6 +76,7 @@ func CORS(next http.Handler) http.Handler {
 // request is the capture payload. Unknown fields are ignored.
 type request struct {
 	CapturedAt *string `json:"capturedAt"`
+	Note       *string `json:"note"`
 	Identity   *struct {
 		RepositoryID *string `json:"qits.repository.id"`
 		WorkspaceID  *string `json:"qits.workspace.id"`
@@ -88,7 +91,8 @@ type request struct {
 		UserAgent          *string `json:"userAgent"`
 		PrefersColorScheme *string `json:"prefersColorScheme"`
 	} `json:"environment"`
-	DOM *struct {
+	Screenshot *screenshotRequest `json:"screenshot"`
+	DOM        *struct {
 		HTML      *string `json:"html"`
 		Truncated *bool   `json:"truncated"`
 		Bytes     *int64  `json:"bytes"`
@@ -102,6 +106,37 @@ type request struct {
 		Component *string `json:"component"`
 	} `json:"selection"`
 	State json.RawMessage `json:"state"`
+}
+
+// screenshotRequest accepts either an object ({ mimeType, dataBase64, width, height })
+// or a plain data URL / base64 string.
+type screenshotRequest struct {
+	MimeType   *string `json:"mimeType"`
+	DataBase64 *string `json:"dataBase64"`
+	Width      *int64  `json:"width"`
+	Height     *int64  `json:"height"`
+}
+
+func (s *screenshotRequest) UnmarshalJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return err
+		}
+		s.DataBase64 = &str
+		return nil
+	}
+	type alias screenshotRequest
+	var obj alias
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return err
+	}
+	*s = screenshotRequest(obj)
+	return nil
 }
 
 // UnmarshalJSON reads Page's fields by their wire names.
@@ -197,6 +232,11 @@ func (i *Ingest) capture(w http.ResponseWriter, r *http.Request) (Filed, error) 
 	if err != nil {
 		return Filed{}, err
 	}
+	for _, att := range AttachmentsOf(content) {
+		if err := i.Filer.Attach(r.Context(), filed.QualifiedID, att); err != nil {
+			return Filed{}, err
+		}
+	}
 	return filed, nil
 }
 
@@ -232,7 +272,7 @@ func readBounded(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, *
 }
 
 func toContent(req request) (Content, *refusal) {
-	c := Content{CapturedAt: req.CapturedAt, Page: req.Page}
+	c := Content{CapturedAt: req.CapturedAt, Note: req.Note, Page: req.Page}
 	if req.Identity != nil {
 		c.SourceWorkspaceID = req.Identity.WorkspaceID
 	}
@@ -243,12 +283,22 @@ func toContent(req request) (Content, *refusal) {
 		}
 		c.Environment = env
 	}
+	if sc := req.Screenshot; sc != nil && sc.DataBase64 != nil {
+		shot, ref := decodeScreenshot(sc)
+		if ref != nil {
+			return Content{}, ref
+		}
+		c.Screenshot = shot
+	}
 	if d := req.DOM; d != nil && d.HTML != nil {
 		c.DOM = &Fragment{HTML: *d.HTML, ClientTruncated: d.Truncated != nil && *d.Truncated, Bytes: sizeOf(d.Bytes, *d.HTML)}
 	}
-	if s := req.Selection; s != nil && s.HTML != nil {
-		c.Selection = &Selection{Fragment: Fragment{HTML: *s.HTML, ClientTruncated: s.Truncated != nil && *s.Truncated,
-			Bytes: sizeOf(s.Bytes, *s.HTML)}, Selector: s.Selector, Tag: s.Tag, Component: s.Component}
+	if s := req.Selection; s != nil && (s.HTML != nil || s.Selector != nil || s.Tag != nil || s.Component != nil) {
+		var frag Fragment
+		if s.HTML != nil {
+			frag = Fragment{HTML: *s.HTML, ClientTruncated: s.Truncated != nil && *s.Truncated, Bytes: sizeOf(s.Bytes, *s.HTML)}
+		}
+		c.Selection = &Selection{Fragment: frag, Selector: s.Selector, Tag: s.Tag, Component: s.Component}
 	}
 	if len(req.State) > 0 && string(bytes.TrimSpace(req.State)) != "null" {
 		state, err := PrettyJSON(req.State)
@@ -258,6 +308,50 @@ func toContent(req request) (Content, *refusal) {
 		c.StateJSON = &state
 	}
 	return c, nil
+}
+
+func decodeScreenshot(sc *screenshotRequest) (*Screenshot, *refusal) {
+	raw := strings.TrimSpace(*sc.DataBase64)
+	if raw == "" {
+		return nil, nil
+	}
+	mime := ""
+	if sc.MimeType != nil {
+		mime = strings.TrimSpace(*sc.MimeType)
+	}
+	if strings.HasPrefix(raw, "data:") {
+		header, payload, ok := strings.Cut(raw[len("data:"):], ",")
+		if !ok || !strings.HasSuffix(strings.ToLower(header), ";base64") {
+			return nil, &refusal{http.StatusBadRequest, "Malformed capture screenshot"}
+		}
+		if mime == "" {
+			mime = strings.TrimSpace(header[:len(header)-len(";base64")])
+		}
+		raw = strings.TrimSpace(payload)
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, raw)
+	data, err := base64.StdEncoding.DecodeString(clean)
+	if err != nil {
+		data, err = base64.RawStdEncoding.DecodeString(clean)
+		if err != nil {
+			return nil, &refusal{http.StatusBadRequest, "Malformed capture screenshot"}
+		}
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	if mime == "" {
+		mime = "image/png"
+	}
+	return &Screenshot{MimeType: mime, Data: data, Width: sc.Width, Height: sc.Height}, nil
 }
 
 // sizeOf is the client's measure, else the string's length in UTF-16 units
@@ -277,22 +371,57 @@ func sizeOf(bytes *int64, html string) int64 {
 	return n
 }
 
-// TitleOf is the ticket's title: the page's title, route or path, at most
-// 200 characters.
+// TitleOf is the ticket's title, at most 200 characters: the first non-empty
+// line of the user's note when present, else the route/path and picked
+// component/tag, falling back to page title or "a page".
 func TitleOf(c Content) string {
-	where := ""
+	if c.Note != nil {
+		for _, line := range strings.Split(*c.Note, "\n") {
+			if t := strings.TrimSpace(line); t != "" {
+				return capTitle(t)
+			}
+		}
+	}
+	route := ""
 	if p := c.Page; p != nil {
-		for _, v := range []*string{p.Title, p.RoutePattern, p.AppPath} {
+		for _, v := range []*string{p.RoutePattern, p.AppPath} {
 			if v != nil && strings.TrimSpace(*v) != "" {
-				where = strings.TrimSpace(*v)
+				route = strings.TrimSpace(*v)
 				break
 			}
 		}
 	}
-	if where == "" {
+	picked := ""
+	if s := c.Selection; s != nil {
+		for _, v := range []*string{s.Component, s.Tag} {
+			if v != nil && strings.TrimSpace(*v) != "" {
+				picked = strings.TrimSpace(*v)
+				break
+			}
+		}
+	}
+	where := ""
+	switch {
+	case route != "" && picked != "":
+		where = route + " (" + picked + ")"
+	case route != "":
+		where = route
+	case picked != "":
+		where = picked
+	case c.Page != nil && c.Page.Title != nil && strings.TrimSpace(*c.Page.Title) != "":
+		where = strings.TrimSpace(*c.Page.Title)
+	default:
 		where = "a page"
 	}
-	title := []rune("Captured: " + where)
+	return capTitle(where)
+}
+
+func capTitle(where string) string {
+	prefix := "Captured: "
+	if strings.HasPrefix(where, prefix) {
+		prefix = ""
+	}
+	title := []rune(prefix + where)
 	if len(title) > 200 {
 		title = title[:200]
 	}

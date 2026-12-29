@@ -19,11 +19,13 @@ func fullContent() Content {
 	return Content{
 		CapturedAt:        s("2026-07-14T11:59:58Z"),
 		SourceWorkspaceID: s("main"),
+		Note:              s("Save button overlaps the footer\nHappens at 1440px width."),
 		Page: &Page{URL: s("http://app.example/greeting/anna"), AppPath: s("greeting/anna"),
-			RoutePattern: s("greeting/:name"), Title: s("Greeting")},
+			RoutePattern: s("greeting/:name"), Title: s("The qits platform")},
 		Environment: &Environment{ViewportWidth: n(1440), ViewportHeight: n(900), DevicePixelRatio: f(2.0),
 			UserAgent: s("Mozilla/5.0"), PrefersColorScheme: s("dark")},
-		DOM: &Fragment{HTML: "<html><body>hello</body></html>", Bytes: 31},
+		Screenshot: &Screenshot{MimeType: "image/png", Data: []byte("\x89PNG\r\n\x1a\nfake"), Width: n(1440), Height: n(900)},
+		DOM:        &Fragment{HTML: "<html><body>hello</body></html>", Bytes: 31},
 		Selection: &Selection{Fragment: Fragment{HTML: "<app-greeting><button>Go</button></app-greeting>", Bytes: 48},
 			Selector: s("#go"), Tag: s("button"), Component: s("app-greeting")},
 		StateJSON: s("{\n  \"cart\" : { }\n}"),
@@ -48,34 +50,83 @@ func lacks(t *testing.T, goal string, want ...string) {
 	}
 }
 
-func TestRendersFullTemplate(t *testing.T) {
+func TestRendersShortImpetusWithoutFrozenHTML(t *testing.T) {
 	goal := Renderer{}.Render(fullContent(), received)
 	if !strings.HasPrefix(goal, "# Captured from the running app — 2026-07-14 12:00 UTC\n") {
 		t.Fatalf("header: %s", goal)
 	}
-	contains(t, goal, "**Where**: `greeting/anna` (route `greeting/:name`)", "http://app.example/greeting/anna",
-		"**Source workspace**: `main`", "**Viewport**: 1440×900 @2x, dark", "**Captured**: 2026-07-14T11:59:58Z",
-		"## App state at capture", "```json\n{\n  \"cart\" : { }\n}\n```", "## Selected component (style-frozen)",
-		"**Picked**: `button` in `app-greeting` — `#go`", "<app-greeting><button>Go</button></app-greeting>",
-		"## Rendered DOM (style-frozen)", "<details><summary>", "<html><body>hello</body></html>", "</details>")
-	if strings.Index(goal, "## Selected component") > strings.Index(goal, "## Rendered DOM (style-frozen)") {
-		t.Fatal("the selected component renders after the DOM")
-	}
-	lacks(t, goal, "truncated at")
-	// The provenance line, whole.
-	contains(t, goal, "**Where**: `greeting/anna` (route `greeting/:name`) — http://app.example/greeting/anna\n"+
-		"**Source workspace**: `main` · **Viewport**: 1440×900 @2x, dark · **Captured**: 2026-07-14T11:59:58Z\n")
+	contains(t, goal,
+		"## Note\n\nSave button overlaps the footer\nHappens at 1440px width.",
+		"**Where**: `greeting/anna` (route `greeting/:name`) — http://app.example/greeting/anna",
+		"**Picked**: `button` in `app-greeting` — `#go`",
+		"**Source workspace**: `main` · **Viewport**: 1440×900 @2x, dark · **Captured**: 2026-07-14T11:59:58Z",
+		"## Attachments",
+		"- `screenshot.png` (`image/png`, 12 B, 1440×900)",
+		"- `capture.html` (`text/html`,",
+		"## App state at capture", "```json\n{\n  \"cart\" : { }\n}\n```")
+	lacks(t, goal, "<html><body>hello</body></html>", "<app-greeting>", "<details>")
 }
 
-func TestOmitsSelectionSectionWhenAbsent(t *testing.T) {
+func TestImpetusStaysShortEvenWithHugeFrozenDOM(t *testing.T) {
+	hugeDOM := "<html><body>" + strings.Repeat("<div>content</div>", 10_000) + "</body></html>"
+	goal := Renderer{}.Render(Content{
+		Page: &Page{URL: s("http://app.example/work/qits-1"), AppPath: s("work/qits-1"), RoutePattern: s("work/:id")},
+		DOM:  &Fragment{HTML: hugeDOM, Bytes: int64(len(hugeDOM)), ClientTruncated: true},
+	}, received)
+	if len(goal) > 2048 {
+		t.Fatalf("impetus too large: %d bytes", len(goal))
+	}
+	contains(t, goal, "`capture.html`", "truncated client-side")
+	lacks(t, goal, "<div>content</div>")
+}
+
+func TestLargeStateIsAttachedInsteadOfInlined(t *testing.T) {
+	bigState := `{"blob":"` + strings.Repeat("a", StateInlineMaxBytes+100) + `"}`
+	c := Content{
+		DOM:       &Fragment{HTML: "<html/>", Bytes: 7},
+		StateJSON: &bigState,
+	}
+	goal := Renderer{}.Render(c, received)
+	lacks(t, goal, "## App state at capture", strings.Repeat("a", 50))
+	contains(t, goal, "`state.json` (`application/json`")
+
+	atts := AttachmentsOf(c)
+	if len(atts) != 2 || atts[0].Filename != "capture.html" || atts[1].Filename != "state.json" {
+		t.Fatalf("attachments: %+v", atts)
+	}
+	if string(atts[1].Data) != bigState {
+		t.Fatalf("state.json content mismatch")
+	}
+}
+
+func TestAttachmentsOfHandlesPickedFirstAndLegacyHTML(t *testing.T) {
+	pickedFirst := `<html data-qits-picked="true"><body>picked first</body></html>`
+	atts := AttachmentsOf(Content{
+		DOM:       &Fragment{HTML: pickedFirst, Bytes: int64(len(pickedFirst))},
+		Selection: &Selection{Fragment: Fragment{HTML: "<button>x</button>", Bytes: 18}},
+	})
+	if len(atts) != 1 || atts[0].Filename != "capture.html" || string(atts[0].Data) != pickedFirst {
+		t.Fatalf("picked-first html should not duplicate selection: %+v", atts)
+	}
+
+	legacy := AttachmentsOf(Content{
+		DOM:       &Fragment{HTML: "<html><body>page</body></html>", Bytes: 30},
+		Selection: &Selection{Fragment: Fragment{HTML: "<app-x/>", Bytes: 8}},
+	})
+	if len(legacy) != 1 || !strings.HasPrefix(string(legacy[0].Data), "<!-- Selected component -->\n<app-x/>") {
+		t.Fatalf("legacy html should place selection first: %q", string(legacy[0].Data))
+	}
+}
+
+func TestOmitsSelectionWhenAbsent(t *testing.T) {
 	goal := Renderer{}.Render(Content{DOM: &Fragment{HTML: "<html/>", Bytes: 7}}, received)
-	lacks(t, goal, "## Selected component")
+	lacks(t, goal, "**Picked**:")
 }
 
 func TestSelectionProvenanceOmitsComponentWhenNoAppAncestor(t *testing.T) {
 	goal := Renderer{}.Render(Content{Selection: &Selection{Fragment: Fragment{HTML: "<p>x</p>", Bytes: 8},
 		Selector: s("#p"), Tag: s("p")}}, received)
-	contains(t, goal, "## Selected component (style-frozen)", "**Picked**: `p` — `#p`")
+	contains(t, goal, "**Picked**: `p` — `#p`")
 	lacks(t, goal, " in `")
 }
 
@@ -88,18 +139,7 @@ func TestOmitsStateSectionWhenAbsent(t *testing.T) {
 func TestToleratesFullySparsePayload(t *testing.T) {
 	goal := Renderer{}.Render(Content{}, received)
 	contains(t, goal, "# Captured from the running app — 2026-07-14 12:00 UTC", "*No DOM captured.*")
-	lacks(t, goal, "**Where**")
-}
-
-func TestTruncatesDomAtByteCapWithMarker(t *testing.T) {
-	dom := "<html>" + strings.Repeat("x", 500) + "</html>"
-	goal := Renderer{DOMMaxBytes: 64}.Render(Content{DOM: &Fragment{HTML: dom, Bytes: int64(len(dom))}}, received)
-	contains(t, goal, "truncated at 0 kB",
-		"*Truncated at 64 bytes (DOM was 513 bytes; config `qits.capture.goal-dom-max-bytes`).*", "</details>")
-	bodies := fencedBodies(t, goal)
-	if len(bodies) == 0 || len(bodies[0]) > 64 {
-		t.Fatalf("bodies %q", bodies)
-	}
+	lacks(t, goal, "**Where**", "## Attachments")
 }
 
 func TestTruncationNeverSplitsMultiByteCharacters(t *testing.T) {
@@ -116,23 +156,11 @@ func TestTruncationNeverSplitsMultiByteCharacters(t *testing.T) {
 }
 
 func TestFencesOutgrowBacktickRunsInBody(t *testing.T) {
-	dom := "<code>``` ````` `</code>"
-	goal := Renderer{}.Render(Content{DOM: &Fragment{HTML: dom, Bytes: int64(len(dom))},
+	goal := Renderer{}.Render(Content{DOM: &Fragment{HTML: "<html/>", Bytes: 7},
 		StateJSON: s("{\"snippet\": \"````\"}")}, received)
 	bodies := fencedBodies(t, goal)
-	if len(bodies) != 2 {
-		t.Fatalf("state and DOM blocks must both survive as single fences: %q", bodies)
-	}
-	if !strings.Contains(bodies[0]+bodies[1], dom) {
-		t.Fatalf("the DOM is not in a block: %q", bodies)
-	}
-}
-
-func TestTruncationInsideBacktickRunKeepsFencesBalanced(t *testing.T) {
-	dom := strings.Repeat("x", 60) + strings.Repeat("`", 20)
-	goal := Renderer{DOMMaxBytes: 70}.Render(Content{DOM: &Fragment{HTML: dom, Bytes: int64(len(dom))}}, received)
-	if bodies := fencedBodies(t, goal); len(bodies) != 1 {
-		t.Fatalf("%q", bodies)
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "````") {
+		t.Fatalf("state block must survive as a single fence: %q", bodies)
 	}
 }
 
@@ -197,18 +225,31 @@ func TestPrettyJSONIsJacksonsDefaultPrettyPrinter(t *testing.T) {
 	}
 }
 
-func TestTheTitleNamesThePage(t *testing.T) {
+func TestTheTitleNamesTheCapture(t *testing.T) {
 	for _, c := range []struct {
-		page *Page
-		want string
+		content Content
+		want    string
 	}{
-		{&Page{Title: s("Greeting"), RoutePattern: s("greeting/:name")}, "Captured: Greeting"},
-		{&Page{Title: s("  "), RoutePattern: s("greeting/:name")}, "Captured: greeting/:name"},
-		{&Page{AppPath: s("greeting/anna")}, "Captured: greeting/anna"},
-		{nil, "Captured: a page"},
-		{&Page{Title: s(strings.Repeat("é", 300))}, "Captured: " + strings.Repeat("é", 190)},
+		{Content{Note: s("  \nButton clips on mobile\nMore context"), Page: &Page{Title: s("The qits platform"), RoutePattern: s("work/:id")}},
+			"Captured: Button clips on mobile"},
+		{Content{Page: &Page{Title: s("The qits platform"), RoutePattern: s("work/:id"), AppPath: s("work/qits-1")},
+			Selection: &Selection{Component: s("app-work-detail"), Tag: s("button")}},
+			"Captured: work/:id (app-work-detail)"},
+		{Content{Page: &Page{Title: s("The qits platform"), AppPath: s("greeting/anna")},
+			Selection: &Selection{Tag: s("button")}},
+			"Captured: greeting/anna (button)"},
+		{Content{Page: &Page{Title: s("The qits platform"), RoutePattern: s("greeting/:name")}},
+			"Captured: greeting/:name"},
+		{Content{Page: &Page{AppPath: s("greeting/anna")}},
+			"Captured: greeting/anna"},
+		{Content{Page: &Page{Title: s("Greeting")}},
+			"Captured: Greeting"},
+		{Content{},
+			"Captured: a page"},
+		{Content{Note: s(strings.Repeat("é", 300))},
+			"Captured: " + strings.Repeat("é", 190)},
 	} {
-		if got := TitleOf(Content{Page: c.page}); got != c.want {
+		if got := TitleOf(c.content); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
 		}
 	}
