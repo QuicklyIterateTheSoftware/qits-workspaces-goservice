@@ -257,7 +257,7 @@ func (t *Tunnels) StreamHandler(validate func(http.Handler) http.Handler) http.H
 		}
 		p := t.claim(nonce)
 		if p == nil {
-			refusal.Refuse(r, t.log, "the daemon tunnel: an unknown or used nonce")
+			refusal.RefuseInfo(r, t.log, "the daemon tunnel: an unknown or used nonce")
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

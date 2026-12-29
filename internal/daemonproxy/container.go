@@ -41,7 +41,7 @@ func (p *Proxies) Container() http.Handler {
 			return
 		}
 		if memoryFiles(r.URL.Path) {
-			p.refuse(w, r, http.StatusForbidden, msgMemoryFiles, claims, "workspace", id)
+			p.refuseInfo(w, r, http.StatusForbidden, msgMemoryFiles, claims, "workspace", id)
 			return
 		}
 		row, err := p.queries.FindActiveWorkspace(r.Context(), id)

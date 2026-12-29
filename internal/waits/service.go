@@ -135,6 +135,9 @@ type Service struct {
 	Log         *slog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// TransientGrace is how long periodic sweep/read failures log at INFO
+	// before escalating once to an actionable WARN (qits-5517): 90s when 0.
+	TransientGrace time.Duration
 
 	q *store.Queries
 	// workIDs are what the qualified ids of the events stand for.
@@ -149,6 +152,7 @@ type Service struct {
 	announcing map[uuid.UUID]bool
 	projects   map[string]string
 	repoNames  map[string]heldName
+	transient  transientTracker
 
 	locks [lookupLocks]sync.Mutex
 }
@@ -1156,10 +1160,14 @@ func (s *Service) Sweep(ctx context.Context) {
 		return nil
 	})
 	if err != nil {
-		s.log().Warn("the declared-wait sweep failed; the next pass tries again", "error", err)
+		s.logTransient(ctx, transientSweep,
+			"the declared-wait sweep failed; the next pass tries again",
+			"the declared-wait sweep has been failing; check the workspaces database",
+			"error", err)
 		s.announceUnannounced(ctx)
 		return
 	}
+	s.transient.ok(transientSweep)
 	s.hint(c.closedFor)
 	s.announceAll(ctx, c.announced)
 	for _, w := range c.deskClosed {
@@ -1234,9 +1242,13 @@ func (s *Service) announceUnannounced(ctx context.Context) {
 	}
 	rows, err := s.q.ListUnannouncedWaits(ctx)
 	if err != nil {
-		s.log().Warn("the unannounced wait closes could not be read", "error", err)
+		s.logTransient(ctx, transientUnannounced,
+			"the unannounced wait closes could not be read",
+			"the unannounced wait closes have not been readable from PostgreSQL; check the workspaces database",
+			"error", err)
 		return
 	}
+	s.transient.ok(transientUnannounced)
 	for _, w := range rows {
 		s.announceWait(ctx, w)
 	}
@@ -1953,9 +1965,13 @@ func (s *Service) resolveUnresolved(ctx context.Context) int {
 	rows, err := s.q.ListOpenDueWaits(ctx, store.ListOpenDueWaitsParams{ResolvedBefore: now.Add(-RecheckEvery),
 		MaxRows: 10 * maxResolvedPerPass})
 	if err != nil {
-		s.log().Warn("the waits due a lookup could not be read", "error", err)
+		s.logTransient(ctx, transientDueLookups,
+			"the waits due a lookup could not be read",
+			"the waits due a lookup have not been readable from PostgreSQL; check the workspaces database",
+			"error", err)
 		return 0
 	}
+	s.transient.ok(transientDueLookups)
 	type due struct {
 		id    uuid.UUID
 		asked time.Time

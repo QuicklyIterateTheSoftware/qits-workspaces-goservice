@@ -65,8 +65,9 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	if !s.isStarted(a.ID) {
-		if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String() {
-			return // the daemon would refuse it; RUNNING brings the next pass (qits-5438)
+		if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String() ||
+			w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String() {
+			return // the daemon would refuse it; RUNNING brings the next pass (qits-5438, qits-5517)
 		}
 		if s.pausesAfterCrash(a.ID) {
 			return
@@ -590,7 +591,7 @@ func (s *Service) recordRefusal(ctx context.Context, rowID int64, a store.AgentW
 	if seen && last == said {
 		return
 	}
-	s.log().Warn("a workspace refused to start an agent", "workspace", rowID, "agent", a.ID, "detail", said)
+	s.log().Info("a workspace refused to start an agent", "workspace", rowID, "agent", a.ID, "detail", said)
 	s.warn("refusal", s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)
 		if err != nil || !found || sameString(row.StartRefusal, &said) {
