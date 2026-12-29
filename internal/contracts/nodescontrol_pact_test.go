@@ -256,7 +256,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
-		closed(put(maintained, "(its node is in maintenance)", "container", workspaceRequest("laptop"), nodescontrol.CodeNoSpace)),
+		closed(put(maintained, "(its node is in maintenance)", "other", workspaceRequest("laptop"), nodescontrol.CodeNoSpace)),
 		put(tooLarge, "(its node has too many large requests)", "other", workspaceRequest(""), nodescontrol.CodeTooLarge),
 		allotments(start, "(what the workspaces may use there)"),
 		allotments(capacity, "(what the workspaces may use there, for the capacity)"),

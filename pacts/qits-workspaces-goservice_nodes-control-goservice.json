@@ -684,6 +684,179 @@
           }
         }
       },
+      "description": "Lifecycle.ReconcileContainers: getContainer (stopped by the maintenance of its node)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node in maintenance, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "other": "00000000-0000-4000-8000-000000000002",
+            "schedule": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "exitCode": null,
+            "generation": 1,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "node": {
+              "target": "laptop"
+            },
+            "outOfMemory": false,
+            "problem": null,
+            "requestedAt": "2026-01-01T00:00:00Z",
+            "state": "stopping",
+            "stateSince": "2026-01-01T00:00:00Z",
+            "stoppedByMaintenance": true,
+            "wanted": "stopped"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.node.target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.outOfMemory": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.requestedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.stateSince": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "getContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "Lifecycle.ReconcileContainers"
+          }
+        }
+      },
       "description": "Lifecycle.ReconcileContainers: getContainer (stopped)",
       "pending": false,
       "providerStates": [
@@ -1463,6 +1636,161 @@
         },
         "matchingRules": {
           "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "startContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "Lifecycle.ReconcileContainers"
+          }
+        }
+      },
+      "description": "Lifecycle.ReconcileContainers: startContainer (gone: its node is in maintenance)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node in maintenance, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "other": "00000000-0000-4000-8000-000000000002",
+            "schedule": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}/start",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001/start"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "no-space",
+            "maintenance": [
+              {
+                "node": {
+                  "target": "laptop"
+                },
+                "reason": "kernel upgrade",
+                "until": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "message": "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 0 MiB. The node laptop is in maintenance until 12:00Z (kernel upgrade)"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.maintenance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.maintenance[*].node.target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.maintenance[*].reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.maintenance[*].until": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
             "$.message": {
               "combine": "AND",
               "matchers": [
@@ -3576,6 +3904,7 @@
                 "docker": false
               },
               "id": "00000000-0000-4000-8000-000000000001",
+              "maintenance": null,
               "target": "laptop"
             },
             {
@@ -3583,16 +3912,18 @@
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000002",
+              "maintenance": null,
+              "target": "platform"
             },
             {
               "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000003",
+              "maintenance": null,
+              "target": "spare"
             }
           ],
           "contentType": "application/json",
@@ -3605,70 +3936,100 @@
         },
         "matchingRules": {
           "body": {
-            "$": {
+            "$[0].allotmentsApply": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type",
-                  "max": 3,
-                  "min": 3
-                }
-              ]
-            },
-            "$[*].allotmentsApply": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].capabilities.docker": {
+            "$[0].capabilities.docker": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].id": {
+            "$[0].id": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
-            "$[*].target": {
+            "$[0].target": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[1].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[1].target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[2].target": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
                 }
@@ -4801,6 +5162,231 @@
         },
         "matchingRules": {
           "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
+      "description": "ensureWorkspaceContainer: putContainer (its node is in maintenance)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node in maintenance, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "other": "00000000-0000-4000-8000-000000000002",
+            "schedule": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "consumer": "qits-workspaces",
+            "environment": {
+              "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
+              "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
+            },
+            "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
+            "init": true,
+            "memoryMb": 2048,
+            "node": "laptop",
+            "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "restart": {
+              "policy": "no"
+            },
+            "secrets": {
+              "QITS_TOKEN": "qits_tok_contract"
+            },
+            "sharedMemoryMb": 1024,
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-dot-claude-00000000",
+                "path": "/claude-home"
+              },
+              {
+                "name": "qits-system-runner-m2-00000000",
+                "path": "/caches/m2"
+              },
+              {
+                "name": "qits-system-runner-pnpm-00000000",
+                "path": "/caches/pnpm"
+              },
+              {
+                "name": "qits-system-runner-node-git-00000000",
+                "path": "/run/qits-node",
+                "readOnly": true
+              },
+              {
+                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
+                "path": "/claude-home/.claude/projects",
+                "subpath": ".claude/projects"
+              }
+            ],
+            "user": "1000",
+            "volumes": [
+              {
+                "name": "workspace",
+                "path": "/workspace"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${other}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "no-space",
+            "freeMemoryNeededMb": 2048,
+            "maintenance": [
+              {
+                "node": {
+                  "target": "laptop"
+                },
+                "reason": "kernel upgrade",
+                "until": "2026-01-01T00:00:00Z"
+              }
+            ],
+            "message": "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 0 MiB. The node laptop is in maintenance until 12:00Z (kernel upgrade)"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.freeMemoryNeededMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.maintenance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 1,
+                  "min": 1
+                }
+              ]
+            },
+            "$.maintenance[*].node.target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.maintenance[*].reason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.maintenance[*].until": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
             "$.message": {
               "combine": "AND",
               "matchers": [
@@ -6284,6 +6870,7 @@
                 "docker": false
               },
               "id": "00000000-0000-4000-8000-000000000001",
+              "maintenance": null,
               "target": "laptop"
             },
             {
@@ -6291,16 +6878,18 @@
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000002",
+              "maintenance": null,
+              "target": "platform"
             },
             {
               "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000003",
+              "maintenance": null,
+              "target": "spare"
             }
           ],
           "contentType": "application/json",
@@ -6313,70 +6902,100 @@
         },
         "matchingRules": {
           "body": {
-            "$": {
+            "$[0].allotmentsApply": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type",
-                  "max": 3,
-                  "min": 3
-                }
-              ]
-            },
-            "$[*].allotmentsApply": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].capabilities.docker": {
+            "$[0].capabilities.docker": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].id": {
+            "$[0].id": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
-            "$[*].target": {
+            "$[0].target": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[1].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[1].target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[2].target": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
                 }
@@ -6547,6 +7166,7 @@
                 "docker": false
               },
               "id": "00000000-0000-4000-8000-000000000001",
+              "maintenance": null,
               "target": "laptop"
             },
             {
@@ -6554,16 +7174,18 @@
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000002",
+              "maintenance": null,
+              "target": "platform"
             },
             {
               "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
-              "id": "00000000-0000-4000-8000-000000000001",
-              "target": "laptop"
+              "id": "00000000-0000-4000-8000-000000000003",
+              "maintenance": null,
+              "target": "spare"
             }
           ],
           "contentType": "application/json",
@@ -6576,70 +7198,100 @@
         },
         "matchingRules": {
           "body": {
-            "$": {
+            "$[0].allotmentsApply": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type",
-                  "max": 3,
-                  "min": 3
-                }
-              ]
-            },
-            "$[*].allotmentsApply": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].capabilities.docker": {
+            "$[0].capabilities.docker": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "type"
-                },
-                {
-                  "match": "type"
-                },
                 {
                   "match": "type"
                 }
               ]
             },
-            "$[*].id": {
+            "$[0].id": {
               "combine": "AND",
               "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                },
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
-            "$[*].target": {
+            "$[0].target": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
-                },
+                }
+              ]
+            },
+            "$[1].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[1].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[1].target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].capabilities.docker": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[2].id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[2].target": {
+              "combine": "AND",
+              "matchers": [
                 {
                   "match": "type"
                 }
