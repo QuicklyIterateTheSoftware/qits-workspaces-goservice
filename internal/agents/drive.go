@@ -361,8 +361,13 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 			instruction = &prompt
 		}
 	}
-	if withTurn && instruction == nil && agyWithoutPerson(fresh) && nonBlank(fresh.SessionID) != nil {
-		instruction = ptr(AgyResumeText) // a harness that runs already does not get it
+	if withTurn && agyWithoutPerson(fresh) { // a harness that runs already gets neither
+		switch resumes := nonBlank(fresh.SessionID) != nil; {
+		case resumes && instruction == nil:
+			instruction = ptr(AgyResumeText)
+		case !resumes && isProject(fresh):
+			instruction = ptr(agyFirstTurn(fresh)) // a text that waits stays pending and is said next
+		}
 	}
 	workID, entityID := fresh.Item(), fresh.EntityID
 	if isAdhoc(fresh) {

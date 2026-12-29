@@ -370,6 +370,74 @@ func TestTheEndOfASession(t *testing.T) {
 	}
 }
 
+// The next harness and a forced end (V0055): a request is done once, also of an agent without a session.
+func TestAForcedEndIsAskedAndDoneOnce(t *testing.T) {
+	ctx, q := context.Background(), store.New(testkit.Database(t))
+	a, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "r1", ProjectSlug: ptr("qits"), AgentName: ptr("desk"),
+		Surface: ptr("project.work"), TokenKind: ptr("desk-session"), TokenContext: ptr("p1"), Harness: "CLAUDE", RunState: apigen.AgentRunStateQueued.String(), CreatedAt: at(1)})
+	must(t, "insert", err)
+	ask := func(p store.AskEndSessionParams, want int64) store.AgentWorktree {
+		t.Helper()
+		p.ID = a.ID
+		if n, err := q.AskEndSession(ctx, p); err != nil || n != want {
+			t.Fatalf("%+v: %d %v", p, n, err)
+		}
+		now, err := q.GetAgent(ctx, a.ID)
+		must(t, "read", err)
+		return now
+	}
+	end := func(session string) store.AgentWorktree {
+		t.Helper()
+		if n, err := q.EndSession(ctx, store.EndSessionParams{ID: a.ID, SessionID: session}); err != nil || n != 1 {
+			t.Fatalf("end: %d %v", n, err)
+		}
+		now, err := q.GetAgent(ctx, a.ID)
+		must(t, "read", err)
+		return now
+	}
+	agy := ptr("AGY")
+	if now := ask(store.AskEndSessionParams{NextHarness: agy}, 1); now.Harness != "CLAUDE" || *now.NextHarness != "AGY" || now.EndSessionAskedAt != nil {
+		t.Fatalf("the choice alone: %+v", now)
+	}
+	ask(store.AskEndSessionParams{NextHarness: agy}, 0)
+	ask(store.AskEndSessionParams{NextHarness: agy, SessionID: ptr("s0"), AskedAt: ptr(at(5))}, 0) // not forced, and it has no session
+	if now := ask(store.AskEndSessionParams{NextHarness: agy, AskedAt: ptr(at(5)), Force: true}, 1); now.EndSessionID != nil || !now.EndSessionAskedAt.Equal(at(5)) || !now.EndSessionForce {
+		t.Fatalf("forced without a session: %+v", now)
+	}
+	if now := end(""); now.Harness != "AGY" || *now.EndedSessionID != "none" || !now.EndedSessionAskedAt.Equal(at(5)) || now.EndSessionAskedAt != nil || !now.EndSessionForce {
+		t.Fatalf("ended without a session: %+v", now)
+	}
+	ask(store.AskEndSessionParams{NextHarness: agy, AskedAt: ptr(at(5)), Force: true}, 0) // done
+	if now := ask(store.AskEndSessionParams{NextHarness: agy, AskedAt: ptr(at(6)), Force: true}, 1); !now.EndSessionAskedAt.Equal(at(6)) {
+		t.Fatalf("a later one: %+v", now)
+	}
+	if n, err := q.WithdrawEndSession(ctx, store.WithdrawEndSessionParams{ID: a.ID, AskedAt: at(5)}); err != nil || n != 0 {
+		t.Fatalf("an older request withdrew a newer one: %d %v", n, err)
+	}
+	if now := ask(store.AskEndSessionParams{}, 1); now.EndSessionAskedAt != nil || now.EndSessionForce || now.NextHarness != nil {
+		t.Fatalf("withdrawn: %+v", now)
+	}
+
+	row, err := q.LockAgent(ctx, a.ID)
+	must(t, "lock", err)
+	row.SessionID = ptr("s1")
+	save(t, q, row)
+	must(t, "limit", q.SetAgentUsageLimit(ctx, store.SetAgentUsageLimitParams{ID: a.ID, Since: at(7), Command: ptr("c")}))
+	ask(store.AskEndSessionParams{SessionID: ptr("s0"), AskedAt: ptr(at(8)), Force: true}, 0) // another one's
+	if now := ask(store.AskEndSessionParams{AskedAt: ptr(at(8)), Force: true}, 1); *now.EndSessionID != "s1" {
+		t.Fatalf("forced, naming none: %+v", now)
+	}
+	if now := ask(store.AskEndSessionParams{SessionID: ptr("s1"), AskedAt: ptr(at(9))}, 1); now.EndSessionForce {
+		t.Fatalf("at rest after all: %+v", now)
+	}
+	if now := end("s1"); now.Harness != "AGY" || *now.EndedSessionID != "s1" || now.UsageLimitSince != nil || now.UsageLimitCommand != nil || !now.UsageLimitOver.Equal(at(7)) {
+		t.Fatalf("ended: %+v", now)
+	}
+	if h, err := q.FindSessionHarness(ctx, "s1"); err == nil {
+		t.Fatalf("no row has the session, but it ran on %s", h)
+	}
+}
+
 // A noted token renewal (V0054) keeps its first request, and is over with the token it was for.
 func TestATokenRenewalIsNoted(t *testing.T) {
 	ctx, q := context.Background(), store.New(testkit.Database(t))

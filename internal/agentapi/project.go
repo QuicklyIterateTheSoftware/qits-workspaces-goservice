@@ -37,11 +37,16 @@ func (a API) putProjectAgents(ctx context.Context, call apigen.PutProjectAgentsC
 		var end *agents.EndSession
 		if w.EndSession != nil {
 			at, _ := calls.Member[time.Time](bodies, w.EndSession.AskedAt, "EndSession", "agents.endSession.askedAt")
-			end = &agents.EndSession{SessionID: w.EndSession.SessionID, AskedAt: enum.Or(at)}
+			end = &agents.EndSession{SessionID: w.EndSession.SessionID, AskedAt: enum.Or(at), Force: enum.Or(w.EndSession.Force)}
+		}
+		harness, err := calls.Member[string](bodies, w.Harness, "ProjectAgent", "agents.harness")
+		if err != nil {
+			wrong := string(w.Harness) // which is not the same as left out
+			harness = &wrong
 		}
 		want.Agents = append(want.Agents, agents.ProjectAgent{Name: w.Name, Surface: w.Surface, Description: w.Description, State: enum.Or(state),
 			Token:     agents.ProjectAgentToken{Kind: enum.Or(kind), Context: w.Token.Context, Entity: w.Token.Entity},
-			SessionID: w.SessionID, EndSession: end})
+			SessionID: w.SessionID, Harness: enum.Or(harness), EndSession: end})
 	}
 	out, err := a.Service.WantProjectAgents(ctx, call.ProjectID(), want)
 	return apigen.PutProjectAgents200(out), err

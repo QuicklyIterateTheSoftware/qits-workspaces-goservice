@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -49,6 +50,8 @@ type ProjectAgent struct {
 	// SessionID is the session a new agent resumes. An agent that is known
 	// keeps its own, and an ended one is never resumed.
 	SessionID string
+	// Harness is what its next new conversation runs on, and a new agent (qits-5859); "" keeps the one it has.
+	Harness string
 	// EndSession asks for a new, empty conversation; nil withdraws that (new_session.go).
 	EndSession *EndSession
 }
@@ -95,8 +98,10 @@ func (a ProjectAgent) check() error {
 		return badRequest("The agent " + a.Name + " needs a token context")
 	case (a.Token.Kind == kindRefinement) != (a.Token.Entity != ""):
 		return badRequest("A token entity is a refinement session's work item: it names one, and no other agent does")
-	case a.EndSession != nil && (strings.TrimSpace(a.EndSession.SessionID) == "" || a.EndSession.AskedAt.IsZero()):
-		return badRequest("The agent " + a.Name + " needs a sessionId and an askedAt to end a session")
+	case a.Harness != "" && a.Harness != apigen.AgentHarnessClaude.String() && a.Harness != apigen.AgentHarnessAgy.String():
+		return badRequest("The agent " + a.Name + " can run on the harness CLAUDE or AGY, not on " + cut(a.Harness, 100))
+	case a.EndSession != nil && (a.EndSession.AskedAt.IsZero() || (!a.EndSession.Force && strings.TrimSpace(a.EndSession.SessionID) == "")):
+		return badRequest("The agent " + a.Name + " needs an askedAt to end a session, and its sessionId unless it is forced")
 	}
 	return nil
 }
@@ -336,9 +341,9 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 			activity = &st
 		}
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
-			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
+			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
 			WorkspaceRowID: a.WorkspaceID, Activity: enum.Ptr(apigen.ParseAgentActivityState, activity), WaitingSince: a.WaitingSince,
-			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal, EndSessionWaitsFor: s.endSessionWaitsFor(a)})
+			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal, EndSessionWaitsFor: s.endSessionWaitsFor(ctx, a)})
 	}
 	return out, nil
 }
@@ -350,16 +355,23 @@ func (s *Service) insertProjectAgent(ctx context.Context, want ProjectAgents, w 
 		RepositoryProject: repoProject, RepositoryName: repoName, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface,
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
-		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: apigen.AgentHarnessClaude.String(),
+		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: cmp.Or(w.Harness, apigen.AgentHarnessClaude.String()), NextHarness: trimmed(&w.Harness),
 		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now}
 	if in.SessionID != nil {
 		ended, err := s.q.IsSessionEnded(ctx, *in.SessionID)
 		if err != nil {
 			return err
 		}
-		if ended || (w.EndSession != nil && strings.TrimSpace(w.EndSession.SessionID) == *in.SessionID) {
+		if ended || w.EndSession.ends(*in.SessionID) {
 			in.SessionID, in.EndedSessionID = nil, in.SessionID
+		} else if in.Harness, err = s.q.FindSessionHarness(ctx, *in.SessionID); isNoRows(err) {
+			in.Harness = apigen.AgentHarnessClaude.String() // every session was one before qits-5859
+		} else if err != nil {
+			return err
 		}
+	}
+	if w.EndSession != nil && in.SessionID == nil {
+		in.EndedSessionAskedAt = ptr(w.EndSession.askedAt()) // it begins anew by itself
 	}
 	_, err := s.q.InsertProjectAgent(ctx, in)
 	if uniqueViolation(err) {
@@ -392,9 +404,9 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 			return err
 		}
 	}
-	ask := store.AskEndSessionParams{ID: a.ID, SessionID: nil, AskedAt: nil}
+	ask := store.AskEndSessionParams{ID: a.ID, NextHarness: trimmed(&w.Harness), SessionID: nil, AskedAt: nil, Force: false}
 	if w.EndSession != nil {
-		ask.SessionID, ask.AskedAt = trimmed(&w.EndSession.SessionID), &w.EndSession.AskedAt
+		ask.SessionID, ask.AskedAt, ask.Force = trimmed(&w.EndSession.SessionID), ptr(w.EndSession.askedAt()), w.EndSession.Force
 	}
 	_, err := s.q.AskEndSession(ctx, ask)
 	if err != nil {

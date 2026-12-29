@@ -772,19 +772,34 @@ type ProjectAgent struct {
 	Token       ProjectAgentToken `json:"token"`
 	// The session a new agent resumes. A known agent keeps its own, and one that was ended by
 	// `endSession` is never resumed
-	SessionID  string      `json:"sessionId,omitempty"`
-	EndSession *EndSession `json:"endSession,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	// The harness of the agent's next new conversation, however that is asked for, and of a new
+	// agent. Stating it changes nothing by itself: the conversation that runs goes on where it
+	// is. Left out, the agent keeps the harness it has, and a new one gets CLAUDE. A new agent
+	// that resumes a session gets the harness of that session
+	Harness    json.RawMessage `json:"harness,omitempty"`
+	EndSession *EndSession     `json:"endSession,omitempty"`
 }
 
 // EndSession: Asks for a new, empty conversation of the agent: this session ends at a safe
 // moment, and the same agent starts again without one. State it again until it is done; left
 // out, a request that was not carried out is withdrawn. For an agent that has another
-// session, or none, there is nothing to do
+// session, or none, there is nothing to do. With `force` it ends at once
 type EndSession struct {
-	// The session to end
-	SessionID string `json:"sessionId"`
+	// The session to end. Only with `force` it may be left out: then it is the conversation the
+	// agent has, or its start that has not named one yet
+	SessionID string `json:"sessionId,omitempty"`
+	// End it at once, whatever the agent does: a running turn, its subagents and background
+	// commands, a half-typed prompt and an open dialog are lost, and a usage limit no longer
+	// holds the agent. Messages the agent has not heard go to the new conversation. It also
+	// starts an agent anew that has no session yet, such as one whose harness never began. It
+	// waits only for a daemon that does not answer (DAEMON_UNREACHABLE) and while the workspace's
+	// container is replaced (STARTING). Each `askedAt` is done once: to force it again, ask with
+	// a later one
+	Force *bool `json:"force,omitempty"`
 	// When it was asked for first. From 3 hours after it on, the first idle moment is taken;
-	// before, the agent must have been idle for 5 minutes
+	// before, the agent must have been idle for 5 minutes. With `force` it does not matter how
+	// long ago that is
 	AskedAt json.RawMessage `json:"askedAt"`
 }
 
@@ -879,12 +894,14 @@ type ProjectAgents struct {
 
 // ProjectAgentView is the document's schema.
 type ProjectAgentView struct {
-	AgentID   string        `json:"agentId"`
-	Name      string        `json:"name"`
-	Surface   string        `json:"surface"`
-	RunState  AgentRunState `json:"runState"`
-	SessionID *string       `json:"sessionId"`
-	CommandID *string       `json:"commandId"`
+	AgentID  string        `json:"agentId"`
+	Name     string        `json:"name"`
+	Surface  string        `json:"surface"`
+	RunState AgentRunState `json:"runState"`
+	// The harness of the conversation it has now, or of the start that is to begin one
+	Harness   AgentHarness `json:"harness"`
+	SessionID *string      `json:"sessionId"`
+	CommandID *string      `json:"commandId"`
 	// Who it is at qits-idp; the token itself is never answered
 	TokenSubject   *string `json:"tokenSubject"`
 	WorkspaceRowID *int64  `json:"workspaceRowId"`
@@ -892,8 +909,10 @@ type ProjectAgentView struct {
 	Activity     *AgentActivityState `json:"activity"`
 	WaitingSince *time.Time          `json:"waitingSince"`
 	// Its session has not taken everything it was told yet
-	MessageUnheard bool    `json:"messageUnheard"`
-	StartRefusal   *string `json:"startRefusal"`
+	MessageUnheard bool `json:"messageUnheard"`
+	// Why its harness does not start, or, for Antigravity, that it has begun no turn within 3
+	// minutes; null once it runs
+	StartRefusal *string `json:"startRefusal"`
 	// What the session that `endSession` names still waits for; null when nothing is asked for,
 	// or it is done
 	EndSessionWaitsFor *EndSessionWait `json:"endSessionWaitsFor"`

@@ -742,24 +742,35 @@ components:
         sessionId:
           type: string
           description: "The session a new agent resumes. A known agent keeps its own, and one that was ended by `endSession` is never resumed"
+        harness:
+          # An agent with another value is skipped, not the whole body refused.
+          x-qits-raw: true
+          type: string
+          enum:
+          - CLAUDE
+          - AGY
+          description: "The harness of the agent's next new conversation, however that is asked for, and of a new agent. Stating it changes nothing by itself: the conversation that runs goes on where it is. Left out, the agent keeps the harness it has, and a new one gets CLAUDE. A new agent that resumes a session gets the harness of that session"
         endSession:
           $ref: "#/components/schemas/EndSession"
     EndSession:
       type: object
-      description: "Asks for a new, empty conversation of the agent: this session ends at a safe moment, and the same agent starts again without one. State it again until it is done; left out, a request that was not carried out is withdrawn. For an agent that has another session, or none, there is nothing to do"
+      description: "Asks for a new, empty conversation of the agent: this session ends at a safe moment, and the same agent starts again without one. State it again until it is done; left out, a request that was not carried out is withdrawn. For an agent that has another session, or none, there is nothing to do. With `force` it ends at once"
       required:
-      - sessionId
       - askedAt
       properties:
         sessionId:
           type: string
-          description: The session to end
+          description: "The session to end. Only with `force` it may be left out: then it is the conversation the agent has, or its start that has not named one yet"
+        force:
+          type: boolean
+          default: false
+          description: "End it at once, whatever the agent does: a running turn, its subagents and background commands, a half-typed prompt and an open dialog are lost, and a usage limit no longer holds the agent. Messages the agent has not heard go to the new conversation. It also starts an agent anew that has no session yet, such as one whose harness never began. It waits only for a daemon that does not answer (DAEMON_UNREACHABLE) and while the workspace's container is replaced (STARTING). Each `askedAt` is done once: to force it again, ask with a later one"
         askedAt:
           # An agent with another value is skipped, not the whole body refused.
           x-qits-raw: true
           type: string
           format: date-time
-          description: "When it was asked for first. From 3 hours after it on, the first idle moment is taken; before, the agent must have been idle for 5 minutes"
+          description: "When it was asked for first. From 3 hours after it on, the first idle moment is taken; before, the agent must have been idle for 5 minutes. With `force` it does not matter how long ago that is"
     EndSessionWait:
       type: string
       description: "Why an agent is not at rest, so that its session has not ended yet or its token is not renewed yet: a turn, background work, an open dialog, a half-typed prompt, a message the agent has not taken, idle for too short (5 minutes for a new session, 90 seconds after an error for a new token), the harness starts, the agent is not running, the daemon runs another session, a key or a command is on its way to the prompt, the daemon does not answer, the daemon is too old for it"
@@ -798,7 +809,7 @@ components:
             $ref: "#/components/schemas/ProjectAgent"
     ProjectAgentView:
       type: object
-      required: [agentId, name, surface, runState, sessionId, commandId, tokenSubject,
+      required: [agentId, name, surface, runState, harness, sessionId, commandId, tokenSubject,
         workspaceRowId, activity, waitingSince, messageUnheard, startRefusal, endSessionWaitsFor]
       properties:
         agentId:
@@ -809,6 +820,9 @@ components:
           type: string
         runState:
           $ref: "#/components/schemas/AgentRunState"
+        harness:
+          description: "The harness of the conversation it has now, or of the start that is to begin one"
+          $ref: "#/components/schemas/AgentHarness"
         sessionId:
           type: [string, "null"]
         commandId:
@@ -832,6 +846,7 @@ components:
           description: Its session has not taken everything it was told yet
         startRefusal:
           type: [string, "null"]
+          description: "Why its harness does not start, or, for Antigravity, that it has begun no turn within 3 minutes; null once it runs"
         endSessionWaitsFor:
           description: "What the session that `endSession` names still waits for; null when nothing is asked for, or it is done"
           oneOf:
@@ -6676,7 +6691,7 @@ paths:
         - qits:system
     put:
       summary: "State every project agent a project wants"
-      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace. The work item of a refinement session may be of any project, which its token then names. An agent of the body that cannot be applied (a wrong name, state or token, a name given twice, a work item that is not there or cannot be looked up now) is skipped and logged, and the others are applied: a known agent of that name stays exactly as it is, and a new one is missing from the answer. With `endSession` an agent gets a new, empty conversation; it stays the same agent, with its token, its waits, its memory and what it still has to hear (qits-5513)."
+      description: "Makes the project's agents the ones of the body (qits-4851): new ones are queued for the workspace they share, one left out is removed and its token deleted, and one whose token kind, context or work item changed starts again on a new token. An empty list stops the workspace. The work item of a refinement session may be of any project, which its token then names. An agent of the body that cannot be applied (a wrong name, state or token, a name given twice, a work item that is not there or cannot be looked up now) is skipped and logged, and the others are applied: a known agent of that name stays exactly as it is, and a new one is missing from the answer. With `endSession` an agent gets a new, empty conversation; it stays the same agent, with its token, its waits, its memory and what it still has to hear (qits-5513). `harness` says on which harness that conversation starts, and `force` in `endSession` that it starts at once (qits-5859)."
       operationId: putProjectAgents
       parameters:
       - name: projectId

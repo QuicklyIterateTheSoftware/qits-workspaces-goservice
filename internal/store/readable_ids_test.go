@@ -38,7 +38,7 @@ func migrationsUntil(t *testing.T, name string) fs.FS {
 func laterColumns(t *testing.T, pool *db.Pool) {
 	t.Helper()
 	for _, file := range []string{"V0046__provider_quota.sql", "V0048__adhoc_removal.sql", "V0049__adhoc_number.sql", "V0053__adhoc_started_by.sql",
-		"V0054__token_renewal.sql", "V0056__adhoc_removal_asked.sql"} {
+		"V0054__token_renewal.sql", "V0055__next_harness.sql", "V0056__adhoc_removal_asked.sql"} {
 		raw, err := fs.ReadFile(migrations.FS, file)
 		must(t, "read", err)
 		_, err = pool.Exec(context.Background(), string(raw))

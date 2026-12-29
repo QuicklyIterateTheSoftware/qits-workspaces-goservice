@@ -215,6 +215,9 @@ type AgentWorktree struct {
 	TokenRenewalFailures     int32
 	TokenRenewalFailedAt     *time.Time
 	TokenRenewalError        *string
+	NextHarness              *string
+	EndSessionForce          bool
+	EndedSessionAskedAt      *time.Time
 	RemovalAskedAt           *time.Time
 	RemovalAskedBy           *string
 	RemovalPrompt            *string

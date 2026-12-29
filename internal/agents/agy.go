@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -25,9 +26,26 @@ const (
 		"asks something: look at the terminal."
 )
 
-// agyWithoutPerson: an Antigravity agent whose terminal nobody watches.
+// agyWithoutPerson: an Antigravity agent whose terminal nobody watches. A project's agents are among them, such as the
+// desk (qits-5859), but not a refinement session, which a person leads.
 func agyWithoutPerson(a store.AgentWorktree) bool {
-	return a.Harness == apigen.AgentHarnessAgy.String() && !isAdhoc(a) && !isProject(a)
+	return a.Harness == apigen.AgentHarnessAgy.String() && !isAdhoc(a) && !(isProject(a) && deref(a.TokenKind) == kindRefinement)
+}
+
+// agyFirstTurn is what a project's agent hears first in an empty Antigravity session: without a turn it names no
+// session, and takes nothing. Claude Code loads the notes by itself, and it writes them where the agent's next
+// conversation finds them, on either harness.
+func agyFirstTurn(a store.AgentWorktree) string {
+	notes := "/claude-home/.claude/projects/" + lifecycle.ClaudeFolder(deref(a.ProjectSlug)) + "/memory"
+	return "You are the agent " + deref(a.AgentName) + " of the project " + deref(a.ProjectSlug) + ", in a new, empty conversation. " +
+		"Do this now:\n" +
+		"1. Run `qits help guide` and follow it.\n" +
+		"2. Read your notes. They are files in " + notes + ". Begin with MEMORY.md, the list of them, and open what you need. " +
+		"Nothing loads them for you. Write there what your next conversation has to know, and add a line for it to MEMORY.md.\n" +
+		"3. Each time your earlier conversation was summarised, run `qits help guide` and read MEMORY.md again: the summary keeps only the gist.\n" +
+		"4. Never open a question dialog. Nobody sits at your terminal, and an open dialog holds back every message to you. " +
+		"Ask in a comment on the work item.\n" +
+		"Then end your turn. What is open comes to you as messages."
 }
 
 // noteAgyTurns says of the agents that have begun no turn since their start that they do not run. No hook tells
@@ -40,12 +58,33 @@ func (s *Service) noteAgyTurns(ctx context.Context) {
 	}
 	since := s.now().Add(-agyTurnWithin)
 	for _, a := range placed {
+		if agyWithoutPerson(a) && isProject(a) && a.StartRefusal != nil && !s.isStarted(a.ID) && a.RunState == apigen.AgentRunStateRunning.String() &&
+			a.StartRefusedAt != nil && !a.StartRefusedAt.After(since) && s.daemonLive(*a.WorkspaceID) {
+			s.agyAlarm(a, *a.StartRefusal)
+		}
 		if !agyWithoutPerson(a) || waitsForQuota(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || a.StartedAt.After(since) ||
 			a.StartRefusal != nil || !s.isStarted(a.ID) || !s.daemonLive(*a.WorkspaceID) || s.hasShownLife(a) ||
 			s.daemonSeen(*a.WorkspaceID).connectedAt.After(since) { // it says again what it knows
 			continue
 		}
 		s.recordRefusal(ctx, *a.WorkspaceID, a, agyNoTurn)
+		if isProject(a) {
+			s.agyAlarm(a, agyNoTurn)
+		}
+	}
+}
+
+// agyAlarm logs one ERROR, which files an issue, for each harness of a project's agent that does not run: without the
+// desk nobody would see it.
+func (s *Service) agyAlarm(a store.AgentWorktree, why string) {
+	said := deref(a.CommandID) + " " + why
+	s.mu.Lock()
+	before := s.agyAlarms[a.ID]
+	s.agyAlarms[a.ID] = said
+	s.mu.Unlock()
+	if before != said {
+		s.log().Error("an agent of a project does not run on Antigravity: solve the reason, or start it on Claude Code", "agent", a.ID,
+			"name", deref(a.AgentName), "project", deref(a.ProjectSlug), "workspace", *a.WorkspaceID, "command", deref(a.CommandID), "reason", why)
 	}
 }
 

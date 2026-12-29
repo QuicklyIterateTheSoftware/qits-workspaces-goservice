@@ -279,6 +279,10 @@ type Service struct {
 	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
 	endedSessions map[uuid.UUID]string
+	// endedCommands are the harnesses this process ended last that had not named their session.
+	endedCommands map[uuid.UUID]string
+	// agyAlarms is what was logged last as an ERROR of a project's agent that does not run on Antigravity (agy.go).
+	agyAlarms map[uuid.UUID]string
 }
 
 type backoff struct {
@@ -376,6 +380,8 @@ func New(s *Service) *Service {
 	s.renewalLooks = map[uuid.UUID]*renewalLook{}
 	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
+	s.endedCommands = map[uuid.UUID]string{}
+	s.agyAlarms = map[uuid.UUID]string{}
 	return s
 }
 
