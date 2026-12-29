@@ -17,6 +17,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
@@ -67,6 +68,8 @@ type Deps struct {
 	Reads    *readapi.Reads
 	Capture  *capture.Ingest
 	Hints    *events.Hub
+	// Feed is the live stream of the agents that changed (qits-5603).
+	Feed *feed.Feed
 	// Transcripts is the store of the transcripts the daemons ship (qits-3345): the session,
 	// transcript and prompt routes are served when it and Lifecycle are set.
 	Transcripts *transcripthost.Store

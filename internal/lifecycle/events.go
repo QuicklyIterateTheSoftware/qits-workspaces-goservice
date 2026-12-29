@@ -64,12 +64,24 @@ func (s *Service) announce(ctx context.Context, name string, payload any) {
 	}
 }
 
+// agentsOfRowChanged tells the open pages that the live agents of a row
+// changed with it.
+func (s *Service) agentsOfRowChanged(ctx context.Context, rowID int64) {
+	ids, err := s.LiveAgentIDs(ctx, rowID)
+	if err != nil {
+		s.log().Warn("the open pages were not told of a workspace's agents", "workspace", rowID, "error", err)
+	}
+	s.Feed.AgentsChanged(ids...)
+}
+
 func (s *Service) announceStarted(ctx context.Context, row store.Workspace) {
+	s.agentsOfRowChanged(ctx, row.ID)
 	s.announce(ctx, EventWorkspaceStarted, startedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
 		RepositoryID: deref(row.RepositoryID), RepoName: s.repoName(ctx, row.Repository().Key())})
 }
 
 func (s *Service) announceFailed(ctx context.Context, row store.Workspace) {
+	s.agentsOfRowChanged(ctx, row.ID)
 	s.announce(ctx, EventWorkspaceFailed, failedPayload{WorkspaceID: strconv.FormatInt(row.ID, 10),
 		RepositoryID: deref(row.RepositoryID), RuntimeError: deref(row.RuntimeError), RepoName: s.repoName(ctx, row.Repository().Key())})
 }

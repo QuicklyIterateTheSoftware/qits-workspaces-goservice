@@ -21,6 +21,7 @@ daemon's sockets and the proxies are in `internal/server`.
 | `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 14 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
+| `GET /workspaces/api/live` | 1 | qits-5603 (see "Branches, reads and event streams") |
 | `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 (done; see "Branches, reads and event streams") |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
@@ -1075,6 +1076,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   a minute, one that ends it is always fresh.
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
+- **The live stream** (`GET /workspaces/api/live`, qits-5603, `internal/feed`): `{"kind":"agents","ids":[…]}`, at
+  most once a second, names the agents of which something changed: started, stopped, busy, a wait opened or
+  closed, and so on. An open page reads those agents again. It has the roles of `listAgents`. Whatever publishes an
+  event about an agent tells it first, also when no event goes out. It keeps nothing and tells only the pages of
+  its own process; what a part or a person acts on later stays an event.
 - **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10
   MiB inflated); the service files an IMPROVEMENT ticket in qits-projects with it. `OPTIONS` and
   every answer on the capture path carry `Access-Control-Allow-Origin: *`; no other path does.

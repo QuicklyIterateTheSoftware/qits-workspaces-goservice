@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -68,6 +69,8 @@ type Service struct {
 	// OnChange, when set, hears that a row's runtime moved: the hint the
 	// workspace event stream (qits-3347) sends.
 	OnChange func(repositoryID string, rowID int64)
+	// Feed, when set, tells the open pages which agents changed (qits-5603).
+	Feed *feed.Feed
 	// OnResolved, when set, hears that a row was resolved: what other
 	// contexts drop with it (prompt drafts, qits-3344).
 	OnResolved func(ctx context.Context, rowID int64)
@@ -1464,6 +1467,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 	if err != nil {
 		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
 	}
+	s.Feed.AgentsChanged(agents...)
 	s.announce(ctx, EventWorkspaceStopped, stoppedPayload{
 		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: store.RepositoryID(repositoryID), StoppedBy: by,
 		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
