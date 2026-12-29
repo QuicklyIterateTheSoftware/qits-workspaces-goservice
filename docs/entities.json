@@ -1136,7 +1136,17 @@
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.DeskMemoryWait",
       "table": "desk_memory_wait",
       "marking": "technical",
-      "reason": "The desks that wait for memory for so long that somebody was told, so that each wait is told of once (qits-5823); bookkeeping no API hands out",
+      "reason": "What the version before desk_trouble told of the desks that wait for memory (qits-5823); nothing uses it any more, and a later migration drops it",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.DeskTrouble",
+      "table": "desk_trouble",
+      "marking": "technical",
+      "reason": "What keeps a desk from running and since when, so that each time is told of once and its memory is not kept for ever (qits-5823); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],

@@ -305,7 +305,7 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suff
 	var refusals []*nodescontrol.Problem
 	for _, c := range cands {
 		p := noRoomOn(room, s, c.node.Target, int64(memoryMb)*mib)
-		waits := p != nil && room.applies(c.node.Target) && !p.ByAllotment && !p.OthersFirst
+		waits := p != nil && p.TurnMb > 0
 		if p == nil || waits {
 			if q := s.whyNotFilled(room, c.node); q != nil && s.isFilled(ctx, row) {
 				p, waits = q, false

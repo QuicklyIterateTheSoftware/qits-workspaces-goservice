@@ -226,6 +226,17 @@ type DeskMemoryWait struct {
 	Issue       *string
 }
 
+type DeskTrouble struct {
+	ID          int64
+	WorkspaceID int64
+	Kind        string
+	Since       time.Time
+	ToldAt      *time.Time
+	FilingAt    *time.Time
+	Issue       *string
+	OverAt      *time.Time
+}
+
 type KeptWorkVolume struct {
 	WorkspaceID int64
 	EndedAt     time.Time

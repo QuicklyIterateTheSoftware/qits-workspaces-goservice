@@ -1010,12 +1010,16 @@ const listWantedProjectWorkspaces = `-- name: ListWantedProjectWorkspaces :many
 select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at from workspace w
 where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
   and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
-    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED'))
+    or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED')
+    or exists (select 1 from agent_worktree a where a.workspace_id is null and a.kind = 'PROJECT' and a.state = 'ACTIVE' and a.run_state = 'QUEUED'
+      and (a.repository_id = w.repository_id or (a.repository_project = w.repository_project and a.repository_name = w.repository_name
+        and (a.repository_id is null or w.repository_id is null)))))
 order by w.id
 `
 
 // The project workspaces that go to a node and that somebody wants to run (qits-5823): they run, a start of them waits or is under
-// way, or they have an agent that is not stopped, which has them started again.
+// way, or they have an agent that is not stopped, which has them started again. After a start that failed, an agent that never ran
+// there is QUEUED without a workspace; it goes to the one of its repository, as FindProjectSlot finds it.
 func (q *Queries) ListWantedProjectWorkspaces(ctx context.Context) ([]Workspace, error) {
 	rows, err := q.db.Query(ctx, listWantedProjectWorkspaces)
 	if err != nil {

@@ -114,6 +114,10 @@ func reasonOn(name string, byAllotment bool) string {
 func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
 	reason := r.forOthers(size)
 	p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: r.claim.who != ""}
+	// With what is kept for others on top, nodes-control grants it only when all of them fit.
+	if all := size + r.claim.kept(); *r.left >= all {
+		p.TurnMb = all / mib
+	}
 	if reason == "" {
 		p.ByAllotment = *r.left < size
 		reason = reasonOn(name, p.ByAllotment)
@@ -139,7 +143,8 @@ func toldByShare(p *nodescontrol.Problem, node string) *nodescontrol.Problem {
 }
 
 // roomFirst puts the nodes whose percentages apply and that leave no room for size bytes behind the others: they are asked all
-// the same, for the turn there, but only when no other one takes the workspace.
+// the same, for the turn there, but only when no other one takes the workspace. The one with the most room is the first of them: only
+// one is asked, and there its memory is kept (readFirst).
 func (m measured) roomFirst(s *Service, cands []candidate, size int64) []candidate {
 	var first, last []candidate
 	for _, c := range cands {
@@ -149,6 +154,9 @@ func (m measured) roomFirst(s *Service, cands []candidate, size int64) []candida
 			first = append(first, c)
 		}
 	}
+	slices.SortStableFunc(last, func(a, b candidate) int {
+		return cmp.Compare(m.besideDesks(s, b.node.Target), m.besideDesks(s, a.node.Target))
+	})
 	return append(first, last...)
 }
 

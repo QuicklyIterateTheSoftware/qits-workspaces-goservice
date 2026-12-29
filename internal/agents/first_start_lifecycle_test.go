@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -133,5 +134,44 @@ func TestAPersonsStopHoldsForAWorkspaceThatIsStoppedAlready(t *testing.T) {
 			}
 			e.until("started by the restart", slot, func(w store.Workspace) bool { return provisioning(w) || w.QueuedAt != nil })
 		})
+	}
+}
+
+// The workspace of a desk fails before the desk ever ran, so the desk is queued without it. Its memory is kept all the same (qits-5823).
+func TestADeskThatNeverRanKeepsTheMemoryOfItsFailedWorkspace(t *testing.T) {
+	ctx := context.Background()
+	e, l := newEnvOnNodes(t)
+	now := time.Now()
+	e.svc.SetClock(func() time.Time { return now })
+	l.Service.Settings.ProjectContainerMemoryMb = 3072
+	l.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1000, MemoryMaxBytes: (1000 + 8000) << 20}}
+	l.Nodes.Snapshot(func(n *lt.NodesControl) { n.StartsLong = true })
+	id := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
+	e.pass()
+	desk, err := e.q.FindProjectSlot(ctx, store.FindProjectSlotParams{RepositoryID: repoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first failure is answered by a start at once, the second by one after a pause, and the clock stands still.
+	for range 2 {
+		e.until("PROVISIONING", desk.ID, func(w store.Workspace) bool {
+			return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()
+		})
+		l.Nodes.Set(e.workspace(desk.ID).ContainerID.String(), func(c *nodescontrol.Container) {
+			c.State, c.Problem = nodescontrol.StateFailed, ptr("the image does not exist")
+		})
+		l.Service.ReconcileContainers(ctx)
+		e.pass()
+	}
+	if a, w := e.agentRow(id), e.workspace(desk.ID); a.WorkspaceID != nil || a.RunState != apigen.AgentRunStateQueued.String() ||
+		w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+		t.Fatalf("the desk is %s in %v, its workspace %s", a.RunState, a.WorkspaceID, w.RuntimeStatus)
+	}
+	other, err := e.q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repoID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Service.Start(ctx, other.ID); !lifecycle.IsNoSpace(err) {
+		t.Fatalf("another workspace took the memory of the desk: %v", err)
 	}
 }

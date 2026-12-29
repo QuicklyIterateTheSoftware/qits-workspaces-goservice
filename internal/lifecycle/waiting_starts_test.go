@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,11 +39,14 @@ func onFullNode(t *testing.T, nodes ...string) (*lt.Env, store.Workspace) {
 	return e, startedOnNodes(t, e)
 }
 
-// clock is a clock the test moves.
-func clock(e *lt.Env) (pass func(time.Duration)) {
-	now := time.Now()
-	lifecycle.SetClock(e.Service, func() time.Time { return now })
-	return func(d time.Duration) { now = now.Add(d) }
+// clock is a clock the test moves, for all of the services. What a start left running reads it too.
+func clock(e *lt.Env, others ...*lifecycle.Service) (pass func(time.Duration)) {
+	var passed atomic.Int64
+	began := time.Now()
+	for _, s := range append(others, e.Service) {
+		lifecycle.SetClock(s, func() time.Time { return began.Add(time.Duration(passed.Load())) })
+	}
+	return func(d time.Duration) { passed.Add(int64(d)) }
 }
 
 func recreate(t *testing.T, e *lt.Env, id int64) string {

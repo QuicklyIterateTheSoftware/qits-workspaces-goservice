@@ -373,7 +373,7 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		if string(same) != string(before) || c.c.Wanted != "running" {
 			c.c.Generation++
 		}
-		c.req = req
+		c.req, c.c.MemoryMb = req, req.MemoryMb
 		c.c.Wanted, c.c.State, c.c.ExitCode, c.c.Problem, c.c.RequestedAt = "running", state, exit, why, time.Now().UTC()
 		n.pull(c)
 		answer(w, 200, c.c)
