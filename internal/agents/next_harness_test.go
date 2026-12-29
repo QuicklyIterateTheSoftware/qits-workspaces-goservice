@@ -378,7 +378,7 @@ func TestAForcedEndOutlivesARestartOfTheService(t *testing.T) {
 func TestAForcedEndGoesBeforeANotedRenewal(t *testing.T) {
 	d := newDesk(t)
 	if _, err := d.q.AskTokenRenewal(t.Context(), store.AskTokenRenewalParams{ID: d.id, AskedAt: time.Now(), AskedBy: "alice"}); err != nil {
-		t.Skip("the desk of this test holds no token")
+		t.Fatal(err)
 	}
 	d.states(claude, forced(oldSession))
 	d.pass()
@@ -460,6 +460,8 @@ func TestAnAntigravityDeskThatDoesNotRunIsAnIssue(t *testing.T) {
 func TestAnAntigravityDeskAtItsLimitIsStartedAgain(t *testing.T) {
 	d := onAgy(t)
 	d.begins("session-1")
+	d.hello(d.slot, currentImage)
+	d.pass()
 	now := time.Now()
 	d.sent(d.slot, daemonproto.AgentActivity{AgentID: ptr(d.id.String()), CommandID: d.agentRow(d.id).CommandID, SessionID: ptr("session-1"),
 		State: ptr("IDLE"), HookEvent: ptr("Stop"), AwaitingInput: ptr(true), At: now.UnixMilli(), UsageLimit: &daemonproto.UsageLimit{Since: now.UnixMilli()}})
