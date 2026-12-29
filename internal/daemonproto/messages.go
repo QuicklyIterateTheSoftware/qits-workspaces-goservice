@@ -62,6 +62,7 @@ const (
 	TypePullBranch       = "pullBranch"
 	TypeOpenStream       = "openStream"
 	TypeTranscriptResync = "transcriptResync"
+	TypeAgentUsageLimit  = "agentUsageLimit" // not of the Java protocol (qits-5705)
 )
 
 // The hook events of the frames the daemon sends without a hook (DaemonProtocol.AgentEvent).
@@ -250,6 +251,13 @@ type TranscriptResync struct {
 	Size            int64
 }
 
+// AgentUsageLimit tells the daemon that the harness of a command waits for the reset of a usage limit, although its
+// frame said StoppedOnError alone. Since is that frame's At. A daemon from before drops it.
+type AgentUsageLimit struct {
+	CommandID  *string
+	UsageLimit UsageLimit
+}
+
 func (Hello) Type() string             { return TypeHello }
 func (Heartbeat) Type() string         { return TypeHeartbeat }
 func (DaemonLog) Type() string         { return TypeClientLog }
@@ -273,6 +281,7 @@ func (DescribeConfig) Type() string    { return TypeDescribeConfig }
 func (PullBranch) Type() string        { return TypePullBranch }
 func (OpenStream) Type() string        { return TypeOpenStream }
 func (TranscriptResync) Type() string  { return TypeTranscriptResync }
+func (AgentUsageLimit) Type() string   { return TypeAgentUsageLimit }
 
 // S returns a pointer to s, for the *string fields.
 func S(s string) *string { return &s }
