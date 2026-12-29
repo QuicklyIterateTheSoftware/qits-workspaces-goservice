@@ -65,6 +65,7 @@ func prepareRequest(node string) nodescontrol.Request {
 		Command: []string{"-c", "set -u", "qits-prepare", ".claude/projects"}, User: "1000",
 		Environment: map[string]string{"HOME": "/claude-home", "CLAUDE_CONFIG_DIR": "/claude-home/.claude"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
+		Job: true,
 		SharedVolumes: []nodescontrol.Mount{
 			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
 			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/workspace"},
@@ -87,6 +88,7 @@ func directoriesRequest(reference string, args ...string) nodescontrol.Request {
 		Command: append([]string{"-c", "set -u"}, args...), User: "0", Environment: map[string]string{"HOME": "/root"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
 		Directories: []nodescontrol.Directory{{Source: "/srv/qits", Path: "/srv/qits"}},
+		Job:         true,
 	}
 }
 
@@ -122,10 +124,17 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		if wantErr != "" {
 			reads, exact = problemReads, []string{"code"}
 		}
+		if wantErr == nodescontrol.CodeNoSpace {
+			// Its absence would say that the allotment is the reason (qits-5808).
+			reads = append([]string{"freeMemoryNeededMb"}, problemReads...)
+		}
 		return contracts.GoldenRow{Trigger: start, State: state, OperationID: "putContainer", Variant: variant, Client: nodesClient,
 			RequestHeaders: auth, Body: marshaled(request), BodyType: "application/json", Consumes: reads, Exact: exact,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c, _, err := nodesOf(base, op).PutContainer(ctx, op.Params[param], request)
+				if p, ok := nodescontrol.AsProblem(err); ok && wantErr == nodescontrol.CodeNoSpace && p.FreeMemoryNeededMb == nil {
+					return fmt.Errorf("the refusal has no freeMemoryNeededMb: %v", err)
+				}
 				return expect(err, wantErr, func() error {
 					if c.ID != op.Params[param] || c.Node.Target == "" || c.Generation < 1 {
 						return fmt.Errorf("the container reads %+v", c)
@@ -190,6 +199,8 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		awayStopped  = "a stopped container on a node that is away, asked by an admin"
 		fullRunning  = "a running container on a node without free memory, asked by an admin"
 		fullStopped  = "a stopped container on a node without free memory, asked by an admin"
+		tooLarge     = "a node whose requests for containers are too large together, asked by an admin"
+		allotted     = "a node with allotments, asked by an admin"
 		noSuch       = "no such container, asked by an admin"
 		withDocker   = "a node with Docker, asked by an admin"
 		ofQits       = "a node with Docker, asked by a service of the project qits"
@@ -200,7 +211,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		logs         = "a running container whose node answers for its logs, asked by an admin"
 	)
 	listNodes := func(trigger contracts.Trigger, state, variant string, want int) contracts.GoldenRow {
-		reads := []string{"$[*].id", "$[*].target", "$[*].capabilities.docker"}
+		reads := []string{"$[*].id", "$[*].target", "$[*].capabilities.docker", "$[*].allotmentsApply"}
 		if want == 0 {
 			reads = []string{"$"}
 		}
@@ -210,6 +221,18 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				nodes, err := nodesOf(base, op).ListNodes(ctx)
 				if err == nil && (len(nodes) != want || want > 0 && (nodes[0].ID == "" || nodes[0].Target == "")) {
 					err = fmt.Errorf("the nodes read %+v, want %d", nodes, want)
+				}
+				return err
+			}}
+	}
+	// allotments are what this service may use of a node whose allotments apply (qits-5808).
+	allotments := func(trigger contracts.Trigger, variant string) contracts.GoldenRow {
+		return contracts.GoldenRow{Trigger: trigger, State: allotted, OperationID: "listAllotments", Variant: variant, Client: nodesClient,
+			RequestHeaders: auth, Consumes: []string{"$[*].service", "$[*].applies", "$[*].percent", "$[*].allottedMb", "$[*].usedMb", "$[*].newPermanentMb"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				rows, err := nodesOf(base, op).ListAllotments(ctx, op.Params["node"])
+				if err == nil && (len(rows) == 0 || rows[0].Service == "" || !rows[0].Applies || rows[0].Percent == nil || rows[0].AllottedMb == nil || rows[0].NewPermanentMb == nil) {
+					err = fmt.Errorf("the allotments read %+v", rows)
 				}
 				return err
 			}}
@@ -225,6 +248,9 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
+		put(tooLarge, "(its node has too many large requests)", "container", workspaceRequest(""), nodescontrol.CodeTooLarge),
+		allotments(start, "(what the workspaces may use there)"),
+		allotments(capacity, "(what the workspaces may use there, for the capacity)"),
 		put(awayStopped, "(its node is away)", "container", workspaceRequest(""), nodescontrol.CodeNodeUnfit),
 		put(givenUp, "(given up behind the workspace's back)", "container", workspaceRequest(""), nodescontrol.CodeEnded),
 		get(start, unheard, "(the preparation container, waiting)", nodescontrol.StateWaiting),
@@ -257,11 +283,12 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		// The desk's capacity: the placement nodes, their memory, and every container that may take some.
 		listNodes(capacity, someNodes, "(the placement nodes, for the capacity)", 3),
 		contracts.GoldenRow{Trigger: capacity, State: theResources, OperationID: "listNodeResources", Variant: "(the free memory, for the capacity)", Client: nodesClient,
-			RequestHeaders: auth, Consumes: []string{"$[*].target", "$[*].state", "$[*].memory.availableBytes"},
+			RequestHeaders: auth, Consumes: []string{"$[*].target", "$[*].state", "$[*].memory.availableBytes", "$[*].containerMemory.freeBytes"},
 			KeepsElements: []string{"$"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				res, err := nodesOf(base, op).ListResources(ctx)
-				if err == nil && (len(res) == 0 || res[0].State != "current" || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0) {
+				if err == nil && (len(res) == 0 || res[0].State != "current" || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0 ||
+					res[0].ContainerMemory == nil || res[0].ContainerMemory.FreeBytes <= 0) {
 					err = fmt.Errorf("the resources read %+v", res)
 				}
 				return err

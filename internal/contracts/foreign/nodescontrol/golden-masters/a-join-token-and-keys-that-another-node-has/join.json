@@ -1,4 +1,4 @@
 {
   "code": "key-in-use",
-  "message": "another node has one of these public keys: make new keys"
+  "message": "another node or a device has one of these public keys: make new keys"
 }

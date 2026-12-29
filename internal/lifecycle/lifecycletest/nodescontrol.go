@@ -77,8 +77,95 @@ type NodesControl struct {
 	// BeforePrepare, when set, runs before a preparation container's request is taken, outside the
 	// fake's lock: a test holds starts there until they have all come.
 	BeforePrepare func()
+	// Shares are the nodes whose percentages apply (allotments.go), by name: there the fake grants memory as nodes-control
+	// does, by the containers it holds. TooLarge are the nodes that refuse every request so. AllotmentReads counts the
+	// questions for a node's rows.
+	Shares         map[string]*Share
+	TooLarge       map[string]bool
+	AllotmentReads int
 	// ended are the ids given up.
 	ended map[string]bool
+}
+
+// Subject is the subject of the token of the service under test.
+const Subject = "dev-qits-workspaces-goservice"
+
+// Share is the memory of a node whose percentages apply.
+type Share struct {
+	// UsableMb is what containers may use there, OthersMb what runs beside them.
+	UsableMb, OthersMb int64
+	// Percent is what this service may use of it; below 0 it has no row.
+	Percent int
+	// Off: the percentages were switched off after the nodes were read.
+	Off bool
+}
+
+// memory is what the containers of a node leave, and what those of this service take, without the container id.
+func (n *NodesControl) memory(node, id string) (free, used int64) {
+	sh := n.Shares[node]
+	free = sh.UsableMb - sh.OthersMb
+	for _, c := range n.containers {
+		busy := !slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone, nodescontrol.StateStopped}, c.c.State) &&
+			(c.c.State != nodescontrol.StateEnding || c.c.ExitCode == nil)
+		if c.c.Node.Target != node || c.c.ID == id || !busy {
+			continue
+		}
+		free -= int64(c.c.MemoryMb)
+		if c.c.Consumer == lifecycle.Consumer {
+			used += int64(c.c.MemoryMb)
+		}
+	}
+	return max(free, 0), used
+}
+
+func (sh *Share) allottedMb() int64 { return sh.UsableMb * int64(max(sh.Percent, 0)) / 100 }
+
+// refusedByShare answers no-space as nodes-control does where the percentages apply, and says whether it did.
+func (n *NodesControl) refusedByShare(w http.ResponseWriter, id, node string, memoryMb int, job bool) bool {
+	sh := n.Shares[node]
+	if sh == nil {
+		return false
+	}
+	free, used := n.memory(node, id)
+	left := max(sh.allottedMb()-used, 0)
+	asked := int64(memoryMb)
+	switch {
+	case sh.Percent < 0 || !job && left < asked:
+		problem(w, 409, nodescontrol.CodeNoSpace, fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB for %s. "+
+			"Its allotment on the node %s is the reason: %d %%", asked, min(left, free), Subject, node, sh.Percent))
+	case free < asked:
+		answer(w, 409, map[string]any{"code": nodescontrol.CodeNoSpace, "freeMemoryNeededMb": asked,
+			"message": fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", asked, free)})
+	default:
+		return false
+	}
+	return true
+}
+
+func (n *NodesControl) allotments(w http.ResponseWriter, r *http.Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.AllotmentReads++
+	out := []nodescontrol.ServiceMemory{}
+	for _, nd := range n.Nodes {
+		sh := n.Shares[nd.Target]
+		if sh == nil || r.URL.Query().Get("node") != nd.ID {
+			continue
+		}
+		free, used := n.memory(nd.Target, "")
+		ref, hundred := nodescontrol.NodeRef{ID: nd.ID, Target: nd.Target}, 100
+		out = append(out, nodescontrol.ServiceMemory{Node: ref, Service: "dev-qits-release", Applies: !sh.Off, Percent: &hundred, AllottedMb: &sh.UsableMb, NewPermanentMb: &free})
+		if sh.Percent < 0 {
+			continue
+		}
+		allotted := sh.allottedMb()
+		now := min(max(allotted-used, 0), free)
+		if sh.Off {
+			now = free
+		}
+		out = append(out, nodescontrol.ServiceMemory{Node: ref, Service: Subject, Applies: !sh.Off, Percent: &sh.Percent, AllottedMb: &allotted, UsedMb: used, NewPermanentMb: &now})
+	}
+	answer(w, 200, out)
 }
 
 type fakeContainer struct {
@@ -90,6 +177,7 @@ type fakeContainer struct {
 // the more memory.
 func NewNodesControl(t testing.TB) *NodesControl {
 	n := &NodesControl{containers: map[string]*fakeContainer{}, ended: map[string]bool{}, NoSpace: map[string]int{}, Unfit: map[string]bool{},
+		Shares: map[string]*Share{}, TooLarge: map[string]bool{},
 		FillExit: map[string]int{}, Unfillable: map[string]bool{},
 		Nodes: []nodescontrol.Node{
 			{ID: NodeLabID, Target: NodeLab, Capabilities: nodescontrol.Capabilities{Docker: true}},
@@ -103,13 +191,25 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("GET /nodes/api/nodes", func(w http.ResponseWriter, _ *http.Request) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		answer(w, 200, append([]nodescontrol.Node{}, n.Nodes...))
+		nodes := append([]nodescontrol.Node{}, n.Nodes...)
+		for i := range nodes {
+			nodes[i].AllotmentsApply = n.Shares[nodes[i].Target] != nil
+		}
+		answer(w, 200, nodes)
 	})
 	mux.HandleFunc("GET /nodes/api/resources", func(w http.ResponseWriter, _ *http.Request) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		answer(w, 200, append([]nodescontrol.Resources{}, n.Resources...))
+		list := append([]nodescontrol.Resources{}, n.Resources...)
+		for i := range list {
+			if n.Shares[list[i].Target] != nil {
+				free, _ := n.memory(list[i].Target, "")
+				list[i].ContainerMemory = &nodescontrol.ContainerMemory{FreeBytes: free << 20}
+			}
+		}
+		answer(w, 200, list)
 	})
+	mux.HandleFunc("GET /nodes/api/allotments", n.allotments)
 	mux.HandleFunc("PUT /nodes/api/containers/{id}", n.put)
 	mux.HandleFunc("GET /nodes/api/containers", n.list)
 	mux.HandleFunc("GET /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +234,9 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			}
 			if n.StartNoSpace {
 				problem(w, 409, nodescontrol.CodeNoSpace, "no space available: 6144 MiB were asked for, and the most that a fitting node has free is 512 MiB")
+				return
+			}
+			if n.refusedByShare(w, c.c.ID, c.c.Node.Target, c.c.MemoryMb, c.req.Job) {
 				return
 			}
 			c.c.Generation++
@@ -218,6 +321,13 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	node := req.Node
 	if free, ok := n.NoSpace[node]; ok {
 		problem(w, 409, nodescontrol.CodeNoSpace, fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB", req.MemoryMb, free))
+		return
+	}
+	if n.TooLarge[node] && !req.Job {
+		problem(w, 409, nodescontrol.CodeTooLarge, "the requests for containers on the node are together larger than its agent reads")
+		return
+	}
+	if n.refusedByShare(w, id, node, req.MemoryMb, req.Job) {
 		return
 	}
 	if n.Unfit[node] {

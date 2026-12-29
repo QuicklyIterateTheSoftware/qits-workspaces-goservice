@@ -685,6 +685,7 @@ func (e *Env) WithNodes(t testing.TB) *NodesControl {
 	t.Helper()
 	e.Nodes = NewNodesControl(t)
 	e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	e.Service.Subject = Subject
 	e.Service.CredentialVolumes = Volumes{NodeLabID: "qits_shared_dot_claude"}
 	e.Reserves = &Reserves{}
 	e.Service.TargetReserves = e.Reserves

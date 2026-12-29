@@ -34,6 +34,12 @@
     "upstreamDns": [
       "192.0.2.53"
     ],
+    "abilities": [
+      "compare",
+      "existing-secret",
+      "healthy-since",
+      "image-here"
+    ],
     "unmanaged": []
   }
 ]

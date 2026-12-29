@@ -12,6 +12,7 @@
       "wanted": "running",
       "consumer": "qits-workspaces",
       "memoryMb": 2048,
+      "memoryChange": 1,
       "spec": {
         "image": "registry.example.org/workspace:1",
         "entrypoint": [
@@ -92,5 +93,14 @@
       "cursor": "1767600001000000000-1",
       "limit": 200
     }
-  ]
+  ],
+  "newSwarm": null,
+  "cleanup": {
+    "remove": false,
+    "unusedForSeconds": 86400,
+    "imagePrefixes": [
+      "registry.qits.example.org/qits/"
+    ],
+    "registryPrefix": "registry.qits.example.org/"
+  }
 }

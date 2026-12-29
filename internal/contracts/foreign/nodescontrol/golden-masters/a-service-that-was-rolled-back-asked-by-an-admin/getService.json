@@ -53,7 +53,15 @@
     "imageDigest": "registry.example.org/example@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
     "requestedAt": "2026-01-01T00:00:00Z",
     "requestedBy": "00000000-0000-4000-8000-000000000002",
-    "at": "2026-01-01T00:00:00Z"
+    "at": "2026-01-01T00:00:00Z",
+    "healthySince": null,
+    "imageLocal": null,
+    "returnsTo": null
+  },
+  "versionBefore": {
+    "generation": 1,
+    "deployment": "deployment-1",
+    "image": "registry.example.org/example:1"
   },
   "reportedAt": "2026-01-01T00:00:00Z",
   "tasks": [

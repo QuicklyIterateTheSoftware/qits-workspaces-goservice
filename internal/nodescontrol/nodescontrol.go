@@ -26,8 +26,11 @@ import (
 
 // The codes of nodes-control's refusals this service acts on (contract section 14.1).
 const (
-	CodeNoSpace          = "no-space"
-	CodeNodeUnfit        = "node-unfit"
+	CodeNoSpace   = "no-space"
+	CodeNodeUnfit = "node-unfit"
+	// CodeTooLarge: the requests for containers on the node are together too large. It has nothing to do with
+	// memory, and nothing tells when it is over, so the same request is not worth asking again.
+	CodeTooLarge         = "too-large"
 	CodeEnded            = "ended"
 	CodeSecretsLost      = "secrets-lost"
 	CodeUnknownContainer = "unknown-container"
@@ -74,6 +77,12 @@ type Problem struct {
 	Status  int
 	Code    string
 	Message string
+	// FreeMemoryNeededMb comes with CodeNoSpace when free memory helps: how much of it the request waits for.
+	// Without it the allotment of the service is the reason on a node where allotments apply.
+	FreeMemoryNeededMb *int64
+	// ByAllotment: the allotment of the service is the reason. Whoever knows that allotments apply on the node sets it: a refusal
+	// does not say so itself.
+	ByAllotment bool
 }
 
 func (p *Problem) Error() string {
@@ -151,6 +160,10 @@ type Request struct {
 	Volumes        []Mount           `json:"volumes,omitempty"`
 	SharedVolumes  []Mount           `json:"sharedVolumes,omitempty"`
 	Directories    []Directory       `json:"directories,omitempty"`
+	// Job: a short container, which may go past the allotment of the service while memory is free. Without it a
+	// container is permanent and never does (contract section 14.11). A nodes-control from before the allotments
+	// ignores it, as every field it does not know.
+	Job bool `json:"job,omitempty"`
 }
 
 // NodeRef names a node (NodeRef): its id, which is its target's, and the target's name.
@@ -206,6 +219,25 @@ type Node struct {
 	Target        string       `json:"target"`
 	LastContactAt *time.Time   `json:"lastContactAt"`
 	Capabilities  Capabilities `json:"capabilities"`
+	// AllotmentsApply: the allotments of the services decide what each gets there. False too from a nodes-control
+	// from before them.
+	AllotmentsApply bool `json:"allotmentsApply"`
+}
+
+// ServiceMemory is what one service has of the memory of a node, in MiB (ServiceMemory, contract section 14.11).
+type ServiceMemory struct {
+	Node NodeRef `json:"node"`
+	// Service is the subject of its token.
+	Service string `json:"service"`
+	// Applies: the allotments of the node decide. While they do not, NewPermanentMb is the free memory.
+	Applies bool `json:"applies"`
+	// Percent is its allotment, of the usable memory of the node, and AllottedMb what that is; nil without one.
+	Percent    *int   `json:"percent"`
+	AllottedMb *int64 `json:"allottedMb"`
+	// UsedMb are the limits of its containers there.
+	UsedMb int64 `json:"usedMb"`
+	// NewPermanentMb is the largest new permanent container it can get there now; nil while the node takes none.
+	NewPermanentMb *int64 `json:"newPermanentMb"`
 }
 
 // Memory is a node's memory (MemoryUsage).
@@ -220,6 +252,14 @@ type Resources struct {
 	Target string  `json:"target"`
 	State  string  `json:"state"`
 	Memory *Memory `json:"memory"`
+	// ContainerMemory is how nodes-control gives the memory to containers; nil while it is not known.
+	ContainerMemory *ContainerMemory `json:"containerMemory"`
+}
+
+// ContainerMemory is a node's memory for containers (MemoryForContainers).
+type ContainerMemory struct {
+	// FreeBytes is what a new container can have there, whoever asks.
+	FreeBytes int64 `json:"freeBytes"`
 }
 
 // PutContainer requests container id, or changes its request (PUT
@@ -326,6 +366,19 @@ func (c *Client) ListResources(ctx context.Context) ([]Resources, error) {
 	return out, nil
 }
 
+// ListAllotments is what each service has of the memory of node, by its id or its name (GET /nodes/api/allotments?node=):
+// those with an allotment or a container there. A nodes-control from before the allotments does not know the call.
+func (c *Client) ListAllotments(ctx context.Context, node string) ([]ServiceMemory, error) {
+	var out []ServiceMemory
+	if _, err := c.do(ctx, http.MethodGet, "/nodes/api/allotments", url.Values{"node": {node}}, nil, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("nodes-control answered no list of allotments")
+	}
+	return out, nil
+}
+
 func containerPath(id string) string { return "/nodes/api/containers/" + url.PathEscape(id) }
 
 // do makes one call and decodes a 2xx answer in ok into out. Another answer
@@ -375,9 +428,10 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	var body2 struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
+		Needed  *int64 `json:"freeMemoryNeededMb"`
 	}
 	if json.Unmarshal(raw, &body2) == nil {
-		p.Code, p.Message = body2.Code, body2.Message
+		p.Code, p.Message, p.FreeMemoryNeededMb = body2.Code, body2.Message, body2.Needed
 	}
 	return res.StatusCode, p
 }

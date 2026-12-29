@@ -19,7 +19,8 @@ import (
 // that node instead, so no machine is counted twice. A node holds as many containers of
 // ContainerMemoryMb as its free memory, by nodes-control's own rule (its internal/nodes/placement.go):
 // the available memory less, for each container on it that takes memory, what that container may
-// still take up to its limit.
+// still take up to its limit. On a node whose percentages apply (allotments.go) none of that counts, but this
+// service's own row at nodes-control.
 
 // SlotCapacity is the part of qits-system's lease client that reads its capacity. *leases.Client is one.
 type SlotCapacity interface {
@@ -208,6 +209,8 @@ func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCap
 			case t.Grantable > 0 || r.room == nil:
 			case r.keeps == "":
 				t.Detail = fmt.Sprintf("node %s has %d MiB free, and a workspace takes %d MiB", name, freeMb, size/mib)
+			case r.left != nil:
+				t.Detail = fmt.Sprintf("%s: it has room for %d MiB, and a workspace takes %d MiB; %s", reasonOn(name, *r.left < size), *r.room/mib, size/mib, r.keeps)
 			default:
 				t.Detail = fmt.Sprintf("node %s has room for %d MiB, and a workspace takes %d MiB; %s",
 					name, max(*r.room, 0)/mib, size/mib, r.keeps)
@@ -251,13 +254,15 @@ type measured struct {
 	targetsErr error
 	// leased are this service's live workspace rows on leases, by their target's id.
 	leased map[string]int
+	// shares is what this service may use of the nodes whose percentages apply, by name (allotments.go).
+	shares map[string]share
 }
 
 // measure reads the nodes, their resources and every container, without the container without
 // (a start's own, which nodes-control does not count against itself either). An error is
 // nodes-control's; qits-system's targets that cannot be read are kept as targetsErr.
 func (s *Service) measure(ctx context.Context, without string) (measured, error) {
-	m := measured{reserved: map[string]int64{}, limits: map[string]int64{}, held: map[string]int{}, leased: map[string]int{}}
+	m := measured{reserved: map[string]int64{}, limits: map[string]int64{}, held: map[string]int{}, leased: map[string]int{}, shares: map[string]share{}}
 	var err error
 	if m.known, err = s.Containers.ListNodes(ctx); err != nil {
 		return m, err
@@ -269,7 +274,14 @@ func (s *Service) measure(ctx context.Context, without string) (measured, error)
 	if err != nil {
 		return m, err
 	}
+	if err := m.readShares(ctx, s); err != nil {
+		return m, err
+	}
 	for _, c := range containers {
+		if mine, on := m.shares[c.Node.Target]; on && c.ID == without && takesMemory(c) {
+			mine.ownMb = int64(c.MemoryMb)
+			m.shares[c.Node.Target] = mine
+		}
 		if !takesMemory(c) || c.ID == without {
 			continue
 		}
@@ -310,6 +322,8 @@ type nodeRoom struct {
 	// qits-system could not tell the node's reserve, which leaves no room. keeps says how it was found.
 	room  *int64
 	keeps string
+	// left is what the percentage of the workspaces leaves them, on a node whose percentages apply; nil elsewhere.
+	left *int64
 }
 
 // room is node name's memory. On a node that is also a qits-system target qits-system grants release
@@ -320,7 +334,8 @@ type nodeRoom struct {
 // each container of nodes-control there that takes memory at its memoryMb, all taken off, leave the
 // partition. room is the smaller of the partition and the measured free memory, which still guards
 // against what runs outside both. Without memoryMaxBytes the whole release budget, the node reserve
-// and the leases' limits are taken off the measured free memory instead.
+// and the leases' limits are taken off the measured free memory instead. Where the percentages apply there is no split:
+// nodes-control says what is left.
 func (m measured) room(s *Service, name string) nodeRoom {
 	i := slices.IndexFunc(m.known, func(n nodescontrol.Node) bool { return n.Target == name })
 	j := slices.IndexFunc(m.resources, func(r nodescontrol.Resources) bool { return r.Target == name })
@@ -333,6 +348,9 @@ func (m measured) room(s *Service, name string) nodeRoom {
 		return nodeRoom{unfit: "node " + name + " has not told its memory"}
 	case m.resources[j].State != "current":
 		return nodeRoom{unfit: "node " + name + " is away: its resources are " + m.resources[j].State}
+	}
+	if mine, on := m.shares[name]; on {
+		return mine.room(name, m.resources[j])
 	}
 	r := nodeRoom{free: m.resources[j].Memory.AvailableBytes - m.reserved[name]}
 	if m.targetsErr != nil {
@@ -420,6 +438,8 @@ func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Pro
 	case r.room == nil:
 		return &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
 			Message: fmt.Sprintf("no space available: node %s: %s", node, r.keeps)}
+	case *r.room < size && r.left != nil:
+		return r.noRoomByShare(node, size)
 	case *r.room < size:
 		return &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
 			Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB (node %s: %s)",

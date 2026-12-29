@@ -123,6 +123,9 @@ func (s *Service) couldNotFill(node, why string, pause time.Duration) *nodescont
 
 // whyNotFilled is why no workspace can be filled on node now, as far as that is known without asking it.
 func (s *Service) whyNotFilled(room measured, node nodescontrol.Node) *nodescontrol.Problem {
+	if !room.mirrored(node) && room.targetsErr != nil && room.applies(node.Target) {
+		return cannotFill(node.Target, "may have a git mirror, but qits-system could not be asked ("+room.targetsErr.Error()+")")
+	}
 	if !room.mirrored(node) {
 		return cannotFill(node.Target, "has no git mirror")
 	}
@@ -150,6 +153,9 @@ func (s *Service) isFilled(ctx context.Context, row store.Workspace) bool {
 func waitsOn(refusals []*nodescontrol.Problem) string {
 	if slices.ContainsFunc(refusals, func(p *nodescontrol.Problem) bool { return p.Code == codeCannotFill }) {
 		return triedByItself
+	}
+	if len(refusals) > 0 && !slices.ContainsFunc(refusals, func(p *nodescontrol.Problem) bool { return !p.ByAllotment }) {
+		return startsByShare
 	}
 	return startsByItself
 }
@@ -367,6 +373,7 @@ func (s *Service) directoriesRequest(reference string, memoryMb int, image, node
 		Environment: map[string]string{"HOME": "/root"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
 		Directories: []nodescontrol.Directory{{Source: workspacefill.Root, Path: workspacefill.Root}},
+		Job:         true,
 	}
 }
 
@@ -374,7 +381,7 @@ func (s *Service) directoriesRequest(reference string, memoryMb int, image, node
 // else said are its last lines. err is nodes-control's refusal of the request, or that the container
 // did not end in time, which begins once the node has the image.
 func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeout time.Duration) (exit *int, said string, err error) {
-	id := uuid.NewString()
+	id := s.jobID(req)
 	ctx, cancel := context.WithTimeout(ctx, pullLimit+timeout)
 	defer cancel()
 	defer func() {
@@ -385,6 +392,7 @@ func (s *Service) runOnNode(ctx context.Context, req nodescontrol.Request, timeo
 		}
 	}()
 	if _, _, err := s.Containers.PutContainer(ctx, id, req); err != nil {
+		s.jobRefused(req, id, err)
 		return nil, "", err
 	}
 	asked := time.Now()

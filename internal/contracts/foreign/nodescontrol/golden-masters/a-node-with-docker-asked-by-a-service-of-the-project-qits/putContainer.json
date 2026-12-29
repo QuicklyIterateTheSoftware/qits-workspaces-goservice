@@ -39,5 +39,8 @@
   "pull": null,
   "imageDigest": null,
   "memoryUsedBytes": null,
-  "reportedAt": null
+  "reportedAt": null,
+  "memoryChange": 1,
+  "memoryInForce": null,
+  "memoryWaits": null
 }

@@ -1,0 +1,270 @@
+package lifecycle
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// The memory percentages of nodes-control (qits-5808; nodes-control-goservice docs/contract.md section 14.11). On a node
+// where an admin has switched them on, nodes-control decides what this service may use, and its own row there says how much
+// that is. The split of capacity.go is for the other nodes, and for a nodes-control from before the percentages.
+//
+//	a workspace       never goes past the percentage
+//	a job             may, while memory is free: the containers that prepare, fill and clean
+//	a refused start   waits by itself, also that of a new workspace, and asks again with the same container id
+//
+// Refused for the memory of the node, this service has its turn there for as long as it asks again within 3 minutes: other
+// services that have used up their percentage get no new container meanwhile. So the start is asked for again although the node is still
+// too full. Refused for the percentage, no asking helps: the start waits until the row leaves enough.
+
+const (
+	// keepTurn is the time between two tries of a start that waits for the memory of a node. With the time between two passes
+	// and that of the try it stays below the 3 minutes of nodes-control.
+	keepTurn = 2 * time.Minute
+	// turnFor is how long nodes-control keeps a turn: afterwards the id of a refused job is no use any more.
+	turnFor = 3 * time.Minute
+	// readyFor is how long a workspace that was made ready on a node, and then refused there, is not made ready again.
+	readyFor = time.Hour
+	// codeTooLarge starts a runtime error: the requests on the node are together too large, which asking again does not change.
+	codeTooLarge = "WORKSPACE_REQUEST_TOO_LARGE"
+)
+
+// share is what this service has of a node whose percentages apply.
+type share struct {
+	// row is nil when it has neither a percentage nor a container there: then it gets nothing.
+	row *nodescontrol.ServiceMemory
+	// ownMb is what the container that a start replaces takes of the row's UsedMb.
+	ownMb int64
+}
+
+// readShares reads this service's row on each node whose percentages apply. A nodes-control from before them has no such node.
+func (m *measured) readShares(ctx context.Context, s *Service) error {
+	for _, n := range m.known {
+		if !n.AllotmentsApply {
+			continue
+		}
+		rows, err := s.Containers.ListAllotments(ctx, n.ID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(rows, func(r nodescontrol.ServiceMemory) bool { return !r.Applies }) {
+			continue // switched off since: the numbers are the free memory now, and the split keeps the releases' part
+		}
+		mine := share{}
+		if i := slices.IndexFunc(rows, func(r nodescontrol.ServiceMemory) bool { return r.Service == s.Subject }); i >= 0 {
+			mine.row = &rows[i]
+		}
+		m.shares[n.Target] = mine
+	}
+	return nil
+}
+
+// applies tells whether the percentages of node decide what this service gets there.
+func (m measured) applies(node string) bool { _, on := m.shares[node]; return on }
+
+// room is what a workspace may take of node name, which can take containers, by this service's row there.
+func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
+	r := nodeRoom{}
+	if res.ContainerMemory != nil {
+		r.free = res.ContainerMemory.FreeBytes
+	}
+	room, left := int64(0), int64(0)
+	r.room, r.left = &room, &left
+	switch {
+	case h.row == nil || h.row.AllottedMb == nil:
+		r.keeps = "the workspaces have no percentage of the memory of node " + name + ", so they get nothing there"
+		return r
+	case h.row.NewPermanentMb == nil:
+		return nodeRoom{unfit: "node " + name + " takes no container now"}
+	}
+	left = (*h.row.AllottedMb - h.row.UsedMb + h.ownMb) * mib
+	room = max(min(left, (*h.row.NewPermanentMb+h.ownMb)*mib), 0)
+	if res.ContainerMemory == nil {
+		r.free = room
+	}
+	percent := 0
+	if h.row.Percent != nil {
+		percent = *h.row.Percent
+	}
+	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and their other containers have %d MiB of it; the node has %d MiB free",
+		percent, *h.row.AllottedMb, h.row.UsedMb-h.ownMb, max(r.free, 0)/mib)
+	return r
+}
+
+// reasonOn says for people why a node whose percentages apply has no room.
+func reasonOn(name string, byAllotment bool) string {
+	if byAllotment {
+		return "The percentage of the workspaces on node " + name + " is the reason, not its memory"
+	}
+	return "The memory of node " + name + " is the reason, not the percentage of the workspaces"
+}
+
+// noRoomByShare is noRoomOn of a node whose percentages apply. FreeMemoryNeededMb is there when the memory of the node is the
+// reason, as in a refusal of nodes-control.
+func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
+	p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, ByAllotment: *r.left < size,
+		Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB for the workspaces. %s: %s",
+			size/mib, max(*r.room, 0)/mib, reasonOn(name, *r.left < size), r.keeps)}
+	if !p.ByAllotment {
+		needed := size / mib
+		p.FreeMemoryNeededMb = &needed
+	}
+	return p
+}
+
+// told is a refusal of nodes-control as people read it: on a node whose percentages apply it says what the reason is.
+func (m measured) told(p *nodescontrol.Problem, node string) *nodescontrol.Problem {
+	if p.Code != nodescontrol.CodeNoSpace || !m.applies(node) {
+		return p
+	}
+	t := *p
+	t.ByAllotment = t.FreeMemoryNeededMb == nil
+	t.Message = strings.TrimSuffix(t.Message, ".") + ". " + reasonOn(node, t.ByAllotment)
+	return &t
+}
+
+// roomFirst puts the nodes whose percentages apply and that leave no room for size bytes behind the others: they are asked all
+// the same, for the turn there, but only when no other one takes the workspace.
+func (m measured) roomFirst(s *Service, cands []candidate, size int64) []candidate {
+	var first, last []candidate
+	for _, c := range cands {
+		if m.applies(c.node.Target) && noRoomOn(m, s, c.node.Target, size) != nil {
+			last = append(last, c)
+		} else {
+			first = append(first, c)
+		}
+	}
+	return append(first, last...)
+}
+
+// sharesApplyOn tells whether the percentages of node apply now; not when that cannot be read.
+func (s *Service) sharesApplyOn(ctx context.Context, node string) bool {
+	known, err := s.Containers.ListNodes(ctx)
+	return err == nil && slices.ContainsFunc(known, func(n nodescontrol.Node) bool { return n.Target == node && n.AllotmentsApply })
+}
+
+// --- a start that was refused where the percentages apply ------------------------------------------
+
+// turn is what this process keeps of such a start while it waits. A process that does not have it asks at once.
+type turn struct {
+	// asked is when nodes-control refused it last.
+	asked time.Time
+	// ready is where the workspace was made ready, and when: the next try asks for its container alone.
+	ready map[readiness]time.Time
+}
+
+// readiness is what a workspace was made ready with: with anything else it is made ready again.
+type readiness struct {
+	node, image, directory string
+	volumes                nodeVolumes
+}
+
+func (s *Service) turnOf(rowID int64, change func(t *turn)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.turns[rowID]
+	if t == nil {
+		t = &turn{ready: map[readiness]time.Time{}}
+		s.turns[rowID] = t
+	}
+	change(t)
+}
+
+func (s *Service) forgetTurn(rowID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.turns, rowID)
+}
+
+func (s *Service) noteAsked(rowID int64) {
+	now := s.now()
+	s.turnOf(rowID, func(t *turn) { t.asked = now })
+}
+
+func (s *Service) noteReady(rowID int64, r readiness) {
+	now := s.now()
+	s.turnOf(rowID, func(t *turn) { t.ready[r] = now })
+}
+
+// askedSince tells whether nodes-control refused the row's start within the time d.
+func (s *Service) askedSince(rowID int64, d time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.turns[rowID]
+	return t != nil && s.now().Before(t.asked.Add(d))
+}
+
+// isReady tells whether the workspace was made ready like r lately. A directory that was filled then has to be there still:
+// the end of a placement ends it.
+func (s *Service) isReady(ctx context.Context, rowID int64, r readiness, filled bool) bool {
+	s.mu.Lock()
+	t := s.turns[rowID]
+	ready := t != nil && s.now().Before(t.ready[r].Add(readyFor))
+	s.mu.Unlock()
+	if !ready || !filled {
+		return ready
+	}
+	open, err := s.q.IsWorkspaceBeingFilled(ctx, rowID)
+	return err == nil && open
+}
+
+// pausedStart is why a waiting start is not tried again yet, "" when it can be: whoever asks, there is a pause between two
+// tries on a node whose percentages apply.
+func (s *Service) pausedStart(row store.Workspace) string {
+	if !WaitIsRefused(row) || !s.askedSince(row.ID, waitingRetry) {
+		return ""
+	}
+	return *row.RuntimeError
+}
+
+// --- the ids of refused jobs -----------------------------------------------------------------------
+
+// refusedJob is the id that a job was refused with.
+type refusedJob struct {
+	id string
+	at time.Time
+}
+
+func jobKey(r nodescontrol.Request) string { return r.Node + " " + r.Reference }
+
+// jobID is the id for a job: that of the same one when it was refused lately, as the turn goes by the id, else a new one.
+func (s *Service) jobID(r nodescontrol.Request) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.refusedJobs[jobKey(r)]
+	delete(s.refusedJobs, jobKey(r))
+	if s.now().Before(last.at.Add(turnFor)) {
+		return last.id
+	}
+	return uuid.NewString()
+}
+
+// jobRefused keeps the id when err is a refusal for memory: there is no container with it then.
+func (s *Service) jobRefused(r nodescontrol.Request, id string, err error) {
+	if !nodescontrol.Is(err, nodescontrol.CodeNoSpace) {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, j := range s.refusedJobs {
+		if !now.Before(j.at.Add(turnFor)) {
+			delete(s.refusedJobs, k)
+		}
+	}
+	s.refusedJobs[jobKey(r)] = refusedJob{id: id, at: now}
+}
+
+// tooLarge is the runtime error of a start whose request nodes-control will not take as it is.
+func tooLarge(node string, p *nodescontrol.Problem) string {
+	return codeTooLarge + ": node " + node + " does not take the workspace, and asking again does not help: " + cmp.Or(p.Message, p.Code)
+}

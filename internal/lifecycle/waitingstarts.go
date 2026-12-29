@@ -34,6 +34,8 @@ const (
 	waitingRetry = time.Minute
 	// startsByItself ends the reason of a waiting start that was refused.
 	startsByItself = "; it starts by itself once a node has room"
+	// startsByShare ends it when the percentage of the workspaces is the reason on every node (allotments.go).
+	startsByShare = "; it starts by itself once the workspaces may use enough memory there again"
 	// triedByItself ends it when a node with room could not fill the workspace (directories.go).
 	triedByItself = "; it is tried again by itself"
 	// serviceStopped is why a start ended that the end of this process cut short.
@@ -253,13 +255,16 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 	s.mu.Lock()
 	early := now.Before(s.retryWaiting[row.ID])
 	s.mu.Unlock()
-	if early {
+	if early || s.askedSince(row.ID, waitingRetry) {
 		return false
 	}
-	why, suffix, err := s.noRoomFor(ctx, row)
+	why, suffix, turn, err := s.noRoomFor(ctx, row)
 	if err != nil {
 		s.log().Debug("could not tell whether a node has room for a waiting start; the next pass asks again", "workspace", row.ID, "error", err)
 		return false
+	}
+	if turn && !s.askedSince(row.ID, keepTurn) {
+		why = "" // asked again although there is no room, which keeps the turn
 	}
 	if why != "" {
 		if old != nil {
@@ -278,15 +283,16 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 }
 
 // noRoomFor says why no node can take the row's container now and what the start waits on, "" when one
-// may take it, or when the start goes to a lease.
-func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suffix string, err error) {
+// may take it, or when the start goes to a lease. turn tells whether the start waits for the memory of a node whose
+// percentages apply: asking there keeps the turn.
+func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suffix string, turn bool, err error) {
 	nodes, err := s.onNodes(ctx, row)
 	if err != nil || !nodes {
-		return "", "", err
+		return "", "", false, err
 	}
 	cands, unknown, err := s.candidates(ctx, row)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	without := ""
 	if row.ContainerID != nil {
@@ -294,26 +300,28 @@ func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suff
 	}
 	room, err := s.measure(ctx, without)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	memoryMb, err := s.containerMemoryMb(ctx, row)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	var refusals []*nodescontrol.Problem
 	for _, c := range cands {
 		p := noRoomOn(room, s, c.node.Target, int64(memoryMb)*mib)
-		if p == nil {
-			if p = s.whyNotFilled(room, c.node); p != nil && !s.isFilled(ctx, row) {
-				p = nil
+		waits := p != nil && room.applies(c.node.Target) && !p.ByAllotment
+		if p == nil || waits {
+			if q := s.whyNotFilled(room, c.node); q != nil && s.isFilled(ctx, row) {
+				p, waits = q, false
 			}
 		}
 		if p == nil {
-			return "", "", nil
+			return "", "", false, nil
 		}
+		turn = turn || waits
 		refusals = append(refusals, p)
 	}
-	return whyNoNode(refusals, unknown), waitsOn(refusals), nil
+	return whyNoNode(refusals, unknown), waitsOn(refusals), turn, nil
 }
 
 // sayRefused writes why a waiting start finds no room, at most once per waitingRetry since the figures in it
@@ -322,7 +330,8 @@ func (s *Service) sayRefused(ctx context.Context, row store.Workspace, why strin
 	s.mu.Lock()
 	early := now.Before(s.saidWaiting[row.ID])
 	s.mu.Unlock()
-	if said := deref(row.RuntimeError); !early || !strings.HasSuffix(said, startsByItself) && !strings.HasSuffix(said, triedByItself) {
+	if said := deref(row.RuntimeError); !early || !strings.HasSuffix(said, startsByItself) && !strings.HasSuffix(said, triedByItself) &&
+		!strings.HasSuffix(said, startsByShare) {
 		if !s.sayWaiting(ctx, row, why) {
 			return
 		}
@@ -375,6 +384,11 @@ func (s *Service) forgetWaited(rows []store.Workspace) {
 			if !still[id] {
 				delete(held, id)
 			}
+		}
+	}
+	for id := range s.turns {
+		if !still[id] && s.placing[id] == nil {
+			delete(s.turns, id)
 		}
 	}
 }

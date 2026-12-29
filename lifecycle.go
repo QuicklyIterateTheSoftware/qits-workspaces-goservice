@@ -48,6 +48,7 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 	if cfg.Lifecycle.NodesURL != "" {
 		// The second home of a workspace's container (qits-5341).
 		svc.Containers = nodescontrol.New(cfg.Lifecycle.NodesURL, tokens)
+		svc.Subject = tokens.ClientID // idp's subject of a service's token
 		targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 		svc.CredentialVolumes, svc.TargetReserves = targets, targets
 		svc.FillProjects, svc.ProjectID = projects.FillProjects, projects.ProjectID

@@ -31,8 +31,12 @@
     "imageDigest": null,
     "requestedAt": "2026-01-01T00:00:00Z",
     "requestedBy": "00000000-0000-4000-8000-000000000002",
-    "at": null
+    "at": null,
+    "healthySince": null,
+    "imageLocal": null,
+    "returnsTo": null
   },
+  "versionBefore": null,
   "reportedAt": null,
   "tasks": [
     {

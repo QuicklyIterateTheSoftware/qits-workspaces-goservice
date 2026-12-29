@@ -17,6 +17,9 @@
       }
     ],
     "memoryLimitMb": 128,
+    "usableMemoryMb": null,
+    "allotmentsApply": false,
+    "proxy": false,
     "report": {
       "reportedAt": "2026-01-01T00:00:00Z",
       "agentVersion": "2026.1224.93000",
@@ -28,7 +31,8 @@
           "interface": "eth0",
           "kind": "lan"
         }
-      ]
+      ],
+      "proxy": null
     },
     "capabilities": {
       "gateway": false,
@@ -57,6 +61,9 @@
     ],
     "allowedPorts": [],
     "memoryLimitMb": 128,
+    "usableMemoryMb": null,
+    "allotmentsApply": false,
+    "proxy": false,
     "report": {
       "reportedAt": "2026-01-01T00:00:00Z",
       "agentVersion": "2026.1224.93000",
@@ -68,7 +75,8 @@
           "interface": "eth0",
           "kind": "lan"
         }
-      ]
+      ],
+      "proxy": null
     },
     "capabilities": {
       "gateway": false,
@@ -92,6 +100,9 @@
     "publicAddresses": [],
     "allowedPorts": [],
     "memoryLimitMb": 128,
+    "usableMemoryMb": null,
+    "allotmentsApply": false,
+    "proxy": false,
     "report": null,
     "capabilities": {
       "gateway": false,

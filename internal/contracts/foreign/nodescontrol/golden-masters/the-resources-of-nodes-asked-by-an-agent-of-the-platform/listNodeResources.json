@@ -10,9 +10,34 @@
       "availableBytes": 5368709120,
       "usedBytes": 2962407424
     },
+    "containerMemory": {
+      "usableBytes": 6183632896,
+      "limitsBytes": 0,
+      "othersBytes": 2962407424,
+      "freeBytes": 3221225472
+    },
     "cpu": {
       "cores": 4,
       "busyPercent": 12.5
+    },
+    "load": {
+      "seconds": 30,
+      "average": {
+        "oneMinute": 23.7,
+        "cpus": 12,
+        "of": "host"
+      },
+      "busy": {
+        "percent": 17.3,
+        "cpus": 4,
+        "of": "host"
+      },
+      "waiting": {
+        "cpuPercent": 1.2,
+        "ioPercent": 93.4,
+        "allIoPercent": 71.5,
+        "of": "container"
+      }
     },
     "fileSystems": [
       {
@@ -43,10 +68,17 @@
       "availableBytes": 5368709120,
       "usedBytes": 2962407424
     },
+    "containerMemory": {
+      "usableBytes": 6183632896,
+      "limitsBytes": 0,
+      "othersBytes": 2962407424,
+      "freeBytes": 3221225472
+    },
     "cpu": {
       "cores": 4,
       "busyPercent": null
     },
+    "load": null,
     "fileSystems": [
       {
         "mountPoint": "/",
@@ -70,7 +102,9 @@
     "receivedAt": null,
     "ageSeconds": null,
     "memory": null,
+    "containerMemory": null,
     "cpu": null,
+    "load": null,
     "fileSystems": [],
     "unmeasurableMountPoints": []
   }

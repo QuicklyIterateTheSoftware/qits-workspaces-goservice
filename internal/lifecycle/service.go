@@ -87,6 +87,8 @@ type Service struct {
 	// Containers is nodes-control (qits-5341), the second home of a workspace's container; nil keeps
 	// every workspace on leases.
 	Containers Containers
+	// Subject is the subject of this service's own token, by which nodes-control names its percentages (allotments.go).
+	Subject string
 	// CredentialVolumes, when set, tells the credential volume of each node (qits-system's targets).
 	CredentialVolumes CredentialVolumes
 	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil
@@ -144,7 +146,11 @@ type Service struct {
 	placeLock sync.Mutex
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
-	wake     chan struct{}
+	// turns are the starts that a node refused whose percentages apply, by row; refusedJobs the ids of the containers that
+	// prepare, fill or clean and were refused (allotments.go).
+	turns       map[int64]*turn
+	refusedJobs map[string]refusedJob
+	wake        chan struct{}
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -185,6 +191,7 @@ func New(s *Service) *Service {
 	s.waiting = map[int64]*Process{}
 	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
 	s.unfilled = map[string]unfilledNode{}
+	s.turns, s.refusedJobs = map[int64]*turn{}, map[string]refusedJob{}
 	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
 	s.wake = make(chan struct{}, 1)
 	return s
@@ -514,6 +521,9 @@ func (s *Service) Start(ctx context.Context, id int64) (string, error) {
 	if p, waits, err := s.waitForOld(ctx, row); waits || err != nil {
 		return p, err
 	}
+	if why := s.pausedStart(row); why != "" {
+		return "", &Refusal{Status: http.StatusConflict, Code: CodeNoSpace, Message: why}
+	}
 	return s.beginStart(ctx, row, true)
 }
 
@@ -807,6 +817,11 @@ func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string
 // that waited goes on waiting (qits-5432). A start on nodes-control that the end of this process cut
 // short waits from now on, so the next process goes on with it.
 func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to string) (startFound, error) {
+	return s.endStartWaiting(ctx, rowID, tokenID, why, to, false)
+}
+
+// endStartWaiting is endStartTo after which the start waits, with wait, whether it did before or not (allotments.go).
+func (s *Service) endStartWaiting(ctx context.Context, rowID int64, tokenID, why, to string, wait bool) (startFound, error) {
 	cut := ctx.Err() != nil
 	if cut {
 		to = ""
@@ -845,8 +860,12 @@ func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to 
 			return err
 		}
 		if to != "" {
-			if fail || !waitsToStart(w) {
+			switch {
+			case fail || !waitsToStart(w) && !wait:
 				w.QueuedAt = nil
+			case w.QueuedAt == nil:
+				now := s.now().UTC()
+				w.QueuedAt = &now
 			}
 			w.RuntimeStatus = to
 		}

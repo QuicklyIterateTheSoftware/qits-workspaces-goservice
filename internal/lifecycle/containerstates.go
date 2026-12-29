@@ -315,11 +315,17 @@ func upperFirst(s string) string {
 }
 
 // restartGone starts a gone container again, once: a new generation with the same volumes. When no node
-// has the memory now, the row is STOPPED with "no space available", as a start would leave it; any other
+// has the memory now, the row is STOPPED with "no space available", as a start would leave it, and its start
+// waits where that of a start would; any other
 // failure is asked again on the watch's next pass.
 func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodescontrol.Container) {
 	got, err := s.Containers.StartContainer(ctx, c.ID)
 	noSpace := nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit)
+	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go).
+	waits := nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.sharesApplyOn(ctx, deref(row.Node))
+	if waits {
+		s.noteAsked(row.ID)
+	}
 	var was, token string
 	txErr := s.tx(ctx, func(q *store.Queries) error {
 		w, err2 := q.LockWorkspace(ctx, row.ID)
@@ -336,6 +342,11 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 			clearRecreate(&w)
 			w.RuntimeStatus, w.QueuedAt, w.ContainerGoneAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 			w.RuntimeError = truncated(noSpaceText([]*nodescontrol.Problem{p}, nil))
+			if waits {
+				told := measured{shares: map[string]share{deref(w.Node): {}}}.told(p, deref(w.Node))
+				refusals := []*nodescontrol.Problem{told}
+				s.setWaiting(&w, nil, noSpaceText(refusals, nil)+waitsOn(refusals))
+			}
 		default:
 			w.ContainerGoneAt = nil
 		}

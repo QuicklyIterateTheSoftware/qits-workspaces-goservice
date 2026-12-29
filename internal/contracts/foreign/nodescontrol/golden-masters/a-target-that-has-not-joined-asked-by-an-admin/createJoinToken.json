@@ -15,6 +15,9 @@
     "publicAddresses": [],
     "allowedPorts": [],
     "memoryLimitMb": 128,
+    "usableMemoryMb": null,
+    "allotmentsApply": false,
+    "proxy": false,
     "report": null,
     "capabilities": {
       "gateway": false,
