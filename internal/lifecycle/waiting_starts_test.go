@@ -384,6 +384,7 @@ func TestARecreateWhoseCallerWentAwayStillStarts(t *testing.T) {
 	real := e.Service.Containers
 	e.Service.Containers = hangsUp{real, hangUp}
 	_, _ = e.Service.Recreate(caller, w.ID, "", "alice")
+	eventually(t, "the recreate goes on without its caller", func() bool { return row(t, e, w.ID).QueuedAt != nil })
 	e.Service.Containers = real
 	waits(t, e, w.ID, "still ending")
 	e.Nodes.Forget(w.ContainerID.String())

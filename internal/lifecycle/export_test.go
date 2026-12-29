@@ -59,3 +59,6 @@ func Kept(s *Service) (slots, waits, late int) {
 	defer s.mu.Unlock()
 	return len(s.provisions), len(s.awaiting), len(s.late)
 }
+
+// SetPullWithin sets how long a node may take for the image of a renewal or a recreate.
+func SetPullWithin(s *Service, d time.Duration) { s.pullWithin = d }

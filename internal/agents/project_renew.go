@@ -74,6 +74,11 @@ func (s *Service) renewProjects(ctx context.Context) {
 				continue
 			}
 		}
+		// The old container runs until the new image is on its node. Meanwhile the agents may begin a turn, so each pass looks anew.
+		if ready, err := s.Lifecycle.ImageReady(ctx, id); err != nil || !ready {
+			s.warn("renew", err)
+			continue
+		}
 		s.markReplace(id, deref(version), lease, w.ContainerID, w.ContainerGeneration, nil)
 		// The stop clears a request with the row it writes; one that fails leaves it for the next pass.
 		if err := s.Lifecycle.Stop(ctx, id, by); err != nil {

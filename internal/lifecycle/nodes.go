@@ -1066,6 +1066,9 @@ func (s *Service) stopOnNodes(ctx context.Context, row store.Workspace, by strin
 	s.Tokens.Delete(ctx, token)
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
+	if live(was) {
+		s.noteWithout(row.ID)
+	}
 	s.stoppedBy(ctx, row, was, by, why)
 	return nil
 }
@@ -1137,6 +1140,7 @@ func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, r
 	s.abandonStart(row.ID, "The placement was given up.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
 	if live(was) {
+		s.noteWithout(row.ID)
 		s.containerStopped(ctx, row.ID, row.Repository().Key(), "", why)
 	}
 	return nil

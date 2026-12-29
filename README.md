@@ -504,6 +504,19 @@ is unchanged and stays the default.
   failure is that of an ordinary start. A stop, a delete or a discard ends the wait. It is on the row
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
   refused at once, but for a node whose percentages apply.
+- **The image first** (qits-5834, `internal/lifecycle/imagefirst.go`). A container that runs is stopped for a new one only once the node has
+  the new image: at the renewal of a desk, at the recreate that a project's own agent asks for, and at a recreate by anybody else, there on the
+  node where the next container would go. nodes-control has no call for a pull, so a job of 16 MiB (`ws-<n> image preparation`, no volume, no
+  secret but the registry login) is requested with the image and ends at once. It gets 9 minutes, and is given up afterwards.
+  - *Nobody waits for it*: the scheduler of the agents asks `ImageReady` in each pass and goes on. A recreate answers after 10 seconds at most; the row is
+    then still RUNNING, its process tells the rest, and what happened to the workspace meanwhile goes first (a stop, an agent that works).
+  - *It fails, or does not end in time*: the old container runs on. A renewal is tried again every 5 minutes, and the row's `runtimeError` says `not renewed
+    yet: …`, with one WARN for each new reason. A recreate is 409 `WORKSPACE_IMAGE_NOT_PULLED`, or its process fails, and has to be asked for again.
+  - *No memory for the job*: it is not requested while the node has less than 16 MiB free, or while a desk waits for memory there. A recreate then goes as
+    before, with the pull after the stop. A renewal waits for an hour, and then goes that way too, if the node has the memory for the workspace again.
+    When nodes-control itself refuses, as in a maintenance, the old container runs on.
+  - *A restart of this service during the pull* leaves the old container running. The scheduler begins anew; a recreate has to be asked for again.
+  - The log line `a workspace has a container again` has the time `without` one, from the stop until the next one runs.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited
   before it was RUNNING: FAILED), failed FAILED with nodes-control's problem, `outOfMemory` is told to the agents as on a lease. A container

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -179,6 +180,9 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}
+	if c.State != nodescontrol.StateRunning && strings.HasPrefix(deref(row.RuntimeError), notRenewed) {
+		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
+	}
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
 	// No daemon of a container that ended connects late (qits-5438): without its token nothing waits for it.
 	_, late := s.lateSince(row)
@@ -282,6 +286,7 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	s.mu.Unlock()
 	switch a.follow {
 	case followAwaitDaemon:
+		s.tellWithout(row.ID, c.Node.Target)
 		containerRuns(process, "nodes-control reports the container running on node "+c.Node.Target+".")
 		h := homeOf(row)
 		s.wg.Add(1)

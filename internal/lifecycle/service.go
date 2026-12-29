@@ -151,6 +151,12 @@ type Service struct {
 	placeLock sync.Mutex
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
+	// pulls are the pulls of images onto nodes, by both; pullWithin is how long one may take. recreates are the recreates that wait
+	// for one, by row, and without is since when a row has had no container (imagefirst.go).
+	pulls      map[string]*imagePull
+	pullWithin time.Duration
+	recreates  map[int64]*recreating
+	without    map[int64]time.Time
 	// turns are the starts that a node refused whose percentages apply, by row; refusedJobs the ids of the containers that
 	// prepare, fill or clean and were refused (allotments.go).
 	turns       map[int64]*turn
@@ -201,6 +207,8 @@ func New(s *Service) *Service {
 	s.turns, s.refusedJobs = map[int64]*turn{}, map[string]refusedJob{}
 	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
 	s.unfiled = map[int64]string{}
+	s.pulls, s.pullWithin = map[string]*imagePull{}, pullLimit
+	s.recreates, s.without = map[int64]*recreating{}, map[int64]time.Time{}
 	s.wake = make(chan struct{}, 1)
 	return s
 }
@@ -1246,6 +1254,10 @@ type Recreation struct {
 // STOPPED and says so. While a start waits there is no container to replace, so
 // another recreate joins it.
 //
+// Where the next container goes to a node, that node gets the image first, and the old container runs
+// on meanwhile (qits-5834, imagefirst.go). When that takes longer than the answer waits, the row is
+// still RUNNING in the answer, and the process tells the rest.
+//
 // A project agent that asks for its own workspace is always in a turn, so for
 // it the request is only recorded (qits-5215), and the agent scheduler
 // replaces the container once every agent there rests. That is so also when
@@ -1270,9 +1282,17 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 		at, err := s.requestRecreate(ctx, id, by)
 		return Recreation{RequestedAt: at}, err
 	}
+	if node := s.nextNode(ctx, row); node != "" {
+		return s.recreateAfterPull(ctx, row, node, by)
+	}
 	if err := s.deleteOnTarget(ctx, row, reason("recreate", by), true); err != nil {
 		return Recreation{}, err
 	}
+	return s.startRecreated(ctx, id)
+}
+
+// startRecreated starts the row whose container was deleted for a new one, or joins its start.
+func (s *Service) startRecreated(ctx context.Context, id int64) (Recreation, error) {
 	fresh, err := s.requireActive(ctx, id)
 	if err != nil {
 		return Recreation{}, err

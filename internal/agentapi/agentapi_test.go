@@ -272,6 +272,8 @@ func ptr[T any](v T) *T { return &v }
 
 type fakeLife struct{ q *store.Queries }
 
+func (f *fakeLife) ImageReady(context.Context, int64) (bool, error) { return true, nil }
+
 func (f *fakeLife) CreateSlot(ctx context.Context, repositoryID string) (store.Workspace, error) {
 	return f.q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: repositoryID})
 }

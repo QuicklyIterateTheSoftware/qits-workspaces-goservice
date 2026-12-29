@@ -220,3 +220,31 @@ func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
 		})
 	}
 }
+
+// The desk works on while its node gets the new image, and is stopped only then (qits-5834).
+func TestAProjectWorkspaceIsStoppedOnceItsImageIsThere(t *testing.T) {
+	for name, asked := range map[string]bool{"renewed": false, "a requested recreate": true} {
+		t.Run(name, func(t *testing.T) {
+			e, slot, ids := deskOn(t, olderDaemon, time.Hour)
+			if asked {
+				e.setWorkspace(slot, func(w *store.Workspace) { w.RecreateRequestedAt, w.RecreateRequestedBy = ptr(time.Now()), ptr("desk") })
+			}
+			missing := func(yes bool) { e.life.read(func(f *fakeLife) { f.imageMissing = yes }) }
+			missing(true)
+			e.pass()
+			e.pass()
+			e.stopsAre()
+			if a := e.agentRow(ids[0]); a.StartedAt == nil {
+				t.Fatalf("the desk is held: %+v", a)
+			}
+			e.state(slot, ids[0], apigen.AgentActivityStateBusy.String())
+			missing(false)
+			e.pass()
+			e.stopsAre() // it began a turn meanwhile
+			e.state(slot, ids[0], apigen.AgentActivityStateIdle.String())
+			e.setAgent(ids[0].String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
+			e.pass()
+			e.stopsAre(slot)
+		})
+	}
+}

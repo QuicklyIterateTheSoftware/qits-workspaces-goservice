@@ -67,6 +67,9 @@ type Lifecycle interface {
 	StopAdhoc(ctx context.Context, id int64, by string) error
 	DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error
 	Stop(ctx context.Context, id int64, by string) error
+	// ImageReady: the workspace's node has the image of its next container, so that the running one may be stopped for it. It does not
+	// wait: the first question has the node get it (qits-5834).
+	ImageReady(ctx context.Context, id int64) (bool, error)
 	Discard(ctx context.Context, id int64, result string) error
 	AnnounceRemoved(ctx context.Context, rowID int64, repositoryID, why string)
 	Logins() *lifecycle.Logins

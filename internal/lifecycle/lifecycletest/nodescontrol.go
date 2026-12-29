@@ -83,6 +83,11 @@ type NodesControl struct {
 	Shares         map[string]*Share
 	TooLarge       map[string]bool
 	AllotmentReads int
+	// PullTakes is how long a node needs for an image that it does not have, 0 for none; PullFails is why no node gets one. OnNode are
+	// the images that the nodes have or are getting, by node and image, and since when.
+	PullTakes time.Duration
+	PullFails string
+	OnNode    map[string]time.Time
 	// ended are the ids given up.
 	ended map[string]bool
 }
@@ -177,6 +182,7 @@ type fakeContainer struct {
 // the more memory.
 func NewNodesControl(t testing.TB) *NodesControl {
 	n := &NodesControl{containers: map[string]*fakeContainer{}, ended: map[string]bool{}, NoSpace: map[string]int{}, Unfit: map[string]bool{},
+		OnNode: map[string]time.Time{},
 		Shares: map[string]*Share{}, TooLarge: map[string]bool{},
 		FillExit: map[string]int{}, Unfillable: map[string]bool{},
 		Nodes: []nodescontrol.Node{
@@ -215,7 +221,7 @@ func NewNodesControl(t testing.TB) *NodesControl {
 	mux.HandleFunc("GET /nodes/api/containers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n.with(w, r, func(c *fakeContainer) {
 			seen := c.c
-			if n.PullsFor > 0 && strings.HasSuffix(c.req.Reference, " preparation") {
+			if n.PullsFor > 0 && strings.HasSuffix(c.req.Reference, " preparation") && !isPulling(c.req) {
 				n.PullsFor--
 				seen.State, seen.ExitCode = nodescontrol.StatePulling, nil
 			}
@@ -223,7 +229,7 @@ func NewNodesControl(t testing.TB) *NodesControl {
 				n.FillPullsFor--
 				seen.State, seen.ExitCode = nodescontrol.StatePulling, nil
 			}
-			answer(w, 200, seen)
+			answer(w, 200, n.seen(c, seen))
 		})
 	})
 	mux.HandleFunc("POST /nodes/api/containers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +314,7 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, nodescontrol.CodeInvalidRequest, err.Error())
 		return
 	}
-	if strings.HasSuffix(req.Reference, " preparation") && n.BeforePrepare != nil {
+	if strings.HasSuffix(req.Reference, " preparation") && !isPulling(req) && n.BeforePrepare != nil {
 		n.BeforePrepare()
 	}
 	n.mu.Lock()
@@ -361,6 +367,9 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(req.Reference, " preparation") {
 		code := n.PrepareExit
+		if isPulling(req) {
+			code = 0
+		}
 		state, exit = nodescontrol.StateExited, &code
 	}
 	now := time.Now().UTC()
@@ -391,6 +400,14 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 
 // pull fails the container when no node has the image and its login does not open the registry.
 func (n *NodesControl) pull(c *fakeContainer) {
+	if image := c.c.Node.Target + " " + c.req.Image; n.OnNode[image].IsZero() {
+		if n.PullFails != "" {
+			why := "the image " + c.req.Image + " could not be pulled: " + n.PullFails
+			c.c.State, c.c.ExitCode, c.c.Problem = nodescontrol.StateFailed, nil, &why
+			return
+		}
+		n.OnNode[image] = time.Now().Add(n.PullTakes)
+	}
 	if !n.ImageMissing || c.req.RegistryLogin != nil && n.Pulls(*c.req.RegistryLogin) {
 		return
 	}
@@ -410,9 +427,17 @@ func (n *NodesControl) list(w http.ResponseWriter, r *http.Request) {
 		if consumer := r.URL.Query().Get("consumer"); consumer != "" && c.c.Consumer != consumer {
 			continue
 		}
-		out = append(out, c.c)
+		out = append(out, n.seen(c, c.c))
 	}
 	answer(w, 200, out)
+}
+
+// seen is the container c as nodes-control shows it: while its node still gets the image, it is pulling.
+func (n *NodesControl) seen(c *fakeContainer, as nodescontrol.Container) nodescontrol.Container {
+	if at, ok := n.OnNode[c.c.Node.Target+" "+c.req.Image]; ok && time.Now().Before(at) && as.Wanted == "running" {
+		as.State, as.ExitCode = nodescontrol.StatePulling, nil
+	}
+	return as
 }
 
 // Set changes container id as change says; false when the fake has no such container.
@@ -513,11 +538,18 @@ func (n *NodesControl) PreparePuts() []Put {
 	defer n.mu.Unlock()
 	var out []Put
 	for _, p := range n.Puts {
-		if strings.HasSuffix(p.Request.Reference, " preparation") {
+		if strings.HasSuffix(p.Request.Reference, " preparation") && !isPulling(p.Request) {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// PullPuts are the requests of the containers that only bring an image onto a node.
+func (n *NodesControl) PullPuts() []Put { return n.putsOf(isPulling) }
+
+func isPulling(r nodescontrol.Request) bool {
+	return strings.HasSuffix(r.Reference, " image preparation")
 }
 
 // Volumes is a fake of qits-system's credential volumes, by target id.

@@ -546,6 +546,13 @@ type Daemons struct {
 	Dropped      []int64
 }
 
+// Answer sets the answers while the service runs.
+func (d *Daemons) Answer(answers map[string]lifecycle.CleanupAnswer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Answers = answers
+}
+
 func (d *Daemons) Drop(rowID int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
