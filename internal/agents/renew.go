@@ -18,7 +18,7 @@ import (
 type RenewedToken = apigen.RenewedToken
 
 // RenewToken gives a live agent a new qits-idp token without ending it: a
-// token with the same claims (project goes by WithoutProject) and Git refs is minted
+// token with the same claims and Git refs is minted
 // and stored, the old one is revoked, and a RUNNING agent's harness is started again on its session,
 // so it reads the new QITS_TOKEN. A QUEUED or STOPPED agent is not started:
 // its next start carries the new token. Without force, the renewal of an agent
@@ -141,26 +141,12 @@ func (s *Service) tokenMintOf(ctx context.Context, a store.AgentWorktree) (m tok
 		if m.refs == nil {
 			m.refs = []string{}
 		}
-		project := ""
-		if !s.WithoutProject.For(ctx, lifecycle.TokenDeveloper) {
-			if project, err = s.projectUUID(ctx, a); err != nil {
-				return m, err
-			}
-		}
 		m.mint = func(ctx context.Context) (lifecycle.Token, error) {
-			return s.Tokens.CommissionStandingAgent(ctx, id, deref(a.ProjectSlug), project, deref(a.AgentName), m.refs)
+			return s.Tokens.CommissionStandingAgent(ctx, id, deref(a.ProjectSlug), "", deref(a.AgentName), m.refs)
 		}
 	case isProject(a):
 		m.mint, err = s.projectMint(ctx, a)
 	default:
-		project := ""
-		if !s.namesNoProject(ctx, a) {
-			if project, err = s.projectOf(ctx, a.Repository().Key()); err != nil {
-				s.log().Warn("an agent's token was not renewed: its project could not be read; nothing changed", "agent", id, "error", err)
-				return m, &lifecycle.Refusal{Status: http.StatusServiceUnavailable,
-					Message: "The agent's project could not be read; nothing changed. Try again."}
-			}
-		}
 		if m.refs, err = s.agentRefs(ctx, a); err != nil {
 			return m, err
 		}
@@ -169,7 +155,7 @@ func (s *Service) tokenMintOf(ctx context.Context, a store.AgentWorktree) (m tok
 			return m, err
 		}
 		m.mint = func(ctx context.Context) (lifecycle.Token, error) {
-			return s.Tokens.CommissionAgent(ctx, id, project, m.refs, a.AdminAgent, person)
+			return s.Tokens.CommissionAgent(ctx, id, "", m.refs, a.AdminAgent, person)
 		}
 	}
 	return m, err

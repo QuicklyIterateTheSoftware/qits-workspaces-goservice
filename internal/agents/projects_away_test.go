@@ -2,7 +2,6 @@ package agents_test
 
 import (
 	"context"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +11,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 )
 
-// While qits-projects cannot tell a project's UUID, no token is minted or renewed without it: the token
-// would lack the project for its whole life. What the slug answers goes on (qits-4950).
+// While qits-projects cannot tell a project's UUID, tokens still mint and renew without a project claim,
+// and what the slug answers goes on (qits-4950, qits-5404).
 func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -22,14 +21,15 @@ func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 	held := deref(e.row(id).CommissionedTokenID)
 
 	e.repos.ProjectsDown = true
-	unminted := e.dispatch("w-second", "go").Agent.AgentID
-	if got := e.row(unminted); got.CommissionedTokenID != nil {
-		t.Errorf("a token was minted without its project: %+v", got)
+	second := e.dispatch("w-second", "go").Agent.AgentID
+	if got := e.row(second); got.CommissionedTokenID == nil {
+		t.Errorf("a token was not minted without qits-projects: %+v", got)
 	}
-	_, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice")
-	refusal(t, err, http.StatusServiceUnavailable)
-	if got := deref(e.row(id).CommissionedTokenID); got != held {
-		t.Errorf("the token held is %q, was %q", got, held)
+	if _, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice"); err != nil {
+		t.Fatalf("renew without qits-projects: %v", err)
+	}
+	if got := deref(e.row(id).CommissionedTokenID); got == held {
+		t.Error("the token was not renewed")
 	}
 	for _, project := range []string{"qits", projectID} {
 		if project == projectID {
@@ -58,15 +58,10 @@ func TestWhileAProjectsUUIDCannotBeTold(t *testing.T) {
 		}
 	}
 
-	e.repos.ProjectsDown = false
-	if _, err := e.svc.RenewToken(ctx, uuid.MustParse(id), true, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if got := deref(e.row(id).CommissionedTokenID); got == held {
-		t.Error("the token was not renewed")
-	}
-	if slices.Contains(e.tokens.projects, "") {
-		t.Errorf("tokens minted for the projects %q", e.tokens.projects)
+	for _, p := range e.tokens.projects {
+		if p != "" {
+			t.Errorf("tokens minted with project claim: %q", e.tokens.projects)
+		}
 	}
 }
 

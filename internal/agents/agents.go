@@ -160,8 +160,7 @@ type Service struct {
 	Repositories   lifecycle.Repositories
 	Projects       Projects
 	Daemon         Daemon
-	Tokens         Tokens
-	WithoutProject lifecycle.WithoutProject // which tokens name no project
+	Tokens       Tokens
 	// TellDaemon sends a frame to a workspace's daemon; nil: none is sent.
 	TellDaemon             func(ctx context.Context, rowID int64, m daemonproto.Message) error
 	AgyTermsAccepted       func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not

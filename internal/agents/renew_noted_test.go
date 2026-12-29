@@ -508,7 +508,8 @@ func TestARenewalThatFailsIsTriedAgain(t *testing.T) {
 func TestARenewalThatCannotBeReadStopsNothing(t *testing.T) {
 	b := newBusy(t)
 	b.ask(false)
-	b.repos.ProjectsDown = true
+	b.exec(`update agent_worktree set kind = 'PROJECT', work_id = null, entity_id = null, ticket_id = null, epic_id = null, wrapper_branch = null, work_qualified_id = null, agent_name = 'ui-builder', surface = 'project.ui-builder', token_kind = 'named-agent', token_context = null, project_slug = 'qits' where id = $1`, b.id)
+	b.projects.set(func(f *fakeProjects) { f.slugsDown = true })
 	b.rests()
 	a := b.agent()
 	if b.yields() != 0 || len(b.h.launched()) != 1 || a.TokenRenewalFailures != 1 || deref(a.TokenRenewalError) == "" {

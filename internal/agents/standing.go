@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -567,14 +566,7 @@ func (s *Service) mintStandingToken(ctx context.Context, id uuid.UUID, gitRefs [
 	if gitRefs == nil {
 		gitRefs = []string{}
 	}
-	var tok lifecycle.Token
-	project := ""
-	if !s.WithoutProject.For(ctx, lifecycle.TokenDeveloper) {
-		project, err = s.projectUUID(ctx, a)
-	}
-	if err == nil {
-		tok, err = s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), project, deref(a.AgentName), gitRefs)
-	}
+	tok, err := s.Tokens.CommissionStandingAgent(ctx, id.String(), deref(a.ProjectSlug), "", deref(a.AgentName), gitRefs)
 	if err != nil {
 		s.log().Warn("could not mint standing agent token; will retry", "agent", id, "project", deref(a.ProjectSlug), "name", deref(a.AgentName), "error", err)
 		return false

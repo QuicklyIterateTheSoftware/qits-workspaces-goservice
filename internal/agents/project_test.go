@@ -203,8 +203,8 @@ func TestEachProjectAgentStartsOnATokenOfItsOwnKind(t *testing.T) {
 		t.Fatalf("the refinement session runs as %q", got)
 	}
 	want := map[string][]string{
-		"desk-delivery": {"desk-delivery", projectID, projectID, ""},
-		"refinement":    {"refinement", "7", projectID, "qits-9"},
+		"desk-delivery": {"desk-delivery", projectID, "", ""},
+		"refinement":    {"refinement", "7", "", "qits-9"},
 	}
 	if len(e.tokens.projectAsks) != len(want) {
 		t.Fatalf("commissioned %v, want one token each", e.tokens.projectAsks)

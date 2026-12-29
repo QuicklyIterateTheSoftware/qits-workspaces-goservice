@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/toggles"
 )
@@ -15,7 +16,17 @@ const AgyTermsToggle = "workspaces-agy-terms-accepted"
 // agyTermsSubject is whom the question is about: the platform, as there is one owner.
 const agyTermsSubject = "platform"
 
-// AgyTermsAccepted asks AgyTermsToggle, with ProjectClaimOptions' client. Without an answer nothing was accepted.
+// agyTermsPatience bounds the question: an agent start does not wait for qits-toggles.
+const agyTermsPatience = time.Second
+
+// AgyTermsOptions are those of AgyTermsToggle's client.
+func AgyTermsOptions(tokens toggles.TokenSource) toggles.Options {
+	o := ToggleOptions(tokens)
+	o.Timeout = agyTermsPatience
+	return o
+}
+
+// AgyTermsAccepted asks AgyTermsToggle, with AgyTermsOptions' client. Without an answer nothing was accepted.
 func AgyTermsAccepted(c *toggles.Client, log *slog.Logger) func(ctx context.Context) bool {
 	return func(ctx context.Context) bool {
 		on, err := c.Bool(askedFor(ctx, agyTermsSubject), AgyTermsToggle)

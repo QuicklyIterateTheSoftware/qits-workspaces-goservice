@@ -108,8 +108,6 @@ type Service struct {
 	// FillFromMirror, when set, tells whether a new placement of the row gets a directory filled from the
 	// node's git mirror (filltoggle.go), instead of a volume its daemon clones into.
 	FillFromMirror func(ctx context.Context, rowID int64) bool
-	// WithoutProject, when set, tells which tokens name no project (projectclaimtoggle.go).
-	WithoutProject WithoutProject
 	// AgyTermsAccepted, when set, tells whether the owner has accepted Antigravity's terms (agytermstoggle.go).
 	AgyTermsAccepted func(ctx context.Context) bool
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
@@ -914,21 +912,11 @@ func (s *Service) endStartWaiting(ctx context.Context, rowID int64, tokenID, why
 // token or lease meanwhile, or was closed, keeps what it has. An error is the
 // runtime error saying why there is no token.
 func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) (string, startFound, error) {
-	var repo RepositoryWithProject
-	var err error
-	if s.WithoutProject.For(ctx, TokenContainer) {
-		repo.Repository, err = s.requireRepository(ctx, row.Repository().Key())
-	} else {
-		repo, err = s.requireRepositoryWithProject(ctx, row.Repository().Key())
-	}
+	repo, err := s.requireRepository(ctx, row.Repository().Key())
 	if err != nil {
 		return "", startOurs, errors.New(codeTokenUnavailable + ": " + err.Error())
 	}
-	project := ""
-	if p := parseUUID(repo.ProjectID); p != nil {
-		project = p.String()
-	}
-	tok, err := s.Tokens.Commission(ctx, row.ID, project, workspaceClaim(repo.Repository, row.ID))
+	tok, err := s.Tokens.Commission(ctx, row.ID, "", workspaceClaim(repo, row.ID))
 	if err != nil {
 		return "", startOurs, errors.New(codeTokenUnavailable + ": " + err.Error())
 	}

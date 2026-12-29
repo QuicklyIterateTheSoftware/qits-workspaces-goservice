@@ -211,16 +211,9 @@ func TestAStandingAgentStaysWhileItsProjectCannotBeLookedUp(t *testing.T) {
 	})
 	t.Run("a new agent", func(t *testing.T) {
 		e, sp, svc := start(t)
-		for _, down := range []bool{true, false} {
-			set(sp, declared, down, nil)
-			svc.ReconcileStandingAgents(t.Context())
-			if dev := e.onlyStanding(); len(e.tokens.projects) != 0 {
-				t.Fatalf("without its project's UUID: %+v, tokens %q", dev, e.tokens.projects)
-			}
-		}
-		set(sp, declared, false, known)
+		set(sp, declared, true, nil)
 		svc.ReconcileStandingAgents(t.Context())
-		if dev := e.onlyStanding(); !slices.Equal(e.tokens.projects, []string{projectID}) || !slices.Equal(e.tokens.named, []string{dev.ID.String()}) {
+		if dev := e.onlyStanding(); !slices.Equal(e.tokens.projects, []string{""}) || !slices.Equal(e.tokens.named, []string{dev.ID.String()}) {
 			t.Errorf("the agent %+v, tokens for %q of %q", dev, e.tokens.projects, e.tokens.named)
 		}
 	})

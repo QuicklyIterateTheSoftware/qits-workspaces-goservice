@@ -932,22 +932,8 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	return false
 }
 
-// workTokenKind is the kind of a dispatched or an ad-hoc agent's token.
-func workTokenKind(a store.AgentWorktree) string {
-	if isAdhoc(a) {
-		return lifecycle.TokenAdhoc
-	}
-	return lifecycle.TokenWork
-}
-
-// namesNoProject: the token of a dispatched or an ad-hoc agent, or of a worker, that is minted now has no claim
-// project. A worker is of none, whatever the toggle says (qits-5421).
-func (s *Service) namesNoProject(ctx context.Context, a store.AgentWorktree) bool {
-	return isWorker(a) || s.WithoutProject.For(ctx, workTokenKind(a))
-}
-
-// mintToken commissions the agent's own token at qits-idp: its project, its
-// Git refs, agent-<id> as its context, and an ad-hoc agent's leader. gone: the
+// mintToken commissions the agent's own token at qits-idp: its Git refs,
+// agent-<id> as its context, and an ad-hoc agent's leader. gone: the
 // leader was deleted, so there is no token for the agent, now or later.
 func (s *Service) mintToken(ctx context.Context, id uuid.UUID) (gone bool) {
 	if s.Tokens == nil || !edgeConfigured(s.Domain) {
@@ -967,15 +953,11 @@ func (s *Service) mintToken(ctx context.Context, id uuid.UUID) (gone bool) {
 		raw, _ := json.Marshal(refs)
 		named = ptr(string(raw))
 	}
-	// Never without the project or the leader for a failed read: the token would lack it for its whole life.
-	project := ""
+	// Never without the leader for a failed read: the token would lack it for its whole life.
 	person, err := s.personOf(ctx, a)
-	if err == nil && !s.namesNoProject(ctx, a) {
-		project, err = s.projectOf(ctx, a.Repository().Key())
-	}
 	var tok lifecycle.Token
 	if err == nil {
-		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), project, refs, a.AdminAgent, person)
+		tok, err = s.Tokens.CommissionAgent(ctx, id.String(), "", refs, a.AdminAgent, person)
 	}
 	if errors.Is(err, lifecycle.ErrPersonGone) {
 		s.log().Info("an agent gets no token: its leader was deleted", "agent", id, "leader", person)

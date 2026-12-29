@@ -109,17 +109,6 @@ func roomItem(a store.AgentWorktree) (workids.Ref, error) {
 	return item, nil
 }
 
-// projectTokenKind is the kind of a project agent's token.
-func projectTokenKind(a store.AgentWorktree) string {
-	switch deref(a.TokenKind) {
-	case kindRefinement:
-		return lifecycle.TokenRoom
-	case "named-agent":
-		return lifecycle.TokenUIBuilder
-	}
-	return lifecycle.TokenDesk
-}
-
 func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) (lifecycle.Token, error) {
 	mint, err := s.projectMint(ctx, a)
 	if err != nil {
@@ -130,27 +119,22 @@ func (s *Service) commissionProject(ctx context.Context, a store.AgentWorktree) 
 
 // projectMint reads what the token of a project agent states; the answer mints it.
 func (s *Service) projectMint(ctx context.Context, a store.AgentWorktree) (func(context.Context) (lifecycle.Token, error), error) {
-	project, tokenContext := "", deref(a.TokenContext)
-	without := s.WithoutProject.For(ctx, projectTokenKind(a))
-	if without && deref(a.TokenKind) == kindRefinement {
+	tokenContext := deref(a.TokenContext)
+	if deref(a.TokenKind) == kindRefinement {
 		if _, err := roomItem(a); err != nil { // its claim entity needs one
 			return nil, err
 		}
 	}
-	if !without || tokenContext == "" { // a row without a context has the project for it
+	if tokenContext == "" { // a row without a context has the project for it
 		var err error
-		if project, err = s.tokenProject(ctx, a); err != nil {
+		if tokenContext, err = s.tokenProject(ctx, a); err != nil {
 			return nil, err
 		}
-		tokenContext = cmp.Or(tokenContext, project)
-	}
-	if without {
-		project = ""
 	}
 	// The claim names the item by its qualified id; qits-projects takes either (qits-4935).
 	entity := cmp.Or(deref(a.TokenEntityQualifiedID), deref(a.TokenEntity))
 	return func(ctx context.Context) (lifecycle.Token, error) {
-		return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), tokenContext, project, entity)
+		return s.Tokens.CommissionProjectAgent(ctx, a.ID.String(), deref(a.TokenKind), tokenContext, "", entity)
 	}, nil
 }
 

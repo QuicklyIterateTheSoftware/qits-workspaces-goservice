@@ -196,7 +196,7 @@ func TestStartAsksForALease(t *testing.T) {
 		got.LeaseID == nil || got.LeaseID.String() != e.System.Last().ID || str(got.CommissionedToken) != "qits_tok_1" {
 		t.Fatalf("row: %+v", got)
 	}
-	if e.Tokens.Projects[0] != lt.ProjectID {
+	if e.Tokens.Projects[0] != "" {
 		t.Fatalf("token project: %v", e.Tokens.Projects)
 	}
 	if a, _ := e.Service.ActiveProcess(ctx, w.ID); a != pid {
@@ -381,8 +381,8 @@ func TestAStartWaitsForTheProjectAndNothingElseDoes(t *testing.T) {
 	e.Repos.ProjectsDown = true
 	_, _ = e.Service.Start(ctx, w.ID)
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !strings.HasPrefix(str(got.RuntimeError), "WORKSPACE_TOKEN_UNAVAILABLE: ") ||
-		got.CommissionedTokenID != nil || got.LeaseID != nil || len(e.Tokens.Minted) != 0 {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || !strings.Contains(str(got.RuntimeError), "the lease spec could not be composed") ||
+		got.CommissionedTokenID != nil || got.LeaseID != nil || len(e.Tokens.Minted) != 1 {
 		t.Fatalf("row %+v %s", got, str(got.RuntimeError))
 	}
 	if list, err := e.Service.List(ctx, lt.RepoID); err != nil || len(list) != 1 {
