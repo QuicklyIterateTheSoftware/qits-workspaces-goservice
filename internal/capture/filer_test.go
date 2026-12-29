@@ -46,10 +46,11 @@ func TestTheFilerFailsOnAnyOtherAnswer(t *testing.T) {
 		body   string
 		want   string
 	}{
-		"a refusal":      {http.StatusForbidden, `{"message":"no"}`, "qits-projects answered 403"},
-		"a server error": {http.StatusBadGateway, ``, "qits-projects answered 502"},
-		"no id":          {http.StatusCreated, `{"id":"00000000-0000-4000-8000-000000000001"}`, "without naming it"},
-		"not JSON":       {http.StatusCreated, `<html>`, "without naming it"},
+		"a refusal":               {http.StatusForbidden, `{"message":"no"}`, "qits-projects answered 403: no"},
+		"a server error":          {http.StatusBadGateway, ``, "qits-projects answered 502"},
+		"a refusal in plain text": {http.StatusRequestEntityTooLarge, "too large\n", "qits-projects answered 413: too large"},
+		"no id":                   {http.StatusCreated, `{"id":"00000000-0000-4000-8000-000000000001"}`, "without naming it"},
+		"not JSON":                {http.StatusCreated, `<html>`, "without naming it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
