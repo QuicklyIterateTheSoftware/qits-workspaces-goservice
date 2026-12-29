@@ -104,9 +104,8 @@ func TestAMoveOrAHandOnKeepsTheOneWaitAndASecondJoinAddsNone(t *testing.T) {
 
 	e.step(t, "ticket/qits-2573", "LIVE", "")
 	eq(t, e.wait(all[0].ID).State, apigen.AgentWaitStateMatched.String())
-	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, all[0].ID)[0].Payload)
-	eq(t, p.State, apigen.AgentWaitStateMatched.String())
-	eq(t, deref(p.Outcome), "LIVE")
+	eq(t, e.settled(all[0].ID), true)
+	eq(t, deref(e.wait(all[0].ID).SubjectState), "LIVE")
 }
 
 func TestAHandDeclaredBranchWaitIsTheMembershipWait(t *testing.T) {
@@ -131,9 +130,8 @@ func TestTheOutcomeClosesTheWait(t *testing.T) {
 			w := e.projectAgentWaits(t, project, it, nil)[0]
 			e.step(t, "ticket/qits-2573", outcome, "")
 			eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
-			// The close says which outcome it was (qits-3651).
-			p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
-			eq(t, deref(p.Outcome), outcome)
+			// The row says which outcome it was (qits-3651).
+			eq(t, deref(e.wait(w.ID).SubjectState), outcome)
 		})
 	}
 }
@@ -184,10 +182,11 @@ func TestADroppedItemCancelsItsBranchWaitsOnly(t *testing.T) {
 	must(e.s.OnEvent(e.ctx(), "t-1", EntityTransitioned, nil, payload))(t)
 
 	eq(t, e.wait(branch.ID).State, apigen.AgentWaitStateCancelled.String())
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, branch.ID)), 1)
+	closed := e.wait(branch.ID)
+	eq(t, e.settled(branch.ID), true)
 	eq(t, e.wait(other.ID).State, apigen.AgentWaitStateOpen.String())
 	must(e.s.OnEvent(e.ctx(), "t-1", EntityTransitioned, nil, payload))(t)
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, branch.ID)), 1, "a second delivery changes nothing")
+	eq(t, *e.wait(branch.ID).ClosedAt, *closed.ClosedAt, "a second delivery changes nothing")
 }
 
 func TestNobodyElseHoldsAMembershipWait(t *testing.T) {

@@ -47,7 +47,7 @@ func TestAProjectAgentsWaitIsFoundByItsProjectsSlug(t *testing.T) {
 	eq(t, must(e.s.CancelForProjectAgent(e.ctx(), paSubject, project, gone.ID))(t).State, apigen.AgentWaitStateCancelled.String())
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 1)
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
+	eq(t, e.settled(w.ID), true)
 	eq(t, e.reporter.last(t, e.wait(w.ID).Item()).Cause, CauseMatched)
 }
 

@@ -44,6 +44,7 @@ type env struct {
 	projects *fakeProjects
 	repos    *lt.Repos
 	bus      *testkit.Bus
+	logs     *testkit.LogRecords
 	cancel   context.CancelFunc
 }
 
@@ -83,7 +84,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 		c(&settings)
 	}
 	pool := testkit.Database(t)
-	e := &env{t: t, db: pool, q: store.New(pool), bus: &testkit.Bus{}, daemon: newDaemon(), tokens: &fakeTokens{},
+	e := &env{t: t, db: pool, q: store.New(pool), bus: &testkit.Bus{}, logs: &testkit.LogRecords{}, daemon: newDaemon(), tokens: &fakeTokens{},
 		projects: newProjects(),
 		repos: &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			repoID:  {ID: repoID, Name: "invoices", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"},
@@ -95,7 +96,7 @@ func newEnvWith(t *testing.T, prepare func(s *agents.Service), change ...func(*c
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: e.life,
-		Repositories: e.repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: log})
+		Repositories: e.repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus, Log: e.logs.Logger(log.Handler())})
 	prepare(e.svc)
 	var startup *watchedProjects
 	if e.svc.Projects != nil {
@@ -266,6 +267,14 @@ func (e *env) events() []string {
 	}
 	return out
 }
+
+// deferrals are what the clean-up left for now, with the agent and the reason.
+func (e *env) deferrals() []map[string]any {
+	return append(e.logs.With("cleanup leaves an agent for now: "), e.logs.With("retired standing workspace cleanup deferred: ")...)
+}
+
+// stoppedAgents are the agents that were stopped, with who did it in the message.
+func (e *env) stoppedAgents() []map[string]any { return e.logs.With(" stopped by ") }
 
 // payloads are the payloads of the events named name, as maps.
 func (e *env) payloads(name string) []map[string]any {

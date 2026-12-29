@@ -157,9 +157,9 @@ func TestLeftoverWorkIsHandedBackToTheAgentNeverDeleted(t *testing.T) {
 	if len(e.daemon.turns()) != 0 {
 		t.Fatal("prompted again though it has not worked since")
 	}
-	deferred := e.payloads(agents.EventCleanupDeferred)
+	deferred := e.deferrals()
 	if len(deferred) == 0 {
-		t.Fatalf("no AgentCleanupDeferred: %v", e.events())
+		t.Fatalf("no the deferrals: %v", e.events())
 	}
 }
 
@@ -234,7 +234,7 @@ func TestACleanupCheckAnsweredByAnother404RemovesNothing(t *testing.T) {
 		if e.row(id).State != apigen.AgentStateObsolete.String() || len(e.payloads(agents.EventRemoved)) != 0 {
 			t.Fatalf("%q removed the agent unchecked", body)
 		}
-		if p := e.payloads(agents.EventCleanupDeferred); len(p) != 1 || p[0]["reason"] != agents.DeferredCheckUnanswered {
+		if p := e.deferrals(); len(p) != 1 || p[0]["reason"] != agents.DeferredCheckUnanswered {
 			t.Fatalf("%q: deferred %v", body, p)
 		}
 		said = `{"message":"No such agent"}`
@@ -274,7 +274,7 @@ func TestARemovalOfAnAgentThatIsOnlyNotStartedRemovesNothing(t *testing.T) {
 		if got := e.row(id).State == apigen.AgentStateRemoved.String(); got != removed {
 			t.Errorf("%s: removed %v, want %v", body, got, removed)
 		}
-		if p := e.payloads(agents.EventCleanupDeferred); !removed && (len(p) != 1 || p[0]["reason"] != agents.DeferredRemovalUnanswered) {
+		if p := e.deferrals(); !removed && (len(p) != 1 || p[0]["reason"] != agents.DeferredRemovalUnanswered) {
 			t.Errorf("%s: deferred %v", body, p)
 		}
 	}
@@ -679,14 +679,14 @@ func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeas
 	if len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
 		t.Fatal("work in a release was deleted")
 	}
-	stopped := e.payloads(agents.EventStopped)
-	if len(stopped) != 1 || stopped[0]["agentId"] != id || stopped[0]["by"] != "the cleanup sweep" ||
-		stopped[0]["previous"] != apigen.AgentRunStateRunning.String() {
-		t.Fatalf("AgentStopped %v", stopped)
+	stopped := e.stoppedAgents()
+	if len(stopped) != 1 || stopped[0]["msg"] != "Agent "+id+" stopped by the cleanup sweep" ||
+		stopped[0]["before"] != apigen.AgentRunStateRunning.String() {
+		t.Fatalf("the stops %v", stopped)
 	}
-	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) == 0 ||
+	if deferred := e.deferrals(); len(deferred) == 0 ||
 		deferred[len(deferred)-1]["reason"] != agents.DeferredInRelease {
-		t.Fatalf("AgentCleanupDeferred %v", deferred)
+		t.Fatalf("the deferrals %v", deferred)
 	}
 	if slices.Contains(e.stoppedSlots(), slot) {
 		t.Fatal("stopped inside the grace")
@@ -699,7 +699,7 @@ func TestAnIdleObsoleteAgentWhoseWorkIsInAReleaseIsStoppedAndItsSlotGivesItsLeas
 	if e.row(id).State != apigen.AgentStateObsolete.String() {
 		t.Fatal("giving the lease back removes no agent")
 	}
-	if n := len(e.payloads(agents.EventStopped)); n != 1 {
+	if n := len(e.stoppedAgents()); n != 1 {
 		t.Fatalf("stopped %d times", n)
 	}
 }
@@ -720,8 +720,8 @@ func TestAnIdleObsoleteAgentPromptedForLeftoverWorkIsStoppedOnceIdle(t *testing.
 	if len(e.daemon.turns()) != 0 || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
 		t.Fatal("prompted again or its leftover work deleted")
 	}
-	if s := e.payloads(agents.EventStopped); len(s) != 1 || s[0]["by"] != "the cleanup sweep" {
-		t.Fatalf("AgentStopped %v", s)
+	if s := e.stoppedAgents(); len(s) != 1 || s[0]["msg"] != "Agent "+id+" stopped by the cleanup sweep" {
+		t.Fatalf("the stops %v", s)
 	}
 	time.Sleep(80 * time.Millisecond)
 	e.pass()
@@ -741,7 +741,7 @@ func TestAnObsoleteAgentWithLeftoverWorkGetsItsPromptBeforeAnyStop(t *testing.T)
 	if r.CleanupPromptedAt == nil || r.RunState == apigen.AgentRunStateStopped.String() {
 		t.Fatalf("not prompted first: %+v", r)
 	}
-	if len(e.payloads(agents.EventStopped)) != 0 {
+	if len(e.stoppedAgents()) != 0 {
 		t.Fatal("stopped before it heard its prompt")
 	}
 }
@@ -781,7 +781,7 @@ func TestAnObsoleteAgentThatIsBusyOrHasATurnToHearIsNotStopped(t *testing.T) {
 			if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || r.State != apigen.AgentStateObsolete.String() {
 				t.Fatalf("touched: %+v", r)
 			}
-			if len(e.payloads(agents.EventStopped)) != 0 {
+			if len(e.stoppedAgents()) != 0 {
 				t.Fatal("announced stopped")
 			}
 			if slices.Contains(e.stoppedSlots(), slot) {
@@ -815,8 +815,8 @@ func TestACleanupCheckThatCannotBeReadLeavesTheAgent(t *testing.T) {
 	if row := e.row(id); row.State != apigen.AgentStateObsolete.String() || len(e.daemon.callsTo(http.MethodDelete, id)) != 0 {
 		t.Fatalf("cleaned up: %+v", row)
 	}
-	deferred := e.payloads(agents.EventCleanupDeferred)
-	if len(deferred) == 0 || !strings.Contains(deferred[len(deferred)-1]["detail"].(string), reason) {
+	deferred := e.deferrals()
+	if len(deferred) == 0 || !strings.Contains(deferred[len(deferred)-1]["msg"].(string), reason) {
 		t.Fatalf("%v", deferred)
 	}
 	// The force the refusal names stops the harness: its daemon is there.
@@ -926,7 +926,7 @@ func TestRetiredStandingWorkspaceWithLeftoverWorkStopsDeletionAndReportsIt(t *te
 		!strings.Contains(errText, "qits agents discard --force "+sa.ID.String()) {
 		t.Fatalf("unexpected runtime_error: %q", errText)
 	}
-	deferred := e.payloads(agents.EventCleanupDeferred)
+	deferred := e.deferrals()
 	if len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredLeftoverWorkStopped {
 		t.Fatalf("expected single LEFTOVER_WORK_STOPPED event, got %v", deferred)
 	}
@@ -934,8 +934,8 @@ func TestRetiredStandingWorkspaceWithLeftoverWorkStopsDeletionAndReportsIt(t *te
 	// Next pass (now STOPPED with daemon disconnected): stays blocked without clobbering runtime_error or emitting a duplicate event.
 	e.daemon.setLive(slot, false)
 	e.pass()
-	if got := e.payloads(agents.EventCleanupDeferred); len(got) != 1 {
-		t.Fatalf("unexpected extra AgentCleanupDeferred after stopping dirty slot: %v", got)
+	if got := e.deferrals(); len(got) != 1 {
+		t.Fatalf("unexpected extra the deferrals after stopping dirty slot: %v", got)
 	}
 	if deref(e.workspace(slot).RuntimeError) != deref(w.RuntimeError) {
 		t.Fatalf("runtime_error overwritten: %q", deref(e.workspace(slot).RuntimeError))
@@ -968,7 +968,7 @@ func TestRetiredStandingWorkspaceBusyHarnessIsYieldedAndRetriedUntilClean(t *tes
 	if yields := e.daemon.callsTo(http.MethodPost, sa.ID.String()+"/yield"); len(yields) < 2 {
 		t.Fatalf("expected yield on retirement and again on busy check, got %d", len(yields))
 	}
-	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredBusyInBackground {
+	if deferred := e.deferrals(); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredBusyInBackground {
 		t.Fatalf("expected BUSY_IN_BACKGROUND deferred event, got %v", deferred)
 	}
 
@@ -992,7 +992,7 @@ func TestRetiredStandingWorkspaceFailsClosedWhenNotWholeOrStopped(t *testing.T) 
 		if w := e.workspace(slot); w.Status != apigen.WorkspaceStatusActive.String() {
 			t.Fatalf("non-whole check should fail closed, got %s", w.Status)
 		}
-		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredCheckUnanswered {
+		if deferred := e.deferrals(); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredCheckUnanswered {
 			t.Fatalf("expected CHECK_UNANSWERED, got %v", deferred)
 		}
 	})
@@ -1016,12 +1016,12 @@ func TestRetiredStandingWorkspaceFailsClosedWhenNotWholeOrStopped(t *testing.T) 
 			!strings.Contains(errText, "qits agents discard --force "+sa.ID.String()) {
 			t.Fatalf("unexpected runtime_error on stopped slot: %q", errText)
 		}
-		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredDaemonNotConnected {
+		if deferred := e.deferrals(); len(deferred) != 1 || deferred[0]["reason"] != agents.DeferredDaemonNotConnected {
 			t.Fatalf("expected DAEMON_NOT_CONNECTED, got %v", deferred)
 		}
 		// Deduplicated on subsequent passes.
 		e.pass()
-		if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 1 {
+		if deferred := e.deferrals(); len(deferred) != 1 {
 			t.Fatalf("expected deduplicated DAEMON_NOT_CONNECTED, got %v", deferred)
 		}
 	})
@@ -1076,7 +1076,7 @@ func TestCleanUpRetiredStandingSkipsWorkerWorkspaces(t *testing.T) {
 	if got := e.workspace(slot); got.Status != apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("cleanUpRetiredStanding touched worker workspace %d: %+v", slot, got)
 	}
-	if deferred := e.payloads(agents.EventCleanupDeferred); len(deferred) != 0 {
+	if deferred := e.deferrals(); len(deferred) != 0 {
 		t.Fatalf("cleanUpRetiredStanding emitted deferred event for worker workspace: %v", deferred)
 	}
 }

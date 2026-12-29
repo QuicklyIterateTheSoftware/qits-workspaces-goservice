@@ -226,8 +226,8 @@ func TestAStoppedAgentIsLeftAloneByTheSchedulerAndAPromptStartsItAgain(t *testin
 	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || len(e.daemon.starts()) != 0 {
 		t.Fatalf("the scheduler touched a stopped agent: %+v", r)
 	}
-	if !slices.Contains(e.events(), agents.EventStopped) {
-		t.Fatalf("events %v", e.events())
+	if s := e.stoppedAgents(); len(s) != 1 || s[0]["msg"] != "Agent "+id+" stopped by alice" {
+		t.Fatalf("the stops %v", s)
 	}
 	d, err := e.svc.Deliver(ctx, uuid.MustParse(id), "go on", false, "alice")
 	if err != nil || !d.Resumed {

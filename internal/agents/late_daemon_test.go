@@ -147,8 +147,8 @@ func TestTheCleanupDoesNotStartAWorkspaceWhileItsDaemonIsLate(t *testing.T) {
 	e.runtime(slot, apigen.WorkspaceRuntimeStatusFailed.String())
 	before := e.lifeStarts(slot)
 	e.pass()
-	if e.lifeStarts(slot) != before || len(e.payloads(agents.EventCleanupDeferred)) != 0 {
-		t.Fatalf("%d starts within the time, deferred %v", e.lifeStarts(slot)-before, e.payloads(agents.EventCleanupDeferred))
+	if e.lifeStarts(slot) != before || len(e.deferrals()) != 0 {
+		t.Fatalf("%d starts within the time, deferred %v", e.lifeStarts(slot)-before, e.deferrals())
 	}
 	e.late(false)
 	e.pass()

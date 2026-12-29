@@ -185,7 +185,7 @@ func TestAnyOrder(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 			look()
 			names := e.Names()
-			if last != 3 || count(names, "WorkspaceStarted") > 1 || count(names, "WorkspaceStopped")+count(names, "WorkspaceFailed") != 1 {
+			if last != 3 || count(names, "WorkspaceStarted") > 1 || len(e.Stops())+count(names, "WorkspaceFailed") != 1 {
 				t.Errorf("%s, events %v", status(t, e, w.ID), names)
 			}
 		})

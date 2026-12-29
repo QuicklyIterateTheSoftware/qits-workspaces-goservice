@@ -926,8 +926,7 @@ func (s *Service) adhocStopped(ctx context.Context, a store.AgentWorktree, why s
 	}
 	s.forget(a.ID)
 	s.audit(a, "stopped: "+why, "their machine", apigen.AgentRunStateRunning.String(), a.RunState)
-	s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), "", &Stopped{AgentID: a.ID.String(),
-		WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: apigen.AgentRunStateRunning.String()})
+	s.Feed.AgentsChanged(a.ID.String())
 	s.settled(ctx, a)
 	s.Kick()
 }

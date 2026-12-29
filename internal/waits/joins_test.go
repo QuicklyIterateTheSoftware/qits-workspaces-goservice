@@ -51,34 +51,21 @@ func joinedWait(t *testing.T) (*env, uuid.UUID, item, store.AgentWait) {
 }
 
 func TestAnotherBranchJoiningTellsTheProjectAgentOnceAndTheWaitStaysOpen(t *testing.T) {
-	e, _, it, w := joinedWait(t)
+	e, _, _, w := joinedWait(t)
 	e.add(t, "j-1", "ticket/qits-99", joinRequest, otherAdder)
 
-	notices := e.bus.of(NameProjectAgentWaitNotice, w.ID)
-	eq(t, len(notices), 1)
-	p := payloadOf[projectAgentWaitNotice](t, notices[0].Payload)
-	eq(t, p.ProjectID, "qits")
-	eq(t, p.AgentSubject, paSubject)
-	eq(t, p.WorkID, it.id.String())
-	eq(t, deref(p.WorkQualifiedID), it.qid)
-	eq(t, p.Label, w.Label)
-	eq(t, p.Kind, NoticeJoined)
-	eq(t, p.Branch, "ticket/qits-99")
-	eq(t, p.Repository, "qits-ci-service")
-	eq(t, p.ReleaseRequestQualifiedID, joinRequest)
-	eq(t, p.MatchedEventID, "j-1")
+	eq(t, e.notices(w.ID), 1)
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String(), "a notice is no close")
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
 
 	// The same sources again: a redelivery, the add asked again, a refold.
 	e.add(t, "j-1", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "j-2", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "j-3", "ticket/qits-99", joinRequest, "")
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 1, "each joined branch is told once")
+	eq(t, e.notices(w.ID), 1, "each joined branch is told once")
 
 	// A second branch is news of its own.
 	e.add(t, "j-4", "ticket/qits-100", joinRequest, otherAdder)
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 2)
+	eq(t, e.notices(w.ID), 2)
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 
 	// The outcome still closes it.
@@ -90,7 +77,7 @@ func TestTheWaitsOwnBranchIsNeverAnnounced(t *testing.T) {
 	e, _, _, w := joinedWait(t)
 	e.add(t, "own-1", "ticket/qits-2573", joinRequest, otherAdder) // its own branch, added again by somebody
 	e.add(t, "own-2", "ticket/qits-99", joinRequest, paSubject)    // a branch the holder added itself
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 0)
+	eq(t, e.notices(w.ID), 0)
 }
 
 func TestOnlyAJoinOfTheWaitsRequestIsAnnounced(t *testing.T) {
@@ -101,12 +88,12 @@ func TestOnlyAJoinOfTheWaitsRequestIsAnnounced(t *testing.T) {
 		`"qualifiedId":%q,"addedBy":%q}`, joinRequest, otherAdder) // another repository's delivery
 	now := time.Now()
 	must(e.s.OnEvent(e.ctx(), "x-3", BranchDeliveryChanged, &now, payload))(t)
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 0)
+	eq(t, e.notices(w.ID), 0)
 
 	// The branch moved on to another request: the old one's joins are not its news.
 	e.inRequest("ticket/qits-2573", "qits-ci-service-rr-9")
 	e.add(t, "x-4", "ticket/qits-96", joinRequest, otherAdder)
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 0)
+	eq(t, e.notices(w.ID), 0)
 }
 
 func TestAWaitDeclaredByItsSelectionHearsNoJoin(t *testing.T) {
@@ -115,7 +102,7 @@ func TestAWaitDeclaredByItsSelectionHearsNoJoin(t *testing.T) {
 	sel := pSel(t, BranchDeliveryChanged, []selection.Condition{pEx("branch", "ticket/qits-2573"), pEx("step", "LIVE")})
 	w := must(e.paCreate(project, it, decl("raw", sel, nil)))(t)
 	e.add(t, "r-1", "ticket/qits-99", joinRequest, otherAdder)
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 0)
+	eq(t, e.notices(w.ID), 0)
 }
 
 func TestAReleaseRequestWaitHearsOfAJoin(t *testing.T) {
@@ -124,7 +111,7 @@ func TestAReleaseRequestWaitHearsOfAJoin(t *testing.T) {
 	w := must(e.paCreate(project, it, d))(t)
 	e.add(t, "q-1", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "q-2", "ticket/qits-99", joinRequest, otherAdder)
-	eq(t, len(e.bus.of(NameProjectAgentWaitNotice, w.ID)), 1)
+	eq(t, e.notices(w.ID), 1)
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 }
 

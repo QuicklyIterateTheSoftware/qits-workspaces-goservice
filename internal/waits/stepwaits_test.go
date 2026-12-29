@@ -152,7 +152,7 @@ func TestAnOpenWaitOnAStepThatIsSentNoMoreIsClosedWithWhatToName(t *testing.T) {
 	eq(t, deref(e.wait(desks.ID).ClosedTurn), turn)
 	eq(t, len(e.bus.of(NameAgentWaitClosed, agents.ID)), 1)
 	eq(t, len(e.bus.of(NameDeskWaitClosed, desks.ID)), 1)
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, projects.ID)), 1)
+	eq(t, e.settled(projects.ID), true)
 
 	restarted.Sweep(e.ctx())
 	eq(t, strings.Count(e.pending(agent), "Wait closed"), 1, "once")

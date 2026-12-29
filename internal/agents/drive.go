@@ -239,8 +239,8 @@ func (s *Service) requeueFromFailed(ctx context.Context, a store.AgentWorktree, 
 }
 
 // stopForFailures tells that the agent was written STOPPED after times failures in a row, and blocks its item
-// with the reason: what happened, and what to do. AgentStopped goes out last: who is woken by it finds the reason
-// and the block, and does not restart the agent on an item that is about to be blocked (qits-5571).
+// with the reason: what happened, and what to do. The block comes last: who is woken by it finds the reason on
+// the agent (qits-5571).
 func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, rowID int64, what string, times int32, now time.Time) {
 	ctx, cancel := outlast(ctx)
 	defer cancel()
@@ -263,8 +263,7 @@ func (s *Service) stopForFailures(ctx context.Context, a store.AgentWorktree, ro
 			s.log().Info("a stopped agent's work item", "work", a.Item(), "agent", a.ID, "outcome", outcome)
 		}
 	}
-	s.announce(ctx, EventStopped, now, a.Repository().Key(), a.Item(), &Stopped{AgentID: a.ID.String(), WorkID: deref(a.WorkID),
-		WorkspaceID: ptr(itoa(rowID)), RepositoryID: deref(a.RepositoryID), By: provisionFailedBy, Previous: a.RunState})
+	s.Feed.AgentsChanged(a.ID.String())
 	if row, found, err := s.getAgent(ctx, a.ID); err == nil && found {
 		s.settled(ctx, row)
 	}

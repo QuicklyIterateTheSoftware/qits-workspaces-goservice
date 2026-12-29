@@ -54,15 +54,6 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	if !strings.Contains(deref(got.PendingText), `Timer up: "check back" (qits-77)`) {
 		t.Fatalf("expected direct WAIT turn on standing agent, got: %q", deref(got.PendingText))
 	}
-	closed := 0
-	for _, ev := range e.bus.all() {
-		if ev.Name == NameProjectAgentWaitClosed {
-			closed++
-		}
-	}
-	if closed != 1 {
-		t.Fatalf("expected 1 ProjectAgentWaitClosed event, got %d", closed)
-	}
 
 	// Create a preset wait on a release request and notify a JOINED branch.
 	e.resolver.answer("qits-rr-42", Resolved{
@@ -89,14 +80,5 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	}
 	if !strings.Contains(deref(got.PendingText), `ticket/qits-88 joined qits-rr-42`) {
 		t.Fatalf("expected direct JOINED WAIT turn on standing agent, got: %q", deref(got.PendingText))
-	}
-	noticed := 0
-	for _, ev := range e.bus.all() {
-		if ev.Name == NameProjectAgentWaitNotice {
-			noticed++
-		}
-	}
-	if noticed != 1 {
-		t.Fatalf("expected 1 ProjectAgentWaitNotice event, got %d", noticed)
 	}
 }

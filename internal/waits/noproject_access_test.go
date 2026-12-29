@@ -1,18 +1,15 @@
 package waits_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
 
@@ -204,7 +201,7 @@ func TestAStandingAgentsWaitsAreTheSameWithAndWithoutTheClaim(t *testing.T) {
 	want(t, s.do(t, http.MethodPost, own, named, paWait(idle.QualifiedID)), 201)
 }
 
-// A wait for an item of another project wakes the agent, and its event names the agent's project.
+// A wait for an item of another project wakes the agent.
 func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 	const qits = lifecycletest.PlatformProjectID
 	s := startAPI(t)
@@ -219,13 +216,6 @@ func TestAWaitForAnotherProjectsItemWakesTheStandingAgent(t *testing.T) {
 		t.Fatalf("not woken: %v", err)
 	}
 	contains(t, *a.PendingText, `Timer up: "look again" (`+foreign.QualifiedID+`)`)
-	closed := slices.DeleteFunc(s.svc.Bus.(*testkit.Bus).Snapshot(), func(e eventstream.Event) bool { return e.Name != waits.NameProjectAgentWaitClosed })
-	if len(closed) != 1 {
-		t.Fatalf("%d closes", len(closed))
-	}
-	raw, _ := json.Marshal(closed[0].Payload)
-	contains(t, string(raw), `"projectId":"qits"`)
-	contains(t, string(raw), `"workQualifiedId":"`+foreign.QualifiedID+`"`)
 }
 
 // Which project declared a standing agent decides nothing of its waits (qits-5404): two alike but for

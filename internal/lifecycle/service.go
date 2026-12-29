@@ -1462,7 +1462,7 @@ func (s *Service) abandonStart(rowID int64, message string, forgetProvision bool
 }
 
 // containerStopped is Java's WorkspaceContainerStopped: the agents stay
-// RUNNING until a turn restarts the slot, and WorkspaceStopped names every live agent the slot hosted.
+// RUNNING until a turn restarts the slot. No event says it: the log says who stopped it and why (qits-5603).
 // repositoryID is the repository's store.Repository.Key.
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, why string) {
 	s.Agents.ContainerStopped(ctx, rowID, repositoryID, by, why)
@@ -1471,16 +1471,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		s.log().Warn("could not read the agents of a stopped workspace", "workspace", rowID, "error", err)
 	}
 	s.Feed.AgentsChanged(agents...)
-	s.announce(ctx, EventWorkspaceStopped, stoppedPayload{
-		WorkspaceID: strconv.FormatInt(rowID, 10), RepositoryID: store.RepositoryID(repositoryID), StoppedBy: by,
-		Reason: why, AffectedAgentIDs: nonNil(agents), RepoName: s.repoName(ctx, repositoryID)})
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
+	s.log().Info("a workspace was stopped", "workspace", rowID, "by", by, "reason", why, "agents", agents)
 }
 
 // --- the refusal of a lease call ------------------------------------------------------------

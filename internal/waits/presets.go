@@ -26,7 +26,7 @@ import (
 //     branch, everything after the add is news (qits-5060, joinoutcome.go).
 //     A final state (FINALIZED, LIVE) still answers at once, and a final
 //     state it does not wait for (WITHDRAWN, OBSOLETE) still breaks it.
-//   - Its outcome is recorded: ProjectAgentWaitClosed carries it as `outcome`.
+//   - Its outcome is recorded: it is the wait's subject state.
 
 // The presets, as stored in agent_wait.preset.
 const (
@@ -320,7 +320,7 @@ func outcomeName(w store.AgentWait, kind string, payload any) string {
 }
 
 // recordOutcome records the outcome a preset wait's matching event says as the
-// wait's subject state, so ProjectAgentWaitClosed says it too.
+// wait's subject state.
 func recordOutcome(w *store.AgentWait, sel selection.Selection, payload any) {
 	if state := targetValue(sel, payload); isPreset(*w) && state != "" {
 		w.SubjectState = &state

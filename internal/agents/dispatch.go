@@ -272,8 +272,7 @@ func (s *Service) stopWhen(ctx context.Context, id uuid.UUID, by string, may fun
 	}
 	s.audit(a, "stopped", by, before, apigen.AgentRunStateStopped.String())
 	if before != apigen.AgentRunStateStopped.String() {
-		s.announce(ctx, EventStopped, s.now(), a.Repository().Key(), a.Item(), &Stopped{AgentID: id.String(), WorkID: deref(a.WorkID),
-			WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), By: by, Previous: before})
+		s.Feed.AgentsChanged(id.String())
 		s.settled(ctx, a)
 	}
 	return true, nil

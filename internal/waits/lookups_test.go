@@ -45,9 +45,7 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	if c.MatchedEventID != nil {
 		t.Fatal("no matched event")
 	}
-	changed := e.bus.of(NameAgentWaitChanged, w.ID)
-	eq(t, len(changed), 1)
-	eq(t, deref(payloadOf[agentWaitChanged](t, changed[0].Payload).SubjectState), "SUCCEEDED")
+	eq(t, deref(e.wait(w.ID).SubjectState), "SUCCEEDED")
 	last := e.reporter.last(t, *e.row(id).WorkID)
 	eq(t, last.Waiting, false)
 	eq(t, last.Cause, CauseMatched)
@@ -164,7 +162,6 @@ func TestADeskWaitOnAFinalizedRequestMatchesAtOnceAndAnnouncesItsClose(t *testin
 	}
 	eq(t, p.ProjectID, of(project).slug)
 	contains(t, deref(p.Turn), request+" is FINALIZED since 07:05 UTC")
-	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 0, "a desk announces no agent wait event")
 	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 0)
 }
 

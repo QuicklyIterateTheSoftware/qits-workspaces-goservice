@@ -6840,7 +6840,7 @@ paths:
     post:
       summary: "Declare what the project agent waits on, for one work item"
       description: A selection waits for an event; no selection and a timeout is a
-        timer. The close is announced as ProjectAgentWaitClosed.
+        timer.
       operationId: createProjectAgentWait
       requestBody:
         content:
@@ -6917,8 +6917,7 @@ paths:
           type: string
       responses:
         "204":
-          description: The wait is CANCELLED (or was closed already); ProjectAgentWaitClosed
-            CANCELLED is announced.
+          description: The wait is CANCELLED (or was closed already).
         "403":
           description: "Not a project agent: `qits:agent` with `context_kind` project-agent\
             \ and a `project` claim, or without the claim the credential of an active standing agent."

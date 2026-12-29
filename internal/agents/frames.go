@@ -290,14 +290,25 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 // input at when, as its row says by now.
 func (s *Service) waitingMoved(ctx context.Context, a store.AgentWorktree, waiting bool, cause string, sessionID *string, when time.Time) {
 	s.relayActivity(ctx, a, waiting, cause, sessionID, when)
+	s.announceActivity(ctx, a, waiting, when)
+	s.reevaluate(ctx, a.ID)
+}
+
+// announceActivity tells what the agent does now. That a turn began concerns the open pages alone: the
+// event says that one ended (qits-5603).
+func (s *Service) announceActivity(ctx context.Context, a store.AgentWorktree, waiting bool, when time.Time) {
+	word := s.activityWord(a, waiting)
+	if word == apigen.AgentActivityStateBusy.String() {
+		s.Feed.AgentsChanged(a.ID.String())
+		return
+	}
 	e := &ActivityChanged{AgentID: a.ID.String(), WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID),
-		RepositoryID: deref(a.RepositoryID), Activity: s.activityWord(a, waiting), At: instant(when)}
+		RepositoryID: deref(a.RepositoryID), Activity: word, At: instant(when)}
 	e.ProjectID = s.projectSlugOf(ctx, a.Repository().Key())
 	if waiting {
 		e.WaitingSince = ptr(instant(when))
 	}
 	s.announce(ctx, EventActivityChanged, when, a.Repository().Key(), a.Item(), e)
-	s.reevaluate(ctx, a.ID)
 }
 
 // endedByThePlatform: a harness the platform stopped reports the end of its
@@ -309,9 +320,9 @@ func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
 	return a.RunState == apigen.AgentRunStateStopped.String()
 }
 
-// activityWord is what AgentActivityChanged says the agent does.
+// activityWord is what the agent does. One that waits for input is not BUSY, whatever was reported last.
 func (s *Service) activityWord(a store.AgentWorktree, awaitingInput bool) string {
-	if st, ok := s.reportedOf(a); ok {
+	if st, ok := s.reportedOf(a); ok && !(awaitingInput && st == apigen.AgentActivityStateBusy.String()) {
 		return st
 	}
 	if awaitingInput {
@@ -416,10 +427,7 @@ func (s *Service) diedUnasked(ctx context.Context, id uuid.UUID, rowID int64, st
 	s.audit(*row, "put back on its session: its harness died unasked ("+stoppedBy+")", "the platform", apigen.AgentRunStateRunning.String(), row.RunState)
 	if wasWaiting {
 		s.relayActivity(ctx, *row, false, causeHarnessDied, row.SessionID, now)
-		e := &ActivityChanged{AgentID: id.String(), WorkID: deref(row.WorkID), WorkspaceID: idOf(row.WorkspaceID),
-			RepositoryID: deref(row.RepositoryID), Activity: s.activityWord(*row, false), At: instant(now)}
-		e.ProjectID = s.projectSlugOf(ctx, row.Repository().Key())
-		s.announce(ctx, EventActivityChanged, now, row.Repository().Key(), row.Item(), e)
+		s.announceActivity(ctx, *row, false, now)
 	}
 	s.settled(ctx, *row)
 	s.Kick()

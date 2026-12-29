@@ -131,19 +131,29 @@ func (b *recBus) of(name string, waitID uuid.UUID) []eventstream.Event {
 	return out
 }
 
+// settled tells whether the wait is closed and nobody is still to be told: a project agent hears it itself,
+// and no event says it.
+func (e *env) settled(id uuid.UUID) bool {
+	e.t.Helper()
+	w := e.wait(id)
+	return w.ClosedAt != nil && w.AnnouncedAt != nil
+}
+
+// notices is how many branches joined that the wait's holder was told of.
+func (e *env) notices(id uuid.UUID) int {
+	e.t.Helper()
+	var n int
+	if err := e.db.QueryRow(e.ctx(), "select count(*) from wait_notice where wait_id = $1", id).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
 func payloadWaitID(p any) string {
 	switch v := p.(type) {
-	case agentWaitOpened:
-		return v.WaitID
-	case agentWaitChanged:
-		return v.WaitID
 	case agentWaitClosed:
 		return v.WaitID
 	case deskWaitClosed:
-		return v.WaitID
-	case projectAgentWaitClosed:
-		return v.WaitID
-	case projectAgentWaitNotice:
 		return v.WaitID
 	}
 	return ""

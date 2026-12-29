@@ -198,23 +198,13 @@ func TestAFinalizedRequestAnswersAtOnceAndAWithdrawnOneBreaks(t *testing.T) {
 	eq(t, deref(w.MatchedEventID), "ev-final")
 }
 
-func TestAProjectAgentsCloseCarriesTheOutcome(t *testing.T) {
+func TestAProjectAgentsWaitRecordsTheOutcome(t *testing.T) {
 	e := newEnv(t)
-	project, it := uuid.New(), newItem("3651")
-	w := must(e.paCreate(project, it, rrPreset(t)))(t)
+	w := must(e.paCreate(uuid.New(), newItem("3651"), rrPreset(t)))(t)
 	e.requestMoves(t, "FAILED")
-	closes := e.bus.of(NameProjectAgentWaitClosed, w.ID)
-	eq(t, len(closes), 1)
-	p := payloadOf[projectAgentWaitClosed](t, closes[0].Payload)
-	eq(t, p.State, apigen.AgentWaitStateMatched.String())
-	eq(t, deref(p.Outcome), "FAILED")
-
-	legacy := must(e.paCreate(project, it, decl("", requestFinals(t, presetRR), nil)))(t)
-	e.requestMoves(t, "FINALIZED")
-	p = payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, legacy.ID)[0].Payload)
-	if p.Outcome != nil {
-		t.Fatal("a wait declared by its selection names no outcome")
-	}
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateMatched.String())
+	eq(t, e.settled(w.ID), true)
+	eq(t, deref(e.wait(w.ID).SubjectState), "FAILED")
 }
 
 // branchPayload is a BranchDeliveryChanged of ticket/qits-1.

@@ -159,7 +159,7 @@ func TestARecreateOnAFullNodeStartsOnceTheOldContainerEnded(t *testing.T) {
 					t.Fatalf("stopped: %v", a.Stopped)
 				}
 			})
-			if names := e.Names(); count(names, "WorkspaceStopped") != 1 || count(names, "WorkspaceStarted") != 2 || count(names, "WorkspaceFailed") != 0 {
+			if names := e.Names(); len(e.Stops()) != 1 || count(names, "WorkspaceStarted") != 2 || count(names, "WorkspaceFailed") != 0 {
 				t.Fatalf("events: %v", names)
 			}
 			if ids, err := e.Service.LiveAgentIDs(ctx, w.ID); err != nil || !slices.Equal(ids, []string{agent.String()}) {

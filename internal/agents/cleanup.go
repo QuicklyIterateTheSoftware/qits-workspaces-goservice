@@ -519,12 +519,11 @@ func (s *Service) skip(ctx context.Context, a store.AgentWorktree, reason, detai
 		return
 	}
 	if warn {
-		s.log().Warn("cleanup leaves an agent for now: "+detail, "agent", a.ID)
+		s.log().Warn("cleanup leaves an agent for now: "+detail, "agent", a.ID, "reason", reason)
 	} else {
-		s.log().Info("cleanup leaves an agent for now: "+detail, "agent", a.ID)
+		s.log().Info("cleanup leaves an agent for now: "+detail, "agent", a.ID, "reason", reason)
 	}
-	s.announce(ctx, EventCleanupDeferred, s.now(), a.Repository().Key(), a.Item(), &CleanupDeferred{AgentID: a.ID.String(),
-		WorkID: deref(a.WorkID), WorkspaceID: idOf(a.WorkspaceID), RepositoryID: deref(a.RepositoryID), Reason: reason, Detail: detail})
+	s.Feed.AgentsChanged(a.ID.String())
 }
 
 // cleanUpOnFailedSlot: the agent started on a slot that is FAILED with no
@@ -867,18 +866,11 @@ func (s *Service) skipStanding(ctx context.Context, w store.Workspace, a store.A
 		return
 	}
 	if warn {
-		s.log().Warn("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID)
+		s.log().Warn("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID, "reason", reason)
 	} else {
-		s.log().Info("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID)
+		s.log().Info("retired standing workspace cleanup deferred: "+detail, "workspace", w.ID, "agent", a.ID, "reason", reason)
 	}
-	s.announce(ctx, EventCleanupDeferred, s.now(), a.Repository().Key(), a.Item(), &CleanupDeferred{
-		AgentID:      a.ID.String(),
-		WorkID:       deref(a.WorkID),
-		WorkspaceID:  ptr(itoa(w.ID)),
-		RepositoryID: deref(a.RepositoryID),
-		Reason:       reason,
-		Detail:       detail,
-	})
+	s.Feed.AgentsChanged(a.ID.String())
 }
 
 func (s *Service) setStandingRuntimeError(ctx context.Context, w store.Workspace, detail string) {

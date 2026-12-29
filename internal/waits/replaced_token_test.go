@@ -49,7 +49,7 @@ func TestAWaitOutlivesTheReplacementOfItsHoldersToken(t *testing.T) {
 		// qits-idp keeps its subject.
 		"a standing agent": func(t *testing.T, s *apiServer) holder {
 			id := s.standing(t, developer, "qits")
-			return holder{agent: id, event: waits.NameProjectAgentWaitClosed, token: func(t *testing.T, s *apiServer, project any, _ string) string {
+			return holder{agent: id, token: func(t *testing.T, s *apiServer, project any, _ string) string {
 				return s.bearer(t, developer, map[string]any{"context_kind": "project-agent", "agent_id": id.String(), "project": project}, "qits:agent")
 			}}
 		},
@@ -79,7 +79,7 @@ func TestAWaitOutlivesTheReplacementOfItsHoldersToken(t *testing.T) {
 					t.Errorf("matched %v, want %s", got, id)
 				}
 				closed := slices.DeleteFunc(s.svc.Bus.(*testkit.Bus).Snapshot(), func(e eventstream.Event) bool { return e.Name != h.event })
-				if len(closed) != 1 {
+				if h.event != "" && len(closed) != 1 {
 					t.Errorf("%d closes announced", len(closed))
 				}
 				if h.agent == uuid.Nil {

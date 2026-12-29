@@ -115,7 +115,6 @@ func TestPresenceHoldsOnEveryDeclaredFieldIncludingABareList(t *testing.T) {
 func TestListElementsAreReachedWithBrackets(t *testing.T) {
 	cAdmitted(t, "ReleaseRequestStateChanged", pEx("branches[]", "ticket/qits-1849"))
 	cAdmitted(t, "EntityCommented", pEx("mentions[]", "desk"))
-	cAdmitted(t, "AgentWaitOpened", cPre("targetStates[]", "FIN"))
 	cAdmitted(t, "EntityTransitioned", pEx("entities[].entityId", "e"), pEx("entities[].status", "VERIFIED"))
 }
 
@@ -173,18 +172,6 @@ func TestDeploymentActivesNavigationIsAListOfObjects(t *testing.T) {
 	has(t, cRefused(t, "DeploymentActive", pEx("endpoints[].upstreamport", "80")), "did you mean 'endpoints[].upstreamPort'?")
 }
 
-func TestPeerRegisteredIsChecked(t *testing.T) {
-	cAdmitted(t, "PeerRegistered", pEx("kind", "NODE"), pEx("targetId", "t"))
-	has(t, cRefused(t, "PeerRegistered", pEx("peerLabel", "x")), "did you mean 'peerName'?")
-}
-
-func TestNamedAgentStateChangedIsChecked(t *testing.T) {
-	cAdmitted(t, "NamedAgentStateChanged", pEx("agentName", "ui-builder"), pEx("state", "IDLE"))
-	cAdmitted(t, "NamedAgentStateChanged", pEx("projectId", "p"))
-	cAdmitted(t, "NamedAgentStateChanged", cHas("commandId"))
-	has(t, cRefused(t, "NamedAgentStateChanged", pEx("name", "ui-builder")), "did you mean 'state'?")
-}
-
 func TestEntityAssignedIsChecked(t *testing.T) {
 	cAdmitted(t, "EntityAssigned", pEx("assignee", "a"))
 	cAdmitted(t, "EntityAssigned", cHas("previousAssignee"))
@@ -210,7 +197,7 @@ func TestErrorIssueRegressedIsChecked(t *testing.T) {
 func TestTheFieldsQits3214FoundMissingAreAdmitted(t *testing.T) {
 	cAdmitted(t, "TargetLeaseChanged", cHas("projectId"))
 	cAdmitted(t, "TargetLeaseChanged", pEx("projectId", "qits"), pEx("targetName", "w"))
-	for _, d := range []string{"DeploymentQueued", "DeploymentStarted", "DeploymentActive", "DeploymentFailed"} {
+	for _, d := range []string{"DeploymentActive", "DeploymentFailed"} {
 		cAdmitted(t, d, pEx("projectId", "qits"))
 	}
 	cAdmitted(t, "EntityCommented", pEx("authorName", "developer"))

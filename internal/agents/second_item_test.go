@@ -151,9 +151,12 @@ func (k *second) wantKept(when string) {
 		k.t.Fatalf("%s: the agent is %s and %s", when, a.State, a.RunState)
 	}
 	for _, name := range k.events() {
-		if slices.Contains([]string{agents.EventObsolete, agents.EventStopped, agents.EventRemoved}, name) {
+		if slices.Contains([]string{agents.EventObsolete, agents.EventRemoved}, name) {
 			k.t.Fatalf("%s: %s", when, name)
 		}
+	}
+	if s := k.stoppedAgents(); len(s) != 0 {
+		k.t.Fatalf("%s: %v", when, s)
 	}
 	if got := k.waitState(); got != apigen.AgentWaitStateOpen.String() {
 		k.t.Fatalf("%s: its wait is %s", when, got)
@@ -276,7 +279,7 @@ func TestAnObsoleteAgentWithAnOpenItemIsActiveAgain(t *testing.T) {
 		if a := k.row(k.id); a.State != apigen.AgentStateActive.String() || a.RunState != running {
 			t.Fatalf("it is %s and %s", a.State, a.RunState)
 		}
-		if n := len(k.payloads(agents.EventStopped)); n != 0 {
+		if n := len(k.stoppedAgents()); n != 0 {
 			t.Fatalf("stopped %d times", n)
 		}
 	})
@@ -293,8 +296,8 @@ func TestAnObsoleteAgentWithAnOpenItemIsActiveAgain(t *testing.T) {
 		if a.State != apigen.AgentStateObsolete.String() || a.RunState != running {
 			t.Fatalf("it is %s and %s", a.State, a.RunState)
 		}
-		if d := k.payloads(agents.EventCleanupDeferred); len(d) != 1 || d[0]["reason"] != agents.DeferredItemNotClosed {
-			t.Fatalf("AgentCleanupDeferred %v", d)
+		if d := k.deferrals(); len(d) != 1 || d[0]["reason"] != agents.DeferredItemNotClosed {
+			t.Fatalf("the deferrals %v", d)
 		}
 	})
 	t.Run("not known", func(t *testing.T) {
@@ -306,8 +309,8 @@ func TestAnObsoleteAgentWithAnOpenItemIsActiveAgain(t *testing.T) {
 		if a := k.row(k.id); a.State != apigen.AgentStateObsolete.String() || a.RunState != running {
 			t.Fatalf("it is %s and %s", a.State, a.RunState)
 		}
-		if d := k.payloads(agents.EventCleanupDeferred); len(d) != 1 || d[0]["reason"] != agents.DeferredCheckUnanswered {
-			t.Fatalf("AgentCleanupDeferred %v", d)
+		if d := k.deferrals(); len(d) != 1 || d[0]["reason"] != agents.DeferredCheckUnanswered {
+			t.Fatalf("the deferrals %v", d)
 		}
 	})
 }
@@ -331,7 +334,7 @@ func TestTheSweepLeavesAnObsoleteAgentWithAnOpenItemAlone(t *testing.T) {
 			if a := k.row(k.id); a.State != apigen.AgentStateActive.String() || a.RunState != running {
 				t.Fatalf("the agent is %s and %s", a.State, a.RunState)
 			}
-			if n := len(k.payloads(agents.EventStopped)); n != 0 {
+			if n := len(k.stoppedAgents()); n != 0 {
 				t.Fatalf("stopped %d times", n)
 			}
 		})

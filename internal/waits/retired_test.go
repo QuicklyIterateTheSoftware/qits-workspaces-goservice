@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +225,58 @@ func TestTheEventsQits5566EndedAreRefused(t *testing.T) {
 			has(t, r, instead)
 		}
 	}
+}
+
+// qits-5603: the events that only the open pages read. Each refusal says what to use instead.
+func TestTheEventsThatOnlyThePagesReadAreRefused(t *testing.T) {
+	for event, instead := range map[string]string{
+		"AgentCleanupDeferred":   "AgentRemoved",
+		"AgentStopped":           "EntityBlockChanged",
+		"AgentWaitChanged":       "BranchDeliveryChanged",
+		"AgentWaitOpened":        "AgentWaitClosed",
+		"DeploymentQueued":       "DeploymentSkipped",
+		"DeploymentStarted":      "DeploymentActive",
+		"EnvironmentChanged":     "qits deployments environments",
+		"EnvironmentCreated":     "qits deployments environments",
+		"EnvironmentDeleted":     "qits deployments environments",
+		"NamedAgentStateChanged": "AgentActivityChanged",
+		"PeerRegistered":         "PeerRevoked",
+		"ProjectAgentWaitClosed": "qits wait list",
+		"ProjectAgentWaitNotice": "qits wait list",
+		"RefinementRoomChanged":  "EntityTransitioned",
+		"WorkspaceStopped":       "WorkspaceRemoved",
+	} {
+		log := &fakeRecent{}
+		log.add("e1", event, lNow.Add(-5*time.Minute), `{"projectId":"qits"}`)
+		for _, r := range []string{lCheck(t, log, event), lCheck(t, log, event, pEx("projectId", "qits"))} {
+			has(t, r, "'"+event+"' is not sent any more. ")
+			has(t, r, instead)
+		}
+		// What it names instead can be waited for.
+		if strings.HasPrefix(instead, "qits ") {
+			continue
+		}
+		if !ShippedCatalog().Knows(instead) {
+			t.Errorf("%s names %s, which nobody can wait for", event, instead)
+		}
+	}
+}
+
+// The end of a turn can still be waited for, by its state or by any; only its begin is sent no more (qits-5603).
+func TestOnlyTheBeginOfATurnIsRefused(t *testing.T) {
+	check := func(activity string, when ...selection.Condition) string {
+		log := &fakeRecent{}
+		log.add("e1", "AgentActivityChanged", lNow.Add(-5*time.Minute), `{"agentId":"a","activity":"`+activity+`"}`)
+		return lCheck(t, log, "AgentActivityChanged", when...)
+	}
+	pEq(t, check("BUSY"), "")
+	pEq(t, check("BUSY", pEx("agentId", "a")), "")
+	for _, activity := range []string{"IDLE", "WAITING", "ENDED"} {
+		pEq(t, check(activity, pEx("agentId", "a"), pEx("activity", activity)), "")
+	}
+	r := check("BUSY", pEx("agentId", "a"), pEx("activity", "BUSY"))
+	has(t, r, "AgentActivityChanged is not sent with activity=BUSY any more. ")
+	has(t, r, "activity=IDLE, activity=WAITING and activity=ENDED stay")
 }
 
 func TestAStateThatIsSentNoMoreIsRefused(t *testing.T) {
