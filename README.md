@@ -562,7 +562,7 @@ A project workspace, the desk's, gets its memory before every other workspace, o
 - **A desk that failed keeps its memory for 15 minutes** from the first failure on. Then others get it. When its next start finds no memory, it comes first
   again until it has some; when that start fails too, the 15 minutes do not begin anew. They do once it ran, however short, or was stopped.
 - A container that went, of another workspace, is started again without a look at the split, as ever. Only when it would fit but for the desk it is not, and then
-  its start waits, on every node. It also waits when it got the memory and nobody can tell just then whether the desk needs it, or when the stop
+  its start waits, on every node. It also waits when it got the memory, or the start's answer was lost, and nobody can tell just then whether the desk needs it, or when the stop
   after that fails: the watch then stops the container.
 - It is read from the rows and the containers under the node's advisory lock, and the desk's container is stopped under the same lock, so it holds for
   two processes of this service. A desk that is stopped and whose agents are all stopped keeps nothing.

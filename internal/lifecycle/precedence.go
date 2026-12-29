@@ -290,15 +290,24 @@ func (s *Service) ending(ctx context.Context, row store.Workspace, call func() e
 }
 
 // startAgain has nodes-control start the gone container c of the row again. Only what is kept for a project workspace is a reason not
-// to ask: the row had its memory before, so nothing else is counted against it here. When it got the memory and nobody can tell whether a
-// project workspace needs it, that is a refusal too: the row then waits, and the watch stops the container.
+// to ask: the row had its memory before, so nothing else is counted against it here. When it got the memory, or its answer was lost,
+// and nobody can tell whether a project workspace needs it, that is a refusal too: the row then waits, and the watch stops the container.
 func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodescontrol.Container) (got nodescontrol.Container, err error) {
 	var refused *nodescontrol.Problem
 	err = s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
 		now, found, err := s.Containers.GetContainer(ctx, c.ID)
-		if err != nil || found && now.State != nodescontrol.StateGone {
-			got = now // it was started again already: by another process, or by a call whose answer was lost
+		if err != nil {
 			return err
+		}
+		if !found {
+			return errors.New("nodes-control does not know the container any more")
+		}
+		if now.Generation > c.Generation {
+			got = now // it was started again already: by another process, or by a call whose answer was lost
+			return nil
+		}
+		if now.State != nodescontrol.StateGone {
+			return fmt.Errorf("the container is %s now", now.State)
 		}
 		room, err := s.measure(ctx, &row)
 		if err != nil {
@@ -315,7 +324,7 @@ func (s *Service) startAgain(ctx context.Context, row store.Workspace, c nodesco
 		}
 		// It was granted, or its answer was lost.
 		p, unknown := s.takenBack(ctx, row, c.Node.Target, size)
-		if p == nil && unknown != nil && err == nil {
+		if p == nil && unknown != nil {
 			p = &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: true,
 				Message: "no space available: it could not be told whether a project workspace needs the memory (" + unknown.Error() + ")"}
 		}
