@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -645,4 +646,20 @@ func TestATokenOfAnotherKindEndsTheNotedRenewal(t *testing.T) {
 	if d.agentRow(d.id).TokenRenewalRequestedAt != nil {
 		t.Fatal("the request outlived the token")
 	}
+}
+
+// Just after an error it is not known yet whether that was a usage limit (qits-5705), which the harness's end would hide.
+func TestANotedRenewalWaitsAfterAnError(t *testing.T) {
+	b := newBusy(t)
+	b.ask(false)
+	b.svc.Listener().DaemonFrame(b.slot, daemonproto.AgentActivity{CommandID: b.agent().CommandID, SessionID: ptr("session-1"), State: ptr("IDLE"),
+		HookEvent: ptr("Stop"), At: time.Now().UnixMilli(), AgentID: ptr(b.id.String()), AwaitingInput: ptr(true), StoppedOnError: ptr(true)})
+	b.idle()
+	b.pass()
+	if b.waits() != "NOT_QUIET_YET" || b.yields() != 0 || b.mints() != 1 {
+		t.Fatalf("waits for %q, %d calls, %d mints", b.waits(), b.yields(), b.mints())
+	}
+	b.svc.SetClock(func() time.Time { return time.Now().Add(95 * time.Second) })
+	b.pass()
+	b.nth("-2")
 }

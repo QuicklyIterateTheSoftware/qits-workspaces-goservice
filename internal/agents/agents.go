@@ -34,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -171,7 +172,9 @@ type Service struct {
 	// OnChange, when set, hears a change hint for the workspace event stream
 	// (qits-3347): rowID 0 is none.
 	OnChange func(repositoryID string, rowID int64, topic string)
-	Log      *slog.Logger
+	// Feed, when set, tells the open pages which agents changed (qits-5603).
+	Feed *feed.Feed
+	Log  *slog.Logger
 
 	q     *store.Queries
 	clock atomic.Pointer[func() time.Time]

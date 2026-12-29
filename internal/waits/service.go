@@ -39,6 +39,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -117,9 +118,11 @@ var DefaultSettings = Settings{Lookback: 15 * time.Minute, SubjectRetryEvery: ti
 
 // Service is the waits.
 type Service struct {
-	DB           DB
-	Bus          Bus
-	Hints        Hints
+	DB    DB
+	Bus   Bus
+	Hints Hints
+	// Feed, when set, tells the open pages which agents changed (qits-5603).
+	Feed         *feed.Feed
 	Repositories lifecycle.Repositories
 	Agents       Agents
 	Reporter     Reporter
@@ -440,6 +443,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	if agent.WorkspaceID != nil {
 		ids.workspaceID = ptr(itoa(*agent.WorkspaceID))
 	}
+	s.Feed.AgentsChanged(ids.agentID)
 	s.publish(ctx, eventstream.Event{Name: NameAgentWaitOpened, OccurredAt: declaredAt, Payload: agentWaitOpened{
 		rowTwins: ids.rowTwins, AgentID: ids.agentID, WorkID: ids.workID, WorkspaceID: ids.workspaceID, RepositoryID: ids.repositoryID,
 		ProjectID: ids.projectID, WaitID: id.String(), Label: label, EventName: eventOf(d.Selection),

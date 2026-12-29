@@ -50,7 +50,7 @@ func (s *Service) endGoals(ctx context.Context) {
 		}
 		// A turn has ended. Background work may go on: the goal would keep the agent going after it.
 		if !found || !getsGoals(a) || a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil || !s.isStarted(a.ID) ||
-			!s.daemonLive(*a.WorkspaceID) || !s.readsIdle(a) || s.dialogOpen(a) || waitsForQuota(a) {
+			!s.daemonLive(*a.WorkspaceID) || !s.readsIdle(a) || s.dialogOpen(a) || waitsForQuota(a) || s.restsAfterError(a) {
 			continue
 		}
 		s.warn("goals", s.endGoal(ctx, a, g))

@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -438,4 +439,18 @@ func TestALeaseWaitingDoesNotHoldBackAWorkspaceOnNodes(t *testing.T) {
 	if r := e.row(d.Agent.AgentID); r.RunState != apigen.AgentRunStateRunning.String() || r.WorkspaceID == nil {
 		t.Fatalf("the agent waits for a slot: %+v", r)
 	}
+}
+
+// The live stream names the agent for each of its events, also for one that is
+// busy, and without a bus (qits-5603).
+func TestTheLiveStreamNamesTheAgentThatChanged(t *testing.T) {
+	e := newEnv(t)
+	pages, live := feedtest.Listen(t)
+	id, slot := e.placed("w-live", "go")
+	e.svc.Feed, e.svc.Bus = pages, nil
+	e.frame(slot, id, apigen.AgentActivityStateWaiting.String(), "Stop", ptr(true))
+	live.Hears(id)
+	live.Forget()
+	e.frame(slot, id, apigen.AgentActivityStateBusy.String(), "UserPromptSubmit", ptr(false))
+	live.Hears(id)
 }

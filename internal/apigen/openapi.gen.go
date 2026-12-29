@@ -764,9 +764,10 @@ type EndSession struct {
 
 // EndSessionWait: Why an agent is not at rest, so that its session has not ended yet or its
 // token is not renewed yet: a turn, background work, an open dialog, a half-typed prompt, a
-// message the agent has not taken, idle for less than 5 minutes, the harness starts, the
-// agent is not running, the daemon runs another session, a key or a command is on its way to
-// the prompt, the daemon does not answer, the daemon is too old for it
+// message the agent has not taken, idle for too short (5 minutes for a new session, 90
+// seconds after an error for a new token), the harness starts, the agent is not running, the
+// daemon runs another session, a key or a command is on its way to the prompt, the daemon
+// does not answer, the daemon is too old for it
 type EndSessionWait struct{ isEndSessionWait string }
 
 // The values of EndSessionWait. There are no others: the zero EndSessionWait is no value, and is not written.
@@ -5563,6 +5564,9 @@ func CancelDeskWait503(body APIError) CancelDeskWaitAnswer {
 	return CancelDeskWaitAnswer{apicall.JSON(503, body)}
 }
 
+// OpStreamLive is the operation streamLive.
+var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /workspaces/api/live"}
+
 // OpStreamEvents is the operation streamEvents.
 var OpStreamEvents = apicall.Operation{ID: "streamEvents", Pattern: "GET /workspaces/api/events"}
 
@@ -7753,6 +7757,20 @@ func RegisterDeskWaitController(mux apicall.Mux, h DeskWaitControllerEndpoints, 
 		a, err := h.CancelDeskWait(ctx, CancelDeskWaitCall{c})
 		return a.isCancelDeskWaitAnswer, err
 	}, options...)))
+}
+
+// LiveControllerEndpoints are the operations of the tag Live Controller.
+type LiveControllerEndpoints interface {
+	// StreamLive answers GET /workspaces/api/live.
+	// Which agents changed, as it happens (Server-Sent Events)
+	// It is raw: a stream of events
+	StreamLive(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLiveController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLiveController(mux apicall.Mux, h LiveControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
 }
 
 // GlobalEventsControllerEndpoints are the operations of the tag Global Events Controller.

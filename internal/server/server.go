@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/events"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/prompts"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refs"
@@ -130,6 +131,7 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		streams := events.API{Hub: d.Hints, Workspaces: store.New(d.DB), Processes: d.Lifecycle.Processes,
 			Repositories: d.Lifecycle.Repositories, Log: d.Log}
 		failed := calls.Failed(d.Log, "an event stream failed")
+		apigen.RegisterLiveController(mux, feed.API{Feed: d.Feed, Log: d.Log}, gate, failed, wire)
 		apigen.RegisterGlobalEventsController(mux, streams, gate, failed, wire)
 		apigen.RegisterWorkspaceEventsController(mux, streams, gate, failed, wire)
 		apigen.RegisterTechnicalProcessEventsController(mux, streams, gate, failed, wire)

@@ -317,6 +317,9 @@ func (s *Service) renewalWaitsFor(a store.AgentWorktree, w *store.Workspace) api
 	if why == noWait && !session {
 		return apigen.EndSessionWaitStarting // the daemon is asked by the session, and none is known yet
 	}
+	if why == noWait && s.restsAfterError(a) {
+		return apigen.EndSessionWaitNotQuietYet // the end of the harness would hide whether that was a usage limit
+	}
 	return why
 }
 

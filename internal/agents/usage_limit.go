@@ -26,6 +26,9 @@ const (
 	claudeGoesOn = 5 * time.Minute
 	// otherWake is how long after the reset any other harness is started again.
 	otherWake = time.Minute
+	// errorRest is how long nothing is typed after a turn that ended with an error which may be the limit. A status
+	// line reports once a minute at most, so the used-up limit may be known only then.
+	errorRest = 90 * time.Second
 	// blindWake is how long after the stop it is tried when the reset is not known. A harness that stops again has a
 	// new wait, so it is tried each hour.
 	blindWake = time.Hour
@@ -42,6 +45,17 @@ func waitsForQuota(a store.AgentWorktree) bool {
 
 // wokenAfterReset: nobody is at the agent's terminal, so the platform starts it again.
 func wokenAfterReset(a store.AgentWorktree) bool { return !isAdhoc(a) && !isProject(a) }
+
+// restsAfterError: the agent's last turn ended just now with an error, and it is not known yet whether that was a limit.
+func (s *Service) restsAfterError(a store.AgentWorktree) bool {
+	at := s.activity.failedAt(a)
+	return !at.IsZero() && s.now().Before(at.Add(errorRest))
+}
+
+// untold: the agent's terminal may show the menu of a limit, and its daemon does not know that, so it would type.
+func (s *Service) untold(a store.AgentWorktree) bool {
+	return (waitsForQuota(a) && a.UsageLimitCommand == nil) || s.restsAfterError(a)
+}
 
 func quotaWaitView(a store.AgentWorktree) *apigen.WaitsForQuota {
 	if !waitsForQuota(a) {
@@ -177,7 +191,35 @@ func wakeAt(a store.AgentWorktree) time.Time {
 	return a.UsageLimitUntil.Add(otherWake)
 }
 
-// wakeFromQuota starts the agents again whose usage limit has reset and that did not go on by themselves.
+// lateLimit judges the agent's last turn again, if it ended with an error that was no usage limit then: the report
+// that the limit is used up comes after the stop, and maybe from another agent.
+func (s *Service) lateLimit(ctx context.Context, a store.AgentWorktree) error {
+	at := s.activity.failedAt(a)
+	if at.IsZero() || a.RunState != apigen.AgentRunStateRunning.String() {
+		return nil
+	}
+	began := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || row.RunState != a.RunState || waitsForQuota(row) || !s.activity.failedAt(row).Equal(at) ||
+			(row.UsageLimitOver != nil && !at.After(*row.UsageLimitOver)) {
+			return err
+		}
+		used, err := s.usedUpLimit(ctx, q, row, "", s.now())
+		if err != nil || used == nil {
+			return err
+		}
+		a, began = row, true
+		return setLimit(ctx, q, &a, at.UTC().Truncate(time.Microsecond), used.ResetsAt, &used.QuotaWindow, nil)
+	})
+	if err == nil && began {
+		s.limitReached(ctx, a)
+	}
+	return err
+}
+
+// wakeFromQuota starts the agents again whose usage limit has reset and that did not go on by themselves. Before that
+// it finds those whose limit became known after their stop.
 func (s *Service) wakeFromQuota(ctx context.Context) {
 	placed, err := s.q.ListPlacedLiveAgents(ctx)
 	if err != nil {
@@ -185,7 +227,10 @@ func (s *Service) wakeFromQuota(ctx context.Context) {
 		return
 	}
 	for _, a := range placed {
-		if waitsForQuota(a) && wokenAfterReset(a) {
+		switch {
+		case !waitsForQuota(a):
+			s.warn("quota", s.lateLimit(ctx, a))
+		case wokenAfterReset(a):
 			s.warn("quota", s.wake(ctx, a))
 		}
 	}

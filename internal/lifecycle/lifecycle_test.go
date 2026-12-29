@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -1170,4 +1171,37 @@ func TestACleanupCheckOverTheLimitIsUnanswered(t *testing.T) {
 	if a.Found || a.UnknownAgent || !strings.Contains(a.Detail, "over the limit of 16777216 bytes") {
 		t.Fatalf("%+v", a)
 	}
+}
+
+// The live stream names the agents of a workspace that started, stopped or
+// failed (qits-5603).
+func TestTheLiveStreamNamesTheAgentsOfAWorkspace(t *testing.T) {
+	e := lt.New(t, "")
+	pages, live := feedtest.Listen(t)
+	e.Service.Feed = pages
+	w, l := started(t, e)
+	agent := agentOn(t, e, w.ID, true).String()
+	code := 137
+	e.System.Set(l.ID, leases.StateExited, func(l *leases.Lease) { l.ExitCode = &code })
+	e.Service.ReconcileLeases(ctx)
+	live.Hears(agent) // stopped
+	live.Forget()
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	again := e.System.Last()
+	e.System.Set(again.ID, leases.StateFailed, func(l *leases.Lease) { l.Detail = "image pull failed" })
+	e.Service.ReconcileLeases(ctx)
+	live.Hears(agent) // failed
+	live.Forget()
+	if _, err := e.Service.Start(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	last := e.System.Last()
+	e.System.Set(last.ID, leases.StateRunning, func(l *leases.Lease) { l.TargetID = uuid.NewString() })
+	e.Service.ReconcileLeases(ctx)
+	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
+	e.Service.DaemonConnected(w.ID, daemonVersion)
+	e.Service.Provisioned(w.ID, true, "")
+	live.Hears(agent) // started
 }

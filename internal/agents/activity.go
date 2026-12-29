@@ -71,6 +71,9 @@ type agentEntry struct {
 	// freeAt is when it last stopped working: its first frame that is not BUSY after a BUSY one, or after
 	// none; or when its dialog ended, if that came later.
 	freeAt time.Time
+	// failedAt is when, by its daemon's clock, its last turn ended with an error that may be a usage limit
+	// (usage_limit.go). Zero for any other end, and once the next turn has begun.
+	failedAt time.Time
 }
 
 func newActivity(ttl time.Duration) *activity {
@@ -93,8 +96,8 @@ func (a *activity) expired(e activityEntry, now time.Time) bool {
 }
 
 // record keeps a frame's state and tells whether the row's rollup flipped. dialogSince is
-// daemonproto.AgentActivity's, zero for none; saidAt is its At.
-func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool, dialogSince time.Time, saidAt int64) bool {
+// daemonproto.AgentActivity's, zero for none; saidAt is its At, and failed its StoppedOnError.
+func (a *activity) record(rowID int64, commandID, agentID, state, hook string, backgroundWork bool, awaitingInput *bool, dialogSince time.Time, saidAt int64, failed bool) bool {
 	now := a.now()
 	if state == apigen.AgentActivityStateEnded.String() {
 		dialogSince = time.Time{} // it went with the harness
@@ -120,10 +123,19 @@ func (a *activity) record(rowID int64, commandID, agentID, state, hook string, b
 				(!last.dialogSince.IsZero() && dialogSince.IsZero()) { // nothing was typed into the dialog
 				freeAt = now
 			}
+			failedAt := last.failedAt
+			switch {
+			case failed && saidAt > 0:
+				failedAt = time.UnixMilli(saidAt)
+			case failed:
+				failedAt = now
+			case last.command != commandID || isPromptHook(hook) || hook == hookStop || state == apigen.AgentActivityStateEnded.String():
+				failedAt = time.Time{}
+			}
 			says := last.saysDialogs || !dialogSince.IsZero()
 			dialog := !dialogSince.IsZero() || (!says && isDialog(state, hook, awaitingInput))
 			a.byAgent[agent] = agentEntry{activityEntry: e, command: commandID, saidAt: saidAt, backgroundWork: backgroundWork, awaitingInput: awaitingInput,
-				dialog: dialog, dialogSince: dialogSince, saysDialogs: says, idleAt: idleAt, freeAt: freeAt}
+				dialog: dialog, dialogSince: dialogSince, saysDialogs: says, idleAt: idleAt, freeAt: freeAt, failedAt: failedAt}
 		}
 	}
 	return before != a.rollupLocked(rowID, now)
@@ -237,6 +249,13 @@ func (a *activity) freeAt(agent store.AgentWorktree) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.byAgent[keyOf(agent)].freeAt
+}
+
+// failedAt is when the agent's last turn ended with an error that may be a usage limit, zero for none.
+func (a *activity) failedAt(agent store.AgentWorktree) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.byAgent[keyOf(agent)].failedAt
 }
 
 // isDialog: the frame of a daemon that does not say since when tells of a dialog. A daemon also reports
