@@ -209,6 +209,11 @@ type AgentWorktree struct {
 	UsageLimitCommand        *string
 	UsageLimitOver           *time.Time
 	AdhocNumber              *int32
+	TokenRenewalRequestedAt  *time.Time
+	TokenRenewalRequestedBy  *string
+	TokenRenewalFailures     int32
+	TokenRenewalFailedAt     *time.Time
+	TokenRenewalError        *string
 }
 
 type BranchDeliveryNotice struct {

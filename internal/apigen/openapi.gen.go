@@ -118,6 +118,7 @@ type AgentDto struct {
 	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -211,6 +212,7 @@ type AdhocAgentDto struct {
 	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -758,11 +760,11 @@ type EndSession struct {
 	AskedAt json.RawMessage `json:"askedAt"`
 }
 
-// EndSessionWait: Why a session that shall end has not ended yet: a turn, background work, an
-// open dialog, a half-typed prompt, a message the agent has not taken, idle for less than 5
-// minutes, the harness starts, the agent is not running, the daemon runs another session, a
-// key or a command is on its way to the prompt, the daemon does not answer, the daemon is too
-// old for it
+// EndSessionWait: Why an agent is not at rest, so that its session has not ended yet or its
+// token is not renewed yet: a turn, background work, an open dialog, a half-typed prompt, a
+// message the agent has not taken, idle for less than 5 minutes, the harness starts, the
+// agent is not running, the daemon runs another session, a key or a command is on its way to
+// the prompt, the daemon does not answer, the daemon is too old for it
 type EndSessionWait struct{ isEndSessionWait string }
 
 // The values of EndSessionWait. There are no others: the zero EndSessionWait is no value, and is not written.
@@ -1794,12 +1796,30 @@ func (e *Reason) UnmarshalText(text []byte) (err error) {
 
 // RenewAgentTokenRequest is the document's schema.
 type RenewAgentTokenRequest struct {
-	// Renew even while a turn is running; the restart stops it.
+	// Renew at once, even while a turn is running; the restart stops it.
 	Force *bool `json:"force,omitempty"`
 }
 
-// RenewedToken: The agent, as getAgent answers it, and whether its old token is gone at
-// qits-idp.
+// TokenRenewal: A token renewal that is noted, and done once the agent is at rest. Left out
+// when none is.
+type TokenRenewal struct {
+	// When it was asked for first.
+	RequestedAt time.Time `json:"requestedAt"`
+	// Who asked for it first.
+	RequestedBy string `json:"requestedBy"`
+	// What keeps the agent from being at rest. Null when nothing does: it is about to be done, or
+	// waits for the next try after a failed one, or for the agent's next start.
+	WaitsFor *EndSessionWait `json:"waitsFor"`
+	// How many tries failed in a row. The next one comes 1, 2, 4 ... at most 30 minutes after the
+	// last, at a moment of rest. The agent goes on with its old token.
+	Failures int32      `json:"failures"`
+	FailedAt *time.Time `json:"failedAt"`
+	// Why the last try failed.
+	Error *string `json:"error"`
+}
+
+// RenewedToken: The agent, as getAgent answers it, whether its token was renewed or that is
+// only noted, and whether its old token is gone at qits-idp.
 type RenewedToken struct {
 	AgentID        string `json:"agentId"`
 	WorkspaceRowID *int64 `json:"workspaceRowId"`
@@ -1852,6 +1872,7 @@ type RenewedToken struct {
 	// a while, and is not sent when nothing is to be named then. Left out when none is due.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
 	CreatedAt      Instant        `json:"createdAt"`
 	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
@@ -1889,8 +1910,11 @@ type RenewedToken struct {
 	// configured prompts and MCP servers until the workspace is stopped and started again. Left
 	// out when the workspace has the configuration.
 	AgentConfigurationError string `json:"agentConfigurationError,omitempty"`
-	// qits-idp no longer holds the old token. Always true for a standing agent, whose token
-	// qits-idp rotates in place.
+	// True: the agent has its new token. False: the renewal is noted (`tokenRenewal`) and done
+	// once the agent is at rest.
+	Renewed bool `json:"renewed"`
+	// qits-idp no longer holds the old token. Always true for a standing agent whose token was
+	// renewed, as qits-idp rotates it in place; false while the renewal is only noted.
 	OldTokenDeleted bool `json:"oldTokenDeleted"`
 }
 
@@ -4747,9 +4771,10 @@ func (a RenewAgentTokenAnswer) With(name, value string) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{a.isRenewAgentTokenAnswer.With(name, value)}
 }
 
-// RenewAgentToken200 answers 200. The new token is stored and a RUNNING agent's harness
-// restarted on its session. `oldTokenDeleted` is false when qits-idp could not delete the old
-// token; the commission reconcile deletes it later.
+// RenewAgentToken200 answers 200. `renewed` true: the new token is stored and a RUNNING
+// agent's harness restarted on its session. `renewed` false: the renewal is noted, and
+// `tokenRenewal` says what it waits for. `oldTokenDeleted` is false when qits-idp could not
+// delete the old token; the commission reconcile deletes it later.
 func RenewAgentToken200(body RenewedToken) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(200, body)}
 }
@@ -4760,10 +4785,10 @@ func RenewAgentToken404(body APIError) RenewAgentTokenAnswer {
 }
 
 // RenewAgentToken409 answers 409. AGENT_REMOVED; AGENT_NO_TOKEN (the agent holds no token, it
-// gets one on its next start); AGENT_BUSY (a turn is running or the harness works in the
-// background: send `force: true` to stop it); AGENT_TOKEN_CHANGED (the agent's token changed
-// meanwhile: renew again); ADHOC_LEADER_GONE (the person who leads the ad-hoc agent was
-// deleted). Nothing was changed.
+// gets one on its next start); AGENT_BUSY (an ad-hoc agent has a turn running or its harness
+// works in the background: send `force: true` to stop it); AGENT_TOKEN_CHANGED (the agent's
+// token changed meanwhile: renew again); ADHOC_LEADER_GONE (the person who leads the ad-hoc
+// agent was deleted). Nothing was changed.
 func RenewAgentToken409(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(409, body)}
 }
@@ -4799,6 +4824,54 @@ func RenewAgentToken400(body APIError) RenewAgentTokenAnswer {
 // RenewAgentToken413 answers 413. The body is too large
 func RenewAgentToken413(body APIError) RenewAgentTokenAnswer {
 	return RenewAgentTokenAnswer{apicall.JSON(413, body)}
+}
+
+// OpCancelAgentTokenRenewal is the operation cancelAgentTokenRenewal.
+var OpCancelAgentTokenRenewal = apicall.Operation{ID: "cancelAgentTokenRenewal", Pattern: "DELETE /workspaces/api/agents/{id}/renew-token"}
+
+// CancelAgentTokenRenewalCall is a call of cancelAgentTokenRenewal.
+type CancelAgentTokenRenewalCall struct{ isCancelAgentTokenRenewalCall apicall.Call }
+
+// ID is the path parameter id. The agent: a work item (qits-123), or the agent's own id, as
+// `qits agents list` shows it. A work item means the one ACTIVE agent that was dispatched on
+// it, else the one it is assigned to; none is HTTP 404.
+func (c CancelAgentTokenRenewalCall) ID() string {
+	return c.isCancelAgentTokenRenewalCall.Text("path", "id")
+}
+
+// CancelAgentTokenRenewalAnswer is an answer of cancelAgentTokenRenewal. Only the functions below make one.
+type CancelAgentTokenRenewalAnswer struct{ isCancelAgentTokenRenewalAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CancelAgentTokenRenewalAnswer) With(name, value string) CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{a.isCancelAgentTokenRenewalAnswer.With(name, value)}
+}
+
+// CancelAgentTokenRenewal200 answers 200. The agent, without a noted renewal.
+func CancelAgentTokenRenewal200(body AgentDto) CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{apicall.JSON(200, body)}
+}
+
+// CancelAgentTokenRenewal404 answers 404. No such agent.
+func CancelAgentTokenRenewal404(body APIError) CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{apicall.JSON(404, body)}
+}
+
+// CancelAgentTokenRenewal403 answers 403. A caller that holds only `qits:system`, or a
+// `qits:desk` or `qits:desk-admin` caller, not the platform's delivery desk, whose token's
+// `project` claim is not the agent's project. Nothing was changed.
+func CancelAgentTokenRenewal403(body APIError) CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{apicall.JSON(403, body)}
+}
+
+// CancelAgentTokenRenewal401 answers 401. Not Authorized
+func CancelAgentTokenRenewal401() CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{apicall.Empty(401)}
+}
+
+// CancelAgentTokenRenewal503 answers 503. A service this one needs is not there
+func CancelAgentTokenRenewal503(body APIError) CancelAgentTokenRenewalAnswer {
+	return CancelAgentTokenRenewalAnswer{apicall.JSON(503, body)}
 }
 
 // OpGetAgentUsage is the operation getAgentUsage.
@@ -7414,6 +7487,9 @@ type AgentControllerEndpoints interface {
 	// RenewAgentToken answers POST /workspaces/api/agents/{id}/renew-token.
 	// Renew the agent's qits-idp token
 	RenewAgentToken(ctx context.Context, call RenewAgentTokenCall) (RenewAgentTokenAnswer, error)
+	// CancelAgentTokenRenewal answers DELETE /workspaces/api/agents/{id}/renew-token.
+	// Take a noted token renewal back
+	CancelAgentTokenRenewal(ctx context.Context, call CancelAgentTokenRenewalCall) (CancelAgentTokenRenewalAnswer, error)
 	// GetAgentUsage answers GET /workspaces/api/agents/{id}/usage.
 	// The tokens the agent used
 	GetAgentUsage(ctx context.Context, call GetAgentUsageCall) (GetAgentUsageAnswer, error)
@@ -7470,6 +7546,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpRenewAgentToken.Pattern, gate(OpRenewAgentToken, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RenewAgentToken(ctx, RenewAgentTokenCall{c})
 		return a.isRenewAgentTokenAnswer, err
+	}, options...)))
+	mux.Handle(OpCancelAgentTokenRenewal.Pattern, gate(OpCancelAgentTokenRenewal, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CancelAgentTokenRenewal(ctx, CancelAgentTokenRenewalCall{c})
+		return a.isCancelAgentTokenRenewalAnswer, err
 	}, options...)))
 	mux.Handle(OpGetAgentUsage.Pattern, gate(OpGetAgentUsage, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.GetAgentUsage(ctx, GetAgentUsageCall{c})

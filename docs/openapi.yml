@@ -156,6 +156,8 @@ components:
             not sent when nothing is to be named then. Left out when none is due."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
+        tokenRenewal:
+          $ref: "#/components/schemas/TokenRenewal"
         lastActivityAt:
           type: [string, "null"]
           format: date-time
@@ -735,7 +737,7 @@ components:
           description: "When it was asked for first. From 3 hours after it on, the first idle moment is taken; before, the agent must have been idle for 5 minutes"
     EndSessionWait:
       type: string
-      description: "Why a session that shall end has not ended yet: a turn, background work, an open dialog, a half-typed prompt, a message the agent has not taken, idle for less than 5 minutes, the harness starts, the agent is not running, the daemon runs another session, a key or a command is on its way to the prompt, the daemon does not answer, the daemon is too old for it"
+      description: "Why an agent is not at rest, so that its session has not ended yet or its token is not renewed yet: a turn, background work, an open dialog, a half-typed prompt, a message the agent has not taken, idle for less than 5 minutes, the harness starts, the agent is not running, the daemon runs another session, a key or a command is on its way to the prompt, the daemon does not answer, the daemon is too old for it"
       enum:
       - WORKING
       - BACKGROUND_WORK
@@ -1597,19 +1599,54 @@ components:
       properties:
         force:
           type: boolean
-          description: Renew even while a turn is running; the restart stops it.
+          description: Renew at once, even while a turn is running; the restart stops it.
+    TokenRenewal:
+      type: object
+      description: "A token renewal that is noted, and done once the agent is at rest. Left out when none is."
+      required: [requestedAt, requestedBy, waitsFor, failures, failedAt, error]
+      properties:
+        requestedAt:
+          type: string
+          format: date-time
+          description: "When it was asked for first."
+        requestedBy:
+          type: string
+          description: "Who asked for it first."
+        waitsFor:
+          oneOf:
+          - $ref: "#/components/schemas/EndSessionWait"
+          - type: "null"
+          description: "What keeps the agent from being at rest. Null when nothing does: it is about to be done, or
+            waits for the next try after a failed one, or for the agent's next start."
+        failures:
+          type: integer
+          format: int32
+          description: "How many tries failed in a row. The next one comes 1, 2, 4 ... at most 30 minutes after the
+            last, at a moment of rest. The agent goes on with its old token."
+        failedAt:
+          type: [string, "null"]
+          format: date-time
+        error:
+          type: [string, "null"]
+          description: "Why the last try failed."
     RenewedToken:
-      description: The agent, as getAgent answers it, and whether its old token
-        is gone at qits-idp.
+      description: The agent, as getAgent answers it, whether its token was renewed or
+        that is only noted, and whether its old token is gone at qits-idp.
       allOf:
       - $ref: "#/components/schemas/AgentDto"
       - type: object
         properties:
+          renewed:
+            type: boolean
+            description: "True: the agent has its new token. False: the renewal is noted (`tokenRenewal`) and done
+              once the agent is at rest."
           oldTokenDeleted:
             type: boolean
             description: qits-idp no longer holds the old token. Always true for a
-              standing agent, whose token qits-idp rotates in place.
+              standing agent whose token was renewed, as qits-idp rotates it in place;
+              false while the renewal is only noted.
         required:
+        - renewed
         - oldTokenDeleted
     Resolution:
       type: object
@@ -3989,7 +4026,8 @@ paths:
         output:
           columns: [agentId, entityId, name, displayName, sessionName, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
-            sessionId, activity, waitingOn, messageHeldReason, goalDueSince, attention.reason, createdAt, lastActivityAt]
+            sessionId, activity, waitingOn, messageHeldReason, goalDueSince, tokenRenewal.requestedAt, tokenRenewal.waitsFor,
+            tokenRenewal.error, attention.reason, createdAt, lastActivityAt]
       parameters:
       - name: id
         description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
@@ -4900,8 +4938,11 @@ paths:
       description: "Gives a live agent a new qits-idp token without ending it (qits-4742):\
         \ a token with the same claims and Git refs is minted and stored, a RUNNING\
         \ agent's harness is started again on its session so it reads the new `QITS_TOKEN`,\
-        \ and the old token is revoked. A QUEUED or STOPPED agent is not started; its\
-        \ next start carries the new token. An ad-hoc agent is stopped, not restarted.\
+        \ and the old token is revoked. An agent that works is not cut off (qits-5534): the renewal is noted\
+        \ (`renewed: false`) and done once the agent is at rest, however long that takes; `tokenRenewal`\
+        \ of the agent says what it waits for. With `force` it is done at once, and the turn is cut off.\
+        \ A QUEUED or STOPPED agent is not started; its\
+        \ next start carries the new token. An ad-hoc agent is stopped, not restarted, and so is never noted.\
         \ A standing agent's project-agent token\
         \ is rotated in place by qits-idp: the same token id, a new value. No token\
         \ value is answered. A caller holding only `qits:system` is refused (403),\
@@ -4912,21 +4953,25 @@ paths:
         command: agents renew-token
         summary: "Renew the agent's qits-idp token without ending it: a new token with the same claims
           and Git refs is stored, the old one is revoked, and a RUNNING agent's harness is started again
-          on its session with the new one. A QUEUED or STOPPED agent is not started; its next start
-          carries it."
+          on its session with the new one. While the agent works, that is noted and done once it is at rest.
+          A QUEUED or STOPPED agent is not started; its next start carries it."
         notes:
         - "An ad-hoc agent stops: open it again with `qits agents adhoc restore`."
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project; the platform's delivery desk in every one). qits:agent and qits:system are refused (HTTP 403) by design. No token value is
           answered or printed.
-        - "HTTP 409 AGENT_BUSY while a turn is running (--force stops it and renews anyway),
+        - "renewed false in the answer: the renewal is noted, and done once the agent has no turn, no background
+          work, no open dialog and no half-typed prompt, however long that takes. Until then `qits agents show`
+          says what it waits for, `qits agents cancel-renew-token` takes it back, and --force renews at once and
+          cuts the turn off. Asked again, the first request stays."
+        - "HTTP 409 AGENT_BUSY while an ad-hoc agent works, since its renewal stops it (--force does so anyway),
           AGENT_REMOVED, AGENT_NO_TOKEN (the agent holds none: it gets one on its next start),
           AGENT_TOKEN_CHANGED (renew again) or ADHOC_LEADER_GONE (the ad-hoc agent's leader was deleted); HTTP 502 AGENT_TOKEN_UNAVAILABLE when qits-idp did not
-          mint the new token, nothing changed; HTTP 503 AGENT_DAEMON_UNREACHABLE when a running
-          agent's daemon does not answer: the new token is stored and the old one revoked all the
+          mint the new token, nothing changed (a noted renewal is tried again by itself); HTTP 503 AGENT_DAEMON_UNREACHABLE
+          with --force, when a running agent's daemon does not answer: the new token is stored and the old one revoked all the
           same, so restart the agent once its daemon is back."
         - A standing agent's old token is refused the moment the new one is minted. For any other
-          agent, oldTokenDeleted false in the answer means the old token is still valid at qits-idp
+          agent, oldTokenDeleted false with renewed true means the old token is still valid at qits-idp
           until the commission reconcile deletes it.
         examples:
         - qits agents renew-token --work qits-123
@@ -4935,7 +4980,7 @@ paths:
           id: { option: --work, position: 1, label: agent, completes: agents list }
           body.force: { default: false }
         output:
-          columns: [agentId, entityId, state, runState, oldTokenDeleted]
+          columns: [agentId, entityId, state, runState, renewed, tokenRenewal.waitsFor, oldTokenDeleted]
       parameters:
       - name: id
         description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
@@ -4953,8 +4998,8 @@ paths:
         required: false
       responses:
         "200":
-          description: "The new token is stored and a RUNNING agent's harness restarted\
-            \ on its session. `oldTokenDeleted` is false when qits-idp could not delete\
+          description: "`renewed` true: the new token is stored and a RUNNING agent's harness restarted\
+            \ on its session. `renewed` false: the renewal is noted, and `tokenRenewal` says what it waits for. `oldTokenDeleted` is false when qits-idp could not delete\
             \ the old token; the commission reconcile deletes it later."
           content:
             application/json:
@@ -4968,7 +5013,7 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: "AGENT_REMOVED; AGENT_NO_TOKEN (the agent holds no token, it\
-            \ gets one on its next start); AGENT_BUSY (a turn is running or the harness\
+            \ gets one on its next start); AGENT_BUSY (an ad-hoc agent has a turn running or its harness\
             \ works in the background: send `force: true` to stop it); AGENT_TOKEN_CHANGED\
             \ (the agent's token changed meanwhile: renew again); ADHOC_LEADER_GONE (the\
             \ person who leads the ad-hoc agent was deleted). Nothing was changed."
@@ -5009,6 +5054,71 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "413":
           description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+    delete:
+      summary: Take a noted token renewal back
+      description: "Takes back a renewal of the agent's token that is noted and not done yet (qits-5534), and answers\
+        \ the agent. When none is noted, nothing changes. One whose new token is minted already goes on. A caller\
+        \ holding only `qits:system` is refused (403), as for the renewal."
+      operationId: cancelAgentTokenRenewal
+      x-qits-action:
+        version: 1
+        command: agents cancel-renew-token
+        summary: "Take back a token renewal that waits until the agent is at rest. The agent keeps its token. When none
+          is noted, nothing changes."
+        notes:
+        - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
+          project; the platform's delivery desk in every one). qits:agent and qits:system are refused (HTTP 403) by design.
+        examples:
+        - qits agents cancel-renew-token --work qits-123
+        args:
+          id: { option: --work, position: 1, label: agent, completes: agents list }
+        output:
+          columns: [agentId, entityId, state, runState, tokenRenewal.requestedAt]
+      parameters:
+      - name: id
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The agent, without a noted renewal."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "404":
+          description: No such agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A caller that holds only `qits:system`, or a `qits:desk` or `qits:desk-admin` caller, not the
+            platform's delivery desk, whose token's `project` claim is not the agent's project. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "503":
+          description: "A service this one needs is not there"
           content:
             application/json:
               schema:

@@ -80,10 +80,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 33 {
-		t.Fatalf("%d built routes, want 33", n)
+	if n != 34 {
+		t.Fatalf("%d built routes, want 34", n)
 	}
-	if len(built) != 33 {
+	if len(built) != 34 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
@@ -117,12 +117,17 @@ func TestOnlyAPersonRenewsAToken(t *testing.T) {
 	s.byState(agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	path := "/workspaces/api/agents/" + agentActive + "/renew-token"
 	for _, role := range []string{api.Agent, api.System} {
-		code, body := s.do(http.MethodPost, path, s.idp.Mint(t, role), nil)
-		if code != http.StatusForbidden {
-			t.Errorf("%s: %d %s", role, code, body)
+		for _, method := range []string{http.MethodPost, http.MethodDelete} { // to take one back too (qits-5534)
+			if code, body := s.do(method, path, s.idp.Mint(t, role), nil); code != http.StatusForbidden {
+				t.Errorf("%s %s: %d %s", method, role, code, body)
+			}
 		}
 	}
-	code, body := s.do(http.MethodPost, path, s.desk(otherProjectID), []byte(`{"force":true}`))
+	code, body := s.do(http.MethodDelete, path, s.desk(otherProjectID), nil)
+	expect(t, "another project's desk takes it back", code, body, http.StatusForbidden, ownProjectRefusal)
+	code, body = s.do(http.MethodDelete, path, s.desk(projectID), nil)
+	expect(t, "nothing noted", code, body, http.StatusOK, `"agentId":"`+agentActive+`"`)
+	code, body = s.do(http.MethodPost, path, s.desk(otherProjectID), []byte(`{"force":true}`))
 	expect(t, "another project's desk", code, body, http.StatusForbidden, ownProjectRefusal)
 	code, body = s.do(http.MethodPost, path, s.desk(projectID), nil)
 	if code == http.StatusForbidden || code == http.StatusUnauthorized {

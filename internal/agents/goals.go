@@ -178,7 +178,7 @@ func (s *Service) sendGoals(ctx context.Context) {
 
 // takesGoal: the agent has sat idle long enough, and a text for it would be typed at once, and alone.
 func (s *Service) takesGoal(a store.AgentWorktree) bool {
-	if a.StartRefusal != nil || a.SaidID != nil || !s.readsIdle(a) || waitsForQuota(a) || asksToEnd(a) || s.restWaitsFor(a) != noWait {
+	if a.StartRefusal != nil || a.SaidID != nil || !s.readsIdle(a) || waitsForQuota(a) || asksToEnd(a) || s.restWaitsFor(a, a.PendingText != nil) != noWait {
 		return false
 	}
 	since := quietSince(a)

@@ -193,6 +193,8 @@ type Service struct {
 	refsLock sync.Mutex
 	// adhocLock is held while an ad-hoc workspace or its agents are changed.
 	adhocLock sync.Mutex
+	// renewLock: one token is renewed at a time, from its mint to its write (qits-5534).
+	renewLock sync.Mutex
 	// workerLock: one worker is created at a time (qits-5421).
 	workerLock sync.Mutex
 
@@ -255,10 +257,15 @@ type Service struct {
 	crashes map[uuid.UUID]backoff
 	// cameUp are the workspaces whose daemon connected since they stopped last.
 	cameUp map[int64]bool
-	// changingSession are the agents whose harness is stopped now for a new session (new_session.go).
+	// changingSession are the agents whose harness is stopped now for a new session (new_session.go) or a new
+	// token (renew_noted.go).
 	changingSession map[uuid.UUID]bool
 	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
 	sessionEndHeld map[uuid.UUID]heldSessionEnd
+	// renewalHeld is why a noted token renewal was not done when it was tried last, and renewalLooks what the
+	// calls that asked for one wait on (renew_noted.go).
+	renewalHeld  map[uuid.UUID]heldRenewal
+	renewalLooks map[uuid.UUID]*renewalLook
 	// goalLooks is what each agent's active goal was looked at with last (goal_ends.go).
 	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
@@ -354,6 +361,8 @@ func New(s *Service) *Service {
 	s.cameUp = map[int64]bool{}
 	s.changingSession = map[uuid.UUID]bool{}
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
+	s.renewalHeld = map[uuid.UUID]heldRenewal{}
+	s.renewalLooks = map[uuid.UUID]*renewalLook{}
 	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
 	return s

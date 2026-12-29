@@ -36,6 +36,7 @@ select * from agent_worktree where id = $1 for update;
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 -- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
 -- the end of a session (V0044), which AskEndSession and EndSession write, and the number of an ad-hoc agent (V0049).
+-- A noted token renewal (V0053) is over with every change of the token, and else left alone.
 update agent_worktree set
   workspace_id = @workspace_id,
   work_id = @work_id,
@@ -63,7 +64,12 @@ update agent_worktree set
   said_held_reason = @said_held_reason,
   commissioned_token_id = @commissioned_token_id,
   commissioned_token_subject = @commissioned_token_subject,
-  commissioned_token = @commissioned_token,
+  commissioned_token = sqlc.narg(commissioned_token)::text,
+  token_renewal_requested_at = case when commissioned_token is distinct from sqlc.narg(commissioned_token)::text then null else token_renewal_requested_at end,
+  token_renewal_requested_by = case when commissioned_token is distinct from sqlc.narg(commissioned_token)::text then null else token_renewal_requested_by end,
+  token_renewal_failures = case when commissioned_token is distinct from sqlc.narg(commissioned_token)::text then 0 else token_renewal_failures end,
+  token_renewal_failed_at = case when commissioned_token is distinct from sqlc.narg(commissioned_token)::text then null else token_renewal_failed_at end,
+  token_renewal_error = case when commissioned_token is distinct from sqlc.narg(commissioned_token)::text then null else token_renewal_error end,
   git_refs = @git_refs,
   waiting_since = @waiting_since,
   last_activity_at = @last_activity_at,
@@ -251,3 +257,32 @@ where state = 'ACTIVE' and kind in ('WORK', 'ADHOC') and wrapper_branch is not n
   and (wrapper_branch = @branch::text
        or left(@branch::text, length(wrapper_branch) + 1) = wrapper_branch || '-')
 order by length(wrapper_branch) desc, created_at;
+
+-- name: AskTokenRenewal :one
+-- Notes that the agent gets a new token once it is at rest (V0053). Asked again, the first request stays.
+update agent_worktree set
+  token_renewal_requested_at = coalesce(token_renewal_requested_at, @asked_at::timestamptz),
+  token_renewal_requested_by = case when token_renewal_requested_at is null then @asked_by::text else token_renewal_requested_by end
+where id = @id and state <> 'REMOVED' and commissioned_token is not null
+returning *;
+
+-- name: CancelTokenRenewal :execrows
+-- Takes a noted token renewal back.
+update agent_worktree set
+  token_renewal_requested_at = null, token_renewal_requested_by = null, token_renewal_failures = 0,
+  token_renewal_failed_at = null, token_renewal_error = null
+where id = @id and token_renewal_requested_at is not null;
+
+-- name: ListTokenRenewals :many
+-- The agents with a noted token renewal, the longest asked for first.
+select * from agent_worktree
+where token_renewal_requested_at is not null and state <> 'REMOVED'
+order by token_renewal_requested_at, id;
+
+-- name: FailTokenRenewal :one
+-- A try to renew failed, and the request stands: how many did in a row. No row when it does not stand any more.
+update agent_worktree set
+  token_renewal_failures = token_renewal_failures + 1, token_renewal_failed_at = @failed_at::timestamptz,
+  token_renewal_error = @error::text
+where id = @id and token_renewal_requested_at is not null and state <> 'REMOVED'
+returning token_renewal_failures;
