@@ -108,9 +108,9 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 	expect(t, "a project that cannot be read", code, body, http.StatusForbidden, ownProjectRefusal)
 }
 
-// A token renewal is a person's (qits-4742): neither an agent nor the
-// platform's own system credential renews a token, and a desk renews only its
-// own project's agents' tokens.
+// Renewing a token takes qits:admin, qits:admin-agent, qits:desk-admin or
+// qits:desk (qits-4742): neither an agent nor the platform's own system
+// credential renews a token, and a desk renews only its own project's agents' tokens.
 func TestOnlyAPersonRenewsAToken(t *testing.T) {
 	s := start(t)
 	slot := s.slot(wrapperRepo, "ws-contract", apigen.WorkspaceRuntimeStatusQueued.String(), false)

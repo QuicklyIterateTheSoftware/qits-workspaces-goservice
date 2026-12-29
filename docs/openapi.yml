@@ -5079,7 +5079,8 @@ paths:
         \ A standing agent's project-agent token\
         \ is rotated in place by qits-idp: the same token id, a new value. No token\
         \ value is answered. A caller holding only `qits:system` is refused (403),\
-        \ though the role check admits it; one holding a person's role as well is that person."
+        \ though the role check admits it; one holding `qits:admin`, `qits:admin-agent`,\
+        \ `qits:desk-admin` or `qits:desk` as well is admitted."
       operationId: renewAgentToken
       x-qits-action:
         version: 1
