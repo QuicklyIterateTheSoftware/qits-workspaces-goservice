@@ -19,21 +19,15 @@ import (
 // An event says that something happened that another part or a person acts on. Progress,
 // measurements and settings are none: they are read from the service that has them (qits-5566).
 var keeps = map[string]eventstream.Keep{
-	waits.NameAgentWaitOpened:        eventstream.KeepDays(30),
-	waits.NameAgentWaitChanged:       eventstream.KeepDays(30),
-	waits.NameAgentWaitClosed:        eventstream.KeepDays(30),
-	waits.NameDeskWaitClosed:         eventstream.KeepDays(30),
-	waits.NameProjectAgentWaitClosed: eventstream.KeepDays(30),
-	waits.NameProjectAgentWaitNotice: eventstream.KeepDays(30),
+	waits.NameAgentWaitClosed: eventstream.KeepDays(30),
+	waits.NameDeskWaitClosed:  eventstream.KeepDays(30),
 
 	lifecycle.EventWorkspaceStarted: eventstream.KeepDays(30),
-	lifecycle.EventWorkspaceStopped: eventstream.KeepDays(30),
 	lifecycle.EventWorkspaceFailed:  eventstream.KeepDays(30),
 	lifecycle.EventWorkspaceRemoved: eventstream.KeepDays(30),
 
 	agents.EventActivityChanged:  eventstream.KeepDays(30),
 	agents.EventAttentionChanged: eventstream.KeepDays(30),
-	agents.EventCleanupDeferred:  eventstream.KeepDays(30),
 	agents.EventHarnessExited:    eventstream.KeepDays(30),
 	agents.EventNudged:           eventstream.KeepDays(30),
 	agents.EventObsolete:         eventstream.KeepDays(30),
@@ -42,7 +36,6 @@ var keeps = map[string]eventstream.Keep{
 	agents.EventRequeued:         eventstream.KeepDays(30),
 	agents.EventStarted:          eventstream.KeepDays(30),
 	agents.EventStartRefused:     eventstream.KeepDays(30),
-	agents.EventStopped:          eventstream.KeepDays(30),
 	agents.NameThreadUnattended:  eventstream.KeepDays(30),
 }
 

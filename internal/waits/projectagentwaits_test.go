@@ -58,30 +58,20 @@ func TestAProjectAgentDeclaresAWaitHeldForItsItem(t *testing.T) {
 	eq(t, status(err), 404)
 }
 
-func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
+func TestAProjectAgentsMatchIsRelayedAndNoEventSaysIt(t *testing.T) {
 	e := newEnv(t)
 	project, it := uuid.New(), newItem("2573")
 	w := must(e.paCreate(project, it, decl("run 7", runEnds(t, "7"), nil)))(t)
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 1)
 
 	row := e.wait(w.ID)
-	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
-	eq(t, len(evs), 1)
-	p := payloadOf[projectAgentWaitClosed](t, evs[0].Payload)
-	eq(t, evs[0].ID, row.ClosedEventID.String())
-	eq(t, evs[0].OccurredAt.Equal(*row.ClosedAt), true)
-	eq(t, p.ProjectID, "qits")
-	eq(t, p.AgentSubject, paSubject)
-	eq(t, p.WorkID, it.id.String())
-	eq(t, deref(p.WorkQualifiedID), it.qid)
-	eq(t, p.Label, "run 7")
-	eq(t, p.State, apigen.AgentWaitStateMatched.String())
-	eq(t, deref(p.EventName), "ReleaseRequestStepChanged")
-	eq(t, deref(p.MatchedEventID), "r-1")
-	if p.Reason != nil || row.ClosedTurn != nil {
-		t.Fatal("no reason, no turn")
+	eq(t, row.State, apigen.AgentWaitStateMatched.String())
+	eq(t, deref(row.MatchedEventID), "r-1")
+	eq(t, e.settled(w.ID), true)
+	if row.ClosedTurn != nil {
+		t.Fatal("a turn on the row")
 	}
-	eq(t, len(e.bus.of(NameAgentWaitClosed, w.ID)), 0)
+	eq(t, len(e.bus.all()), 0, "no event says it (qits-5603)")
 	r := e.reporter.last(t, it.id.String())
 	eq(t, r.Waiting, false)
 	eq(t, r.Cause, CauseMatched)
@@ -89,7 +79,7 @@ func TestAProjectAgentsMatchIsAnnouncedAndRelayed(t *testing.T) {
 		t.Fatal("nothing waited on")
 	}
 	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t), 0)
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
+	eq(t, len(e.bus.all()), 0)
 }
 
 func TestAMatchWithAnotherWaitOpenStaysWaiting(t *testing.T) {
@@ -110,11 +100,8 @@ func TestAProjectAgentsTimerTimesOut(t *testing.T) {
 	w := must(e.paCreate(project, it, decl("later", nil, minutes(30))))(t)
 	e.expire(w.ID, 30*time.Minute)
 	e.s.Sweep(e.ctx())
-	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
-	eq(t, p.State, apigen.AgentWaitStateTimedOut.String())
-	if p.EventName != nil {
-		t.Fatal("a timer names no event")
-	}
+	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateTimedOut.String())
+	eq(t, e.settled(w.ID), true)
 	eq(t, e.reporter.last(t, it.id.String()).Cause, CauseTimedOut)
 }
 
@@ -131,9 +118,7 @@ func TestAProjectAgentsWaitOnAWithdrawnRequestBreaks(t *testing.T) {
 	eq(t, deref(w.BrokenReason), reason)
 	eq(t, len(e.resolver.lookupsOf(request)), 1)
 	eq(t, e.resolver.lookupsOf(request)[0], apigen.WaitSubjectKindReleaseRequest.String()+" "+request)
-	p := payloadOf[projectAgentWaitClosed](t, e.bus.of(NameProjectAgentWaitClosed, w.ID)[0].Payload)
-	eq(t, p.State, apigen.AgentWaitStateBroken.String())
-	eq(t, deref(p.Reason), reason)
+	eq(t, e.settled(w.ID), true)
 	eq(t, e.reporter.last(t, it.id.String()).Cause, CauseBroken)
 }
 
@@ -148,10 +133,7 @@ func TestAProjectAgentCancelsOnlyItsOwnWaitAndOnce(t *testing.T) {
 	must(e.s.CancelForProjectAgent(e.ctx(), paSubject, inQits(project), w.ID))(t)
 	c := must(e.s.CancelForProjectAgent(e.ctx(), paSubject, inQits(project), w.ID))(t)
 	eq(t, c.State, apigen.AgentWaitStateCancelled.String())
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
-	if e.wait(w.ID).AnnouncedAt == nil {
-		t.Fatal("not marked")
-	}
+	eq(t, e.settled(w.ID), true)
 	eq(t, e.reporter.last(t, it.id.String()).Cause, CauseCancelled)
 }
 
@@ -167,15 +149,13 @@ func TestAProjectAgentsCapIsPerItem(t *testing.T) {
 	must(e.paCreate(project, newItem("2"), decl("x", runEnds(t, "7"), nil)))(t)
 }
 
-func TestTheSweepPublishesAnUnannouncedProjectAgentCloseAgain(t *testing.T) {
+// A close that was not marked, as by a version that announced it, is only marked by the sweep.
+func TestTheSweepSettlesAnUnmarkedProjectAgentClose(t *testing.T) {
 	e := newEnv(t)
-	project, it := uuid.New(), newItem("2573")
-	w := must(e.paCreate(project, it, decl("x", runEnds(t, "7"), nil)))(t)
+	w := must(e.paCreate(uuid.New(), newItem("2573"), decl("x", runEnds(t, "7"), nil)))(t)
 	must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, `{"stepRunId":"7","state":"SUCCEEDED"}`))(t)
-	first := e.bus.of(NameProjectAgentWaitClosed, w.ID)[0]
 	e.exec("update agent_wait set announced_at = null where id = $1", w.ID)
 	e.s.Sweep(e.ctx())
-	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
-	eq(t, len(evs), 2)
-	eq(t, evs[1].ID, first.ID)
+	eq(t, e.settled(w.ID), true)
+	eq(t, len(e.bus.all()), 0)
 }

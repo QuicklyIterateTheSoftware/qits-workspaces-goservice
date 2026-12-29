@@ -38,7 +38,6 @@ func TestTheItemOfAnAgentsWaitIsSaidAndChangesNothing(t *testing.T) {
 	must(e.s.OnEvent(e.ctx(), "ev-2", EntityTransitioned, nil, transitioned("e-1", "VERIFIED")))(t)
 	contains(t, e.pending(id), `Wait closed: e-1 is VERIFIED. Your label: "e-1 verified" (qits-77)`)
 	eq(t, len(e.reporter.of(work.ID.String())), 0, "the close reports nothing on the item either")
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
 
 	// The cap is per agent, whatever the items.
 	for i := range MaxOpen {

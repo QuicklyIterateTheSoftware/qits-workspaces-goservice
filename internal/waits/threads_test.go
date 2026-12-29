@@ -126,7 +126,7 @@ func TestAProjectAgentsThreadWaitIsHeldForTheItemOfItsAnchorBranch(t *testing.T)
 	}
 	e.threadResolved(t, thread, true, false)
 	eq(t, e.wait(open[0].ID).State, apigen.AgentWaitStateMatched.String())
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, open[0].ID)), 1)
+	eq(t, e.settled(open[0].ID), true)
 }
 
 func TestADroppedItemCancelsItsProjectAgentsThreadWait(t *testing.T) {

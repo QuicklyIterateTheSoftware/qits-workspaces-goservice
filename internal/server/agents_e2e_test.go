@@ -226,7 +226,7 @@ func TestAnAgentIsPlacedPromptedAndStopped(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(string(body), `"runState":"STOPPED"`) {
 		t.Fatalf("stop: %d %s", code, body)
 	}
-	for _, name := range []string{agents.EventPlaced, agents.EventStarted, agents.EventActivityChanged, agents.EventStopped} {
+	for _, name := range []string{agents.EventPlaced, agents.EventStarted, agents.EventActivityChanged} {
 		if !published(name) {
 			t.Fatalf("no %s: %v", name, env.Names())
 		}

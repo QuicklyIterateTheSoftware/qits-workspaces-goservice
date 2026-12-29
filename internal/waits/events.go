@@ -16,48 +16,9 @@ import (
 // eventId and occurredAt ride the envelope; a null field is left out of the
 // payload, as the Java library's canonical JSON does it.
 const (
-	NameAgentWaitOpened        = "AgentWaitOpened"
-	NameAgentWaitChanged       = "AgentWaitChanged"
-	NameAgentWaitClosed        = "AgentWaitClosed"
-	NameDeskWaitClosed         = "DeskWaitClosed"
-	NameProjectAgentWaitClosed = "ProjectAgentWaitClosed"
+	NameAgentWaitClosed = "AgentWaitClosed"
+	NameDeskWaitClosed  = "DeskWaitClosed"
 )
-
-type agentWaitOpened struct {
-	rowTwins
-	AgentID         string   `json:"agentId"`
-	WorkID          string   `json:"workId,omitempty"`
-	WorkspaceID     *string  `json:"workspaceId,omitempty"`
-	RepositoryID    string   `json:"repositoryId,omitempty"`
-	ProjectID       string   `json:"projectId,omitempty"`
-	ProjectSlug     string   `json:"projectSlug,omitempty"`
-	WaitID          string   `json:"waitId"`
-	Label           string   `json:"label"`
-	EventName       *string  `json:"eventName,omitempty"`
-	SubjectKind     string   `json:"subjectKind,omitempty"`
-	SubjectRef      string   `json:"subjectRef,omitempty"`
-	TargetStates    []string `json:"targetStates"`
-	RepoName        string   `json:"repoName,omitempty"`
-	WorkQualifiedID string   `json:"workQualifiedId,omitempty"`
-}
-
-type agentWaitChanged struct {
-	rowTwins
-	AgentID            string  `json:"agentId"`
-	WorkID             string  `json:"workId,omitempty"`
-	WorkspaceID        *string `json:"workspaceId,omitempty"`
-	RepositoryID       string  `json:"repositoryId,omitempty"`
-	ProjectID          string  `json:"projectId,omitempty"`
-	ProjectSlug        string  `json:"projectSlug,omitempty"`
-	WaitID             string  `json:"waitId"`
-	SubjectKind        string  `json:"subjectKind,omitempty"`
-	SubjectRef         *string `json:"subjectRef,omitempty"`
-	SubjectQualifiedID *string `json:"subjectQualifiedId,omitempty"`
-	SubjectState       *string `json:"subjectState,omitempty"`
-	SubjectStateAt     *string `json:"subjectStateAt,omitempty"`
-	RepoName           string  `json:"repoName,omitempty"`
-	WorkQualifiedID    string  `json:"workQualifiedId,omitempty"`
-}
 
 type agentWaitClosed struct {
 	rowTwins
@@ -94,25 +55,6 @@ type deskWaitClosed struct {
 	SubjectQualifiedID *string `json:"subjectQualifiedId,omitempty"`
 }
 
-// projectAgentWaitClosed is a project agent's close (qits-2596, folded into
-// qits-workspaces by qits-4213).
-type projectAgentWaitClosed struct {
-	WaitID          string  `json:"waitId"`
-	ProjectID       string  `json:"projectId"`
-	ProjectSlug     string  `json:"projectSlug,omitempty"`
-	AgentSubject    string  `json:"agentSubject"`
-	WorkID          string  `json:"workId"`
-	WorkQualifiedID *string `json:"workQualifiedId,omitempty"`
-	Label           string  `json:"label"`
-	State           string  `json:"state"`
-	EventName       *string `json:"eventName,omitempty"`
-	MatchedEventID  *string `json:"matchedEventId,omitempty"`
-	Reason          *string `json:"reason,omitempty"`
-	// Outcome is the state a preset wait (qits-3651) closed MATCHED on:
-	// REJECTED, FINALIZED, LIVE, FAILED, …; absent for any other close.
-	Outcome *string `json:"outcome,omitempty"`
-}
-
 // agentIDs are the five ids every agent wait event carries, read after the
 // write committed.
 type agentIDs struct {
@@ -134,8 +76,8 @@ func idOrNone(id *uuid.UUID) string {
 	return id.String()
 }
 
-// pending is an announcement about one agent's wait, built from its ids once
-// its write committed.
+// pending is news of one agent's wait once its write committed: for the open pages, and with a build also an
+// event, built from the agent's ids.
 type pending struct {
 	agentID uuid.UUID
 	name    string
@@ -154,21 +96,8 @@ func (s *Service) closedEvent(agentID, waitID uuid.UUID, state string, matched *
 	}}
 }
 
-// changedEvent is the AgentWaitChanged of the wait's subject state as it now
-// stands on the row.
-func (s *Service) changedEvent(w store.AgentWait, kind string) pending {
-	var at *string
-	if w.SubjectStateAt != nil {
-		at = ptr(javaInstant(*w.SubjectStateAt))
-	}
-	ref, qid, state := w.SubjectRef, w.SubjectQualifiedID, w.SubjectState
-	waitID := w.ID.String()
-	return pending{agentID: deref2(w.AgentID), name: NameAgentWaitChanged, at: s.now(), build: func(a agentIDs) any {
-		return agentWaitChanged{rowTwins: a.rowTwins, AgentID: a.agentID, WorkID: a.workID, WorkspaceID: a.workspaceID,
-			RepositoryID: a.repositoryID, ProjectID: a.projectID, WaitID: waitID, SubjectKind: kind,
-			SubjectRef: ref, SubjectQualifiedID: qid, SubjectState: state, SubjectStateAt: at}
-	}}
-}
+// changed says that the subject state of the agent's wait moved: the open pages are told, and no event.
+func changed(w store.AgentWait) *pending { return &pending{agentID: deref2(w.AgentID)} }
 
 func deref2(id *uuid.UUID) uuid.UUID {
 	if id == nil {
@@ -196,27 +125,6 @@ func deskClosedEvent(w store.AgentWait) eventstream.Event {
 			ClosedAt: javaInstant(closedAt), SubjectKind: kind, SubjectRef: ref, SubjectQualifiedID: qid}}
 }
 
-// projectAgentClosedEvent is the ProjectAgentWaitClosed a closed project-agent
-// wait's row records.
-func projectAgentClosedEvent(w store.AgentWait) eventstream.Event {
-	closedAt := time.Time{}
-	if w.ClosedAt != nil {
-		closedAt = *w.ClosedAt
-	}
-	var reason, outcome *string
-	if w.State == apigen.AgentWaitStateBroken.String() {
-		reason = w.BrokenReason
-	}
-	if w.State == apigen.AgentWaitStateMatched.String() && isPreset(w) {
-		outcome = w.SubjectState
-	}
-	return eventstream.Event{ID: w.ClosedEventID.String(), Name: NameProjectAgentWaitClosed, OccurredAt: closedAt,
-		Payload: projectAgentWaitClosed{WaitID: w.ID.String(), ProjectID: deref(w.ProjectSlug),
-			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
-			Label: w.Label, State: w.State, EventName: w.EventName, MatchedEventID: w.MatchedEventID, Reason: reason,
-			Outcome: outcome}}
-}
-
 // withTwins fills an event's readable twins, as Java EventTwins does on
 // every publish: the project id becomes its slug, which stands in projectSlug
 // too (qits-4935), and an agent event gains repoName and workQualifiedId. A lookup that fails costs the twin, never the
@@ -241,36 +149,12 @@ func (s *Service) withTwins(ctx context.Context, e eventstream.Event) eventstrea
 		return s.Twins.WorkQualifiedID(ctx, workID)
 	}
 	switch p := e.Payload.(type) {
-	case agentWaitOpened:
-		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
-		e.Payload = p
-	case agentWaitChanged:
-		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
-		e.Payload = p
 	case agentWaitClosed:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
 		p.RepoName, p.WorkQualifiedID = s.repoName(ctx, cmp.Or(p.repository, p.RepositoryID)), qualified(cmp.Or(p.item, p.WorkID))
 		e.Payload = p
 	case deskWaitClosed:
 		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		e.Payload = p
-	case projectAgentWaitClosed:
-		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		if p.WorkQualifiedID == nil {
-			if q := qualified(p.WorkID); q != "" {
-				p.WorkQualifiedID = &q
-			}
-		}
-		e.Payload = p
-	case projectAgentWaitNotice:
-		p.ProjectID, p.ProjectSlug = project(p.ProjectID)
-		if p.WorkQualifiedID == nil {
-			if q := qualified(p.WorkID); q != "" {
-				p.WorkQualifiedID = &q
-			}
-		}
 		e.Payload = p
 	}
 	return e
@@ -290,8 +174,9 @@ func (s *Service) publish(ctx context.Context, e eventstream.Event) bool {
 	return true
 }
 
-// announceAll tells the open pages of the agents and announces each pending
-// event with its agent's ids read after the write committed, then evaluates those agents' attention again.
+// announceAll tells the open pages of the agents and publishes each pending's
+// event, if it has one, with the agent's ids as they are read after the write
+// committed; then it evaluates those agents' attention again.
 func (s *Service) announceAll(ctx context.Context, ps []pending) {
 	if len(ps) == 0 {
 		return
@@ -313,7 +198,7 @@ func (s *Service) announceAll(ctx context.Context, ps []pending) {
 	}
 	rows := map[uuid.UUID]*agentIDs{}
 	for _, p := range ps {
-		if _, done := rows[p.agentID]; done {
+		if _, done := rows[p.agentID]; done || p.build == nil {
 			continue
 		}
 		a, err := s.q.GetAgent(ctx, p.agentID)
@@ -332,7 +217,7 @@ func (s *Service) announceAll(ctx context.Context, ps []pending) {
 		rows[p.agentID] = ids
 	}
 	for _, p := range ps {
-		if ids := rows[p.agentID]; ids != nil {
+		if ids := rows[p.agentID]; ids != nil && p.build != nil {
 			s.publish(ctx, eventstream.Event{Name: p.name, OccurredAt: p.at, Payload: p.build(*ids)})
 		}
 	}

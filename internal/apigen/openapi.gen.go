@@ -6301,8 +6301,7 @@ func (a CancelProjectAgentWaitAnswer) With(name, value string) CancelProjectAgen
 	return CancelProjectAgentWaitAnswer{a.isCancelProjectAgentWaitAnswer.With(name, value)}
 }
 
-// CancelProjectAgentWait204 answers 204. The wait is CANCELLED (or was closed already);
-// ProjectAgentWaitClosed CANCELLED is announced.
+// CancelProjectAgentWait204 answers 204. The wait is CANCELLED (or was closed already).
 func CancelProjectAgentWait204() CancelProjectAgentWaitAnswer {
 	return CancelProjectAgentWaitAnswer{apicall.Empty(204)}
 }

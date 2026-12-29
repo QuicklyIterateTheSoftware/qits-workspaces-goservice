@@ -27,15 +27,6 @@ type failedPayload struct {
 	RepoName     string `json:"repoName,omitempty"`
 }
 
-type stoppedPayload struct {
-	WorkspaceID      string   `json:"workspaceId"`
-	RepositoryID     string   `json:"repositoryId"`
-	StoppedBy        string   `json:"stoppedBy,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	AffectedAgentIDs []string `json:"affectedAgentIds"`
-	RepoName         string   `json:"repoName,omitempty"`
-}
-
 type removedPayload struct {
 	WorkspaceID  string `json:"workspaceId"`
 	RepositoryID string `json:"repositoryId"`
@@ -50,7 +41,6 @@ const RemovedNoAgentLeft = "NO_AGENT_LEFT"
 // The names of the lifecycle events.
 const (
 	EventWorkspaceStarted = "WorkspaceStarted"
-	EventWorkspaceStopped = "WorkspaceStopped"
 	EventWorkspaceFailed  = "WorkspaceFailed"
 	EventWorkspaceRemoved = "WorkspaceRemoved"
 )

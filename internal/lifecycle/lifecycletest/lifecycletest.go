@@ -673,6 +673,7 @@ type Env struct {
 	Daemons *Daemons
 	Agents  *Agents
 	Bus     *testkit.Bus
+	Logs    *testkit.LogRecords
 	// Nodes is the fake nodes-control, once WithNodes gave the lifecycle one.
 	Nodes *NodesControl
 	// Reserves are qits-system's targets' reserves WithNodes gave the lifecycle: none at first.
@@ -743,7 +744,7 @@ func pinned() string {
 // New is a lifecycle over the fakes. systemURL "" starts a fake qits-system.
 func New(t testing.TB, systemURL string) *Env {
 	t.Helper()
-	e := &Env{Tokens: &Tokens{}, Daemons: &Daemons{}, Agents: &Agents{}, Bus: &testkit.Bus{},
+	e := &Env{Tokens: &Tokens{}, Daemons: &Daemons{}, Agents: &Agents{}, Bus: &testkit.Bus{}, Logs: &testkit.LogRecords{},
 		Repos: &Repos{Byid: map[string]lifecycle.RepositoryWithProject{
 			RepoID: {ID: RepoID, Name: "invoices", ProjectID: ProjectID, MainBranch: "master"}}}}
 	if systemURL == "" {
@@ -760,7 +761,7 @@ func New(t testing.TB, systemURL string) *Env {
 	}
 	e.Service = lifecycle.New(&lifecycle.Service{
 		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client, Tokens: e.Tokens, Repositories: e.Repos,
-		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: log,
+		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: e.Logs.Logger(log.Handler()),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	e.Service.SetBackground(ctx)
@@ -770,6 +771,9 @@ func New(t testing.TB, systemURL string) *Env {
 	})
 	return e
 }
+
+// Stops are the workspaces told stopped so far: workspace, by, reason and agents (no event says it).
+func (e *Env) Stops() []map[string]any { return e.Logs.With("a workspace was stopped") }
 
 // Names are the names of the events published so far.
 func (e *Env) Names() []string {

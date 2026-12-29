@@ -736,14 +736,8 @@ func TestAStopOfAStoppedWorkspaceIsAsked(t *testing.T) {
 					t.Fatalf("stopped %v, asked %v", a.Stopped, a.StopAsks)
 				}
 			})
-			n := 0
-			for _, ev := range c.e.Bus.Snapshot() {
-				if ev.Name == lifecycle.EventWorkspaceStopped {
-					n++
-				}
-			}
-			if n != 1 {
-				t.Fatalf("%d stops announced", n)
+			if s := c.e.Stops(); len(s) != 1 {
+				t.Fatalf("the stops: %v", s)
 			}
 		})
 	}

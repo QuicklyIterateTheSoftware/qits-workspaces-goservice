@@ -378,8 +378,9 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   is longer than 256: qits-idp would refuse the token. `QITS_WORKSPACES_TELEMETRY_ENABLED=false`
   turns the daemon's sending off. A release or the switch restarts nothing: a running workspace gets both at its
   next start.
-- **Events**: `WorkspaceStarted`, `WorkspaceStopped`, `WorkspaceFailed` (and
-  `WorkspaceRemoved` for qits-3344), with the Java payloads.
+- **Events**: `WorkspaceStarted`, `WorkspaceFailed` (and
+  `WorkspaceRemoved` for qits-3344), with the Java payloads. A stop is no event (qits-5603): the open
+  pages hear it on `GET /workspaces/api/live`, and the log says who stopped the workspace and why.
 - **Owner**: the leases are `qits-workspaces-goservice`'s. qits-system admits the owner only once its
   tenants setting names it (`qits.system.targets.tenants.qits-workspaces-goservice=WORKSPACE`).
 - **Daemons**: `daemonhost.Registry` tells the lifecycle a daemon connected, its provisioning
@@ -1287,8 +1288,8 @@ wait declare the same thing by the same rules (`internal/waits/presets.go`):
 A preset wait (`agent_wait.preset`, V0005) never fires on an outcome that predates it: a REJECTED,
 CONFLICTED or FAILED that its lookup or its look-back finds at its declaration is old news, and the
 wait fires on the next one; a lookup that later finds the subject moved into one is news. A final
-target (FINALIZED, LIVE) still answers at once. ProjectAgentWaitClosed carries the
-state it closed on as `outcome`. A wait declared by its selection keeps the old semantics.
+target (FINALIZED, LIVE) still answers at once. The state it closed on is its `subjectState`. A wait
+declared by its selection keeps the old semantics.
 
 **The outcome of a join (qits-5060).** A branch may conflict at the moment it joins a request, before
 the listener has handled its JOINED. So one wait of the agent that added it answers for the join: its
@@ -1306,8 +1307,7 @@ has in that request in the same repository (its branch lookup). The wait's own b
 holder added itself, an add from before the wait, and desks are never told. `wait_notice` (V0006)
 claims each wait and joined branch once, so a refold, a redelivery, or a branch that leaves and
 comes back tells nobody twice. An agent gets `Your wait "<label>" is still open: <branch> joined
-<request>.` in its `pending_text`. A project agent gets `ProjectAgentWaitNotice` (`kind` JOINED,
-`branch`, `repository`, `releaseRequestQualifiedId`, ...), and qits-workspaces delivers its turn to the standing agent.
+<request>.` in its `pending_text`. So does a project agent, as the standing agent that it is here.
 
 The turn of a closed wait is one line for every kind of waiter (qits-5559, `internal/waits/turns.go`),
 and ends with `Your label: "<label>"`, plus ` (<item>)` when the label does not name the item:
@@ -1328,9 +1328,9 @@ How a closed wait reaches its waiter:
   says the wait's subject (`subjectKind`, `subjectRef`, `subjectQualifiedId`), each left out when
   unknown. A wait on the steps of one release request is `OTHER` on its row; the event says
   `RELEASE_REQUEST` and the request.
-- **A project agent**: `ProjectAgentWaitClosed`, with the turn (delivered directly by qits-workspaces to the standing agent, qits-4213).
+- **A project agent**: as an agent, since it is a standing agent here (qits-4213). No event says it.
 
-The two announcements are an outbox: the event id is fixed on the row when the wait closes, and
+The desk's announcement is an outbox: the event id is fixed on the row when the wait closes, and
 every sweep publishes again, under the same id, what the bus did not take. A durable listener
 (`qits-workspaces-goservice.AgentWaits`) reads every event and matches it to the open waits. A new
 wait also looks back in the event log, and its subject is looked up, in whatever project it is

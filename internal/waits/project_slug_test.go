@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-eventstream-golib"
@@ -30,9 +29,9 @@ func TestTheWaitEventsNameTheirProjectsSlug(t *testing.T) {
 	e.s.Twins = slugOf{project.String(): "qits"}
 	for of, want := range map[uuid.UUID]string{project: `"projectId":"qits","projectSlug":"qits"`, away: `"projectId":"` + away.String() + `"`} {
 		p, closed := of.String(), store.AgentWait{ID: uuid.New(), ProjectSlug: ptr("qits"), WorkID: ptr(uuid.New()), ClosedEventID: ptr(uuid.New())}
-		events := []eventstream.Event{{Payload: agentWaitOpened{ProjectID: p}}, {Payload: agentWaitChanged{ProjectID: p}}, {Payload: agentWaitClosed{ProjectID: p}}}
+		events := []eventstream.Event{{Payload: agentWaitClosed{ProjectID: p}}}
 		if of == project {
-			events = append(events, deskClosedEvent(closed), projectAgentClosedEvent(closed), projectAgentNoticeEvent(closed, uuid.New(), time.Now(), joined{}))
+			events = append(events, deskClosedEvent(closed))
 		}
 		for _, event := range events {
 			raw, err := json.Marshal(e.s.withTwins(e.ctx(), event).Payload)

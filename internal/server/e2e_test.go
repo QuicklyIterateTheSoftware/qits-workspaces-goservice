@@ -166,12 +166,8 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 	if ends := env.System.EndsOf(lease.ID); !slices.Equal(ends, []string{"stop-container by alice"}) {
 		t.Fatalf("ends: %v", ends)
 	}
-	stopped := false
-	for _, e := range env.Bus.Snapshot() {
-		stopped = stopped || e.Name == "WorkspaceStopped"
-	}
-	if !stopped {
-		t.Fatal("no WorkspaceStopped")
+	if s := env.Stops(); len(s) != 1 || s[0]["by"] != "alice" {
+		t.Fatalf("the stops: %v", s)
 	}
 }
 

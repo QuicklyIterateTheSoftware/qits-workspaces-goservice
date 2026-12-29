@@ -4,7 +4,6 @@ package waits
 // need the agent machinery of qits-3344 (onActivity, the agent view's waitingOn, resolveReleasedBranch) are not here.
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -237,11 +236,6 @@ func TestTheSubjectIsRecordedAndMovedByItsEvents(t *testing.T) {
 	eq(t, deref(w.SubjectKind), apigen.WaitSubjectKindReleaseRequest.String())
 	eq(t, deref(w.SubjectRef), qid)
 	eq(t, deref(w.TargetStates), `["FINALIZED","REJECTED"]`)
-	opened := e.bus.of(NameAgentWaitOpened, w.ID)
-	eq(t, len(opened), 1)
-	o := payloadOf[agentWaitOpened](t, opened[0].Payload)
-	eq(t, o.SubjectRef, qid)
-	eq(t, o.AgentID, id.String())
 
 	ev := func(eid, state, request string) int {
 		return must(e.s.OnEvent(e.ctx(), eid, "ReleaseRequestStateChanged", nil,
@@ -253,9 +247,9 @@ func TestTheSubjectIsRecordedAndMovedByItsEvents(t *testing.T) {
 	if row.SubjectStateAt == nil {
 		t.Fatal("no stateAt")
 	}
-	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 1)
 	eq(t, ev("e-2", "RELEASED", qid), 0)
-	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 1, "the same state again")
+	eq(t, e.wait(w.ID).SubjectStateAt.Equal(*row.SubjectStateAt), true, "the same state again")
+	eq(t, len(e.bus.all()), 0, "no event says it (qits-5603)")
 	eq(t, ev("e-3", "PENDING", "qits-ci-service-rr-42"), 0)
 	eq(t, deref(e.wait(w.ID).SubjectState), "RELEASED", "another request")
 
@@ -343,9 +337,6 @@ func TestADeclaredWaitLooksItsSubjectUpOnceAndAgainAfterTheRecheck(t *testing.T)
 	eq(t, deref(w.SubjectState), "RUNNING")
 	eq(t, w.SubjectStateAt.Equal(started), true)
 	eq(t, w.SubjectExpectedBy.Equal(expected), true)
-	changed := e.bus.of(NameAgentWaitChanged, w.ID)
-	eq(t, len(changed), 1)
-	eq(t, deref(payloadOf[agentWaitChanged](t, changed[0].Payload).SubjectStateAt), "2026-10-29T08:00:00Z")
 
 	eq(t, len(e.resolver.lookupsOf(run)), 1)
 	e.s.ResolveUnresolved(e.ctx())
@@ -365,7 +356,6 @@ func TestAFailedLookupIsRecordedAndRetried(t *testing.T) {
 	if w.SubjectResolvedAt != nil {
 		t.Fatal("a failed lookup resolved nothing")
 	}
-	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 0)
 
 	e.resolver.answer(run, Resolved{SubjectID: run, State: "QUEUED"})
 	e.s.ResolveUnresolved(e.ctx())
@@ -374,7 +364,6 @@ func TestAFailedLookupIsRecordedAndRetried(t *testing.T) {
 	if row.SubjectError != nil {
 		t.Fatalf("error kept: %q", *row.SubjectError)
 	}
-	eq(t, len(e.bus.of(NameAgentWaitChanged, w.ID)), 1)
 }
 
 func TestALookupOlderThanTheEventsStateDoesNotOverwriteIt(t *testing.T) {
@@ -439,15 +428,6 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 	}
 	eq(t, deref(w.TargetStates), "[]")
 	eq(t, w.ExpiryIsCeiling, false)
-	opened := payloadOf[agentWaitOpened](t, e.bus.of(NameAgentWaitOpened, w.ID)[0].Payload)
-	if opened.EventName != nil {
-		t.Fatal("eventName on a timer's Opened")
-	}
-	eq(t, opened.SubjectKind, apigen.WaitSubjectKindTimer.String())
-	b, _ := json.Marshal(opened)
-	if strings.Contains(string(b), "eventName") {
-		t.Fatalf("eventName written: %s", b)
-	}
 	eq(t, e.s.Selects(e.ctx(), ""), false)
 	eq(t, must(e.s.OnEvent(e.ctx(), "x", "SCMRelease", nil, "{}"))(t), 0)
 	e.s.ResolveUnresolved(e.ctx())
@@ -506,10 +486,10 @@ func TestTheLiveStreamNamesTheAgentOfAWait(t *testing.T) {
 	pages, live := feedtest.Listen(t)
 	e.s.Feed = pages
 	id := e.agent("w-live")
-	w := must(e.s.Create(e.ctx(), id, decl("ticket e-1 verified", entityVerified(t, "e-1"), nil)))(t)
+	w := must(e.s.Create(e.ctx(), id, decl("rr", requestEnds(t, "qits-x-rr-1"), nil)))(t)
 	live.Hears(id.String())
 	live.Forget()
-	e.s.announceAll(e.ctx(), []pending{e.s.changedEvent(w, "")})
+	must(e.s.OnEvent(e.ctx(), "e-1", ReleaseRequestStateChanged, nil, `{"releaseRequestQualifiedId":"qits-x-rr-1","state":"RELEASED"}`))(t)
 	live.Hears(id.String())
 	live.Forget()
 	must(e.s.Cancel(e.ctx(), id, w.ID))(t)

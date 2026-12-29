@@ -19,7 +19,6 @@ import (
 const (
 	EventActivityChanged  = "AgentActivityChanged"
 	EventAttentionChanged = "AgentAttentionChanged"
-	EventCleanupDeferred  = "AgentCleanupDeferred"
 	EventHarnessExited    = "AgentHarnessExited"
 	EventNudged           = "AgentNudged"
 	EventObsolete         = "AgentObsolete"
@@ -28,7 +27,6 @@ const (
 	EventRequeued         = "AgentRequeued"
 	EventStarted          = "AgentStarted"
 	EventStartRefused     = "AgentStartRefused"
-	EventStopped          = "AgentStopped"
 )
 
 // The events' reasons and codes, as the Java records name them.
@@ -51,7 +49,7 @@ const (
 	// AgentHarnessExited
 	StoppedByKilled = "KILLED"
 	StoppedBySelf   = "SELF"
-	// AgentCleanupDeferred
+	// Why a clean-up leaves an agent for now (skip)
 	DeferredItemNotClosed        = "ITEM_NOT_CLOSED"
 	DeferredRecentlyActive       = "RECENTLY_ACTIVE"
 	DeferredTurnPending          = "TURN_PENDING"
@@ -67,7 +65,7 @@ const (
 	DeferredLeftoverWorkStopped  = "LEFTOVER_WORK_STOPPED"
 )
 
-// ActivityChanged is AgentActivityChanged.
+// ActivityChanged is AgentActivityChanged: the agent's turn ended. It is not sent for BUSY (announceActivity).
 type ActivityChanged struct {
 	AgentID         string  `json:"agentId"`
 	WorkID          string  `json:"workId,omitempty"`
@@ -100,18 +98,6 @@ type AttentionChanged struct {
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 	// The row's store.Repository.Key and Item, for the twins.
 	repository, item string
-}
-
-// CleanupDeferred is AgentCleanupDeferred.
-type CleanupDeferred struct {
-	AgentID         string  `json:"agentId"`
-	WorkID          string  `json:"workId,omitempty"`
-	WorkspaceID     *string `json:"workspaceId,omitempty"`
-	RepositoryID    string  `json:"repositoryId,omitempty"`
-	Reason          string  `json:"reason"`
-	Detail          string  `json:"detail,omitempty"`
-	RepoName        string  `json:"repoName,omitempty"`
-	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 }
 
 // HarnessExited is AgentHarnessExited.
@@ -222,18 +208,6 @@ type Started struct {
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 }
 
-// Stopped is AgentStopped.
-type Stopped struct {
-	AgentID         string  `json:"agentId"`
-	WorkID          string  `json:"workId,omitempty"`
-	WorkspaceID     *string `json:"workspaceId,omitempty"`
-	RepositoryID    string  `json:"repositoryId,omitempty"`
-	By              string  `json:"by,omitempty"`
-	Previous        string  `json:"previous,omitempty"`
-	RepoName        string  `json:"repoName,omitempty"`
-	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
-}
-
 // twinned is an event whose twins announce fills: repoName beside
 // repositoryId, workQualifiedId beside workId, and the project's slug in
 // place of its UUID (Java EventTwins) and in projectSlug (qits-4935).
@@ -268,9 +242,6 @@ func (e *AttentionChanged) twin(t twinValues) {
 		e.ProjectID, e.ProjectSlug = ptr(t.slug(*e.ProjectID)), slugOnly(t.slug(*e.ProjectID))
 	}
 }
-func (e *CleanupDeferred) twin(t twinValues) {
-	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
-}
 func (e *HarnessExited) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 }
@@ -283,11 +254,9 @@ func (e *StartRefused) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 }
 func (e *Started) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
-func (e *Stopped) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 
 func (e *ActivityChanged) agent() string  { return e.AgentID }
 func (e *AttentionChanged) agent() string { return e.AgentID }
-func (e *CleanupDeferred) agent() string  { return e.AgentID }
 func (e *HarnessExited) agent() string    { return e.AgentID }
 func (e *Nudged) agent() string           { return e.AgentID }
 func (e *Obsolete) agent() string         { return e.AgentID }
@@ -296,7 +265,6 @@ func (e *Removed) agent() string          { return e.AgentID }
 func (e *Requeued) agent() string         { return e.AgentID }
 func (e *StartRefused) agent() string     { return e.AgentID }
 func (e *Started) agent() string          { return e.AgentID }
-func (e *Stopped) agent() string          { return e.AgentID }
 
 // announce is publish, whose failure is logged.
 func (s *Service) announce(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) {

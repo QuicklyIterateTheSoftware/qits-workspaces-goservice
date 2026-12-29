@@ -15,12 +15,11 @@
 //     (Agents.Kick). The scheduler (qits-3344) says it to the agent.
 //   - a desk: DeskWaitClosed, with the turn, under an id fixed on the row in
 //     the closing transaction; qits-projects hands the turn to the desk.
-//   - a project agent: ProjectAgentWaitClosed, the same way; delivered
-//     directly to the standing agent in qits-workspaces (qits-4213).
+//   - a project agent: a turn, the same way as an agent, as it is a standing
+//     agent here (qits-4213).
 //
-// The desk's and the project agent's announcements are an outbox: a row
-// whose announcement the bus never took is published again, under the same
-// id, by every sweep.
+// The desk's announcements are an outbox: a row whose announcement the bus
+// never took is published again, under the same id, by every sweep.
 package waits
 
 import (
@@ -438,16 +437,7 @@ func (s *Service) Create(ctx context.Context, agentID uuid.UUID, d Declaration) 
 	}
 	s.addName(eventOf(d.Selection))
 	s.log().Info("an agent waits", "agent", agentID, "label", label, "wait", id)
-	ids := agentIDs{agentID: agent.ID.String(), workID: deref(agent.WorkID), repositoryID: deref(agent.RepositoryID),
-		projectID: s.projectOf(ctx, agent.Repository().Key()), rowTwins: twinsOf(agent)}
-	if agent.WorkspaceID != nil {
-		ids.workspaceID = ptr(itoa(*agent.WorkspaceID))
-	}
-	s.Feed.AgentsChanged(ids.agentID)
-	s.publish(ctx, eventstream.Event{Name: NameAgentWaitOpened, OccurredAt: declaredAt, Payload: agentWaitOpened{
-		rowTwins: ids.rowTwins, AgentID: ids.agentID, WorkID: ids.workID, WorkspaceID: ids.workspaceID, RepositoryID: ids.repositoryID,
-		ProjectID: ids.projectID, WaitID: id.String(), Label: label, EventName: eventOf(d.Selection),
-		SubjectKind: subject.Kind, SubjectRef: subject.Ref, TargetStates: subject.TargetStates}})
+	s.Feed.AgentsChanged(agent.ID.String())
 	if looksUp(subject.Kind) {
 		s.resolveSubject(ctx, id, micros(s.now()))
 	}
@@ -838,8 +828,7 @@ func (s *Service) GetForProjectAgent(ctx context.Context, subject string, projec
 	return w, err
 }
 
-// CancelForProjectAgent cancels a project agent's wait: its
-// ProjectAgentWaitClosed is announced and its item relayed.
+// CancelForProjectAgent cancels a project agent's wait: its item is relayed.
 func (s *Service) CancelForProjectAgent(ctx context.Context, subject string, project project, waitID uuid.UUID) (store.AgentWait, error) {
 	var closed *store.AgentWait
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -1187,13 +1176,20 @@ func (s *Service) Sweep(ctx context.Context) {
 
 // --- the outbox of the desk's and the project agent's closes ------------------------------
 
-// announceWait announces the close that the row of a desk's or a project agent's wait records.
+// announceWait announces the close that the row of a desk's wait records. A project agent's is told to the agent
+// itself with the close (closeWith) and to nobody else, so its row is only marked: it owes nothing.
 func (s *Service) announceWait(ctx context.Context, w store.AgentWait) {
-	e := projectAgentClosedEvent(w)
 	if w.IsDesk() {
-		e = deskClosedEvent(w)
+		s.announceClosed(ctx, deskClosedEvent(w), w.ID)
+		return
 	}
-	s.announceClosed(ctx, e, w.ID)
+	s.markAnnounced(ctx, w.ID)
+}
+
+func (s *Service) markAnnounced(ctx context.Context, waitID uuid.UUID) {
+	if err := s.q.MarkWaitAnnounced(context.WithoutCancel(ctx), store.MarkWaitAnnouncedParams{ID: waitID, At: s.now()}); err != nil {
+		s.log().Warn("a wait's close was not marked as announced; the next sweep takes it up again", "wait", waitID, "error", err)
+	}
 }
 
 // announceClosed hands a committed close to the bus and marks the row once the
@@ -1226,9 +1222,7 @@ func (s *Service) announceClosed(ctx context.Context, e eventstream.Event, waitI
 	if !s.publish(ctx, e) {
 		return
 	}
-	if err := s.q.MarkWaitAnnounced(context.WithoutCancel(ctx), store.MarkWaitAnnouncedParams{ID: waitID, At: s.now()}); err != nil {
-		s.log().Warn("a wait's announcement was not marked; the next sweep publishes it again", "wait", waitID, "error", err)
-	}
+	s.markAnnounced(ctx, waitID)
 }
 
 // announceUnannounced publishes again every close the bus never took, under
@@ -1552,7 +1546,7 @@ func ownComment(w store.AgentWait, name string, tree any) bool {
 
 // recordSubjectState writes the state the event says the wait's subject is
 // in, when it names the subject and says another state than the recorded one
-// at no older instant; it answers the AgentWaitChanged to announce.
+// at no older instant; it answers what the open pages are to be told.
 func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selection, name string, occurredAt *time.Time, tree any) *pending {
 	kind := KindOf(w.SubjectKind)
 	if !looksUp(kind) {
@@ -1583,8 +1577,7 @@ func (s *Service) recordSubjectState(w *store.AgentWait, sel *selection.Selectio
 	}
 	w.SubjectState, w.SubjectStateAt = &state, &at
 	s.log().Info("a wait's subject moved", "holder", holderOf(*w), "label", w.Label, "subject", deref(w.SubjectRef), "state", state)
-	p := s.changedEvent(*w, kind)
-	return &p
+	return changed(*w)
 }
 
 // catchUp is the look-back (qits-1668): the events of the selection's name
@@ -1814,7 +1807,7 @@ func (s *Service) lookUp(ctx context.Context, w store.AgentWait, kind, ref strin
 
 // applyResolution writes a lookup onto the wait: the ids, a run's expected
 // finish, the time and no error; the state unless it is the recorded one or
-// older than it. It answers the AgentWaitChanged when the state moved.
+// older than it. It answers what the open pages are to be told when the state moved.
 func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, now time.Time) *pending {
 	if r.SubjectID != "" {
 		w.SubjectID = &r.SubjectID
@@ -1837,8 +1830,7 @@ func (s *Service) applyResolution(w *store.AgentWait, kind string, r Resolved, n
 	w.SubjectState, w.SubjectStateAt = ptr(r.State), at
 	s.log().Info("a wait's subject moved (looked up)", "holder", holderOf(*w), "label", w.Label,
 		"subject", deref(w.SubjectRef), "state", r.State)
-	p := s.changedEvent(*w, kind)
-	return &p
+	return changed(*w)
 }
 
 // subjectProject is the slug of the project a lookup says the wait's subject is of; the one known before

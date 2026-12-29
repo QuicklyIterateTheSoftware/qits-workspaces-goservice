@@ -6,6 +6,7 @@ package waits
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,10 +56,10 @@ func asEachJoiner(t *testing.T, run func(t *testing.T, j *joiner)) {
 			waits:   func() []store.AgentWait { t.Helper(); return e.projectAgentWaits(t, project, it, nil) },
 			heard: func() []string {
 				var out []string
-				for _, ev := range e.bus.all() {
-					if p, ok := ev.Payload.(projectAgentWaitClosed); ok && p.State == apigen.AgentWaitStateMatched.String() {
-						out = append(out, deref(p.Outcome))
-					}
+				closed := e.projectAgentWaits(t, project, it, ptr(apigen.AgentWaitStateMatched.String()))
+				slices.SortFunc(closed, func(a, b store.AgentWait) int { return a.ClosedAt.Compare(*b.ClosedAt) })
+				for _, w := range closed {
+					out = append(out, deref(w.SubjectState))
 				}
 				return out
 			}})

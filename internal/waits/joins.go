@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -30,33 +29,8 @@ import (
 //   - Once per wait and joined branch (wait_notice), however often it refolds,
 //     leaves or comes back, and however often the event is delivered.
 //   - A workspace agent hears it as a turn appended to its pending_text in the
-//     claiming transaction; a project agent through ProjectAgentWaitNotice
-//     and direct standing-agent delivery in qits-workspaces (qits-4213).
-
-// The notice events.
-const (
-	NameProjectAgentWaitNotice = "ProjectAgentWaitNotice"
-	// NoticeJoined is the one kind of notice: another branch joined the
-	// wait's request.
-	NoticeJoined = "JOINED"
-)
-
-// projectAgentWaitNotice is a project agent's notice on an OPEN wait
-// (qits-3651, folded into qits-workspaces by qits-4213).
-type projectAgentWaitNotice struct {
-	WaitID                    string  `json:"waitId"`
-	ProjectID                 string  `json:"projectId"`
-	ProjectSlug               string  `json:"projectSlug,omitempty"`
-	AgentSubject              string  `json:"agentSubject"`
-	WorkID                    string  `json:"workId"`
-	WorkQualifiedID           *string `json:"workQualifiedId,omitempty"`
-	Label                     string  `json:"label"`
-	Kind                      string  `json:"kind"`
-	Branch                    string  `json:"branch"`
-	Repository                string  `json:"repository"`
-	ReleaseRequestQualifiedID string  `json:"releaseRequestQualifiedId,omitempty"`
-	MatchedEventID            string  `json:"matchedEventId"`
-}
+//     claiming transaction; a project agent the same way, as the
+//     standing agent that it is here (qits-4213).
 
 // joined is an add's JOINED, as a join notice reads it.
 type joined struct {
@@ -161,7 +135,6 @@ func (s *Service) inRequest(ctx context.Context, w store.AgentWait, j joined, lo
 func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) error {
 	eventID := uuid.New()
 	at := s.now()
-	var told *store.AgentWait
 	kick := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWait(ctx, waitID)
@@ -178,7 +151,6 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 		}
 		switch {
 		case w.ProjectAgentSubject != nil:
-			told = &w
 			a, err := s.wakeStandingBySubject(ctx, q, *w.ProjectAgentSubject, joinedTurn(calledBy(w), j), &eventID)
 			if err != nil {
 				return err
@@ -200,20 +172,8 @@ func (s *Service) notifyJoined(ctx context.Context, waitID uuid.UUID, j joined) 
 	if err != nil {
 		return err
 	}
-	if told != nil {
-		s.publish(ctx, projectAgentNoticeEvent(*told, eventID, at, j))
-	}
 	if kick && s.Agents != nil {
 		s.Agents.Kick()
 	}
 	return nil
-}
-
-// projectAgentNoticeEvent is the ProjectAgentWaitNotice of a joined branch.
-func projectAgentNoticeEvent(w store.AgentWait, id uuid.UUID, at time.Time, j joined) eventstream.Event {
-	return eventstream.Event{ID: id.String(), Name: NameProjectAgentWaitNotice, OccurredAt: at,
-		Payload: projectAgentWaitNotice{WaitID: w.ID.String(), ProjectID: deref(w.ProjectSlug),
-			AgentSubject: deref(w.ProjectAgentSubject), WorkID: idOrNone(w.WorkID), WorkQualifiedID: w.WorkQualifiedID,
-			Label: w.Label, Kind: NoticeJoined, Branch: j.branch, Repository: j.repository,
-			ReleaseRequestQualifiedID: j.qualifiedID, MatchedEventID: j.eventID}}
 }

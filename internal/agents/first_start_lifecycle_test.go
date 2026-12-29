@@ -2,7 +2,6 @@ package agents_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -29,10 +28,10 @@ func newEnvOnNodes(t *testing.T) (*env, *lt.Env) {
 	settings.SweepInterval, settings.ActivitySweepInterval, settings.StandingReconcileInterval = time.Hour, time.Hour, time.Hour
 	settings.SettleBeforeTurn = 0
 	pool := l.Service.DB.(*db.Pool)
-	e := &env{t: t, db: pool, q: store.New(pool), bus: l.Bus, daemon: newDaemon(), tokens: &fakeTokens{}, projects: newProjects()}
+	e := &env{t: t, db: pool, q: store.New(pool), bus: l.Bus, logs: l.Logs, daemon: newDaemon(), tokens: &fakeTokens{}, projects: newProjects()}
 	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: l.Service,
 		Repositories: l.Repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Log: l.Logs.Logger(slog.DiscardHandler)})
 	l.Service.Agents = e.svc.Port()
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
@@ -103,17 +102,17 @@ func TestAPersonsStopHoldsForAWorkspaceThatIsStoppedAlready(t *testing.T) {
 			if c.agent != nil {
 				e.setAgent(id, c.agent)
 			}
-			told := len(e.payloads(lifecycle.EventWorkspaceStopped))
+			told := len(l.Logs.With("a workspace was stopped"))
 			if err := l.Service.Stop(context.Background(), slot, "alice"); err != nil {
 				t.Fatal(err)
 			}
 			e.idle()
-			if n := len(e.payloads(lifecycle.EventWorkspaceStopped)); n != told {
-				t.Fatal("a stop is announced that did not happen")
+			if n := len(l.Logs.With("a workspace was stopped")); n != told {
+				t.Fatal("a stop is told that did not happen")
 			}
 			r := e.row(id)
 			if c.stays {
-				if r.RunState != apigen.AgentRunStateRunning.String() || len(e.payloads(agents.EventStopped)) != 0 {
+				if r.RunState != apigen.AgentRunStateRunning.String() || len(e.stoppedAgents()) != 0 {
 					t.Fatalf("the agent does not stay as it was: %+v", r)
 				}
 				return

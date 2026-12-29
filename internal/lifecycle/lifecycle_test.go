@@ -490,8 +490,8 @@ func TestAConflictIs409(t *testing.T) {
 	}
 }
 
-// An exited container stops the row, ends its lease and announces
-// WorkspaceStopped naming the slot's live agents.
+// An exited container stops the row, ends its lease and logs
+// the stop naming the slot's live agents.
 func TestAnExitedLeaseStopsTheRow(t *testing.T) {
 	e := lt.New(t, "")
 	w, l := started(t, e)
@@ -506,9 +506,9 @@ func TestAnExitedLeaseStopsTheRow(t *testing.T) {
 	if ends := e.System.EndsOf(l.ID); !slices.Contains(ends, "the container exited, so its lease ends") {
 		t.Fatalf("ends: %v", ends)
 	}
-	p := event(t, e, "WorkspaceStopped")
-	if p["reason"] != "the container exited with code 137" || p["affectedAgentIds"].([]any)[0] != agent.String() {
-		t.Fatalf("payload: %v", p)
+	if s := e.Stops(); len(s) != 1 || s[0]["reason"] != "the container exited with code 137" ||
+		!slices.Equal(s[0]["agents"].([]string), []string{agent.String()}) {
+		t.Fatalf("the stops: %v", s)
 	}
 	e.Agents.Read(func(a *lt.Agents) {
 		if len(a.Stopped) != 1 || a.Kicks == 0 {
@@ -572,8 +572,8 @@ func TestStopEndsTheLease(t *testing.T) {
 	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.LeaseID == nil {
 		t.Fatalf("row: %+v", got)
 	}
-	if p := event(t, e, "WorkspaceStopped"); p["stoppedBy"] != "alice" || p["reason"] != "stop-container by alice" {
-		t.Fatalf("payload: %v", p)
+	if s := e.Stops(); len(s) != 1 || s[0]["by"] != "alice" || s[0]["reason"] != "stop-container by alice" {
+		t.Fatalf("the stops: %v", s)
 	}
 	// The lease's ENDED later clears it off the row and announces nothing more.
 	e.System.Set(l.ID, leases.StateEnded)
@@ -581,14 +581,8 @@ func TestStopEndsTheLease(t *testing.T) {
 	if got := row(t, e, w.ID); got.LeaseID != nil || got.TargetID != nil {
 		t.Fatalf("after ENDED: %+v", got)
 	}
-	n := 0
-	for _, name := range e.Names() {
-		if name == "WorkspaceStopped" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("WorkspaceStopped %d times", n)
+	if s := e.Stops(); len(s) != 1 {
+		t.Fatalf("the stops: %v", s)
 	}
 }
 

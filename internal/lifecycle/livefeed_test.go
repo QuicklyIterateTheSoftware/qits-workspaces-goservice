@@ -142,7 +142,7 @@ func TestALateLeaseStateTurnsNothingBack(t *testing.T) {
 	says(t, e, l.ID, leases.StateEnded)
 	staysFor(t, e, w.ID, apigen.WorkspaceRuntimeStatusStopped)
 	names := e.Names()
-	if count(names, "WorkspaceStarted") != 1 || count(names, "WorkspaceStopped") != 1 || slices.Contains(names, "WorkspaceFailed") {
+	if count(names, "WorkspaceStarted") != 1 || len(e.Stops()) != 1 || slices.Contains(names, "WorkspaceFailed") {
 		t.Errorf("events: %v", names)
 	}
 }

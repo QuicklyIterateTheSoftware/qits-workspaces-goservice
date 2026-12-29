@@ -21,31 +21,26 @@ type lookingBus struct {
 	*testkit.Bus
 	name     string
 	q        *store.Queries
-	projects *fakeProjects
+	blocking string // the agent to look at when its item is blocked
 	seen     []seenAtOnce
 }
 
 type seenAtOnce struct {
-	agent  store.AgentWorktree
-	blocks []string
-	err    error
+	agent store.AgentWorktree
+	err   error
 }
 
 func (b *lookingBus) Publish(ctx context.Context, ev eventstream.Event) (string, error) {
 	if ev.Name == b.name {
-		var id string
-		switch p := ev.Payload.(type) {
-		case *agents.Stopped:
-			id = p.AgentID
-		case *agents.Requeued:
-			id = p.AgentID
-		}
-		var s seenAtOnce
-		s.agent, s.err = b.q.GetAgent(context.Background(), uuid.MustParse(id))
-		s.blocks = b.projects.blocked()
-		b.seen = append(b.seen, s)
+		b.look(ev.Payload.(*agents.Requeued).AgentID)
 	}
 	return b.Bus.Publish(ctx, ev)
+}
+
+func (b *lookingBus) look(id string) {
+	var s seenAtOnce
+	s.agent, s.err = b.q.GetAgent(context.Background(), uuid.MustParse(id))
+	b.seen = append(b.seen, s)
 }
 
 // endingAt is a log that ends the service as soon as it has the message said.
@@ -63,11 +58,17 @@ func (h endingAt) Handle(ctx context.Context, r slog.Record) error {
 }
 
 // contextProjects refuses to block for a caller that has ended, as an HTTP client does.
-type contextProjects struct{ agents.Projects }
+type contextProjects struct {
+	agents.Projects
+	b *lookingBus
+}
 
 func (p contextProjects) Block(ctx context.Context, workID, reason string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if p.b.blocking != "" {
+		p.b.look(p.b.blocking)
 	}
 	return p.Projects.Block(ctx, workID, reason)
 }
@@ -84,23 +85,24 @@ func lookingEnv(t *testing.T, name, said string, change ...func(*configAgents)) 
 	}
 	b := &lookingBus{name: name}
 	e := newEnvWith(t, func(s *agents.Service) {
-		b.Bus, b.projects = s.Bus.(*testkit.Bus), s.Projects.(*fakeProjects)
+		b.Bus = s.Bus.(*testkit.Bus)
 		b.q = store.New(s.DB)
-		s.Bus, s.Projects = b, contextProjects{s.Projects}
+		s.Bus, s.Projects = b, contextProjects{s.Projects, b}
 		s.Log = slog.New(endingAt{Handler: slog.NewTextHandler(io.Discard, nil), said: said, end: end})
 	}, change...)
 	return e, b, ctx
 }
 
-// qits-5571: who is woken by the AgentStopped of failed starts reads the reason and the block at once.
-func TestAgentStoppedForFailuresIsSentAfterTheReasonAndTheBlock(t *testing.T) {
+// qits-5571: who is woken by the block that failed starts put on the item reads the stop and its reason at once.
+func TestAnItemIsBlockedForFailedStartsAfterTheAgentsReason(t *testing.T) {
 	for name, said := range map[string]string{
 		"at once":                      "",
 		"while the service is stopped": "an agent is STOPPED after provision failures in a row",
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, b, ctx := lookingEnv(t, agents.EventStopped, said, func(c *configAgents) { c.ProvisionFailureLimit = 1 })
+			e, b, ctx := lookingEnv(t, "", said, func(c *configAgents) { c.ProvisionFailureLimit = 1 })
 			d := e.dispatch("w-announced-last", "go")
+			b.blocking = d.Agent.AgentID
 			e.fails(*d.Agent.WorkspaceRowID, "the image could not be pulled")
 			e.leaseWaits()
 			e.idle()
@@ -109,15 +111,15 @@ func TestAgentStoppedForFailuresIsSentAfterTheReasonAndTheBlock(t *testing.T) {
 				t.Fatalf("the service ended: %v", ctx.Err())
 			}
 			if len(b.seen) != 1 || b.seen[0].err != nil {
-				t.Fatalf("AgentStopped seen %+v", b.seen)
+				t.Fatalf("the block found %+v", b.seen)
 			}
-			got := b.seen[0]
-			if got.agent.RunState != apigen.AgentRunStateStopped.String() || got.agent.StartRefusal == nil ||
-				!strings.Contains(*got.agent.StartRefusal, "the image could not be pulled") {
-				t.Fatalf("the reader finds %s with the reason %v", got.agent.RunState, deref(got.agent.StartRefusal))
+			got := b.seen[0].agent
+			if got.RunState != apigen.AgentRunStateStopped.String() || got.StartRefusal == nil ||
+				!strings.Contains(*got.StartRefusal, "the image could not be pulled") {
+				t.Fatalf("the reader finds %s with the reason %v", got.RunState, deref(got.StartRefusal))
 			}
-			if len(got.blocks) != 1 || !strings.HasPrefix(got.blocks[0], "w-announced-last: ") {
-				t.Fatalf("the reader finds the blocks %v", got.blocks)
+			if blocks := e.projects.blocked(); len(blocks) != 1 || !strings.HasPrefix(blocks[0], "w-announced-last: ") {
+				t.Fatalf("the blocks %v", blocks)
 			}
 		})
 	}

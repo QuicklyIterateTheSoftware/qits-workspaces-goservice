@@ -51,15 +51,38 @@
     "qits-events still keeps some that were sent before. A value of a field that no event carries any more is in \"unsentValues\": an",
     "exact condition on it is refused, whatever recent events carry.",
     "On 2026-12-27 (qits-5566): qits-release-service's ReleaseRequestPhaseEnded, from its internal/events and golden master. Which",
-    "steps ReleaseRequestStepChanged is sent for depends on step and state together, so that rule is code: stepwaits.go."
+    "steps ReleaseRequestStepChanged is sent for depends on step and state together, so that rule is code: stepwaits.go.",
+    "On 2026-12-29 (qits-5603): the events that only the open pages read are in \"unsent\", as is the begin of a turn in \"unsentValues\":",
+    "the pages hear them on the live streams of the services."
   ],
   "unsent": {
+    "AgentCleanupDeferred": "The clean-up tries again by itself. To wait until the agent is gone, name AgentRemoved.",
+    "AgentStopped": "To wait for the end of an agent's harness, name AgentHarnessExited; until the agent is gone, AgentRemoved. An agent that gave up blocks its item: EntityBlockChanged.",
     "AgentUsageRecorded": "What an agent used is summed up: GET /workspaces/api/agents/{id}/usage. To wait for the end of an agent's turn, name AgentActivityChanged.",
+    "AgentWaitChanged": "Wait for the subject itself: name its own event, such as ReleaseRequestStateChanged or BranchDeliveryChanged. How far a wait is, is read: qits wait list --agent.",
+    "AgentWaitOpened": "What an agent waits for is read: qits wait list --agent. To hear that a wait ended, name AgentWaitClosed.",
+    "DeploymentQueued": "To wait for the end of a deployment, name DeploymentActive, DeploymentFailed or DeploymentSkipped, or use qits wait branch. What runs now is read: qits deployments list.",
+    "DeploymentStarted": "To wait for the end of a deployment, name DeploymentActive or DeploymentFailed, or use qits wait branch. What runs now is read: qits deployments list.",
+    "EnvironmentChanged": "The environments are read: qits deployments environments.",
+    "EnvironmentCreated": "The environments are read: qits deployments environments.",
+    "EnvironmentDeleted": "The environments are read: qits deployments environments.",
+    "NamedAgentStateChanged": "The state of a named agent is read: qits projects agents list. To wait for the end of its turn, name AgentActivityChanged with its agentId.",
+    "PeerRegistered": "The peers are read: qits network-access peers. To wait for the end of one, name PeerRevoked.",
     "ProcessRunStepChanged": "The steps of a run are read: GET /orchestrator/api/runs/{id}?bodies=false. To wait for the end of a run, name ProcessRunChanged with its runId and status.",
+    "ProjectAgentWaitClosed": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
+    "ProjectAgentWaitNotice": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
+    "RefinementRoomChanged": "A refinement room is read: qits work refinement show. To wait for its item, name EntityTransitioned or EntityCommented.",
     "ReleaseRequestCheckoutChanged": "A checkout that is ready is no news for a wait: wait for the end of the build with ReleaseRequestPhaseEnded, or for the request with ReleaseRequestStateChanged.",
-    "TargetUsageChanged": "The use of the nodes is read: qits targets usage."
+    "TargetUsageChanged": "The use of the nodes is read: qits targets usage.",
+    "WorkspaceStopped": "To wait for a workspace that failed, name WorkspaceFailed; until it is gone, WorkspaceRemoved. How it is now is read: qits workspaces show."
   },
   "unsentValues": {
+    "AgentActivityChanged": {
+      "activity": {
+        "values": ["BUSY"],
+        "instead": "It is sent when an agent's turn ended: activity=IDLE, activity=WAITING and activity=ENDED stay, each in a group (--when) of its own. What an agent does now is read: qits agents show."
+      }
+    },
     "ReleaseRequestAutomationChanged": {
       "state": {
         "values": ["DEFERRED", "NOT_APPLICABLE", "REQUESTED", "RUNNING", "SUPERSEDED", "WAITING"],
@@ -431,14 +454,6 @@
       "statusBefore": "scalar",
       "title": "scalar"
     },
-    "NamedAgentStateChanged": {
-      "agentName": "scalar",
-      "changedAt": "scalar",
-      "commandId": "scalar",
-      "projectId": "scalar",
-      "sessionId": "scalar",
-      "state": "scalar"
-    },
     "TargetLeaseChanged": {
       "detail": "scalar",
       "exitCode": "scalar",
@@ -496,28 +511,6 @@
       "repoName": "scalar",
       "sha": "scalar",
       "tagName": "scalar"
-    },
-    "DeploymentQueued": {
-      "applicationName": "scalar",
-      "commitSha": "scalar",
-      "deploymentId": "scalar",
-      "environmentId": "scalar",
-      "environmentName": "scalar",
-      "projectId": "scalar",
-      "queuedAt": "scalar",
-      "runId": "scalar",
-      "version": "scalar"
-    },
-    "DeploymentStarted": {
-      "applicationName": "scalar",
-      "commitSha": "scalar",
-      "deploymentId": "scalar",
-      "environmentId": "scalar",
-      "environmentName": "scalar",
-      "projectId": "scalar",
-      "runId": "scalar",
-      "startedAt": "scalar",
-      "version": "scalar"
     },
     "DeploymentActive": {
       "apiDocsPath": "scalar",
@@ -577,23 +570,6 @@
       "variant": "scalar",
       "version": "scalar"
     },
-    "EnvironmentCreated": {
-      "createdAt": "scalar",
-      "designated": "scalar",
-      "environmentId": "scalar",
-      "environmentName": "scalar"
-    },
-    "EnvironmentChanged": {
-      "changedAt": "scalar",
-      "designated": "scalar",
-      "environmentId": "scalar",
-      "environmentName": "scalar"
-    },
-    "EnvironmentDeleted": {
-      "deletedAt": "scalar",
-      "environmentId": "scalar",
-      "environmentName": "scalar"
-    },
     "TargetConnectionChanged": {
       "connected": "scalar",
       "runnerVersion": "scalar",
@@ -615,17 +591,6 @@
       "projectIds": ["scalar"],
       "targetId": "scalar",
       "targetName": "scalar"
-    },
-    "PeerRegistered": {
-      "kind": "scalar",
-      "ownerName": "scalar",
-      "ownerUserId": "scalar",
-      "peerId": "scalar",
-      "peerName": "scalar",
-      "publicKey": "scalar",
-      "targetId": "scalar",
-      "targetName": "scalar",
-      "tunnelIp": "scalar"
     },
     "PeerRevoked": {
       "kind": "scalar",
@@ -711,19 +676,9 @@
       "nudgeCount": "scalar", "reason": "scalar",
       "repoName": "scalar", "workQualifiedId": "scalar"
     },
-    "AgentStopped": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "by": "scalar", "previous": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar", "byName": "scalar"
-    },
     "AgentObsolete": {
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
       "branch": "scalar", "commitSha": "scalar", "version": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
-    },
-    "AgentCleanupDeferred": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "detail": "scalar", "reason": "scalar",
       "repoName": "scalar", "workQualifiedId": "scalar"
     },
     "AgentRemoved": {
@@ -735,18 +690,6 @@
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
       "commandId": "scalar", "exitCode": "scalar", "remoteArchive": "scalar", "remoteSession": "scalar",
       "status": "scalar", "stoppedBy": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
-    },
-    "AgentWaitOpened": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "eventName": "scalar", "label": "scalar", "projectId": "scalar", "projectSlug": "scalar", "subjectKind": "scalar",
-      "subjectRef": "scalar", "targetStates": ["scalar"], "waitId": "scalar",
-      "repoName": "scalar", "workQualifiedId": "scalar"
-    },
-    "AgentWaitChanged": {
-      "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",
-      "projectId": "scalar", "projectSlug": "scalar", "subjectKind": "scalar", "subjectQualifiedId": "scalar", "subjectRef": "scalar",
-      "subjectState": "scalar", "subjectStateAt": "scalar", "waitId": "scalar",
       "repoName": "scalar", "workQualifiedId": "scalar"
     },
     "AgentWaitClosed": {
@@ -773,11 +716,6 @@
       "repositoryId": "scalar", "runtimeError": "scalar", "workspaceId": "scalar",
       "repoName": "scalar"
     },
-    "WorkspaceStopped": {
-      "affectedAgentIds": ["scalar"], "reason": "scalar", "repositoryId": "scalar", "stoppedBy": "scalar",
-      "workspaceId": "scalar",
-      "repoName": "scalar"
-    },
     "WorkspaceRemoved": {
       "reason": "scalar", "repositoryId": "scalar", "workspaceId": "scalar",
       "repoName": "scalar"
@@ -786,24 +724,6 @@
       "closedAt": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
       "projectId": "scalar", "projectSlug": "scalar", "state": "scalar", "subjectKind": "scalar",
       "subjectQualifiedId": "scalar", "subjectRef": "scalar", "turn": "scalar", "waitId": "scalar"
-    },
-    "ProjectAgentWaitNotice": {
-      "agentSubject": "scalar", "branch": "scalar", "kind": "scalar", "label": "scalar", "matchedEventId": "scalar",
-      "projectId": "scalar", "projectSlug": "scalar", "releaseRequestQualifiedId": "scalar",
-      "repository": "scalar", "waitId": "scalar", "workId": "scalar", "workQualifiedId": "scalar"
-    },
-    "ProjectAgentWaitClosed": {
-      "agentSubject": "scalar", "eventName": "scalar", "label": "scalar", "matchedEventId": "scalar",
-      "outcome": "scalar", "projectId": "scalar", "projectSlug": "scalar", "reason": "scalar", "state": "scalar", "waitId": "scalar",
-      "workId": "scalar", "workQualifiedId": "scalar"
-    },
-    "RefinementRoomChanged": {
-      "changedAt": "scalar",
-      "kind": "scalar",
-      "projectId": "scalar",
-      "qualifiedId": "scalar",
-      "refinementId": "scalar",
-      "workId": "scalar"
     },
     "EntityCreated": {
       "archetype": "scalar",

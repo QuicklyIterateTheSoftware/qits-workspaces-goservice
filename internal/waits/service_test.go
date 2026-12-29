@@ -158,23 +158,6 @@ func TestADesksCloseTheBusRefusedIsPublishedOnceByTheNextSweepAfterARestart(t *t
 	eq(t, len(e.bus.of(NameDeskWaitClosed, w.ID)), 1, "a further sweep publishes nothing")
 }
 
-func TestAProjectAgentsCloseTheBusRefusedIsPublishedOnceByTheNextSweepAfterARestart(t *testing.T) {
-	e := newEnv(t)
-	w := must(e.paCreate(uuid.New(), newItem("2573"), decl("x", runEnds(t, "7"), nil)))(t)
-	e.bus.failNext(1)
-	eq(t, must(e.s.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 1)
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 0)
-
-	restarted := e.service()
-	eq(t, must(restarted.OnEvent(e.ctx(), "r-1", "ReleaseRequestStepChanged", nil, runPayload("7", "SUCCEEDED")))(t), 0)
-	restarted.Sweep(e.ctx())
-	evs := e.bus.of(NameProjectAgentWaitClosed, w.ID)
-	eq(t, len(evs), 1)
-	eq(t, evs[0].ID, e.wait(w.ID).ClosedEventID.String())
-	restarted.Sweep(e.ctx())
-	eq(t, len(e.bus.of(NameProjectAgentWaitClosed, w.ID)), 1)
-}
-
 func TestTwoConcurrentDeliveriesCloseAWaitOnce(t *testing.T) {
 	e := newEnv(t)
 	id := e.agent("w-race")
