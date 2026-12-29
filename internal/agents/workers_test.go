@@ -20,7 +20,7 @@ import (
 
 func newWorkers(t *testing.T, change ...func(*config.Agents)) *env {
 	t.Helper()
-	e := newEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.Workers, a.GoalSettle, a.GoalQuiet = true, 0, 0 }}, change...)...)
+	e := newEnv(t, append([]func(*config.Agents){func(a *config.Agents) { a.Workers, a.GoalQuiet = true, 0 }}, change...)...)
 	e.projects.set(func(f *fakeProjects) {
 		f.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits", MainBranch: "main"}}
 	})
@@ -396,16 +396,13 @@ func TestTheWorkspaceOfAnEndedWorkerIsDiscardedLater(t *testing.T) {
 	}
 }
 
-func TestOneGoalNamesAWorkersItemsOfEveryProject(t *testing.T) {
+func TestAWorkerHasOneGoalForItsItemsOfEveryProject(t *testing.T) {
 	e := newWorkers(t)
 	w, slot := e.atWork()
 	assign := func(items ...agents.WorkItem) {
 		e.projects.set(func(f *fakeProjects) { f.held = map[string][]agents.WorkItem{w.ID: items} })
 		e.svc.ReconcileStandingAgents(context.Background())
 		e.idle()
-		if _, err := e.db.Exec(context.Background(), "update agent_goal set due_at = now() where due_at is not null"); err != nil {
-			t.Fatal(err)
-		}
 		e.pass()
 		e.pass()
 	}
@@ -416,10 +413,8 @@ func TestOneGoalNamesAWorkersItemsOfEveryProject(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("%q", turns)
 	}
-	for _, id := range []string{"IMPLEMENTED or later: qits-1.", "VERIFIED or later: ledger-4.", "REFINED or later: ci-2."} {
-		if !strings.Contains(turns[0], id) {
-			t.Errorf("%s is not in %q", id, turns[0])
-		}
+	if !strings.Contains(turns[0], "only VERIFIED or REFINED epics and tickets, or none") {
+		t.Fatalf("no goal: %q", turns[0])
 	}
 	if got := e.worker(w.ID).OpenItems; len(got) != 3 {
 		t.Fatalf("it holds %q", got)
@@ -439,10 +434,8 @@ func TestOneGoalNamesAWorkersItemsOfEveryProject(t *testing.T) {
 	e.pass()
 	e.turnOver(w.ID)
 	e.pass()
-	for _, turn := range e.daemon.turns() {
-		if strings.Contains(turn, "qits-7") {
-			t.Fatalf("an ending worker got a goal: %q", turn)
-		}
+	if n := strings.Count(strings.Join(e.daemon.turns(), "\n"), "only VERIFIED or REFINED epics and tickets"); n != 1 {
+		t.Fatalf("an ending worker got a goal: %q", e.daemon.turns())
 	}
 }
 

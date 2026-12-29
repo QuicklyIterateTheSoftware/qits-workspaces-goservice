@@ -486,12 +486,12 @@ func (s *Service) workOfAgent(ctx context.Context, agentID uuid.UUID, work strin
 }
 
 // workOfSubject is the item of an agent's wait that names none: the one it is
-// on, or the one its branch is worked for (qits-5109). Nobody asked for it, so
+// on, whose comments it waits for, or the one its branch is worked for (qits-5109). Nobody asked for it, so
 // one that is not there or cannot be read soon is nil.
 func (s *Service) workOfSubject(ctx context.Context, agentID uuid.UUID, subject Subject) *HeldFor {
 	var ref string
 	switch subject.Kind {
-	case apigen.WaitSubjectKindWorkItem.String():
+	case apigen.WaitSubjectKindWorkItem.String(), apigen.WaitSubjectKindComments.String():
 		ref = subject.Ref
 	case apigen.WaitSubjectKindBranch.String():
 		ref = itemNamedBy(subject.Ref)
@@ -902,15 +902,8 @@ func (s *Service) closeRecorded(w *store.AgentWait, state string, eventID, turn 
 }
 
 func writeWait(ctx context.Context, q *store.Queries, w store.AgentWait) error {
-	if _, err := q.UpdateWait(ctx, waitUpdate(w)); err != nil {
-		return err
-	}
-	if w.ClosedAt == nil || (w.AgentID == nil && w.ProjectAgentSubject == nil) {
-		return nil
-	}
-	// The item waits no more, so the next goal of its agent names it (qits-5415). A wait without one held them all back.
-	return q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: w.AgentID, Subject: w.ProjectAgentSubject,
-		QualifiedID: deref(w.WorkQualifiedID), At: *w.ClosedAt})
+	_, err := q.UpdateWait(ctx, waitUpdate(w))
+	return err
 }
 
 // closing is what closing waits in one transaction leaves to do once it

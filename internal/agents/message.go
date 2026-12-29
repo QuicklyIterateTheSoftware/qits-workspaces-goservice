@@ -424,7 +424,7 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	s.mu.Unlock()
 	var row store.AgentWorktree
 	found, works, more := false, false, false
-	var goal []string
+	goal := false
 	err := s.tx(ctx, func(q *store.Queries) error {
 		a, ok, err := lockAgent(ctx, q, agentID)
 		if err != nil || !ok || !sameUUID(a.SaidID, &id) {
@@ -461,10 +461,10 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 	}
 }
 
-// messageGone drops what is held in memory of the message id that the agent has heard. goal is as goalTaken says.
-func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uuid.UUID, goal []string) {
-	for _, items := range goal {
-		s.log().Info("an agent got a goal", "agent", a.ID, "name", deref(a.AgentName), "items", items, "message", id)
+// messageGone drops what is held in memory of the message id that the agent has heard. goal: it was one.
+func (s *Service) messageGone(ctx context.Context, a store.AgentWorktree, id uuid.UUID, goal bool) {
+	if goal {
+		s.log().Info("an agent got a goal", "agent", a.ID, "name", deref(a.AgentName), "message", id)
 	}
 	s.log().Info("an agent has heard its message", "agent", a.ID, "message", id)
 	s.mu.Lock()

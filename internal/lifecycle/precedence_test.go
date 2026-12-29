@@ -543,6 +543,11 @@ func (m *moment) StartContainer(ctx context.Context, id string) (nodescontrol.Co
 	return m.Containers.StartContainer(ctx, id)
 }
 
+func (m *moment) GetContainer(ctx context.Context, id string) (nodescontrol.Container, bool, error) {
+	m.reach("get")
+	return m.Containers.GetContainer(ctx, id)
+}
+
 func (m *moment) ListAllotments(ctx context.Context, node string) ([]nodescontrol.ServiceMemory, error) {
 	m.reach("percentages")
 	return m.Containers.ListAllotments(ctx, node)

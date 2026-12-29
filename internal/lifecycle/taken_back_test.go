@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,5 +237,266 @@ func TestAWorkerWaitsWhenItsRestartCannotBeTakenBack(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// failsFor is a nodes-control that stops answering at the first StartContainer for left calls in a row (including it).
+// With reached, that StartContainer still runs on nodes-control before its answer is lost; without, it fails before reaching it.
+type failsFor struct {
+	lifecycle.Containers
+	mu      sync.Mutex
+	before  func()
+	reached bool
+	left    int
+	active  bool
+	failed  int
+}
+
+func (f *failsFor) fail() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.active || f.left <= 0 {
+		return false
+	}
+	f.left--
+	f.failed++
+	return true
+}
+
+func (f *failsFor) remaining() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.left
+}
+
+func (f *failsFor) totalFailed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failed
+}
+
+func (f *failsFor) StartContainer(ctx context.Context, id string) (nodescontrol.Container, error) {
+	f.mu.Lock()
+	first := !f.active && f.left > 0
+	var before func()
+	reached := f.reached
+	if first {
+		before, f.before = f.before, nil
+		f.active = true
+		f.left--
+		f.failed++
+	}
+	f.mu.Unlock()
+	if first {
+		if before != nil {
+			before()
+		}
+		if reached {
+			_, _ = f.Containers.StartContainer(ctx, id)
+		}
+		return nodescontrol.Container{}, noAnswer
+	}
+	if f.fail() {
+		return nodescontrol.Container{}, noAnswer
+	}
+	return f.Containers.StartContainer(ctx, id)
+}
+
+func (f *failsFor) PutContainer(ctx context.Context, id string, r nodescontrol.Request) (nodescontrol.Container, bool, error) {
+	if f.fail() {
+		return nodescontrol.Container{}, false, noAnswer
+	}
+	return f.Containers.PutContainer(ctx, id, r)
+}
+
+func (f *failsFor) GetContainer(ctx context.Context, id string) (nodescontrol.Container, bool, error) {
+	if f.fail() {
+		return nodescontrol.Container{}, false, noAnswer
+	}
+	return f.Containers.GetContainer(ctx, id)
+}
+
+func (f *failsFor) ListContainers(ctx context.Context, consumer string) ([]nodescontrol.Container, error) {
+	if f.fail() {
+		return nil, noAnswer
+	}
+	return f.Containers.ListContainers(ctx, consumer)
+}
+
+func (f *failsFor) StopContainer(ctx context.Context, id string) (nodescontrol.Container, error) {
+	if f.fail() {
+		return nodescontrol.Container{}, noAnswer
+	}
+	return f.Containers.StopContainer(ctx, id)
+}
+
+func (f *failsFor) GiveUpContainer(ctx context.Context, id string) (bool, error) {
+	if f.fail() {
+		return false, noAnswer
+	}
+	return f.Containers.GiveUpContainer(ctx, id)
+}
+
+func (f *failsFor) Logs(ctx context.Context, id string, limit int) (nodescontrol.Logs, error) {
+	if f.fail() {
+		return nodescontrol.Logs{}, noAnswer
+	}
+	return f.Containers.Logs(ctx, id, limit)
+}
+
+func (f *failsFor) ListNodes(ctx context.Context) ([]nodescontrol.Node, error) {
+	if f.fail() {
+		return nil, noAnswer
+	}
+	return f.Containers.ListNodes(ctx)
+}
+
+func (f *failsFor) ListResources(ctx context.Context) ([]nodescontrol.Resources, error) {
+	if f.fail() {
+		return nil, noAnswer
+	}
+	return f.Containers.ListResources(ctx)
+}
+
+func (f *failsFor) ListAllotments(ctx context.Context, node string) ([]nodescontrol.ServiceMemory, error) {
+	if f.fail() {
+		return nil, noAnswer
+	}
+	return f.Containers.ListAllotments(ctx, node)
+}
+
+// Several calls fail in a row (for instance during a deploy) right when a gone worker container is started again and the desk goes too:
+// whether the start reached nodes-control or failed before, the worker waits, the desk gets its memory when nodes-control comes back,
+// and the worker resumes in its same container once room is free (qits-5842).
+func TestAWorkerWaitsWhenSeveralCallsFailInARow(t *testing.T) {
+	for _, percentages := range []bool{true, false} {
+		for _, tc := range []struct {
+			name    string
+			reached bool
+			calls   int
+		}{
+			{"answer lost/2", true, 2},
+			{"answer lost/4", true, 4},
+			{"answer lost/40", true, 40},
+			{"failed before/2", false, 2},
+			{"failed before/4", false, 4},
+		} {
+			t.Run(fmt.Sprintf("percentages %v/%s", percentages, tc.name), func(t *testing.T) {
+				e := onNodes(t, lt.NodeNas)
+				split(e, 20000)
+				if percentages {
+					e.Nodes.Shares[lt.NodeNas] = &lt.Share{UsableMb: 40000, Percent: 50}
+				}
+				pass := clock(e)
+				d := desk(t, e)
+				w := startedOnNodes(t, e)
+				gone(e, w)
+				if percentages {
+					another(e, "c1", 32000)
+				} else {
+					split(e, 5000)
+				}
+				f := &failsFor{Containers: e.Service.Containers, reached: tc.reached, left: tc.calls, before: func() {
+					gone(e, d)
+					if !percentages {
+						split(e, 6200)
+					}
+				}}
+				e.Service.Containers = f
+				e.Service.ReconcileContainers(ctx)
+
+				got := row(t, e, w.ID)
+				if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt == nil ||
+					got.CommissionedTokenID != nil || got.RuntimeError == nil {
+					t.Fatalf("the worker after failed calls: %s queued %v token %v %s",
+						got.RuntimeStatus, got.QueuedAt, got.CommissionedTokenID != nil, str(got.RuntimeError))
+				}
+				if tc.reached {
+					if k, _, _ := e.Nodes.Container(w.ContainerID.String()); k.State != nodescontrol.StateRunning {
+						t.Fatalf("stray container state = %s, want running", k.State)
+					}
+				} else if len(e.Nodes.Starts) != 0 {
+					t.Fatalf("starts = %d, want 0", len(e.Nodes.Starts))
+				}
+
+				for f.remaining() > 0 {
+					pass(10 * time.Second)
+					e.Service.ReconcileContainers(ctx)
+					e.Service.StartWaiting(ctx)
+					if got = row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt == nil || got.CommissionedTokenID != nil {
+						t.Fatalf("while failing: %s queued %v token %v", got.RuntimeStatus, got.QueuedAt, got.CommissionedTokenID != nil)
+					}
+				}
+				if f.totalFailed() != tc.calls {
+					t.Fatalf("failed calls = %d, want %d", f.totalFailed(), tc.calls)
+				}
+
+				e.Service.ReconcileContainers(ctx) // stops stray running container, or ignores gone on a stopped row
+				if got = row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt == nil {
+					t.Fatalf("after recovery reconcile: %s queued %v %s", got.RuntimeStatus, got.QueuedAt, str(got.RuntimeError))
+				}
+				goesOn(t, e, pass, d.ID)
+				wantState := nodescontrol.StateGone
+				if tc.reached {
+					wantState = nodescontrol.StateStopped
+				}
+				if k, _, _ := e.Nodes.Container(w.ContainerID.String()); k.State != wantState {
+					t.Fatalf("the worker's container is %s, want %s", k.State, wantState)
+				}
+				if got = row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt == nil {
+					t.Fatalf("the worker while room is short: %s queued %v %s", got.RuntimeStatus, got.QueuedAt, str(got.RuntimeError))
+				}
+				e.Nodes.Forget("c1")
+				split(e, 20000)
+				if got = goesOn(t, e, pass, w.ID); *got.ContainerID != *w.ContainerID || str(got.Node) != lt.NodeNas {
+					t.Fatalf("it is in %v on %s", got.ContainerID, str(got.Node))
+				}
+			})
+		}
+	}
+}
+
+// A node that goes away in the moment a gone container is about to be started again is not treated as already restarted:
+// when the node comes back within 5 minutes with the container still gone, the worker is started again rather than marked FAILED (qits-5842).
+func TestANodeAwayDuringGoneRestartDoesNotFailItsWorker(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	pass := clock(e)
+	w := startedOnNodes(t, e)
+	id := w.ContainerID.String()
+	gone(e, w)
+	e.Service.Containers = &moment{Containers: e.Service.Containers, at: "get", event: func() {
+		e.Nodes.Set(id, func(c *nodescontrol.Container) { c.State = nodescontrol.StateNodeAway })
+	}}
+
+	e.Service.ReconcileContainers(ctx)
+	if len(e.Nodes.Starts) != 0 {
+		t.Fatalf("starts = %d, want 0", len(e.Nodes.Starts))
+	}
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.ContainerGoneAt != nil {
+		t.Fatalf("after node-away during restart: %s goneAt %v %s", got.RuntimeStatus, got.ContainerGoneAt, str(got.RuntimeError))
+	}
+
+	e.Service.ReconcileContainers(ctx)
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !strings.HasPrefix(str(got.RuntimeError), "node away") {
+		t.Fatalf("while node-away: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+	}
+
+	pass(time.Minute)
+	e.Nodes.Set(id, func(c *nodescontrol.Container) { c.State = nodescontrol.StateGone })
+	e.Service.ReconcileContainers(ctx)
+	got := row(t, e, w.ID)
+	k, _, _ := e.Nodes.Container(id)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.RuntimeError != nil ||
+		len(e.Nodes.Starts) != 1 || k.State != nodescontrol.StateRunning ||
+		got.ContainerGeneration == nil || *got.ContainerGeneration != k.Generation {
+		t.Fatalf("after node returned: status=%s err=%q starts=%d container=%s gen=%v/%d",
+			got.RuntimeStatus, str(got.RuntimeError), len(e.Nodes.Starts), k.State, got.ContainerGeneration, k.Generation)
+	}
+
+	pass(time.Minute)
+	gone(e, w)
+	e.Service.ReconcileContainers(ctx)
+	if got = row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || len(e.Nodes.Starts) != 1 {
+		t.Fatalf("gone again after real restart: %s starts=%d %s", got.RuntimeStatus, len(e.Nodes.Starts), str(got.RuntimeError))
 	}
 }
