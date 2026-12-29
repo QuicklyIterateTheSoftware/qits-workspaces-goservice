@@ -2469,6 +2469,207 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "listAllotments"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
+      "description": "ensureWorkspaceContainer: listAllotments (what the workspaces may use there)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node with allotments, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "service": "dev-qits-release"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "query": {
+            "node": {
+              "expression": "${node}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "query": {
+            "node": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/allotments",
+        "query": {
+          "node": [
+            "laptop"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "allottedMb": 3276,
+              "applies": true,
+              "newPermanentMb": 3276,
+              "percent": 40,
+              "service": "dev-qits-release",
+              "usedMb": 0
+            },
+            {
+              "allottedMb": 3276,
+              "applies": true,
+              "newPermanentMb": 3276,
+              "percent": 40,
+              "service": "dev-qits-release",
+              "usedMb": 0
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$[*].allottedMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].applies": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].newPermanentMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].percent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].service": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].usedMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "listNodeResources"
           },
           "qits-trigger": {
@@ -2695,6 +2896,7 @@
         "body": {
           "content": [
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -2702,6 +2904,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -2709,6 +2912,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -2733,6 +2937,20 @@
                   "match": "type",
                   "max": 3,
                   "min": 3
+                }
+              ]
+            },
+            "$[*].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -3612,6 +3830,174 @@
           }
         }
       },
+      "description": "ensureWorkspaceContainer: putContainer (its node has too many large requests)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node whose requests for containers are too large together, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "other": "00000000-0000-4000-8000-000000000002"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "consumer": "qits-workspaces",
+            "environment": {
+              "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
+              "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
+            },
+            "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
+            "init": true,
+            "memoryMb": 2048,
+            "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "restart": {
+              "policy": "no"
+            },
+            "secrets": {
+              "QITS_TOKEN": "qits_tok_contract"
+            },
+            "sharedMemoryMb": 1024,
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-dot-claude-00000000",
+                "path": "/claude-home"
+              },
+              {
+                "name": "qits-system-runner-m2-00000000",
+                "path": "/caches/m2"
+              },
+              {
+                "name": "qits-system-runner-pnpm-00000000",
+                "path": "/caches/pnpm"
+              },
+              {
+                "name": "qits-system-runner-node-git-00000000",
+                "path": "/run/qits-node",
+                "readOnly": true
+              },
+              {
+                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
+                "path": "/claude-home/.claude/projects",
+                "subpath": ".claude/projects"
+              }
+            ],
+            "user": "1000",
+            "volumes": [
+              {
+                "name": "workspace",
+                "path": "/workspace"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${other}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "too-large",
+            "message": "the requests for containers on the node are together larger than its agent reads: make this one smaller, or give containers up there"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.message": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
       "description": "ensureWorkspaceContainer: putContainer (its node is away)",
       "pending": false,
       "providerStates": [
@@ -3897,6 +4283,7 @@
         "body": {
           "content": {
             "code": "no-space",
+            "freeMemoryNeededMb": 2048,
             "message": "no space available: 2048 MiB were asked for, and the most that a fitting node has free is 0 MiB"
           },
           "contentType": "application/json",
@@ -3909,6 +4296,14 @@
         },
         "matchingRules": {
           "body": {
+            "$.freeMemoryNeededMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
             "$.message": {
               "combine": "AND",
               "matchers": [
@@ -3983,6 +4378,7 @@
               "HOME": "/root"
             },
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
+            "job": true,
             "memoryMb": 1024,
             "reference": "ws-1 filling",
             "registryLogin": {
@@ -4187,6 +4583,7 @@
               "HOME": "/claude-home"
             },
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
+            "job": true,
             "memoryMb": 512,
             "node": "laptop",
             "reference": "ws-1 preparation",
@@ -4595,6 +4992,207 @@
         "references": {
           "qits-call": {
             "app": "nodes-control-goservice",
+            "operationId": "listAllotments"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "getWorkspaceCapacity"
+          }
+        }
+      },
+      "description": "getWorkspaceCapacity: listAllotments (what the workspaces may use there, for the capacity)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a node with allotments, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "service": "dev-qits-release"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "query": {
+            "node": {
+              "expression": "${node}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "query": {
+            "node": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/allotments",
+        "query": {
+          "node": [
+            "laptop"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": [
+            {
+              "allottedMb": 3276,
+              "applies": true,
+              "newPermanentMb": 3276,
+              "percent": 40,
+              "service": "dev-qits-release",
+              "usedMb": 0
+            },
+            {
+              "allottedMb": 3276,
+              "applies": true,
+              "newPermanentMb": 3276,
+              "percent": 40,
+              "service": "dev-qits-release",
+              "usedMb": 0
+            }
+          ],
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "max": 2,
+                  "min": 2
+                }
+              ]
+            },
+            "$[*].allottedMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].applies": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].newPermanentMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].percent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[*].service": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$[*].usedMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                },
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
             "operationId": "listContainers"
           },
           "qits-trigger": {
@@ -4812,6 +5410,9 @@
         "body": {
           "content": [
             {
+              "containerMemory": {
+                "freeBytes": 3221225472
+              },
               "memory": {
                 "availableBytes": 5368709120
               },
@@ -4819,6 +5420,9 @@
               "target": "laptop"
             },
             {
+              "containerMemory": {
+                "freeBytes": 3221225472
+              },
               "memory": {
                 "availableBytes": 5368709120
               },
@@ -4826,6 +5430,7 @@
               "target": "platform"
             },
             {
+              "containerMemory": null,
               "memory": null,
               "state": "missing",
               "target": "spare"
@@ -4841,6 +5446,14 @@
         },
         "matchingRules": {
           "body": {
+            "$[0].containerMemory.freeBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
             "$[0].memory.availableBytes": {
               "combine": "AND",
               "matchers": [
@@ -4862,6 +5475,14 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            },
+            "$[1].containerMemory.freeBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
                 }
               ]
             },
@@ -4983,6 +5604,7 @@
         "body": {
           "content": [
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -4990,6 +5612,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -4997,6 +5620,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -5021,6 +5645,20 @@
                   "match": "type",
                   "max": 3,
                   "min": 3
+                }
+              ]
+            },
+            "$[*].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -5229,6 +5867,7 @@
         "body": {
           "content": [
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -5236,6 +5875,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -5243,6 +5883,7 @@
               "target": "laptop"
             },
             {
+              "allotmentsApply": false,
               "capabilities": {
                 "docker": false
               },
@@ -5267,6 +5908,20 @@
                   "match": "type",
                   "max": 3,
                   "min": 3
+                }
+              ]
+            },
+            "$[*].allotmentsApply": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
+                },
+                {
+                  "match": "type"
                 }
               ]
             },
