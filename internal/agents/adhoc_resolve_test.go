@@ -202,7 +202,7 @@ func TestAnAdhocAgentThatStopsBeforeItIsDoneStays(t *testing.T) {
 
 func TestAnAdhocAgentThatDoesNotHearStaysAndSaysWhy(t *testing.T) {
 	for reason, want := range map[string]string{"DRAFT": "its input line has text that is not sent",
-		"DIALOG": "a dialog in its terminal waits", "MENU": "a menu is open"} {
+		"DIALOG": "a dialog in its terminal waits", "MENU": "a menu is open", "NOTIFICATIONS_BLOCKED": "blocked notifications"} {
 		t.Run(reason, func(t *testing.T) {
 			r := newResolving(t)
 			r.message.Store(`{"state":"HELD","reason":"` + reason + `"}`)

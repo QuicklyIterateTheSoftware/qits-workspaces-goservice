@@ -911,7 +911,7 @@ a machine with Docker, and an agent has neither.
   With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0053), so it outlives the
   terminal and a restart of this service. The agent's answer has it as `removal`, and `removal.keptBecause` says why the
   agent stayed: work was still left, it was stopped, a usage limit holds it, it did not take the message for
-  `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, or text in its input line), or for 10 minutes its daemon did not
+  `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, text in its input line, or notifications that its leader blocked), or for 10 minutes its daemon did not
   answer or its background work did not end. Then the request is over. One that is stopped or waits for a usage limit is refused (409
   `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off. What the leader types
   into the agent's terminal is not known here from what the platform or a background task prompts, so the CLI calls it off then.

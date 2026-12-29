@@ -339,6 +339,8 @@ func (s *Service) notHearing(a store.AgentWorktree, now time.Time) string {
 	switch {
 	case s.dialogOpen(a) || held == "DIALOG":
 		return unheard + "a dialog in its terminal waits for an answer"
+	case held == "NOTIFICATIONS_BLOCKED":
+		return unheard + "its person has blocked notifications"
 	case held == "DRAFT" || held == "LINE_BUSY":
 		return unheard + "its input line has text that is not sent"
 	case held == "MENU":

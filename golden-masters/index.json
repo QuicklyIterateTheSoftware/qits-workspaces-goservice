@@ -3918,9 +3918,6 @@
           "operationId": "resolveAdhocRemoval",
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents/{agentId}/removal",
-          "query": {
-            "force": "true"
-          },
           "status": 200,
           "file": "an-adhoc-agent-whose-lease-waits-for-its-claim/resolveAdhocRemoval.json",
           "frozen": {
