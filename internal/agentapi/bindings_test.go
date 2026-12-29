@@ -53,9 +53,9 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			continue // refused by the lease (TestOnlyItsHolderClaimsALease)
 		}
 		if strings.HasPrefix(r.Path, "/workspaces/api/adhoc/") {
-			// A stop and a removal admit a browser session (qits-5586), then find no ad-hoc agent.
+			// A stop and a removal, also an asked one, admit a browser session (qits-5586, qits-5852), then find no ad-hoc agent.
 			want := http.StatusForbidden
-			if r.Method == http.MethodDelete || strings.HasSuffix(r.Path, "/stop") {
+			if r.Method == http.MethodDelete || strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/removal") {
 				want = http.StatusNotFound
 			}
 			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != want {
@@ -80,10 +80,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 33 {
-		t.Fatalf("%d built routes, want 33", n)
+	if n != 35 {
+		t.Fatalf("%d built routes, want 35", n)
 	}
-	if len(built) != 33 {
+	if len(built) != 35 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
