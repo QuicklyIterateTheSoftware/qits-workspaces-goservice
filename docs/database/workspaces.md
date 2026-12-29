@@ -145,7 +145,9 @@ erDiagram
     text description
     timestamptz desk_asked_at
     timestamptz end_session_asked_at
+    boolean end_session_force "not null"
     text end_session_id
+    timestamptz ended_session_asked_at
     text ended_session_id
     boolean entity_blocked
     text entity_id
@@ -156,6 +158,7 @@ erDiagram
     varchar harness "not null, length 16"
     text kind "not null"
     timestamptz last_activity_at
+    text next_harness
     integer nudge_count "not null"
     timestamptz nudged_at
     timestamptz obsolete_at

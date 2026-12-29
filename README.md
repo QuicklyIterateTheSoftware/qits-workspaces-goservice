@@ -780,7 +780,7 @@ agent whose stored limit is used up, that is a usage limit too.
 - It hears no message, notice, goal or nudge until then: they stay in `pending_text`. It gets no attention for them.
 - The status line may report the used-up limit only after such an error. So the last turn that ended with one is judged
   again in each pass, until the next turn, and nothing is typed for 90 seconds after it (`errorRest`): no message, goal
-  or `/rename`. This is in memory only: a daemon says its last frame again on a new connection.
+  or `/rename`. A used-up limit without a reset time counts too. This is in memory only: a daemon says its last frame again on a new connection.
 - A daemon types by itself what it holds, so it is told of a limit that it does not know, once on each connection:
   `{"type":"agentUsageLimit","commandId":…,"usageLimit":{…}}`, with the `at` of the error's frame as `since`. An older daemon
   drops the frame.
@@ -1046,6 +1046,22 @@ verb on them is their leader's, but for those in its own workspace, see below.
   - *The ended session does not come back* (`agent_worktree.ended_session_id`): a late frame of it is ignored, a start that
     answers it is not recorded, the harness is stopped again before the new session begins, and a new agent does not
     resume it. So `/resume` of it in the agent's terminal is not recorded either.
+- **On a chosen harness, and by force** (qits-5859, the same file, `internal/agents/agy.go`). Each of them begins an empty conversation.
+  - *`harness` of the statement* (`CLAUDE` or `AGY`) is kept as `agent_worktree.next_harness` and changes nothing by itself. It is
+    taken when a session ends, however that was asked for; left out, the agent keeps its harness. Only a new row that resumes
+    a session gets that session's harness.
+  - *`force` in `endSession`* cuts off whatever runs: the turn, background work, a dialog, a half-typed prompt. A usage limit ends too.
+    It waits only for a daemon that does not answer, and while the workspace's container is replaced. Without a running container
+    there is nothing to stop, and the end is written at once.
+  - *An agent without a session*, such as an Antigravity one before its first turn, is started anew by force too; `sessionId` is then left out.
+    Each `askedAt` is done once (`ended_session_asked_at`), so a request that is stated again restarts nothing.
+  - *The first turn on Antigravity* is a short text: read the guide and the notes, open no dialog. What the agent has to hear
+    comes after it. Its notes are the ones of Claude Code, which Antigravity does not load:
+    `/claude-home/.claude/projects/-workspace-base-<slug>/memory`. After a restart of the container it gets `AgyResumeText`, as a worker does.
+  - *It does not run*: `startRefusal` says why. A start that has been refused for 3 minutes, or no turn 3 minutes after a start, also logs one ERROR.
+    Nothing goes back to Claude Code by itself.
+  - *Before a rollback* to a version from before qits-5859 the agent has to be on Claude Code: that version gives a resumed Antigravity
+    session of a project's agent no turn, so it hears nothing.
 - **A token renewal waits for the end of the turn** (qits-5534, `internal/agents/renew_noted.go`). `POST /agents/{id}/renew-token` of
   an agent whose harness runs is noted on its row (`agent_worktree.token_renewal_*`), and answers `renewed: false` while the agent
   works. One that is at rest is renewed within the call.
