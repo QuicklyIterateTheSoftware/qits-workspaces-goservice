@@ -304,9 +304,24 @@ func (s *Service) assignedDuringRemoval(ctx context.Context, a store.AgentWorktr
 		return err
 	}
 	if claimedForRemoval(is) && !s.beingRemoved(is) {
-		return nil // nothing calls it off any more, and the event does not wait until its daemon answers
+		return nil // the event does not wait until its daemon answers; if that refuses, assignedSince ends the removal
 	}
-	return s.endRemoval(ctx, a.ID, ptr("the work item "+cut(item, 100)+" was assigned to it since"), true, nil)
+	return s.endRemoval(ctx, a.ID, ptr(newItemText(item)), true, nil)
+}
+
+func newItemText(item string) string {
+	return "the work item " + cut(item, 100) + " was assigned to it since"
+}
+
+// assignedSince is why the agent stays that got a work item after its removal was asked for, "" when it got none.
+func (s *Service) assignedSince(ctx context.Context, a store.AgentWorktree) (because string, _ error) {
+	held, err := s.q.ListOpenStandingClaimsByAgent(ctx, a.ID)
+	for _, c := range held {
+		if !c.ClaimedAt.Before(*a.RemovalAskedAt) {
+			return newItemText(c.QualifiedID), err
+		}
+	}
+	return "", err
 }
 
 // noteRemovalTurn keeps on the locked row whether the turn in which the agent resolves its work has ended, by when this
@@ -397,6 +412,11 @@ func (s *Service) resolveRemoval(ctx context.Context, a store.AgentWorktree) (be
 	now := s.now()
 	if claimedForRemoval(a) {
 		return "", s.resolveClaimed(ctx, a)
+	}
+	if because, err := s.assignedSince(ctx, a); err != nil {
+		return "", err
+	} else if because != "" {
+		return "", s.endRemoval(ctx, a.ID, &because, true, nil)
 	}
 	if a.RunState != apigen.AgentRunStateRunning.String() {
 		return "it was stopped before it was done", nil
