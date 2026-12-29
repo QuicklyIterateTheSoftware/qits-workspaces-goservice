@@ -152,8 +152,8 @@ components:
           type: string
           format: date-time
           description: "Since when a goal is due for an agent that leads its own items: the platform's message that
-            names the status which each item is to reach. It is built once the agent has been idle for a while, and is
-            not sent when nothing is to be named then. Left out when none is due."
+            asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a while, if an
+            item can go on then. Left out when none is due, and until the time for the next one after a goal."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
         lastActivityAt:
@@ -5839,6 +5839,44 @@ paths:
         - qits:admin-agent
         - qits:system
         - qits:desk-admin
+  /workspaces/api/live:
+    get:
+      summary: "Which agents changed, as it happens (Server-Sent Events)"
+      description: |-
+        First {"kind":"ready"}, then {"kind":"agents","ids":[...]} at most once a second, with the ids
+        of the agents that changed: themselves, a wait of theirs or their workspace. It does not say
+        what changed: listAgents and getAgent answer the agents. {"kind":"ping"} comes every 25
+        seconds. There is no replay: read everything after each ready. The stream ends when the
+        caller's token expires and with a deployment of the service; dial again then. Ignore a kind
+        you do not know.
+      operationId: streamLive
+      x-qits-raw: "a stream of events"
+      responses:
+        "200":
+          description: The stream. It stays open.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "503":
+          description: Too many streams are open, or the service is stopping.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Live Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
   /workspaces/api/events:
     get:
       summary: Hints of every workspace (Server-Sent Events)

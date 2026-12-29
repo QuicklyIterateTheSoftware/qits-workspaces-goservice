@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -496,4 +497,21 @@ func TestOnlyAnActiveAgentDeclares(t *testing.T) {
 	eq(t, status(err), 409)
 	_, err = e.s.Create(e.ctx(), uuid.New(), decl("x", entityVerified(t, "e-1"), nil))
 	eq(t, status(err), 404)
+}
+
+// The live stream names the agent when its wait opens, when the subject of one
+// moves and when it closes (qits-5603).
+func TestTheLiveStreamNamesTheAgentOfAWait(t *testing.T) {
+	e := newEnv(t)
+	pages, live := feedtest.Listen(t)
+	e.s.Feed = pages
+	id := e.agent("w-live")
+	w := must(e.s.Create(e.ctx(), id, decl("ticket e-1 verified", entityVerified(t, "e-1"), nil)))(t)
+	live.Hears(id.String())
+	live.Forget()
+	e.s.announceAll(e.ctx(), []pending{e.s.changedEvent(w, "")})
+	live.Hears(id.String())
+	live.Forget()
+	must(e.s.Cancel(e.ctx(), id, w.ID))(t)
+	live.Hears(id.String())
 }

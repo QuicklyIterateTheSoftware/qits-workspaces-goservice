@@ -85,6 +85,8 @@ var Routes = []Route{
 	op(apigen.OpStreamWorkspaceEvents, readers...),
 	// AgentController: /agents.
 	op(apigen.OpListAgents, readersAndSystem...),
+	// liveController: which agents changed (qits-5603), which Java has not. For whoever may list them.
+	op(apigen.OpStreamLive, readersAndSystem...),
 	op(apigen.OpGetMe, readersAndSystem...),
 	op(apigen.OpReportQuota, readersAndSystem...),
 	op(apigen.OpGetAgent, readersAndSystem...),

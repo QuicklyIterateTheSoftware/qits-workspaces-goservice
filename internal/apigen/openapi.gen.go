@@ -114,8 +114,9 @@ type AgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the status which each item is to reach. It is built once the agent has been idle for
-	// a while, and is not sent when nothing is to be named then. Left out when none is due.
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
+	// while, if an item can go on then. Left out when none is due, and until the time for the
+	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -211,8 +212,9 @@ type AdhocAgentDto struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the status which each item is to reach. It is built once the agent has been idle for
-	// a while, and is not sent when nothing is to be named then. Left out when none is due.
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
+	// while, if an item can go on then. Left out when none is due, and until the time for the
+	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -1857,8 +1859,9 @@ type RenewedToken struct {
 	// message is not held or no reason is known.
 	MessageHeldReason string `json:"messageHeldReason,omitempty"`
 	// Since when a goal is due for an agent that leads its own items: the platform's message that
-	// names the status which each item is to reach. It is built once the agent has been idle for
-	// a while, and is not sent when nothing is to be named then. Left out when none is due.
+	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
+	// while, if an item can go on then. Left out when none is due, and until the time for the
+	// next one after a goal.
 	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
 	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
 	LastActivityAt *time.Time     `json:"lastActivityAt"`
@@ -5511,6 +5514,9 @@ func CancelDeskWait503(body APIError) CancelDeskWaitAnswer {
 	return CancelDeskWaitAnswer{apicall.JSON(503, body)}
 }
 
+// OpStreamLive is the operation streamLive.
+var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /workspaces/api/live"}
+
 // OpStreamEvents is the operation streamEvents.
 var OpStreamEvents = apicall.Operation{ID: "streamEvents", Pattern: "GET /workspaces/api/events"}
 
@@ -7694,6 +7700,20 @@ func RegisterDeskWaitController(mux apicall.Mux, h DeskWaitControllerEndpoints, 
 		a, err := h.CancelDeskWait(ctx, CancelDeskWaitCall{c})
 		return a.isCancelDeskWaitAnswer, err
 	}, options...)))
+}
+
+// LiveControllerEndpoints are the operations of the tag Live Controller.
+type LiveControllerEndpoints interface {
+	// StreamLive answers GET /workspaces/api/live.
+	// Which agents changed, as it happens (Server-Sent Events)
+	// It is raw: a stream of events
+	StreamLive(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLiveController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLiveController(mux apicall.Mux, h LiveControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
 }
 
 // GlobalEventsControllerEndpoints are the operations of the tag Global Events Controller.

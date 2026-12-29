@@ -21,6 +21,7 @@ daemon's sockets and the proxies are in `internal/server`.
 | `/workspaces/api/agents…`, `/workspaces/api/agent-dispatches…`, `…/workspaces/{id}/agents` | 14 | qits-3344 |
 | sessions, transcripts, prompt drafts and attachments | 12 | qits-3345 (done; see "Prompts and transcripts") |
 | `/workspaces/api/agents/{agentId}/waits…`, `/desks/{projectId}/waits…`, `/project-agent/waits…` | 9 | qits-3346 |
+| `GET /workspaces/api/live` | 1 | qits-5603 (see "Branches, reads and event streams") |
 | `/workspaces/api/waits…` | 3 | qits-4517 (Java has none) |
 | branches, gc, history, work, pins, capture, the three event streams | 14 | qits-3347 (done; see "Branches, reads and event streams") |
 | `GET /workspaces/q/health/ready`, `…/live`, `…/started`, `GET /workspaces/q/openapi` | | |
@@ -562,7 +563,7 @@ A project workspace, the desk's, gets its memory before every other workspace, o
 - **A desk that failed keeps its memory for 15 minutes** from the first failure on. Then others get it. When its next start finds no memory, it comes first
   again until it has some; when that start fails too, the 15 minutes do not begin anew. They do once it ran, however short, or was stopped.
 - A container that went, of another workspace, is started again without a look at the split, as ever. Only when it would fit but for the desk it is not, and then
-  its start waits, on every node. It also waits when it got the memory and nobody can tell just then whether the desk needs it, or when the stop
+  its start waits, on every node. It also waits when it got the memory, or the start's answer was lost, and nobody can tell just then whether the desk needs it, or when the stop
   after that fails: the watch then stops the container.
 - It is read from the rows and the containers under the node's advisory lock, and the desk's container is stopped under the same lock, so it holds for
   two processes of this service. A desk that is stopped and whose agents are all stopped keeps nothing.
@@ -1083,6 +1084,11 @@ qits-3347. Each package serves its routes; `main` wires them (`reads.go`).
   a minute, one that ends it is always fresh.
 - **Reads** (`internal/readapi`): the history (list, get, PATCH preamble and result), the workspaces
   of work items (from the agents, as Java's live path), and the launch pins.
+- **The live stream** (`GET /workspaces/api/live`, qits-5603, `internal/feed`): `{"kind":"agents","ids":[…]}`, at
+  most once a second, names the agents of which something changed: started, stopped, busy, a wait opened or
+  closed, and so on. An open page reads those agents again. It has the roles of `listAgents`. Whatever publishes an
+  event about an agent tells it first, also when no event goes out. It keeps nothing and tells only the pages of
+  its own process; what a part or a person acts on later stays an event.
 - **Capture** (`internal/capture`): a running app posts a page snapshot (JSON or gzip, at most 10
   MiB inflated); the service files an IMPROVEMENT ticket in qits-projects with it. `OPTIONS` and
   every answer on the capture path carry `Access-Control-Allow-Origin: *`; no other path does.
@@ -1405,43 +1411,47 @@ nothing. For a repository of another project than the agent's, the text names th
 `<project>/<repository>`. Each new commit that is refused is said anew. A REMOVED agent, and one that works in another
 workspace than the daemon's, is told nothing.
 
-**Goals (qits-5415, qits-5771).** An agent that leads its own items (a standing or an ad-hoc agent, a worker) is told
-in one message which status each of them is to reach next: REPORTED leads to REFINED, READY_FOR_DEV and IMPLEMENTING
-to IMPLEMENTED, IMPLEMENTED and VERIFYING to VERIFIED. Neither a subagent that was started nor a declared wait meets
-that. An agent of one item gets no goal: its dispatch tells it the phases.
+**Goals (qits-5415, qits-5771).** An agent that leads its own items (a standing or an ad-hoc agent, a worker) has one
+goal, in the same words for all: `qits work list --assigned-to-me`, run after its last change, shows only VERIFIED or
+REFINED epics and tickets, or none. It names no item, so nothing is sent when an item comes, moves or goes. An
+agent of one item gets no goal: its dispatch tells it the phases.
 
-`internal/agents/goals.go` builds it. An item that moves, is assigned, or has a needed item move makes the goal of its
-holder due in `agent_goal` (V0034), `QITS_WORKSPACES_AGENT_GOAL_SETTLE` (10s) after the last such event. So do the end
-of a wait, and a harness that is launched anew. The goal is sent when all of this holds:
+`internal/agents/goals.go` sends it when all of this holds:
 
 - The agent has sat idle for `QITS_WORKSPACES_AGENT_GOAL_QUIET` (5m), with no turn and no background work, and has
   heard every other message. A subagent counts until it ends, a background command alone for 25 minutes.
-- An item can go on. One cannot while the agent has an open wait for it, or while it has an unmet need, a block, or the
-  tag of a person or a condition. An open wait that names no item holds back all of them.
-- An item has another target than the agent was told of (`agent_goal.told`, written once the session took the goal). So
-  a phase that begins, a restart of this service, a redelivered event or a burst repeats nothing.
+- An epic or a ticket that it holds is neither VERIFIED nor paused, and not REFINED: who asked only for that is not
+  pushed on.
+- The last goal was sent at least 30 minutes ago (`goalAgain`), or was cleared, or the harness was launched anew since.
+  An agent that sits idle beside an item that can go on does not work on its goal, whatever became of that, so it gets
+  the goal again, at most twice an hour.
 
-It names every item that can go on, since it replaces the goal before. As a brake, a goal with the same items and
-targets as the last one sent (`agent_goal.sent`, V0038) is not sent, unless that one was cleared, a wait has ended or
-the harness is a new one. An unmet need is named once, in an ordinary message. An agent that holds items and never had
-a goal gets its first by the reconciliation of its claims. Each goal that an agent took is logged once, as "an agent
-got a goal" with its items.
+**What pauses an item**: an unmet need, a block, the tag of a person or a condition, or an open wait of the agent on
+`BranchDeliveryChanged`, `ReleaseRequestStateChanged`, `ReleaseRequestStepChanged` or `ReleaseRequestPhaseEnded`, a
+release or a branch's delivery that is under way, or on `EntityCommented`, an answer that somebody was asked for. (A wait
+on a branch that is in no release request, or whose delivery is stuck, ends by itself.) Such a wait that names no item pauses all of them. A timer, or a wait for anything else, such as
+another item, pauses nothing. An unmet need is named once, in an ordinary message before the goal (`agent_goal.told`).
+
+The reconciliation of the claims (`QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL`, 2m) finds who holds an item that can go
+on, and makes a goal due in `agent_goal` (V0034); no event does. After a goal, `due_at` is when the next one may go out.
+"a goal is sent to an agent" is logged with the items that can go on and those that are paused, and "an agent got a
+goal" once its session took it. The columns `sent`, `sent_before` and `said_told` are not used any more.
 
 **The end of a goal** (`internal/agents/goal_ends.go`). Claude Code does not let an agent stop while its goal is unmet, so
 one that only waits would be kept going. `agent_goal.active` (V0047) holds the goal that the session works on, also over a
-relaunch, which restores it. At the end of a turn, also while background work runs, the items of the active goal are
-looked at. When one that has not reached its target cannot go on, or was given back, the daemon is asked to clear the
-goal (`POST …/clear-goal`), and the rule above sets one for the others. The daemon clears only this goal, never a
-person's. An older daemon answers `404`, and Antigravity has no such command: there the goal only counts as ended here.
-Antigravity's goal tells its agent to cancel it when all that is left waits. "an agent's goal has ended" is logged with
-the item and the daemon's answer.
+relaunch, which restores it. At the end of a turn, also while background work runs, the agent's items are looked at. When
+some are paused and no other can go on, the daemon is asked to clear the goal (`POST …/clear-goal`): a paused item never
+reaches it. While another item can go on, the goal stays. The daemon clears only this goal, never a person's. An older
+daemon answers `404`, and Antigravity has no such command: there the goal only counts as ended here. Antigravity's goal
+tells its agent to cancel it when only paused items are left. "an agent's goal has ended" is logged with the paused items
+and the daemon's answer.
 
 The first goal of a harness that was launched anew, also with a resumed session, says that the subagents from before are
 gone (qits-5509). `agent_goal.anew` (V0040) holds from the launch until the harness has taken such a goal, or nothing
-was to be named.
+was to be sent.
 
-The agent's view has `goalDueSince` while a goal is due (`agent_goal.due_since`; `due_at` moves with each event):
-the goal is built once the agent has been idle long enough, and may turn out to have nothing to name.
+The agent's view has `goalDueSince` while a goal is due (`agent_goal.due_since`), but not between a goal and the time for
+the next: the goal is sent once the agent has been idle long enough, if an item can go on then.
 
 The turn carries `goal: true`, and the workspace's daemon types it as `/goal` where the harness has that; an
 older daemon types the text. A goal that the daemon cannot type now, such as for a person's draft, it does not

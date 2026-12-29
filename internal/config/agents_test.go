@@ -26,12 +26,12 @@ func TestWorkersCanBeCreatedUntilTheyAreTurnedOff(t *testing.T) {
 }
 
 func TestTheGoalSettings(t *testing.T) {
-	if a, err := loadAgents(); err != nil || !a.Goals || a.GoalSettle != 10*time.Second || a.GoalQuiet != 5*time.Minute || a.CompactBeforeTurn {
+	if a, err := loadAgents(); err != nil || !a.Goals || a.GoalQuiet != 5*time.Minute || a.CompactBeforeTurn {
 		t.Fatalf("%+v %v", a, err)
 	}
 	t.Setenv("QITS_WORKSPACES_AGENT_GOALS", "false")
-	t.Setenv("QITS_WORKSPACES_AGENT_GOAL_SETTLE", "PT30S")
-	if a, err := loadAgents(); err != nil || a.Goals || a.GoalSettle != 30*time.Second {
+	t.Setenv("QITS_WORKSPACES_AGENT_GOAL_QUIET", "PT30S")
+	if a, err := loadAgents(); err != nil || a.Goals || a.GoalQuiet != 30*time.Second {
 		t.Fatalf("%+v %v", a, err)
 	}
 	t.Setenv("QITS_WORKSPACES_AGENT_GOALS", "no")

@@ -4,212 +4,218 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
-// A goal is settled only for the event it was built after: a later one keeps it due (qits-5415).
-func TestAgentGoalQueries(t *testing.T) {
+// goalRow drives the one goal row of an agent; its times are minutes.
+type goalRow struct {
+	*testing.T
+	q  *store.Queries
+	id uuid.UUID
+}
+
+func (r goalRow) first(minute int, goesOn bool, needs ...string) {
+	r.Helper()
+	must(r.T, "first", r.q.AgentGoalFirst(context.Background(), store.AgentGoalFirstParams{AgentID: r.id, At: at(minute), GoesOn: goesOn, Needs: needs}))
+}
+
+func (r goalRow) anew(minute int) {
+	r.Helper()
+	must(r.T, "anew", r.q.AgentGoalAnew(context.Background(), store.AgentGoalAnewParams{AgentID: r.id, At: at(minute)}))
+}
+
+// due checks when the goal is due, and since when an agent is shown to wait for it, -1 for never.
+func (r goalRow) due(minute, since int) store.AgentGoal {
+	r.Helper()
 	ctx := context.Background()
-	q := store.New(testkit.Database(t))
-	a, said := newAgent(t, q, "w-1", 1), uuid.New()
-	first, second := at(1), at(2)
-	due := func(minute, want int) {
+	all, err := r.q.ListDueAgentGoals(ctx, at(59))
+	must(r.T, "due", err)
+	if minute < 0 {
+		if len(all) != 0 {
+			r.Fatalf("due: %+v", all)
+		}
+	} else if len(all) != 1 || !all[0].DueAt.Equal(at(minute)) {
+		r.Fatalf("%+v, want one due at %d", all, minute)
+	}
+	shown, err := r.q.ListAgentGoalsDue(ctx, []uuid.UUID{r.id, uuid.New()})
+	must(r.T, "shown", err)
+	if (since < 0 && len(shown) != 0) || (since >= 0 && (len(shown) != 1 || !shown[0].Since.Equal(at(since)))) {
+		r.Fatalf("shown %+v, want %d", shown, since)
+	}
+	if len(all) == 0 {
+		return store.AgentGoal{}
+	}
+	return all[0]
+}
+
+func (r goalRow) say(due, again int, want int64) uuid.UUID {
+	r.Helper()
+	id, was, next := uuid.New(), at(due), at(again)
+	n, err := r.q.SayAgentGoal(context.Background(), store.SayAgentGoalParams{AgentID: r.id, DueAt: &was, Again: &next, SaidID: &id, Told: "{}"})
+	if err != nil || n != want {
+		r.Fatalf("said %d %v, want %d", n, err, want)
+	}
+	return id
+}
+
+func (r goalRow) take(id uuid.UUID, want int64) {
+	r.Helper()
+	if n, err := r.q.TakeAgentGoal(context.Background(), store.TakeAgentGoalParams{AgentID: r.id, SaidID: &id}); err != nil || n != want {
+		r.Fatalf("taken %d %v, want %d", n, err, want)
+	}
+}
+
+func (r goalRow) settle(due int, told string) {
+	r.Helper()
+	was := at(due)
+	if n, err := r.q.SettleAgentGoal(context.Background(), store.SettleAgentGoalParams{AgentID: r.id, DueAt: &was, Told: told}); err != nil || n != 1 {
+		r.Fatalf("settled %d %v", n, err)
+	}
+}
+
+func newGoalRow(t *testing.T) (goalRow, func(string, ...any)) {
+	t.Helper()
+	db := testkit.Database(t)
+	q := store.New(db)
+	return goalRow{t, q, newAgent(t, q, "w-1", 1).ID}, func(sql string, args ...any) {
 		t.Helper()
-		got, err := q.ListDueAgentGoals(ctx, at(minute))
-		must(t, "due", err)
-		if len(got) != want {
-			t.Fatalf("%d due at %d, want %d", len(got), minute, want)
+		if _, err := db.Exec(context.Background(), sql, args...); err != nil {
+			t.Fatal(err)
 		}
 	}
-	must(t, "due", q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: first, Since: at(0)}))
-	due(0, 0)
-	due(1, 1)
+}
 
-	must(t, "due again", q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: second, Since: first}))
-	say := store.SayAgentGoalParams{AgentID: a.ID, DueAt: &first, SaidTold: ptr(`{"qits-1":1,"qits-2":2}`), SaidID: &said, Sent: ptr("both")}
-	n, err := q.SayAgentGoal(ctx, say)
-	must(t, "settle", err)
-	if n != 0 {
-		t.Fatal("settled for an event before the last one")
-	}
-	say.DueAt = &second
-	n, err = q.SayAgentGoal(ctx, say)
-	must(t, "settle", err)
-	due(9, 0)
-	is, err := q.IsAgentGoal(ctx, store.IsAgentGoalParams{AgentID: a.ID, SaidID: &said})
-	must(t, "is", err)
+// A goal that is due stays due as it is, and after one the next is due at its time, whatever is found meanwhile.
+func TestAgentGoalQueries(t *testing.T) {
+	r, _ := newGoalRow(t)
+	r.first(1, true)
+	r.first(2, true)
+	r.due(1, 1)
+	r.say(2, 30, 0) // another process was faster
+	id := r.say(1, 30, 1)
+	is, err := r.q.IsAgentGoal(context.Background(), store.IsAgentGoalParams{AgentID: r.id, SaidID: &id})
 	other := uuid.New()
-	not, err := q.IsAgentGoal(ctx, store.IsAgentGoalParams{AgentID: a.ID, SaidID: &other})
-	must(t, "is not", err)
-	if n != 1 || !is || not {
-		t.Fatalf("%d %v %v", n, is, not)
+	not, err2 := r.q.IsAgentGoal(context.Background(), store.IsAgentGoalParams{AgentID: r.id, SaidID: &other})
+	if err != nil || err2 != nil || !is || not {
+		t.Fatalf("%v %v %v %v", is, not, err, err2)
 	}
-	row := func(what, told string, minute int) {
-		t.Helper()
-		got, err := q.ListDueAgentGoals(ctx, at(minute))
-		must(t, what, err)
-		if len(got) != 1 || got[0].Told != told || !got[0].DueAt.Equal(at(minute)) {
-			t.Fatalf("%s: %+v", what, got)
-		}
-	}
+	r.first(3, true)
+	r.due(30, -1)
+	r.take(other, 0)
+	r.take(id, 1)
+	r.first(4, true)
+	r.due(30, -1)
 
-	// Taken, it is what the agent was told of; a wait that ended takes its item out again.
-	for id, want := range map[*uuid.UUID]int{&other: 0, &said: 1} {
-		n, err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: id})
-		must(t, "taken", err)
-		if len(n) != want || (want > 0 && n[0] != "both") {
-			t.Fatalf("%q taken, want %d", n, want)
-		}
+	// Dropped, it is due as before, but later.
+	id = r.say(30, 50, 1)
+	if n, err := r.q.DropAgentGoal(context.Background(), store.DropAgentGoalParams{AgentID: r.id, SaidID: &id, Later: at(31)}); err != nil || n != 1 {
+		t.Fatalf("dropped %d %v", n, err)
 	}
-	must(t, "after a wait", q.AgentGoalAfterWait(ctx, store.AgentGoalAfterWaitParams{AgentID: &a.ID, QualifiedID: "qits-1", At: at(3)}))
-	row("after a wait", `{"qits-2": 2}`, 3)
+	r.due(31, -1)
 
-	// Dropped, nothing of it was told.
-	third := at(3)
-	n, err = q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: a.ID, DueAt: &third, SaidTold: ptr(`{}`), SaidID: &other, Sent: ptr("none")})
-	must(t, "say", err)
-	dropped, err := q.DropAgentGoal(ctx, store.DropAgentGoalParams{AgentID: a.ID, SaidID: &other, Later: at(4)})
-	must(t, "drop", err)
-	if n != 1 || dropped != 1 {
-		t.Fatalf("%d said, %d dropped", n, dropped)
-	}
-	row("dropped", `{"qits-2": 2}`, 4)
-	if got, err := q.ListDueAgentGoals(ctx, at(4)); err != nil || got[0].Sent != nil {
-		t.Fatalf("after the wait any goal may be sent, and the dropped one was not: %+v %v", got, err)
-	}
+	// Settled, only an item that goes on or a need that was not told of makes one due.
+	r.settle(31, `{"qits-1":"NEEDS","qits-2":"VERIFIED"}`)
+	r.first(32, false, "qits-1")
+	r.first(32, false)
+	r.due(-1, -1)
+	r.first(33, false, "qits-1", "qits-2")
+	r.due(33, 33)
+	r.settle(33, "{}")
+	r.first(34, true, "qits-1")
+	r.due(34, 34)
 }
 
 // A new harness is one until it has taken a goal (qits-5509).
 func TestAgentGoalOfANewHarness(t *testing.T) {
-	ctx := context.Background()
-	q := store.New(testkit.Database(t))
-	a := newAgent(t, q, "w-1", 1)
-	row := func(minute int, anew bool, since int) store.AgentGoal {
+	r, _ := newGoalRow(t)
+	anew := func(minute, since int, want bool) {
 		t.Helper()
-		got, err := q.ListDueAgentGoals(ctx, at(minute))
-		must(t, "due", err)
-		due, err := q.ListAgentGoalsDue(ctx, []uuid.UUID{a.ID, uuid.New()})
-		must(t, "due since", err)
-		if len(got) != 1 || got[0].Anew != anew || len(due) != 1 || due[0].AgentID != a.ID || !due[0].Since.Equal(at(since)) {
-			t.Fatalf("%+v %+v", got, due)
+		if g := r.due(minute, since); g.Anew != want || g.Told != "{}" {
+			t.Fatalf("%+v, want anew %v", g, want)
 		}
-		return got[0]
 	}
-	say := func(minute int) uuid.UUID {
-		t.Helper()
-		id, due := uuid.New(), at(minute)
-		p := store.SayAgentGoalParams{AgentID: a.ID, DueAt: &due, SaidTold: ptr(`{"qits-1":1}`), SaidID: &id, Sent: ptr(id.String())}
-		n, err := q.SayAgentGoal(ctx, p)
-		must(t, "say", err)
-		if n != 1 {
-			t.Fatal("not said")
-		}
-		return id
-	}
-	take := func(id uuid.UUID) {
-		t.Helper()
-		_, err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: &id})
-		must(t, "take", err)
-	}
-	anew := func(minute int) {
-		t.Helper()
-		must(t, "anew", q.AgentGoalAnew(ctx, store.AgentGoalAnewParams{AgentID: a.ID, DueAt: at(minute), Since: at(minute - 1)}))
-	}
-	due := func(minute int) {
-		t.Helper()
-		must(t, "due", q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: at(minute), Since: at(minute - 1)}))
-	}
-
-	must(t, "first", q.AgentGoalFirst(ctx, store.AgentGoalFirstParams{AgentID: a.ID, DueAt: at(2), Since: at(1)}))
-	row(2, false, 1)
-	anew(4)
-	due(5) // an event moves the goal, not since when it is due
-	row(5, true, 3)
+	r.anew(3)
+	r.first(4, true)
+	anew(3, 3, true)
 
 	// A goal that is dropped does not end it.
-	id := say(5)
-	if _, err := q.DropAgentGoal(ctx, store.DropAgentGoalParams{AgentID: a.ID, SaidID: &id, Later: at(7)}); err != nil {
+	id := r.say(3, 30, 1)
+	if _, err := r.q.DropAgentGoal(context.Background(), store.DropAgentGoalParams{AgentID: r.id, SaidID: &id, Later: at(5)}); err != nil {
 		t.Fatal(err)
 	}
-	row(7, true, 3)
+	anew(5, 3, true)
 
-	// One on its way when the harness is launched was built for the one before. It keeps its brake, and
-	// nothing from before it counts.
-	id = say(7)
-	anew(9)
-	if g := row(9, true, 8); g.Sent == nil || *g.Sent != id.String() || g.SentBefore != nil || g.Told != "{}" {
-		t.Fatalf("%+v", g)
-	}
-	take(id)
-	row(9, true, 8)
+	// One on its way when the harness is launched was built for the one before.
+	id = r.say(5, 30, 1)
+	r.anew(7)
+	r.take(id, 1)
+	anew(7, 7, true)
+	r.take(r.say(7, 37, 1), 1)
+	anew(37, -1, false)
 
-	take(say(9))
-	due(12)
-	row(12, false, 11)
-
-	// Nothing to say ends it too.
-	anew(14)
-	if g := row(14, true, 13); g.Sent != nil {
-		t.Fatalf("%+v", g)
-	}
-	fourteen := at(14)
-	if _, err := q.SettleAgentGoal(ctx, store.SettleAgentGoalParams{AgentID: a.ID, DueAt: &fourteen, Told: "{}"}); err != nil {
-		t.Fatal(err)
-	}
-	due(16)
-	row(16, false, 15)
+	// The launch does not wait for that time, and nothing to say ends it too.
+	r.anew(9)
+	anew(9, 9, true)
+	r.settle(9, "{}")
+	r.first(10, true)
+	anew(10, 10, false)
 }
 
 // The goal that the session took stays active over a relaunch, until it is ended (qits-5771).
 func TestTheActiveAgentGoal(t *testing.T) {
 	ctx := context.Background()
-	db := testkit.Database(t)
-	q := store.New(db)
-	a := newAgent(t, q, "w-1", 1)
-	id, one := uuid.New(), at(1)
-	if _, err := db.Exec(ctx, "update agent_worktree set said_id = $1, said_text = $2 where id = $3", id, `do "it"`, a.ID); err != nil {
-		t.Fatal(err)
-	}
-	must(t, "due", q.AgentGoalDue(ctx, store.AgentGoalDueParams{AgentID: a.ID, DueAt: one, Since: one}))
-	if _, err := q.SayAgentGoal(ctx, store.SayAgentGoalParams{AgentID: a.ID, DueAt: &one, SaidTold: ptr(`{"qits-1":"VERIFIED"}`), SaidID: &id,
-		Sent: ptr("qits-1 VERIFIED")}); err != nil {
-		t.Fatal(err)
-	}
-	active := func(want int) store.AgentGoal {
+	r, exec := newGoalRow(t)
+	active := func(want int) *string {
 		t.Helper()
-		got, err := q.ListActiveAgentGoals(ctx)
+		got, err := r.q.ListActiveAgentGoals(ctx)
 		must(t, "active", err)
 		if len(got) != want {
 			t.Fatalf("%+v, want %d", got, want)
 		}
 		if want == 0 {
-			return store.AgentGoal{}
+			return nil
 		}
-		return got[0]
+		return got[0].Active
 	}
+	r.first(1, true)
+	id := r.say(1, 30, 1)
+	exec("update agent_worktree set said_id = $1, said_text = $2 where id = $3", id, `do "it"`, r.id)
 	active(0) // it is on its way
-	_, err := q.TakeAgentGoal(ctx, store.TakeAgentGoalParams{AgentID: a.ID, SaidID: &id})
-	must(t, "take", err)
-	must(t, "anew", q.AgentGoalAnew(ctx, store.AgentGoalAnewParams{AgentID: a.ID, DueAt: at(2), Since: at(2)}))
-	g := active(1)
-	var goal struct{ Text, Items string }
-	if err := json.Unmarshal([]byte(*g.Active), &goal); err != nil || goal.Text != `do "it"` || goal.Items != "qits-1 VERIFIED" {
-		t.Fatalf("%s %v", *g.Active, err)
+	r.take(id, 1)
+	r.anew(2)
+	goal := active(1)
+	var text struct{ Text string }
+	if err := json.Unmarshal([]byte(*goal), &text); err != nil || text.Text != `do "it"` {
+		t.Fatalf("%s %v", *goal, err)
 	}
 	for _, c := range []struct {
-		was  string
-		want int64
-	}{{"{\"x\":1}", 0}, {g.Told, 1}, {g.Told, 0}} {
-		n, err := q.EndAgentGoal(ctx, store.EndAgentGoalParams{AgentID: a.ID, Active: g.Active, Was: c.was, Told: "{}", At: at(3)})
-		if err != nil || n != c.want {
+		active *string
+		want   int64
+	}{{ptr("{}"), 0}, {goal, 1}, {goal, 0}} {
+		if n, err := r.q.EndAgentGoal(ctx, store.EndAgentGoalParams{AgentID: r.id, Active: c.active}); err != nil || n != c.want {
 			t.Fatalf("ended %d %v, want %d", n, err, c.want)
 		}
 	}
 	active(0)
-	if due, err := q.ListDueAgentGoals(ctx, at(3)); err != nil || len(due) != 1 || due[0].Sent != nil || !due[0].DueAt.Equal(at(3)) {
-		t.Fatalf("%+v %v", due, err)
+	r.due(-1, -1)
+	r.first(3, true) // at once
+	r.due(3, 3)
+}
+
+// Which waits pause an item is a matter of their event.
+func TestItemsPausedByWaits(t *testing.T) {
+	ctx := context.Background()
+	r, exec := newGoalRow(t)
+	for item, event := range map[string]any{"qits-1": "BranchDeliveryChanged", "qits-2": "EntityTransitioned", "qits-3": nil} {
+		exec("insert into agent_wait (id, agent_id, work_qualified_id, label, event_name, created_at) values ($1, $2, $3, 'x', $4, $5)",
+			uuid.New(), r.id, item, event, time.Now())
+	}
+	got, err := r.q.ListItemsPausedByWaits(ctx, store.ListItemsPausedByWaitsParams{AgentID: r.id})
+	if err != nil || len(got) != 1 || got[0] != "qits-1" {
+		t.Fatalf("%q %v", got, err)
 	}
 }

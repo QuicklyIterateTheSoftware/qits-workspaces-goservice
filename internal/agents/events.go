@@ -239,6 +239,8 @@ type Stopped struct {
 // place of its UUID (Java EventTwins) and in projectSlug (qits-4935).
 type twinned interface {
 	twin(t twinValues)
+	// agent is the id of the agent it is about.
+	agent() string
 }
 
 type twinValues struct {
@@ -283,6 +285,19 @@ func (e *StartRefused) twin(t twinValues) {
 func (e *Started) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 func (e *Stopped) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
 
+func (e *ActivityChanged) agent() string  { return e.AgentID }
+func (e *AttentionChanged) agent() string { return e.AgentID }
+func (e *CleanupDeferred) agent() string  { return e.AgentID }
+func (e *HarnessExited) agent() string    { return e.AgentID }
+func (e *Nudged) agent() string           { return e.AgentID }
+func (e *Obsolete) agent() string         { return e.AgentID }
+func (e *Placed) agent() string           { return e.AgentID }
+func (e *Removed) agent() string          { return e.AgentID }
+func (e *Requeued) agent() string         { return e.AgentID }
+func (e *StartRefused) agent() string     { return e.AgentID }
+func (e *Started) agent() string          { return e.AgentID }
+func (e *Stopped) agent() string          { return e.AgentID }
+
 // announce is publish, whose failure is logged.
 func (s *Service) announce(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) {
 	if err := s.publish(ctx, name, at, repositoryID, workID, payload); err != nil {
@@ -290,9 +305,10 @@ func (s *Service) announce(ctx context.Context, name string, at time.Time, repos
 	}
 }
 
-// publish publishes an event with its twins. A failed lookup costs the
+// publish tells the open pages of the agent and publishes an event with its twins. A failed lookup costs the
 // twin, never the event.
 func (s *Service) publish(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) error {
+	s.Feed.AgentsChanged(payload.agent())
 	payload.twin(twinValues{
 		repoName:        s.twins.lookup(ctx, "repo:"+repositoryID, repositoryID, s.repositoryTwin).value,
 		workQualifiedID: s.twins.lookup(ctx, "work:"+workID, workID, s.workQualifiedID).value,

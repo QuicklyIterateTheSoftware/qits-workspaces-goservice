@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -512,15 +511,6 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 					return changed, err
 				}
 			}
-			if err := s.goalDue(ctx, agent); err != nil { // its event was missed
-				return changed, err
-			}
-		}
-	}
-
-	if slices.ContainsFunc(items, func(w WorkItem) bool { return !isClosedClaimStatus(w.Status) }) {
-		if err := s.goalFirst(ctx, agent); err != nil {
-			return changed, err
 		}
 	}
 
@@ -539,7 +529,7 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 		}
 		changed = true
 	}
-	return changed, nil
+	return changed, s.goalFirst(ctx, agent, items)
 }
 
 // mintStandingToken commissions a project-agent token at qits-idp.

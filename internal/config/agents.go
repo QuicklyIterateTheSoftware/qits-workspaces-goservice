@@ -39,7 +39,6 @@ type Agents struct {
 	AttentionRequestOverdue   time.Duration // QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER, 3h
 	StandingReconcileInterval time.Duration // QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL, 2m
 	Goals                     bool          // QITS_WORKSPACES_AGENT_GOALS, true
-	GoalSettle                time.Duration // QITS_WORKSPACES_AGENT_GOAL_SETTLE, 10s
 	GoalQuiet                 time.Duration // QITS_WORKSPACES_AGENT_GOAL_QUIET, 5m: how long an agent is idle before it gets a goal
 	Workers                   bool          // QITS_WORKSPACES_WORKERS_ENABLED, true: workers can be created (qits-5421)
 }
@@ -54,7 +53,7 @@ func AgentDefaults() Agents {
 		ProvisionAlarmWindow: time.Hour, LaunchWindow: 15 * time.Minute, SettleBeforeTurn: 2 * time.Second, UnheardAfter: 5 * time.Minute, RequestTimeout: 30 * time.Second,
 		ActivityEndedTTL: 30 * time.Minute, ActivitySweepInterval: 60 * time.Second,
 		AttentionIdleAfter: 30 * time.Minute, AttentionBlockedAfter: 30 * time.Minute, AttentionRequestOverdue: 3 * time.Hour,
-		StandingReconcileInterval: 2 * time.Minute, Goals: true, GoalSettle: 10 * time.Second, GoalQuiet: 5 * time.Minute, Workers: true,
+		StandingReconcileInterval: 2 * time.Minute, Goals: true, GoalQuiet: 5 * time.Minute, Workers: true,
 	}
 }
 
@@ -83,7 +82,6 @@ func loadAgents() (Agents, error) {
 		{"QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER", &a.AttentionBlockedAfter},
 		{"QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER", &a.AttentionRequestOverdue},
 		{"QITS_WORKSPACES_STANDING_RECONCILE_INTERVAL", &a.StandingReconcileInterval},
-		{"QITS_WORKSPACES_AGENT_GOAL_SETTLE", &a.GoalSettle},
 		{"QITS_WORKSPACES_AGENT_GOAL_QUIET", &a.GoalQuiet},
 	}
 	for _, d := range durations {

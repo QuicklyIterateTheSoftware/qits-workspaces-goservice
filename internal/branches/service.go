@@ -28,6 +28,7 @@ import (
 	agentmachinery "qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -75,7 +76,9 @@ type Service struct {
 	// whatever its own item is (qits-5577). It asks qits-projects. Set and
 	// followed up as StillWorks is.
 	HoldsOpenItem func(ctx context.Context, a store.AgentWorktree) bool
-	Log           *slog.Logger
+	// Feed, when set, tells the open pages which agents changed (qits-5603).
+	Feed *feed.Feed
+	Log  *slog.Logger
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -635,6 +638,9 @@ func (s *Service) Resolve(ctx context.Context, repoID, branch, target, commit st
 }
 
 func (s *Service) announceObsolete(ctx context.Context, agents []store.AgentWorktree, branch string) {
+	for _, a := range agents {
+		s.Feed.AgentsChanged(a.ID.String())
+	}
 	if s.Bus == nil {
 		return
 	}

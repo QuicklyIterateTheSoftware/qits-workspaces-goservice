@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/branches"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/gitmirror"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -260,8 +261,8 @@ func (f *fixture) postRaw(t *testing.T, path, bearer string, body any) (int, map
 	return res.StatusCode, v
 }
 
-// The merge and the cleanup are a person's APIs: an agent, a desk and a
-// stranger are refused before anything runs.
+// The merge and the cleanup take qits:admin or qits:admin-agent: an agent, a
+// desk and a stranger are refused before anything runs.
 func TestMergeAndCleanupAreAPersonsAPIs(t *testing.T) {
 	f := start(t)
 	for _, role := range []string{api.Agent, api.Desk, api.DeskAdmin, "qits:ci-run"} {
@@ -655,6 +656,8 @@ func (f *fixture) resolve(t *testing.T, bearer, branch string) (int, map[string]
 func TestAReleasedBranchMakesTheAgentOfAClosedItemObsolete(t *testing.T) {
 	f := start(t)
 	id := f.agent(t, "ticket/contract-00000001-9", apigen.AgentStateActive.String(), "VERIFIED")
+	pages, live := feedtest.Listen(t)
+	f.server.Feed = pages
 	code, body := f.resolve(t, f.admin, "ticket/contract-00000001-9")
 	if code != 200 || body["resolved"] != true || len(body["agentIds"].([]any)) != 1 || body["agentIds"].([]any)[0] != id.String() {
 		t.Fatalf("%d %v", code, body)
@@ -667,6 +670,7 @@ func TestAReleasedBranchMakesTheAgentOfAClosedItemObsolete(t *testing.T) {
 		*a.ConsumedVersion != "2026.101.120000" || *a.ConsumedCommit != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("agent %+v", a)
 	}
+	live.Hears(id.String())
 	events := f.bus.Snapshot()
 	if len(events) != 1 || events[0].Name != "AgentObsolete" {
 		t.Fatalf("events %+v", events)
