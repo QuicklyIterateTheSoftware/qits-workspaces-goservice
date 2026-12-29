@@ -1058,6 +1058,7 @@ verb on them is their leader's, but for those in its own workspace, see below.
     comes after it. Its notes are the ones of Claude Code, which Antigravity does not load:
     `/claude-home/.claude/projects/-workspace-base-<slug>/memory`. After a restart of the container it gets `AgyResumeText`, as a worker does.
   - *It does not run*: `startRefusal` says why. A start that has been refused for 3 minutes, or no turn 3 minutes after a start, also logs one ERROR.
+    The desk's names the commands that bring it back to Claude Code. An issue shows only the first 200 characters of the line, and nothing that is in quotation marks.
     Nothing goes back to Claude Code by itself.
   - *Before a rollback* to a version from before qits-5859 the agent has to be on Claude Code: that version gives a resumed Antigravity
     session of a project's agent no turn, so it hears nothing.

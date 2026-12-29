@@ -24,6 +24,12 @@ const (
 	agyTurnWithin = 3 * time.Minute
 	agyNoTurn     = "Antigravity was given its first turn and has not begun it. Its sign-in may have failed, or its terminal " +
 		"asks something: look at the terminal."
+
+	// What agyAlarm logs becomes the text of an issue, and nothing else of the line does. qits-observability keeps its
+	// first 200 characters, and puts <s> in place of what stands in quotation marks and <n> in place of a number.
+	agyAlarmText     = "an agent of a project does not run on Antigravity: solve the reason, or start it on Claude Code"
+	agyDeskAlarmText = "the desk does not run on Antigravity. Way back: `qits projects desk harness CLAUDE`, then " +
+		"`qits projects desk conversation new --force`; or on /desk choose Claude Code and press New desk now"
 )
 
 // agyWithoutPerson: an Antigravity agent whose terminal nobody watches. A project's agents are among them, such as the
@@ -83,7 +89,11 @@ func (s *Service) agyAlarm(a store.AgentWorktree, why string) {
 	s.agyAlarms[a.ID] = said
 	s.mu.Unlock()
 	if before != said {
-		s.log().Error("an agent of a project does not run on Antigravity: solve the reason, or start it on Claude Code", "agent", a.ID,
+		text := agyAlarmText
+		if deref(a.AgentName) == "desk" {
+			text = agyDeskAlarmText
+		}
+		s.log().Error(text, "agent", a.ID,
 			"name", deref(a.AgentName), "project", deref(a.ProjectSlug), "workspace", *a.WorkspaceID, "command", deref(a.CommandID), "reason", why)
 	}
 }
