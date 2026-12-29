@@ -180,7 +180,7 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 			return err
 		}
 		row, found, err := lockAgent(ctx, q, g.AgentID)
-		if err != nil || !found || !getsGoals(row) || !s.takesGoal(row) {
+		if err != nil || !found || !getsGoals(row) || !s.takesGoal(row) || claimedForRemoval(row) {
 			return err
 		}
 		if note != "" { // a message of its own: the goal comes once the agent is idle again

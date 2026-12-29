@@ -924,7 +924,9 @@ verb on them is their leader's, but for those in its own workspace, see below.
   answer, a question of it was open, its background work did not end, or no end of its turn was reported. In doubt it stays. Then the request is over. One that is stopped or waits for a usage limit is refused (409
   `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off; one of an admin agent does not. So does a
   start, and a work item that it gets meanwhile. The instance that removes the agent claims it on the row first (`removal_claimed_at`): from then on
-  all of these are refused (409 `AGENT_REMOVED`), and one that came before ends the removal, also with two instances. Whether its turn ended is told by when
+  all of these are refused (409 `AGENT_REMOVED`), and one that came before ends the removal, also with two instances.
+  A claim is given back only when the daemon refuses. Without its answer, or after a crash, the checkout may be gone: the daemon is asked again,
+  one that knows no such agent has removed it, and after 10 minutes the agent stays because it is not known. Whether its turn ended is told by when
   this service received the frames, not by the clock of the agent's machine. What the leader types
   into the agent's terminal is not known here from what the platform or a background task prompts, so the CLI calls it off then.
 - **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says

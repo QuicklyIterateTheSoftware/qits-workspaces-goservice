@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -593,4 +594,172 @@ func TestWhatAnAgentIsToldBeforeItsRemoval(t *testing.T) {
 	if n := len(r.adhocOf(r.a.AgentID).Removal.KeptBecause); n > 800 {
 		t.Errorf("a reason of %d characters", n)
 	}
+}
+
+// loses has the daemon delete the agent without an answer that comes, which later calls find gone; meanwhile runs
+// before the call fails. then answers the later deletions, nil for as the daemon does.
+func (r *resolving) loses(meanwhile func(), then func() (*daemonhostAnswer, error)) {
+	var lost atomic.Bool
+	gone := answer(404, `{"message":"No such agent","code":"NO_SUCH_AGENT"}`)
+	r.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		check := strings.HasSuffix(c.path, "/cleanup-check")
+		switch {
+		case c.method == http.MethodDelete && lost.CompareAndSwap(false, true):
+			if meanwhile != nil {
+				meanwhile()
+			}
+			return nil, context.DeadlineExceeded
+		case c.method == http.MethodDelete && then != nil:
+			return then()
+		case (check || c.method == http.MethodDelete || c.method == http.MethodGet) && lost.Load():
+			return gone, nil
+		case check:
+			return answer(200, resolvedCheck), nil
+		case c.body["messageId"] != nil:
+			return answer(200, `{"state":"TAKEN"}`), nil
+		case c.method == http.MethodGet:
+			return answer(200, `{"harnessRunning":true}`), nil
+		}
+		return nil, nil
+	})
+}
+
+// exits is the frame of the end of its harness, which comes with its removal.
+func (r *resolving) exits() {
+	row := r.row(r.a.AgentID)
+	r.svc.Listener().DaemonFrame(r.a.Workspace.ID, daemonproto.AgentHarnessExit{AgentID: &r.a.AgentID, CommandID: row.CommandID, StoppedBy: ptr("SELF"), ExitCode: ptr(0)})
+	for range 200 {
+		if r.row(r.a.AgentID).RunState == apigen.AgentRunStateStopped.String() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.t.Error("the end of its harness is not known")
+}
+
+func (r *resolving) done() {
+	r.ask()
+	r.pass()
+	r.works()
+	r.check.Store(runsCheck)
+	r.ends()
+}
+
+func (r *resolving) keeps() error {
+	_, err := r.svc.KeepAdhoc(context.Background(), agents.AdhocPerson(alice), r.a.AgentID)
+	return err
+}
+
+// The daemon removes the agent, and its answer is lost.
+func TestARemovalWithoutAnAnswerIsNotTakenBack(t *testing.T) {
+	for name, order := range map[string]struct{ before, after bool }{"the harness ended before": {before: true}, "the harness ends after": {after: true}, "no end is told": {}} {
+		t.Run(name, func(t *testing.T) {
+			r := newResolving(t)
+			r.done()
+			r.loses(func() {
+				if order.before {
+					r.exits()
+				}
+			}, nil)
+			r.pass()
+			if order.after {
+				r.exits()
+			}
+			starts := len(r.daemon.starts())
+			for range 3 {
+				r.pass()
+			}
+			r.setWorkspace(r.a.Workspace.ID, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })
+			next := r.otherInstance() // which has started no agent yet
+			next.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: r.a.Workspace.ID})
+			next.Reconcile(context.Background())
+			next.Reconcile(context.Background())
+			if row := r.row(r.a.AgentID); r.gone() || row.RemovalKeptBecause != nil {
+				t.Fatalf("its end is not known: %+v", row)
+			}
+			if r := refusal(t, r.keeps(), http.StatusConflict); r.Code != agents.CodeRemoved {
+				t.Fatalf("%+v", r)
+			}
+			if n := len(r.daemon.starts()); n != starts {
+				t.Fatal("its checkout is made anew")
+			}
+			r.later(time.Minute)
+			if r.pass(); !r.gone() {
+				t.Fatalf("not removed: %+v", r.adhocOf(r.a.AgentID))
+			}
+		})
+	}
+	t.Run("asked for with nothing left", func(t *testing.T) {
+		r := newResolving(t)
+		r.loses(nil, nil)
+		if out := r.ask(); out.Agent == nil || out.Agent.Removal == nil || r.row(r.a.AgentID).PendingText != nil {
+			t.Fatalf("%+v", out)
+		}
+		r.later(time.Minute)
+		if r.pass(); !r.gone() || len(r.daemon.turns()) != 0 {
+			t.Fatalf("not removed: %+v", r.adhocOf(r.a.AgentID))
+		}
+	})
+	t.Run("no answer ever", func(t *testing.T) {
+		r := newResolving(t)
+		r.done()
+		r.loses(nil, func() (*daemonhostAnswer, error) { return nil, context.DeadlineExceeded })
+		r.pass()
+		for _, minutes := range []time.Duration{1, 5, 10} {
+			r.later(minutes * time.Minute)
+			r.pass()
+			r.goesOn("no answer yet")
+		}
+		r.later(12 * time.Minute)
+		r.pass()
+		r.stays("it is not known whether it is gone")
+		if err := r.keeps(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("it was refused in the end", func(t *testing.T) {
+		r := newResolving(t)
+		r.done()
+		r.loses(nil, func() (*daemonhostAnswer, error) { return answer(409, runsCheck), nil })
+		r.pass()
+		r.later(time.Minute)
+		r.pass()
+		if err := r.keeps(); err != nil || r.gone() {
+			t.Fatal(err)
+		}
+	})
+}
+
+// The instance that removed the agent died between the deletion and its mark.
+func TestAnInstanceThatDiedAfterTheDeletionLeavesNoStoppedAgent(t *testing.T) {
+	r := newResolving(t)
+	r.done()
+	if _, err := r.db.Exec(context.Background(), "update agent_worktree set removal_claimed_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	r.exits()
+	r.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		return answer(404, `{"message":"No such agent","code":"NO_SUCH_AGENT"}`), nil
+	})
+	r.pass()
+	r.goesOn("another instance may be at it")
+	r.later(4 * time.Minute)
+	if r.pass(); !r.gone() {
+		t.Fatalf("not removed: %+v", r.adhocOf(r.a.AgentID))
+	}
+}
+
+func TestBackgroundWorkThatDoesNotEndIsNamed(t *testing.T) {
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.works()
+	f := r.said(time.Now(), "IDLE", "Stop", false)
+	f.BackgroundWork = ptr(true)
+	r.sent(r.a.Workspace.ID, f)
+	r.pass()
+	r.goesOn("it may end")
+	r.later(11 * time.Minute)
+	r.pass()
+	r.stays("still runs in the background")
 }

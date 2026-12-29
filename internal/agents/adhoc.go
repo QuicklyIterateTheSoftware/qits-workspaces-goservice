@@ -662,7 +662,7 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 	if err := notItself(caller, a, "start"); err != nil {
 		return AdhocAgent{}, err
 	}
-	if s.beingRemoved(a) {
+	if claimedForRemoval(a) {
 		return AdhocAgent{}, conflict(CodeRemoved, beingRemovedText)
 	}
 	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
@@ -684,7 +684,7 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 		if err != nil {
 			return err
 		}
-		if s.beingRemoved(row) {
+		if claimedForRemoval(row) {
 			return conflict(CodeRemoved, beingRemovedText)
 		}
 		s.stopRemoving(&row, true) // who starts it wants it; why it stayed is of its last run
