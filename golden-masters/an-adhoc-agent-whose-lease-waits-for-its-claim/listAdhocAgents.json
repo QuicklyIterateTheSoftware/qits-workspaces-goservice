@@ -40,6 +40,7 @@
       "projectSlug": "contract-qits",
       "adhoc": true,
       "leader": "contract-caller",
+      "startedBy": "contract-caller",
       "commandId": null,
       "workItems": [],
       "workspace": {

@@ -887,15 +887,14 @@ worker by force.
 A person runs a workspace container on their own machine and leads its agents from a terminal, with
 the `qits` CLI. `/workspaces/api/adhoc/agents` creates, lists, starts, stops and removes these agents
 (`docs/openapi.yml`). Only a person's own CLI sign-in may call it (`credential_type` `cli`, not
-delegated, not an agent's, not `qits:system`), and only for the agents they lead: the leader is the
+delegated, not an agent's, not `qits:system`) or an admin agent, and only for the agents they lead: the leader is the
 token's subject. Stop and remove also take the leader's own browser session (qits-5586): the landing app
 offers them. Everyone else sees such an agent in the usual lists (`adhoc`, `leader`, `host`), and
 the other verbs refuse it (409 `ADHOC_AGENT`, `ADHOC_WORKSPACE`). A renewal
 of its token stops the agent; its next start has the new one. Only the leader and `qits:system` may
 prompt it or, beside the agent itself, change its waits (403 `ADHOC_NOT_LEADER`, `internal/leader`): what it is told, it does on the leader's machine.
 An admin agent has here what another person with `qits:admin` has (qits-5558): it sees these agents, and every
-verb on them is their leader's. It leads none of its own: a lease is claimed by a CLI signed in as a person, on
-a machine with Docker, and an agent has neither.
+verb on them is their leader's, but for those in its own workspace, see below.
 
 - **The first turn** of a new agent has it read `qits help guide`. `QITS_GUIDE_VARIANT=adhoc` in its
   environment picks the guide that sends it to no work by itself. It works on what it is asked to, on
@@ -924,11 +923,20 @@ a machine with Docker, and an agent has neither.
 - **Secrets**: the container gets its workspace's own `QITS_WORKSPACE_DAEMON_API_TOKEN`
   (`workspace.daemon_api_token`), never the service's, and no MCP server credential.
 - **An admin agent** (qits-5065, `"admin": true` at the create) has a token of kind `workspace-admin`,
-  so it also holds `qits:admin-agent`. Only a person with `qits:admin` may ask, and
+  so it also holds `qits:admin-agent`. Only a person with `qits:admin`, or an admin agent, may ask, and
   its leader needs the role again at each start, replace and prompt (403 `ADHOC_ADMIN_ONLY`). `agent_worktree.admin_agent` is set at the insert and never again, and every
   token of the agent follows it. It shares a workspace with normal agents (qits-5390), and agents of one
   workspace can read each other's token: whoever runs beside an admin agent can use its role.
   `workspace.admin_agents` only says that the first agent was an admin agent. It has nothing to do with Docker, which only the CLI gives and knows of.
+- **An admin agent uses ad-hoc agents too** (qits-5614): it creates, lists, reads, starts, stops, removes and prompts
+  those in the workspace it runs in itself, admin agents included. Its token has the
+  kind and the role of one, and the token's subject finds the agent (`Service.AdhocAdminAgent`), never the claim
+  `agent_id`. It acts for the person who leads the workspace. It asks for no lease:
+  the harness starts in the container that runs (409 `ADHOC_WORKSPACE_STOPPED` when none does). Another workspace is
+  refused (403 `ADHOC_OTHER_WORKSPACE`), the same person's too, and so is itself (409 `ADHOC_ITSELF`), so it never removes
+  a workspace. It adds no agent to 10 live ones (409 `ADHOC_WORKSPACE_FULL`). `replace` and the lease calls stay a person's.
+- **Who started it** (`agent_worktree.started_by`, `startedBy` in the API) is `agent:<id>` or the person's subject,
+  written with the insert. It is a record, and nothing is decided by it.
 - **Its leader** (qits-5568) is named to qits-idp in each commission of its token (`userId`), when
   `workspace.leader` is a user id; any other value is left out, and the token names nobody. A leader who was
   deleted gets no agent and no token (409 `ADHOC_LEADER_GONE`). The listener

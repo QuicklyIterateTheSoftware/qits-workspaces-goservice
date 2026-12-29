@@ -226,6 +226,10 @@ components:
         host:
           type: string
           description: "The leading person's machine, once it claimed the lease. Ad-hoc agents only."
+        startedBy:
+          type: string
+          description: "Who started this ad-hoc agent, as a record only: `agent:<id>` for an admin agent, else the
+            person's qits-idp subject. Left out for any other agent, and for one from before this was written down."
         agentConfigurationError:
           type: string
           description: "Why its workspace runs without the agent configuration: the agent has none of its
@@ -473,7 +477,7 @@ components:
         admin:
           type: boolean
           default: false
-          description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin may ask. It may share a workspace with other agents, and agents of one workspace can read each other's token."
+          description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin or an admin agent may ask. It may share a workspace with other agents, and agents of one workspace can read each other's token."
         projectId:
           type: string
           pattern: \S
@@ -485,7 +489,7 @@ components:
           description: "The agent's name, unique in the project. Left out: one is made up."
         workspaceId:
           type: string
-          description: "Your ad-hoc workspace to put the agent in, by its id or label (ws-18). Left out: a new one."
+          description: "Your ad-hoc workspace to put the agent in, by its id or label (ws-18). Left out: a new one, or for an admin agent the one it runs in, the only one it may name."
         workId:
           type: string
           description: "The work item the agent starts on, by its id or qualified id. It is not assigned to the agent."
@@ -2816,7 +2820,7 @@ paths:
   /workspaces/api/adhoc/agents:
     get:
       summary: List your ad-hoc agents
-      description: "The live agents the caller leads, newest first, each with its workspace, session and open work items. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "The live agents the caller leads, newest first, each with its workspace, session and open work items. Only a person signed in with the qits CLI, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: listAdhocAgents
       responses:
         "200":
@@ -2826,7 +2830,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AdhocAgentList"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace."
           content:
             application/json:
               schema:
@@ -2843,7 +2847,7 @@ paths:
         - qits:desk
     post:
       summary: Create an ad-hoc agent
-      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. Its work item may be of any project; the agent works in the project it is created in. While runtimeStatus is QUEUED the caller claims leaseId (POST /workspaces/api/adhoc/leases/{leaseId}/claim) and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Creates an agent in a new workspace, or in one of the caller's, and makes sure the workspace has a lease. Its work item may be of any project; the agent works in the project it is created in. While runtimeStatus is QUEUED the caller claims leaseId (POST /workspaces/api/adhoc/leases/{leaseId}/claim) and starts the container; the agent's harness starts once the daemon is connected. Only a person signed in with the qits CLI, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: createAdhocAgent
       requestBody:
         content:
@@ -2871,7 +2875,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token; none is created."
+          description: "ADHOC_NAME_TAKEN: the name is used, or too close to another agent's. ADHOC_WORKSPACE_OF_OTHER_PROJECT. ADHOC_WORKSPACE_FULL: an admin agent asks, and its workspace has 10 agents. ADHOC_WORKSPACE_STOPPED: an admin agent asks, and its workspace is not up. ADHOC_STILL_STOPPING. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token; none is created."
           content:
             application/json:
               schema:
@@ -2889,7 +2893,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: admin without qits:admin."
+          description: "ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: a person without qits:admin asks for an admin agent."
           content:
             application/json:
               schema:
@@ -2913,7 +2917,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}:
     get:
       summary: Read one of your ad-hoc agents
-      description: "One agent the caller leads. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "One agent the caller leads. Only a person signed in with the qits CLI, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: getAdhocAgent
       parameters:
       - name: id
@@ -2936,7 +2940,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace."
           content:
             application/json:
               schema:
@@ -2959,7 +2963,7 @@ paths:
         - qits:desk
     delete:
       summary: Remove an ad-hoc agent
-      description: "Removes the agent and its worktree; the workspace goes with its last agent. Without force it is refused while work would be lost, or while that cannot be checked. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
+      description: "Removes the agent and its worktree; the workspace goes with its last agent. Without force it is refused while work would be lost, or while that cannot be checked. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: removeAdhocAgent
       parameters:
       - name: id
@@ -2987,13 +2991,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "The worktree holds work that is not pushed, or the agent is busy, or its daemon cannot be asked. Send force=true to remove it anyway."
+          description: "The worktree holds work that is not pushed, or the agent is busy, or its daemon cannot be asked. Send force=true to remove it anyway. ADHOC_ITSELF: an admin agent asks to remove itself; force does not help."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: neither a person's own sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace."
           content:
             application/json:
               schema:
@@ -3017,7 +3021,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}/start:
     post:
       summary: Start an ad-hoc agent again
-      description: "Brings a stopped agent back on its session, and makes sure its workspace has a lease to claim. An agent that runs is left alone. Only a person signed in with the qits CLI, and only for the agents they lead."
+      description: "Brings a stopped agent back on its session, and makes sure its workspace has a lease to claim. An agent that runs is left alone. Only a person signed in with the qits CLI, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: startAdhocAgent
       parameters:
       - name: id
@@ -3040,7 +3044,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: "ADHOC_STILL_STOPPING: the workspace's last container is still stopping; ask again in a moment. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token and does not start."
+          description: "ADHOC_STILL_STOPPING: the workspace's last container is still stopping; ask again in a moment. ADHOC_LEADER_GONE: the caller was deleted at qits-idp, so the agent gets no token and does not start. ADHOC_ITSELF: an admin agent asks to start itself. ADHOC_WORKSPACE_STOPPED: an admin agent asks, and its workspace is not up."
           content:
             application/json:
               schema:
@@ -3058,7 +3062,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own CLI sign-in. ADHOC_NOT_LEADER: another person leads it. ADHOC_ADMIN_ONLY: an admin agent, and its leader no longer has qits:admin."
+          description: "ADHOC_PERSON_ONLY: neither a person's own CLI sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: an admin agent, and its leader no longer has qits:admin."
           content:
             application/json:
               schema:
@@ -3076,7 +3080,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}/stop:
     post:
       summary: Stop an ad-hoc agent
-      description: "Stops the agent's harness; its worktree and session stay. The workspace's lease ends with its last running agent. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead."
+      description: "Stops the agent's harness; its worktree and session stay. The workspace's lease ends with its last running agent. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: stopAdhocAgent
       parameters:
       - name: id
@@ -3104,7 +3108,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: not a person's own sign-in. ADHOC_NOT_LEADER: another person leads it."
+          description: "ADHOC_PERSON_ONLY: neither a person's own sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace."
           content:
             application/json:
               schema:
@@ -3112,7 +3116,7 @@ paths:
         "401":
           description: Not Authorized
         "409":
-          description: "ADHOC_OTHER_RUN: the run that command names is over, and the agent was started again; nothing is stopped. Else it cannot be done now, or the name names several."
+          description: "ADHOC_OTHER_RUN: the run that command names is over, and the agent was started again; nothing is stopped. ADHOC_ITSELF: an admin agent asks to stop itself. Else it cannot be done now, or the name names several."
           content:
             application/json:
               schema:
@@ -4027,7 +4031,7 @@ paths:
           columns: [agentId, entityId, name, displayName, sessionName, entityTitle, entityStatus, state, runState, phase, phaseDetail,
             startRefusal, agentConfigurationError, workspaceRowId, slot, repositoryName, wrapperBranch, harness,
             sessionId, activity, waitingOn, messageHeldReason, goalDueSince, tokenRenewal.requestedAt, tokenRenewal.waitsFor,
-            tokenRenewal.error, attention.reason, createdAt, lastActivityAt]
+            tokenRenewal.error, attention.reason, startedBy, createdAt, lastActivityAt]
       parameters:
       - name: id
         description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
@@ -4311,7 +4315,7 @@ paths:
         - It needs qits:admin, qits:admin-agent, qits:desk-admin or qits:desk (a desk, within its own
           project; the platform's delivery desk in every one), or qits:system. qits:agent alone is refused (HTTP 403) by design.
         - A removed agent is HTTP 409 AGENT_REMOVED.
-        - "An ad-hoc agent hears only its leader and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER. The leader of an admin agent needs qits:admin, else HTTP 403 ADHOC_ADMIN_ONLY."
+        - "An ad-hoc agent hears only its leader, an admin agent of its own workspace, and the platform: anyone else is HTTP 403 ADHOC_NOT_LEADER. The leader of an admin agent needs qits:admin, else HTTP 403 ADHOC_ADMIN_ONLY."
         examples:
         - qits agents prompt 00000000-0000-4000-8000-0000000000a1 'Check the rounding first.'
         - qits agents prompt qits-123 'Start on the second half.' --compact-first

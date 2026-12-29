@@ -96,7 +96,7 @@ func TestAnAdhocWorkspaceSaysWhetherItsDaemonIsOutdated(t *testing.T) {
 	}
 	// The list says it too.
 	e.hello(a.Workspace.ID, olderDaemon)
-	list, err := e.svc.AdhocAgents(context.Background(), alice)
+	list, err := e.svc.AdhocAgents(context.Background(), agents.AdhocPerson(alice))
 	if err != nil || len(list) != 1 || !list[0].Workspace.DaemonOutdated {
 		t.Fatalf("list %+v %v", list, err)
 	}
@@ -107,16 +107,16 @@ func TestAReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 	ctx := context.Background()
 	a := e.runningOn(currentImage, "fox")
 	e.says(a, apigen.AgentActivityStateIdle.String())
-	_, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
+	_, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocDaemonCurrent {
 		t.Fatalf("%+v", r)
 	}
 	// Only the leader replaces it.
-	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, bob, a.AgentID, false, "bob")), 403); r.Code != agents.CodeAdhocNotLeader {
+	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(bob), a.AgentID, false, "bob")), 403); r.Code != agents.CodeAdhocNotLeader {
 		t.Fatalf("bob: %+v", r)
 	}
 	e.gone(a.Workspace.ID)
-	_, err = e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
+	_, err = e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocDaemonCurrent {
 		t.Fatalf("not connected: %+v", r)
 	}
@@ -131,7 +131,7 @@ func TestAnAgentThatRestsForLongerIsReplaced(t *testing.T) {
 	a := e.runningOn(olderDaemon, "fox")
 	e.says(a, apigen.AgentActivityStateIdle.String())
 	e.notice(*a.WorkspaceRowID, uuid.MustParse(a.AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), nil)
-	if _, err := e.svc.ReplaceAdhoc(context.Background(), alice, "fox", false, "alice"); err != nil {
+	if _, err := e.svc.ReplaceAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.life.adhocStops) != 1 {
@@ -162,7 +162,7 @@ func TestNoContainerIsReplacedInTheMiddleOfATurn(t *testing.T) {
 			e.pass()
 			other = e.adhocOf(other.AgentID)
 			c(e, other)
-			_, err := e.svc.ReplaceAdhoc(context.Background(), alice, "fox", false, "alice")
+			_, err := e.svc.ReplaceAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", false, "alice")
 			if r := refusal(t, err, 409); r.Code != agents.CodeAdhocAgentBusy || !strings.Contains(r.Message, "owl") {
 				t.Fatalf("%+v", r)
 			}
@@ -186,14 +186,14 @@ func TestAReplaceStartsEveryRunningAgentAgainOnTheNewDaemon(t *testing.T) {
 	for _, a := range []agents.AdhocAgent{fox, owl, crane} {
 		e.says(e.adhocOf(a.AgentID), apigen.AgentActivityStateIdle.String())
 	}
-	if _, err := e.svc.StopAdhoc(ctx, alice, "crane", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "crane", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	row := fox.Workspace.ID
 	oldLease := *fox.Workspace.LeaseID
 	starts := len(e.daemon.starts())
 
-	got, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
+	got, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	e.life.mu.Lock()
 	e.life.startErr = stopping
 	e.life.mu.Unlock()
-	_, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
+	_, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if r := refusal(t, err, 409); r.Code != lifecycle.CodeStillStopping {
 		t.Fatalf("%+v", r)
 	}
@@ -267,7 +267,7 @@ func TestAReplaceThatFindsTheOldContainerStoppingGoesOnWhenAskedAgain(t *testing
 	e.life.startErr = nil
 	e.life.mu.Unlock()
 	// No daemon is connected now, and the replace goes on all the same.
-	got, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")
+	got, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")
 	if err != nil || got.Workspace.LeaseID == nil || got.Workspace.RuntimeStatus.String() != apigen.WorkspaceRuntimeStatusQueued.String() {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -291,7 +291,7 @@ func TestAHeldNoticeReachesTheNewDaemon(t *testing.T) {
 	e.says(fox, apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	e.setAgent(fox.AgentID, func(r *store.AgentWorktree) { r.PendingText = ptr("the build is green") })
-	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
+	if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.gone(row)
@@ -333,7 +333,7 @@ func TestTheOldDaemonBackForAMomentStartsNothingAfterAReplace(t *testing.T) {
 	e.says(e.adhocOf(fox.AgentID), apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	starts := len(e.daemon.starts())
-	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
+	if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.gone(row)
@@ -364,7 +364,7 @@ func TestTheNewDaemonStartsThemThoughTheImageMovedOnMeanwhile(t *testing.T) {
 	e.says(fox, apigen.AgentActivityStateIdle.String())
 	row := fox.Workspace.ID
 	starts := len(e.daemon.starts())
-	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); err != nil {
+	if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.gone(row)
@@ -392,7 +392,7 @@ func TestAReplaceWhoseStopFailsLeavesTheAgentsRunning(t *testing.T) {
 	e.life.mu.Lock()
 	e.life.stopErr = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "qits-system did not answer"}
 	e.life.mu.Unlock()
-	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice"); refusal(t, err, http.StatusServiceUnavailable).Message == "" {
+	if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice"); refusal(t, err, http.StatusServiceUnavailable).Message == "" {
 		t.Fatal("no refusal")
 	}
 	e.pass()
@@ -458,7 +458,7 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 	e.says(named["owl"], apigen.AgentActivityStateBusy.String())
 	e.notice(row, uuid.MustParse(named["crane"].AgentID), apigen.AgentActivityStateWaiting.String(), ptr("Notification"), ptr(true))
 	e.says(named["heron"], apigen.AgentActivityStateBusy.String())
-	if _, err := e.svc.StopAdhoc(ctx, alice, "heron", "", "alice"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "heron", "", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	// The mole rests, but its own background work runs.
@@ -466,14 +466,14 @@ func TestAForcedReplaceTellsOnlyTheAgentWhoseTurnItCutOff(t *testing.T) {
 	e.sent(row, daemonproto.AgentActivity{AgentID: &mole.AgentID, CommandID: e.row(mole.AgentID).CommandID, State: &state,
 		At: time.Now().UnixMilli(), BackgroundWork: ptr(true)})
 
-	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, bob, fox.AgentID, true, "bob")), 403); r.Code != agents.CodeAdhocNotLeader {
+	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(bob), fox.AgentID, true, "bob")), 403); r.Code != agents.CodeAdhocNotLeader {
 		t.Fatalf("bob: %+v", r)
 	}
-	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, alice, "fox", false, "alice")), 409); r.Code != agents.CodeAdhocAgentBusy {
+	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", false, "alice")), 409); r.Code != agents.CodeAdhocAgentBusy {
 		t.Fatalf("without force: %+v", r)
 	}
 	starts, turns := len(e.daemon.starts()), len(e.daemon.turns())
-	if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", true, "alice"); err != nil {
+	if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", true, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	e.pass()
@@ -504,7 +504,7 @@ func TestAForcedReplaceOfACurrentDaemonIsRefused(t *testing.T) {
 	e := newReplaceEnv(t)
 	a := e.runningOn(currentImage, "fox")
 	e.says(a, apigen.AgentActivityStateBusy.String())
-	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(context.Background(), alice, "fox", true, "alice")), 409); r.Code != agents.CodeAdhocDaemonCurrent {
+	if r := refusal(t, errOf(e.svc.ReplaceAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", true, "alice")), 409); r.Code != agents.CodeAdhocDaemonCurrent {
 		t.Fatalf("%+v", r)
 	}
 	if len(e.life.adhocStops) != 0 {
@@ -534,7 +534,7 @@ func TestAForcedReplaceLosesNoMessageAndSaysItsOwnOnce(t *testing.T) {
 			e.life.startErr = &lifecycle.Refusal{Status: http.StatusConflict, Code: lifecycle.CodeStillStopping, Message: "still stopping"}
 			e.life.mu.Unlock()
 			for range 3 {
-				if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, alice, "fox", true, "alice")), 409); r.Code != lifecycle.CodeStillStopping {
+				if r := refusal(t, errOf(e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", true, "alice")), 409); r.Code != lifecycle.CodeStillStopping {
 					t.Fatalf("%+v", r)
 				}
 				e.pass()
@@ -543,7 +543,7 @@ func TestAForcedReplaceLosesNoMessageAndSaysItsOwnOnce(t *testing.T) {
 			e.life.mu.Lock()
 			e.life.startErr = nil
 			e.life.mu.Unlock()
-			if _, err := e.svc.ReplaceAdhoc(ctx, alice, "fox", true, "alice"); err != nil {
+			if _, err := e.svc.ReplaceAdhoc(ctx, agents.AdhocPerson(alice), "fox", true, "alice"); err != nil {
 				t.Fatal(err)
 			}
 			e.newContainer(row)
@@ -568,7 +568,7 @@ func TestAForcedReplaceWhoseStopFailsTellsNobody(t *testing.T) {
 	e.life.mu.Lock()
 	e.life.stopErr = &lifecycle.Refusal{Status: http.StatusServiceUnavailable, Message: "qits-system did not answer"}
 	e.life.mu.Unlock()
-	refusal(t, errOf(e.svc.ReplaceAdhoc(context.Background(), alice, "fox", true, "alice")), http.StatusServiceUnavailable)
+	refusal(t, errOf(e.svc.ReplaceAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", true, "alice")), http.StatusServiceUnavailable)
 	e.pass()
 	if r := e.row(fox.AgentID); r.PendingText != nil || r.StartedAt == nil {
 		t.Fatalf("%+v", r)

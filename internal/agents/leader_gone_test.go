@@ -25,7 +25,7 @@ const (
 )
 
 func ledBy(person string) func(*agents.AdhocRequest) {
-	return func(r *agents.AdhocRequest) { r.Leader = person }
+	return func(r *agents.AdhocRequest) { r.Caller = agents.AdhocPerson(person) }
 }
 
 // newLeaderEnv is newAdhocEnv that keeps the log.
@@ -67,7 +67,7 @@ func TestADeletedUsersAgentsEnd(t *testing.T) {
 	running := e.runningAdhoc("fox", ledBy(carol), asAdmin)
 	beside := e.runningAdhoc("owl", ledBy(carol), inWorkspace(running.Workspace.WorkspaceID))
 	stopped := e.runningAdhoc("newt", ledBy(carol))
-	if _, err := e.svc.StopAdhoc(t.Context(), carol, "newt", "", "carol"); err != nil {
+	if _, err := e.svc.StopAdhoc(t.Context(), agents.AdhocPerson(carol), "newt", "", "carol"); err != nil {
 		t.Fatal(err)
 	}
 	others := []string{work, e.runningAdhoc("crane", ledBy(dave)).AgentID, e.runningAdhoc("seal").AgentID}
@@ -215,7 +215,7 @@ func TestAnAdhocAgentsTokenNamesItsLeader(t *testing.T) {
 			}
 			asked("the renewal")
 			e.loseToken(a.AgentID)
-			if _, err := e.svc.StartAdhoc(ctx, leader, "fox", "alice"); err != nil || e.row(a.AgentID).CommissionedToken == nil {
+			if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(leader), "fox", "alice"); err != nil || e.row(a.AgentID).CommissionedToken == nil {
 				t.Fatal("no token at the start", err)
 			}
 			asked("the start")
@@ -269,12 +269,12 @@ func TestNoTokenForAnAgentWhoseLeaderIsGone(t *testing.T) {
 		t.Errorf("%d workspaces, want fox's and seal's: %v", len(slots), err)
 	}
 
-	if _, err := e.svc.StopAdhoc(ctx, carol, "fox", "", "carol"); err != nil {
+	if _, err := e.svc.StopAdhoc(ctx, agents.AdhocPerson(carol), "fox", "", "carol"); err != nil {
 		t.Fatal(err)
 	}
 	e.loseToken(a.AgentID)
 	starts := len(e.life.adhocStarts)
-	refused("the start", errOf(e.svc.StartAdhoc(ctx, carol, "fox", "carol")))
+	refused("the start", errOf(e.svc.StartAdhoc(ctx, agents.AdhocPerson(carol), "fox", "carol")))
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
 	if got := e.row(a.AgentID); got.CommissionedToken != nil || got.RunState != apigen.AgentRunStateStopped.String() || len(e.life.adhocStarts) != starts {
