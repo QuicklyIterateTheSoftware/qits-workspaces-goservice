@@ -441,7 +441,11 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 			// It works on the message, also when no frame says so, so its next Stop is news again.
 			a.WaitingSince, works = nil, true
 		}
+		ended := taken && s.readsIdle(a) && a.LastActivityAt != nil && a.LastActivityAt.After(at)
 		heard(&a, at)
+		if err := s.noteRemovalHeard(ctx, q, &a, ended); err != nil {
+			return err
+		}
 		if goal, err = goalTaken(ctx, q, agentID, id); err != nil {
 			return err
 		}

@@ -2,10 +2,12 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -15,7 +17,7 @@ import (
 
 // The removal of an ad-hoc agent that resolves its leftover work first (qits-5852): the cleanup of the agents that
 // hold an item (cleanup.go), but asked for by the leader, so there is no wait for idleness and one prompt only. It
-// is on the agent's row (V0055) and goes on in the scheduler's passes, whoever's terminal is closed.
+// is on the agent's row (V0056) and goes on in the scheduler's passes, whoever's terminal is closed.
 
 // CodeAdhocCannotResolve: the agent has leftover work, and cannot be told to resolve it.
 const CodeAdhocCannotResolve = "ADHOC_CANNOT_RESOLVE"
@@ -24,15 +26,32 @@ const CodeAdhocCannotResolve = "ADHOC_CANNOT_RESOLVE"
 // background after the agent's turn.
 const removalPatience = 10 * time.Minute
 
+// removalClaimed is how long an instance of this service that removes an agent may take. Later another one looks what
+// became of it.
+const removalClaimed = 3 * time.Minute
+
+// beingRemovedText answers who wants something of an agent that is removed right now.
+const beingRemovedText = "The agent is being removed: nothing of it was left, and its checkout goes now."
+
+// errBeingRemoved: a notice waits until the agent is removed, or stays after all.
+var errBeingRemoved = errors.New("the agent is being removed")
+
+// mostFound bounds the list of what is left in the prompt, and mostKept that in the reason of an agent that stayed.
+const (
+	mostFound, mostKept         = 20, 4
+	foundLength, keptLength int = 4000, 600
+)
+
 // adhocRemovalPrompt tells the agent what the check found. branch is its own.
 func adhocRemovalPrompt(branch, found string) string {
 	return "Your person asked to remove you, with your checkout and your conversation, but the check before the removal found " +
-		"what would be lost: " + found + ". Resolve that now, and start nothing new. Look at each thing first. What is " +
-		"wanted, commit and push to a branch of its own scope: that of its work item, or " + branch + "-<topic>. What you " +
-		"made and nobody needs, discard. Delete nothing that you did not make without looking at what it is; when in doubt, " +
-		"push it. End what you still run in the background. Say in short what you did with each, then end your turn. Once you " +
-		"are idle and nothing is left, you are removed without another question. If something is left, you stay, and your " +
-		"person is told what it is."
+		"what would be lost: " + found + ". Resolve that now, and start nothing new. Look at each thing first. What you " +
+		"made and is wanted, commit and push to a branch of its own scope: that of its work item, or " + branch + "-<topic>. " +
+		"What you made and nobody needs, discard. What you did not make, neither delete nor push: leave it, and say what and " +
+		"where it is. The same for what you are not sure of. Never commit or push a secret, such as a key, a token, a password " +
+		"or a login file: leave it, and say where it is. End what you still run in the background. Say in short what you did " +
+		"with each, then end your turn. Once you are idle and nothing is left, you are removed without another question. If " +
+		"something is left, you stay, and your person is told what it is."
 }
 
 // removalCalledOff is said to an agent that may have heard adhocRemovalPrompt.
@@ -52,13 +71,47 @@ func removalView(a store.AgentWorktree) *apigen.AgentRemoval {
 
 // foundBy is what a check found, for the agent.
 func foundBy(c cleanupCheck) string {
+	const works = "you are in a turn, or something of you still runs in the background"
 	switch {
 	case !c.busy:
-		return describe(c)
+		return listed(c, mostFound, foundLength)
 	case c.clean:
-		return "you are in a turn, or something of you still runs in the background"
+		return works
 	}
-	return describe(c) + "; and you are in a turn, or something of you still runs in the background"
+	return listed(c, mostFound, foundLength) + "; and " + works
+}
+
+// listed is describe with at most most things in at most length characters, each with its folder where the daemon says it.
+func listed(c cleanupCheck, most, length int) string {
+	var parts []string
+	for _, d := range c.dirty {
+		parts = append(parts, "uncommitted changes in "+cut(d, 200))
+	}
+	for _, u := range c.unpushed {
+		text := itoa(int64(u.commits)) + " unpushed commit(s) in " + cut(u.repository, 200) + cut(onBranch(u.branch), 200)
+		if u.worktree != "" {
+			text += " (folder " + cut(u.worktree, 200) + ")"
+		}
+		parts = append(parts, text)
+	}
+	if len(parts) == 0 {
+		return "nothing it could name"
+	}
+	out := ""
+	for i, part := range parts {
+		if i == most || utf8.RuneCountInString(out+part) > length {
+			out += "; and " + itoa(int64(len(parts)-i)) + " more"
+			break
+		}
+		if i > 0 {
+			out += "; "
+		}
+		out += part
+	}
+	if c.whole {
+		out += " (this is of the whole workspace, which ends with the agent: also of base clones and of folders that other agents made)"
+	}
+	return out
 }
 
 // ResolveAdhoc removes an agent as RemoveAdhoc does without force. One that would lose work, or is busy, is told to
@@ -73,17 +126,32 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 	if err := notItself(caller, a, "remove"); err != nil {
 		return none, err
 	}
-	removed, answer, err := s.removeAdhoc(ctx, a, w, false, by)
-	if err == nil {
-		return apigen.AskedAdhocRemoval{Removed: &removed}, nil
+	var answer cleanupAnswer
+	found := ""
+	if a.RunState != apigen.AgentRunStateRunning.String() || !mayHoldWorktree(a, w.ID) {
+		var removed AdhocRemoval
+		if removed, answer, err = s.removeAdhoc(ctx, a, w, false, by); err == nil {
+			return apigen.AskedAdhocRemoval{Removed: &removed}, nil
+		}
+	} else if answer, err = s.mayDiscard(ctx, a, false); err == nil {
+		removed, gone, why := s.removeClean(ctx, a, w, answer, by)
+		if why == nil && gone {
+			return apigen.AskedAdhocRemoval{Removed: &removed}, nil
+		} else if why != nil {
+			return none, why
+		}
+		found = "nothing that is not pushed, but you have begun something, or a question or a message waits for you or your person"
 	}
-	if r, ok := lifecycle.AsRefusal(err); !ok || (r.Code != CodeLeftoverWork && r.Code != CodeBusy) {
+	if r, ok := lifecycle.AsRefusal(err); err != nil && (!ok || (r.Code != CodeLeftoverWork && r.Code != CodeBusy)) {
 		return none, err
 	}
 	if why := cannotResolve(a); why != "" {
-		return none, conflict(CodeAdhocCannotResolve, "The agent has "+foundBy(answer.check)+", and cannot resolve that: "+why+".")
+		return none, conflict(CodeAdhocCannotResolve, "The agent has "+listed(answer.check, mostKept, keptLength)+", and cannot resolve that: "+why+".")
 	}
-	prompt := adhocRemovalPrompt(deref(a.WrapperBranch), foundBy(answer.check))
+	if found == "" {
+		found = foundBy(answer.check)
+	}
+	prompt := adhocRemovalPrompt(deref(a.WrapperBranch), found)
 	begun := false
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, a.ID)
@@ -95,7 +163,7 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 			return err
 		}
 		begun = true
-		return q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID, AskedAt: ptr(s.now()), AskedBy: &by, Prompt: &prompt})
+		return q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID, AskedAt: ptr(s.now()), AskedBy: &by, Prompt: &prompt, SeenAt: s.lastFrameAt(row)})
 	}); err != nil {
 		return none, err
 	}
@@ -106,6 +174,15 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 	}
 	v, err := s.adhocByID(ctx, a.ID)
 	return apigen.AskedAdhocRemoval{Agent: &v}, err
+}
+
+// lastFrameAt is when the agent's last frame was sent, by its daemon's clock: a daemon that connects again repeats it.
+func (s *Service) lastFrameAt(a store.AgentWorktree) *time.Time {
+	at := a.LastActivityAt
+	if e, known := s.activity.entryOf(a); known && e.saidAt > 0 {
+		at = ptr(time.UnixMilli(e.saidAt))
+	}
+	return at
 }
 
 // cannotResolve is why the agent hears nothing for now, "" when it does.
@@ -136,18 +213,34 @@ func (s *Service) KeepAdhoc(ctx context.Context, caller AdhocCaller, ref string)
 }
 
 // CallOffRemoval ends the agent's removal and forgets why an earlier one ended, for its leader wants it: they said so,
-// or they wrote to it. Without one it does nothing.
+// or they wrote to it. Without one it does nothing. It is refused once the agent is being removed.
 func (s *Service) CallOffRemoval(ctx context.Context, id uuid.UUID) error {
 	if a, found, err := s.getAgent(ctx, id); err != nil || !found || a.RemovalAskedAt == nil {
 		return err
 	}
-	s.adhocLock.Lock() // not while a pass removes it
-	defer s.adhocLock.Unlock()
-	return s.endRemoval(ctx, id, nil)
+	return s.endRemoval(ctx, id, nil, true)
 }
 
-// endRemoval ends the agent's removal, which it stays after: because, or nil when it was called off.
-func (s *Service) endRemoval(ctx context.Context, id uuid.UUID, because *string) error {
+// beingRemoved: an instance of this service has claimed the agent to remove it.
+func (s *Service) beingRemoved(a store.AgentWorktree) bool {
+	return removalGoesOn(a) && a.RemovalClaimedAt != nil && a.RemovalClaimedAt.Add(removalClaimed).After(s.now())
+}
+
+// stopRemoving takes back on the locked row what the agent was told of a removal that goes on. tell: it hears that it
+// stays when it may have heard of the removal.
+func (s *Service) stopRemoving(a *store.AgentWorktree, tell bool) {
+	if !removalGoesOn(*a) {
+		return
+	}
+	unheard := strings.Contains(deref(a.PendingText), deref(a.RemovalPrompt))
+	if withdrawn := unheard && withdraw(a); !withdrawn && (unheard || tell) {
+		s.appendTurn(a, removalCalledOff, false)
+	}
+}
+
+// endRemoval ends the agent's removal, which it stays after: because, or nil when it was called off. tell: the agent
+// hears that it goes on.
+func (s *Service) endRemoval(ctx context.Context, id uuid.UUID, because *string, tell bool) error {
 	var a store.AgentWorktree
 	ended := false
 	err := s.tx(ctx, func(q *store.Queries) error {
@@ -156,18 +249,18 @@ func (s *Service) endRemoval(ctx context.Context, id uuid.UUID, because *string)
 			(because != nil && !removalGoesOn(row)) {
 			return err
 		}
+		if s.beingRemoved(row) {
+			return conflict(CodeRemoved, beingRemovedText)
+		}
 		if removalGoesOn(row) {
-			unheard := strings.Contains(deref(row.PendingText), deref(row.RemovalPrompt))
-			if withdrawn := unheard && withdraw(&row); !withdrawn && (unheard || because == nil) && !halted(row) {
-				s.appendTurn(&row, removalCalledOff, false)
-			}
+			s.stopRemoving(&row, tell && !halted(row))
 			if err := update(ctx, q, row); err != nil {
 				return err
 			}
 		}
 		set := store.SetAdhocRemovalParams{ID: id}
 		if because != nil {
-			set.AskedAt, set.AskedBy, set.KeptBecause = row.RemovalAskedAt, row.RemovalAskedBy, because
+			set.AskedAt, set.AskedBy, set.KeptBecause = row.RemovalAskedAt, row.RemovalAskedBy, ptr(bounded(*because, keptLength+200))
 		}
 		a, ended = row, true
 		return q.SetAdhocRemoval(ctx, set)
@@ -182,6 +275,54 @@ func (s *Service) endRemoval(ctx context.Context, id uuid.UUID, because *string)
 	s.log().Info("an ad-hoc agent stays, whose removal was asked for: "+why, "agent", id)
 	s.settled(ctx, a)
 	return nil
+}
+
+// assignedDuringRemoval calls the removal off when the agent got the work item at at, after it was asked for.
+func (s *Service) assignedDuringRemoval(ctx context.Context, a store.AgentWorktree, item string, at time.Time) error {
+	if !isAdhoc(a) {
+		return nil
+	}
+	is, found, err := s.getAgent(ctx, a.ID) // the list of the agents may be older
+	if err != nil || !found || !removalGoesOn(is) || at.Before(*is.RemovalAskedAt) {
+		return err
+	}
+	return s.endRemoval(ctx, a.ID, ptr("the work item "+cut(item, 100)+" was assigned to it since"), true)
+}
+
+// noteRemovalTurn keeps on the locked row whether the turn in which the agent resolves its work has ended, by when this
+// service received the frame: the daemon's clock is that of another machine. A question that waits ends no turn.
+func (s *Service) noteRemovalTurn(ctx context.Context, q *store.Queries, a *store.AgentWorktree, awaiting *bool, when time.Time) error {
+	if !removalGoesOn(*a) {
+		return nil
+	}
+	if a.RemovalHeardAt == nil && !strings.Contains(deref(a.PendingText), deref(a.RemovalPrompt)) {
+		a.RemovalHeardAt = ptr(s.now())
+	}
+	switch repeated := a.RemovalSeenAt != nil && !when.After(*a.RemovalSeenAt); {
+	case awaiting == nil:
+	case !*awaiting || s.dialogOpen(*a):
+		s.answers(a.ID)
+		a.RemovalIdleAt = nil
+	case !repeated: // else the daemon connected again, and says once more what it said last
+		a.RemovalIdleAt, a.RemovalSeenAt = ptr(s.now()), &when
+	}
+	return q.SetAdhocRemovalTurn(ctx, store.SetAdhocRemovalTurnParams{ID: a.ID, HeardAt: a.RemovalHeardAt, IdleAt: a.RemovalIdleAt, SeenAt: a.RemovalSeenAt})
+}
+
+// noteRemovalHeard: the locked row's agent has taken a message. ended: the turn that it began has ended by now. Else
+// the end of the turn before counts no more.
+func (s *Service) noteRemovalHeard(ctx context.Context, q *store.Queries, a *store.AgentWorktree, ended bool) error {
+	if !removalGoesOn(*a) {
+		return nil
+	}
+	if a.RemovalHeardAt == nil && !strings.Contains(deref(a.PendingText), deref(a.RemovalPrompt)) {
+		a.RemovalHeardAt = ptr(s.now())
+	}
+	s.answers(a.ID)
+	if !ended {
+		a.RemovalIdleAt = nil
+	}
+	return q.SetAdhocRemovalTurn(ctx, store.SetAdhocRemovalTurnParams{ID: a.ID, HeardAt: a.RemovalHeardAt, IdleAt: a.RemovalIdleAt, SeenAt: a.RemovalSeenAt})
 }
 
 // withdraw takes the removal's prompt out of what the agent has still to hear. Its daemon types what it was once
@@ -224,16 +365,19 @@ func (s *Service) resolveRemovals(ctx context.Context) {
 	for _, a := range rows {
 		because, err := s.resolveRemoval(ctx, a)
 		if err == nil && because != "" {
-			err = s.endRemoval(ctx, a.ID, &because)
+			err = s.endRemoval(ctx, a.ID, &because, false)
 		}
 		s.warn("ad-hoc removal", err)
 	}
 }
 
 // resolveRemoval removes the agent when it ended its turn and nothing is left. because is why it stays for good, ""
-// while the removal goes on or is done.
+// while the removal goes on or is done. In doubt it stays, and no wait but that for a turn that goes on is without end.
 func (s *Service) resolveRemoval(ctx context.Context, a store.AgentWorktree) (because string, _ error) {
 	now := s.now()
+	if s.beingRemoved(a) { // by another instance of this service
+		return "", nil
+	}
 	if a.RunState != apigen.AgentRunStateRunning.String() {
 		return "it was stopped before it was done", nil
 	}
@@ -247,13 +391,23 @@ func (s *Service) resolveRemoval(ctx context.Context, a store.AgentWorktree) (be
 	if w == nil || !s.daemonLive(w.ID) || !s.isStarted(a.ID) {
 		return s.awayTooLong(a.ID, now, "its workspace's daemon does not answer"), nil
 	}
-	if a.PendingText != nil {
-		s.answers(a.ID)
-		return s.notHearing(a, now), nil
-	}
-	if !idleAfter(a, *a.RemovalAskedAt, now) {
+	state, known := s.activity.stateOf(a)
+	works := known && state == apigen.AgentActivityStateBusy.String()
+	switch {
+	case s.dialogOpen(a):
+		return s.awayTooLong(a.ID, now, "a dialog in its terminal waits for an answer"), nil
+	case works:
 		s.answers(a.ID)
 		return "", nil
+	case a.PendingText != nil:
+		if because := s.notHearing(a, now); because != "" {
+			return because, nil
+		}
+		return s.awayTooLong(a.ID, now, "it did not take what it was told in time"), nil
+	case !known:
+		return s.awayTooLong(a.ID, now, "nothing is heard of what its harness does"), nil
+	case a.RemovalIdleAt == nil:
+		return s.awayTooLong(a.ID, now, "it was told of its leftover work, but no end of a turn on it was reported"), nil
 	}
 	answer, err := s.mayDiscard(ctx, a, false)
 	if err != nil {
@@ -262,11 +416,65 @@ func (s *Service) resolveRemoval(ctx context.Context, a store.AgentWorktree) (be
 		case !ok || r.Status != http.StatusConflict:
 			return "", err
 		case r.Code == CodeLeftoverWork:
-			return "it ended its turn, and still has work that is not pushed: " + describe(answer.check), nil
+			if is, found, err := s.getAgent(ctx, a.ID); err != nil || !found || !sameTime(is.RemovalIdleAt, a.RemovalIdleAt) || is.PendingText != nil {
+				return "", err // it has begun something since
+			}
+			return "it ended its turn, and still has work that is not pushed: " + listed(answer.check, mostKept, keptLength), nil
 		case r.Code == CodeBusy:
 			return s.awayTooLong(a.ID, now, "something of it still runs in the background"), nil
 		}
 		return s.awayTooLong(a.ID, now, "its workspace's daemon does not answer"), nil
+	}
+	claimed, err := s.claimRemoval(ctx, a, nil)
+	if err != nil || claimed == nil {
+		return "", err // it goes on, or this removal is over
+	}
+	_, gone, why, err := s.removeClaimed(ctx, a, *w, answer, *claimed, deref(a.RemovalAskedBy))
+	if err != nil || gone || why == "" {
+		return "", err
+	}
+	return s.awayTooLong(a.ID, now, why), nil
+}
+
+// claimRemoval takes the agent for its removal, if it is as it was read: nothing was said to it since, it has begun no
+// turn, and the removal goes on. asked begins the removal with the claim. nil: it is not so any more. A keep, a message,
+// a start and an assignment are refused from then on, and whichever of them came first ends the claim here.
+func (s *Service) claimRemoval(ctx context.Context, a store.AgentWorktree, asked *store.SetAdhocRemovalParams) (claimed *time.Time, _ error) {
+	at := s.now().Truncate(time.Microsecond)
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || row.State != apigen.AgentStateActive.String() || row.RunState != a.RunState || row.PendingText != nil ||
+			!sameTime(row.WaitingSince, a.WaitingSince) || !sameTime(row.RemovalIdleAt, a.RemovalIdleAt) || s.beingRemoved(row) || s.dialogOpen(row) {
+			return err
+		}
+		if state, known := s.activity.stateOf(row); known && state == apigen.AgentActivityStateBusy.String() {
+			return nil
+		}
+		if asked != nil {
+			if removalGoesOn(row) {
+				return nil
+			}
+			asked.ClaimedAt, claimed = &at, &at
+			return q.SetAdhocRemoval(ctx, *asked)
+		}
+		if !removalGoesOn(row) || !sameTime(row.RemovalAskedAt, a.RemovalAskedAt) {
+			return nil
+		}
+		claimed = &at
+		return q.SetAdhocRemovalClaim(ctx, store.SetAdhocRemovalClaimParams{ID: a.ID, ClaimedAt: &at})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// removeClaimed removes the agent that this instance has claimed. why: the daemon did not do it, and the claim is
+// given back.
+func (s *Service) removeClaimed(ctx context.Context, a store.AgentWorktree, w store.Workspace, answer cleanupAnswer, claimed time.Time, by string) (
+	out AdhocRemoval, gone bool, why string, _ error) {
+	mine := func(row store.AgentWorktree) bool {
+		return row.RemovalClaimedAt != nil && row.RemovalClaimedAt.Equal(claimed)
 	}
 	stopped := false
 	if !answer.unknownAgent {
@@ -276,31 +484,57 @@ func (s *Service) resolveRemoval(ctx context.Context, a store.AgentWorktree) (be
 			stopped = true
 		case outcomeUnknownAgent:
 		default:
-			return s.awayTooLong(a.ID, now, "its workspace's daemon does not remove it ("+string(o)+")"), nil
+			return out, false, "its workspace's daemon does not remove it (" + string(o) + ")", s.tx(ctx, func(q *store.Queries) error {
+				row, found, err := lockAgent(ctx, q, a.ID)
+				if err != nil || !found || !mine(row) {
+					return err
+				}
+				return q.SetAdhocRemovalClaim(ctx, store.SetAdhocRemovalClaimParams{ID: a.ID})
+			})
 		}
 	}
-	by := deref(a.RemovalAskedBy)
-	s.markRemoved(ctx, a.ID, RemovedDiscarded, stopped, "removed by a person, once it had resolved its leftover work", by)
+	if s.markRemovedWhen(ctx, a.ID, RemovedDiscarded, stopped, "removed by a person, once it had resolved its leftover work", by,
+		func(_ context.Context, _ *store.Queries, row store.AgentWorktree) (bool, error) {
+			return mine(row), nil
+		}) {
+		return out, false, "", nil
+	}
 	s.answers(a.ID)
-	_, err = s.afterAdhoc(ctx, a, *w, by)
-	return "", err
+	out, err := s.afterAdhoc(ctx, a, w, by)
+	return out, true, "", err
 }
 
-type removalWait struct {
-	why   string
-	since time.Time
+// removeClean removes at once an agent that runs and has nothing left. gone is false when it has something to do or to
+// hear, and so is not idle for good.
+func (s *Service) removeClean(ctx context.Context, a store.AgentWorktree, w store.Workspace, answer cleanupAnswer, by string) (out AdhocRemoval, gone bool, _ error) {
+	claimed, err := s.claimRemoval(ctx, a, &store.SetAdhocRemovalParams{ID: a.ID, AskedAt: ptr(s.now()), AskedBy: &by})
+	if err != nil || claimed == nil {
+		return out, false, err
+	}
+	out, gone, _, err = s.removeClaimed(ctx, a, w, answer, *claimed, by)
+	if err != nil || gone {
+		s.Kick()
+		return out, gone, err
+	}
+	return out, false, s.tx(ctx, func(q *store.Queries) error { // it is told, and so asked for anew
+		row, found, err := lockAgent(ctx, q, a.ID)
+		if err != nil || !found || !removalGoesOn(row) || row.RemovalClaimedAt != nil {
+			return err
+		}
+		return q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: a.ID})
+	})
 }
 
-// awayTooLong is why once it held for removalPatience, "" before.
+// awayTooLong is why once the removal has waited for removalPatience, for this or another reason, "" before.
 func (s *Service) awayTooLong(id uuid.UUID, now time.Time, why string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	last, ok := s.removalAway[id]
-	if !ok || last.why != why {
-		s.removalAway[id] = removalWait{why, now}
+	since, ok := s.removalAway[id]
+	if !ok { // also when the reasons take turns
+		s.removalAway[id] = now
 		return ""
 	}
-	if last.since.Add(removalPatience).After(now) {
+	if since.Add(removalPatience).After(now) {
 		return ""
 	}
 	return why
@@ -321,13 +555,10 @@ func (s *Service) notHearing(a store.AgentWorktree, now time.Time) string {
 	}
 	held := deref(a.SaidHeldReason)
 	since := *a.RemovalAskedAt
-	times := []time.Time{s.daemonSeen(*a.WorkspaceID).connectedAt}
-	if open, _ := s.activity.dialogSince(a); !open.IsZero() {
-		times = append(times, open)
-	} else if state, known := s.activity.stateOf(a); a.WaitingSince == nil || (known && state == apigen.AgentActivityStateBusy.String()) {
-		return ""
-	} else {
-		times = append(times, *a.WaitingSince, s.activity.freeAt(a))
+	// By this service's clock alone: that of the daemon may be hours ahead.
+	times := []time.Time{s.daemonSeen(*a.WorkspaceID).connectedAt, s.activity.freeAt(a)}
+	if a.RemovalIdleAt != nil {
+		times = append(times, *a.RemovalIdleAt)
 	}
 	for _, at := range times {
 		if at.After(since) {
@@ -346,7 +577,7 @@ func (s *Service) notHearing(a store.AgentWorktree, now time.Time) string {
 	case s.dialogOpen(a) || held == "DIALOG":
 		return unheard + "a dialog in its terminal waits for an answer"
 	case held == "NOTIFICATIONS_BLOCKED":
-		return unheard + "its person has blocked notifications"
+		return unheard + "notifications are blocked in its terminal"
 	case held == "DRAFT" || held == "LINE_BUSY":
 		return unheard + "its input line has text that is not sent"
 	case held == "MENU":

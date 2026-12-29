@@ -219,6 +219,10 @@ type AgentWorktree struct {
 	RemovalAskedBy           *string
 	RemovalPrompt            *string
 	RemovalKeptBecause       *string
+	RemovalHeardAt           *time.Time
+	RemovalIdleAt            *time.Time
+	RemovalSeenAt            *time.Time
+	RemovalClaimedAt         *time.Time
 }
 
 type BranchDeliveryNotice struct {

@@ -916,12 +916,15 @@ verb on them is their leader's, but for those in its own workspace, see below.
 - **A removal that the agent prepares** (qits-5852, `internal/agents/adhoc_resolve.go`). A removal is refused while work
   would be lost. `POST …/{id}/removal` has the agent resolve it instead: it is told once what the check found, and to push
   or discard it. When it has ended that turn and nothing is left, the next pass removes it as a removal without force does.
-  With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0055), so it outlives the
+  With nothing left it is removed at once. The request is on the agent's row (`removal_*`, V0056), so it outlives the
   terminal and a restart of this service. The agent's answer has it as `removal`, and `removal.keptBecause` says why the
   agent stayed: work was still left, it was stopped, a usage limit holds it, it did not take the message for
-  `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, text in its input line, or notifications that its leader blocked), or for 10 minutes its daemon did not
-  answer or its background work did not end. Then the request is over. One that is stopped or waits for a usage limit is refused (409
-  `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off; one of an admin agent does not. What the leader types
+  `QITS_WORKSPACES_AGENT_UNHEARD_AFTER` (a dialog, text in its input line, or blocked notifications), or for 10 minutes its daemon did not
+  answer, a question of it was open, its background work did not end, or no end of its turn was reported. In doubt it stays. Then the request is over. One that is stopped or waits for a usage limit is refused (409
+  `ADHOC_CANNOT_RESOLVE`). `DELETE …/{id}/removal`, or a message of its leader through this service, calls it off; one of an admin agent does not. So does a
+  start, and a work item that it gets meanwhile. The instance that removes the agent claims it on the row first (`removal_claimed_at`): from then on
+  all of these are refused (409 `AGENT_REMOVED`), and one that came before ends the removal, also with two instances. Whether its turn ended is told by when
+  this service received the frames, not by the clock of the agent's machine. What the leader types
   into the agent's terminal is not known here from what the platform or a background task prompts, so the CLI calls it off then.
 - **The files of a removed workspace** (qits-5784) are deleted by the leader's CLI, and only when this service says
   that the leader removed the workspace: `POST /workspaces/api/adhoc/leases/removed`, by `workspace.removed_by_leader_at`,

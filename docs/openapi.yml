@@ -3042,7 +3042,7 @@ paths:
   /workspaces/api/adhoc/agents/{id}/removal:
     post:
       summary: Remove an ad-hoc agent once it has resolved its leftover work
-      description: "Removes the agent at once when nothing of it would be lost. Else the agent is told what was found, and to push or discard it; once it is idle and nothing is left, it is removed without another question, as removeAdhocAgent does. If something is still left after its turn, or it cannot be asked, it stays, and its removal.keptBecause says why. Asked again while it goes on, nothing changes. A message of its leader, or keepAdhocAgent, calls it off. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
+      description: "Removes the agent at once when nothing of it would be lost. Else the agent is told what was found, and to push or discard it; once it is idle and nothing is left, it is removed without another question, as removeAdhocAgent does. If something is still left after its turn, or it cannot be asked, it stays, and its removal.keptBecause says why. Asked again while it goes on, nothing changes. A message of its leader, a start, a work item that it gets, or keepAdhocAgent calls it off. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: resolveAdhocRemoval
       parameters:
       - name: id
@@ -3119,7 +3119,7 @@ paths:
         "401":
           description: Not Authorized
         "409":
-          description: "The name names several agents. ADHOC_ITSELF: an admin agent asks for itself."
+          description: "The name names several agents. ADHOC_ITSELF: an admin agent asks for itself. AGENT_REMOVED: nothing of it was left, and it is being removed now."
           content:
             application/json:
               schema:

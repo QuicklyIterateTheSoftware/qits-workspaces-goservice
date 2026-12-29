@@ -29,7 +29,7 @@ insert into agent_worktree (
     where not exists (select 1 from agent_worktree a where a.state = 'ACTIVE' and a.adhoc_number = n)
   ) end, $18
 )
-returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because
+returning id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because, removal_heard_at, removal_idle_at, removal_seen_at, removal_claimed_at
 `
 
 type InsertAdhocAgentParams struct {
@@ -173,12 +173,16 @@ func (q *Queries) InsertAdhocAgent(ctx context.Context, arg InsertAdhocAgentPara
 		&i.RemovalAskedBy,
 		&i.RemovalPrompt,
 		&i.RemovalKeptBecause,
+		&i.RemovalHeardAt,
+		&i.RemovalIdleAt,
+		&i.RemovalSeenAt,
+		&i.RemovalClaimedAt,
 	)
 	return i, err
 }
 
 const listActiveAdhocAgents = `-- name: ListActiveAdhocAgents :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because, removal_heard_at, removal_idle_at, removal_seen_at, removal_claimed_at from agent_worktree where kind = 'ADHOC' and state = 'ACTIVE' order by created_at
 `
 
 func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, error) {
@@ -285,6 +289,10 @@ func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, e
 			&i.RemovalAskedBy,
 			&i.RemovalPrompt,
 			&i.RemovalKeptBecause,
+			&i.RemovalHeardAt,
+			&i.RemovalIdleAt,
+			&i.RemovalSeenAt,
+			&i.RemovalClaimedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -297,7 +305,7 @@ func (q *Queries) ListActiveAdhocAgents(ctx context.Context) ([]AgentWorktree, e
 }
 
 const listAdhocRemovals = `-- name: ListAdhocRemovals :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because from agent_worktree
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because, removal_heard_at, removal_idle_at, removal_seen_at, removal_claimed_at from agent_worktree
 where kind = 'ADHOC' and state = 'ACTIVE' and removal_asked_at is not null and removal_kept_because is null
 order by removal_asked_at
 `
@@ -407,6 +415,10 @@ func (q *Queries) ListAdhocRemovals(ctx context.Context) ([]AgentWorktree, error
 			&i.RemovalAskedBy,
 			&i.RemovalPrompt,
 			&i.RemovalKeptBecause,
+			&i.RemovalHeardAt,
+			&i.RemovalIdleAt,
+			&i.RemovalSeenAt,
+			&i.RemovalClaimedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -455,7 +467,7 @@ func (q *Queries) ListAgentIDsNamedForClaimedEntity(ctx context.Context, arg Lis
 }
 
 const listAgentsNamedForWork = `-- name: ListAgentsNamedForWork :many
-select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because from agent_worktree where kind in ('ADHOC', 'WORKER') and state = 'ACTIVE' order by created_at
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because, removal_heard_at, removal_idle_at, removal_seen_at, removal_claimed_at from agent_worktree where kind in ('ADHOC', 'WORKER') and state = 'ACTIVE' order by created_at
 `
 
 // Those whose session name says how much of their work is done (qits-5063, qits-5619).
@@ -563,6 +575,10 @@ func (q *Queries) ListAgentsNamedForWork(ctx context.Context) ([]AgentWorktree, 
 			&i.RemovalAskedBy,
 			&i.RemovalPrompt,
 			&i.RemovalKeptBecause,
+			&i.RemovalHeardAt,
+			&i.RemovalIdleAt,
+			&i.RemovalSeenAt,
+			&i.RemovalClaimedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -575,7 +591,7 @@ func (q *Queries) ListAgentsNamedForWork(ctx context.Context) ([]AgentWorktree, 
 }
 
 const listLiveAdhocAgentsByLeader = `-- name: ListLiveAdhocAgentsByLeader :many
-select a.id, a.workspace_id, a.repository_id, a.work_id, a.entity_id, a.ticket_id, a.epic_id, a.wrapper_branch, a.harness, a.state, a.run_state, a.session_id, a.command_id, a.entity_title, a.entity_status, a.entity_blocked, a.block_source, a.block_author, a.pending_text, a.pending_compact, a.commissioned_token_id, a.commissioned_token_subject, a.commissioned_token, a.git_refs, a.waiting_since, a.last_activity_at, a.cleanup_prompted_at, a.obsolete_at, a.branch_consumed_at, a.consumed_version, a.consumed_commit, a.start_refusal, a.start_refused_at, a.started_workspace_id, a.nudged_at, a.nudge_count, a.blocked_at, a.desk_asked_at, a.attention_code, a.attention_reason, a.attention_since, a.attention_wait_id, a.placed_at, a.started_at, a.queued_at, a.provision_failures, a.provision_failure_cause, a.provision_failure_slots, a.created_at, a.removed_at, a.causation_id, a.kind, a.project_slug, a.agent_name, a.surface, a.description, a.said_id, a.said_text, a.said_at, a.said_first_at, a.said_tries, a.token_kind, a.token_context, a.token_entity, a.session_name, a.admin_agent, a.work_qualified_id, a.token_entity_qualified_id, a.readable_id_unknown_at, a.repository_project, a.repository_name, a.repository_named_at, a.said_held_reason, a.end_session_id, a.end_session_asked_at, a.ended_session_id, a.quota_model, a.quota_model_at, a.usage_limit_since, a.usage_limit_until, a.usage_limit_window, a.usage_limit_command, a.usage_limit_over, a.adhoc_number, a.started_by, a.token_renewal_requested_at, a.token_renewal_requested_by, a.token_renewal_failures, a.token_renewal_failed_at, a.token_renewal_error, a.removal_asked_at, a.removal_asked_by, a.removal_prompt, a.removal_kept_because from agent_worktree a
+select a.id, a.workspace_id, a.repository_id, a.work_id, a.entity_id, a.ticket_id, a.epic_id, a.wrapper_branch, a.harness, a.state, a.run_state, a.session_id, a.command_id, a.entity_title, a.entity_status, a.entity_blocked, a.block_source, a.block_author, a.pending_text, a.pending_compact, a.commissioned_token_id, a.commissioned_token_subject, a.commissioned_token, a.git_refs, a.waiting_since, a.last_activity_at, a.cleanup_prompted_at, a.obsolete_at, a.branch_consumed_at, a.consumed_version, a.consumed_commit, a.start_refusal, a.start_refused_at, a.started_workspace_id, a.nudged_at, a.nudge_count, a.blocked_at, a.desk_asked_at, a.attention_code, a.attention_reason, a.attention_since, a.attention_wait_id, a.placed_at, a.started_at, a.queued_at, a.provision_failures, a.provision_failure_cause, a.provision_failure_slots, a.created_at, a.removed_at, a.causation_id, a.kind, a.project_slug, a.agent_name, a.surface, a.description, a.said_id, a.said_text, a.said_at, a.said_first_at, a.said_tries, a.token_kind, a.token_context, a.token_entity, a.session_name, a.admin_agent, a.work_qualified_id, a.token_entity_qualified_id, a.readable_id_unknown_at, a.repository_project, a.repository_name, a.repository_named_at, a.said_held_reason, a.end_session_id, a.end_session_asked_at, a.ended_session_id, a.quota_model, a.quota_model_at, a.usage_limit_since, a.usage_limit_until, a.usage_limit_window, a.usage_limit_command, a.usage_limit_over, a.adhoc_number, a.started_by, a.token_renewal_requested_at, a.token_renewal_requested_by, a.token_renewal_failures, a.token_renewal_failed_at, a.token_renewal_error, a.removal_asked_at, a.removal_asked_by, a.removal_prompt, a.removal_kept_because, a.removal_heard_at, a.removal_idle_at, a.removal_seen_at, a.removal_claimed_at from agent_worktree a
 join workspace w on w.id = a.workspace_id
 where a.kind = 'ADHOC' and a.state <> 'REMOVED' and w.leader = $1::text
 order by a.created_at desc
@@ -686,6 +702,10 @@ func (q *Queries) ListLiveAdhocAgentsByLeader(ctx context.Context, leader string
 			&i.RemovalAskedBy,
 			&i.RemovalPrompt,
 			&i.RemovalKeptBecause,
+			&i.RemovalHeardAt,
+			&i.RemovalIdleAt,
+			&i.RemovalSeenAt,
+			&i.RemovalClaimedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -702,8 +722,12 @@ update agent_worktree set
   removal_asked_at = $1,
   removal_asked_by = $2,
   removal_prompt = $3,
-  removal_kept_because = $4
-where id = $5 and kind = 'ADHOC'
+  removal_kept_because = $4,
+  removal_heard_at = null,
+  removal_idle_at = null,
+  removal_seen_at = $5,
+  removal_claimed_at = $6
+where id = $7 and kind = 'ADHOC'
 `
 
 type SetAdhocRemovalParams struct {
@@ -711,16 +735,60 @@ type SetAdhocRemovalParams struct {
 	AskedBy     *string
 	Prompt      *string
 	KeptBecause *string
+	SeenAt      *time.Time
+	ClaimedAt   *time.Time
 	ID          uuid.UUID
 }
 
-// The one writer of the removal that the leader asked for (V0055): UpdateAgent leaves it alone.
+// Begins or ends the removal that the leader asked for (V0056): UpdateAgent leaves it alone.
 func (q *Queries) SetAdhocRemoval(ctx context.Context, arg SetAdhocRemovalParams) error {
 	_, err := q.db.Exec(ctx, setAdhocRemoval,
 		arg.AskedAt,
 		arg.AskedBy,
 		arg.Prompt,
 		arg.KeptBecause,
+		arg.SeenAt,
+		arg.ClaimedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setAdhocRemovalClaim = `-- name: SetAdhocRemovalClaim :exec
+update agent_worktree set removal_claimed_at = $1 where id = $2 and kind = 'ADHOC'
+`
+
+type SetAdhocRemovalClaimParams struct {
+	ClaimedAt *time.Time
+	ID        uuid.UUID
+}
+
+func (q *Queries) SetAdhocRemovalClaim(ctx context.Context, arg SetAdhocRemovalClaimParams) error {
+	_, err := q.db.Exec(ctx, setAdhocRemovalClaim, arg.ClaimedAt, arg.ID)
+	return err
+}
+
+const setAdhocRemovalTurn = `-- name: SetAdhocRemovalTurn :exec
+update agent_worktree set
+  removal_heard_at = $1,
+  removal_idle_at = $2,
+  removal_seen_at = $3
+where id = $4 and kind = 'ADHOC'
+`
+
+type SetAdhocRemovalTurnParams struct {
+	HeardAt *time.Time
+	IdleAt  *time.Time
+	SeenAt  *time.Time
+	ID      uuid.UUID
+}
+
+// What the agent's frames say of the turn in which it resolves its work.
+func (q *Queries) SetAdhocRemovalTurn(ctx context.Context, arg SetAdhocRemovalTurnParams) error {
+	_, err := q.db.Exec(ctx, setAdhocRemovalTurn,
+		arg.HeardAt,
+		arg.IdleAt,
+		arg.SeenAt,
 		arg.ID,
 	)
 	return err

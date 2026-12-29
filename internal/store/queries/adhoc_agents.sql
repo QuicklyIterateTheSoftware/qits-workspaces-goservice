@@ -48,13 +48,28 @@ where a.kind = 'ADHOC' and a.state <> 'REMOVED' and w.leader = @leader::text
 order by a.created_at desc;
 
 -- name: SetAdhocRemoval :exec
--- The one writer of the removal that the leader asked for (V0055): UpdateAgent leaves it alone.
+-- Begins or ends the removal that the leader asked for (V0056): UpdateAgent leaves it alone.
 update agent_worktree set
   removal_asked_at = @asked_at,
   removal_asked_by = @asked_by,
   removal_prompt = @prompt,
-  removal_kept_because = @kept_because
+  removal_kept_because = @kept_because,
+  removal_heard_at = null,
+  removal_idle_at = null,
+  removal_seen_at = @seen_at,
+  removal_claimed_at = @claimed_at
 where id = @id and kind = 'ADHOC';
+
+-- name: SetAdhocRemovalTurn :exec
+-- What the agent's frames say of the turn in which it resolves its work.
+update agent_worktree set
+  removal_heard_at = @heard_at,
+  removal_idle_at = @idle_at,
+  removal_seen_at = @seen_at
+where id = @id and kind = 'ADHOC';
+
+-- name: SetAdhocRemovalClaim :exec
+update agent_worktree set removal_claimed_at = @claimed_at where id = @id and kind = 'ADHOC';
 
 -- name: ListAdhocRemovals :many
 -- The agents whose asked removal goes on.

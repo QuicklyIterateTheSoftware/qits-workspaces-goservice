@@ -169,6 +169,9 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		if row.State == apigen.AgentStateRemoved.String() {
 			return conflict(CodeRemoved, "The agent was removed; nothing was said.")
 		}
+		if s.beingRemoved(row) {
+			return conflict(CodeRemoved, beingRemovedText+" Nothing was said.")
+		}
 		before = row.RunState
 		s.appendTurn(&row, said, compactFirst)
 		if row.RunState == apigen.AgentRunStateStopped.String() && by != "" && !isAdhoc(row) {

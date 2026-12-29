@@ -296,6 +296,9 @@ func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEven
 		if err != nil || !found || a.State != apigen.AgentStateActive.String() || !may(a) {
 			return err
 		}
+		if s.beingRemoved(a) { // the event comes again, and finds it removed or not
+			return errBeingRemoved
+		}
 		if sourceEventID != "" {
 			n, err := q.ClaimStandingNotice(ctx, store.ClaimStandingNoticeParams{
 				AgentID:       agentID,
@@ -421,6 +424,12 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 			changed, err = s.releaseStandingClaimForMove(ctx, agent, item, at, e.ChangedBy)
 			if err != nil {
 				failed = append(failed, err)
+			}
+		}
+		if is && !was {
+			if err := s.assignedDuringRemoval(ctx, agent, eventItemName(e.QualifiedID, item, project, e.Number), at); err != nil {
+				failed = append(failed, err)
+				continue
 			}
 		}
 		if is {

@@ -276,6 +276,9 @@ func (s *Service) deliverBranchNotice(ctx context.Context, id uuid.UUID, key, ev
 		if err != nil || !found || !may(row) {
 			return err
 		}
+		if s.beingRemoved(row) {
+			return errBeingRemoved
+		}
 		n, err := q.ClaimBranchDeliveryNotice(ctx, store.ClaimBranchDeliveryNoticeParams{NoticeKey: key, AgentID: id,
 			EventID: eventID, NoticedAt: s.now()})
 		if err != nil || n == 0 {

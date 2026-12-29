@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -202,7 +203,7 @@ func TestAnAdhocAgentThatStopsBeforeItIsDoneStays(t *testing.T) {
 
 func TestAnAdhocAgentThatDoesNotHearStaysAndSaysWhy(t *testing.T) {
 	for reason, want := range map[string]string{"DRAFT": "its input line has text that is not sent",
-		"DIALOG": "a dialog in its terminal waits", "MENU": "a menu is open", "NOTIFICATIONS_BLOCKED": "blocked notifications"} {
+		"DIALOG": "a dialog in its terminal waits", "MENU": "a menu is open", "NOTIFICATIONS_BLOCKED": "notifications are blocked"} {
 		t.Run(reason, func(t *testing.T) {
 			r := newResolving(t)
 			r.message.Store(`{"state":"HELD","reason":"` + reason + `"}`)
@@ -308,9 +309,288 @@ func TestAnAskedRemovalSurvivesARestartOfTheService(t *testing.T) {
 	r.ends()
 	r.check.Store(resolvedCheck)
 	next := r.otherInstance()
-	next.Reconcile(context.Background()) // it follows the harness that runs
+	next.Reconcile(context.Background())                                                    // it follows the harness that runs
+	next.Listener().DaemonFrame(r.a.Workspace.ID, r.said(time.Now(), "IDLE", "Stop", true)) // as a daemon does when it connects again
 	next.Reconcile(context.Background())
 	if row := r.row(r.a.AgentID); row.State != apigen.AgentStateRemoved.String() {
 		t.Fatalf("not removed: %+v", row)
+	}
+}
+
+// said is a frame of the agent at at, by the clock of its machine.
+func (r *resolving) said(at time.Time, state, hook string, awaiting bool) daemonproto.AgentActivity {
+	return daemonproto.AgentActivity{CommandID: ptr("cmd-" + r.a.AgentID), SessionID: ptr("session-1"), State: ptr(state), HookEvent: ptr(hook),
+		At: at.UnixMilli(), AgentID: ptr(r.a.AgentID), AwaitingInput: ptr(awaiting)}
+}
+
+// asks opens a question or a permission dialog in the agent's turn.
+func (r *resolving) asks() {
+	f := r.said(time.Now(), "WAITING", "Notification", true)
+	f.DialogSince = ptr(time.Now().UnixMilli())
+	r.sent(r.a.Workspace.ID, f)
+}
+
+func (r *resolving) goesOn(what string) {
+	r.t.Helper()
+	if v := r.adhocOf(r.a.AgentID); v.Removal == nil || v.Removal.KeptBecause != "" {
+		r.t.Fatalf("%s: %+v", what, v.Removal)
+	}
+}
+
+func (r *resolving) gone() bool { return r.row(r.a.AgentID).State == apigen.AgentStateRemoved.String() }
+
+func TestAnOpenQuestionHoldsAnAskedRemoval(t *testing.T) {
+	for name, check := range map[string]string{"nothing left": resolvedCheck, "work left": leftCheck} {
+		t.Run(name, func(t *testing.T) {
+			r := newResolving(t)
+			r.ask()
+			r.pass()
+			r.works()
+			r.asks()
+			r.check.Store(check)
+			r.pass()
+			r.goesOn("a question is open")
+			if at := r.row(r.a.AgentID).RemovalIdleAt; at != nil {
+				t.Fatalf("a question ended the turn at %v", at)
+			}
+			if n := len(r.daemon.callsTo(http.MethodDelete, r.a.AgentID)); n != 0 {
+				t.Fatalf("%d removals on the daemon", n)
+			}
+			r.later(11 * time.Minute)
+			r.pass()
+			r.stays("a dialog in its terminal waits for an answer")
+		})
+	}
+	t.Run("asked for while it is open", func(t *testing.T) {
+		r := newResolving(t)
+		r.works()
+		r.asks()
+		r.check.Store(resolvedCheck)
+		if out := r.ask(); out.Removed != nil || r.gone() {
+			t.Fatalf("removed with its question open: %+v", out)
+		}
+		r.goesOn("a question is open")
+	})
+}
+
+// atCheck and atRemoval do something while the daemon answers the check before the removal, or the removal.
+func (r *resolving) during(method string, do func()) {
+	var once atomic.Bool
+	was := r.check.Load().(string)
+	r.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		is := c.method == method && (strings.HasSuffix(c.path, "/cleanup-check") || strings.HasSuffix(c.path, r.a.AgentID))
+		if is && (method == http.MethodDelete) == !strings.HasSuffix(c.path, "/cleanup-check") && once.CompareAndSwap(false, true) {
+			do()
+		}
+		switch {
+		case strings.HasSuffix(c.path, "/cleanup-check"):
+			return answer(200, was), nil
+		case c.body["messageId"] != nil:
+			return answer(200, `{"state":"TAKEN"}`), nil
+		case c.method == http.MethodGet:
+			return answer(200, `{"harnessRunning":true}`), nil
+		}
+		return nil, nil
+	})
+}
+
+// Another instance of the service has the call while this one removes the agent. Whichever is first wins.
+func TestAnAskedRemovalAndAnotherCallNeverBothSucceed(t *testing.T) {
+	ctx := context.Background()
+	for name, act := range map[string]func(r *resolving, s *agents.Service) error{
+		"keep": func(r *resolving, s *agents.Service) error {
+			_, err := s.KeepAdhoc(ctx, agents.AdhocPerson(alice), r.a.AgentID)
+			return err
+		},
+		"a message": func(r *resolving, s *agents.Service) error {
+			_, err := s.Deliver(ctx, uuid.MustParse(r.a.AgentID), "one more thing", false, "alice")
+			return err
+		},
+		"an assignment": func(r *resolving, s *agents.Service) error { return r.assigned(s) },
+		"a start": func(r *resolving, s *agents.Service) error {
+			if _, err := s.StopAdhoc(ctx, agents.AdhocPerson(alice), r.a.AgentID, "", "alice"); err != nil {
+				return err
+			}
+			_, err := s.StartAdhoc(ctx, agents.AdhocPerson(alice), r.a.AgentID, "alice")
+			return err
+		},
+	} {
+		for when, method := range map[string]string{"during the check": http.MethodGet, "during the removal": http.MethodDelete} {
+			t.Run(name+" "+when, func(t *testing.T) {
+				r := newResolving(t)
+				r.ask()
+				r.pass()
+				r.works()
+				r.check.Store(runsCheck)
+				r.ends()
+				r.check.Store(resolvedCheck)
+				var err error
+				done := false
+				r.during(method, func() { err, done = act(r, r.otherInstance()), true })
+				r.pass()
+				if !done {
+					t.Fatal("the pass did not come so far")
+				}
+				if (err == nil) == r.gone() {
+					t.Fatalf("answered %v, and it is removed: %v", err, r.gone())
+				}
+				if method == http.MethodDelete && err == nil || method == http.MethodGet && err != nil {
+					t.Fatalf("the later one won: %v", err)
+				}
+				if row := r.row(r.a.AgentID); name == "a message" && err == nil && len(r.daemon.turns()) < 2 && (row.PendingText == nil || !strings.Contains(*row.PendingText, "one more thing")) {
+					t.Fatal("the message is lost")
+				}
+			})
+		}
+	}
+}
+
+func TestTwoInstancesRemoveAnAgentOnce(t *testing.T) {
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.works()
+	r.check.Store(runsCheck)
+	r.ends()
+	r.check.Store(resolvedCheck)
+	next := r.otherInstance()
+	next.Reconcile(context.Background())
+	next.Listener().DaemonFrame(r.a.Workspace.ID, r.said(time.Now(), "IDLE", "Stop", true))
+	r.during(http.MethodDelete, func() { next.Reconcile(context.Background()) })
+	r.pass()
+	if n := len(r.payloads(agents.EventRemoved)); n != 1 || !r.gone() {
+		t.Fatalf("%d removals", n)
+	}
+	if n := len(r.daemon.callsTo(http.MethodDelete, r.a.AgentID)); n != 1 {
+		t.Fatalf("%d removals on the daemon", n)
+	}
+}
+
+// The instance that had claimed the agent died.
+func TestAClaimedRemovalIsTakenOver(t *testing.T) {
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.works()
+	r.check.Store(runsCheck)
+	r.ends()
+	r.check.Store(resolvedCheck)
+	if _, err := r.db.Exec(context.Background(), "update agent_worktree set removal_claimed_at = now()"); err != nil {
+		t.Fatal(err)
+	}
+	if r.pass(); r.gone() {
+		t.Fatal("two instances remove it")
+	}
+	r.later(4 * time.Minute)
+	if r.pass(); !r.gone() {
+		t.Fatal("nobody removes it")
+	}
+}
+
+func TestAStartCallsAnAskedRemovalOff(t *testing.T) {
+	ctx := context.Background()
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.works()
+	if _, err := r.svc.StopAdhoc(ctx, agents.AdhocPerson(alice), "fox", "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	row := r.row(r.a.AgentID)
+	if row.RemovalAskedAt != nil || row.PendingText == nil || !strings.HasPrefix(*row.PendingText, "The removal is called off") {
+		t.Fatalf("asked %v, pending %v", row.RemovalAskedAt, row.PendingText)
+	}
+}
+
+// assigned is the event that qits-projects gave the agent a work item.
+func (r *resolving) assigned(s *agents.Service) error {
+	a := r.row(r.a.AgentID)
+	return s.OnStandingEntityAssigned(context.Background(), "ev-assigned-"+uuid.NewString(), agents.EntityAssignedEvent{EntityID: adhocItem.ID,
+		QualifiedID: adhocItem.QualifiedID, ProjectID: "qits", ProjectSlug: "qits", Assignee: a.AgentName, AssigneeType: ptr("AGENT"),
+		AssigneeID: ptr(a.ID.String()), AssignedAt: ptr(time.Now())}, time.Now())
+}
+
+func TestAnAssignmentCallsAnAskedRemovalOff(t *testing.T) {
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.works()
+	if err := r.assigned(r.svc); err != nil {
+		t.Fatal(err)
+	}
+	r.stays("the work item " + adhocItem.QualifiedID + " was assigned to it")
+	r.check.Store(resolvedCheck)
+	r.ends()
+	r.pass()
+	if r.gone() {
+		t.Fatal("removed with its new work item")
+	}
+}
+
+// The clock of the agent's machine is wrong by hours.
+func TestAnAskedRemovalKnowsTheEndOfATurnWithAnyClock(t *testing.T) {
+	for name, by := range map[string]time.Duration{"behind": -3 * time.Hour, "ahead": 3 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			r := newResolving(t)
+			slot := r.a.Workspace.ID
+			at := time.Now().Add(by)
+			r.setAgent(r.a.AgentID, func(a *store.AgentWorktree) { a.WaitingSince, a.LastActivityAt = &at, &at })
+			before := r.said(at.Add(time.Millisecond), "IDLE", "Stop", true)
+			r.sent(slot, before)
+			r.ask()
+			r.pass()
+			r.check.Store(resolvedCheck)
+			r.sent(slot, before) // the daemon connected again
+			if r.pass(); r.gone() {
+				t.Fatal("the end of the turn before counted")
+			}
+			r.sent(slot, r.said(at.Add(time.Second), "BUSY", "UserPromptSubmit", false))
+			r.sent(slot, r.said(at.Add(2*time.Second), "IDLE", "Stop", true))
+			if r.pass(); !r.gone() {
+				t.Fatalf("not removed: %+v", r.adhocOf(r.a.AgentID).Removal)
+			}
+		})
+	}
+}
+
+// Its daemon took the prompt and began no turn.
+func TestAnAskedRemovalDoesNotWaitForeverForATurn(t *testing.T) {
+	r := newResolving(t)
+	r.ask()
+	r.pass()
+	r.check.Store(resolvedCheck)
+	r.pass()
+	r.goesOn("it may begin its turn yet")
+	r.later(11 * time.Minute)
+	r.pass()
+	r.stays("no end of a turn on it was reported")
+}
+
+func TestWhatAnAgentIsToldBeforeItsRemoval(t *testing.T) {
+	r := newResolving(t)
+	r.check.Store(`{"clean":false,"whole":true,"dirty":["` + strings.Repeat("d", 5000) + `"],"unpushed":[` + strings.Repeat(
+		`{"repository":"wrapper","branch":"external/owl","commits":2,"worktree":"/workspace/agents/owl/qits-qits"},`, 60) +
+		`{"repository":"wrapper","branch":"external/owl","commits":2}]}`)
+	r.ask()
+	r.pass()
+	said := r.daemon.turns()[0]
+	for _, want := range []string{"What you did not make, neither delete nor push", "Never commit or push a secret", "(folder /workspace/agents/owl/qits-qits)",
+		"of base clones and of folders that other agents made", "more (this is"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q is not in %s", want, said)
+		}
+	}
+	if len(said) > 6500 {
+		t.Errorf("%d characters", len(said))
+	}
+	r.works()
+	r.ends()
+	r.pass()
+	r.stays("still has work that is not pushed")
+	if n := len(r.adhocOf(r.a.AgentID).Removal.KeptBecause); n > 800 {
+		t.Errorf("a reason of %d characters", n)
 	}
 }

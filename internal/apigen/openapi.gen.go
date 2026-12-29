@@ -3251,7 +3251,7 @@ func KeepAdhocAgent403(body APIError) KeepAdhocAgentAnswer {
 func KeepAdhocAgent401() KeepAdhocAgentAnswer { return KeepAdhocAgentAnswer{apicall.Empty(401)} }
 
 // KeepAdhocAgent409 answers 409. The name names several agents. ADHOC_ITSELF: an admin agent
-// asks for itself.
+// asks for itself. AGENT_REMOVED: nothing of it was left, and it is being removed now.
 func KeepAdhocAgent409(body APIError) KeepAdhocAgentAnswer {
 	return KeepAdhocAgentAnswer{apicall.JSON(409, body)}
 }

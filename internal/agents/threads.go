@@ -240,6 +240,9 @@ func (s *Service) deliverNotice(ctx context.Context, id uuid.UUID, commentID str
 		if err != nil || !found || row.State == apigen.AgentStateRemoved.String() {
 			return err
 		}
+		if s.beingRemoved(row) {
+			return errBeingRemoved
+		}
 		n, err := q.ClaimThreadNotice(ctx, store.ClaimThreadNoticeParams{CommentID: commentID, Revision: int32(revision),
 			AgentID: id, NoticedAt: s.now()})
 		if err != nil || n == 0 {

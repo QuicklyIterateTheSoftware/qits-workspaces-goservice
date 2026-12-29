@@ -662,6 +662,9 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 	if err := notItself(caller, a, "start"); err != nil {
 		return AdhocAgent{}, err
 	}
+	if s.beingRemoved(a) {
+		return AdhocAgent{}, conflict(CodeRemoved, beingRemovedText)
+	}
 	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
 		return s.adhocByID(ctx, a.ID)
 	}
@@ -681,11 +684,15 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 		if err != nil {
 			return err
 		}
+		if s.beingRemoved(row) {
+			return conflict(CodeRemoved, beingRemovedText)
+		}
+		s.stopRemoving(&row, true) // who starts it wants it; why it stayed is of its last run
 		row.RunState = apigen.AgentRunStateRunning.String()
 		row.PlacedAt, row.StartedAt = ptr(s.now()), nil
 		row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
 		a = row
-		if row.RemovalKeptBecause != nil { // why it stayed is of its last run
+		if row.RemovalAskedAt != nil {
 			if err := q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID}); err != nil {
 				return err
 			}
