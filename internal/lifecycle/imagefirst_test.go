@@ -566,7 +566,8 @@ func TestARecreateOfANewRunIsNotLost(t *testing.T) {
 	}
 	runs(t, e, w.ID)
 	now := row(t, e, w.ID)
-	e.Service.Settings.ImageVersion = newImage
+	e.Service.Settings.ImageVersion = "2026.1230.1" // a pull of its own, which ends after the first one
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 4 * time.Second })
 	second := recreate(t, e, w.ID)
 	if second == first {
 		t.Fatal("it joined the recreate of the container from before")
@@ -576,6 +577,11 @@ func TestARecreateOfANewRunIsNotLost(t *testing.T) {
 	}
 	p, _ := e.Service.Processes.Find(first)
 	eventually(t, "the first one ends", func() bool { done, _ := p.Done(); return done })
+	time.Sleep(50 * time.Millisecond)
+	runsOn(t, e, now)
+	if again := recreate(t, e, w.ID); again != second {
+		t.Fatal("the end of the first one lost the second")
+	}
 	eventually(t, "the new container is given up", func() bool { return e.Nodes.GaveUp(now.ContainerID.String()) })
 	eventually(t, "the start waits", func() bool { return row(t, e, w.ID).QueuedAt != nil })
 }
