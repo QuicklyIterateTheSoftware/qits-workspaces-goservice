@@ -36,7 +36,6 @@ func agentService(cfg config.Config, pool *db.Pool, life *lifecycle.Service, tok
 		Projects:     &agents.ProjectsClient{URL: cfg.Lifecycle.ProjectsURL, GithostURL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), Rows: store.New(pool)},
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
-		WithoutProject:   life.WithoutProject,
 		AgyTermsAccepted: life.AgyTermsAccepted,
 		AgentConfigs:     life.AgentConfigurations,
 		ImageVersion:     cfg.Lifecycle.ImageVersion,

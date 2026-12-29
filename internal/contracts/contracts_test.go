@@ -183,7 +183,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		releasePact(t),
 		githostPact(t),
 		// Its path names the slug: so qits-toggles knows that the toggle is used (qits-5400).
-		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{Bool: toggles.PactBool}, lifecycle.FillToggle, lifecycle.ProjectClaimToggle, lifecycle.AgyTermsToggle),
+		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{Bool: toggles.PactBool}, lifecycle.FillToggle, lifecycle.AgyTermsToggle),
 		daemonPact(t),
 		certificatesPact(t),
 		// The certificate held in memory (qits-3258): tlscert's fetch, in the anchors' pact

@@ -27,7 +27,7 @@ func TestOnlyAYesAcceptsAntigravitysTerms(t *testing.T) {
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte(c.body))
 		}))
-		opts := lifecycle.ProjectClaimOptions(bearer{})
+		opts := lifecycle.AgyTermsOptions(bearer{})
 		opts.URL, opts.AllowedHosts = srv.URL, []string{srv.URL}
 		client, err := toggles.New(opts)
 		if err != nil {

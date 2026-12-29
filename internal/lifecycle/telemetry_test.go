@@ -92,7 +92,7 @@ func TestEveryWorkspaceTokenNamesItsWorkspace(t *testing.T) {
 
 // A workspace starts without the claim when its repository has no name for it.
 func TestAWorkspaceStartsWithoutTheClaim(t *testing.T) {
-	for _, c := range []struct{ slug, name string }{{"", "invoices"}, {"acme", ""}, {"acme", "my repo"}, {"acme", "größe"}} {
+	for _, c := range []struct{ slug, name string }{{"my project", "invoices"}, {"acme", ""}, {"acme", "my repo"}, {"acme", "größe"}} {
 		e := inProject(t)
 		r := e.Repos.Byid[lt.RepoID]
 		r.ProjectSlug, r.Name = c.slug, c.name
@@ -165,11 +165,14 @@ func TestTheTelemetrySwitch(t *testing.T) {
 // workspace's next own start has both.
 func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
 	e := lt.New(t, "") // the token from before names no workspace
+	r := e.Repos.Byid[lt.RepoID]
+	r.ProjectSlug = "my project"
+	e.Repos.Byid[lt.RepoID] = r
 	w, l := started(t, e)
 	e.Service.Wait() // the process from before is over
 	settings := e.Service.Settings
 	settings.Telemetry = true
-	r := e.Repos.Byid[lt.RepoID]
+	r = e.Repos.Byid[lt.RepoID]
 	r.ProjectSlug = "acme"
 	e.Repos.Byid[lt.RepoID] = r
 	e.Service = lifecycle.New(&lifecycle.Service{Settings: settings, DB: e.Service.DB, Leases: e.Service.Leases,

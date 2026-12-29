@@ -619,35 +619,13 @@ A project workspace, the desk's, gets its memory before every other workspace, o
 
 ## Tokens without a project (qits-5404)
 
-With the toggle `workspaces-tokens-without-project` of qits-toggles on for a kind of token, a new token of that kind
-has no claim `project`; the rest of it is the same (`internal/lifecycle/projectclaimtoggle.go`). A USER rule names the kinds:
+Every newly minted agent and workspace-container token omits the `project` claim unconditionally (even when
+`qits-toggles` is unreachable).
 
-| Subject | Tokens |
-|---|---|
-| `work` | dispatched agents |
-| `adhoc` | ad-hoc agents, admin ones too |
-| `room` | refinement sessions |
-| `ui-builder` | a project's named agent |
-| `developer` | every standing agent, whatever its name |
-| `container` | workspace containers |
-| `desk` | the delivery desk, and a desk session |
-
-- **It is asked at each mint**, and no answer is kept, so a change works at once, without a restart. Default off. When
-  qits-toggles refuses, does not know the toggle or does not answer within a second, the token has the claim, with a WARN.
-- **A token that is held stays as it is.** An agent gets a new one with `qits agents renew-token`, a container at its next
-  start. A renewal after switching off gives the claim back.
-- **qits-projects is not asked** for the project of such a token. The start of a workspace still needs it, for its lease.
+- **qits-projects is not asked** for the project of a newly minted token (except when a project-agent row has no
+  `token_context` of its own). The start of a workspace still needs it, for its lease.
 - **Without the claim a delivery desk serves every project**, and its waits and those of a desk session are the project
-  `qits`'s (`internal/desk`). Do not switch `desk` on while another project than `qits` has a desk.
-
-  ```bash
-  qits toggles show workspaces-tokens-without-project -o json | jq '{version, rules}'   # the version to send, and the kinds that are on
-  # desk and room on; the list is the whole list, so a kind that is left out is off
-  echo '{"version":0,"rules":[{"kind":"USER","value":true,"userSubjects":["room","desk"]},{"kind":"STATIC","value":false}]}' \
-    | qits toggles set-rules workspaces-tokens-without-project
-  # all off
-  echo '{"version":1,"rules":[{"kind":"STATIC","value":false}]}' | qits toggles set-rules workspaces-tokens-without-project
-  ```
+  `qits`'s (`internal/desk`). Existing old tokens that still carry a `project` claim remain accepted.
 
 ## A workspace that is filled from the mirror (qits-5400)
 

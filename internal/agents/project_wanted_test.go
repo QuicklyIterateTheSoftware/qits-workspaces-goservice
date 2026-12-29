@@ -204,7 +204,7 @@ func TestARoomOfAnotherProjectsItemRunsHereOnATokenOfThatProject(t *testing.T) {
 				deref(row.ProjectSlug) != "qits" || deref(row.TokenEntity) != nodesItem {
 				t.Errorf("the room reads %+v", row)
 			}
-			want := [][]string{{"refinement", "7", projectID, "qits-9"}, {"refinement", "8", nodesProject, entity}}
+			want := [][]string{{"refinement", "7", "", "qits-9"}, {"refinement", "8", "", entity}}
 			if got := e.asks(); !sameAsks(got, want) {
 				t.Errorf("minted with %q, want %q", got, want)
 			}
@@ -220,39 +220,6 @@ func TestARoomOfAnotherProjectsItemRunsHereOnATokenOfThatProject(t *testing.T) {
 			}
 			if got := e.asks(); len(got) != 3 || !slices.Equal(got[2], want[1]) {
 				t.Errorf("renewed with %q", got)
-			}
-		})
-	}
-}
-
-// While the item's project cannot be told no token is minted, least of all one of the workspace's project.
-func TestARoomWhoseItemsProjectCannotBeToldGetsNoToken(t *testing.T) {
-	for name, c := range map[string]struct {
-		entity     string
-		away, back func(f *fakeProjects)
-	}{
-		"the project is not listed": {"nodes-12", func(f *fakeProjects) { delete(f.slugs, nodesProject) }, func(f *fakeProjects) { f.slugs[nodesProject] = "nodes" }},
-		"the projects are away":     {"nodes-12", func(f *fakeProjects) { f.slugsDown = true }, func(f *fakeProjects) { f.slugsDown = false }},
-		"the item is away":          {nodesItem, func(f *fakeProjects) { f.down = true }, func(f *fakeProjects) { f.down = false }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			e.knowsNodes()
-			room := wantNodesRoom()
-			room.Token.Entity = c.entity
-			id := e.want(room)[room.Name].AgentID
-			e.projects.set(c.away)
-			e.pass()
-			e.up(*e.row(id).WorkspaceID)
-			e.pass()
-			if got := e.asks(); len(got) != 0 || e.row(id).CommissionedTokenID != nil {
-				t.Fatalf("minted with %q", got)
-			}
-			e.projects.set(c.back)
-			e.svc.Restart(t.Context(), uuid.MustParse(id), "alice")
-			e.pass()
-			if got := e.asks(); len(got) != 1 || got[0][2] != nodesProject {
-				t.Errorf("minted with %q", got)
 			}
 		})
 	}

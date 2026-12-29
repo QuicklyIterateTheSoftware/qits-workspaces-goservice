@@ -8,8 +8,8 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 )
 
-// The toggle is asked for the containers' tokens and for the agents', also without nodes-control (qits-5404).
-func TestTheProjectClaimsToggleIsAskedForEveryToken(t *testing.T) {
+// Antigravity's terms toggle is wired for both lifecycle and agents, also without nodes-control.
+func TestAgyTermsToggleIsWired(t *testing.T) {
 	cfg := config.Config{}
 	cfg.Lifecycle.SystemURL = "http://qits-system.dev.internal:8080"
 	tokens := &auth.ClientCredentials{}
@@ -17,7 +17,7 @@ func TestTheProjectClaimsToggleIsAskedForEveryToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if svc := agentService(cfg, nil, life, tokens, slog.New(slog.DiscardHandler)); life.WithoutProject == nil || svc.WithoutProject == nil {
-		t.Error("a mint does not ask")
+	if svc := agentService(cfg, nil, life, tokens, slog.New(slog.DiscardHandler)); life.AgyTermsAccepted == nil || svc.AgyTermsAccepted == nil {
+		t.Error("AgyTermsAccepted is not wired")
 	}
 }

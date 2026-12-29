@@ -176,7 +176,7 @@ func TestARefinementSessionsTokenNamesTheQualifiedID(t *testing.T) {
 				asked = append(asked, ask)
 			}
 		}
-		if !sameAsks(asked, [][]string{{"refinement", "7", projectID, "qits-9"}}) {
+		if !sameAsks(asked, [][]string{{"refinement", "7", "", "qits-9"}}) {
 			t.Errorf("UUID unsaid %v: its token was asked for with %q", unsaid, asked)
 		}
 	}

@@ -561,16 +561,6 @@ func (s *Service) ProjectOfRepository(ctx context.Context, repositoryID string) 
 	return r.ProjectSlug, found, err
 }
 
-// projectOf is the UUID of a repository's project, by which tokens name it: ""
-// for none, an error when it cannot be told now.
-func (s *Service) projectOf(ctx context.Context, repositoryID string) (string, error) {
-	if repositoryID == "" || s.Repositories == nil {
-		return "", nil
-	}
-	r, _, err := s.Repositories.FindWithProject(ctx, repositoryID)
-	return r.ProjectID, err
-}
-
 // projectSlugOf is the slug of a repository's project for an event, nil when it cannot be named.
 func (s *Service) projectSlugOf(ctx context.Context, repositoryID string) *string {
 	if repositoryID == "" || s.Repositories == nil {

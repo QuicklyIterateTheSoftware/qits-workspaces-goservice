@@ -13,15 +13,14 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // project_slug says who declared an agent, and nothing it may do (qits-5404).
 
-// Two agents alike but for project_slug get the same token: the same Git refs, kind and items. Only what names
-// the declaring project differs: the contextId of a standing agent and of a named one without a context of its
-// own, and, where its kind still has it, the claim project.
+// Two agents alike but for project_slug get the same token: the same Git refs, kind and items, and no claim
+// project. Only what names the declaring project differs: the contextId of a standing agent and of a named one
+// without a context of its own.
 func TestTheDeclaringProjectDecidesNoRight(t *testing.T) {
 	c := newClaims(t)
 	kinds := c.everyKind()
@@ -52,34 +51,24 @@ func TestTheDeclaringProjectDecidesNoRight(t *testing.T) {
 		return all, project, contextID
 	}
 	for id, kind := range kinds {
-		for _, claimless := range []bool{false, true} {
-			if c.turn(""); claimless {
-				c.turn(kind)
+		ours, project, contextID := token(id, "qits")
+		theirs, theirProject, theirContextID := token(id, "ledger")
+		if !reflect.DeepEqual(ours, theirs) {
+			t.Errorf("%s: declared by ledger %v, by qits %v", kind, theirs, ours)
+		}
+		a := c.agentRow(id)
+		if kind == kindDeveloper {
+			if contextID != "qits-developer" || theirContextID != "ledger-developer" {
+				t.Errorf("the standing agent's contexts are %v and %v", contextID, theirContextID)
 			}
-			ours, project, contextID := token(id, "qits")
-			theirs, theirProject, theirContextID := token(id, "ledger")
-			if !reflect.DeepEqual(ours, theirs) {
-				t.Errorf("%s: declared by ledger %v, by qits %v", kind, theirs, ours)
-			}
-			a := c.agentRow(id)
-			if kind == lifecycle.TokenDeveloper {
-				if contextID != "qits-developer" || theirContextID != "ledger-developer" {
-					t.Errorf("the standing agent's contexts are %v and %v", contextID, theirContextID)
-				}
-			} else if named := a.TokenKind != nil && a.TokenContext == nil; named != (contextID != theirContextID) {
-				t.Errorf("%s: the contexts are %v and %v", kind, contextID, theirContextID)
-			}
-			if raw, _ := json.Marshal(ours); (kind == lifecycle.TokenDeveloper || kind == lifecycle.TokenAdhoc) && !strings.Contains(string(raw), "ticket/ledger-7") {
-				t.Errorf("%s: the refs lack its item's: %s", kind, raw)
-			}
-			switch {
-			case claimless && (project != nil || theirProject != nil):
-				t.Errorf("%s: without the claim it says %v and %v", kind, project, theirProject)
-			case !claimless && project != projectID && kind != lifecycle.TokenRoom:
-				t.Errorf("%s: the project is %v", kind, project)
-			case !claimless && kind == lifecycle.TokenDeveloper && theirProject != ledgerID:
-				t.Errorf("the standing agent's project is %v", theirProject)
-			}
+		} else if named := a.TokenKind != nil && a.TokenContext == nil; named != (contextID != theirContextID) {
+			t.Errorf("%s: the contexts are %v and %v", kind, contextID, theirContextID)
+		}
+		if raw, _ := json.Marshal(ours); (kind == kindDeveloper || kind == kindAdhoc) && !strings.Contains(string(raw), "ticket/ledger-7") {
+			t.Errorf("%s: the refs lack its item's: %s", kind, raw)
+		}
+		if project != nil || theirProject != nil {
+			t.Errorf("%s: unexpected project claim %v and %v", kind, project, theirProject)
 		}
 	}
 }
@@ -106,8 +95,7 @@ func (p *coldProjects) ProjectID(ctx context.Context, slug string) (string, bool
 }
 
 // A process that starts while qits-projects is away knows a project's two ids from the row of its desk or of a
-// named agent: tokens are renewed as before, agents are listed and made. Without such a row
-// a token with the claim waits for qits-projects, and one without it does not.
+// named agent: tokens are renewed as before, agents are listed and made.
 func TestAProcessStartedWhileQitsProjectsIsAwayKnowsTheProject(t *testing.T) {
 	away := httptest.NewServer(http.NotFoundHandler())
 	away.Close()
@@ -127,20 +115,14 @@ func TestAProcessStartedWhileQitsProjectsIsAwayKnowsTheProject(t *testing.T) {
 			}
 			p.cold.Store(true)
 			for id, kind := range kinds {
-				if kind == lifecycle.TokenRoom {
+				if kind == kindRoom {
 					continue // its project is its item's, which only qits-projects tells
 				}
 				if a := c.agentRow(id); !desk && a.TokenKind != nil {
 					continue // it is what the project lacks here
 				}
-				c.turn("")
-				needsRow := kind == lifecycle.TokenDeveloper // the others' project is their repository's
-				if got, err := c.renewed(id); (desk || !needsRow) && got != first[id] || !desk && needsRow && err == nil {
+				if got, err := c.renewed(id); err != nil || got != first[id] {
 					t.Errorf("%s: %q %v, was %q", kind, got, err, first[id])
-				}
-				c.turn(kind)
-				if _, err := c.renewed(id); err != nil {
-					t.Errorf("%s, without the claim: %v", kind, err)
 				}
 			}
 			list, err := c.svc.List(t.Context(), nil, nil, nil, projectID)
