@@ -34,6 +34,8 @@ type harnesses struct {
 	loseNext bool              // the next start does its work, and its answer is lost
 	begun    []string          // the sessions it launched, in order
 	heard    map[string][]string
+	unnamed  map[string]bool   // agents whose Antigravity has had no turn, so that it has named no session
+	refuseAs map[string]string // what a start on this harness is refused with
 }
 
 func (h *harnesses) answer(c call) (*daemonhost.Answer, error) {
@@ -43,6 +45,9 @@ func (h *harnesses) answer(c call) (*daemonhost.Answer, error) {
 	switch {
 	case c.path == daemonhost.AgentWorktrees && c.method == http.MethodPost:
 		id := fmt.Sprint(c.body["agentId"])
+		if why := h.refuseAs[fmt.Sprint(c.body["harness"])]; why != "" && h.running[id] == "" {
+			return answer(409, fmt.Sprintf(`{"message":%q}`, why)), nil
+		}
 		session, launched := h.running[id], false
 		if session == "" {
 			launched = true
@@ -61,6 +66,10 @@ func (h *harnesses) answer(c call) (*daemonhost.Answer, error) {
 				session = fmt.Sprintf("session-%d", h.n)
 			}
 			h.running[id], h.last[id] = session, session
+			delete(h.unnamed, id)
+			if c.body["harness"] == "AGY" && c.body["sessionId"] == nil {
+				h.unnamed[id] = true
+			}
 			h.begun = append(h.begun, session)
 		}
 		state := ""
@@ -72,6 +81,9 @@ func (h *harnesses) answer(c call) (*daemonhost.Answer, error) {
 			h.loseNext = false
 			return nil, &daemonhost.Unread{Status: 200, Err: errors.New("cut off")}
 		}
+		if h.unnamed[id] {
+			return answer(200, fmt.Sprintf(`{"commandId":"cmd-of-%s-%d","launched":%v,"resumed":false}`, session, len(h.begun), launched)), nil
+		}
 		return answer(200, fmt.Sprintf(`{"commandId":"cmd-of-%s-%d","sessionId":%q,"launched":%v%s}`, session, len(h.begun), session, launched, state)), nil
 	case strings.HasSuffix(c.path, "/"+daemonhost.VerbYieldIdle):
 		if h.old {
@@ -82,6 +94,8 @@ func (h *harnesses) answer(c call) (*daemonhost.Answer, error) {
 			h.yield()
 		}
 		switch {
+		case h.running[id] != "" && h.unnamed[id]:
+			return answer(409, `{"reason":"STARTING"}`), nil
 		case h.refuse != "" && h.running[id] == c.body["sessionId"]:
 			return answer(409, `{"reason":"`+h.refuse+`"}`), nil
 		case h.running[id] != "" && h.running[id] != c.body["sessionId"]:
@@ -131,7 +145,7 @@ type desk struct {
 
 func newDesk(t *testing.T) *desk {
 	t.Helper()
-	d := &desk{env: newEnv(t), h: &harnesses{running: map[string]string{}, last: map[string]string{}, heard: map[string][]string{}}}
+	d := &desk{env: newEnv(t), h: &harnesses{running: map[string]string{}, last: map[string]string{}, heard: map[string][]string{}, unnamed: map[string]bool{}, refuseAs: map[string]string{}}}
 	d.daemon.on(d.h.answer)
 	up, slot := d.wantedUp(wantDesk())
 	d.slot, d.id = slot, uuid.MustParse(up["desk"].AgentID)
