@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/eventkeep"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
@@ -106,6 +107,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
 	declared := waitsService(cfg, pool, tokens, hints, life, agentsSvc, log)
+	pages := feed.New(ctx, log)
+	life.Feed, agentsSvc.Feed, declared.Feed = pages, pages, pages
 	renames := &readableids.Renames{DB: pool, Repositories: life.Repositories}
 	bus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
@@ -147,6 +150,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
 	d.Daemons.Registry.Listen(agentsSvc.Listener())
 	d.Agents = agentsSvc
+	d.Feed = pages
 	if err := useReads(d, cfg, pool, tokens, hints, life, log); err != nil {
 		return err
 	}
@@ -159,6 +163,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	memory, stopMemory := projectMemory(ctx, pool, life.Repositories, d.Daemons)
 	defer stopMemory()
 	d.Waits = declared
+	d.Branches.Feed = pages
 	d.Branches.Kick, d.Branches.StillWorks, d.Branches.HoldsOpenItem = agentsSvc.Kick, agentsSvc.StillWorks, agentsSvc.HoldsOpenItem
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}

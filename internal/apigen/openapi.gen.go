@@ -5490,6 +5490,9 @@ func CancelDeskWait503(body APIError) CancelDeskWaitAnswer {
 	return CancelDeskWaitAnswer{apicall.JSON(503, body)}
 }
 
+// OpStreamLive is the operation streamLive.
+var OpStreamLive = apicall.Operation{ID: "streamLive", Pattern: "GET /workspaces/api/live"}
+
 // OpStreamEvents is the operation streamEvents.
 var OpStreamEvents = apicall.Operation{ID: "streamEvents", Pattern: "GET /workspaces/api/events"}
 
@@ -7673,6 +7676,20 @@ func RegisterDeskWaitController(mux apicall.Mux, h DeskWaitControllerEndpoints, 
 		a, err := h.CancelDeskWait(ctx, CancelDeskWaitCall{c})
 		return a.isCancelDeskWaitAnswer, err
 	}, options...)))
+}
+
+// LiveControllerEndpoints are the operations of the tag Live Controller.
+type LiveControllerEndpoints interface {
+	// StreamLive answers GET /workspaces/api/live.
+	// Which agents changed, as it happens (Server-Sent Events)
+	// It is raw: a stream of events
+	StreamLive(w http.ResponseWriter, r *http.Request)
+}
+
+// RegisterLiveController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterLiveController(mux apicall.Mux, h LiveControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpStreamLive.Pattern, gate(OpStreamLive, http.HandlerFunc(h.StreamLive)))
 }
 
 // GlobalEventsControllerEndpoints are the operations of the tag Global Events Controller.

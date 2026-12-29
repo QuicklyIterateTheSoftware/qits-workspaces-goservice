@@ -290,11 +290,14 @@ func (s *Service) publish(ctx context.Context, e eventstream.Event) bool {
 	return true
 }
 
-// announceAll announces each pending event with its agent's ids read after
-// the write committed, then evaluates those agents' attention again.
+// announceAll tells the open pages of the agents and announces each pending
+// event with its agent's ids read after the write committed, then evaluates those agents' attention again.
 func (s *Service) announceAll(ctx context.Context, ps []pending) {
 	if len(ps) == 0 {
 		return
+	}
+	for _, p := range ps {
+		s.Feed.AgentsChanged(p.agentID.String())
 	}
 	defer func() {
 		if s.Agents != nil {
