@@ -8,9 +8,8 @@ import (
 
 // Agents is what the agent machinery reads (qits-3344): the Java keys
 // qits.workspace.agent.*, qits.workspace.agent-dispatch.*,
-// qits.workspace.agent-activity.*, qits.workspace.agent-config.* and
-// qits.workspaces.attention.*, with the Java defaults. Each is set by its
-// QITS_WORKSPACES_ name below.
+// qits.workspace.agent-activity.* and qits.workspaces.attention.*, with
+// the Java defaults. Each is set by its QITS_WORKSPACES_ name below.
 type Agents struct {
 	SweepInterval           time.Duration // QITS_WORKSPACES_AGENT_SWEEP_INTERVAL, 5s
 	StoppedSlotReleaseAfter time.Duration // QITS_WORKSPACES_AGENT_STOPPED_SLOT_RELEASE_AFTER, 2m
@@ -31,9 +30,7 @@ type Agents struct {
 	RequestTimeout          time.Duration // QITS_WORKSPACES_AGENT_DISPATCH_REQUEST_TIMEOUT, 30s
 	ActivityEndedTTL        time.Duration // QITS_WORKSPACES_AGENT_ACTIVITY_ENDED_TTL, 30m
 	ActivitySweepInterval   time.Duration // QITS_WORKSPACES_AGENT_ACTIVITY_SWEEP_INTERVAL, 60s
-	// The agent-config repository handed to every start; both or neither.
-	AgentConfigRepositoryID   string        // QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_ID
-	AgentConfigRepositoryPath string        // QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_PATH
+
 	AttentionIdleAfter        time.Duration // QITS_WORKSPACES_ATTENTION_IDLE_AFTER, 30m
 	AttentionBlockedAfter     time.Duration // QITS_WORKSPACES_ATTENTION_BLOCKED_AFTER, 30m
 	AttentionRequestOverdue   time.Duration // QITS_WORKSPACES_ATTENTION_REQUEST_OVERDUE_AFTER, 3h
@@ -127,7 +124,5 @@ func loadAgents() (Agents, error) {
 			return a, fmt.Errorf("%s: true or false", b.name)
 		}
 	}
-	a.AgentConfigRepositoryID = get("QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_ID", "")
-	a.AgentConfigRepositoryPath = get("QITS_WORKSPACES_AGENT_CONFIG_REPOSITORY_PATH", "")
 	return a, nil
 }

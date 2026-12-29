@@ -69,8 +69,7 @@ type StartRequest struct {
 	SessionName *string `json:"sessionName,omitempty"`
 	// EntityFacts are sent only when the agent knows any of its item's facts, as Java sends them.
 	*EntityFacts
-	BlockSource *string      `json:"blockSource,omitempty"`
-	AgentConfig *AgentConfig `json:"agentConfig,omitempty"`
+	BlockSource *string `json:"blockSource,omitempty"`
 	// AgyTermsAccepted has the daemon answer what Antigravity asks at its first start on a node. A daemon that does
 	// not know the field writes nothing.
 	AgyTermsAccepted bool `json:"agyTermsAccepted,omitempty"`
@@ -89,12 +88,6 @@ func FactsOf(title, status *string, blocked *bool) *EntityFacts {
 		return nil
 	}
 	return &EntityFacts{EntityTitle: title, EntityStatus: status, EntityBlocked: blocked != nil && *blocked}
-}
-
-// AgentConfig is the agent-config repository a start names.
-type AgentConfig struct {
-	RepositoryID   string `json:"repositoryId"`
-	RepositoryPath string `json:"repositoryPath"`
 }
 
 // started is the daemon's answer to a start.
