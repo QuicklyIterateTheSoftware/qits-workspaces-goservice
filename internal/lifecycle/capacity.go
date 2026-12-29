@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -211,7 +212,7 @@ func (s *Service) nodeCapacity(ctx context.Context, names []string) ([]TargetCap
 			case r.keeps == "":
 				t.Detail = fmt.Sprintf("node %s has %d MiB free, and a workspace takes %d MiB", name, freeMb, size/mib)
 			case r.left != nil:
-				t.Detail = fmt.Sprintf("%s: it has room for %d MiB, and a workspace takes %d MiB; %s", reasonOn(name, *r.left < size), *r.room/mib, size/mib, r.keeps)
+				t.Detail = fmt.Sprintf("%s: it has room for %d MiB, and a workspace takes %d MiB; %s", cmp.Or(r.forOthers(size), reasonOn(name, *r.left < size)), max(*r.room, 0)/mib, size/mib, r.keeps)
 			default:
 				t.Detail = fmt.Sprintf("node %s has room for %d MiB, and a workspace takes %d MiB; %s",
 					name, max(*r.room, 0)/mib, size/mib, r.keeps)
@@ -453,11 +454,15 @@ func noRoomOn(m measured, s *Service, node string, size int64) *nodescontrol.Pro
 		return &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
 			Message: fmt.Sprintf("no space available: node %s: %s", node, r.keeps)}
 	case *r.room < size && r.left != nil:
-		return r.comesFirst(r.noRoomByShare(node, size), size)
+		return r.noRoomByShare(node, size)
 	case *r.room < size:
-		return r.comesFirst(&nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
+		p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: r.claim.who != "",
 			Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB (node %s: %s)",
-				size/mib, max(*r.room, 0)/mib, node, r.keeps)}, size)
+				size/mib, max(*r.room, 0)/mib, node, r.keeps)}
+		if reason := r.forOthers(size); reason != "" {
+			p.Message += ". " + reason
+		}
+		return p
 	}
 	return nil
 }

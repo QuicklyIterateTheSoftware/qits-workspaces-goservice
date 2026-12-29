@@ -112,13 +112,18 @@ func reasonOn(name string, byAllotment bool) string {
 // noRoomByShare is noRoomOn of a node whose percentages apply. FreeMemoryNeededMb is there when the memory of the node is the
 // reason, as in a refusal of nodes-control.
 func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
-	p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, ByAllotment: *r.left < size,
-		Message: fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB for the workspaces. %s: %s",
-			size/mib, max(*r.room, 0)/mib, reasonOn(name, *r.left < size), r.keeps)}
-	if !p.ByAllotment {
-		needed := size / mib
-		p.FreeMemoryNeededMb = &needed
+	reason := r.forOthers(size)
+	p := &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace, OthersFirst: r.claim.who != ""}
+	if reason == "" {
+		p.ByAllotment = *r.left < size
+		reason = reasonOn(name, p.ByAllotment)
+		if !p.ByAllotment {
+			needed := size / mib
+			p.FreeMemoryNeededMb = &needed
+		}
 	}
+	p.Message = fmt.Sprintf("no space available: %d MiB were asked for, and the most that a fitting node has free is %d MiB for the workspaces. %s: %s",
+		size/mib, max(*r.room, 0)/mib, reason, r.keeps)
 	return p
 }
 

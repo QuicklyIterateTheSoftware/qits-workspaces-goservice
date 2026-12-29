@@ -185,18 +185,12 @@ func joined(a, b string) string {
 	return a + "; " + b
 }
 
-// comesFirst marks the refusal p of a node on which another one comes first: nodes-control is not asked then. The message says so
-// when that is the reason, and not the node.
-func (r nodeRoom) comesFirst(p *nodescontrol.Problem, size int64) *nodescontrol.Problem {
-	if r.claim.who == "" {
-		return p
+// forOthers says for people who gets what is free, when size bytes would fit but for them; "" else.
+func (r nodeRoom) forOthers(size int64) string {
+	if r.claim.who == "" || r.room == nil || *r.room+r.claim.kept() < size {
+		return ""
 	}
-	p.OthersFirst = true
-	if r.room != nil && *r.room+r.claim.kept() >= size {
-		p.ByAllotment, p.FreeMemoryNeededMb = false, nil
-		p.Message += ". What is free there goes to " + r.claim.who + " first"
-	}
-	return p
+	return "What is free there goes first to " + r.claim.who
 }
 
 // lockedNode runs fn under the lock of node, as placeOn does, so that it does not fall between the measurement and the request of

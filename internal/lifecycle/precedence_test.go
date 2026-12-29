@@ -18,8 +18,8 @@ import (
 // Who comes first for the memory of a node (qits-5823, precedence.go).
 
 const (
-	forTheDesk = "What is free there goes to the project workspace "
-	forTheLong = ", which has waited longest first"
+	forTheDesk = "What is free there goes first to the project workspace "
+	forTheLong = ", which has waited longest"
 )
 
 // desk is a project workspace that runs, with an agent.
@@ -102,7 +102,7 @@ func TestTheDeskKeepsItsPlace(t *testing.T) {
 					if name != "recreated" { // there it would start the desk after the 2 minutes
 						other.StartWaiting(ctx)
 						e.Service.StartWaiting(ctx)
-						waits(t, e, w.ID, forTheDesk+d.WorkspaceID+" first")
+						waits(t, e, w.ID, forTheDesk+d.WorkspaceID)
 					}
 				}
 				fresh := slot(t, e)
@@ -115,7 +115,15 @@ func TestTheDeskKeepsItsPlace(t *testing.T) {
 					t.Fatalf("asked %d times while the desk had no container", n-asked)
 				}
 				end.comeBack(t, e, d)
-				runs(t, e, d.ID)
+				if name != "gone" { // that row stays RUNNING, and its daemon comes back
+					runs(t, e, d.ID)
+				}
+				if got := row(t, e, d.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.QueuedAt != nil {
+					t.Fatalf("the desk: %s %s", got.RuntimeStatus, str(got.RuntimeError))
+				}
+				if c, _, ok := e.Nodes.Container(row(t, e, d.ID).ContainerID.String()); !ok || c.State != nodescontrol.StateRunning {
+					t.Fatalf("the desk's container: %+v", c)
+				}
 				waits(t, e, w.ID, "no space available")
 				pass(2*time.Minute + time.Second)
 				e.Nodes.Forget("c1")
@@ -157,11 +165,13 @@ func TestAStoppedDeskWithoutAgentsKeepsNothing(t *testing.T) {
 	if err := e.Service.Stop(ctx, d.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	startRefused(t, e, forTheDesk)
+	pass := clock(e)
+	w := startRefused(t, e, forTheDesk)
+	pass(2 * time.Minute)
 	if _, err := e.Service.DB.Exec(ctx, "update agent_worktree set run_state = 'STOPPED' where workspace_id = $1", d.ID); err != nil {
 		t.Fatal(err)
 	}
-	startedOnNodes(t, e)
+	startsNow(t, e, store.Workspace{ID: w.ID})
 }
 
 // waitingWorker is a worker's workspace of 10240 MiB whose start waits.
