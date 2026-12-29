@@ -225,7 +225,8 @@ func (q *Queries) ListDueAgentGoals(ctx context.Context, now time.Time) ([]Agent
 const listItemsPausedByWaits = `-- name: ListItemsPausedByWaits :many
 select distinct coalesce(work_qualified_id, '')::text from agent_wait
 where state = 'OPEN'
-  and event_name in ('BranchDeliveryChanged', 'ReleaseRequestStateChanged', 'ReleaseRequestStepChanged', 'ReleaseRequestPhaseEnded')
+  and event_name in ('BranchDeliveryChanged', 'ReleaseRequestStateChanged', 'ReleaseRequestStepChanged', 'ReleaseRequestPhaseEnded',
+    'EntityCommented')
   and (agent_id = $1::uuid or project_agent_subject = $2::text)
 `
 
@@ -234,9 +235,9 @@ type ListItemsPausedByWaitsParams struct {
 	Subject *string
 }
 
-// The items that the agent has an OPEN wait for on a release or on a branch's delivery, whether it holds the wait as an
-// agent or, as a standing agent does, by its credential's subject. ” is a wait that names no item. Such a wait ends
-// by itself when its delivery fails, gets stuck or was never asked for, so an open one is under way.
+// The items that the agent has an OPEN wait for on a release, on a branch's delivery or on an answer in a comment thread,
+// whether it holds the wait as an agent or, as a standing agent does, by its credential's subject. ” is a wait that names
+// no item. A wait on a delivery ends by itself when that fails, gets stuck or was never asked for, so an open one is under way.
 func (q *Queries) ListItemsPausedByWaits(ctx context.Context, arg ListItemsPausedByWaitsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listItemsPausedByWaits, arg.AgentID, arg.Subject)
 	if err != nil {

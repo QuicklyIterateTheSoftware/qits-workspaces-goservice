@@ -15,11 +15,12 @@ import (
 )
 
 // The goal (qits-5415, qits-5771): an agent that holds items has one goal, the same for all of them: its list of items
-// shows only VERIFIED ones or none. It names no item, so it stays right while items come, move and go.
+// shows only VERIFIED or REFINED ones, or none. It names no item, so it stays right while items come, move and go.
 //
 // An agent gets it when it has sat idle for a while, with no turn and no background work, although an item of its can go
-// on (outlookOf). An item that is paused cannot: a release or a branch's delivery that the agent has an open wait for
-// is under way, or it has an unmet need, a block, or a tag for a person or a condition. No other wait pauses it.
+// on (outlookOf). A REFINED item asks for nothing, since a person may have asked for no more. An item that is paused
+// cannot go on: the agent has an open wait for a release, a branch's delivery or an answer to a comment, or the item
+// has an unmet need, a block, or a tag for a person or a condition. No other wait pauses it.
 // A paused item does not meet the goal. When nothing but paused items is left, the platform clears it (endGoals).
 //
 // The reconciliation of the claims finds who holds an item that can go on, and makes a goal due (goalFirst). Once one
@@ -55,10 +56,10 @@ const (
 // A worker's guide has it file an issue and give the item back instead.
 const (
 	goalText = "Reached when the output of `qits work list --assigned-to-me`, run after your last change and shown here, " +
-		"has only VERIFIED epics and tickets, or none. Do yourself whatever you can: start it, test it, fix it. " +
+		"has only VERIFIED or REFINED epics and tickets, or none. Do yourself whatever you can: start it, test it, fix it. " +
 		"Give an item back only if it cannot go on soon, with a need that says what it waits for. " +
-		"An item is paused, which does not reach the goal, while a release or branch delivery that you have a `qits wait` for " +
-		"is under way, or while it has an unmet need, a block or a tag. A timer or any other wait pauses nothing. " +
+		"An item is paused, which does not reach the goal, while you have a `qits wait` for its release, its branch or an answer " +
+		"to a comment, or while it has an unmet need, a block or a tag. A timer or any other wait pauses nothing. " +
 		"For a person's answer use `qits work block --entity ID --reason '...'`, and `qits work unblock --entity ID` once you " +
 		"have it, unless your guide has you give the item back. " +
 		"Each phase gets a fresh subagent; the one that verifies did not implement the item."
@@ -256,7 +257,7 @@ func waitedFor(waits []string, id string) bool {
 
 // outlook is what an agent's items ask of it now.
 type outlook struct {
-	goOn   []string          // the items that are not VERIFIED yet and can go on
+	goOn   []string          // the items that are neither VERIFIED nor REFINED and can go on
 	paused []string          // those that cannot now
 	needs  map[string]string // of these, what the unmet needs of an item are
 }
@@ -266,7 +267,7 @@ func outlookOf(held []WorkItem, waits []string) outlook {
 	o := outlook{needs: map[string]string{}}
 	for _, w := range held {
 		id, status := w.QualifiedID, strings.ToUpper(strings.TrimSpace(w.Status))
-		if id == "" || (w.Archetype != "TICKET" && w.Archetype != "EPIC") || slices.Contains([]string{"", "VERIFIED", "DONE", "DROPPED"}, status) {
+		if id == "" || (w.Archetype != "TICKET" && w.Archetype != "EPIC") || slices.Contains([]string{"", "REFINED", "VERIFIED", "DONE", "DROPPED"}, status) {
 			continue
 		}
 		back, unmet := keptBack(w) || waitedFor(waits, id), unmetNeeds(w.Needs)

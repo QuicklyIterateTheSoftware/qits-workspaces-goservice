@@ -193,11 +193,15 @@ func TestAnAgentsWaitIsHeldForTheItemItIsOn(t *testing.T) {
 		}
 		s.exec(t, "delete from agent_wait")
 	}
+	comments := func(id string) map[string]any {
+		return map[string]any{"selection": map[string]any{"event": "EntityCommented", "when": []any{[]any{
+			map[string]any{"path": "entityId", "op": "exact", "value": id}}}}}
+	}
 	onItem := map[string]any{"workItem": "qits-7", "statuses": []string{"DONE"}}
 	own := "/workspaces/api/agents/" + agent.String() + "/waits"
 	declare(anyWaits, onItem, "qits-7")
 	for _, path := range []string{own, anyWaits} {
-		for _, body := range []map[string]any{branch("ticket/qits-7"), branch(" epic/qits-7-web "), reaches("qits-7"), reaches(mine.ID)} {
+		for _, body := range []map[string]any{branch("ticket/qits-7"), branch(" epic/qits-7-web "), reaches("qits-7"), reaches(mine.ID), comments("qits-7")} {
 			declare(path, body, "qits-7")
 		}
 		for _, body := range []map[string]any{branch("ticket/other-7"), reaches("other-7")} { // of another project (qits-5428)

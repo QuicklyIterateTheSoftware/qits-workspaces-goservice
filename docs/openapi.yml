@@ -152,7 +152,7 @@ components:
           type: string
           format: date-time
           description: "Since when a goal is due for an agent that leads its own items: the platform's message that
-            asks it to bring all its items to VERIFIED. It is sent once the agent has been idle for a while, if an
+            asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a while, if an
             item can go on then. Left out when none is due, and until the time for the next one after a goal."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
