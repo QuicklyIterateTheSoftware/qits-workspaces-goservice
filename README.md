@@ -637,7 +637,8 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   - The issue is resolved after an hour without a failure, not while the desk is down. While it is open, the one of the 15 minutes is not filed, and it does
     not begin while that one is there. The memory is kept as before.
 - **The issue of a desk that waits for memory advises what fits the reason**: to stop another workspace only when that can free memory for it, else the nodes, the
-  placement nodes or the percentage (`memoryAdvice`).
+  placement nodes, the containers of others or the percentage (`memoryAdvice`). Without percentages the reason does not tell whether another workspace has memory
+  there, so the issue says "if".
 - **qits-projects refuses an issue whose description has more than 280 characters** (qits-5861). So each text is made to fit: the reason and the names of the
   nodes get the room that is left, and a cut ends in "…" or "and 3 more". The WARN has all of it. An issue that is refused is asked for again every 2 minutes;
   the reason is in the log as a WARN when it is new for this trouble, in each process, and at DEBUG after that. New is another status or message; another number in it

@@ -43,7 +43,8 @@ const (
 const (
 	noPercentage    = "the workspaces have no percentage of the memory of node "
 	percentageIsWhy = "The percentage of the workspaces on node "
-	othersHave      = "their other containers have %d MiB of it"
+	othersHaveSome  = "their other containers have "
+	othersHave      = othersHaveSome + "%d MiB of it"
 )
 
 // share is what this service has of a node whose percentages apply.

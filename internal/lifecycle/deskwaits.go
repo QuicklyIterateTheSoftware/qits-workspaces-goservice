@@ -447,7 +447,7 @@ func DeskIssueText(row store.Workspace, kind string) string {
 		before += " fails to start"
 		after = ". It is tried again by itself. With the cause gone, `qits workspaces start " + id + "` starts it at once. This issue then closes by itself."
 	default:
-		waitsFor, advice := memoryAdvice(why)
+		waitsFor, advice := memoryAdvice(why, deref(row.Node))
 		before += " waits for " + waitsFor
 		if waitsFor == "memory" {
 			where := "its nodes"
@@ -462,8 +462,8 @@ func DeskIssueText(row store.Workspace, kind string) string {
 }
 
 // memoryAdvice is what the desk waits for, and what helps, by the reason why no node had the memory for it: stopping another workspace
-// does so only when that has memory of which the desk gets some.
-func memoryAdvice(why string) (waitsFor, advice string) {
+// does so only when that has memory of which the desk gets some. Only where the percentages apply does the reason tell whether one has.
+func memoryAdvice(why, node string) (waitsFor, advice string) {
 	has := func(part string) bool { return strings.Contains(why, part) }
 	switch {
 	case has(noNodeListed), has(noNodeKnown):
@@ -476,8 +476,12 @@ func memoryAdvice(why string) (waitsFor, advice string) {
 		return "memory", "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. This issue then closes by itself."
 	case has(budgetUnread):
 		return "memory", "Stopping another one does not help. It is tried again, and once the desk starts, this issue closes by itself."
+	case has(reasonOn(node, false)) && has(fmt.Sprintf(othersHave, 0)):
+		return "memory", "No other workspace has memory there; `qits nodes containers list` shows who has. Once enough is free, this issue closes by itself."
+	case has(othersHaveSome) && !has(fmt.Sprintf(othersHave, 0)):
+		return "memory", "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
 	}
-	return "memory", "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+	return "memory", "If another one has memory there, stop it: `qits workspaces list`, `qits workspaces stop <number>`. Else others have it. This issue then closes by itself."
 }
 
 // RepeatedIssueText is the description of the issue of a desk that failed that many times within an hour, the last time for the reason why.
