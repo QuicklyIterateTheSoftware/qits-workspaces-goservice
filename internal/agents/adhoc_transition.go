@@ -203,6 +203,7 @@ func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktre
 	}); err != nil {
 		return err
 	}
+	s.clearTransitionState(a.ID)
 	action := "asked for a handover-only decommission"
 	if targetHarness != nil {
 		action = "asked to transition to " + *targetHarness
@@ -267,7 +268,7 @@ func (s *Service) cancelTransition(ctx context.Context, id uuid.UUID, tell bool)
 	if err != nil || !cancelled {
 		return err
 	}
-	s.transitionAnswers(id)
+	s.clearTransitionState(id)
 	s.log().Info("an ad-hoc agent transition was cancelled", "agent", id)
 	s.settled(ctx, a)
 	return nil
@@ -374,6 +375,11 @@ func (s *Service) resolveTransitions(ctx context.Context) {
 			delete(s.transitionAway, id)
 		}
 	}
+	for id := range s.transitionNudged {
+		if !slices.ContainsFunc(rows, func(tr store.AgentTransition) bool { return tr.SourceAgentID == id }) {
+			delete(s.transitionNudged, id)
+		}
+	}
 	s.mu.Unlock()
 	for _, tr := range rows {
 		s.warn("ad-hoc transition", s.resolveTransition(ctx, tr))
@@ -453,13 +459,28 @@ func (s *Service) resolveTransition(ctx context.Context, tr store.AgentTransitio
 		}
 		return nil
 	}
-	answer, err := s.mayDiscard(ctx, a, false)
+	var wholeOverride *bool
+	if tr.TargetHarness != nil {
+		// An in-place harness transition spawns the replacement in this same workspace,
+		// so only the departing agent's own worktree is removed — never check base clones
+		// or sibling directories outside it (qits-6030).
+		wholeOverride = ptr(false)
+	}
+	answer, err := s.mayDiscardWithScope(ctx, a, false, wholeOverride)
 	if err != nil {
 		r, ok := lifecycle.AsRefusal(err)
 		switch {
 		case !ok || r.Status != http.StatusConflict:
 			return err
 		case r.Code == CodeLeftoverWork:
+			left := listed(answer.check, mostKept, keptLength)
+			nudged, err := s.nudgeTransitionLeftover(ctx, a.ID, tr, left)
+			if err != nil {
+				return err
+			}
+			if nudged {
+				return nil
+			}
 			is, found, err := s.getAgent(ctx, a.ID)
 			if err != nil || !found {
 				return err
@@ -468,7 +489,7 @@ func (s *Service) resolveTransition(ctx context.Context, tr store.AgentTransitio
 			if err != nil || !sameTime(curTr.IdleAt, tr.IdleAt) || is.PendingText != nil {
 				return err
 			}
-			return s.failTransition(ctx, a.ID, "it ended its handover turn, and still has work that is not pushed: "+listed(answer.check, mostKept, keptLength))
+			return s.failTransition(ctx, a.ID, "it ended its handover turn, and still has work that is not pushed: "+left)
 		case r.Code == CodeBusy:
 			if why := s.transitionAwayTooLong(a.ID, now, stillRuns); why != "" {
 				return s.failTransition(ctx, a.ID, why)
@@ -572,7 +593,13 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 	// 3. Remove the old ad-hoc agent (workspace stays alive when replacement exists).
 	stopped := false
 	if s.daemonLive(w.ID) {
-		switch o := s.removeOn(ctx, w.ID, a.ID, false, s.endsWith(ctx, a)); o {
+		whole := s.endsWith(ctx, a)
+		if tr.TargetHarness != nil {
+			// The replacement agent has not been started on the daemon yet, so on disk this
+			// agent is still the only directory; tell the daemon the workspace stays alive (qits-6030).
+			whole = ptr(false)
+		}
+		switch o := s.removeOn(ctx, w.ID, a.ID, false, whole); o {
 		case outcomeOK:
 			stopped = true
 		case outcomeUnknownAgent:
@@ -599,7 +626,7 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 	}); err != nil {
 		return err
 	}
-	s.transitionAnswers(a.ID)
+	s.clearTransitionState(a.ID)
 	s.log().Info("an ad-hoc agent transition completed", "agent", a.ID, "targetHarness", deref(tr.TargetHarness),
 		"replacement", tr.ReplacementAgentID, "handoverBytes", len(deref(tr.HandoverText)))
 	s.Kick()
@@ -699,7 +726,7 @@ func (s *Service) failTransition(ctx context.Context, id uuid.UUID, reason strin
 	}); err != nil {
 		return err
 	}
-	s.transitionAnswers(id)
+	s.clearTransitionState(id)
 	s.log().Info("an ad-hoc agent transition failed: "+reason, "agent", id)
 	if a, found, err := s.getAgent(ctx, id); err == nil && found {
 		s.settled(ctx, a)
@@ -725,6 +752,64 @@ func (s *Service) transitionAnswers(id uuid.UUID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.transitionAway, id)
+}
+
+func (s *Service) clearTransitionState(id uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.transitionAway, id)
+	delete(s.transitionNudged, id)
+}
+
+// nudgeTransitionLeftover gives an ad-hoc agent one follow-up turn when its handover turn
+// ends with unpushed or uncommitted work (for example after a transient API drop mid-handover,
+// qits-6030). Returns true when a nudge was queued.
+func (s *Service) nudgeTransitionLeftover(ctx context.Context, id uuid.UUID, tr store.AgentTransition, left string) (bool, error) {
+	s.mu.Lock()
+	already := s.transitionNudged[id]
+	s.mu.Unlock()
+	if already {
+		return false, nil
+	}
+	nudge := "Your handover turn ended, but work is still not pushed: " + left +
+		". Commit and push anything you want to keep or discard the rest, then output your structured handover as your final response."
+	var a store.AgentWorktree
+	nudged := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, found, err := lockAgent(ctx, q, id)
+		if err != nil || !found || row.State != apigen.AgentStateActive.String() || row.PendingText != nil {
+			return err
+		}
+		cur, err := q.LockAgentTransition(ctx, id)
+		if err != nil || cur.Status != apigen.AgentTransitionStatusHandover.String() || cur.ClaimedAt != nil || !sameTime(cur.IdleAt, tr.IdleAt) {
+			return err
+		}
+		s.appendTurn(&row, nudge, false)
+		if err := update(ctx, q, row); err != nil {
+			return err
+		}
+		if err := q.SetAgentTransitionTurn(ctx, store.SetAgentTransitionTurnParams{
+			HeardAt:       cur.HeardAt,
+			IdleAt:        nil,
+			SeenAt:        cur.SeenAt,
+			SourceAgentID: id,
+		}); err != nil {
+			return err
+		}
+		a, nudged = row, true
+		return nil
+	})
+	if err != nil || !nudged {
+		return false, err
+	}
+	s.mu.Lock()
+	s.transitionNudged[id] = true
+	delete(s.transitionAway, id)
+	s.mu.Unlock()
+	s.log().Info("nudged ad-hoc agent to finish handover cleanup", "agent", id, "leftover", left)
+	s.settled(ctx, a)
+	s.Kick()
+	return true, nil
 }
 
 func (s *Service) transitionNotHearing(a store.AgentWorktree, tr store.AgentTransition, now time.Time) string {

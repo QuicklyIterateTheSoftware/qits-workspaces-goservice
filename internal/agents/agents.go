@@ -268,6 +268,8 @@ type Service struct {
 	removalAway map[uuid.UUID]time.Time
 	// transitionAway is what an ad-hoc transition waits for, and since when (adhoc_transition.go).
 	transitionAway map[uuid.UUID]time.Time
+	// transitionNudged tracks ad-hoc transitions that already received one leftover-work nudge (qits-6030).
+	transitionNudged map[uuid.UUID]bool
 	// replacing: the replaces of a container that are under way, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
@@ -399,6 +401,7 @@ func New(s *Service) *Service {
 	s.adhocExits = map[uuid.UUID]string{}
 	s.removalAway = map[uuid.UUID]time.Time{}
 	s.transitionAway = map[uuid.UUID]time.Time{}
+	s.transitionNudged = map[uuid.UUID]bool{}
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}
