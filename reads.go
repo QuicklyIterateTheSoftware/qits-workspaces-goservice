@@ -33,9 +33,10 @@ func hintsFor(life *lifecycle.Service) *events.Hub {
 // hub. The agent machinery (qits-3344) sets d.Branches.Kick and calls d.Hints.
 func useReads(d *app.Deps, cfg config.Config, pool *db.Pool, tokens *auth.ClientCredentials, hub *events.Hub,
 	life *lifecycle.Service, log *slog.Logger) error {
+	gitmirror.CleanLegacyCache(cfg.Git.DataDir, cfg.Git.CacheDir, log)
 	repos := life.Repositories
 	mirrors, err := gitmirror.New(gitmirror.Options{
-		Root: cfg.Git.DataDir,
+		Root: cfg.Git.CacheDir,
 		Remotes: gitmirror.HostRemotes{BaseURL: cfg.Git.HostURL, Tokens: tokens,
 			Lookup: func(ctx context.Context, repoID string) (string, string, error) {
 				repo, found, err := repos.Find(ctx, repoID)

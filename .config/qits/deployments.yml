@@ -38,9 +38,9 @@ ingress: direct
 certificate_reload: memory
 
 # START-FIRST: the migrations take a postgres advisory lock, and the transcript store on the
-# volume below is safe with two writers: each append takes a file lock and checks the size held
-# (qits-3345). The git mirrors there (qits-3347) are a cache that git's own lock files guard. So
-# two processes during a deploy are safe.
+# data volume below is safe with two writers: each append takes a file lock and checks the size
+# held (qits-3345). The git mirrors on the git-cache volume (qits-3347, split in qits-6000) are a
+# cache that git's own lock files guard. So two processes during a deploy are safe.
 update_order: start-first
 
 # THE MEMORY CEILING. One Go process, and since qits-3347 the git processes of branch merge, cleanup
@@ -54,11 +54,13 @@ memory: 384m
 # nodes, through nodes-control with the same client (qits-5341).
 resources: postgresql:db, postgresql:eventstream:qits_workspaces_goservice_eventstream, idp:client
 
-# THIS SERVICE'S OWN VOLUME (qits-3345), as the Java service declares it: the deployer names it
-# qits-workspaces-goservice-data. It holds the transcript store the workspace daemons ship agent
-# sessions into (/data/workspaces/transcripts). Not the Java service's volume: nothing of the
-# Java service's storage is reused (owner ruling 2026-12-04).
-volumes: private:data:/data
+# THIS SERVICE'S OWN VOLUMES (qits-3345, qits-6000):
+# - private:data:/data (qits-workspaces-goservice-data) holds the transcript store the workspace
+#   daemons ship agent sessions into (/data/workspaces/transcripts) and is backed up.
+# - private:git-cache:/git-cache (qits-workspaces-goservice-git-cache) holds the internal git
+#   mirrors and worktrees cache rebuilt from qits-githost and is excluded from backups.
+# Not the Java service's volume: nothing of the Java service's storage is reused (owner ruling 2026-12-04).
+volumes: private:data:/data, private:git-cache:/git-cache
 
 # Supersedes 2026.1226.135111, V0035, 2026.1226.142128 (qits-5391), and 2026.1227.113935.
 # Before going below 2026.1227.165642 (qwogs-rr-378, epic/qits-5404-lease), end running workspaces of
