@@ -75,15 +75,22 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			}
 			continue
 		}
+		if r.Method == http.MethodPost && r.Path == "/workspaces/api/workers/memory/requests" {
+			// Only live workers (qits:agent) may request memory (qits-5869).
+			if code, _ := s.do(r.Method, path, s.bearer, []byte(`{}`)); code != http.StatusForbidden {
+				t.Errorf("%s as an admin: %d, want 403", r.Key(), code)
+			}
+			continue
+		}
 		if code, body := s.do(r.Method, path, s.bearer, []byte(`{}`)); code == http.StatusForbidden || code == http.StatusNotImplemented ||
 			code == http.StatusUnauthorized {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 36 {
-		t.Fatalf("%d built routes, want 36", n)
+	if n != 42 {
+		t.Fatalf("%d built routes, want 42", n)
 	}
-	if len(built) != 36 {
+	if len(built) != 42 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }

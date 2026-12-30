@@ -1,0 +1,24 @@
+{
+  "requests": [
+    {
+      "id": "00000000-0000-4000-8000-0000000000d1",
+      "agentId": "00000000-0000-4000-8000-0000000000a7",
+      "workerName": "worker-1",
+      "itemQualifiedId": "contract-00000001-10",
+      "askedMb": 9216,
+      "requestedMb": 9216,
+      "grantedMb": null,
+      "reason": "running full integration suite",
+      "state": "PENDING",
+      "decidedBy": null,
+      "decidedAt": null,
+      "decisionReason": null,
+      "waitingForRoom": false,
+      "roomNotifiedAt": null,
+      "appliedAt": null,
+      "endedAt": null,
+      "endedReason": null,
+      "createdAt": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

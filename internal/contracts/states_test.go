@@ -212,6 +212,7 @@ var stateSetups = map[string]stateSetup{
 	"a-worker-at-work":                  seed(aWorkerAtWork),
 	"a-worker-that-waits-for-quota":     seed(aWorkerThatWaitsForQuota),
 	"a-platform-that-knows-its-quotas":  seed(theQuotas),
+	"a-worker-with-a-memory-request":    seed(aWorkerWithMemoryRequest),
 
 	"a-work-item-with-no-workspaces":     seed(func(testing.TB, *backend) {}),
 	"no-agent-with-that-id":              seed(func(testing.TB, *backend) {}),

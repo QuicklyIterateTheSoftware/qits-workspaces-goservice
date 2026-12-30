@@ -102,7 +102,14 @@ var entityDocs = entitydocs.Options{
 		// The lives of the workers (qits-5421).
 		"provider_quota":         entitydocs.Domain("listQuotas", "reportQuota").Through(apigen.ProviderQuota{}, apigen.HarnessQuotaGroup{}),
 		"provider_quota_history": entitydocs.Domain("listQuotaHistory").Through(apigen.ProviderQuota{}),
-		"worker":                 entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
+		"worker": entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
+		"worker_memory_request": entitydocs.Domain(
+			"listWorkerMemoryRequests", "requestWorkerMemory", "getWorkerMemoryStatus",
+			"grantWorkerMemoryRequest", "refuseWorkerMemoryRequest", "releaseWorkerMemory",
+		).Through(
+			apigen.WorkerMemoryRequest{}, apigen.WorkerMemoryRequestList{}, apigen.WorkerMemoryRequestResult{},
+			apigen.WorkerMemoryStatus{}, apigen.WorkerMemoryGrantResult{}, apigen.ReleaseWorkerMemoryResult{},
+		),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
 			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
 	},

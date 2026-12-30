@@ -548,6 +548,15 @@ func (s *Service) settleStandingClaims(ctx context.Context, agent store.AgentWor
 		}
 		changed = true
 	}
+	if isWorker(agent) {
+		endedGrants, err := s.reconcileWorkerMemoryAgainstItems(ctx, agent.ID, items, refs)
+		if err != nil {
+			return changed, err
+		}
+		if endedGrants {
+			statusChanged = true
+		}
+	}
 	if (changed || statusChanged) && isWorker(agent) {
 		s.reconcileWorkerMemoryForAgent(ctx, agent.ID)
 	}

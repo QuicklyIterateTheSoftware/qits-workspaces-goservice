@@ -1,0 +1,27 @@
+{
+  "request": {
+    "id": "00000000-0000-4000-8000-0000000000d1",
+    "agentId": "00000000-0000-4000-8000-0000000000a7",
+    "workerName": "worker-1",
+    "itemQualifiedId": "contract-00000001-10",
+    "askedMb": 9216,
+    "requestedMb": 9216,
+    "grantedMb": 9216,
+    "reason": "running full integration suite",
+    "state": "GRANTED",
+    "decidedBy": "dev",
+    "decidedAt": "2026-01-01T00:00:00Z",
+    "decisionReason": "node has room",
+    "waitingForRoom": false,
+    "roomNotifiedAt": null,
+    "appliedAt": "2026-01-01T00:00:00Z",
+    "endedAt": null,
+    "endedReason": null,
+    "createdAt": "2026-01-01T00:00:00Z"
+  },
+  "applied": true,
+  "waitingForRoom": false,
+  "currentMemoryMb": 9216,
+  "targetMemoryMb": 9216,
+  "message": "Granted 9 GB (9216 MiB) for contract-00000001-10 and applied live (container limit is now 9 GB (9216 MiB))."
+}

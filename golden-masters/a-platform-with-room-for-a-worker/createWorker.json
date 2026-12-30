@@ -27,5 +27,7 @@
   "initialMemoryMb": 10240,
   "oomKills": null,
   "lastOomMemoryMb": null,
-  "lastOomAt": null
+  "lastOomAt": null,
+  "memoryGrantMb": null,
+  "memoryGrantItem": null
 }

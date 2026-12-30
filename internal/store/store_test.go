@@ -70,7 +70,7 @@ func TestMigrationsApplyOnAnEmptyDatabase(t *testing.T) {
 	want := []string{"adhoc_lease", "agent_branch", "agent_goal", "agent_prompt_attachment", "agent_prompt_draft", "agent_usage", "agent_wait",
 		"agent_worktree", "branch_delivery_notice", "desk_memory_wait", "desk_trouble", "kept_work_volume", "placement_node", "project_memory_file", "project_memory_seen",
 		"project_memory_version", "provider_quota", "provider_quota_history", "standing_agent_claim", "standing_agent_notice",
-		"thread_notice", "transcript_usage_message", "wait_delivery", "wait_notice", "worker", "workspace", "workspace_directory", "workspace_event"}
+		"thread_notice", "transcript_usage_message", "wait_delivery", "wait_notice", "worker", "worker_memory_request", "workspace", "workspace_directory", "workspace_event"}
 	if len(tables) != len(want) {
 		t.Fatalf("tables %v, want %v", tables, want)
 	}

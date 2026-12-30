@@ -408,6 +408,14 @@ func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
 
 func (f *fakeLife) ReconcileWorkerMemory(context.Context, int64) {}
 
+func (f *fakeLife) WorkerMemorySnapshot(context.Context, uuid.UUID) (lifecycle.WorkerMemorySnapshot, error) {
+	return lifecycle.WorkerMemorySnapshot{}, nil
+}
+
+func (f *fakeLife) ApplyWorkerMemoryGrant(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+	return lifecycle.WorkerMemoryApplyResult{Applied: true}, nil
+}
+
 func (f *fakeLife) Start(_ context.Context, id int64) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

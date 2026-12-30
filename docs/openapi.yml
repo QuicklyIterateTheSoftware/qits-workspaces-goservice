@@ -2742,8 +2742,220 @@ components:
           type: [string, "null"]
           format: date-time
           description: "When the last OOM kill on the worker's workspace was observed."
+        memoryGrantMb:
+          type: [integer, "null"]
+          format: int32
+          description: "Highest active granted memory floor in MiB for this worker, or null when no grant is active (qits-5869)."
+        memoryGrantItem:
+          type: [string, "null"]
+          description: "Qualified id of the work item holding the highest active memory grant, or null when no grant is active (qits-5869)."
         waitsForQuota:
           $ref: "#/components/schemas/WaitsForQuota"
+    WorkerMemoryRequestState:
+      type: string
+      description: "PENDING: waiting for the delivery desk or owner. GRANTED: active temporary memory floor. REFUSED: declined with a reason. RELEASED: returned by the worker or revoked. ENDED: automatically closed when the item finished, moved away, was superseded, or the worker ended."
+      enum:
+      - PENDING
+      - GRANTED
+      - REFUSED
+      - RELEASED
+      - ENDED
+    WorkerMemoryRequest:
+      type: object
+      required: [id, agentId, workerName, itemQualifiedId, askedMb, requestedMb, grantedMb, reason, state, decidedBy, decidedAt, decisionReason, waitingForRoom, roomNotifiedAt, appliedAt, endedAt, endedReason, createdAt]
+      properties:
+        id:
+          type: string
+        agentId:
+          type: string
+        workerName:
+          type: string
+        itemQualifiedId:
+          type: string
+        askedMb:
+          type: integer
+          format: int32
+        requestedMb:
+          type: integer
+          format: int32
+        grantedMb:
+          type: [integer, "null"]
+          format: int32
+        reason:
+          type: string
+        state:
+          $ref: "#/components/schemas/WorkerMemoryRequestState"
+        decidedBy:
+          type: [string, "null"]
+        decidedAt:
+          type: [string, "null"]
+          format: date-time
+        decisionReason:
+          type: [string, "null"]
+        waitingForRoom:
+          type: boolean
+        roomNotifiedAt:
+          type: [string, "null"]
+          format: date-time
+        appliedAt:
+          type: [string, "null"]
+          format: date-time
+        endedAt:
+          type: [string, "null"]
+          format: date-time
+        endedReason:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+    WorkerMemoryRequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkerMemoryRequest"
+    CreateWorkerMemoryRequest:
+      type: object
+      required: [gb, item, reason]
+      properties:
+        gb:
+          type: integer
+          format: int32
+          minimum: 1
+          description: "Requested memory size in GiB (capped at the worker's initial allotment size)."
+        item:
+          type: string
+          description: "Qualified id of the open work item held by the worker (e.g. qits-5869)."
+        reason:
+          type: string
+          maxLength: 1000
+          description: "Why the worker needs more memory for this item."
+    WorkerMemoryRequestResult:
+      type: object
+      required: [request, currentMemoryMb, usedMemoryMb, initialMemoryMb, node, nodeFreeMemoryMb, cappedToInitial, message]
+      properties:
+        request:
+          $ref: "#/components/schemas/WorkerMemoryRequest"
+        currentMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        usedMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        initialMemoryMb:
+          type: integer
+          format: int32
+        node:
+          type: [string, "null"]
+        nodeFreeMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        cappedToInitial:
+          type: boolean
+        message:
+          type: string
+    WorkerMemoryStatus:
+      type: object
+      required: [workerId, workerName, memoryMb, memoryTargetMb, initialMemoryMb, ruleMemoryMb, grantMemoryMb, usedMemoryMb, node, nodeFreeMemoryMb, waitingForRoom, activeGrants, recentRequests]
+      properties:
+        workerId:
+          type: string
+        workerName:
+          type: string
+        memoryMb:
+          type: [integer, "null"]
+          format: int32
+        memoryTargetMb:
+          type: [integer, "null"]
+          format: int32
+        initialMemoryMb:
+          type: integer
+          format: int32
+        ruleMemoryMb:
+          type: integer
+          format: int32
+        grantMemoryMb:
+          type: integer
+          format: int32
+        usedMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        node:
+          type: [string, "null"]
+        nodeFreeMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        waitingForRoom:
+          type: boolean
+        activeGrants:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkerMemoryRequest"
+        recentRequests:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkerMemoryRequest"
+    GrantWorkerMemoryRequest:
+      type: object
+      properties:
+        gb:
+          type: [integer, "null"]
+          format: int32
+          minimum: 1
+          description: "Granted memory size in GiB (defaults to the requested size; must not exceed the worker's initial allotment size)."
+        reason:
+          type: [string, "null"]
+          maxLength: 1000
+          description: "Optional note from the desk or owner."
+    WorkerMemoryGrantResult:
+      type: object
+      required: [request, applied, waitingForRoom, currentMemoryMb, targetMemoryMb, message]
+      properties:
+        request:
+          $ref: "#/components/schemas/WorkerMemoryRequest"
+        applied:
+          type: boolean
+        waitingForRoom:
+          type: boolean
+        currentMemoryMb:
+          type: [integer, "null"]
+          format: int32
+        targetMemoryMb:
+          type: integer
+          format: int32
+        message:
+          type: string
+    RefuseWorkerMemoryRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          description: "Why the request was refused."
+    ReleaseWorkerMemoryRequest:
+      type: object
+      properties:
+        item:
+          type: [string, "null"]
+          description: "Qualified id of the work item whose grant or pending request should be released."
+        id:
+          type: [string, "null"]
+          description: "UUID of a specific memory request to release."
+        worker:
+          type: [string, "null"]
+          description: "Worker UUID or name (defaults to the calling worker for qits:agent)."
+    ReleaseWorkerMemoryResult:
+      type: object
+      required: [released, message]
+      properties:
+        released:
+          type: integer
+          format: int32
+        message:
+          type: string
     WaitsForQuota:
       type: object
       description: "The agent's harness stopped at a usage limit of its provider and waits for the reset (qits-5705).
@@ -8997,7 +9209,409 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:system
+  /workspaces/api/workers/memory/requests:
+    get:
+      summary: List worker memory requests
+      description: "Lists worker memory requests (qits-5869). Defaults to PENDING and GRANTED requests; pass all=true to include recent REFUSED, RELEASED, and ENDED rows."
+      operationId: listWorkerMemoryRequests
+      x-qits-action:
+        version: 1
+        command: workers memory list
+        summary: "List worker memory requests (PENDING and GRANTED by default; --all includes closed ones)."
+        examples:
+        - qits workers memory list
+        - qits workers memory list --state PENDING
+        - qits workers memory list --worker worker-16 --all
+        args:
+          state: { option: --state }
+          worker: { option: --worker }
+          all: { option: --all }
+        output:
+          rows: requests
+          columns: [id, workerName, itemQualifiedId, requestedMb, grantedMb, state, waitingForRoom, createdAt]
+      parameters:
+      - name: state
+        in: query
+        schema:
+          $ref: "#/components/schemas/WorkerMemoryRequestState"
+      - name: worker
+        in: query
+        description: "Worker UUID or name (e.g. worker-16)."
+        schema:
+          type: string
+      - name: all
+        in: query
+        description: "Include recent REFUSED, RELEASED, and ENDED requests."
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "The matching worker memory requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerMemoryRequestList"
+        "400":
+          description: "Invalid state or worker filter."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: "No such worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+    post:
+      summary: Request more memory for a worker
+      description: "Allows a live worker to request a temporary memory grant for one open work item it holds (qits-5869). Requests above the worker's initial allotment size are cut to that size. Publishes WorkerMemoryRequested to wake the platform's delivery desk."
+      operationId: requestWorkerMemory
+      x-qits-action:
+        version: 1
+        command: workers memory request
+        summary: "Ask the platform delivery desk for more memory for one open work item you hold."
+        notes:
+        - "Only live workers may request memory; requests cap at the worker's initial allotment size."
+        - "Serialize heavy builds or tests with flock /tmp/heavy.lock before requesting more memory."
+        examples:
+        - qits workers memory request --gb 8 --item qits-5869 --reason "full integration suite"
+        args:
+          body.gb: { option: --gb }
+          body.item: { option: --item }
+          body.reason: { option: --reason }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkerMemoryRequest"
+        required: true
+      responses:
+        "200":
+          description: "The recorded memory request and live container snapshot."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerMemoryRequestResult"
+        "400":
+          description: "Invalid gb, item, or reason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "NOT_A_WORKER: only live workers may request memory."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "ITEM_NOT_HELD: the worker does not hold this open item. MEMORY_REQUEST_PENDING: a pending request already exists for this worker and item."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:agent
+  /workspaces/api/workers/memory/status:
+    get:
+      summary: Show worker memory status
+      description: "Shows a worker's present container memory size, target, initial allotment, rule size, active grants, live usage, node free memory, and recent requests (qits-5869)."
+      operationId: getWorkerMemoryStatus
+      x-qits-action:
+        version: 1
+        command: workers memory show
+        summary: "Show a worker's present memory size, target, active grants, and recent requests."
+        examples:
+        - qits workers memory show
+        - qits workers memory show --worker worker-16
+        args:
+          worker: { option: --worker }
+      parameters:
+      - name: worker
+        in: query
+        description: "Worker UUID or name (defaults to the calling worker for qits:agent)."
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The worker's memory status."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerMemoryStatus"
+        "400":
+          description: "worker is required for non-worker callers."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "NOT_A_WORKER: calling agent is not a worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/api/workers/memory/requests/{id}/grant:
+    post:
+      summary: Grant a worker memory request
+      description: "Grants a pending worker memory request (full or reduced, capped at the worker's initial allotment size), applies live container growth without restarting the container, and notifies the worker (qits-5869)."
+      operationId: grantWorkerMemoryRequest
+      x-qits-action:
+        version: 1
+        command: workers memory grant
+        summary: "Grant a pending worker memory request (full or reduced) and apply it live."
+        examples:
+        - qits workers memory grant --id 00000000-0000-4000-8000-000000000001
+        - qits workers memory grant --id 00000000-0000-4000-8000-000000000001 --gb 6 --reason "node is busy"
+        args:
+          id: { option: --id }
+          body.gb: { option: --gb }
+          body.reason: { option: --reason }
+      parameters:
+      - name: id
+        description: "UUID of the worker memory request."
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantWorkerMemoryRequest"
+        required: false
+      responses:
+        "200":
+          description: "The granted request and live resize outcome."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerMemoryGrantResult"
+        "400":
+          description: "EXCEEDS_INITIAL_MEMORY, invalid id, gb, or reason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "A project's own desk may not grant worker memory."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such memory request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "Request is not PENDING, worker has ended, or item is no longer held open."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/workers/memory/requests/{id}/refuse:
+    post:
+      summary: Refuse a worker memory request
+      description: "Refuses a pending worker memory request with a reason and notifies the worker (qits-5869)."
+      operationId: refuseWorkerMemoryRequest
+      x-qits-action:
+        version: 1
+        command: workers memory refuse
+        summary: "Refuse a pending worker memory request with a reason."
+        examples:
+        - qits workers memory refuse --id 00000000-0000-4000-8000-000000000001 --reason "serialize tests with flock first"
+        args:
+          id: { option: --id }
+          body.reason: { option: --reason }
+      parameters:
+      - name: id
+        description: "UUID of the worker memory request."
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefuseWorkerMemoryRequest"
+        required: true
+      responses:
+        "200":
+          description: "The refused memory request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerMemoryRequest"
+        "400":
+          description: "Invalid id or missing/too-long reason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "A project's own desk may not refuse worker memory."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such memory request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "Request is not PENDING."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/workers/memory/release:
+    post:
+      summary: Release worker memory grant(s)
+      description: "Releases matching PENDING or GRANTED worker memory requests and reconciles container memory back to the rule target (qits-5869)."
+      operationId: releaseWorkerMemory
+      x-qits-action:
+        version: 1
+        command: workers memory release
+        summary: "Release active or pending worker memory grant(s) so container memory drops back to its rule target."
+        examples:
+        - qits workers memory release --item qits-5869
+        - qits workers memory release --id 00000000-0000-4000-8000-000000000001
+        args:
+          body.item: { option: --item }
+          body.id: { option: --id }
+          body.worker: { option: --worker }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseWorkerMemoryRequest"
+        required: false
+      responses:
+        "200":
+          description: "How many memory requests were released."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseWorkerMemoryResult"
+        "400":
+          description: "Invalid id or missing worker."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "A worker may only release its own memory; a project's own desk may not release worker memory."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such worker or memory request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Worker Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
 x-qits-action-groups:
+  workers memory:
+    summary: "Temporary per-item worker memory grants: inspect present memory, request more up to the worker's initial allotment, grant or refuse requests, and release grants."
   agents:
     summary: "The platform's agents: list them, show one, prompt, interrupt, stop or restart it,
       read its sessions, its chat and its worktree, attach to its terminal, keep its prompt draft,

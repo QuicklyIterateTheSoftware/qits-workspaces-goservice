@@ -126,3 +126,74 @@ func TestOnlyThePlatformsDeskHasWorkers(t *testing.T) {
 		t.Errorf("a project's desk ends one: %d %s", code, raw)
 	}
 }
+
+func TestWorkerMemoryEndpoints(t *testing.T) {
+	s := startWorkers(t)
+	s.svc.WorkerMemoryMb = 10240
+	code, raw := s.do(http.MethodPost, workersPath, s.platform(), []byte(`{"prompt":"go"}`))
+	var w apigen.Worker
+	if err := json.Unmarshal(raw, &w); err != nil || code != 200 {
+		t.Fatalf("%d %s", code, raw)
+	}
+
+	// Bind a token subject and an open standing claim to this worker.
+	const workerSub = "worker-mem-sub"
+	if _, err := s.svc.DB.Exec(t.Context(), `update agent_worktree set commissioned_token_subject = $1 where id = $2`, workerSub, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.svc.DB.Exec(t.Context(),
+		`insert into standing_agent_claim (id, agent_id, entity_id, qualified_id, archetype, title, claimed_by, claimed_at, entity_status)
+		 values (gen_random_uuid(), $1, 'ent-5869', 'qits-5869', 'TICKET', 'mem', 'desk', now(), 'IMPLEMENTING')`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	workerTok := s.idp.MintWith(t, map[string]any{"sub": workerSub, "context_kind": "workspace"}, api.Agent)
+	otherAgentTok := s.idp.MintWith(t, map[string]any{"sub": "other-agent-sub", "context_kind": "project-agent"}, api.Agent)
+	platformDesk := s.idp.MintWith(t, map[string]any{"sub": "desk", "context_kind": "desk-delivery", "project": lt.PlatformProjectID}, api.Agent, api.Desk, api.DeskAdmin)
+	projectDesk := s.idp.MintWith(t, map[string]any{"sub": "proj-desk", "context_kind": "desk-delivery", "project": otherProjectID}, api.Agent, api.Desk, api.DeskAdmin)
+
+	// Non-worker agent is refused 403 NOT_A_WORKER.
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/requests", otherAgentTok, []byte(`{"gb":8,"item":"qits-5869","reason":"suite"}`)); code != 403 || !strings.Contains(string(raw), "NOT_A_WORKER") {
+		t.Fatalf("non-worker request: %d %s", code, raw)
+	}
+
+	// Live worker requests 12 GB (> 10 GB initial) -> 200 cappedToInitial=true.
+	code, raw = s.do(http.MethodPost, workersPath+"/memory/requests", workerTok, []byte(`{"gb":12,"item":"qits-5869","reason":"suite"}`))
+	var reqRes apigen.WorkerMemoryRequestResult
+	if err := json.Unmarshal(raw, &reqRes); err != nil || code != 200 || !reqRes.CappedToInitial || reqRes.Request.RequestedMb != 10240 {
+		t.Fatalf("worker request: %d %s", code, raw)
+	}
+
+	// Worker can inspect its own memory status without --worker.
+	if code, raw = s.do(http.MethodGet, workersPath+"/memory/status", workerTok, nil); code != 200 || !strings.Contains(string(raw), w.Name) {
+		t.Fatalf("worker status: %d %s", code, raw)
+	}
+
+	// List requests shows PENDING request.
+	if code, raw = s.do(http.MethodGet, workersPath+"/memory/requests", platformDesk, nil); code != 200 || !strings.Contains(string(raw), reqRes.Request.ID) {
+		t.Fatalf("list requests: %d %s", code, raw)
+	}
+
+	// Project's own desk cannot grant or refuse (403).
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/requests/"+reqRes.Request.ID+"/grant", projectDesk, []byte(`{"gb":8}`)); code != 403 {
+		t.Fatalf("project desk grant: %d %s", code, raw)
+	}
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/requests/"+reqRes.Request.ID+"/refuse", projectDesk, []byte(`{"reason":"no"}`)); code != 403 {
+		t.Fatalf("project desk refuse: %d %s", code, raw)
+	}
+
+	// Platform desk granting > initial (12 GB > 10 GB) is refused 400 EXCEEDS_INITIAL_MEMORY.
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/requests/"+reqRes.Request.ID+"/grant", platformDesk, []byte(`{"gb":12}`)); code != 400 || !strings.Contains(string(raw), "EXCEEDS_INITIAL_MEMORY") {
+		t.Fatalf("exceeds initial grant: %d %s", code, raw)
+	}
+
+	// Platform desk grants 8 GB -> 200.
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/requests/"+reqRes.Request.ID+"/grant", platformDesk, []byte(`{"gb":8,"reason":"ok"}`)); code != 200 || !strings.Contains(string(raw), `"grantedMb":8192`) {
+		t.Fatalf("grant 8gb: %d %s", code, raw)
+	}
+
+	// Worker releases its grant -> 200 released=1.
+	if code, raw = s.do(http.MethodPost, workersPath+"/memory/release", workerTok, []byte(`{"item":"qits-5869"}`)); code != 200 || !strings.Contains(string(raw), `"released":1`) {
+		t.Fatalf("release: %d %s", code, raw)
+	}
+}

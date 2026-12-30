@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -13,6 +14,27 @@ import (
 // workerMemorySettleWindow is how long after a worker is created its container memory stays at fullMb
 // so 1-by-1 initial item assignment does not thrash down and back up (qits-5866).
 const workerMemorySettleWindow = 2 * time.Minute
+
+// WorkerMemorySnapshot is a worker's live memory state and target breakdown (qits-5869).
+type WorkerMemorySnapshot struct {
+	InitialMemoryMb  int32
+	RuleMemoryMb     int32
+	GrantMemoryMb    int32
+	TargetMemoryMb   int32
+	CurrentMemoryMb  *int32
+	UsedMemoryMb     *int32
+	Node             *string
+	NodeFreeMemoryMb *int32
+}
+
+// WorkerMemoryApplyResult is the immediate outcome of attempting live container memory growth for a grant (qits-5869).
+type WorkerMemoryApplyResult struct {
+	Applied         bool
+	WaitingForRoom  bool
+	CurrentMemoryMb *int32
+	TargetMemoryMb  int32
+	Reason          string
+}
 
 // WorkerMemoryTarget computes the target memory in MiB for a worker given its starting full size,
 // floor, step, initial perWorker (n), open work items, and optional memory grant (qits-5866, qits-5869).
@@ -45,37 +67,59 @@ func WorkerMemoryTarget(fullMb, floorMb, stepMb, n, open, grantMb int) int {
 	return min(fullMb, max(ruleMb, grantMb))
 }
 
-func (s *Service) workerTargetMemoryMb(ctx context.Context, w store.Worker) (targetMb, initialMb int, err error) {
-	fullMb := s.Settings.WorkerContainerMemoryMb
+func (s *Service) workerInitialMemoryMb(w store.Worker, ws *store.Workspace) int {
 	if w.InitialMemoryMb != nil && *w.InitialMemoryMb > 0 {
-		fullMb = int(*w.InitialMemoryMb)
+		return int(*w.InitialMemoryMb)
 	}
+	if ws != nil && ws.ContainerMemoryMb != nil && *ws.ContainerMemoryMb > 0 {
+		return int(*ws.ContainerMemoryMb)
+	}
+	return s.Settings.WorkerContainerMemoryMb
+}
+
+func (s *Service) workerMemoryBreakdown(ctx context.Context, w store.Worker, ws *store.Workspace) (ruleMb, grantMb, targetMb, initialMb int, err error) {
+	fullMb := s.workerInitialMemoryMb(w, ws)
+	grant, err := s.q.MaxGrantedMemoryMbByAgent(ctx, w.AgentID)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	grantMb = int(grant)
 	if w.InitialPerWorker == nil || *w.InitialPerWorker <= 0 {
-		return fullMb, fullMb, nil
+		return fullMb, grantMb, fullMb, fullMb, nil
 	}
 	// Startup / initial batch guard: stay at fullMb within the initial settle window
 	// or until the worker has had at least one item claimed.
 	if s.now().Before(w.CreatedAt.Add(workerMemorySettleWindow)) {
-		return fullMb, fullMb, nil
+		return fullMb, grantMb, fullMb, fullMb, nil
 	}
 	hasClaim, err := s.q.HasAnyStandingClaimByAgent(ctx, w.AgentID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	if !hasClaim {
-		return fullMb, fullMb, nil
+		return fullMb, grantMb, fullMb, fullMb, nil
 	}
 	open, err := s.q.CountOpenWorkItemsByAgent(ctx, w.AgentID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, 0, err
 	}
-	target := WorkerMemoryTarget(fullMb, s.Settings.WorkerContainerMemoryFloorMb, s.Settings.WorkerContainerMemoryStepMb, int(*w.InitialPerWorker), int(open), 0)
-	return target, fullMb, nil
+	ruleMb = WorkerMemoryTarget(fullMb, s.Settings.WorkerContainerMemoryFloorMb, s.Settings.WorkerContainerMemoryStepMb, int(*w.InitialPerWorker), int(open), 0)
+	targetMb = WorkerMemoryTarget(fullMb, s.Settings.WorkerContainerMemoryFloorMb, s.Settings.WorkerContainerMemoryStepMb, int(*w.InitialPerWorker), int(open), grantMb)
+	return ruleMb, grantMb, targetMb, fullMb, nil
+}
+
+func (s *Service) workerTargetMemoryMb(ctx context.Context, w store.Worker, ws *store.Workspace) (targetMb, initialMb int, err error) {
+	_, _, targetMb, initialMb, err = s.workerMemoryBreakdown(ctx, w, ws)
+	return targetMb, initialMb, err
 }
 
 // workerWorkspaceTargetMb computes the container memory target for a workspace that has live workers.
 // For a shared workspace (workersPerWorkspace > 1), it is max(targetMb_i) capped at max(initial_memory_mb_i).
-func (s *Service) workerWorkspaceTargetMb(ctx context.Context, workspaceID int64) (targetMb int, isWorker bool, err error) {
+func (s *Service) workerWorkspaceTargetMb(ctx context.Context, workspaceID int64, ws ...*store.Workspace) (targetMb int, isWorker bool, err error) {
+	var row *store.Workspace
+	if len(ws) > 0 {
+		row = ws[0]
+	}
 	workers, err := s.q.ListLiveWorkersByWorkspace(ctx, workspaceID)
 	if err != nil {
 		return 0, false, err
@@ -85,7 +129,7 @@ func (s *Service) workerWorkspaceTargetMb(ctx context.Context, workspaceID int64
 	}
 	var maxTarget, maxInitial int
 	for _, w := range workers {
-		t, initMb, err := s.workerTargetMemoryMb(ctx, w)
+		t, initMb, err := s.workerTargetMemoryMb(ctx, w, row)
 		if err != nil {
 			return 0, true, err
 		}
@@ -93,6 +137,159 @@ func (s *Service) workerWorkspaceTargetMb(ctx context.Context, workspaceID int64
 		maxInitial = max(maxInitial, initMb)
 	}
 	return min(maxTarget, maxInitial), true, nil
+}
+
+// WorkerMemorySnapshot reads the worker's live container memory state and target breakdown (qits-5869).
+func (s *Service) WorkerMemorySnapshot(ctx context.Context, agentID uuid.UUID) (WorkerMemorySnapshot, error) {
+	w, err := s.q.GetWorker(ctx, agentID)
+	if err != nil {
+		return WorkerMemorySnapshot{}, err
+	}
+	var ws *store.Workspace
+	if w.WorkspaceID != nil {
+		if row, err := s.q.FindActiveWorkspace(ctx, *w.WorkspaceID); err == nil {
+			ws = &row
+		}
+	}
+	ruleMb, grantMb, targetMb, initialMb, err := s.workerMemoryBreakdown(ctx, w, ws)
+	if err != nil {
+		return WorkerMemorySnapshot{}, err
+	}
+	snap := WorkerMemorySnapshot{
+		InitialMemoryMb: int32(initialMb),
+		RuleMemoryMb:    int32(ruleMb),
+		GrantMemoryMb:   int32(grantMb),
+		TargetMemoryMb:  int32(targetMb),
+	}
+	if ws != nil {
+		snap.CurrentMemoryMb = ws.ContainerMemoryMb
+		snap.Node = ws.Node
+		if s.Containers != nil && ws.ContainerID != nil && ws.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() {
+			if c, found, err := s.Containers.GetContainer(ctx, ws.ContainerID.String()); err == nil && found {
+				if eff := c.EffectiveMemoryMb(); eff > 0 {
+					v := int32(eff)
+					snap.CurrentMemoryMb = &v
+				}
+				if c.MemoryUsedBytes != nil {
+					v := int32(*c.MemoryUsedBytes / mib)
+					snap.UsedMemoryMb = &v
+				}
+				if c.Node.Target != "" {
+					n := c.Node.Target
+					snap.Node = &n
+				}
+				if room, err := s.measure(ctx, ws); err == nil && c.Node.Target != "" {
+					r := room.room(s, c.Node.Target)
+					var freeBytes int64
+					if r.room != nil {
+						freeBytes = *r.room
+					} else {
+						freeBytes = r.free
+					}
+					if freeBytes < 0 {
+						freeBytes = 0
+					}
+					v := int32(freeBytes / mib)
+					snap.NodeFreeMemoryMb = &v
+				}
+			}
+		}
+	}
+	return snap, nil
+}
+
+// ApplyWorkerMemoryGrant attempts to raise a running worker container's memory limit live
+// without restarting it or evicting other containers (qits-5869).
+func (s *Service) ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64) (WorkerMemoryApplyResult, error) {
+	if s.Containers == nil {
+		return WorkerMemoryApplyResult{Applied: false, Reason: "nodes-control is not configured for live memory resize"}, nil
+	}
+	row, err := s.q.FindActiveWorkspace(ctx, workspaceID)
+	if err != nil {
+		return WorkerMemoryApplyResult{Applied: false, Reason: "worker has no active workspace"}, nil
+	}
+	targetMb, isWorker, err := s.workerWorkspaceTargetMb(ctx, row.ID, &row)
+	if err != nil {
+		return WorkerMemoryApplyResult{}, err
+	}
+	if !isWorker || targetMb <= 0 {
+		return WorkerMemoryApplyResult{Applied: false, Reason: "workspace has no live worker target"}, nil
+	}
+	if row.ContainerID == nil || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
+		return WorkerMemoryApplyResult{
+			Applied:         false,
+			CurrentMemoryMb: row.ContainerMemoryMb,
+			TargetMemoryMb:  int32(targetMb),
+			Reason:          "container is not running on a node",
+		}, nil
+	}
+	c, found, err := s.Containers.GetContainer(ctx, row.ContainerID.String())
+	if err != nil {
+		return WorkerMemoryApplyResult{
+			Applied:         false,
+			CurrentMemoryMb: row.ContainerMemoryMb,
+			TargetMemoryMb:  int32(targetMb),
+			Reason:          err.Error(),
+		}, nil
+	}
+	if !found || c.State != nodescontrol.StateRunning || c.Wanted != "running" {
+		return WorkerMemoryApplyResult{
+			Applied:         false,
+			CurrentMemoryMb: row.ContainerMemoryMb,
+			TargetMemoryMb:  int32(targetMb),
+			Reason:          "container is not running",
+		}, nil
+	}
+	effMb := int32(c.EffectiveMemoryMb())
+	if targetMb <= c.MemoryMb {
+		s.persistWorkerContainerMemory(ctx, row, c, targetMb)
+		return WorkerMemoryApplyResult{
+			Applied:         true,
+			CurrentMemoryMb: &effMb,
+			TargetMemoryMb:  int32(targetMb),
+		}, nil
+	}
+
+	var res WorkerMemoryApplyResult
+	res.CurrentMemoryMb = &effMb
+	res.TargetMemoryMb = int32(targetMb)
+	observed := c
+	delta := int64(targetMb-c.MemoryMb) * mib
+	err = s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
+		room, err := s.measure(ctx, &row)
+		if err != nil {
+			res.Reason = err.Error()
+			return nil
+		}
+		r := room.room(s, c.Node.Target)
+		if (r.unfit != "" && r.closed == nil) || r.forTheDesk(delta) || (r.claim.desks > 0 && !r.fits(delta)) {
+			res.WaitingForRoom = true
+			res.Reason = "node lacks free room or reserves memory for the desk"
+			return nil
+		}
+		updated, err := s.Containers.PutContainerMemory(ctx, c.ID, targetMb)
+		if err != nil {
+			if nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit) {
+				res.WaitingForRoom = true
+				res.Reason = err.Error()
+				return nil
+			}
+			res.Reason = err.Error()
+			return nil
+		}
+		observed = updated
+		newEff := int32(updated.EffectiveMemoryMb())
+		res.Applied = true
+		res.CurrentMemoryMb = &newEff
+		s.log().Info("raised worker container memory for grant", "workspace", row.ID, "container", c.ID,
+			"fromMb", c.MemoryMb, "targetMb", targetMb, "inForceMb", updated.EffectiveMemoryMb())
+		return nil
+	})
+	if err != nil {
+		return WorkerMemoryApplyResult{}, err
+	}
+	s.persistWorkerContainerMemory(ctx, row, observed, targetMb)
+	return res, nil
 }
 
 // ReconcileWorkerMemory reconciles the live container memory limit of a single worker workspace.
@@ -119,7 +316,7 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 		c.State != nodescontrol.StateRunning || c.Wanted != "running" {
 		return
 	}
-	targetMb, isWorker, err := s.workerWorkspaceTargetMb(ctx, row.ID)
+	targetMb, isWorker, err := s.workerWorkspaceTargetMb(ctx, row.ID, &row)
 	if err != nil {
 		s.log().Warn("could not compute worker memory target", "workspace", row.ID, "error", err)
 		return
@@ -173,6 +370,11 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 		}
 	}
 
+	s.persistWorkerContainerMemory(ctx, row, observed, targetMb)
+	s.settleWaitingMemoryGrants(ctx, row.ID, observed.EffectiveMemoryMb())
+}
+
+func (s *Service) persistWorkerContainerMemory(ctx context.Context, row store.Workspace, observed nodescontrol.Container, targetMb int) {
 	memMb := int32(observed.EffectiveMemoryMb())
 	target := int32(targetMb)
 	var waits *string
@@ -195,6 +397,41 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 		return err
 	}); err != nil {
 		s.log().Warn("could not persist worker container memory state", "workspace", row.ID, "error", err)
+	}
+}
+
+func (s *Service) settleWaitingMemoryGrants(ctx context.Context, workspaceID int64, effectiveMb int) {
+	waiting, err := s.q.ListWaitingWorkerMemoryRequestsByWorkspace(ctx, workspaceID)
+	if err != nil || len(waiting) == 0 {
+		return
+	}
+	now := s.now().Truncate(time.Microsecond)
+	for _, req := range waiting {
+		if req.GrantedMb == nil || effectiveMb < int(*req.GrantedMb) {
+			continue
+		}
+		var updated store.WorkerMemoryRequest
+		settled := false
+		if err := s.tx(ctx, func(q *store.Queries) error {
+			locked, err := q.LockWorkerMemoryRequest(ctx, req.ID)
+			if err != nil || locked.State != apigen.WorkerMemoryRequestStateGranted.String() || !locked.WaitingForRoom {
+				return err
+			}
+			updated, err = q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+				ID:        locked.ID,
+				AppliedAt: &now,
+			})
+			if err == nil {
+				settled = true
+			}
+			return err
+		}); err != nil {
+			s.log().Warn("could not mark waiting worker memory grant applied", "request", req.ID, "error", err)
+			continue
+		}
+		if settled && s.OnWorkerMemoryApplied != nil {
+			s.OnWorkerMemoryApplied(ctx, updated, effectiveMb)
+		}
 	}
 }
 

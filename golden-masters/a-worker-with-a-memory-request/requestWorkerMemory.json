@@ -1,0 +1,29 @@
+{
+  "request": {
+    "id": "00000000-0000-4000-8000-000000000100",
+    "agentId": "00000000-0000-4000-8000-0000000000a7",
+    "workerName": "worker-1",
+    "itemQualifiedId": "contract-00000001-9",
+    "askedMb": 8192,
+    "requestedMb": 8192,
+    "grantedMb": null,
+    "reason": "running full suite",
+    "state": "PENDING",
+    "decidedBy": null,
+    "decidedAt": null,
+    "decisionReason": null,
+    "waitingForRoom": false,
+    "roomNotifiedAt": null,
+    "appliedAt": null,
+    "endedAt": null,
+    "endedReason": null,
+    "createdAt": "2026-01-01T00:00:00Z"
+  },
+  "currentMemoryMb": 8192,
+  "usedMemoryMb": 3072,
+  "initialMemoryMb": 10240,
+  "node": "lab",
+  "nodeFreeMemoryMb": 32768,
+  "cappedToInitial": false,
+  "message": "<fixed by the Java recorder>"
+}

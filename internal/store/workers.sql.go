@@ -98,6 +98,41 @@ func (q *Queries) GetWorker(ctx context.Context, agentID uuid.UUID) (Worker, err
 	return i, err
 }
 
+const getWorkerByName = `-- name: GetWorkerByName :one
+select w.agent_id, w.workspace_id, w.created_at, w.created_by, w.request_key, w.working_at, w.ending_at, w.ending_by, w.ending_reason, w.told_at, w.told_left, w.checked_at, w.held_because, w.left_over, w.removed_event, w.announced_at, w.ended_at, w.initial_per_worker, w.initial_memory_mb from worker w
+join agent_worktree a on a.id = w.agent_id
+where lower(trim(a.agent_name)) = lower(trim($1::text))
+order by w.created_at desc
+limit 1
+`
+
+func (q *Queries) GetWorkerByName(ctx context.Context, name string) (Worker, error) {
+	row := q.db.QueryRow(ctx, getWorkerByName, name)
+	var i Worker
+	err := row.Scan(
+		&i.AgentID,
+		&i.WorkspaceID,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.RequestKey,
+		&i.WorkingAt,
+		&i.EndingAt,
+		&i.EndingBy,
+		&i.EndingReason,
+		&i.ToldAt,
+		&i.ToldLeft,
+		&i.CheckedAt,
+		&i.HeldBecause,
+		&i.LeftOver,
+		&i.RemovedEvent,
+		&i.AnnouncedAt,
+		&i.EndedAt,
+		&i.InitialPerWorker,
+		&i.InitialMemoryMb,
+	)
+	return i, err
+}
+
 const getWorkerByRequestKey = `-- name: GetWorkerByRequestKey :one
 select agent_id, workspace_id, created_at, created_by, request_key, working_at, ending_at, ending_by, ending_reason, told_at, told_left, checked_at, held_because, left_over, removed_event, announced_at, ended_at, initial_per_worker, initial_memory_mb from worker where request_key = $1::text
 `

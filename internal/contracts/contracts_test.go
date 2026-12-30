@@ -132,8 +132,11 @@ func TestRoles(t *testing.T) {
 			"sweepBranches qits:desk":           "the desk may only rehearse the sweep, and the recorded one deletes",
 			"sweepBranches qits:desk-admin":     "the desk may only rehearse the sweep, and the recorded one deletes",
 			// The workers are the whole platform's (qits-5421).
-			"createWorker qits:desk-admin": "only the platform's delivery desk creates one, not the desk of another project",
-			"endWorker qits:desk-admin":    "only the platform's delivery desk ends one, not the desk of another project",
+			"createWorker qits:desk-admin":              "only the platform's delivery desk creates one, not the desk of another project",
+			"endWorker qits:desk-admin":                 "only the platform's delivery desk ends one, not the desk of another project",
+			"grantWorkerMemoryRequest qits:desk-admin":  "only the platform's delivery desk may grant worker memory, not the desk of another project",
+			"refuseWorkerMemoryRequest qits:desk-admin": "only the platform's delivery desk may refuse worker memory, not the desk of another project",
+			"releaseWorkerMemory qits:desk-admin":       "only the platform's delivery desk may release worker memory, not the desk of another project",
 			// The placement nodes are the whole platform's (qits-5341).
 			"putPlacementNodes qits:desk-admin": "only the platform's delivery desk may change them, not the desk of another project",
 		},

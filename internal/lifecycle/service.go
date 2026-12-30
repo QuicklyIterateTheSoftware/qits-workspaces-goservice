@@ -81,6 +81,8 @@ type Service struct {
 	// AgentActivity, when set, is a row's agents' activity rollup
 	// (qits-3344): the workspace's agentActivity.
 	AgentActivity func(rowID int64) *string
+	// OnWorkerMemoryApplied, when set, notifies the worker that a waiting memory grant is now in force (qits-5869).
+	OnWorkerMemoryApplied func(ctx context.Context, req store.WorkerMemoryRequest, effectiveMb int)
 	// TrustAnchors, when set, is today's platform CA bundle (PEM), or "" while none is held: a new
 	// lease's QITS_TRUST_ANCHORS (Java RunnerWorkspaceSpecs, qits-2634).
 	TrustAnchors func() string

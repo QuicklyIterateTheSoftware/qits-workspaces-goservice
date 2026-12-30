@@ -385,6 +385,27 @@ type Worker struct {
 	InitialMemoryMb  *int32
 }
 
+type WorkerMemoryRequest struct {
+	ID              uuid.UUID
+	AgentID         uuid.UUID
+	ItemQualifiedID string
+	ItemEntityID    string
+	AskedMb         int32
+	RequestedMb     int32
+	GrantedMb       *int32
+	Reason          string
+	State           string
+	DecidedBy       *string
+	DecidedAt       *time.Time
+	DecisionReason  *string
+	WaitingForRoom  bool
+	RoomNotifiedAt  *time.Time
+	AppliedAt       *time.Time
+	EndedAt         *time.Time
+	EndedReason     *string
+	CreatedAt       time.Time
+}
+
 type Workspace struct {
 	ID                       int64
 	WorkspaceID              string
